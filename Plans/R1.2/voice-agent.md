@@ -62,6 +62,7 @@ Owner, 2026-11-24: "create TODO - Google Voice Agent"; a Google Voice test line 
 - **Google Voice has no public API for calls**, so the agent cannot answer on the Google Voice number itself. The agent answers on a carrier number that streams call audio (Telnyx, which already sends SMS here, does), and the Google Voice line is the test caller.
 - **Forwarding is the other way in:** Google Voice can forward to the agent's carrier number, so people who know the Google Voice number reach the agent.
 - **The test numbers are internal:** they live only in the node-local `local/voice-agent-testing.md`, never in a tracked file, a commit or a log.
+- **Webhooks are verified:** every Telnyx call event is checked against the account's Ed25519 public key (the `telnyx-signature-ed25519` header over the `telnyx-timestamp` header and the raw body) and refused when the signature fails or the timestamp is stale; the public key lives in the agent's private host env file beside the API key, never in a tracked file.
 - **Every live call is a paid send:** carrier minutes plus Deepgram minutes; each test call is an owner decision unless the owner says otherwise.
 
 ## Not yet decided
