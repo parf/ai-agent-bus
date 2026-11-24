@@ -17,6 +17,8 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | External services and their secrets | [promoted to MVP](records.md#external-services-and-their-secrets); R1.2 keeps only storage, rotation and read recording |
 | Agent credentials | [Agent-to-agent credentials](access.md#agent-to-agent) |
 | Contact routes | [Contact routes](people.md#how-to-reach-a-person) |
+| Voice agent | [Voice agent](voice-agent.md#voice-agent), with the owner's credit-union sample |
+| Asana and Linear | [Work trackers](trackers.md#work-trackers) |
 | Catalogue image | [Catalogue image](image.md#the-image) |
 
 Open choices are in [questions](QUESTIONS.md#open-questions); recorded choices are in [decisions](DECISIONS.md#recorded-decisions).

@@ -108,8 +108,18 @@ Owner, 2026-11-10: "add agents - OSD, sound signals, TTS service, speech to text
 |---|---|---|
 | **osd** | owner | an on-screen display: large text or a level drawn over the screen, which no notification daemon shows. Real OSD tools only, never `notify-send` (that is **notify**): `osd_cat` from xosd on X11, SwayOSD or avizo on Wayland compositors, KDE Plasma's OSD service and GNOME Shell's `ShowOSD`, both over D-Bus |
 | **sound** | owner | play a sound file on the host's audio through `pw-play` (PipeWire), `paplay` (PulseAudio) or `aplay` (ALSA). Named signals map to files in the instance's configuration, so a caller asks for *important message* rather than a path; a spoken signal such as "new important message from Slack" is a **say** call played here |
-| **say** | owner | text to speech (TTS), to a sound file returned to the caller or spoken on the host's audio. Local engines first: Piper (neural, fast on a CPU), espeak-ng (tiny), or `spd-say` through speech-dispatcher. A cloud voice is a paid provider call and a separate name |
-| **transcribe** | owner | speech to text (STT) from an audio file the caller sends, with a local Whisper (whisper.cpp or faster-whisper) or Vosk for light hosts. Listening to the microphone is a different power from transcribing a file, so it would be a separate name, **listen**, with its own grants |
+| **say** | owner | ☑ text to speech (TTS) to an audio file returned to the caller; built ahead of the stage on Deepgram (owner, 2026-11-24) ([Say](../../docs/agents/say.md#what-it-does)). Still open: local engines (Piper, espeak-ng, `spd-say`) for hosts without a key, and speaking on the host's audio, which is a **sound** call with the file |
+| **transcribe** | owner | ☑ speech to text (STT) from an audio file or an https link; built ahead of the stage on Deepgram (owner, 2026-11-24) ([Transcribe](../../docs/agents/transcribe.md#what-it-does)). Still open: a local Whisper (whisper.cpp or faster-whisper) or Vosk for light hosts. Listening to the microphone is a different power from transcribing a file, so it would be a separate name, **listen**, with its own grants |
+| **voice** | owner | a spoken conversation: a caller talks, an AI answers aloud and calls bus agents as its tools ([voice agent](voice-agent.md#voice-agent)) |
+
+### Work trackers
+
+Owner, 2026-11-24: "create Asana & Linear agents". One agent per service, the same shape as **slack** ([work trackers](trackers.md#work-trackers)).
+
+| | From | |
+|---|---|---|
+| **asana** | owner | find, read, create and update tasks and comments in one Asana workspace, and forward task changes to an agent, queue or pubsub |
+| **linear** | owner | the same for one Linear workspace: issues, comments, projects and cycles |
 
 ### Reading the box
 

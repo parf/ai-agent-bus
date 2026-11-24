@@ -12,6 +12,9 @@ Only unresolved choices. IDs retain their migration identity; missing numbers be
 | Q31 | Who may read contact routes: everyone, administrators, or a narrower agent audience | owner | [context](people.md#how-to-reach-a-person) |
 | Q32 | Whether record expiry and agent credentials are allowed to change the daemon despite the former whole-stage no-change criterion | owner | [context](README.md#scope) |
 | Q73 | How a service secret is stored and rotated, and whether a read is recorded | owner | [external services](records.md#external-services-and-their-secrets) |
+| Q419 | How callers reach the [voice agent](voice-agent.md#voice-agent): a browser or desktop microphone only, or also a phone number through a carrier (Telnyx already sends SMS here), and whether calls are recorded | owner | [voice agent](voice-agent.md#shape) |
+| Q420 | Whether [`#asana` and `#linear`](trackers.md#work-trackers) use a personal token per workspace or an OAuth app acting for each person | owner | [trackers](trackers.md#shape) |
+| Q421 | Whether tracker changes reach the bus through the services' webhooks, which need a public URL, or by polling | owner | [trackers](trackers.md#service-notes) |
 
 ## Agents context
 
