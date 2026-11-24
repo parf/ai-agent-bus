@@ -55,6 +55,15 @@ Today is Tuesday, November 24, 2026.
 
 A Say file read back through Transcribe on 2026-11-24 heard "This is Morgan" as "This is Morton". Names and account words need Deepgram's key-term hints, or the read-back the sample already asks for.
 
+## Google Voice
+
+Owner, 2026-11-24: "create TODO - Google Voice Agent"; a Google Voice test line with a balance is ready ([task](TODO.md#dependencies)).
+
+- **Google Voice has no public API for calls**, so the agent cannot answer on the Google Voice number itself. The agent answers on a carrier number that streams call audio (Telnyx, which already sends SMS here, does), and the Google Voice line is the test caller.
+- **Forwarding is the other way in:** Google Voice can forward to the agent's carrier number, so people who know the Google Voice number reach the agent.
+- **The test numbers are internal:** they live only in the node-local `local/voice-agent-testing.md`, never in a tracked file, a commit or a log.
+- **Every live call is a paid send:** carrier minutes plus Deepgram minutes; each test call is an owner decision unless the owner says otherwise.
+
 ## Not yet decided
 
 The way in, phone carrier and recording rules are [open questions](QUESTIONS.md#open-questions).
