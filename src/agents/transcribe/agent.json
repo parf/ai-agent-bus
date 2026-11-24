@@ -1,0 +1,46 @@
+{
+  "description": "Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.",
+  "version": "1.0.0",
+  "released": "2026-11-24",
+  "command": "./transcribe.py",
+  "form": "json",
+  "processes": "0..3",
+  "deadline": "60s",
+  "needs": {
+    "network": [
+      "api.deepgram.com"
+    ]
+  },
+  "tags": [],
+  "license": "LicenseRef-PolyForm-Strict-1.0.0",
+  "author": "Sergey Porfiriev",
+  "homepage": "https://parf.dev/agent-bus/",
+  "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/transcribe.md",
+  "body_formats": [
+    "text",
+    "json"
+  ],
+  "methods": {
+    "transcribe": {
+      "help": "Transcribe one audio or video file. Send an https link Deepgram can fetch, or JSON with url or audio_base64 and optional content_type, model, language and diarize.",
+      "args": [
+        {
+          "name": "url",
+          "type": "string",
+          "help": "https link to the audio; JSON also accepts audio_base64 instead"
+        }
+      ]
+    }
+  },
+  "config": {
+    "model": {
+      "type": "string",
+      "help": "Default Deepgram model",
+      "default": "nova-3"
+    },
+    "language": {
+      "type": "string",
+      "help": "Default language code, such as en, or multi; unset detects the language"
+    }
+  }
+}

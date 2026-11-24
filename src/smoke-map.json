@@ -300,6 +300,26 @@
         "src/agents/shared/provider_http.py"
       ]
     },
+    "agent_say": {
+      "tags": "L",
+      "paths": [
+        "src/agents/say/",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/provider_http.py",
+        "src/agents/shared/deepgram.py",
+        "src/agents/shared/deepgram_fake.py"
+      ]
+    },
+    "agent_transcribe": {
+      "tags": "L",
+      "paths": [
+        "src/agents/transcribe/",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/provider_http.py",
+        "src/agents/shared/deepgram.py",
+        "src/agents/shared/deepgram_fake.py"
+      ]
+    },
     "agent_db": {
       "tags": "L",
       "paths": [
@@ -456,10 +476,12 @@
         "src/agents/imap/package.sh",
         "src/agents/qdrant/package.sh",
         "src/agents/rag/package.sh",
+        "src/agents/say/package.sh",
         "src/agents/slack/package.sh",
         "src/agents/sms-telnyx/package.sh",
         "src/agents/smtp/package.sh",
         "src/agents/telegram/package.sh",
+        "src/agents/transcribe/package.sh",
         "src/agents/voyage/package.sh",
         "src/agents/webhook/package.sh"
       ]
@@ -944,6 +966,38 @@
           "agents/voyage",
           "-p",
           "test_voyage.py",
+          "-v"
+        ]
+      }
+    ],
+    "agent_say": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/say",
+          "-p",
+          "test_say.py",
+          "-v"
+        ]
+      }
+    ],
+    "agent_transcribe": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/transcribe",
+          "-p",
+          "test_transcribe.py",
           "-v"
         ]
       }

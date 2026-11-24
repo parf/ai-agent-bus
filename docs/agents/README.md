@@ -77,6 +77,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#logwatch`](logwatch.md) — Find useful events without reading every host log. Review retained lines, search them or forward new matches. Start with sources and tail; marks and retained history are lost on restart.
 - [`#qdrant`](qdrant.md) — Search and manage a Qdrant vector store without holding its key. Call the Qdrant API within your read, write or admin role. Start with request GET /collections.
 - [`#rag`](rag.md) — Store namespaced documents and retrieve evidence by keyword, meaning or both. Start with free capabilities, then configure prompts and upsert records with their source path.
+- [`#say`](say.md) — Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.
 - [`#server-info`](server-info.md) — Find host resource and service problems before choosing a fix. Read system, network, storage and certificate facts without changing the host. Start with load or disks; available sections depend on the Linux account running this agent.
 - [`#slack`](slack.md) — Put your AI in your team's Slack. Post and read messages, reply in threads, route replies to the right session and forward chosen conversations. Start with whoami, then post.
 - [`#sms-telnyx`](sms.md) — Send one text message without handing callers the Telnyx key. The body is {to,text} or \<to> \<text>. An unknown result is never retried; start with send.
@@ -84,6 +85,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#systemd`](systemd.md) — Find service failures and control the services this instance permits. Inspect status and logs, then start, stop or reload a selected unit. Start with failed or status; changes stay within the configured scope and require the appropriate role.
 - [`#telegram`](telegram.md) — Put your AI in your Telegram chats. Post and read messages, and route replies to the right session. Start with whoami, then post.
 - [`#tmux-sessions`](tmux-sessions.md) — Organize long-running work in named terminal windows. Inspect configured windows and start, stop or restart them together or separately. Start with list; each window runs its configured command in one tmux session.
+- [`#transcribe`](transcribe.md) — Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.
 - [`#voyage`](voyage.md) — Turn text into embeddings without giving callers the Voyage key. Embed text, or pass one JSON request to a Voyage endpoint. Start with embed and your text.
 - [`#webhook`](webhook.md) — Connect outside events and services without sharing their credentials. Receive authenticated events or send a body to a configured destination. Start with routes to see available names; post sends once and returns the response.
 <!-- /bundled-agents -->
@@ -108,6 +110,8 @@ An **agent** is a small helper with a name, such as `#systemd@node.example`. The
 | [Webhook](webhook.md) | Runner, kept HTTP listener and outbound calls | Owner-only by default; every grantee can use configured outbound routes |
 | [SMTP](smtp.md) | Runner, one process per call | Owner grants send-as-mailbox; optional recipient allowlist |
 | [Voyage](voyage.md) | Runner, one process per call | Owner grants callers |
+| [Say](say.md) | Runner, one process per call | Owner grants callers |
+| [Transcribe](transcribe.md) | Runner, one process per call | Owner grants callers |
 | [Qdrant](qdrant.md) | Runner, one process per call; an [operator-run store](qdrant.md#run-a-store) | Owner grants read, write or admin |
 | [RAG](rag.md) | Runner, kept process | Owner-only at first; all namespaces share its ACL |
 | [Telnyx SMS](sms.md) | Runner, one process per call | Admin enables; admitted callers may send |

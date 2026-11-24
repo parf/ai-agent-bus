@@ -209,6 +209,26 @@ agent_voyage() {
   else skipped=$((skipped+1)); fi
 }
 
+agent_say() {
+  if normal; then
+    sec "Say: Deepgram text to speech and private provider credential"
+    local out rc
+    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/say -p 'test_*.py' -v 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "Say transport, bounds and key secrecy" "$rc"
+  else skipped=$((skipped+1)); fi
+}
+
+agent_transcribe() {
+  if normal; then
+    sec "Transcribe: Deepgram speech to text and private provider credential"
+    local out rc
+    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/transcribe -p 'test_*.py' -v 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "Transcribe transport, bounds and key secrecy" "$rc"
+  else skipped=$((skipped+1)); fi
+}
+
 agent_db() {
   if normal; then
     sec "Database proxy: read enforced by the database on MySQL, PostgreSQL and ClickHouse"

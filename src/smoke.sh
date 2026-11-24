@@ -90,7 +90,7 @@ SHARDS=(core go_checks go_unit go_release agent_pack agent_packages process_titl
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
-  agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install agent_eventlog)
+  agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_say agent_transcribe agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install agent_eventlog)
 if [ -n "$SHARD" ]; then
   case " ${SHARDS[*]} " in
     *" $SHARD "*) ;;
