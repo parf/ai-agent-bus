@@ -63,8 +63,8 @@ class Transcribe(unittest.TestCase):
         for body, config, reason in [
             ('http://example.org/a.mp3', None, 'https://'),
             ('file:///etc/passwd', None, 'https://'),
-            (json.dumps({'method': 'transcribe'}), None, 'exactly one of'),
             (json.dumps({'method': 'transcribe', 'url': URL, 'audio_base64': 'AA=='}), None, 'exactly one of'),
+            (json.dumps({'method': 'transcribe'}), None, 'exactly one of'),
             (json.dumps({'method': 'transcribe', 'audio_base64': 'not base64!'}), None, 'not base64'),
             (json.dumps({'method': 'transcribe', 'audio_base64': ''}), None, 'empty'),
             (json.dumps({'method': 'transcribe', 'audio_base64': 'AA==', 'content_type': 'text/html'}), None, 'content_type'),

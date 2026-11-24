@@ -83,7 +83,7 @@ def main(here, answer):
         output = answer(json.loads(raw), config, key)
     except ProxyError as error:
         output = 'error: ' + redact(str(error), key)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, KeyError):
         output = 'error: invalid message or Configuration'
     print(output)
     return 0
