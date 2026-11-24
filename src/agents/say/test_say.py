@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import json
 import os
@@ -25,8 +26,16 @@ class Say(unittest.TestCase):
         self.server = fake.start(self, say, WAV, 'audio/wav')
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.bin, self.log = Path(directory.name) / 'bin', Path(directory.name) / 'ran.log'
+        self.dir = Path(directory.name)
+        self.bin, self.log = self.dir / 'bin', self.dir / 'ran.log'
         self.bin.mkdir()
+        self.theme = self.dir / 'theme'
+        self.theme.mkdir()
+        for name in ('bell', 'message'):
+            (self.theme / f'{name}.oga').write_bytes(b'OggS' + name.encode())
+        theme = patch.object(say, 'THEME', self.theme)
+        theme.start()
+        self.addCleanup(theme.stop)
         env = patch.dict(os.environ, {'PATH': str(self.bin), 'XDG_RUNTIME_DIR': directory.name,
                                       'AGENT_BUS_WORK': directory.name, 'STUB_LOG': str(self.log)})
         env.start()
@@ -41,21 +50,50 @@ class Say(unittest.TestCase):
     def ran(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def test_with_the_key_a_deepgram_wav_is_played_by_the_first_player_found(self):
+    def heard(self):
+        return Path(str(self.log) + '.audio').read_bytes()
+
+    def test_a_sound_name_plays_its_theme_file(self):
+        self.stub('pw-play', copy=True)
+        for body in ['message', 'play message', json.dumps({'method': 'play', 'sound': 'message'})]:
+            reply = json.loads(fake.call(say, body, key=fake.KEY)[0])
+            self.assertEqual((reply['played'], reply['player']), ('message', 'pw-play'))
+            self.assertEqual(self.ran()[-1], f'pw-play {self.theme}/message.oga')
+            self.assertEqual(self.heard(), b'OggSmessage')
+        self.assertEqual(self.server.requests, [])
+
+    def test_a_configured_sound_wins_over_the_theme_and_sounds_lists_both(self):
+        self.stub('pw-play', copy=True)
+        own = self.dir / 'mine.wav'
+        own.write_bytes(b'RIFFmine')
+        config = {'sounds': {'bell': str(own), 'deploy': str(own)}}
+        fake.call(say, 'bell', config, key='')
+        self.assertEqual(self.heard(), b'RIFFmine')
+        self.assertEqual(json.loads(fake.call(say, 'sounds', config, key='')[0]), {'sounds': ['bell', 'deploy', 'message']})
+        self.assertIn('not a file here', fake.call(say, 'play gone', {'sounds': {'gone': '/no/such.wav'}}, key='')[0])
+
+    def test_sent_audio_is_played_as_sent(self):
+        self.stub('paplay', copy=True)
+        audio = b'\x00\x01any audio file'
+        reply = json.loads(fake.call(say, json.dumps({'method': 'play', 'audio_base64': base64.b64encode(audio).decode()}), key='')[0])
+        self.assertEqual((reply['played'], reply['player']), (f'{len(audio)} bytes', 'paplay'))
+        self.assertEqual(self.heard(), audio)
+
+    def test_text_that_is_not_a_sound_name_is_spoken_in_a_deepgram_voice(self):
         self.stub('pw-play', copy=True)
         self.stub('paplay')
         answer, log = fake.call(say, 'Hello there', key=fake.KEY)
         reply = json.loads(answer)
-        self.assertEqual((reply['spoken'], reply['engine'], reply['player'], reply['characters']), (True, 'deepgram', 'pw-play', 11))
+        self.assertEqual((reply['spoken'], reply['engine'], reply['player']), (11, 'deepgram', 'pw-play'))
         path, auth, _, payload = self.server.requests[-1]
         self.assertTrue(path.startswith('/v1/speak?'), path)
         self.assertIn('encoding=linear16', path)
-        self.assertIn('container=wav', path)
         self.assertEqual((auth, json.loads(payload)), ('Token ' + fake.KEY, {'text': 'Hello there'}))
         self.assertEqual(len(self.ran()), 1)
-        self.assertTrue(self.ran()[0].startswith('pw-play '))
-        self.assertEqual(Path(str(self.log) + '.audio').read_bytes(), WAV)
+        self.assertEqual(self.heard(), WAV)
         self.assertNotIn('Hello', log)
+        fake.call(say, 'say message', key=fake.KEY)
+        self.assertEqual(json.loads(self.server.requests[-1][3]), {'text': 'message'})
 
     def test_without_the_key_a_local_engine_speaks_and_deepgram_is_not_called(self):
         self.stub('espeak-ng')
@@ -65,27 +103,24 @@ class Say(unittest.TestCase):
         self.stub('spd-say')
         fake.call(say, 'Hi', key='')
         self.assertEqual(self.ran()[-1], 'spd-say -w -- Hi')
-        self.assertEqual(self.server.requests, [])
-
-    def test_a_named_engine_is_used_even_with_the_key(self):
-        self.stub('espeak-ng')
-        self.stub('pw-play')
         fake.call(say, json.dumps({'method': 'say', 'text': 'Hi', 'engine': 'espeak-ng'}), key=fake.KEY)
-        self.assertEqual(self.ran(), ['espeak-ng Hi'])
+        self.assertEqual(self.ran()[-1], 'espeak-ng Hi')
         self.assertEqual(self.server.requests, [])
 
     def test_missing_pieces_are_refused_by_name(self):
+        self.assertIn('no audio player here', fake.call(say, 'bell', key='')[0])
         self.assertIn('nothing can speak here', fake.call(say, 'Hi', key='')[0])
         self.assertIn('no audio player here', fake.call(say, 'Hi', key=fake.KEY)[0])
         self.assertIn('needs DEEPGRAM_API_KEY', fake.call(say, json.dumps({'method': 'say', 'text': 'Hi', 'engine': 'deepgram'}), key='')[0])
         self.assertIn('is not installed here', fake.call(say, json.dumps({'method': 'say', 'text': 'Hi', 'engine': 'spd-say'}), key='')[0])
+        self.assertIn("no sound named 'nope'", fake.call(say, 'play nope', key='')[0])
         with patch.dict(os.environ, {'XDG_RUNTIME_DIR': ''}):
-            self.assertIn('no desktop audio session', fake.call(say, 'Hi', key=fake.KEY)[0])
+            self.assertIn('no desktop audio session', fake.call(say, 'bell', key=fake.KEY)[0])
         self.assertEqual(self.server.requests, [])
 
     def test_a_failing_player_or_refusing_provider_is_an_error_answer(self):
         self.stub('pw-play', rc=3)
-        self.assertEqual(fake.call(say, 'Hi', key=fake.KEY)[0], 'error: pw-play failed (3): stub failure')
+        self.assertEqual(fake.call(say, 'bell', key='')[0], 'error: pw-play failed (3): stub failure')
         self.server.status, self.server.payload = 401, b'Invalid credentials.'
         self.assertEqual(fake.call(say, 'Hi', key=fake.KEY)[0], 'error: 401 Invalid credentials.')
         self.assertEqual(len(self.ran()), 1)
@@ -94,15 +129,21 @@ class Say(unittest.TestCase):
         self.stub('pw-play')
         self.stub('espeak-ng')
         for body, config, reason in [
-            ('', None, 'say needs text'),
+            ('say ', None, 'say needs text'),
             ('x' * 2001, None, 'at most 2000'),
             (json.dumps({'method': 'say', 'text': 'hi', 'engine': 'festival'}), None, 'engine is'),
             (json.dumps({'method': 'say', 'text': 'hi', 'model': 'Bad Model'}), None, 'voice ID'),
+            (json.dumps({'method': 'play', 'sound': 'bell', 'audio_base64': 'AA=='}), None, 'exactly one of'),
+            (json.dumps({'method': 'play'}), None, 'exactly one of'),
+            (json.dumps({'method': 'play', 'audio_base64': 'not base64!'}), None, 'not base64'),
+            (json.dumps({'method': 'play', 'audio_base64': ''}), None, 'empty'),
+            (json.dumps({'method': 'play', 'file': '/etc/passwd'}), None, 'expected'),
             (json.dumps({'method': 'say', 'text': 'hi', 'volume': 3}), None, 'expected'),
             ('hi', {'player': 'x'}, 'Configuration accepts only'),
+            ('hi', {'sounds': {'Bad Name': '/a.wav'}}, 'absolute file path'),
+            ('hi', {'sounds': {'deploy': 'relative.wav'}}, 'absolute file path'),
         ]:
-            answer = fake.call(say, body, config, key=fake.KEY)[0]
-            self.assertIn(reason, answer)
+            self.assertIn(reason, fake.call(say, body, config, key=fake.KEY)[0])
         self.assertEqual((self.ran(), self.server.requests), ([], []))
 
     def test_package_answers_help_without_a_key(self):
@@ -112,7 +153,7 @@ class Say(unittest.TestCase):
                            env={**os.environ, 'PATH': '/usr/bin:/bin'})
             result = subprocess.run([str(package / 'say.py')], text=True, capture_output=True, cwd=directory,
                                     env={'PATH': '/usr/bin:/bin', 'AGENT_BUS_ASK': 'help-json'}, timeout=5)
-            self.assertEqual(set(json.loads(result.stdout)['methods']), {'say'})
+            self.assertEqual(set(json.loads(result.stdout)['methods']), {'play', 'say', 'sounds'})
 
 
 if __name__ == '__main__':

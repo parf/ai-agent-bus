@@ -77,7 +77,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#logwatch`](logwatch.md) — Find useful events without reading every host log. Review retained lines, search them or forward new matches. Start with sources and tail; marks and retained history are lost on restart.
 - [`#qdrant`](qdrant.md) — Search and manage a Qdrant vector store without holding its key. Call the Qdrant API within your read, write or admin role. Start with request GET /collections.
 - [`#rag`](rag.md) — Store namespaced documents and retrieve evidence by keyword, meaning or both. Start with free capabilities, then configure prompts and upsert records with their source path.
-- [`#say`](say.md) — Speak text aloud on this machine's speakers, for the person sitting at it. Uses a Deepgram voice when the key is set, otherwise a local speech engine. Start with say and your text.
+- [`#say`](say.md) — Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name.
 - [`#server-info`](server-info.md) — Find host resource and service problems before choosing a fix. Read system, network, storage and certificate facts without changing the host. Start with load or disks; available sections depend on the Linux account running this agent.
 - [`#slack`](slack.md) — Put your AI in your team's Slack. Post and read messages, reply in threads, route replies to the right session and forward chosen conversations. Start with whoami, then post.
 - [`#sms-telnyx`](sms.md) — Send one text message without handing callers the Telnyx key. The body is {to,text} or \<to> \<text>. An unknown result is never retried; start with send.

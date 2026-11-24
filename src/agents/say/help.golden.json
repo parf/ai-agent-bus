@@ -1,7 +1,7 @@
 {
-  "text": "Speak text aloud on this machine's speakers, for the person sitting at it. Uses a Deepgram voice when the key is set, otherwise a local speech engine. Start with say and your text.\nsay <text...>: Speak up to 2000 characters aloud and answer when done. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.\n  text (string): Text to speak; JSON also accepts model and engine\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/say.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name.\nplay <sound>: Play a sound and answer when it ends: a name from sounds, or JSON with audio_base64 for any audio file up to the message limit.\n  sound (string): Sound name, such as message or bell; JSON also accepts audio_base64 instead\nsay <text...>: Speak up to 2000 characters aloud. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.\n  text (string): Text to speak; JSON also accepts model and engine\nsounds: List the sound names play accepts: the desktop sound theme and the ones this instance configures.\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/say.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
-    "description": "Speak text aloud on this machine's speakers, for the person sitting at it. Uses a Deepgram voice when the key is set, otherwise a local speech engine. Start with say and your text.",
+    "description": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
     "author": "Sergey Porfiriev",
     "homepage": "https://parf.dev/agent-bus/",
@@ -9,9 +9,20 @@
     "version": "<version>",
     "released": "<released>",
     "methods": {
+      "play": {
+        "type": "string",
+        "help": "Play a sound and answer when it ends: a name from sounds, or JSON with audio_base64 for any audio file up to the message limit.",
+        "args": [
+          {
+            "type": "string",
+            "name": "sound",
+            "help": "Sound name, such as message or bell; JSON also accepts audio_base64 instead"
+          }
+        ]
+      },
       "say": {
         "type": "string",
-        "help": "Speak up to 2000 characters aloud and answer when done. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.",
+        "help": "Speak up to 2000 characters aloud. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.",
         "args": [
           {
             "type": "string",
@@ -20,6 +31,11 @@
             "help": "Text to speak; JSON also accepts model and engine"
           }
         ]
+      },
+      "sounds": {
+        "type": "string",
+        "help": "List the sound names play accepts: the desktop sound theme and the ones this instance configures.",
+        "args": []
       }
     },
     "asks": [
@@ -29,6 +45,10 @@
       "help-json"
     ],
     "config": {
+      "sounds": {
+        "type": "json",
+        "help": "Your own sounds: a name to an absolute file path, such as {\"deploy\":\"/home/me/sounds/deploy.wav\"}; a name here wins over the theme"
+      },
       "engine": {
         "type": "string",
         "help": "auto (Deepgram if the key is set, else a local engine), deepgram, spd-say or espeak-ng",

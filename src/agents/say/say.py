@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Speak text aloud on this host's speakers: a Deepgram voice when the key is set, else a local engine."""
+"""Sound on this host's speakers: play a sound file, or speak text in a Deepgram voice or a local engine."""
+import base64
+import binascii
 import datetime
 import json
 import os
@@ -24,29 +26,52 @@ CEILING = 300.0
 PLAYERS = (['pw-play'], ['paplay'], ['aplay', '-q'])
 # Local engines speak through the host's audio themselves; each waits until it has finished.
 ENGINES = {'spd-say': ['spd-say', '-w'], 'espeak-ng': ['espeak-ng']}
+# The freedesktop sound theme every desktop ships: bell, complete, message, dialog-warning and the rest.
+THEME = Path('/usr/share/sounds/freedesktop/stereo')
 MODEL = re.compile(r'[a-z0-9][a-z0-9.-]{0,63}')
+NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
+METHODS = {'play': {'sound', 'audio_base64'}, 'say': {'text', 'model', 'engine'}, 'sounds': set()}
+
+
+def sounds(config):
+    """Every name play accepts, mapped to its file: the theme's, then the Configuration's, which win."""
+    found = {path.name.split('.')[0]: path for path in sorted(THEME.glob('*.og[ag]'))} if THEME.is_dir() else {}
+    for name, path in config.get('sounds', {}).items():
+        found[name] = Path(path)
+    return found
+
+
+def check(config):
+    if not isinstance(config, dict) or set(config) - {'engine', 'model', 'sounds'}:
+        raise ProxyError('Configuration accepts only engine, model and sounds')
+    named = config.get('sounds', {})
+    if not isinstance(named, dict) or not all(isinstance(k, str) and NAME.fullmatch(k) and isinstance(v, str) and v.startswith('/')
+                                              for k, v in named.items()):
+        raise ProxyError('Configuration sounds maps a name (a-z, 0-9, _ and -) to an absolute file path')
 
 
 def request(body, config):
-    if not isinstance(config, dict) or set(config) - {'engine', 'model'}:
-        raise ProxyError('Configuration accepts only engine and model')
+    """The call as (method, value): play a sound, say text, or list the sounds."""
+    check(config)
     if isinstance(body, str) and body.lstrip().startswith('{'):
         value = json.loads(body)
-        if not isinstance(value, dict) or value.get('method') != 'say' or set(value) - {'method', 'text', 'model', 'engine'}:
-            raise ProxyError('expected {"method":"say","text":...} with optional model and engine')
-    else:
-        value = {'text': body.removeprefix('say ') if isinstance(body, str) else None}
-    text, engine = value.get('text'), value.get('engine', config.get('engine', 'auto'))
-    model = value.get('model', config.get('model', 'aura-2-thalia-en'))
-    if not isinstance(text, str) or not text.strip():
-        raise ProxyError('say needs text')
-    if len(text) > MAX_TEXT:
-        raise ProxyError(f'text is {len(text)} characters; at most {MAX_TEXT} per call, so split it')
-    if engine not in ('auto', 'deepgram', *ENGINES):
-        raise ProxyError('engine is auto, deepgram, ' + ' or '.join(ENGINES))
-    if not isinstance(model, str) or not MODEL.fullmatch(model):
-        raise ProxyError('model is a Deepgram voice ID such as aura-2-thalia-en')
-    return text, engine, model
+        method = value.get('method') if isinstance(value, dict) else None
+        if method not in METHODS or set(value) - METHODS[method] - {'method'}:
+            raise ProxyError('expected {"method":"play","sound":...} or audio_base64, {"method":"say","text":...}, or {"method":"sounds"}')
+        return method, value
+    if not isinstance(body, str):
+        raise ProxyError('expected a sound name, text, or JSON')
+    word, _, rest = body.strip().partition(' ')
+    if word == 'sounds' and not rest:
+        return 'sounds', {}
+    if word == 'play':
+        return 'play', {'sound': rest.strip()}
+    if word == 'say':
+        return 'say', {'text': rest}
+    # A bare known sound name plays it; any other text is spoken.
+    if body.strip() in sounds(config):
+        return 'play', {'sound': body.strip()}
+    return 'say', {'text': body}
 
 
 def remaining(envelope):
@@ -59,10 +84,10 @@ def remaining(envelope):
     return left
 
 
-def run(argv, envelope, **kwargs):
+def run(argv, envelope):
     """Run one speaking or playing command to its end, inside the message deadline."""
     try:
-        result = subprocess.run(argv, capture_output=True, timeout=remaining(envelope), **kwargs)
+        result = subprocess.run(argv, capture_output=True, timeout=remaining(envelope))
     except subprocess.TimeoutExpired:
         raise TimeoutError() from None
     if result.returncode:
@@ -70,44 +95,90 @@ def run(argv, envelope, **kwargs):
         raise ProxyError(f'{argv[0]} failed ({result.returncode}): ' + (reason[-1][:200] if reason else 'no message'))
 
 
-def answer(envelope, config, key):
-    text, engine, model = request(envelope['body'], config)
-    if not os.environ.get('XDG_RUNTIME_DIR'):
-        raise ProxyError('no desktop audio session: run say in the user-account runner of the person at this machine, with its sandbox off')
+def player():
+    found = next((argv for argv in PLAYERS if shutil.which(argv[0])), None)
+    if found is None:
+        raise ProxyError('no audio player here: install pipewire-utils (pw-play), pulseaudio-utils (paplay) or alsa-utils (aplay)')
+    return found
+
+
+def play_bytes(audio, envelope):
+    argv = player()
+    with tempfile.NamedTemporaryFile(suffix='.audio', dir=os.environ.get('AGENT_BUS_WORK') or None) as file:
+        file.write(audio)
+        file.flush()
+        run([*argv, file.name], envelope)
+    return argv[0]
+
+
+def play(value, config, envelope):
+    if ('sound' in value) == ('audio_base64' in value):
+        raise ProxyError('play takes exactly one of sound (a name) and audio_base64')
+    if 'sound' in value:
+        name = value['sound']
+        known = sounds(config)
+        if not isinstance(name, str) or name not in known:
+            raise ProxyError(f'no sound named {str(name)[:64]!r}; ask for sounds to list them')
+        if not known[name].is_file():
+            raise ProxyError(f'sound {name!r} names {known[name]}, which is not a file here')
+        argv = player()
+        run([*argv, str(known[name])], envelope)
+        return {'played': name, 'player': argv[0]}
+    try:
+        audio = base64.b64decode(value['audio_base64'], validate=True)
+    except (binascii.Error, TypeError, ValueError):
+        raise ProxyError('audio_base64 is not base64') from None
+    if not audio:
+        raise ProxyError('audio_base64 is empty')
+    return {'played': f'{len(audio)} bytes', 'player': play_bytes(audio, envelope)}
+
+
+def speak(value, config, envelope, key):
+    text, engine = value.get('text'), value.get('engine', config.get('engine', 'auto'))
+    model = value.get('model', config.get('model', 'aura-2-thalia-en'))
+    if not isinstance(text, str) or not text.strip():
+        raise ProxyError('say needs text')
+    if len(text) > MAX_TEXT:
+        raise ProxyError(f'text is {len(text)} characters; at most {MAX_TEXT} per call, so split it')
+    if engine not in ('auto', 'deepgram', *ENGINES):
+        raise ProxyError('engine is auto, deepgram, ' + ' or '.join(ENGINES))
+    if not isinstance(model, str) or not MODEL.fullmatch(model):
+        raise ProxyError('model is a Deepgram voice ID such as aura-2-thalia-en')
     if engine == 'auto':
         engine = 'deepgram' if key else next((name for name, argv in ENGINES.items() if shutil.which(argv[0])), None)
         if engine is None:
             raise ProxyError('nothing can speak here: set DEEPGRAM_API_KEY, or install speech-dispatcher (spd-say) or espeak-ng')
-    started = time.monotonic()
-    if engine == 'deepgram':
-        if not key:
-            raise ProxyError('engine deepgram needs DEEPGRAM_API_KEY in this agent\'s private host env file')
-        player = next((argv for argv in PLAYERS if shutil.which(argv[0])), None)
-        if player is None:
-            raise ProxyError('no audio player here: install pipewire-utils (pw-play), pulseaudio-utils (paplay) or alsa-utils (aplay)')
-        audio = {}
-
-        def keep(_type, raw):
-            audio['wav'] = raw
-            return ''
-        refused = deepgram.call(envelope, key, '/v1/speak', {'model': model, 'encoding': 'linear16', 'container': 'wav'},
-                                json.dumps({'text': text}, ensure_ascii=False).encode(), 'application/json', keep,
-                                {'model': model, 'characters': len(text)}, limit=MAX_AUDIO, ceiling=CEILING)
-        if 'wav' not in audio:
-            return refused
-        with tempfile.NamedTemporaryFile(suffix='.wav', dir=os.environ.get('AGENT_BUS_WORK') or None) as file:
-            file.write(audio['wav'])
-            file.flush()
-            run([*player, file.name], envelope)
-        used = player[0]
-    else:
+    if engine != 'deepgram':
         argv = ENGINES[engine]
         if not shutil.which(argv[0]):
             raise ProxyError(f'engine {engine} is not installed here')
         run([*argv, '--', text] if engine == 'spd-say' else [*argv, text], envelope)
-        used = engine
-    return json.dumps({'spoken': True, 'engine': engine, 'player': used, 'characters': len(text),
-                       'seconds': round(time.monotonic() - started, 1)})
+        return {'spoken': len(text), 'engine': engine, 'player': engine}
+    if not key:
+        raise ProxyError('engine deepgram needs DEEPGRAM_API_KEY in this agent\'s private host env file')
+    player()
+    audio = {}
+
+    def keep(_type, raw):
+        audio['wav'] = raw
+        return ''
+    refused = deepgram.call(envelope, key, '/v1/speak', {'model': model, 'encoding': 'linear16', 'container': 'wav'},
+                            json.dumps({'text': text}, ensure_ascii=False).encode(), 'application/json', keep,
+                            {'model': model, 'characters': len(text)}, limit=MAX_AUDIO, ceiling=CEILING)
+    if 'wav' not in audio:
+        raise ProxyError(refused.removeprefix('error: '))
+    return {'spoken': len(text), 'engine': 'deepgram', 'player': play_bytes(audio['wav'], envelope)}
+
+
+def answer(envelope, config, key):
+    method, value = request(envelope['body'], config)
+    if method == 'sounds':
+        return json.dumps({'sounds': sorted(sounds(config))})
+    if not os.environ.get('XDG_RUNTIME_DIR'):
+        raise ProxyError('no desktop audio session: run say in the user-account runner of the person at this machine, with its sandbox off')
+    started = time.monotonic()
+    reply = play(value, config, envelope) if method == 'play' else speak(value, config, envelope, key)
+    return json.dumps({**reply, 'seconds': round(time.monotonic() - started, 1)})
 
 
 def main():
@@ -120,10 +191,10 @@ def main():
         raw = sys.stdin.buffer.read(8 << 20)
         output = answer(json.loads(raw), json.loads(os.environ.get('AGENT_BUS_CONFIG', '{}')), key)
     except TimeoutError:
-        output = 'error: speaking did not finish before the deadline'
+        output = 'error: playing did not finish before the deadline'
     except ProxyError as error:
         output = 'error: ' + redact(str(error), key)
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, AttributeError):
         output = 'error: invalid message or Configuration'
     print(output)
     return 0

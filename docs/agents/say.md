@@ -1,13 +1,16 @@
-# Say: speak aloud on this machine
+# Say: sound and speech on this machine
 
 📌 **TL;DR:**
 - **Problem:** an AI or a script on the bus cannot get the attention of the person at the desk; a notification is easy to miss.
-- **Outcome:** callers send text and this machine speaks it through its own speakers, in a Deepgram voice or a local one, and answers when it has finished.
-- **Start:** `agent-bus call '#say@node.example' 'The build is green.'` ([Try this first](#try-this-first)).
+- **Outcome:** callers play a sound or an audio file on this machine's speakers, or have text spoken in a Deepgram or local voice; the answer comes when it has finished.
+- **Start:** `agent-bus call '#say@node.example' message` ([Try this first](#try-this-first)).
 
 ## What it does
 
-- **Speak text aloud:** up to 2000 characters per call, played on this machine's speakers; the answer comes when speaking has ended (`say`).
+- **Play a sound:** a name from the desktop sound theme (`bell`, `message`, `complete`, `dialog-warning` and more), or one you configure (`play`).
+- **Play any audio file:** send it as base64, up to the message limit (`play`).
+- **List the sounds:** every name `play` accepts (`sounds`).
+- **Speak text aloud:** up to 2000 characters per call; text that is not a sound name is spoken (`say`).
 - **A natural voice:** with a Deepgram key, a Deepgram voice speaks; any Aura voice can be named.
 - **Works without a key:** speech-dispatcher (`spd-say`) or espeak-ng speaks instead, free and offline.
 - **One at a time:** calls queue, so two messages never talk over each other.
@@ -26,12 +29,17 @@ Use the complete name of your [enabled instance](#installing-it) in the commands
 
 ```sh
 agent-bus help '#say@node.example'
+agent-bus call '#say@node.example' sounds
+agent-bus call '#say@node.example' message
 agent-bus call '#say@node.example' 'The build is green.'
 ```
 
 ## Use examples
 
-- **Speak with the default voice:** send the text, or `say <text>`.
+- **Play a named sound:** send the name, or `play <name>`.
+- **Play your own file:** send `{"method":"play","audio_base64":"<base64>"}`; any format the player reads (WAV, OGG, FLAC, MP3).
+- **Name your own sounds:** set `sounds` in Configuration, then play them by name.
+- **Speak with the default voice:** send the text, or `say <text>`; `say` is needed only for text that is also a sound name.
 - **Pick a voice:** send `{"method":"say","text":"...","model":"aura-2-orion-en"}`.
 - **Use the free local voice:** send `{"method":"say","text":"...","engine":"espeak-ng"}`.
 - **Hear about important mail:** subscribe an AI to [IMAP](imap.md#what-it-does) and have it call `#say` for urgent messages.
@@ -41,12 +49,13 @@ agent-bus call '#say@node.example' 'The build is green.'
 - Say is included in the installed agent bundle; no build or package copy is needed.
 - Enable `say` in the user-account runner's [inventory](../runner/configuration.md#inventory) with `"sandbox": "off"`, then reload that runner.
 - For the Deepgram voice, put `DEEPGRAM_API_KEY` in the instance's [private host env file](../runner/configuration.md#environment-files), owned by the runner account with mode 0600.
-- Ask for help to check the instance, then send one short sentence.
+- Ask for help to check the instance, then play `message`.
 
 ## Configuration
 
 | Field | Default | |
 |---|---|---|
+| `sounds` | none | Your own sounds: a name (a–z, 0–9, `_`, `-`) to an absolute file path; a name here wins over the theme |
 | `engine` | `auto` | `auto` uses Deepgram when the key is set, else the first local engine found; or `deepgram`, `spd-say`, `espeak-ng` |
 | `model` | `aura-2-thalia-en` | The Deepgram voice |
 
@@ -64,12 +73,13 @@ agent-bus call '#say@node.example' 'The build is green.'
 
 | If you see… | Do this |
 |---|---|
+| `error: no sound named '<name>'; …` | Ask for `sounds` and use a listed name |
 | `error: no desktop audio session: …` | Run `say` in the user-account runner of the person at the machine, with its sandbox off |
 | `error: nothing can speak here: …` | Set `DEEPGRAM_API_KEY`, or install speech-dispatcher or espeak-ng |
 | `error: no audio player here: …` | Install `pw-play`, `paplay` or `aplay` |
 | `error: <player> failed (<code>): <reason>` | The sound server refused; check that the desktop session is running |
 | `error: <status> <provider message>` | Deepgram refused; its reason follows the status |
-| `error: speaking did not finish before the deadline` | Send shorter text, or a longer deadline |
+| `error: playing did not finish before the deadline` | Send shorter text or audio, or a longer deadline |
 
 ## Warnings and alerts
 
@@ -86,9 +96,10 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <summary>Engines, players and limits</summary>
 
 - Deepgram: one POST to `https://api.deepgram.com/v1/speak` for a WAV, with the key in a `Token` header; the first of `pw-play`, `paplay` or `aplay` plays it from a temporary file that is deleted afterwards.
+- Sounds: the freedesktop theme in `/usr/share/sounds/freedesktop/stereo`, then Configuration `sounds`; sent audio goes to a temporary file that is deleted afterwards.
 - Local engines: `spd-say -w` or `espeak-ng`, which speak through the sound server themselves.
-- One call at a time; text is at most 2000 characters; speaking ends before the message deadline, capped at five minutes.
-- The answer is JSON: `spoken`, `engine`, `player`, `characters` and `seconds`.
+- One call at a time; text is at most 2000 characters; playing ends before the message deadline, capped at five minutes.
+- The answer is JSON: `played` and `player` for a sound; `spoken` (characters), `engine` and `player` for speech; `seconds` for both.
 - Logs hold only the model, the character count, byte counts and status, never the text; provider echoes of the key are masked.
 
 </details>
