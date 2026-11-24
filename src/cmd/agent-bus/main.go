@@ -448,6 +448,9 @@ func send(args []string) error {
 // call names its own inbox as the reply route, and the daemon holds the answer
 // for this filtered read instead of the push adapter's
 // (docs/04-messaging.md#one-reader-per-inbox).
+// callStdinMax bounds a body read from stdin; the daemon refuses a larger message anyway.
+const callStdinMax = 8 << 20
+
 func callVerb(args []string) error {
 	pos, flags, err := splitJoined(args, true, "tagged")
 	if err := only(flags, err, "topic", "tag", "tagged", "wait", "help", "mcp", "help-config", "help-secret", "help-json", "status", "body"); err != nil {
@@ -467,6 +470,18 @@ func callVerb(args []string) error {
 	if ask == "" && len(pos) < 2 {
 		return fmt.Errorf("call wants <to> and text")
 	}
+	text := strings.Join(pos[1:], " ")
+	if ask == "" && len(pos) == 2 && pos[1] == "-" {
+		// `call <to> -` sends stdin as the body, as its usage says: a body too long for one argument, such as base64 audio.
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, callStdinMax+1))
+		if err != nil {
+			return fmt.Errorf("reading the body from stdin: %w", err)
+		}
+		if len(raw) > callStdinMax {
+			return fmt.Errorf("a body read from stdin is at most %d bytes", callStdinMax)
+		}
+		text = string(raw)
+	}
 	topic, tag := flags["topic"], flags["tag"]
 	if topic == "" {
 		topic = "call"
@@ -479,7 +494,7 @@ func callVerb(args []string) error {
 	if err := callAddress(ctx); err != nil {
 		return err
 	}
-	body, err := callTarget(ctx, protocol.Envelope{To: pos[0], Topic: topic, Tag: tag, Body: strings.Join(pos[1:], " "), Ask: ask}, wait, os.Stderr)
+	body, err := callTarget(ctx, protocol.Envelope{To: pos[0], Topic: topic, Tag: tag, Body: text, Ask: ask}, wait, os.Stderr)
 	if err != nil {
 		return err
 	}
