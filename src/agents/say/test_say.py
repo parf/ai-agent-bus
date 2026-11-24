@@ -50,14 +50,19 @@ class Say(unittest.TestCase):
     def ran(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def reply(self, body, config=None, key=''):
+        answer = fake.call(say, body, config, key=key)[0]
+        self.assertFalse(answer.startswith('error:'), answer)
+        return json.loads(answer)
+
     def heard(self):
         return Path(str(self.log) + '.audio').read_bytes()
 
     def test_a_sound_name_plays_its_theme_file(self):
         self.stub('pw-play', copy=True)
         for body in ['message', 'play message', json.dumps({'method': 'play', 'sound': 'message'})]:
-            reply = json.loads(fake.call(say, body, key=fake.KEY)[0])
-            self.assertEqual((reply['played'], reply['player']), ('message', 'pw-play'))
+            reply = self.reply(body, key=fake.KEY)
+            self.assertEqual((reply.get('played'), reply['player']), ('message', 'pw-play'))
             self.assertEqual(self.ran()[-1], f'pw-play {self.theme}/message.oga')
             self.assertEqual(self.heard(), b'OggSmessage')
         self.assertEqual(self.server.requests, [])
@@ -67,9 +72,9 @@ class Say(unittest.TestCase):
         own = self.dir / 'mine.wav'
         own.write_bytes(b'RIFFmine')
         config = {'sounds': {'bell': str(own), 'deploy': str(own)}}
-        fake.call(say, 'bell', config, key='')
+        self.assertEqual(self.reply('bell', config)['played'], 'bell')
         self.assertEqual(self.heard(), b'RIFFmine')
-        self.assertEqual(json.loads(fake.call(say, 'sounds', config, key='')[0]), {'sounds': ['bell', 'deploy', 'message']})
+        self.assertEqual(self.reply('sounds', config), {'sounds': ['bell', 'deploy', 'message']})
         self.assertIn('not a file here', fake.call(say, 'play gone', {'sounds': {'gone': '/no/such.wav'}}, key='')[0])
 
     def test_sent_audio_is_played_as_sent(self):
