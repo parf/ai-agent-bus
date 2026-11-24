@@ -300,6 +300,16 @@
         "src/agents/shared/provider_http.py"
       ]
     },
+    "agent_tts": {
+      "tags": "L",
+      "paths": [
+        "src/agents/tts/",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/provider_http.py",
+        "src/agents/shared/deepgram.py",
+        "src/agents/shared/deepgram_fake.py"
+      ]
+    },
     "agent_say": {
       "tags": "L",
       "paths": [
@@ -476,8 +486,9 @@
         "src/agents/imap/package.sh",
         "src/agents/qdrant/package.sh",
         "src/agents/rag/package.sh",
-        "src/agents/say/package.sh",
+        "src/agents/tts/package.sh",
         "src/agents/slack/package.sh",
+        "src/agents/say/package.sh",
         "src/agents/sms-telnyx/package.sh",
         "src/agents/smtp/package.sh",
         "src/agents/telegram/package.sh",
@@ -966,6 +977,22 @@
           "agents/voyage",
           "-p",
           "test_voyage.py",
+          "-v"
+        ]
+      }
+    ],
+    "agent_tts": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/tts",
+          "-p",
+          "test_tts.py",
           "-v"
         ]
       }

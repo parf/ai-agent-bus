@@ -36,7 +36,7 @@ agent-bus call '#transcribe@node.example' 'https://dpgr.am/spacewalk.wav'
 - **Transcribe a local file:** send `{"method":"transcribe","audio_base64":"<base64>","content_type":"audio/mpeg"}`.
 - **Split a call by speaker:** add `"diarize":true`; the answer adds `paragraphs`.
 - **Fix the language:** add `"language":"en-US"`, or `"multi"`.
-- **Close the loop:** [Say](say.md#what-it-does) speaks the answer an AI writes from this text.
+- **Close the loop:** [TTS](tts.md#what-it-does) speaks the answer an AI writes from this text.
 
 ## Installing it
 

@@ -24,22 +24,22 @@ def message(status, raw, key):
     return provider_error(status, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)[:500])
 
 
-def call(envelope, key, path, query, payload, content_type, shape, log):
-    """POST payload to path?query once; shape(status, content_type, raw) turns a 2xx answer into the reply."""
+def call(envelope, key, path, query, payload, content_type, shape, log, limit=MAX_BYTES, ceiling=60.0):
+    """POST payload to path?query once; shape(content_type, raw) turns a 2xx answer of at most limit bytes into the reply."""
     timer = connection = None
     status, received = 'invalid', 0
     try:
-        timer, remaining = arm_deadline(envelope)
+        timer, remaining = arm_deadline(envelope, ceiling)
         connection = connect(urllib.parse.urlsplit(ORIGIN), remaining)
         # One POST, no redirects and no retry, even on an uncertain result.
         connection.request('POST', path + '?' + urllib.parse.urlencode(query), payload,
                            {'Authorization': 'Token ' + key, 'Content-Type': content_type})
         response = connection.getresponse()
         status = response.status
-        raw = response.read(MAX_BYTES + 1)
+        raw = response.read(limit + 1)
         received = len(raw)
-        if received > MAX_BYTES:
-            raise ProxyError('provider answer exceeds 1048576 bytes')
+        if received > limit:
+            raise ProxyError(f'provider answer exceeds {limit} bytes')
         if status >= 300:
             return message(status, raw, key)
         return shape(response.getheader('Content-Type', ''), raw)

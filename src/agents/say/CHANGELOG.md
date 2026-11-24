@@ -2,4 +2,4 @@
 
 ## 1.0.0
 
-First release: speaks text into an audio file through Deepgram, without giving callers the key.
+First release: speaks text aloud on the host's speakers, in a Deepgram voice or through a local engine.

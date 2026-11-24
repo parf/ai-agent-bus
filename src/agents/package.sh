@@ -9,6 +9,7 @@ dest=$(realpath "$dest")
 "$here/telegram/package.sh" "$dest/agents/telegram"
 "$here/ai/package.sh" "$dest/agents/ai"
 "$here/voyage/package.sh" "$dest/agents/voyage"
+"$here/tts/package.sh" "$dest/agents/tts"
 "$here/say/package.sh" "$dest/agents/say"
 "$here/transcribe/package.sh" "$dest/agents/transcribe"
 "$here/qdrant/package.sh" "$dest/agents/qdrant"

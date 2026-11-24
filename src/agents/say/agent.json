@@ -1,11 +1,11 @@
 {
-  "description": "Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.",
+  "description": "Speak text aloud on this machine's speakers, for the person sitting at it. Uses a Deepgram voice when the key is set, otherwise a local speech engine. Start with say and your text.",
   "version": "1.0.0",
   "released": "2026-11-24",
   "command": "./say.py",
   "form": "json",
-  "processes": "0..3",
-  "deadline": "60s",
+  "processes": "0..1",
+  "deadline": "300s",
   "needs": {
     "network": [
       "api.deepgram.com"
@@ -21,28 +21,28 @@
     "json"
   ],
   "methods": {
-    "speak": {
-      "help": "Speak up to 2000 characters. Send the text, or JSON that also names a voice model and an encoding: mp3, opus, flac, aac or wav.",
+    "say": {
+      "help": "Speak up to 2000 characters aloud and answer when done. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.",
       "args": [
         {
           "name": "text",
           "type": "string",
           "rest": true,
-          "help": "Text to speak; JSON also accepts model and encoding"
+          "help": "Text to speak; JSON also accepts model and engine"
         }
       ]
     }
   },
   "config": {
+    "engine": {
+      "type": "string",
+      "help": "auto (Deepgram if the key is set, else a local engine), deepgram, spd-say or espeak-ng",
+      "default": "auto"
+    },
     "model": {
       "type": "string",
-      "help": "Default Deepgram voice",
+      "help": "Deepgram voice",
       "default": "aura-2-thalia-en"
-    },
-    "encoding": {
-      "type": "string",
-      "help": "Default audio encoding: mp3, opus, flac, aac or wav",
-      "default": "mp3"
     }
   }
 }

@@ -1,0 +1,48 @@
+{
+  "description": "Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.",
+  "version": "1.0.0",
+  "released": "2026-11-24",
+  "command": "./tts.py",
+  "form": "json",
+  "processes": "0..3",
+  "deadline": "60s",
+  "needs": {
+    "network": [
+      "api.deepgram.com"
+    ]
+  },
+  "tags": [],
+  "license": "LicenseRef-PolyForm-Strict-1.0.0",
+  "author": "Sergey Porfiriev",
+  "homepage": "https://parf.dev/agent-bus/",
+  "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/tts.md",
+  "body_formats": [
+    "text",
+    "json"
+  ],
+  "methods": {
+    "speak": {
+      "help": "Speak up to 2000 characters. Send the text, or JSON that also names a voice model and an encoding: mp3, opus, flac, aac or wav.",
+      "args": [
+        {
+          "name": "text",
+          "type": "string",
+          "rest": true,
+          "help": "Text to speak; JSON also accepts model and encoding"
+        }
+      ]
+    }
+  },
+  "config": {
+    "model": {
+      "type": "string",
+      "help": "Default Deepgram voice",
+      "default": "aura-2-thalia-en"
+    },
+    "encoding": {
+      "type": "string",
+      "help": "Default audio encoding: mp3, opus, flac, aac or wav",
+      "default": "mp3"
+    }
+  }
+}

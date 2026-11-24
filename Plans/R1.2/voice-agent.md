@@ -4,7 +4,7 @@
 
 ## Why
 
-- [Say](../../docs/agents/say.md#what-it-does) and [Transcribe](../../docs/agents/transcribe.md#what-it-does) handle one file per call. A conversation needs turn-taking, barge-in and answers within a second, which file calls cannot give.
+- [TTS](../../docs/agents/tts.md#what-it-does) and [Transcribe](../../docs/agents/transcribe.md#what-it-does) handle one file per call. A conversation needs turn-taking, barge-in and answers within a second, which file calls cannot give.
 - Deepgram's Voice Agent API runs listen, think and speak as one live session, with function calls for tools ([playground](https://playground.deepgram.com/voice-agent)).
 - The bus already has what the tools need: named agents behind an ACL. A function call becomes a bus call made as the voice agent, so its grants bound what a caller can make it do.
 
@@ -17,7 +17,7 @@
 | Tools | Each function names a bus agent and method; the agent's answer is what the AI may say. Nothing is invented: a refusal is spoken as a refusal |
 | Ways in | A browser or desktop microphone first; a phone line through a carrier is a [question](QUESTIONS.md#open-questions) |
 | Cost | Paid per minute from the Deepgram balance; the account holds $200 of credits (owner, 2026-11-24) |
-| Key | The same `DEEPGRAM_API_KEY` as Say and Transcribe, in the instance's private host env file |
+| Key | The same `DEEPGRAM_API_KEY` as TTS, Say and Transcribe, in the instance's private host env file |
 
 ## Worked example: a credit-union phone line
 
@@ -53,7 +53,7 @@ Today is Tuesday, November 24, 2026.
 
 ## What the first trial showed
 
-A Say file read back through Transcribe on 2026-11-24 heard "This is Morgan" as "This is Morton". Names and account words need Deepgram's key-term hints, or the read-back the sample already asks for.
+A TTS file read back through Transcribe on 2026-11-24 heard "This is Morgan" as "This is Morton". Names and account words need Deepgram's key-term hints, or the read-back the sample already asks for.
 
 ## Google Voice
 

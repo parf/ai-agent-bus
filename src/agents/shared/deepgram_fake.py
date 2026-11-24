@@ -56,11 +56,11 @@ def start(case, module, payload, content_type):
     return server
 
 
-def call(module, body, config=None, deadline=None):
+def call(module, body, config=None, deadline=None, key=KEY):
     log = io.StringIO()
     with contextlib.redirect_stderr(log):
         try:
-            answer = module.answer({'body': body, 'deadline': deadline}, config or {}, KEY)
+            answer = module.answer({'body': body, 'deadline': deadline}, config or {}, key)
         except module.ProxyError as error:
             answer = 'error: ' + str(error)
     return answer, log.getvalue()

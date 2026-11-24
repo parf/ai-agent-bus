@@ -42,7 +42,7 @@ ENFORCED = ['docs/runner/%s.md' % name for name in (
     '00-overview', '01-identity-and-authority', '02-access', '02-access-remote', '03-records', '03-records-agent',
     '03-records-channel', '03-records-kv', '03-records-resource', '03-records-service', '04-messaging', '05-discovery')] + [
     'docs/agents/%s.md' % name for name in (
-    'ai', 'fetch', 'git', 'git-autopull', 'qdrant', 'rag', 'say', 'server-info', 'systemd', 'transcribe', 'voyage',
+    'ai', 'fetch', 'git', 'git-autopull', 'qdrant', 'rag', 'say', 'server-info', 'systemd', 'transcribe', 'tts', 'voyage',
     'README', 'bus', 'sms', 'smtp', 'tmux-sessions', 'webhook',
     'dbsync', 'debug', 'eventlog', 'filescan', 'imap', 'logwatch', 'slack', 'subscriptions', 'telegram')]
 

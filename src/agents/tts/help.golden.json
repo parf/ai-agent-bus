@@ -1,0 +1,60 @@
+{
+  "text": "Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.\nspeak <text...>: Speak up to 2000 characters. Send the text, or JSON that also names a voice model and an encoding: mp3, opus, flac, aac or wav.\n  text (string): Text to speak; JSON also accepts model and encoding\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/tts.md\nMore: agent-bus help <name> config | secret | json",
+  "json": {
+    "description": "Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.",
+    "license": "LicenseRef-PolyForm-Strict-1.0.0",
+    "author": "Sergey Porfiriev",
+    "homepage": "https://parf.dev/agent-bus/",
+    "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/tts.md",
+    "version": "<version>",
+    "released": "<released>",
+    "methods": {
+      "speak": {
+        "type": "string",
+        "help": "Speak up to 2000 characters. Send the text, or JSON that also names a voice model and an encoding: mp3, opus, flac, aac or wav.",
+        "args": [
+          {
+            "type": "string",
+            "name": "text",
+            "rest": true,
+            "help": "Text to speak; JSON also accepts model and encoding"
+          }
+        ]
+      }
+    },
+    "asks": [
+      "help",
+      "help-config",
+      "help-secret",
+      "help-json"
+    ],
+    "config": {
+      "model": {
+        "type": "string",
+        "help": "Default Deepgram voice",
+        "default": "aura-2-thalia-en"
+      },
+      "encoding": {
+        "type": "string",
+        "help": "Default audio encoding: mp3, opus, flac, aac or wav",
+        "default": "mp3"
+      }
+    },
+    "secrets": [
+      {
+        "name": "DEEPGRAM_API_KEY",
+        "help": "Deepgram API key, required. Set only in runner/tts/env on the host, never bus Secret or Configuration.",
+        "required": true,
+        "has_default": false
+      }
+    ],
+    "body_formats": [
+      "text",
+      "json"
+    ],
+    "hidden_methods": {
+      "count": 0,
+      "roles": []
+    }
+  }
+}
