@@ -1,6 +1,6 @@
 # say changelog
 
-## Unreleased
+## 1.0.1
 
 - `devices` lists the audio outputs; Configuration `device` plays on one of them, through `pw-play --target` or `paplay --device`.
 - espeak-ng renders to a WAV that the player plays, so it reaches the chosen device; it is now tried before `spd-say`.
