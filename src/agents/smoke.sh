@@ -209,33 +209,15 @@ agent_voyage() {
   else skipped=$((skipped+1)); fi
 }
 
-agent_tts() {
+agent_speech() {
   if normal; then
-    sec "TTS: Deepgram text to speech and private provider credential"
-    local out rc
-    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/tts -p 'test_*.py' -v 2>&1); rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "TTS transport, bounds and key secrecy" "$rc"
-  else skipped=$((skipped+1)); fi
-}
-
-agent_say() {
-  if normal; then
-    sec "Say: speak on the host, with stub players and engines"
-    local out rc
-    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/say -p 'test_*.py' -v 2>&1); rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "Say engines, players, refusals and key secrecy" "$rc"
-  else skipped=$((skipped+1)); fi
-}
-
-agent_transcribe() {
-  if normal; then
-    sec "Transcribe: Deepgram speech to text and private provider credential"
-    local out rc
-    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/transcribe -p 'test_*.py' -v 2>&1); rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "Transcribe transport, bounds and key secrecy" "$rc"
+    sec "Speech: TTS and Transcribe through Deepgram, Say on the host with stub players and engines"
+    local out rc a
+    for a in tts transcribe say; do
+      out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/$a -p 'test_*.py' -v 2>&1); rc=$?
+      echo "$out" | sed 's/^/  /'
+      ok_exit "$a: transport, bounds, refusals and key secrecy" "$rc"
+    done
   else skipped=$((skipped+1)); fi
 }
 

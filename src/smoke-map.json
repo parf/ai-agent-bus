@@ -300,30 +300,12 @@
         "src/agents/shared/provider_http.py"
       ]
     },
-    "agent_tts": {
+    "agent_speech": {
       "tags": "L",
       "paths": [
         "src/agents/tts/",
-        "src/agents/shared/metadata.py",
-        "src/agents/shared/provider_http.py",
-        "src/agents/shared/deepgram.py",
-        "src/agents/shared/deepgram_fake.py"
-      ]
-    },
-    "agent_say": {
-      "tags": "L",
-      "paths": [
-        "src/agents/say/",
-        "src/agents/shared/metadata.py",
-        "src/agents/shared/provider_http.py",
-        "src/agents/shared/deepgram.py",
-        "src/agents/shared/deepgram_fake.py"
-      ]
-    },
-    "agent_transcribe": {
-      "tags": "L",
-      "paths": [
         "src/agents/transcribe/",
+        "src/agents/say/",
         "src/agents/shared/metadata.py",
         "src/agents/shared/provider_http.py",
         "src/agents/shared/deepgram.py",
@@ -981,7 +963,7 @@
         ]
       }
     ],
-    "agent_tts": [
+    "agent_speech": [
       {
         "argv": [
           "python3",
@@ -995,25 +977,7 @@
           "test_tts.py",
           "-v"
         ]
-      }
-    ],
-    "agent_say": [
-      {
-        "argv": [
-          "python3",
-          "-B",
-          "-m",
-          "unittest",
-          "discover",
-          "-s",
-          "agents/say",
-          "-p",
-          "test_say.py",
-          "-v"
-        ]
-      }
-    ],
-    "agent_transcribe": [
+      },
       {
         "argv": [
           "python3",
@@ -1025,6 +989,20 @@
           "agents/transcribe",
           "-p",
           "test_transcribe.py",
+          "-v"
+        ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/say",
+          "-p",
+          "test_say.py",
           "-v"
         ]
       }
