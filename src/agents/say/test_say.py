@@ -42,8 +42,11 @@ class Say(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def stub(self, name, rc=0, copy=False):
-        # A player stub copies the file it was given, so a test can check the bytes that would have been heard.
-        keep = '/bin/cp "$1" "$STUB_LOG.audio"; ' if copy else ''
+        # A player stub copies the file it was given (its last argument), so a test can check the bytes that
+        # would have been heard; the espeak-ng stub writes a WAV where -w names it.
+        keep = 'for last; do :; done; /bin/cp "$last" "$STUB_LOG.audio"; ' if copy else ''
+        if name == 'espeak-ng':
+            keep = 'printf RIFFespeak >"$2"; '
         (self.bin / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"$STUB_LOG"\n{keep}echo stub failure >&2\nexit {rc}\n')
         (self.bin / name).chmod(0o755)
 
@@ -101,16 +104,52 @@ class Say(unittest.TestCase):
         self.assertEqual(json.loads(self.server.requests[-1][3]), {'text': 'message'})
 
     def test_without_the_key_a_local_engine_speaks_and_deepgram_is_not_called(self):
-        self.stub('espeak-ng')
-        reply = json.loads(fake.call(say, 'say Hello there', key='')[0])
-        self.assertEqual((reply['engine'], reply['player']), ('espeak-ng', 'espeak-ng'))
-        self.assertEqual(self.ran(), ['espeak-ng Hello there'])
         self.stub('spd-say')
-        fake.call(say, 'Hi', key='')
+        self.assertEqual(self.reply('Hi')['engine'], 'spd-say')
+        self.assertEqual(self.ran(), ['spd-say -w -- Hi'])
+        # espeak-ng is preferred: it renders a WAV that the player sends to the chosen device.
+        self.stub('espeak-ng')
+        self.stub('pw-play', copy=True)
+        reply = self.reply('say Hello there', {'device': 'bose.analog-5.1'})
+        self.assertEqual((reply['engine'], reply['player']), ('espeak-ng', 'pw-play'))
+        spoke, played = self.ran()[-2:]
+        self.assertRegex(spoke, r'^espeak-ng -w \S+\.wav -- Hello there$')
+        self.assertEqual(played, f'pw-play --target=bose.analog-5.1 {spoke.split()[2]}')
+        self.assertEqual(self.heard(), b'RIFFespeak')
+        self.reply(json.dumps({'method': 'say', 'text': 'Hi', 'engine': 'spd-say'}), key=fake.KEY)
         self.assertEqual(self.ran()[-1], 'spd-say -w -- Hi')
-        fake.call(say, json.dumps({'method': 'say', 'text': 'Hi', 'engine': 'espeak-ng'}), key=fake.KEY)
-        self.assertEqual(self.ran()[-1], 'espeak-ng Hi')
         self.assertEqual(self.server.requests, [])
+
+    def test_a_configured_device_is_where_every_player_plays(self):
+        device = 'alsa_output.usb-Bose_Corporation_Bose_USB_Audio-00.analog-surround-51'
+        self.stub('pw-play', copy=True)
+        self.reply('bell', {'device': device})
+        self.assertEqual(self.ran()[-1], f'pw-play --target={device} {self.theme}/bell.oga')
+        self.reply('Hello', {'device': device}, key=fake.KEY)
+        self.assertTrue(self.ran()[-1].startswith(f'pw-play --target={device} '), self.ran()[-1])
+        self.assertEqual(self.heard(), WAV)
+        (self.bin / 'pw-play').unlink()
+        self.stub('paplay', copy=True)
+        self.reply('bell', {'device': device})
+        self.assertEqual(self.ran()[-1], f'paplay --device={device} {self.theme}/bell.oga')
+        # aplay cannot name a desktop output: with a device set it is refused, not used on the default.
+        (self.bin / 'paplay').unlink()
+        self.stub('aplay')
+        self.assertIn('chosen device needs', fake.call(say, 'bell', {'device': device}, key='')[0])
+        self.assertEqual(self.reply('bell', {'device': ''})['player'], 'aplay')
+        self.assertEqual(self.ran()[-1], f'aplay -q {self.theme}/bell.oga')
+
+    def test_devices_lists_the_outputs_and_the_default(self):
+        (self.bin / 'pactl').write_text('#!/bin/sh\ncase "$*" in\n'
+                                        '"list short sinks") printf \'65\\thdmi.lg\\tPipeWire\\ts32le 2ch 48000Hz\\tRUNNING\\n'
+                                        '139\\tbose.analog-5.1\\tPipeWire\\ts32le 6ch 48000Hz\\tSUSPENDED\\n\' ;;\n'
+                                        '"get-default-sink") echo hdmi.lg ;;\nesac\n')
+        (self.bin / 'pactl').chmod(0o755)
+        for body in ['devices', json.dumps({'method': 'devices'})]:
+            self.assertEqual(self.reply(body), {'default': 'hdmi.lg', 'devices': [
+                {'name': 'hdmi.lg', 'state': 'RUNNING'}, {'name': 'bose.analog-5.1', 'state': 'SUSPENDED'}]})
+        (self.bin / 'pactl').unlink()
+        self.assertIn('needs pactl', fake.call(say, 'devices', key='')[0])
 
     def test_missing_pieces_are_refused_by_name(self):
         self.assertIn('no audio player here', fake.call(say, 'bell', key='')[0])
@@ -147,6 +186,8 @@ class Say(unittest.TestCase):
             ('hi', {'player': 'x'}, 'Configuration accepts only'),
             ('hi', {'sounds': {'Bad Name': '/a.wav'}}, 'absolute file path'),
             ('hi', {'sounds': {'deploy': 'relative.wav'}}, 'absolute file path'),
+            ('hi', {'device': '--volume=9'}, 'output name from devices'),
+            ('hi', {'device': 'a b'}, 'output name from devices'),
         ]:
             self.assertIn(reason, fake.call(say, body, config, key=fake.KEY)[0])
         self.assertEqual((self.ran(), self.server.requests), ([], []))
@@ -158,7 +199,7 @@ class Say(unittest.TestCase):
                            env={**os.environ, 'PATH': '/usr/bin:/bin'})
             result = subprocess.run([str(package / 'say.py')], text=True, capture_output=True, cwd=directory,
                                     env={'PATH': '/usr/bin:/bin', 'AGENT_BUS_ASK': 'help-json'}, timeout=5)
-            self.assertEqual(set(json.loads(result.stdout)['methods']), {'play', 'say', 'sounds'})
+            self.assertEqual(set(json.loads(result.stdout)['methods']), {'play', 'say', 'sounds', 'devices'})
 
 
 if __name__ == '__main__':

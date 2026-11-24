@@ -1,5 +1,10 @@
 # say changelog
 
+## Unreleased
+
+- `devices` lists the audio outputs; Configuration `device` plays on one of them, through `pw-play --target` or `paplay --device`.
+- espeak-ng renders to a WAV that the player plays, so it reaches the chosen device; it is now tried before `spd-say`.
+
 ## 1.0.0
 
 First release: plays a named sound or an audio file on the host's speakers, and speaks text in a Deepgram voice or through a local engine.

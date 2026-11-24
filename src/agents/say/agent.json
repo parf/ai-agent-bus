@@ -1,5 +1,5 @@
 {
-  "description": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name.",
+  "description": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name; devices picks the speaker.",
   "version": "1.0.0",
   "released": "2026-11-24",
   "command": "./say.py",
@@ -45,6 +45,10 @@
     "sounds": {
       "help": "List the sound names play accepts: the desktop sound theme and the ones this instance configures.",
       "args": []
+    },
+    "devices": {
+      "help": "List the audio outputs a device setting may name, with the current default; use when sound comes out of the wrong speaker or none.",
+      "args": []
     }
   },
   "config": {
@@ -61,6 +65,10 @@
       "type": "string",
       "help": "Deepgram voice",
       "default": "aura-2-thalia-en"
+    },
+    "device": {
+      "type": "string",
+      "help": "Output to play on, a name from devices, such as a USB speaker when the default is a muted monitor; empty plays on the default. spd-say ignores it"
     }
   }
 }

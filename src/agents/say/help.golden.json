@@ -1,7 +1,7 @@
 {
-  "text": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name.\nplay <sound>: Play a sound and answer when it ends: a name from sounds, or JSON with audio_base64 for any audio file up to the message limit.\n  sound (string): Sound name, such as message or bell; JSON also accepts audio_base64 instead\nsay <text...>: Speak up to 2000 characters aloud. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.\n  text (string): Text to speak; JSON also accepts model and engine\nsounds: List the sound names play accepts: the desktop sound theme and the ones this instance configures.\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/say.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name; devices picks the speaker.\nplay <sound>: Play a sound and answer when it ends: a name from sounds, or JSON with audio_base64 for any audio file up to the message limit.\n  sound (string): Sound name, such as message or bell; JSON also accepts audio_base64 instead\nsay <text...>: Speak up to 2000 characters aloud. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.\n  text (string): Text to speak; JSON also accepts model and engine\nsounds: List the sound names play accepts: the desktop sound theme and the ones this instance configures.\ndevices: List the audio outputs a device setting may name, with the current default; use when sound comes out of the wrong speaker or none.\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/say.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
-    "description": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name.",
+    "description": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name; devices picks the speaker.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
     "author": "Sergey Porfiriev",
     "homepage": "https://parf.dev/agent-bus/",
@@ -36,6 +36,11 @@
         "type": "string",
         "help": "List the sound names play accepts: the desktop sound theme and the ones this instance configures.",
         "args": []
+      },
+      "devices": {
+        "type": "string",
+        "help": "List the audio outputs a device setting may name, with the current default; use when sound comes out of the wrong speaker or none.",
+        "args": []
       }
     },
     "asks": [
@@ -58,6 +63,10 @@
         "type": "string",
         "help": "Deepgram voice",
         "default": "aura-2-thalia-en"
+      },
+      "device": {
+        "type": "string",
+        "help": "Output to play on, a name from devices, such as a USB speaker when the default is a muted monitor; empty plays on the default. spd-say ignores it"
       }
     },
     "secrets": [

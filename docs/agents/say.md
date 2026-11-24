@@ -10,9 +10,10 @@
 - **Play a sound:** a name from the desktop sound theme (`bell`, `message`, `complete`, `dialog-warning` and more), or one you configure (`play`).
 - **Play any audio file:** send it as base64, up to the message limit (`play`).
 - **List the sounds:** every name `play` accepts (`sounds`).
+- **Pick the speaker:** list the outputs (`devices`) and set `device`, so sound reaches a USB speaker even when the default output is a muted monitor.
 - **Speak text aloud:** up to 2000 characters per call; text that is not a sound name is spoken (`say`).
 - **A natural voice:** with a Deepgram key, a Deepgram voice speaks; any Aura voice can be named.
-- **Works without a key:** speech-dispatcher (`spd-say`) or espeak-ng speaks instead, free and offline.
+- **Works without a key:** espeak-ng or speech-dispatcher (`spd-say`) speaks instead, free and offline.
 - **One at a time:** calls queue, so two messages never talk over each other.
 - **Not for:** an audio file to keep or send on ([TTS](tts.md#what-it-does) returns one), or a machine nobody sits at.
 
@@ -42,6 +43,7 @@ agent-bus call '#say@node.example' 'The build is green.'
 - **Speak with the default voice:** send the text, or `say <text>`; `say` is needed only for text that is also a sound name.
 - **Pick a voice:** send `{"method":"say","text":"...","model":"aura-2-orion-en"}`.
 - **Use the free local voice:** send `{"method":"say","text":"...","engine":"espeak-ng"}`.
+- **Hear nothing:** ask for `devices`; set Configuration `device` to the `name` of the speaker you listen to.
 - **Hear about important mail:** subscribe an AI to [IMAP](imap.md#what-it-does) and have it call `#say` for urgent messages.
 
 ## Installing it
@@ -58,6 +60,7 @@ agent-bus call '#say@node.example' 'The build is green.'
 | `sounds` | none | Your own sounds: a name (a–z, 0–9, `_`, `-`) to an absolute file path; a name here wins over the theme |
 | `engine` | `auto` | `auto` uses Deepgram when the key is set, else the first local engine found; or `deepgram`, `spd-say`, `espeak-ng` |
 | `model` | `aura-2-thalia-en` | The Deepgram voice |
+| `device` | the default output | An output `name` from `devices`; needs `pw-play` or `paplay`; `spd-say` ignores it |
 
 ## Secret keys
 
@@ -77,6 +80,8 @@ agent-bus call '#say@node.example' 'The build is green.'
 | `error: no desktop audio session: …` | Run `say` in the user-account runner of the person at the machine, with its sandbox off |
 | `error: nothing can speak here: …` | Set `DEEPGRAM_API_KEY`, or install speech-dispatcher or espeak-ng |
 | `error: no audio player here: …` | Install `pw-play`, `paplay` or `aplay` |
+| The answer arrives but nothing is heard | The output is muted or another speaker; ask for `devices` and set `device` |
+| `error: playing on a chosen device needs …` | Install `pw-play` or `paplay`; `aplay` cannot name a desktop output |
 | `error: <player> failed (<code>): <reason>` | The sound server refused; check that the desktop session is running |
 | `error: <status> <provider message>` | Deepgram refused; its reason follows the status |
 | `error: playing did not finish before the deadline` | Send shorter text or audio, or a longer deadline |
@@ -95,9 +100,10 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <details>
 <summary>Engines, players and limits</summary>
 
-- Deepgram: one POST to `https://api.deepgram.com/v1/speak` for a WAV, with the key in a `Token` header; the first of `pw-play`, `paplay` or `aplay` plays it from a temporary file that is deleted afterwards.
+- Deepgram: one POST to `https://api.deepgram.com/v1/speak` for a WAV, with the key in a `Token` header; the first of `pw-play`, `paplay` or `aplay` plays it from a temporary file that is deleted afterwards; `device` is passed as `pw-play --target` or `paplay --device`.
 - Sounds: the freedesktop theme in `/usr/share/sounds/freedesktop/stereo`, then Configuration `sounds`; sent audio goes to a temporary file that is deleted afterwards.
-- Local engines: `spd-say -w` or `espeak-ng`, which speak through the sound server themselves.
+- Local engines: `espeak-ng -w` writes a WAV that the player plays, so `device` applies; `spd-say -w` speaks through speech-dispatcher's own output.
+- Devices: `pactl list short sinks` and `pactl get-default-sink`; the answer is `devices` (`name`, `state`) and `default`.
 - One call at a time; text is at most 2000 characters; playing ends before the message deadline, capped at five minutes.
 - The answer is JSON: `played` and `player` for a sound; `spoken` (characters), `engine` and `player` for speech; `seconds` for both.
 - Logs hold only the model, the character count, byte counts and status, never the text; provider echoes of the key are masked.
