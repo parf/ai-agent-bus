@@ -24,6 +24,7 @@ Generic undecided or unassigned plans, formerly Future. R2.0 names where they wa
 | Microsoft Teams agent | [Teams](teams.md#microsoft-teams-agent-b27c-deferred) |
 | WhatsApp agent | [WhatsApp](whatsapp.md#whatsapp-agent-b27d-deferred) |
 | Facebook Messenger agent | [Messenger](messenger.md#facebook-messenger-agent-b27e-deferred) |
+| RAG ideas: write similar docs, draw the graph | [RAG ideas](rag-ideas.md#rag-ideas) |
 | Large message bodies | Moved to R1: [Bigfiles](../R1.0-Release/bigfile.md#what-it-is-and-is-not); [history](large-bodies.md#history) |
 
 Open choices are in [questions](QUESTIONS.md#open-questions); recorded choices are in [decisions](DECISIONS.md#recorded-decisions).
