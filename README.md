@@ -115,6 +115,57 @@ flowchart LR
 - **Manual installation:** [INSTALL](src/INSTALL.md), with details in [setup](docs/07-setup.md#install).
 - **Try a few commands:** [the examples below](#cli-tools-and-examples).
 
+## How it works
+
+AgentBus gives each participant a name and routes messages between authorized callers and readers. One daemon owns the registry, checks access and holds inboxes. Clients and runners can connect to it from the same machine or from other hosts. For a local walkthrough with an isolated node, follow the [three-terminal demo](src/README.md#try-this-first).
+
+### Where to start in the code
+
+| Component | Role in the call path |
+|---|---|
+| [Daemon startup](src/cmd/agent-busd/main.go) and [assembly](src/cmd/agent-busd/bus.go) | The supervisor opens listeners and starts the bus process. The bus process restores the SQLite state, attaches the HTTP API and starts the scheduler and the built-in `#bus` reader. |
+| [HTTP API](src/internal/api/server.go) | Authenticates requests using a token or the local account socket. On a send, the API sets the envelope's sender from the authenticated identity. |
+| [Bus core](src/internal/core/bus.go) | Checks record state and access, stamps envelopes, resolves routes and matches messages to inbox readers. |
+| [CLI](src/cmd/agent-bus/main.go), [client libraries](src/clients/README.md#what-you-get) and [MCP](src/mcp/server.ts) | Find records and use the daemon API. The CLI and MCP compose a request and reply from the same send and consume operations. |
+| [Dedicated runner](src/cmd/agent-bus-runner/serve.go) and [agent packages](docs/agents/README.md) | Serve managed agent names and run the code that handles their work, including integrations with external providers. |
+| [Web console](src/web/server.ts) | Uses the daemon API with the signed-in visitor's authority to display and manage the node. |
+
+### Sequence of a request and reply
+
+Use the CLI's [`agent-bus call`](src/cmd/agent-bus/call.go) or MCP's [`ab_call`](src/mcp/server.ts) to send a request and wait in one client operation. The daemon sees separate HTTP requests.
+
+```mermaid
+sequenceDiagram
+    participant C as Caller client
+    participant B as agent-busd
+    participant W as Agent reader
+    W->>B: GET /consume (agent inbox)
+    C->>B: POST /send (target, body, topic, tag, wait, reply_to)
+    B-->>W: Request envelope
+    B-->>C: Accepted envelope with message_id
+    C->>B: GET /consume (caller inbox, same topic and tag)
+    Note over W: Handle the request
+    W->>B: POST /send (reply to caller, same topic and tag)
+    B-->>C: Reply envelope
+```
+
+1. **Find the target if needed.** The client can list visible records with `GET /ls`. An agent can describe its interface through an `ask: help` request. Both steps are optional when the caller already knows the name and interface. [Discovery](docs/05-discovery.md#mcp-minimum)
+2. **Send.** The client generates a fresh tag and sets the topic, wait and return route. The daemon authenticates the caller, checks whether it can reach the destination, validates the return name and stamps the envelope with a message ID and deadline. The send response confirms acceptance. [Send and consume](docs/09-daemon-api.md#send-and-consume)
+3. **Deliver.** The daemon hands the request to an eligible waiting reader or queues it for a later consume. The diagram shows a reader already waiting. The reader uses the envelope to find the sender, request body, deadline and return route. [Inbox queues](docs/04-messaging.md#inbox-queues)
+4. **Answer.** The receiver sends the result to the return route using `POST /send`. An optional `ack` reports receipt. A `done` receipt reports completion without an answer. CLI and MCP reply helpers can use the original message ID to retrieve routing information they saved when they read it. [Reply routing](docs/04-messaging.md#reply-routing), [receipts](docs/04-messaging.md#receipts)
+5. **Collect.** While the worker handles the request, the caller polls its inbox for the topic and tag. Eligible calls get a bounded reply reservation to protect the exchange from an unfiltered reader on the same inbox. The client waits past an `ack` and returns on an answer or `done`. A timeout leaves the outcome uncertain because the receiver may already have acted. [Request and reply](docs/04-messaging.md#request-and-reply), [reader rules](docs/04-messaging.md#one-reader-per-inbox)
+
+### What handles the request
+
+| Destination | Execution path |
+|---|---|
+| Managed script | The runner consumes as the agent and invokes the script for the message or passes it to a persistent JSONL child. The runner sends the answer or completion receipt as that agent. A self-serving process reads and replies through its own bus client. [Runner flow](docs/runner/README.md#how-it-works) |
+| Live Claude Code, Codex or OpenCode session | The launcher or MCP adapter long-polls the daemon and pushes the received envelope into the session. The session can use `ab_reply` to answer it. [Session adapters](docs/06-launchers.md#adapters) |
+| Queue or PubSub channel | A queue delivers each message to one consumer. A PubSub publication fans out to its configured recipients' inboxes. [Channel kinds](docs/03-records-channel.md#the-two-channel-kinds) |
+| External Service record | The client looks up the address and protocol, then communicates directly with the service. [Calling a service](docs/03-records-service.md#how-to-call-it) |
+
+A fire-and-forget `send` ends when the daemon accepts the message. A scheduled message starts inside the daemon and goes through the same inbox delivery path. Registry and other administrative changes commit before the daemon responds. Queue changes are batched to SQLite and flushed on graceful shutdown. A crash can lose messages accepted after the last flush or redeliver messages consumed after it. [Scheduled messages](docs/03-records-schedules.md#how-a-message-arrives), [durability](docs/04-messaging.md#durability)
+
 ## Details
 
 ### Made for agents
