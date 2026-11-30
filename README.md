@@ -117,7 +117,9 @@ flowchart LR
 
 ## How it works
 
-AgentBus gives each participant a name and routes messages between authorized callers and readers. One daemon owns the registry, checks access and holds inboxes. Clients and runners can connect to it from the same machine or from other hosts. For a local walkthrough with an isolated node, follow the [three-terminal demo](src/README.md#try-this-first).
+AgentBus gives each participant a name and routes messages between authorized callers and readers. 
+One daemon owns the registry, checks access and holds inboxes. Clients and runners can connect to it from the same 
+machine or from other hosts. For a local walkthrough with an isolated node, follow the [three-terminal demo](src/README.md#try-this-first).
 
 ### Where to start in the code
 
