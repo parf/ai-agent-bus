@@ -4,6 +4,7 @@ The fake keeps every call open until the test answers it, and honours the timeou
 later than that timeout is a timeout, as at the bus."""
 import hashlib
 import json
+import os
 import sys
 import threading
 import time
@@ -95,6 +96,24 @@ class Contract(Confirms):
         self.answer('a.md',OK);self.scan()
         row=self.sub();self.assertEqual((row['pending'],row['confirmed'],row['sent']),(0,1,1))
         self.scan();self.scan();self.assertEqual(len(self.bus.made),1)
+
+    def test_created_changed_renamed_and_deleted_are_each_called_once_and_confirmed(self):
+        self.agent=self.make({'delete_pct':100});self.put('keep.txt','k')   # the mass-delete guard is not this test's subject
+        sub_id=self.add(AGENT,r'/\.md$/ confirms')['id'];marks=lambda:self.agent.state.load()['marks'][sub_id]
+        self.put('a.md','one');self.scan();self.answer('a.md',OK);self.scan()
+        self.assertEqual(marks(),{'a.md':self.sha('one')})
+        self.put('a.md','two two');self.scan();self.answer('a.md',OK);self.scan()
+        self.assertEqual(marks(),{'a.md':self.sha('two two')})
+        os.rename(Path(self.root)/'a.md',Path(self.root)/'b.md');self.agent.hints['b.md']=('a.md',self.agent.clock())   # what the watch pairs
+        self.scan();self.assertEqual(self.waiting('b.md')[0]['body']['old_path'],'a.md')
+        self.assertEqual(marks(),{'a.md':self.sha('two two')},'an open rename moved no mark')
+        self.answer('b.md',OK);self.scan()
+        self.assertEqual(marks(),{'b.md':self.sha('two two')},'the rename is one change: the old path\'s mark went with it')
+        (Path(self.root)/'b.md').unlink();self.scan();self.answer('b.md',OK);self.scan()
+        self.assertEqual(marks(),{},'the confirmed delete took the mark')
+        self.assertEqual([e['body']['change'] for e in self.bus.made],['created','changed','renamed','deleted'],'one call each, no stray delete or create')
+        row=self.sub();self.assertEqual((row['sent'],row['confirmed'],row['dropped'],row['pending']),(4,4,0,0))
+        self.assertEqual(self.agent.state.load()['maybe'][sub_id],{});self.scan();self.assertEqual(len(self.bus.made),4)
 
     def test_an_error_reply_leaves_it_pending_and_the_next_file_goes_in_the_same_round(self):
         self.add(AGENT,'confirms');self.put('a.md','one');self.put('b.md','two');self.scan()
