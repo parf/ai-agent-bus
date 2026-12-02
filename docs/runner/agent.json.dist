@@ -1,6 +1,7 @@
 {
   "description": "Fetches one mailbox and answers with what is new",
   "version": "1.2.0",
+  "released": "2026-11-24",
   "command": "./fetch.sh --quiet",
   "form": "args",
   "asks": "none",
@@ -23,7 +24,8 @@
     "network": [
       "imap.example.com"
     ],
-    "memory": "256M"
+    "memory": "256M",
+    "dir": true
   },
   "license": "MIT",
   "author": "Example author",
