@@ -321,6 +321,33 @@ class WatchResend(SyncBase):
         self.assertEqual([c['method'] for c in self.bus.calls],['upsert','upsert'])
 
 
+class FilteredWatch(SyncBase):
+    def test_a_filtered_rag_subscription_deletes_a_file_after_its_upsert_reply_is_lost(self):
+        self.agent=self.make({'mode':'poll','delete_pct':100})
+        path='sent-note.md'
+        identity=('vault','notes',path)
+        self.put(path,'stored by RAG')
+        self.put('other.md','outside the filter')
+        response=json.loads(self.agent.handle(msg(f'sub add {RAG} /^sent-/ as rag vault notes')))
+        self.assertNotIn('error',response,response)
+        sub_id=response['id']
+        self.bus.lose.add(path)
+        self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))))
+        finish_rag(self.agent)
+
+        state=self.agent.state.load()
+        self.assertIn(path,state['maybe'][sub_id])
+        self.assertNotIn(path,state['marks'][sub_id])
+        self.assertIn(identity,self.bus.records)
+        self.assertEqual([(c['method'],c['id']) for c in self.bus.calls],[('upsert',path)])
+
+        (Path(self.root)/path).unlink()
+        self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))))
+        self.assertEqual(self.bus.calls[1:],[{'method':'delete','namespace':'vault','tableName':'notes','id':path}])
+        self.assertNotIn(identity,self.bus.records)
+        self.assertNotIn(path,self.agent.state.load()['maybe'][sub_id])
+
+
 if __name__=='__main__':
     unittest.main()
 
