@@ -55,7 +55,7 @@ agent-bus run -5 - < agent.json
 | Refusal | Any other refusal, such as a revoked token or a second reader, ends the dedicated runner with an error; the name stays. Restarting a dead script is the [runner](runner/README.md)'s |
 | Work directory | One per agent; the script starts there |
 | One run per name | A second `run` of a name already being started or run from this account is refused, even when both begin at once |
-| Credentials | The launcher must be allowed to obtain that agent's credential; it cannot become somebody else's agent. The script never holds it: `AGENT_BUS_TOKEN` is taken out of the script's environment. On an account socket the dedicated runner or a [launcher](06-launchers.md#smart-launchers) stays there as its agent; a daemon before 0.8.63 moves it to the shared socket ([local socket](02-access.md#local-socket)) |
+| Credentials | The launcher must be allowed to obtain that agent's credential; it cannot become somebody else's agent. The script never holds it: `AGENT_BUS_TOKEN` is taken out of the script's environment. On an account socket the dedicated runner or a [launcher](06-launchers.md#smart-launchers) stays there as its agent; if that socket does not answer as the agent, it moves to the shared socket beside it ([local socket](02-access.md#local-socket)) |
 | Sharing | State `--allow name,...`, `--allow '@owner'` or `--allow '*'`; JSON uses `allow`. `@owner` admits the direct Owner and that Owner's directly owned Agents. Fresh registrations use the [restricted default](02-access.md#acl); omitted settings on restart follow [registration rules](01-identity-and-authority.md#registration). Reply inboxes need their own grants |
 | Tags | `--tags "work notes,claude"`, or the `tags` array in JSON passed to `agent-bus run -`, supplies explicit [record labels](03-records.md#tags). The dedicated runner adds no automatic tag |
 
@@ -80,8 +80,8 @@ agent-bus run -5 - < agent.json
 | a note with no process behind it | is cleared, not reported as running — an agent killed outright leaves its note behind |
 | starting a name that is already running here | is refused; the dedicated runner has no shared-start mode |
 
-`run`, `stop` and `logs` accept a script agent name with or without its
-leading `#`; all three refer to the same local run.
+`run`, `stop` and `logs` take the complete agent name, leading `#` included,
+and refuse one without it; all three refer to the same local run.
 
 Because a message is taken from the daemon only when a script process is free
 to run it, an agent that dies loses only the work already in flight; the rest
