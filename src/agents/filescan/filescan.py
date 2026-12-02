@@ -695,15 +695,12 @@ class FileScan:
 
     def prepare_matches(self,state):
         """Evaluate each subscriber's path filter once per round, in a bounded helper."""
-        keys=sorted(set(state['items'])|{k for m in state['marks'].values() for k in m})
+        keys=set(state['items'])|{k for m in state['marks'].values() for k in m}
         for sub_id,row in state['subs'].items():
-            selector=row['selector']
-            pattern=selector.get('pattern')
+            pattern=row['selector'].get('pattern')
             if not pattern:continue
             # A removed file can exist only in a subscriber's unconfirmed sends. Its delete is still owed.
-            mine=keys
-            if selector.get('confirms') or selector.get('rag'):
-                mine=sorted(set(keys)|set(state['maybe'].get(sub_id,{})))
+            mine=sorted(keys|state['maybe'].get(sub_id,{}).keys())
             result=path_matches(pattern,mine)
             if result is None:
                 self.warning('filter_timeout',sub_id);self.matched[(sub_id,pattern)]={};continue

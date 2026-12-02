@@ -10,6 +10,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE));sys.path.insert(0,str(HERE.parent/'shared'));sys.path.insert(0,str(HERE.parents[1]/'clients/python'))
@@ -18,7 +19,7 @@ import settings as cfg
 import change_sync as core
 import test_change_sync as fake
 from agent_bus.message import CallReply
-from agent_bus.errors import Refusal
+from agent_bus.errors import BusTimeout, Refusal
 from agent_bus import storage as bus_storage
 sys.path.insert(0,str(HERE.parent/'rag'))
 import rag as rag_agent
@@ -113,6 +114,31 @@ class FlowTests(Base):
     def test_a_path_filter_picks_what_a_subscriber_sees(self):
         self.put('a.md');self.put('b.txt');self.put('sub/c.md');self.add(extra=r'/\.md$/');self.call('scan')
         self.assertEqual(sorted(m['path'] for m in self.sent()),['a.md','sub/c.md'])
+
+    def test_a_filtered_queue_gets_the_delete_after_an_unknown_send(self):
+        self.agent=self.make({'delete_pct':100})
+        path='sent-note.md'
+        self.put(path)
+        self.put('other.txt')
+        sub_id=self.add(extra=r'/\.md$/')['id']
+        send=self.bus.send
+
+        def accept_then_timeout(target,body,**options):
+            send(target,body,**options)
+            raise BusTimeout()
+
+        with patch.object(self.bus,'send',side_effect=accept_then_timeout):
+            self.assertNotIn('error',self.call('scan'))
+        self.assertEqual([(m['change'],m['path']) for m in self.sent()],[('created',path)])
+        self.assertIn('send_unknown',self.warnings)
+        state=self.agent.state.load()
+        self.assertIn(path,state['maybe'][sub_id])
+        self.assertNotIn(path,state['marks'][sub_id])
+
+        (Path(self.root)/path).unlink()
+        self.assertNotIn('error',self.call('scan'))
+        self.assertEqual([(m['change'],m['path']) for m in self.sent()[1:]],[('deleted',path)])
+        self.assertNotIn(path,self.agent.state.load()['maybe'][sub_id])
 
     def test_the_cap_per_scan_spreads_a_big_first_run(self):
         self.agent=self.make({'max_per_scan':2});[self.put(f'f{n}.md') for n in range(5)];self.add()
