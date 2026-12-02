@@ -117,6 +117,7 @@ cd src && go list -deps ./internal/core | grep -E 'internal/(store|directory|sig
 | Sign or verify possession | `ssh-keygen` |
 | Optional script sandbox | `systemd-run --user` |
 | The runner's sandbox, and each process's open-file limit | `bwrap`, `prlimit` |
+| Core smoke's local socket discovery isolation (tests only) | `bwrap`; the checks report a skip if the socket mask is unavailable |
 | Install accounts, daemon and web units | Host account tools and systemd; `ldd` for the web unit's exec paths |
 | Switch to the admin account | `sudo` |
 

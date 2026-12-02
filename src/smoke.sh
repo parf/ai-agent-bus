@@ -339,6 +339,50 @@ abx() { AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$(tok "$1") AGENT_BUS_NAME=$1
 # turns the refusal into a foreground agent otherwise blocks the whole run,
 # and a batch that times out loses every mutant after it.
 abt() { AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$(tok "$1") AGENT_BUS_NAME=$1 timeout 10 "$D/agent-bus" "${@:2}"; }
+
+# J149: only automatic discovery calls enter this mount namespace. A private
+# root keeps host-owned ancestors from appearing unmapped under the rootless
+# UID mapping. Bind the existing fixture so its daemon can stay outside, and
+# map namespace UID 0 to the fixture's account name for user-<account>.sock.
+DISCOVERY_DIR=/fixture/agent-bus
+discovery_namespace() {
+  local -a libraries=(--ro-bind /lib /lib)
+  [ ! -d /lib64 ] || libraries+=(--ro-bind /lib64 /lib64)
+  exec bwrap --unshare-user --uid 0 --gid 0 --die-with-parent \
+    --ro-bind /usr /usr --ro-bind /bin /bin "${libraries[@]}" --dev /dev --proc /proc \
+    --ro-bind "$D_ROOT/discovery.passwd" /etc/passwd --dir /run/agent-bus \
+    --bind "$D_ROOT" /fixture --chdir /fixture \
+    --unsetenv AGENT_BUS_ADDR --setenv XDG_RUNTIME_DIR /fixture \
+    --setenv XDG_CACHE_HOME "$DISCOVERY_DIR/cache" --setenv XDG_STATE_HOME "$DISCOVERY_DIR/state" \
+    -- "$@"
+}
+discovery_ready() {
+  local discovery_probe
+  if [ "${discovery_error+x}" ]; then
+    [ -z "$discovery_error" ]
+    return
+  fi
+  discovery_error=
+  if ! command -v bwrap >/dev/null; then
+    discovery_error='bwrap unavailable'
+  elif ! printf '%s:x:0:0::%s:/bin/sh\n' "$ACCOUNT" "$DISCOVERY_DIR" >"$D_ROOT/discovery.passwd"; then
+    discovery_error='could not write the discovery account map'
+  elif ! discovery_probe=$(discovery_namespace /bin/sh -c '
+    test -d /run/agent-bus && entries=$(ls -A /run/agent-bus) &&
+      test -z "$entries" && test "$(id -un)" = "$1"
+  ' sh "$ACCOUNT" 2>&1); then
+    discovery_error="bwrap could not establish the socket mask${discovery_probe:+: $discovery_probe}"
+  fi
+  [ -z "$discovery_error" ]
+}
+# Call in a command substitution or background job: exec carries the
+# lifetime of a discovered script agent through the namespace wrapper.
+discovery_cli() { discovery_namespace "$DISCOVERY_DIR/agent-bus" "$@"; }
+discovery_skip() {
+  echo "  SKIP $2 (J149: $discovery_error)"
+  skipped=$((skipped+$1))
+}
+
 pass=0; fail=0; skipped=0
 # Counters are cumulative since the daemon started, so a check on one has to
 # be a delta. Asserting the absolute value worked only while this section
@@ -610,19 +654,24 @@ has "a call with no name and no token is served" \
   "$(env -u AGENT_BUS_NAME -u AGENT_BUS_TOKEN AGENT_BUS_ADDR=$MINE "$D/agent-bus" status)" '"up"'
 has "and the daemon says whose call it was" \
   "$(env -u AGENT_BUS_NAME -u AGENT_BUS_TOKEN AGENT_BUS_ADDR=$MINE "$D/agent-bus" status)" "\"you\":\"$OWNER\""
-has "the CLI discovers its local user socket without an address or token" \
-  "$(env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" status)" "\"you\":\"$OWNER\""
-has "the CLI discovers the shared socket when a token supplies the identity" \
-  "$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$(tok alice@srv1) XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" status)" '"you":"alice@srv1"'
-local_token=$(env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token "$OWNER")
-has "the token helper discovers the user socket and retrieves the existing credential" \
-  "$([ "$local_token" = "$TOKEN" ] && echo yes)" '^yes$'
-alice_token=$(tok alice@srv1)
-local_token=$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$alice_token XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token alice@srv1)
-has "the token helper discovers the shared socket for an existing token" \
-  "$([ "$local_token" = "$alice_token" ] && echo yes)" '^yes$'
-out=$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$alice_token XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token "$OWNER" 2>&1); rc=$?
-bad_exit "token helper discovery never borrows the local account's authority" $rc
+if discovery_ready; then
+  has "the CLI discovers its local user socket without an address or token" \
+    "$(AGENT_BUS_TOKEN= discovery_cli status)" "\"you\":\"$OWNER\""
+  alice_token=$(tok alice@srv1)
+  has "the CLI discovers the shared socket when a token supplies the identity" \
+    "$(AGENT_BUS_TOKEN=$alice_token discovery_cli status)" '"you":"alice@srv1"'
+  local_token=$(AGENT_BUS_TOKEN= discovery_cli token "$OWNER")
+  has "the token helper discovers the user socket and retrieves the existing credential" \
+    "$([ "$local_token" = "$TOKEN" ] && echo yes)" '^yes$'
+  local_token=$(AGENT_BUS_TOKEN=$alice_token discovery_cli token alice@srv1)
+  has "the token helper discovers the shared socket for an existing token" \
+    "$([ "$local_token" = "$alice_token" ] && echo yes)" '^yes$'
+  out=$(AGENT_BUS_TOKEN=$alice_token discovery_cli token "$OWNER" 2>&1); rc=$?
+  has "token helper discovery never borrows the local account's authority" \
+    "$([ "$rc" -ne 0 ] && grep -qF "alice@srv1 does not own $OWNER" <<<"$out" && echo yes)" '^yes$'
+else
+  discovery_skip 5 "core CLI and token-helper automatic discovery (5 checks)"
+fi
 out=$(AGENT_BUS_ADDR=$D/missing.sock XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token "$OWNER" 2>&1); rc=$?
 bad_exit "the token helper does not replace an explicit unavailable address" $rc
 has "the token helper reports the explicit failing socket" "$out" 'missing.sock'
@@ -1294,13 +1343,16 @@ has "the script is registered and discoverable" "$(ab '#asker@srv1' ls --all)" '
 has "it answers a call" "$(ab greeter@srv1 call '#hello@srv1' --wait 15s world)" 'Hello world'
 kill $HPID 2>/dev/null; wait $HPID 2>/dev/null
 
-env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D_ROOT \
-  "$D/agent-bus" run '#local-script@srv1' --allow '*' --algo args "$D/hello-world.sh" --descr "discovered local runner" >"$D/local-start.log" 2>&1 &
-LOCALPID=$!
-for _ in $(seq 1 50); do ab '#asker@srv1' ls '#local-script@srv1' 2>/dev/null | grep -q 'discovered local runner' && break; sleep 0.1; done
-has "a runner on a discovered user socket switches to its agent identity" \
-  "$(ab greeter@srv1 call '#local-script@srv1' --wait 5s discovery)" 'Hello discovery'
-kill $LOCALPID 2>/dev/null; wait $LOCALPID 2>/dev/null
+if discovery_ready; then
+  AGENT_BUS_TOKEN= discovery_cli run '#local-script@srv1' --allow '*' --algo args "$DISCOVERY_DIR/hello-world.sh" --descr "discovered local runner" >"$D/local-start.log" 2>&1 &
+  LOCALPID=$!
+  for _ in $(seq 1 50); do ab '#asker@srv1' ls '#local-script@srv1' 2>/dev/null | grep -q 'discovered local runner' && break; sleep 0.1; done
+  has "a runner on a discovered user socket switches to its agent identity" \
+    "$(ab greeter@srv1 call '#local-script@srv1' --wait 5s discovery)" 'Hello discovery'
+  kill $LOCALPID 2>/dev/null; wait $LOCALPID 2>/dev/null
+else
+  discovery_skip 1 "a runner on a discovered user socket switches to its agent identity"
+fi
 # The account socket alone is enough (docs/02-access.md#local-socket): with
 # no shared socket beside it — as on a host it was forwarded to — the runner
 # stays on it and the daemon takes its agent's token there.

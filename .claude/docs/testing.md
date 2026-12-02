@@ -49,6 +49,7 @@ A check that goes green only on the gate's rerun is quarantined in the `quaranti
 - Smoke caps Go at `GOMAXPROCS=6` and `-p 4` and cargo at 4 jobs, and builds the client fixture once; `SMOKE_CPU_PERCENT=<n>` adds an optional whole-run CPU quota (default off).
 - A normal over all subsystems measured 95 s at peak load 21 on 24 cores (2026-11-02).
 - Normal and fast fixtures must not provoke kernel OOM kills or PID-controller rejections. Read the configured limits from a live agent’s cgroup in normal; deliberate over-limit enforcement belongs only to slow.
+- Core smoke's local discovery checks use Bubblewrap (`bwrap`) and a rootless mount namespace. The namespace sees the fixture's XDG socket directory and an empty `/run/agent-bus`. A missing tool or unavailable namespace prints a counted `SKIP` with the reason.
 
 ## Who runs what
 
