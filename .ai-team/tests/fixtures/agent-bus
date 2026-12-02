@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# The gate fixtures must never reach the installed agent-bus.
+set -eu
+printf '%s\n' "$*" >>"$CALLS"
+case $1 in
+  lock)
+    attempt=$(grep -c '^lock ' "$CALLS")
+    answer=$(sed -n "${attempt}p" "$PLAN")
+    [[ -n $answer ]] || answer=$(tail -n 1 "$PLAN")
+    case $answer in
+      grant) echo '{"holder":"parf"}' ;;
+      busy) echo '{"error":"held by #ab-w2b","kind":"busy"}' >&2; exit 1 ;;
+      self) echo '{"error":"you already hold it; use extend","kind":"busy"}' >&2; exit 1 ;;
+      acl) echo '{"error":"not a maintainer","kind":"acl"}' >&2; exit 1 ;;
+      *) exit 3 ;;
+    esac ;;
+  holders) echo 'smoke-gate@parf.us slow parf 11m left' ;;
+  release) ;;
+  *) exit 3 ;;
+esac
