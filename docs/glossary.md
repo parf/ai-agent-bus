@@ -50,8 +50,10 @@ See [web glyph usage](../src/web/web-face/shell.md#glyphs) for placement and tex
 | 📡 | `U+1F4E1` | Service | something external, not on this bus |
 | 📮 | `U+1F4EE` | Queue | a registered queue |
 | 📣 | `U+1F4E3` | PubSub | a pub/sub channel |
+| 📚 | `U+1F4DA` | Resource | a card for data an MCP client may read |
+| 🧩 | `U+1F9E9` | Resource template | a resource card whose URI is a template |
 
-`📡`, `📮` and `📣` label [record kinds](03-records.md#record-kinds); `⚙️`
+`📡`, `📮`, `📣` and `📚` label [record kinds](03-records.md#record-kinds), `🧩` a resource template; `⚙️`
 labels no record and is held for the daemon.
 
 ## Terms

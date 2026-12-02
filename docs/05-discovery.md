@@ -476,6 +476,7 @@ and human-readable CLI output, use:
 | 📣 PubSub | A pub/sub channel |
 | 📡 Service | Something [external](03-records.md#record-kinds), not on this bus |
 | 👥 Group | Group or team |
+| 📚 Resource | A [card](03-records-resource.md#what-a-resource-is) for data an MCP client may read; the web draws 🧩 for a template |
 
 Every row above names a [stored kind](03-records.md#record-kinds),
 so a label states what the daemon said rather than what a page inferred. A kind
