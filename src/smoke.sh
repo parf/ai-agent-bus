@@ -230,17 +230,23 @@ if [ -z "$SHARD" ]; then
 fi
 
 # A shard: its own directory, daemon and ports.
-D=$(mktemp -d); DPID=""; SUPUNIT=""
+D_ROOT=$(mktemp -d) || exit 1
+D=$D_ROOT; DPID=""; SUPUNIT=""
 # Wait for it: a daemon flushes on the way out, and a flush written while the
 # directory is being removed leaves the directory behind.
 cleanup() {
   [ -n "$SUPUNIT" ] && systemctl --user stop "$SUPUNIT" >/dev/null 2>&1
   [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }
-  rm -rf "$D"
+  rm -rf "$D_ROOT"
 }
 trap cleanup EXIT
 # The driver's bound arrives as TERM; leaving through exit runs the cleanup.
 trap 'exit 143' TERM INT
+if [ "$SHARD" = core ]; then
+  # Core tests discover the daemon through a real XDG runtime directory.
+  D=$D_ROOT/agent-bus
+  mkdir -m 700 "$D" || exit 1
+fi
 if [ -z "${SMOKE_PLAN:-}" ]; then
   export SMOKE_PLAN=$D/plan
   python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2
@@ -604,22 +610,20 @@ has "a call with no name and no token is served" \
   "$(env -u AGENT_BUS_NAME -u AGENT_BUS_TOKEN AGENT_BUS_ADDR=$MINE "$D/agent-bus" status)" '"up"'
 has "and the daemon says whose call it was" \
   "$(env -u AGENT_BUS_NAME -u AGENT_BUS_TOKEN AGENT_BUS_ADDR=$MINE "$D/agent-bus" status)" "\"you\":\"$OWNER\""
-mkdir -p "$D/discovery"
-ln -s "$D" "$D/discovery/agent-bus"
 has "the CLI discovers its local user socket without an address or token" \
-  "$(env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" status)" "\"you\":\"$OWNER\""
+  "$(env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" status)" "\"you\":\"$OWNER\""
 has "the CLI discovers the shared socket when a token supplies the identity" \
-  "$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$(tok alice@srv1) XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" status)" '"you":"alice@srv1"'
-local_token=$(env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" token "$OWNER")
+  "$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$(tok alice@srv1) XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" status)" '"you":"alice@srv1"'
+local_token=$(env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token "$OWNER")
 has "the token helper discovers the user socket and retrieves the existing credential" \
   "$([ "$local_token" = "$TOKEN" ] && echo yes)" '^yes$'
 alice_token=$(tok alice@srv1)
-local_token=$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$alice_token XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" token alice@srv1)
+local_token=$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$alice_token XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token alice@srv1)
 has "the token helper discovers the shared socket for an existing token" \
   "$([ "$local_token" = "$alice_token" ] && echo yes)" '^yes$'
-out=$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$alice_token XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" token "$OWNER" 2>&1); rc=$?
+out=$(env -u AGENT_BUS_ADDR AGENT_BUS_TOKEN=$alice_token XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token "$OWNER" 2>&1); rc=$?
 bad_exit "token helper discovery never borrows the local account's authority" $rc
-out=$(AGENT_BUS_ADDR=$D/missing.sock XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" token "$OWNER" 2>&1); rc=$?
+out=$(AGENT_BUS_ADDR=$D/missing.sock XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" token "$OWNER" 2>&1); rc=$?
 bad_exit "the token helper does not replace an explicit unavailable address" $rc
 has "the token helper reports the explicit failing socket" "$out" 'missing.sock'
 has "a global CLI address takes precedence over an invalid environment address" \
@@ -627,7 +631,7 @@ has "a global CLI address takes precedence over an invalid environment address" 
 has "the equals form of a global CLI address takes precedence too" \
   "$(env -u AGENT_BUS_TOKEN AGENT_BUS_ADDR=$D/missing.sock "$D/agent-bus" --addr="$MINE" status)" "\"you\":\"$OWNER\""
 has "an explicit environment address is not replaced by discovered sockets" \
-  "$(AGENT_BUS_ADDR=$D/missing.sock AGENT_BUS_TOKEN=$TOKEN XDG_RUNTIME_DIR=$D/discovery "$D/agent-bus" status 2>&1)" 'missing.sock'
+  "$(AGENT_BUS_ADDR=$D/missing.sock AGENT_BUS_TOKEN=$TOKEN XDG_RUNTIME_DIR=$D_ROOT "$D/agent-bus" status 2>&1)" 'missing.sock'
 has "a write lands under the socket's principal, not under nobody" \
   "$(env -u AGENT_BUS_NAME -u AGENT_BUS_TOKEN AGENT_BUS_ADDR=$MINE "$D/agent-bus" register '#sock-made@srv1' --kind agent --allow '*' --descr "from the socket" >/dev/null; ab nobody2@srv1 ls '#sock-made@srv1')" "\"owner\":\"$OWNER\""
 # One daemon, many people. A second mapped account gets a socket of its own
@@ -1290,7 +1294,7 @@ has "the script is registered and discoverable" "$(ab '#asker@srv1' ls --all)" '
 has "it answers a call" "$(ab greeter@srv1 call '#hello@srv1' --wait 15s world)" 'Hello world'
 kill $HPID 2>/dev/null; wait $HPID 2>/dev/null
 
-env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D/discovery \
+env -u AGENT_BUS_ADDR -u AGENT_BUS_TOKEN XDG_RUNTIME_DIR=$D_ROOT \
   "$D/agent-bus" run '#local-script@srv1' --allow '*' --algo args "$D/hello-world.sh" --descr "discovered local runner" >"$D/local-start.log" 2>&1 &
 LOCALPID=$!
 for _ in $(seq 1 50); do ab '#asker@srv1' ls '#local-script@srv1' 2>/dev/null | grep -q 'discovered local runner' && break; sleep 0.1; done
