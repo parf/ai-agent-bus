@@ -47,7 +47,7 @@ Administrator; only the daemon Owner may reactivate an Administrator.
 
 </details>
 
-### 😈 Daemon
+### ⚙️ Daemon
 
 The daemon is configuration, not a registry entity. It is owned by the daemon
 Owner; version, build information, hostname, uptime and call counters are
@@ -63,7 +63,7 @@ runtime facts rather than durable daemon fields.
 
 </details>
 
-### 🔐 Token
+### 🔑 Token
 
 A token acts as its User, or as one Agent that User owns. The stored identity pair determines which principal authenticates.
 
@@ -100,7 +100,8 @@ a User token.
 
 </details>
 
-### 📋 Registry record
+<a id="-registry-record"></a>
+### Registry record
 
 Every registry record, and the daemon, is owned by a 👤 User. Record management, auditing and validation follow the rules below.
 
@@ -144,7 +145,8 @@ interpretation of application-specific values.
 
 </details>
 
-#### 🏷️ Record kind
+<a id="-record-kind"></a>
+#### Record kind
 
 The closed set of record kinds:
 
@@ -346,7 +348,8 @@ group recipient’s Owner consent) is not caller authority.
 
 ## Kind-specific fields
 
-### 📢 Channels
+<a id="-channels"></a>
+### Channels
 
 Channels route messages through `deliver_to`: a recipient list on pubsub or one forwarding destination on an Agent or queue. Routing preserves the original sender.
 
@@ -481,7 +484,8 @@ the final destination's.
 | `addr`, `protocol` | required |
 | `secret` | optional; see [private values](#-private-values) |
 
-### 🔒 Private values
+<a id="-private-values"></a>
+### Private values
 
 Keep secrets in Secret and config in Configuration; see [configuration](03-records-agent.md#configuring-a-template).
 
