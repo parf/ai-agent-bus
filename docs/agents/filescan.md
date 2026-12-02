@@ -106,7 +106,7 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 | `body_failed` warnings for a `bigfile` subscriber | A big file cannot be stored as a bigfile: the record is at its 100 keys or 256 MiB, the file changed during the upload, or the store is unavailable; the change waits and is tried again |
 | `sub add` answers `agent_contract_missing` | The target is an agent and the call names no answer contract; add `confirms` for an agent that answers `{"status":"ok"}`, `as rag` for RAG, or use a queue |
 | `sub add … confirms` answers `invalid_target` or `invalid_selector` | `confirms` needs an agent, not a queue, and cannot be combined with `as rag` |
-| A `confirms` subscriber's `pending` stays up while `dropped` grows | The agent answers something other than `{"status":"ok"}`, or nothing within 30 s, or its reply is not admitted; fix the agent or admit it on this instance. The log says `refused` with the subscription id, once per file version, only for an answer that is not ok. Pending changes are called again every round, up to 16 at a time, with no limit on repeats |
+| A `confirms` subscriber's `pending` stays up while `dropped` grows | The agent answers something other than `{"status":"ok"}`, or nothing within 30 s, or its reply is not admitted; fix the agent or admit it on this instance. The log says `refused` with the subscription id, once per file version, only for an answer that is not ok. Pending changes are called again about once a minute, up to 16 at a time, with no limit on repeats |
 | `state full` | Raise `state_max`, exclude more, or split the folder; the old state is untouched |
 | `state_corrupt` | The state file is damaged; `reset confirm:true` replaces it (its subscriptions are lost) |
 | A subscriber's `pending` never drops | RAG does not confirm the stored record, or the target refuses; fix the target. Changes wait and are sent again |
@@ -218,13 +218,13 @@ A `renamed` message carries the new `path`, the `old_path`, and the size, time, 
 
 - ✅ **The call:** the same change message, sent as a call with topic `filescan`. Reply to that call with `{"status":"ok"}` after the change is stored. In a Python handler, return that string.
 - ❌ **What does not confirm:** a `done` receipt (a handler that returns nothing), any other body, a body with `error`, a refused send, or no reply within 30 s.
-- ⚠️ **Repeats:** an unconfirmed change is called again on the next round (the next file event or the next poll, `every`; an ok starts a round at once), with no limit, so the agent must accept a repeat and treat a delete as idempotent, including for a file it never got. After a FileScan restart every unconfirmed change is called again, even one whose call was still open.
+- ⚠️ **Repeats:** an unconfirmed change is called again about a minute after its call failed, or sooner when a file changes, with no limit on repeats (an ok moves on at once), so the agent must accept a repeat and treat a delete as idempotent, including for a file it never got. After a FileScan restart every unconfirmed change is called again, even one whose call was still open.
 
 | Rule | What happens |
 |---|---|
 | One call per path | While a call for a path is open, no second call goes for it, whatever changed since. A late ok for an older version confirms nothing; the newer version is called next |
 | A refusal steps aside | The other files go on in the same round; the refused one goes again behind the fresh ones. The log names it once per path and version |
-| Open calls | An instance keeps at most 16 calls unanswered over all its `confirms` subscriptions. The rest of a backlog waits for the next round and shows as `pending` |
+| Open calls | An instance keeps at most 16 calls unanswered over all its `confirms` subscriptions. The rest of a backlog waits for room and shows as `pending` |
 | Many failing files | New changes always go first. Changes that already failed are retried in turn, the one tried longest ago first, so every one of them is called again however many keep failing |
 | Subscription gone | An answer for a deleted subscription is dropped; a new subscription starts over |
 | Combines with | `/regex/`, `bigfile` and `replay:false`; not `as rag`. The agent gets `renamed` as well as `created`, `changed` and `deleted` |

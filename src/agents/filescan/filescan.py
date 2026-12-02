@@ -146,7 +146,13 @@ CHECK_FIELDS={'check':True}   # RAG's completeness check (Plans/R1.0-Release/rag
 CHECK_ANSWER=('namespace','tableName','id','source','content_hash','indexed_at','complete')
 CHECK_DAMAGED=('invalid canonical head','invalid chunk references','chunk identity mismatch','invalid stored record')
 CONFIRM_WAIT=30.0   # a `confirms` agent's time to answer one change: long enough to fetch a bigfile and store the change
+CONFIRM_RETRY=60.0  # after a `confirms` change was left with no call open and no ok: one more round, this long after, never sooner
 CONFIRM_OPEN=16     # the most `confirms` calls one instance keeps unanswered, over all its subscriptions
+
+
+def _after(delay,run):
+    """Run `run` once, `delay` seconds from now, on a daemon thread that a stop never waits for."""
+    timer=threading.Timer(delay,run);timer.daemon=True;timer.name='filescan-confirm-retry';timer.start()
 
 
 def confirm_ok(result):
@@ -241,10 +247,11 @@ class FileScan:
         self.lock=threading.Lock()
         self.matched={};self.skipped={};self.refused={}   # refused: sub id -> paths RAG refused, sent after every fresh change
         self.kick=None;self._drain=False   # kick: the timer's trigger, set by run(); asks for another round at once
-        # `confirms` calls stay open across rounds, each on its own thread. A thread writes only its own slot here, under this
+        # `confirms` calls stay open across rounds, each on its own thread. A thread writes only its own slot here (and asks for a round), under this
         # lock, and never the state: the next round reads the slot and records the confirmation under its own state hold.
-        # (sub id, path) -> {'what': (action, hash, renamed from), 'state': 'open' | 'ok' | 'refused' | 'silent', 'stale': bool}
+        # (sub id, path) -> {'what': (action, hash, renamed from), 'state': 'open' | 'ok' | 'refused' | 'silent', 'stale': bool, 'call': its number among the instance's calls}
         self.confirm_lock=threading.Lock();self.confirms={};self.confirm_open=0;self.confirm_warned=set();self.confirm_calls=0
+        self.confirm_armed=False;self.after=_after
         # The watch path's RAG memory, kept in its own file and written before the send it describes, so a restart inside a
         # large upsert's deadline sends nothing twice: (sub id, path) -> (hash, until) and (sub id, path) -> (hash, count).
         self.flight_path=Path(work)/FLIGHT_FILE;self.inflight,self.resends=self._load_flight()
@@ -421,8 +428,8 @@ class FileScan:
         return 'sent'
 
     def _confirm_call(self,slot,ident,target,payload):
-        """One confirm call, on its own thread, for up to CONFIRM_WAIT. It writes the outcome into its own slot and nothing else:
-        the state is the round's. An answer for a slot that was replaced or made stale meanwhile changes nothing."""
+        """One confirm call, on its own thread, for up to CONFIRM_WAIT. It writes the outcome into its own slot and asks for a
+        round (now on an ok, after CONFIRM_RETRY otherwise), and nothing else: the state is the round's. An answer for a slot that was replaced or made stale meanwhile changes nothing."""
         outcome='silent'
         try:
             outcome='ok' if confirm_ok(self.bus.call(target,payload,timeout=CONFIRM_WAIT,topic='filescan')) else 'refused'
@@ -437,7 +444,21 @@ class FileScan:
                 if outcome=='refused' and ident+(slot['what'],) not in self.confirm_warned:
                     self.confirm_warned.add(ident+(slot['what'],));warn=True
         if warn:self.warning('refused',ident[0])   # once per path and version, however many rounds send it again
-        if kick:self._kick_round()   # the round records it now; a refusal or silence waits for the next round of its own
+        if kick:self._kick_round()   # the round records it now
+        else:self._confirm_retry()   # refused, unanswered or no longer wanted: no round now, one after CONFIRM_RETRY
+
+    def _confirm_retry(self):
+        """Ask for one delivery round CONFIRM_RETRY from now, unless one is already asked for: a `confirms` change was left with no
+        call open and no ok, and in `watch` mode the next round of its own could be days away. One timer for the instance, never
+        moved once set, so steady refusals make one round per CONFIRM_RETRY and never a tight loop."""
+        with self.confirm_lock:
+            if self.confirm_armed:return
+            self.confirm_armed=True
+        self.after(CONFIRM_RETRY,self._confirm_retry_now)
+
+    def _confirm_retry_now(self):
+        with self.confirm_lock:self.confirm_armed=False
+        self._kick_round()
 
     def _trim_confirms(self,state):
         """Before a round: an answer counts only for a subscription that still exists with `confirms` and for the change that is
@@ -662,6 +683,11 @@ class FileScan:
         state=self.state.load();self.prepare_matches(state);self._trim_flight(state);self._trim_confirms(state)
         refused={i:len(k) for i,k in self.refused.items()}
         result=self.deliver()
+        # A `confirms` row still has changes pending and no call is open to end and ask for a round (the target is not admitted,
+        # a message could not be built, the round ran out of time): ask here, or in `watch` mode nothing would for days.
+        owed=any(isinstance(c,dict) and c.get('pending') and state['subs'].get(sub,{}).get('selector',{}).get('confirms') for sub,c in (result or {}).items())
+        with self.confirm_lock:retry=owed and not self.confirm_open
+        if retry:self._confirm_retry()
         self._collect_bigfiles()
         self._trim_origins()
         # A round sends at most `batch` per subscriber: while one moved (stored, skipped or newly refused something) and still has

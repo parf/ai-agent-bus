@@ -44,8 +44,12 @@ class ConfirmBus(base.BigBus):
 
 class Confirms(base.Base):
     def setUp(self):
-        super().setUp();self.bus=ConfirmBus();self.agent=self.make({'max_file_size':'64B'})
+        super().setUp();self.bus=ConfirmBus();self.timers=[];self.agent=self.make({'max_file_size':'64B'})
+        self.timers=[];self.agent.after=lambda delay,run:self.timers.append((delay,run))   # the 60 s retry, fired by hand
         self.addCleanup(self.let_go)
+
+    def make(self,config):
+        agent=super().make(config);agent.after=lambda delay,run:self.timers.append((delay,run));return agent   # the retry timer, fired by hand
 
     def let_go(self):
         with self.bus.guard:waiting=list(self.bus.open)
@@ -311,6 +315,77 @@ class Threads(Confirms):
         self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
         mine=[t for t in threading.enumerate() if t.name=='filescan-confirm']
         self.assertTrue(mine);self.assertTrue(all(t.daemon for t in mine))
+
+
+class Retry(Confirms):
+    """A change left with no call open and no ok gets one more round 60 s later: one timer for the instance."""
+    NO=json.dumps({'error':'no'})
+
+    def setUp(self):
+        super().setUp();self.kicks=[];self.agent.kick=lambda:self.kicks.append(1)
+        self.add(AGENT,'confirms');self.kicks.clear()
+
+    def test_a_refusal_asks_for_one_round_sixty_seconds_later_and_none_before(self):
+        self.put('a.md','one');self.scan();self.kicks.clear();self.assertEqual(self.timers,[],'a call is open: it will ask when it ends')
+        self.answer('a.md',self.NO)
+        self.assertEqual([delay for delay,_ in self.timers],[60.0],'one timer, sixty seconds');self.assertEqual(self.kicks,[],'no round before it')
+        self.assertEqual(len(self.bus.made),1,'and no call before it')
+        self.timers[0][1]();self.assertEqual(self.kicks,[1],'one round when it fires')
+        self.agent.tick();self.assertEqual(len(self.bus.made),2,'that round sends the change again')
+
+    def test_no_answer_asks_for_the_same_round(self):
+        self.put('a.md','one');self.scan();self.kicks.clear();self.answer('a.md',None)
+        self.assertEqual([delay for delay,_ in self.timers],[60.0]);self.assertEqual(self.kicks,[])
+
+    def test_an_ok_asks_for_a_round_at_once_and_sets_no_timer(self):
+        self.put('a.md','one');self.scan();self.kicks.clear();self.answer('a.md',OK)
+        self.until(lambda:self.kicks,'the ok to ask for a round');self.assertEqual(self.timers,[])
+
+    def test_one_timer_for_the_instance_however_many_changes_fail_and_it_is_never_moved(self):
+        for n in range(5):self.put(f'f{n}.md',str(n))
+        self.scan();self.release(self.waiting(),self.NO)
+        self.assertEqual(len(self.timers),1,'five refusals, one timer')
+        self.scan();self.release(self.waiting(),self.NO);self.assertEqual(len(self.timers),1,'a round before it fires sets no second one')
+        self.kicks.clear();self.timers[0][1]();self.agent.tick();self.release(self.waiting(),self.NO)
+        self.assertEqual([delay for delay,_ in self.timers],[60.0,60.0],'once fired, the next failure sets the next');self.assertEqual(self.kicks,[1])
+
+    def test_a_backlog_with_calls_open_sets_no_timer_until_they_end_unanswered(self):
+        for n in range(18):self.put(f'f{n:02}.md',str(n))
+        self.scan();self.assertEqual(len(self.bus.open),16);self.assertEqual(self.timers,[],'the open calls will ask when they end')
+        self.release(self.waiting());self.assertEqual(len(self.timers),1)
+
+    def test_a_change_whose_message_cannot_be_built_asks_for_the_round_with_no_call_open(self):
+        self.put('a.md','one');body=self.agent._body
+        def broken(row,key,action,record):raise OSError('the file changed since it was scanned')
+        self.agent._body=broken;self.scan()
+        self.assertEqual(self.bus.made,[]);self.assertEqual([delay for delay,_ in self.timers],[60.0],'nothing is open to ask later, so the round asks')
+        self.assertEqual(self.kicks,[],'never at once')
+        self.agent._body=body;self.timers[0][1]();self.agent.tick();self.assertEqual(len(self.bus.made),1)
+
+    def test_a_target_that_is_no_longer_admitted_asks_for_the_round_though_no_call_was_made(self):
+        self.put('a.md','one');self.bus.allow[('#me@n.test',AGENT)]=False;self.scan()
+        self.assertEqual(self.bus.made,[]);self.assertEqual(self.sub()['pending'],1)
+        self.assertEqual([delay for delay,_ in self.timers],[60.0]);self.assertEqual(self.kicks,[],'never at once')
+        self.bus.allow.clear();self.timers[0][1]();self.agent.tick();self.assertEqual(len(self.bus.made),1,'admitted again: the retry round calls it')
+
+    def test_a_round_that_leaves_nothing_pending_or_has_no_confirms_row_sets_no_timer(self):
+        self.put('a.md','one');self.scan();self.answer('a.md',OK);self.scan();self.assertEqual(self.sub()['pending'],0)
+        self.call(f"sub delete {self.sub()['id']}");self.bus.kinds[QUEUE]='queue';self.add(QUEUE)
+        self.bus.allow[('#me@n.test',QUEUE)]=False;self.put('b.md','two');self.scan()
+        self.assertEqual(self.timers,[],'the retry round is a `confirms` row\'s only')
+
+    def test_an_answer_for_a_deleted_subscription_still_asks_so_a_new_one_never_waits_for_an_event(self):
+        self.put('a.md','one');self.scan();sub_id=self.sub()['id']
+        self.call(f'sub delete {sub_id}');self.add(AGENT,'confirms');self.scan();self.kicks.clear();self.timers.clear()
+        old=self.bus.made[0];self.assertEqual(len(self.waiting('a.md')),2,'the new subscription has its own call');self.release([old],OK)
+        self.assertEqual(self.kicks,[],'a dropped ok starts no round');self.assertEqual([delay for delay,_ in self.timers],[60.0])
+
+    def test_the_real_timer_is_a_daemon_thread_and_waits_before_it_runs(self):
+        ran=threading.Event();fs._after(30.0,ran.set)
+        mine=[t for t in threading.enumerate() if t.name=='filescan-confirm-retry']
+        self.assertEqual(len(mine),1);self.assertTrue(mine[0].daemon);self.assertFalse(ran.wait(0.05),'not before its delay')
+        mine[0].cancel()
+        done=threading.Event();fs._after(0.01,done.set);self.assertTrue(done.wait(2))
 
 
 if __name__=='__main__':
