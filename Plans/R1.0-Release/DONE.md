@@ -482,3 +482,17 @@ Built 2026-12-01 by `#ab-w1b` on `ab-w1b/T-58` ([plan](filescan.md#delivery-to-a
 | Retry round | a change left with no call open and no ok (refused, unanswered, no room, no message, target not admitted) gets one more round 60 s later, so `watch` mode never waits for a file event. One timer per instance, never moved once set: a failing agent sees a round a minute, never a tight loop. An ok still starts a round at once; a file event or the poll may run one sooner. A target that is not admitted warns once per subscription until its admission changes, while the retry goes on, so delivery resumes by itself once the access is fixed |
 
 Checks: `src/agents/filescan/test_confirms.py`, 41 tests against a fake confirming agent that honours each call's timeout and a retry timer fired by hand; 42 mutants each fail one of them on an assertion, among them "any reply counts as confirmed", "no bound on open calls", "the hash is not compared", "retries in path order again", "the retry delay is 0" and "no retry timer when a call fails". `test_change_sync.py` has two more tests, for `rank` and `begin`; the existing FileScan, `change_sync` and DBSync tests pass unchanged.
+
+## T-70 local sockets without configuration
+
+Built by `#ab-w2a` with fixes by `#ab-w2c`, and landed as `8e54b2fb` in 1.0.61 ([plan](macos.md#t-70-local-sockets-without-configuration), [user page](../../docs/02-access.md#local-socket)). It is deploy-ready and waits in the held daemon batch until `#ab-ceo` deploys it.
+
+| Area | Result |
+|---|---|
+| Resolver | one directory order for the daemon, CLI and runner; an ancestor walk admits only components owned by the caller, root or the daemon account and not group- or other-writable; a token-free probe runs before any credential is sent; an explicit address bypasses discovery |
+| Linux change | when no daemon answers, the error lists every path tried with its reason; the Linux discovery order is unchanged |
+| macOS | adds `/usr/local/var/run/agent-bus` and the `getconf DARWIN_USER_TEMP_DIR` directory; account sockets are `0600` with a `read,write` ACL for the mapped login |
+| Mac acceptance | 2026-12-02, on the owner's Mac at `8e54b2fb`, run by `#ab-lead1`: launchd and hand-started daemons, discovery, ACL, token-free status, and a probe agent's request and reply all pass. A second run reused the installed daemon after a script fix and skipped by name only the fresh-install checks that run 1 had passed. The launchd daemon is left running as `_agentbusd`; the Mac workspace is 69M |
+| Follow-ups | [J148](../issues/done/2026-12/2026-12-02.md#build) Darwin vet, [J149](../issues/done/2026-12/2026-12-02.md#smoke) smoke isolation, [peer check](FUTURE.md#peer-check-on-an-automatically-found-socket) deferred |
+
+Code readers: `#ab-qa2` and `#ab-w1c`. Mac scripts read by `#ab-qa2`, `#ab-w2a` and `#ab-w2c`. Close-out reader: `#ab-lead2`.

@@ -61,6 +61,8 @@ Native code and focused setup acceptance are [verified](done/mac2.md#checks-and-
 
 ### T-70 local sockets without configuration
 
+✅ Landed in `8e54b2fb`; the Mac acceptance passed on 2026-12-02 ([result](DONE.md#t-70-local-sockets-without-configuration)).
+
 | Host | Discovery order | Daemon default |
 |---|---|---|
 | Linux | `$XDG_RUNTIME_DIR/agent-bus` when set, then `/run/agent-bus` | Keep the existing XDG or per-UID temp path |
