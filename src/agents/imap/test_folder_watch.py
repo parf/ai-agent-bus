@@ -16,7 +16,7 @@ from folder_watch import FolderForwarder, REGISTRY
 from mailbox_session import Session
 from budget import alarm_budget
 from cache import Cache
-from forwarding import PROGRESS, selector
+from forwarding import PROGRESS, REJECTED, selector
 
 CONNECT = socket.create_connection
 
@@ -191,6 +191,22 @@ class Calls(unittest.TestCase):
         self.assertEqual(self.bus.kv.data[PROGRESS],before)
         self.assertFalse(any(k.startswith(PROGRESS+'.') for k in self.bus.kv.data))
         self.assertIn('folder="Other Box"',self.agent.status())
+
+    def test_a_folder_subscription_with_from_rejects_other_senders_and_lists_its_count(self):
+        answer=self.call('sub add #target@t from=Ann@Example.test,*@example.test /fresh/ --folder "Other Box"')
+        self.assertIn('; only mail from ann@example.test,*@example.test',answer)
+        sub=answer.split()[1]
+        self.assertEqual(self.bus.kv.data['sub.'+sub]['selector']['from'],['ann@example.test','*@example.test'])
+        self.assertEqual(self.bus.kv.data['sub.'+sub]['selector']['folder'],'Other Box')
+        self.other['messages'][100]=b'From: x@sub.example.test\r\nSubject: fresh\r\n\r\nexternal mail'
+        self.arrive(101,folder='Other Box')   # From: sender@example.test
+        self.other['next_uid']=102
+        self.watch.tick()
+        self.assertEqual([to for to,_,_ in self.bus.sent],['#target@t'])
+        listed=self.call('sub list')
+        self.assertIn('from=ann@example.test,*@example.test from_uid=100 sent=1 dropped=0 rejected=1 folder="Other Box"',listed)
+        self.assertEqual(self.call('sub delete '+sub),'deleted')
+        self.assertEqual(self.bus.kv.data[REJECTED],{})
 
     def test_subscribed_status_includes_folder_even_without_sync_descriptor(self):
         self.add('Other Box')

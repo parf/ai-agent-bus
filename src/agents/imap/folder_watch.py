@@ -109,7 +109,7 @@ class FolderForwarder(Forwarder):
         self.kv.suffix = '' if self.active == self.default_folder else '.' + snapshot[0]
         return super().current_progress(snapshot, **options)
 
-    def add(self, message, target, filter_text='', folder=None):
+    def add(self, message, target, filter_text='', folder=None, senders=None):
         with self.using(folder or self.default_folder):
             # The Session resolves an explicit name with LIST and rejects a
             # missing/Noselect folder before baseline or subscription writes.
@@ -118,6 +118,7 @@ class FolderForwarder(Forwarder):
             state = self.current_progress(snapshot, first_add=not rows and not damaged)
             start = {'validity': snapshot[1], 'from_uid': progress.subscription_start(state, snapshot[2])}
             if folder is not None: start['folder'] = self.source.cfg['mailbox']
+            if senders is not None: start['from'] = senders
             value = self.subs.add(message, target, start, filter_text)
             remember(self.bus, self.name, self.active, snapshot[0])
             self.next_run = self.next_poll = 0
@@ -127,6 +128,7 @@ class FolderForwarder(Forwarder):
         rows, _ = self.all_rows()
         row = rows.get(sub_id)
         self.subs.delete(message, sub_id)
+        self.forget_rejected(sub_id)
         if row is not None:
             with self.using(self.row_folder(row)):
                 remaining, damaged = self.rows()

@@ -5,6 +5,7 @@ import re
 import shlex
 from cache import uid
 from mail import MailError
+import senders
 import wire
 
 METHODS = {'mark', 'flag', 'headers', 'parts', 'part', 'list', 'search', 'copy', 'move', 'trash', 'delete', 'compact_trash'}
@@ -67,6 +68,13 @@ def subscription(body):
     """Keep regex bytes verbatim; split --folder only outside a closed regex."""
     target, _, pattern = body[len('sub add '):].partition(' ')
     value = {'method': 'sub.add', 'target': target, 'filter': pattern}
+    # A from= word right after the target is the sender allow-list, as Slack's
+    # author list is; a filter that starts with from= is written as /regex/.
+    if pattern.startswith('from='):
+        word, _, pattern = pattern.partition(' ')
+        try: value['from'] = senders.token(word[len('from='):])
+        except senders.SenderError as error: raise MailError(str(error)) from None
+        value['filter'] = pattern
     from subscription_filters import split, FilterError
     for match in re.finditer(r'(?:^| )--folder(?==| |$)', pattern):
         prefix = pattern[:match.start()].rstrip(' ')

@@ -33,6 +33,7 @@ import mime_parts
 import destructive
 import folder_admin
 import progress
+import senders
 from publication import MAX_OUTPUT, WARNING, PublicationError, render
 from forwarding import message as subscription_message, shared
 from outbox import PreviousGeneration
@@ -174,7 +175,7 @@ def parse(body):
     method = {'sub add': 'sub.add', 'sub list': 'sub.list', 'sub delete': 'sub.delete'}.get(method, method)
     value['method'] = method
     fields = {'sync': {'limit'}, 'list': {'limit', 'unread'}, 'search': {'text'}, 'read': {'uid', 'mark_read'}, 'publish': {'uid'}, 'mark': {'uid', 'state'},
-              'sub.add': {'target', 'filter', 'folder'}, 'sub.list': set(), 'sub.delete': {'id'}, 'status': set(), 'help': set()}
+              'sub.add': {'target', 'filter', 'folder', 'from'}, 'sub.list': set(), 'sub.delete': {'id'}, 'status': set(), 'help': set()}
     fields['folders'] = {'counts'}
     for name in ('sync', 'list', 'search', 'read', 'publish', 'mark'):
         fields[name].add('folder')
@@ -193,6 +194,9 @@ def parse(body):
         value.setdefault('filter', '')
         if not isinstance(value['filter'], str):
             raise MailError('subscription filter must be text')
+        if 'from' in value:
+            try: value['from'] = senders.patterns(value['from'])
+            except senders.SenderError as error: raise MailError(str(error)) from None
         return value
     if method == 'sub.delete':
         shared.validate_id(value.get('id'))
@@ -284,9 +288,12 @@ class Agent:
                 phase = 'operation'
                 forwarder = self.forwarding()
                 if method == 'sub.add':
-                    sub = forwarder.add(message, call['target'], call['filter'], folder=call['folder']) if 'folder' in call else forwarder.add(message, call['target'], call['filter'])
+                    options = {key: call[name] for name, key in (('folder', 'folder'), ('from', 'senders')) if name in call}
+                    sub = forwarder.add(message, call['target'], call['filter'], **options)
                     result = f"added {sub['id']} -> {sub['target']}; by {sub['created_by']}; from UID {sub['selector']['from_uid']}; receiver must admit this instance"
-                    if not sub.get('filter', call['filter']):
+                    if 'from' in sub['selector']:
+                        result += '; only mail from ' + ','.join(sub['selector']['from'])
+                    elif not sub.get('filter', call['filter']):
                         result += '; matches ALL mail from this folder' if 'folder' in sub['selector'] else '; matches ALL mail from this account'
                     if 'folder' in sub['selector']:
                         result += '; folder=' + json.dumps(sub['selector']['folder'], ensure_ascii=False)

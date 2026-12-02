@@ -15,12 +15,15 @@ from mailbox_session import SessionError
 from outbox import Outbox
 import progress
 from publication import PublicationError, forwarded
+import senders
 import wire
 
 import subscriptions as shared   # src/agents/shared, on the path imap.py sets
 
 PROGRESS = 'imap.progress'
 BLOCK = 'imap.progress_error'
+# Per-subscription count of mail that passed the filter and failed from=: not a drop.
+REJECTED = 'imap.rejected'
 FETCH_TRIES = 3
 MESSAGES = {
     'invalid_target': 'target must be one queue or agent name of at most 64 ASCII characters',
@@ -47,9 +50,11 @@ def message(error):
 
 def selector(value):
     """IMAP watches its one mailbox; the selector is where a subscription starts in it."""
-    if not isinstance(value, dict) or set(value) not in ({'validity', 'from_uid'}, {'validity', 'from_uid', 'folder'}):
+    if not isinstance(value, dict) or not {'validity', 'from_uid'} <= set(value) <= {'validity', 'from_uid', 'folder', 'from'}:
         raise ValueError('selector is the mailbox validity and first UID')
     if 'folder' in value: wire.mailbox(value['folder'])
+    if 'from' in value and senders.patterns(value['from']) != value['from']:
+        raise ValueError('selector from= is not in its stored form')
     progress.integer(value['validity'], 1)
     progress.integer(value['from_uid'], 1, progress.MAX_UID + 1)
     return value
@@ -77,6 +82,7 @@ class Forwarder:
         self.period, self.arrivals = self.clock(), 0
         self.error, self.state_errors = None, 0
         self.sent = self.dropped = 0
+        self.sender = None
         self.warnings = {}
         self.fetch_tries = {}
         self.view_at = None
@@ -122,6 +128,12 @@ class Forwarder:
                     progress.validate(self.get(name))
                 elif name == BLOCK or name.startswith(BLOCK + '.') or name.startswith('imap.folder.'):
                     continue
+                elif name == REJECTED:
+                    counts = self.get(name)
+                    if not isinstance(counts, dict) or not all(
+                            shared.ID.fullmatch(key) and type(count) is int and 0 <= count <= shared.MAX_SAFE
+                            for key, count in counts.items()):
+                        raise ValueError('unsupported IMAP state: rejected counts')
                 else:
                     raise ValueError('unsupported IMAP state: key')
 
@@ -155,11 +167,12 @@ class Forwarder:
             self.kv.delete(BLOCK, kind='json')
         return value
 
-    def add(self, message, target, filter_text=''):
+    def add(self, message, target, filter_text='', senders=None):
         rows, damaged = self.rows()   # read-only add preflight
         identity, validity, uidnext = self.source.snapshot()
         state = self.current_progress((identity, validity, uidnext), first_add=not rows and not damaged)
         start = {'validity': validity, 'from_uid': progress.subscription_start(state, uidnext)}
+        if senders is not None: start['from'] = senders
         try:
             value = self.subs.add(message, target, start, filter_text)
         except shared.SubscriptionError as error:
@@ -169,6 +182,7 @@ class Forwarder:
 
     def delete(self, message, sub_id):
         self.subs.delete(message, sub_id)
+        self.forget_rejected(sub_id)
         rows, damaged = self.rows()
         if not rows and not damaged:
             for key in (PROGRESS, BLOCK):
@@ -177,15 +191,38 @@ class Forwarder:
         self.next_run = 0
         return True
 
+    def rejected_counts(self):
+        counts = self.get(REJECTED)
+        return counts if isinstance(counts, dict) else {}
+
+    def reject(self, row):
+        """Mail the filter passed and from= did not: counted apart, never a drop or a warning."""
+        try:
+            self.subs.kv.json(REJECTED, {'op': 'inc', 'key': row['id'], 'value': 1})
+        except Exception:
+            self.warn('store_unknown')
+
+    def forget_rejected(self, sub_id):
+        try:
+            if sub_id in self.rejected_counts():
+                self.subs.kv.json(REJECTED, {'op': 'unset', 'key': sub_id})
+        except Exception:
+            pass  # A count left for a deleted id is never shown: ids are not reused.
+
     def text(self, message):
         lines = []
-        for row in self.subs.list(message):
+        rows = self.subs.list(message)
+        counts = self.rejected_counts() if any('from' in row.get('selector', {}) for row in rows) else {}
+        for row in rows:
             if row.get('reason') == 'invalid_state':
                 lines.append(f"{row['id']} invalid subscription state; only this IMAP Owner/Maintainers may delete it")
                 continue
+            allowed = row['selector'].get('from')
             lines.append(f"{row['id']} {row['target']} by={row['created_by']} at={row['created_at']} "
-                         f"filter={row['filter']!r} from_uid={row['selector']['from_uid']} "
+                         f"filter={row['filter']!r} " + (f"from={','.join(allowed)} " if allowed else '') +
+                         f"from_uid={row['selector']['from_uid']} "
                          f"sent={row['sent']} dropped={row['dropped']}" +
+                         (f" rejected={counts.get(row['id'], 0)}" if allowed else '') +
                          ('; filter no longer supported: matches nothing' if row.get('reason') == 'invalid_filter' else ''))
         return '\n'.join(lines) if lines else '(no subscriptions you may see; manual cache only if none at all)'
 
@@ -193,7 +230,19 @@ class Forwarder:
         """Each row's copy names its own subscription and author, so it is sent on its own.
 
         The body is fetched here, once, only when a filter matched; a fetch that fails drops these copies.
+        A row whose from= does not name the sender is rejected before that: it gets no outcome, so the
+        engine counts it neither sent nor dropped.
         """
+        allowed = []
+        for row in rows:
+            listed = row['selector'].get('from')
+            if listed is not None and not senders.matches(listed, self.sender or ''):
+                self.reject(row)
+            else:
+                allowed.append(row)
+        rows = allowed
+        if not rows:
+            return {}
         raw, skip = body()
         if skip is not None:
             print(json.dumps({'method': 'forward', 'skipped': skip}), file=sys.stderr)
@@ -257,6 +306,8 @@ class Forwarder:
                     except (wire.WireError, SessionError, OSError):
                         fetched.append((None, 'fetch'))
                 return fetched[0]
+            # The one From addr-spec match_text put on the first line; from= is matched against it.
+            self.sender = text.partition('\n')[0]
             outcome = self.subs.deliver(event, text, body, topic='imap', tag='', deadline=time.monotonic() + 15)
             self.sent += outcome['sent']
             self.dropped += outcome['dropped']

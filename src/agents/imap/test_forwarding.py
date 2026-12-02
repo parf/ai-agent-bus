@@ -42,8 +42,14 @@ class KV:
         self.writes.append(key)
 
     def json(self, key, *ops):
+        value = self.data.setdefault(key, {})   # an absent name starts as {}
         for op in ops:
-            self.data[key][op['key']] = op['value']
+            if op.get('op') == 'inc':
+                value[op['key']] = value.get(op['key'], 0) + op['value']
+            elif op.get('op') == 'unset':
+                value.pop(op['key'], None)
+            else:
+                value[op['key']] = op['value']
         self.writes.append(key)
 
     def delete(self, key, *, kind):
