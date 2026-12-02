@@ -650,6 +650,15 @@ Shipped in 1.0.x, so recorded as R1 work (owner, 2026-11-11).
   - Mutant: count any reply as confirmed, and the error case fails on an assertion.
   - The user guide ([FileScan](../../docs/agents/filescan.md#what-it-does)) ships the `confirms` form in the same branch; the normal gate lands it.
 
+## Agent inbox access
+
+- ⛔ T-59 Limit Agent inbox consumes to record authority
+  - Builds: the consume-specific permission and fixture updates in the [implementation plan](agent-inbox-access.md#proposed-implementation-and-acceptance)
+  - Depends: [№Q422](QUESTIONS.md#open-questions)
+  - Acceptance: an Allow-only caller can still send to the Agent and is refused a consume. The Agent, Owner and Maintainers can consume. Queue grants, User self-reads, PubSub empty waits and same-Agent runner pools follow their current rules.
+  - Mutant: restore the general Allow check for Agent consumes and the Allow-only consume refusal assertion fails.
+  - Home: [Agent inbox access](agent-inbox-access.md#agent-inbox-access)
+
 ## `#bus` is always admitted
 
 - ✅ RT36 [`#bus` is always admitted](bus-admission.md#the-rule): built on `claude/RT35`, [result](DONE.md#rt35-and-rt36-schedules-in-the-core); mutants not run (owner, 2026-11-12: no mutants outside a release)
