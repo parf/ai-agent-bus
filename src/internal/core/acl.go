@@ -32,6 +32,15 @@ func (b *Bus) may(caller string, r protocol.Record) bool {
 	return false
 }
 
+// mayConsume checks access to an inbox. Caller holds the lock.
+// ConsumeAddressed guards the daemon-owned inbox before looking it up.
+func (b *Bus) mayConsume(caller string, r protocol.Record) bool {
+	if r.Kind == protocol.KindAgent && r.Name != DaemonAgent {
+		return b.resourceManages(caller, r)
+	}
+	return b.may(caller, r)
+}
+
 // sameResourceOwner resolves @owner in the target record's context. Only an
 // agent joins its owner's cohort: a queue, a pubsub channel and a user are
 // destinations or people rather than callers acting for an owner, and a

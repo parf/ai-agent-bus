@@ -2264,7 +2264,7 @@ if normal; then
   kill -9 $LOPID 2>/dev/null; wait $LOPID 2>/dev/null
   has "a crashed agent stays registered" "$(ab '#asker@srv1' ls '#loose@srv1')" 'loose'
   ab caller@srv1 send '#loose@srv1' "survived the crash" >/dev/null
-  has "and messages still wait in its queue" "$(ab caller@srv1 consume --inbox '#loose@srv1' --wait 3s)" 'survived the crash'
+  has "and messages still wait in its queue" "$(ab '#loose@srv1' consume --wait 3s)" 'survived the crash'
   has "logs shows what it wrote, after it has stopped" \
     "$(ab launcher@srv1 logs '#twin@srv1')" '#twin@srv1 is'
   has "and --lines bounds it" \
@@ -2274,7 +2274,7 @@ if normal; then
   # somebody else's read fails at its first consume and must leave the
   # registration exactly as it found it.
   ab launcher@srv1 register '#clash@srv1' --allow '*' --kind agent >/dev/null
-  ab '#asker@srv1' consume --inbox '#clash@srv1' --wait 20s >/dev/null 2>&1 &
+  abx '#clash@srv1' consume --wait 20s >/dev/null 2>&1 &
   HOLDPID=$!
   wait_reader '#clash@srv1'; ok_exit "the held name has its own outstanding reader" $?
   out=$(abt launcher@srv1 run '#clash@srv1' --allow '*' --algo args "$D/quick.sh" 2>&1); rc=$?

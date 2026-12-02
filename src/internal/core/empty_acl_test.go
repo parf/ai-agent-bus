@@ -134,6 +134,45 @@ func TestExplicitGrantsStillShareAndRemovingWildcardClosesAccess(t *testing.T) {
 	}
 }
 
+func TestAgentConsumeRequiresRecordAuthority(t *testing.T) {
+	b := restrictedFixture(t, false)
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#sibling@h", Owner: "alice@h"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetGroup("admin@h", AdministratorsGroup, []string{"admin@h", "unrelated@h"}); err != nil {
+		t.Fatal(err)
+	}
+	const agent = "#svc@h"
+	if _, err := b.Manage("alice@h", Management{Name: agent, Roles: &[]string{"read"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, allow, caller string
+	}{
+		{"direct", "outsider@h", "outsider@h"},
+		{"group", "@readers", "outsider@h"},
+		{"role", "#peer@h(read)", "#peer@h"},
+		{"same owner", "@owner", "#sibling@h"},
+		{"wildcard", "*", "outsider@h"},
+		{"daemon owner", "*", "admin@h"},
+		{"administrator", "*", "unrelated@h"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := b.Manage("alice@h", Management{Name: agent, Allow: &[]string{tc.allow}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.MaySend(tc.caller, agent); err != nil {
+				t.Fatalf("Allow did not grant send: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 0)
+			defer cancel()
+			if _, err := b.ConsumeAs(ctx, tc.caller, agent, "", "", false, false); !errors.Is(err, ErrNotAllow) {
+				t.Fatalf("Allow-only consume = %v, want %v", err, ErrNotAllow)
+			}
+		})
+	}
+}
+
 // Whether the reader may act at all is asked when its request comes in
 // (docs/constitution.md#authority-at-the-door), not here.
 func TestOwnInboxReadDoesNotNeedAnACLEntry(t *testing.T) {

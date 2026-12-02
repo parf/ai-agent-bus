@@ -174,6 +174,8 @@ must list the forwarding record itself, a queue source by its channel name.
 **ACL governs other principals' access to a record**, under its [kind-specific rules](03-records.md#record-kinds).
 - A record does not need to list itself in its own ACL: it may read its own inbox independently.
 - Caller standing and the record's status still apply: an inactive record, or one whose User is inactive, is no such record.
+- On an Agent, Allow governs who may discover it, send to it or read its bigfiles. It also governs which Users the Agent may send to. Only the Agent itself, its Owner and its Maintainers may consume its inbox. For an instance, use the Owner and Maintainers of that instance's record. Processes that serve an Agent use its credential, including members of a shared pool.
+- On a Queue, Allow admits callers to send messages and consume from it.
 - On a 📡 it governs who may **read the card** — address, protocol and description. [Secret](03-records-service.md#secrets) requires separate private-value authority.
 - On a 📣 it governs who may **publish**; who receives a copy is the separate [Deliver-To list](04-messaging.md#deliver-to).
 
@@ -210,7 +212,7 @@ Faces cannot widen these permissions. Enter ACLs in the project's
 |---|---|
 | Record authority | Owner, the record's own Agent and assigned Maintainers have access |
 | Empty allow list | No additional access beyond record authority |
-| Matching name, ordinary group or `*` | Grants access |
+| Matching name, ordinary group or `*` | Grants access under the record kind's rules |
 
 - The daemon Owner has [node-wide management](01-identity-and-authority.md#daemon-owner), which permits discovery and editing without opening a resource's message interface.
 

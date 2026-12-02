@@ -2014,7 +2014,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 		b.unlock()
 		return protocol.Envelope{}, fmt.Errorf("no inbox for %s: register it first (%w)", name, ErrUnknown)
 	}
-	if !b.may(caller, rec) {
+	if !b.mayConsume(caller, rec) {
 		b.unlock()
 		return protocol.Envelope{}, ErrNotAllow
 	}

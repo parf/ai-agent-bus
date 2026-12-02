@@ -126,7 +126,7 @@ is what each one belongs to:
 - `--inbox` selects where to read; `--topic` and `--tag` select messages there, each on its own field: `--topic` alone takes any tag.
 - Without `--inbox`, read your own inbox.
 - Filters never select a different inbox, regardless of their spelling or whether a matching channel exists.
-- Selecting an inbox does not change the caller's identity or bypass its access checks.
+- Selecting an inbox uses the caller's current identity and the [inbox's access rules](02-access.md#acl).
 
 ```sh
 agent-bus consume --inbox jobs@host
