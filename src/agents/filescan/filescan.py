@@ -388,7 +388,7 @@ class FileScan:
         def body(row,key,action,record):return self._body(row,key,action,record)
         def rename(row):return not row['selector'].get('rag')   # RAG has no rename: its rows keep delete then upsert (Q305)
         return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=self._deliver_warning,ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
-                            later=self._delivery_later,direct=self._direct,rank=self._confirm_rank,begin=lambda data:self._delivery_begin(data,retry_rag),
+                            settle_ambiguous=lambda row:row['selector'].get('rag'),later=self._delivery_later,direct=self._direct,rank=self._confirm_rank,begin=lambda data:self._delivery_begin(data,retry_rag),
                             defer_call=self._defer_rag_call,order=self._delivery_order,delete_first=lambda row:row['selector'].get('rag'))
 
     def _delivery_later(self,row,key):
@@ -603,7 +603,7 @@ class FileScan:
         self._kick_round()
 
     def _settle(self,row,key,record,wait):
-        """Before a RAG upsert whose earlier send of this version has an unknown outcome is sent again: RAG's completeness check.
+        """Ask RAG's completeness check before resending a version that may already have been delivered.
         Complete with this hash and source confirms it with no paid resend; proof that RAG does not hold it whole allows the resend;
         anything else waits for the next round. A queue's earlier send is simply sent again, as before."""
         sel=row['selector']

@@ -290,7 +290,11 @@ def reply_ok(result):
     return isinstance(body,dict) and body.get('status')=='ok' and 'error' not in body
 
 
-def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None,rank=None,begin=None,defer_call=None,order=None,delete_first=None):
+def _needs_settle(action,record,previous,ambiguous):
+    return action in ('create','change') and (previous==record['fp'] or (ambiguous and previous=='?'))
+
+
+def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,settle_ambiguous=None,later=None,direct=None,rank=None,begin=None,defer_call=None,order=None,delete_first=None):
     """One delivery round for every subscriber; returns {sub_id: counts}.
 
     - Per subscriber: pending changes in key order, at most `batch`; stops at the first one not confirmed, so order holds (a row
@@ -314,6 +318,7 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
       fingerprint) had an unknown outcome: 'confirmed' marks it done with no send, 'resend' sends it as without the hook, anything else
       leaves it pending and untouched for this round while the rest of the batch goes on. A key edited since that send has another
       fingerprint and is sent without asking; a send refused outright was never possibly delivered, so it is not asked either.
+      `settle_ambiguous(row)` may also opt in to checking `?` markers, when the current version may already have been sent.
       Such rows take no place in the batch (up to `batch` of them are asked after it), and each question gets at most
       SETTLE_WAIT. Without `settle` nothing changes.
     - After a crash a subscriber may get a delete for a key it never received (the record is written for the whole batch before
@@ -363,16 +368,17 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
             if later is not None:entries=sorted(entries,key=lambda e,row=row:bool(later(row,e[0])))   # stable: key order within each group
             if rank is not None:entries=sorted(entries,key=lambda e,row=row:(bool(later is not None and later(row,e[0])),rank(row,e[0])))   # stable: key order where the ranks are equal
             if delete_first is not None and delete_first(row):entries.sort(key=lambda e:e[1]!='delete')
+            had=data['maybe'][sub_id];ambiguous=settle is not None and settle_ambiguous is not None and settle_ambiguous(row)
             if settle is None:todo=entries[:batch]
             else:
                 # Rows whose earlier send of this version is unknown are only asked about, so they take no place in the batch:
                 # a run of them (large files in flight) never holds up the files behind them. Each kind is capped at `batch`.
-                unsettled=lambda e:e[1] in ('create','change') and data['maybe'][sub_id].get(e[0])==e[2]['fp']
+                unsettled=lambda e:_needs_settle(e[1],e[2],had.get(e[0]),ambiguous)
                 todo=[e for e in entries if not unsettled(e)][:batch]+[e for e in entries if unsettled(e)][:batch]
             # Written down before any send: a send whose outcome is never learned (a timeout, a crash, a failed save) may
             # have been applied, so a later delete of that key must still be sent. Cleared by the confirmation.
             # A delete is written as `?`: the target may still hold the key, or may not, so a key that comes back is owed again.
-            had=data['maybe'][sub_id];owed={}
+            owed={}
             earlier={k:had.get(k) for k,_,_ in todo}   # before this batch is written down: what an earlier round left unknown
             for k,a,r in todo:
                 if a=='rename' and had.get(r['from'])!='?':owed[r['from']]='?'
@@ -412,7 +418,7 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
                             attempted.update(_keys(key,action,record));count['sent']+=1;row['sent']=min(base.MAX_SAFE,row['sent']+1)
                             count['in_flight']=count.get('in_flight',0)+1;continue
                         if verdict is not None:continue   # nothing sent now: what the batch wrote down for it is taken back below
-                    if settle is not None and action in ('create','change') and earlier.get(key)==record['fp']:
+                    if settle is not None and _needs_settle(action,record,earlier[key],ambiguous):
                         verdict=settle(row,key,record,max(0.05,min(SETTLE_WAIT,deadline-time.monotonic())))
                         if verdict=='confirmed':
                             attempted.add(key);count['confirmed']+=1;row['confirmed']=min(base.MAX_SAFE,row['confirmed']+1)

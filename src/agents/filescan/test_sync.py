@@ -243,7 +243,7 @@ class WatchResend(SyncBase):
 
     def setUp(self):
         super().setUp()
-        r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r)
+        r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r);self.sub_id=r['id']
 
     def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))));finish_rag(self.agent)
 
@@ -259,6 +259,34 @@ class WatchResend(SyncBase):
         self.put('a.md','two, edited');self.scan();self.scan()
         (old,new)=self.bus.upserts('a.md')
         self.assertNotEqual(old['content_hash'],new['content_hash']);self.assertEqual(new['data'],'two, edited')
+
+    def lose_two_versions(self,path,stored):
+        self.bus.lose.add(path)
+        self.bus.store=stored!='missing'
+        self.put(path,'first version');self.scan()
+        self.bus.store=stored=='complete'
+        self.put(path,'current version');self.scan()
+        self.assertEqual(self.agent.state.load()['maybe'][self.sub_id][path],'?')
+        self.bus.lose.remove(path);self.bus.store=True;self.bus.calls.clear()
+        return hashlib.sha256(b'current version').hexdigest()
+
+    def test_an_ambiguous_inline_upsert_already_complete_is_confirmed_without_an_upsert(self):
+        path='complete.md';expected=self.lose_two_versions(path,'complete')
+        self.scan()
+        self.assertEqual(self.bus.upserts(path),[],'a complete current version is never sent again')
+        self.assertEqual([call['method'] for call in self.bus.calls],['get'])
+        state=self.agent.state.load()
+        self.assertEqual(state['marks'][self.sub_id][path],expected)
+        self.assertNotIn(path,state['maybe'][self.sub_id])
+
+    def test_an_ambiguous_inline_upsert_missing_or_stale_is_resent_once(self):
+        for stored in ('missing','stale'):
+            with self.subTest(stored=stored):
+                path=stored+'.md';expected=self.lose_two_versions(path,stored)
+                self.scan();self.scan()
+                self.assertEqual([call['method'] for call in self.bus.calls],['get','upsert'])
+                self.assertEqual(self.bus.upserts(path)[0]['content_hash'],expected)
+                self.assertEqual(self.agent.state.load()['marks'][self.sub_id][path],expected)
 
     def test_a_check_that_proves_nothing_waits_and_the_other_files_go_on(self):
         self.put('a.md','one');self.bus.lose.add('a.md');self.scan();self.bus.lose.clear();self.bus.check_error=True
@@ -339,7 +367,7 @@ class LargeWatch(SyncBase):
 
     def setUp(self):
         super().setUp()
-        r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r)
+        r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r);self.sub_id=r['id']
 
     def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))));finish_rag(self.agent)
     def pending(self):return json.loads(self.agent.handle(msg('status')))['subscribers'][0]['pending']
@@ -382,3 +410,19 @@ class LargeWatch(SyncBase):
         self.put('big.md',LARGE);self.bus.reject_large.add('big.md');self.scan()
         self.put('big.md',LARGE+'more');self.scan()
         (old,new)=self.bus.upserts('big.md');self.assertNotEqual(old['content_hash'],new['content_hash'])
+
+    def test_an_ambiguous_bigfile_is_checked_but_never_reuploaded_in_flight(self):
+        self.agent=self.make({'batch':1})
+        path='big.md';self.bus.reject_large.add(path)
+        self.put(path,LARGE);self.scan()
+        self.put(path,LARGE+'new version');self.scan()
+        self.assertEqual(self.agent.state.load()['maybe'][self.sub_id][path],'?')
+        self.assertEqual(len(self.bus.upserts(path)),2)
+        before=len(self.bus.calls);uploads=list(self.bus.ttls)
+        for _ in range(3):self.scan()
+        self.assertEqual([call['method'] for call in self.bus.calls[before:]],['get']*3)
+        self.assertEqual(self.bus.ttls,uploads,'settling a live deadline does not upload again')
+        self.assertEqual(self.pending(),1)
+        self.put('z.md','fresh');self.scan()
+        self.assertEqual(len(self.bus.upserts('z.md')),1,'an ambiguous check does not fill the send batch')
+        self.assertEqual(len(self.bus.upserts(path)),2)

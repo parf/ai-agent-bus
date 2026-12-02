@@ -150,7 +150,7 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 | Upsert deadline | Gives each call 30 seconds for classification, embedding and storage. The delivery round can finish while the call is open |
 | One open upsert per RAG target | Other targets can keep receiving changes. A delete for the same target waits for the open call, then goes ahead of fresh upserts |
 | Call finishes | Starts another delivery round at once, including on refusal or timeout. An unchanged failed file can retry after a scan |
-| Stop or subscription removal | An already sent upsert can still finish in RAG. FileScan drops answers to removed subscriptions. After a restart, FileScan checks files recorded as possibly delivered for the same hash before resending them |
+| Stop or subscription removal | An already sent upsert can still finish in RAG. FileScan drops answers to removed subscriptions. After a restart, FileScan checks whether RAG already holds a version that may have been sent |
 
 An `as rag` upsert whose answer never came may still be stored and paid for, so FileScan does not simply send it again. Before it does, it asks RAG's free [completeness check](../../Plans/R1.0-Release/rag/large-files.md#the-completeness-check) for that file:
 
@@ -160,7 +160,7 @@ An `as rag` upsert whose answer never came may still be stored and paid for, so 
 | Absent, partial, or another version | Sends it again, at most three times for one version of one file; then it waits, named in `skipped_for_rag`, until the file changes or `reset` |
 | Anything else: no answer, a storage error | Waits for the next round; the other files go on |
 
-- A file edited since the lost send goes out at once with its new hash; the check is for the same version only.
+- A new hash goes out at once when FileScan knows which older hash was sent. If FileScan lost track of which version reached RAG, it checks the current hash before resending.
 - A refusal is a definite answer: the file steps aside, the rest of the batch goes on, and it goes again behind every fresh change, with no check. `status` names it in `skipped_for_rag` with RAG's reason until RAG takes it.
 - What is in flight and the resend count are written to `rag-flight.json` in the work directory before the send, so a restart keeps both; `reset confirm:true` clears them.
 
