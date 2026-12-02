@@ -205,7 +205,7 @@ M.14 moved to [R1.2 runner hardening](../R1.2/runner-hardening.md#runner-hardeni
 
 ## J143 package digests and user-runner deploys
 
-#ab-dir settled parts 1–2 on 2026-12-02. Part 3 waits on [№Q423](QUESTIONS.md#Q423).
+#ab-dir settled parts 1–2 on 2026-12-02. The owner chose installed packages for part 3 ([№RD193](DECISIONS.md#recorded-decisions)).
 This belongs in R1 because it corrects the shipped runner's
 reload behavior using its existing package sources and deployment interface.
 
@@ -266,7 +266,7 @@ Use the existing manifests and runner commands.
 
 ### 3. Deployment choice
 
-If the owner selects installed packages in [№Q423](QUESTIONS.md#Q423), begin
+The owner selected installed packages ([№Q423](resolved.md#Q423)). Begin
 with FileScan on this node's user runner. Its `agent.d/filescan` package
 shadows the bundled checkout for all instances. Use `install filescan` for
 a bundled-only agent and `install --replace filescan` if a writable entry
@@ -297,5 +297,5 @@ need two readers.
 
 ## Open decisions
 
-[№Q423](QUESTIONS.md#Q423) asks where this node's user runner gets shared-project agent code. [№Q15](DECISIONS.md#recorded-decisions), [№Q19](DECISIONS.md#recorded-decisions), [№Q33](DECISIONS.md#recorded-decisions),
+[№Q423](resolved.md#Q423) settled where this node's user runner gets shared-project agent code ([№RD193](DECISIONS.md#recorded-decisions)). [№Q15](DECISIONS.md#recorded-decisions), [№Q19](DECISIONS.md#recorded-decisions), [№Q33](DECISIONS.md#recorded-decisions),
 [№Q139](DECISIONS.md#recorded-decisions), Q150–Q165 are settled ([decisions](DECISIONS.md#recorded-decisions)).

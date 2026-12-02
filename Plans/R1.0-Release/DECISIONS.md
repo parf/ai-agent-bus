@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD193 This node's user runner runs shared-project agents from installed packages, FileScan first
+  - Date: 2026-12-02
+  - Settled by: owner via #ab-ceo
+  - Home: [J143 deployment choice](runner.md#3-deployment-choice), [№Q423](resolved.md#Q423)
+
 - ✅ RD192 Fetch metadata and curl answer format
   - Date: 2026-12-02
   - Settled by: CEO under owner delegation
