@@ -463,3 +463,19 @@ The Linux-tested `1.0.0RC2` source passes the full Darwin arm64 archive's native
 ## FileScan, DBSync, tab titles and call --body
 
 Shipped in 1.0.x and moved from R1.1 on 2026-11-11: FileScan FS.1–FS.3, DBSync DS.1, T-35 launcher tab titles and `agent-bus call --body`. [FileScan and DBSync](done/filescan-dbsync.md#filescan), [T-35 and `--body`](done/t35-and-call-body.md#launcher-tab-titles).
+
+## T-58 FileScan delivery to a confirming agent
+
+Built 2026-12-01 by `#ab-w1b` on `ab-w1b/T-58` ([plan](filescan.md#delivery-to-a-confirming-agent), [user page](../../docs/agents/filescan.md#an-agent-that-confirms)).
+
+| Area | Result |
+|---|---|
+| Opt-in | `sub add <agent> … confirms`, with `/regex/`, `bigfile` and `replay:false`; refused with `as rag` (`invalid_selector`) and on a queue (`invalid_target`); a bare agent stays `agent_contract_missing`, and the text names both contracts |
+| Confirmed | only a reply `{"status":"ok"}` without `error`, within 30 s; a `done` receipt, another body, a refused send and silence leave the change pending. The core's `reply_ok` and its 5 s wait are untouched for RAG and queues |
+| Calls | each confirm call runs on its own thread and stays open across delivery rounds, because a round holds the state for at most 8 s. The thread writes only its own in-memory slot; the next round reads it and records the confirmation under its own state hold, through one additive `direct` hook in `change_sync.deliver` |
+| Versions | an answer counts only for the change pending now: same subscription, still `confirms`, same hash, a delete for a delete. One call per path at a time; an ok for a superseded version is dropped |
+| Bound | at most 16 calls open per instance, lowered from the planned 32: the runner's default of 64 processes and threads leaves room for 16 beside the instance's own |
+| Not kept | open calls are not persisted: after a restart the unconfirmed changes are called again |
+| DBSync | supplies no hook and is unchanged; it ships the shared file, so its next deploy carries a bump |
+
+Checks: `src/agents/filescan/test_confirms.py`, 23 tests against a fake confirming agent that honours each call's timeout; 18 mutants each fail one of them on an assertion, among them "any reply counts as confirmed", "no bound on open calls" and "the hash is not compared". The existing FileScan, `change_sync` and DBSync tests pass unchanged.
