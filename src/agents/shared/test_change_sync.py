@@ -302,6 +302,11 @@ class DeliveryTests(Base):
         self.assertEqual(order(later=late,rank=lambda row,key:7),['a','c','b','d'],'a constant rank leaves the later groups as they were')
         self.assertEqual(order(later=late,rank=lambda row,key:seen[key]),['c','a','d','b'],'rank orders inside each group, never across')
 
+    def test_begin_is_called_once_under_the_hold_with_the_rounds_state_before_any_send(self):
+        self.add();seen=[]
+        def begin(data):seen.append((self.state._thread_lock.locked(),sorted(data['items']),len(self.bus.sent)))
+        self.round(begin=begin);self.assertEqual(seen,[(True,['a','b'],0)]);self.assertEqual(len(self.bus.sent),2)
+
     def test_an_agent_target_needs_a_named_answer_contract_at_add_and_at_every_send(self):
         self.bus=Bus();self.bus.kinds['#rag@n.test']='agent'
         for contract in (None,lambda selector:False):

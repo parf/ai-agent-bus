@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE));sys.path.insert(0,str(HERE.parent/'shared'));sys.path.insert(0,str(HERE.parents[1]/'clients/python'))
@@ -310,6 +311,39 @@ class Threads(Confirms):
         self.put('a.md','one');self.put('b.md','two');self.put('c.md','three');self.scan();kicks.clear()
         self.answer('a.md',json.dumps({'error':'no'}));self.answer('b.md',None);self.assertEqual(kicks,[])
         self.answer('c.md',OK);self.until(lambda:kicks,'the ok to ask for a round');self.assertEqual(kicks,[1])
+
+    def test_a_call_whose_thread_cannot_start_gives_back_its_slot_and_room_and_goes_on_the_next_round(self):
+        sub_id=self.add(AGENT,'confirms')['id'];self.put('a.md','one');start=threading.Thread.start
+        def none(thread):
+            if thread.name=='filescan-confirm':raise RuntimeError("can't start new thread")
+            start(thread)
+        with patch.object(threading.Thread,'start',none):self.scan()
+        self.assertEqual(self.bus.made,[]);self.assertEqual(self.agent.confirm_open,0,'the room is given back')
+        self.assertEqual(self.agent.confirms,{},'and the slot');self.assertEqual(self.warnings,['confirm_unstarted'])
+        row=self.sub();self.assertEqual((row['sent'],row['pending']),(0,1));self.assertEqual(self.agent.state.load()['maybe'][sub_id],{},'nothing was sent')
+        self.assertEqual([delay for delay,_ in self.timers],[60.0],'the retry round is asked for')
+        self.scan();self.assertEqual([e['body']['path'] for e in self.bus.made],['a.md'],'the path is called on the next round')
+        self.assertEqual(self.agent.confirm_open,1)
+
+    def test_a_retry_timer_that_cannot_start_is_not_left_set(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        def none(delay,run):raise RuntimeError("can't start new thread")
+        fake,self.agent.after=self.agent.after,none
+        self.answer('a.md',json.dumps({'error':'no'}));self.assertEqual(self.timers,[])
+        self.agent.after=fake;self.scan();self.answer('a.md',json.dumps({'error':'no'}))
+        self.assertEqual([delay for delay,_ in self.timers],[60.0],'the next failure sets it')
+
+    def test_open_calls_are_matched_to_the_state_under_the_rounds_hold(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan();held=[];trim=self.agent._trim_confirms
+        def watched(state):held.append(self.agent.state._thread_lock.locked());return trim(state)
+        self.agent._trim_confirms=watched;self.scan();self.assertEqual(held,[True])
+
+    def test_an_answer_to_a_rename_counts_only_for_the_same_old_path(self):
+        same=fs.FileScan._confirm_same;h=self.sha('one')
+        self.assertTrue(same(('rename',h,'a.md'),('rename',h,'a.md')))
+        self.assertFalse(same(('rename',h,'a.md'),('rename',h,'c.md')),'the same content, renamed from another path')
+        self.assertFalse(same(('rename',h,'a.md'),('create',h,None)),'or made another way')
+        self.assertTrue(same(('create',h,None),('change',h,None)),'a create and a change of one hash are one version')
 
     def test_call_threads_are_daemons_so_a_stop_never_waits_for_them(self):
         self.add(AGENT,'confirms');self.put('a.md','one');self.scan()

@@ -290,7 +290,7 @@ def reply_ok(result):
     return isinstance(body,dict) and body.get('status')=='ok' and 'error' not in body
 
 
-def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None,rank=None):
+def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None,rank=None,begin=None):
     """One delivery round for every subscriber; returns {sub_id: counts}.
 
     - Per subscriber: pending changes in key order, at most `batch`; stops at the first one not confirmed, so order holds (a row
@@ -330,6 +330,8 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
       row, and the round goes on as without the hook. 'confirmed': the target confirmed this very change; it is marked done.
       'sent': the agent sent it now; it counts as sent and stays possibly delivered. Anything else: nothing was sent now and
       nothing new is recorded (a call still open, or no room for one); the rest of the batch goes on.
+    - `begin(data)` is called once, under the round's hold, with the state the round works on, before any subscriber: for
+      what an agent keeps in memory beside the state and must match to it with no other round in between. It must not save.
     - The author's may-send to the target and to the source, and the target's record, are checked again before every send.
     - A `body` that raises sends nothing: the key's possibly-delivered record is taken back, `body_failed` is warned and the
       subscriber's batch stops there, so order holds.
@@ -346,6 +348,7 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
     results={};dirty=False
     with state.hold():
         data=state.load()
+        if begin is not None:begin(data)
         for sub_id in sorted(data['subs']):
             row=data['subs'][sub_id];count={'sent':0,'confirmed':0,'dropped':0,'pending':0,'skipped':0};results[sub_id]=count
             entries=_fuse(pending(data,sub_id,lambda key,row=row:matches(row,key)),bool(rename and rename(row)))

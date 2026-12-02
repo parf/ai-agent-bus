@@ -375,7 +375,7 @@ class FileScan:
         def body(row,key,action,record):return self._body(row,key,action,record)
         def rename(row):return not row['selector'].get('rag')   # RAG has no rename: its rows keep delete then upsert (Q305)
         return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=self._deliver_warning,ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
-                            later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct,rank=self._confirm_rank)
+                            later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct,rank=self._confirm_rank,begin=self._confirm_begin)
 
     def _deliver_warning(self,code,sub=None):
         """A round's warning. A `confirms` row whose target is not admitted is retried every CONFIRM_RETRY, so its refusal is
@@ -393,9 +393,10 @@ class FileScan:
 
     @staticmethod
     def _confirm_same(slot,now):
-        """Whether a call's answer is for the change pending now: a delete for a delete, else the same file hash. The one place
+        """Whether a call's answer is for the change pending now: a delete for a delete, else the same file hash, and for a
+        rename the same path it came from (an ok to "a became b" says nothing of b made another way). The one place
         an answer is matched to a version, for the round's question and for the clean-up before it."""
-        return (slot[0]=='delete')==(now[0]=='delete') and slot[1]==now[1]
+        return (slot[0]=='delete')==(now[0]=='delete') and slot[1]==now[1] and slot[2]==now[2]
 
     def _confirm_waits(self,sub_id,key):
         """A path with a call open, refused or unanswered goes behind the fresh ones, so it never takes their place in a batch."""
@@ -433,8 +434,15 @@ class FileScan:
             self.warning('body_failed',row['id']);return 'failed'
         slot={'what':what,'state':'open'}
         with self.confirm_lock:self.confirm_calls+=1;slot['call']=self.confirm_calls;self.confirms[ident]=slot;self.confirm_open+=1   # rounds run one at a time under the state hold: the room seen above is still there
+        try:threading.Thread(target=self._confirm_call,args=(slot,ident,row['target'],payload),name='filescan-confirm',daemon=True).start()
+        except Exception:
+            # No thread to be had (the runner's limit): no call was made, so the slot and its place are given back and the
+            # path is asked about again on the next round.
+            with self.confirm_lock:
+                if self.confirms.get(ident) is slot:del self.confirms[ident]
+                self.confirm_open-=1
+            self.warning('confirm_unstarted',row['id']);return 'failed'
         if resend:row['dropped']=min(base.MAX_SAFE,row['dropped']+1)   # the earlier call for it was refused or never answered
-        threading.Thread(target=self._confirm_call,args=(slot,ident,row['target'],payload),name='filescan-confirm',daemon=True).start()
         return 'sent'
 
     def _confirm_call(self,slot,ident,target,payload):
@@ -464,14 +472,22 @@ class FileScan:
         with self.confirm_lock:
             if self.confirm_armed:return
             self.confirm_armed=True
-        self.after(CONFIRM_RETRY,self._confirm_retry_now)
+        try:self.after(CONFIRM_RETRY,self._confirm_retry_now)
+        except Exception:   # no thread for the timer either: not set, so the next failure or round asks again
+            with self.confirm_lock:self.confirm_armed=False
 
     def _confirm_retry_now(self):
         with self.confirm_lock:self.confirm_armed=False
         self._kick_round()
 
+    def _confirm_begin(self,state):
+        """The round's first step, under its state hold: which rows confirm, and the open calls matched to this very state."""
+        self.confirm_rows={i for i,r in state['subs'].items() if r['selector'].get('confirms')}
+        self.confirm_unadmitted={i:c for i,c in self.confirm_unadmitted.items() if i in state['subs']}
+        self._trim_confirms(state)
+
     def _trim_confirms(self,state):
-        """Before a round: an answer counts only for a subscription that still exists with `confirms` and for the change that is
+        """At the start of a round, under its hold: an answer counts only for a subscription that still exists with `confirms` and for the change that is
         pending for it now. A closed slot that no longer fits is dropped; an open one is marked stale, so its answer is dropped
         when it comes and the path gets no second call meanwhile."""
         with self.confirm_lock:
@@ -482,7 +498,8 @@ class FileScan:
         for sub_id in subs:
             row=state['subs'].get(sub_id)
             if row is None or not row['selector'].get('confirms'):continue
-            for key,action,record in core.pending(state,sub_id,lambda key,row=row:self._wanted(row,key)):
+            # joined as the round joins them: a rename is one change here too, with the path it came from
+            for key,action,record in core._fuse(core.pending(state,sub_id,lambda key,row=row:self._wanted(row,key)),True):
                 now[(sub_id,key)]=self._confirm_what(action,record)
         with self.confirm_lock:
             for ident,slot in list(self.confirms.items()):
@@ -690,14 +707,12 @@ class FileScan:
             if failure.code!='scan_busy':self.warning(failure.code)
 
     def _round(self):
-        state=self.state.load();self.prepare_matches(state);self._trim_flight(state);self._trim_confirms(state)
+        state=self.state.load();self.prepare_matches(state);self._trim_flight(state)
         refused={i:len(k) for i,k in self.refused.items()}
-        self.confirm_rows={i for i,r in state['subs'].items() if r['selector'].get('confirms')}
-        self.confirm_unadmitted={i:c for i,c in self.confirm_unadmitted.items() if i in state['subs']}
         result=self.deliver()
         # A `confirms` row still has changes pending and no call is open to end and ask for a round (the target is not admitted,
         # a message could not be built, the round ran out of time): ask here, or in `watch` mode nothing would for days.
-        owed=any(isinstance(c,dict) and c.get('pending') and state['subs'].get(sub,{}).get('selector',{}).get('confirms') for sub,c in (result or {}).items())
+        owed=any(isinstance(c,dict) and c.get('pending') and sub in self.confirm_rows for sub,c in (result or {}).items())
         with self.confirm_lock:retry=owed and not self.confirm_open
         if retry:self._confirm_retry()
         self._collect_bigfiles()
