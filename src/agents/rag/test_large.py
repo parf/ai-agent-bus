@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
@@ -14,6 +15,7 @@ from rules import *
 from chunks import chunks as heading_chunks,LARGE_FORMAT,LARGE_CHUNKS
 from blocks import Blocks,Budget
 from core import Core
+from rag import Agent
 from agent_bus.errors import Refusal
 from test_rag import CFG,PROMPT,KV,Store
 from test_extras import Extras
@@ -30,6 +32,11 @@ def document(edit=None):
         title=f'Part {n}'
         parts.append(edit[1] if edit and edit[0]==n else section(title,11))
     return ''.join(parts)
+
+
+def inline_markdown():
+    text=''.join(f'## Part {n}\n\n'+('x'*3580)+'\n\n' for n in range(1,10))
+    return text+'x'*(32443-len(text))
 
 
 class LargeStore(Store):
@@ -91,6 +98,44 @@ class Large(unittest.TestCase):
         text=''.join(f'## S{i}\n\nx\n\n' for i in range(LARGE_CHUNKS+1))
         with self.assertRaisesRegex(RagError,'more than 256 chunks'):self.put(text)
         self.assertEqual(self.store.paid,[])
+
+    def test_a_nine_chunk_inline_markdown_upsert_confirms_like_filescan_expects(self):
+        self.store=LargeStore(1024);self.app=Core({**CFG,'dimensions':1024},self.store,self.kv)
+        self.app.cache.set('team','docs',PROMPT)
+        agent=Agent(None,{});agent.core=self.app
+        text=inline_markdown()
+        self.assertEqual(len(text.encode()),32443)
+        fields={'namespace':'team','tableName':'docs','id':'Plans/inline.md','source':'Plans/inline.md',
+                'content_hash':hashlib.sha256(text.encode()).hexdigest()}
+        deadline=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(time.time()+5))
+        body=dumps({'method':'upsert',**fields,'data':text,'mime-type':'text/markdown'})
+        reply=agent.handle(SimpleNamespace(ask=None,roles=(),body=body,envelope={'deadline':deadline}))
+        self.assertTrue(reply.startswith('{'),reply)
+        answer=json.loads(reply)
+        self.assertEqual({key:answer.get(key) for key in fields},fields)
+        head=self.store.points[point_id(fields)]['payload']
+        self.assertEqual(head['_rag_format'],LARGE_FORMAT)
+        self.assertNotIn('data',head)
+        self.assertEqual(len(head['_rag_chunks']),9)
+        self.assertEqual(self.embedded(),[piece['text'] for piece in heading_chunks(text)])
+        self.assertEqual(self.store.downloads,[])
+        self.assertIs(self.check(fields['id'])['complete'],True)
+
+    def test_a_promoted_inline_markdown_with_too_many_headings_is_refused_unpaid(self):
+        text=('x'*2198+'\n\n')*10+''.join(f'## S{i}\n\nx\n\n' for i in range(LARGE_CHUNKS+1))
+        self.assertLessEqual(len(text.encode()),DATA_MAX)
+        with self.assertRaisesRegex(RagError,'more than 256 chunks; limit 256'):
+            self.call(method='upsert',id='inline.md',source='inline.md',data=text,**{'mime-type':'text/markdown'})
+        self.assertEqual(self.store.paid,[])
+
+    def test_a_promoted_inline_upsert_validates_and_uses_supplied_vectors(self):
+        request={'method':'upsert','id':'inline.md','source':'inline.md','data':inline_markdown(),'mime-type':'text/markdown'}
+        with self.assertRaisesRegex(RagError,'one supplied vector required per chunk'):
+            self.call(**request,embeddings=[[0.25,0.75]]*8)
+        self.assertEqual(self.store.paid,[])
+        self.call(**request,embeddings=[[0.25,0.75]]*9)
+        self.assertEqual(self.embedded(),[])
+        self.assertEqual([point['vector'][''] for point in self.chunk_points()],[[0.25,0.75]]*9)
 
     # Upsert by reference and the completeness check.
     def test_a_large_file_is_stored_whole_and_the_check_confirms_its_hash(self):

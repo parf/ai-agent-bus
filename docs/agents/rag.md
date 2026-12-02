@@ -199,17 +199,19 @@ agent-bus manage '#ai@node.example' --add-to-set-allow '#rag@node.example'
 
 A Markdown file over 32 KiB, up to 1 MiB, comes by reference: put it in a bigfile, then `upsert` with `bigfile` in place of `data`. [agent.json](../../src/agents/rag/agent.json) owns the fields.
 
+An inline `upsert` uses the same batched storage when its text needs more than eight chunks. It uses the text already in the request and keeps the inline deadline.
+
 | Step | What RAG does |
 |---|---|
-| Download | Reads the named file and refuses before any paid call when its size or SHA-256 differs from the reference, or `content_hash` differs from `sha256` |
-| Deadline | Works to the call's wait, at most 30 minutes; less than 120 seconds left is refused as `deadline_too_short` |
-| Chunks | One section per ATX heading (CommonMark: fenced code and front matter are text), split at paragraphs; at most 256 chunks |
+| Download | For a reference, reads the named file and refuses before any paid call when its size or SHA-256 differs from the reference, or `content_hash` differs from `sha256` |
+| Deadline | A reference uses the call's wait, up to 30 minutes, and refuses as `deadline_too_short` with less than 120 seconds left. Inline data uses the call's wait, up to 120 seconds |
+| Chunks | Markdown splits at ATX headings outside fences and front matter. Other inline text has one section. Sections split into chunks of at most 4 KiB, preferring paragraph breaks. The limit is 256 chunks |
 | Reuse | A chunk whose heading path and exact text match a stored chunk of the same record and model keeps its vector; labels and metadata are always rewritten |
 | Publish | Each embedded batch is stored at once; the record's head is written last, naming every chunk and its hash |
 
 - **Outcome:** any failure before the head write, a `#voyage` or `#ai` failure included, says **not stored; prior record unchanged** (as `deadline: …` when the deadline passed); a failure at or after the head write is unknown. A resend reuses chunks an earlier attempt already embedded and pays Jev again.
-- **Completeness check:** `get` with `check:true` answers `complete:true` only when the head is committed and every chunk it names exists, with the stored `content_hash`, `source` and `indexed_at`; it reads no data or vectors and is free. Plain `get` of a large record is refused: it exceeds the read cap.
-- **Citations:** a search hit from a large file adds `heading_path` (titles, `Title #n` for a repeated sibling) and `lines` (first and last source line).
+- **Completeness check:** `get` with `check:true` answers `complete:true` only when the head is committed and every chunk it names exists, with the stored `content_hash`, `source` and `indexed_at`; it reads no data or vectors and is free. Use the check for batched records, which plain `get` refuses with `stored record exceeds read cap`.
+- **Citations:** a search hit from a batched record adds `heading_path` (titles, `Title #n` for a repeated sibling) and `lines` (first and last line in the text used for chunking).
 - **Delete:** deleting an id that has no head sweeps chunks a failed attempt left, then answers `not_found`.
 - Records stored before large files keep answering unchanged; no reindex is needed.
 
@@ -228,6 +230,8 @@ A Markdown file over 32 KiB, up to 1 MiB, comes by reference: put it in a bigfil
 |---|---|
 | A refusal about collection settings or grants | Create the collection and grants as in [Installing it](#installing-it) |
 | `not stored; prior record unchanged` | Fix the request; nothing changed |
+| `document needs more than 256 chunks; limit 256` | Split the document into smaller records and upsert each separately |
+| `stored record exceeds read cap` on `get` | Use `get` with `check:true` to confirm a batched record, or `search` for excerpts |
 | The outcome is **unknown** | Inspect the affected record and follow that operation's recovery instructions; a repeated upsert can spend provider balance again or replace newer content |
 | `incomplete: repeat the same delete to continue` | Repeat the delete |
 | A stale-cursor error | Start that listing again without a cursor |
@@ -287,13 +291,13 @@ Replacement and recovery:
 <details>
 <summary>Limits</summary>
 
-- Source at most 32 KiB UTF-8 inline (a [large file](#large-markdown-files) up to 1 MiB comes by reference), split into at most eight chunks of at most 4 KiB; whitespace break points may need more chunks and refuse early, naming the count and limit.
+- Source at most 32 KiB UTF-8 inline. Chunks are at most 4 KiB. Up to eight chunks use the inline storage path. More than eight use [batched storage](#large-markdown-files), up to 256 chunks. Markdown up to 1 MiB can come by reference.
 - HTML drops script, style, noscript and template without fetching and bounds stack depth and size, accounting for common omitted end tags; Markdown uses source text; JSON renders canonically.
 - Jev (`typesafe/jev-1.14`) classifies the extracted text (at most 32 KiB) once per record; unknown or missing labels and nonfinite probabilities are refused; threshold and top-k select by probability descending, then label ID.
-- Voyage: at most two batches of four chunks; each encoded request below 1 MiB; explicit `output_dimension` and float output; choose a size the model supports (Voyage 3.5: 256, 512, 1024, 2048); its refusal is not bypassed.
-- Before any provider call the full record is estimated (ASCII-escaped source and metadata, largest top-k label output, 25 bytes per vector scalar, fixed overhead) and refused above 256 KiB, naming estimate and limit; at most 8192 vector scalars across chunks.
+- Voyage uses batches of up to four chunks for inline storage or 32 for batched storage. Encoded requests stay below 1 MiB and specify `output_dimension` and float output. Choose a size the model supports (Voyage 3.5: 256, 512, 1024, 2048).
+- The inline storage path estimates the full record before provider work and refuses above 256 KiB or 8192 vector scalars across chunks. Batched storage returns a summary and stores text and vectors in chunk points. Supplied vectors must match the chunks used for storage.
 - Vectors round-trip through float32 and shortest JSON float; nonfinite values and float32 overflow are refused.
-- The head stores data, metadata, labels and ordered chunk IDs, not a second vector copy, plus one float32 placeholder vector (1.0 then zeros): `dimensions × 4` bytes per record.
+- The head stores metadata, labels and ordered chunk IDs, plus one float32 placeholder vector (1.0 then zeros) of `dimensions × 4` bytes. Only the inline storage path keeps the source data in the head.
 - `get` fetches vectors and identity/provenance fields for at most eight chunks without chunk text; if a concurrent writer removes a chunk, it re-reads the head once, then returns a clear incomplete-record error; chunk text is stored for search snippets and counts in write budgets.
 - `list` returns at most 16 summaries (no data or vectors) of at most 32 KiB, in canonical point-ID order; sizes are checked on every backend reply and before writes; cursor tokens are bound to filters and page size, kept in a 128-entry LRU map, and expire after ten minutes, restart or eviction with an error; listing is not a snapshot across calls.
 - Namespace metadata is one own-KV catalogue, bounded at 128 namespaces, 256 tables per namespace and 256 KiB encoded JSON, reserving space for drop intents. Confirmed metadata writes precede paid calls; uncertain writes do not seed caches.
@@ -317,4 +321,4 @@ A timeout, a lost reply or an answer that says the outcome is **unknown** means 
 
 - **No end-to-end ingestion journey:** RAG stores what it is sent. It does not fetch, watch or schedule anything, and it keeps no job, progress or retry record. Feeding a folder is [FileScan](filescan.md#what-it-does)'s job.
 - **No historical revisions or generations:** `get` and `search` read the current record. Replacing a record removes its old content, `indexed_at` is the current revision's time, and there is no list of earlier versions and no rollback.
-- **No deduplication:** the same text sent twice is classified and embedded twice. A [large file](#large-markdown-files) keeps the vectors of unchanged chunks, so a resend pays Jev again and embeds only what changed.
+- A resend pays Jev again. [Batched storage](#large-markdown-files) reuses vectors for unchanged chunks of the same record. The inline storage path embeds all chunks again.

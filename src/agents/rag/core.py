@@ -10,7 +10,7 @@ import uuid
 from chunks import extract
 from prompts import Cache
 from rules import (RagError,Unknown,Refused,Deadline,Incomplete,RECORD_MAX,SUMMARY_MAX,SCALARS_MAX,INDEXES,SUMMARY_FIELDS,BM25_VECTOR,NO_VECTOR,NO_IDF,INDEX_BYTES,INDEX_RECHECK,
-                   config,dumps,identity,match,point_id,revision,scope,number,sparse,vector,summary,text,DATA_MAX,BODY_MAX)
+                   config,dumps,identity,match,point_id,revision,scope,number,sparse,vector,summary,text,CHUNK_MAX,DATA_MAX,BODY_MAX)
 from blocks import Budget
 from namespaces import Catalogue,manager,SCHEMA
 from rules import NamedRefusal,PROVENANCE_FIELDS,provenance,FACET_MAX,PREFIX_FIELD,PREFIX_INDEX,COMPLETE_CHUNKS,tokens,LARGE_MAX,LARGE_DEADLINE
@@ -38,6 +38,12 @@ def finite(value):
 def no_prompts(v):
     """A table without classification prompts: every upsert labels its text, so the table needs labels first."""
     return f'classification prompts are not configured for table {v.get("tableName")!r}; set them with method prompts, action set'
+
+def supplied_vectors(request,count,dimensions):
+    if 'embeddings' not in request:return None
+    values=request['embeddings']
+    if not isinstance(values,list) or len(values)!=count:raise RagError('one supplied vector required per chunk')
+    return [vector(row,dimensions) for row in values]
 
 class Core:
     def __init__(self,cfg,backend,kv,keyword=None):
@@ -144,8 +150,8 @@ class Core:
         except Exception:
             raise Unknown('namespace drop incomplete or outcome unknown; explicitly confirm continuation') from None
         return {'status':'dropped','namespace':name}
-    def prepare(self,v,repo):
-        source,chunks=extract(v); dimensions=self.cfg['dimensions']
+    def prepare(self,v,repo,source,chunks):
+        dimensions=self.cfg['dimensions']
         if len(chunks)*dimensions>SCALARS_MAX:raise RagError('chunks times dimensions exceeds 8192 scalars before provider work')
         settings=repo.prompt('get',v['tableName'])
         if settings is None:raise RagError(no_prompts(v))
@@ -157,10 +163,7 @@ class Core:
         if estimate>RECORD_MAX:raise RagError(f'worst-case record {estimate} bytes exceeds {RECORD_MAX} before provider work')
         summary_estimate=len(dumps({k:base[k] for k in SUMMARY_FIELDS if k in base},ascii=True).encode())+label_budget+1024
         if summary_estimate>SUMMARY_MAX:raise RagError('worst-case summary exceeds 32768 bytes before provider work')
-        supplied=None
-        if 'embeddings' in v:
-            if not isinstance(v['embeddings'],list) or len(v['embeddings'])!=len(chunks):raise RagError('one supplied vector required per chunk')
-            supplied=[vector(row,dimensions) for row in v['embeddings']]
+        supplied=supplied_vectors(v,len(chunks),dimensions)
         classification=self._classification(settings,source)
         batches=[{'model':self.cfg['embedding_model'],'input':chunks[i:i+4],'input_type':'document','output_dimension':dimensions,'output_dtype':'float'} for i in range(0,len(chunks),4)]
         if any(len(dumps(x).encode())>(1<<20)-1024 for x in [classification,*batches]):raise RagError('provider request exceeds 1 MiB before provider work')
@@ -175,7 +178,7 @@ class Core:
         if len(dumps(full,ascii=True).encode())>RECORD_MAX:raise RagError('prepared record exceeds byte cap')
         summary={k:full[k] for k in SUMMARY_FIELDS if k in full}
         if len(dumps(summary,ascii=True).encode())>SUMMARY_MAX:raise RagError('prepared summary exceeds byte cap')
-        return full,chunks,vectors
+        return full,vectors
     def _embed(self,batch):
         """One paid #voyage batch, as checked vectors in input order."""
         dimensions=self.cfg['dimensions']
@@ -308,7 +311,11 @@ class Core:
         return sorted(best.values(),key=lambda r:(-next(iter(r['scores'].values())),r['tableName'],r['id'])),want
     def upsert(self,v,repo):
         if 'bigfile' in v:return self.upsert_large(v,repo)
-        full,chunks,vectors=self.prepare(v,repo)
+        source,chunks=extract(v,chunk_limit=None)
+        if len(chunks)>CHUNK_MAX:
+            digest=hashlib.sha256(v['data'].encode()).hexdigest()
+            return self._store_large(v,repo,source,digest)
+        full,vectors=self.prepare(v,repo,source,chunks)
         rev=revision(full,vectors,self.cfg['embedding_model'],full['classification_ids'])
         fields={k:full[k] for k in ('namespace','tableName','id','key1','key2',*PROVENANCE_FIELDS) if k in full}
         ids=[repo.point_id(v,rev,i) for i in range(len(chunks))]
@@ -330,8 +337,8 @@ class Core:
             raise Unknown('storage outcome unknown; repeating the same upsert/delete is safe') from None
         return full
     def upsert_large(self,v,repo):
-        """A Markdown file over the inline limit, by bigfile reference: chunked by heading, each paid batch stored at once, the head last."""
-        ref=v['bigfile'];dims=self.cfg['dimensions']
+        """Read and verify the exact Markdown file named by the caller."""
+        ref=v['bigfile']
         # A message taken late must not spend part of its wait and publish nothing.
         if self.budget.end-time.monotonic()<LARGE_FLOOR:raise NamedRefusal('deadline_too_short',f'less than {LARGE_FLOOR} s of the deadline remain; not started')
         raw=self.backend.bigfile(ref['record'],ref['name'],LARGE_MAX)
@@ -340,22 +347,30 @@ class Core:
         try:source=raw.decode('utf-8')
         except UnicodeDecodeError:raise RagError('bigfile is not UTF-8 text') from None
         text(source,'bigfile text',LARGE_MAX)
-        pieces=mdchunks.chunks(source)
+        return self._store_large(v,repo,source,ref['sha256'])
+    def _store_large(self,v,repo,source,digest):
+        """Store each batch of chunks as soon as its vectors are ready, then publish the head."""
+        dims=self.cfg['dimensions']
+        pieces=mdchunks.chunks(source,markdown=v['mime-type']=='text/markdown')
         settings=repo.prompt('get',v['tableName'])
         if settings is None:raise RagError(no_prompts(v))
         # Jev reads at most 32 KiB: a large file is classified by its first 32 KiB of text.
         classification=self._classification(settings,source.encode()[:DATA_MAX].decode('utf-8',errors='ignore'))
-        stored=self._reusable(v,repo)
-        # A vector is kept only for byte-equal text under the same identity; everything else about the chunk is written anew.
-        reused={(p['key'],p['hash']):stored[(p['key'],p['hash'])][1] for p in pieces if stored.get((p['key'],p['hash']),(None,))[0]==p['text']}
-        missing=[p for p in pieces if (p['key'],p['hash']) not in reused]
+        supplied=supplied_vectors(v,len(pieces),dims)
+        if supplied is None:
+            stored=self._reusable(v,repo)
+            # Keep a stored vector only for byte-equal text under the same identity.
+            ready={(p['key'],p['hash']):stored[(p['key'],p['hash'])][1] for p in pieces if stored.get((p['key'],p['hash']),(None,))[0]==p['text']}
+        else:
+            ready={(p['key'],p['hash']):vec for p,vec in zip(pieces,supplied)}
+        missing=[p for p in pieces if (p['key'],p['hash']) not in ready]
         batches=[missing[i:i+EMBED_BATCH] for i in range(0,len(missing),EMBED_BATCH)]
         requests=[{'model':self.cfg['embedding_model'],'input':[p['text'] for p in batch],'input_type':'document','output_dimension':dims,'output_dtype':'float'} for batch in batches]
         if any(len(dumps(x).encode())>(1<<20)-1024 for x in [classification,*requests]):raise RagError('provider request exceeds 1 MiB before provider work')
         base={k:v[k] for k in ('namespace','tableName','id','key1','key2','mime-type','source') if k in v}
         try:
             labels,_=self._labels(self.backend.decide(classification),settings)
-            full={**base,'classification_ids':labels,'content_hash':ref['sha256'],
+            full={**base,'classification_ids':labels,'content_hash':digest,
                   'indexed_at':datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')}
             if len(dumps({k:full[k] for k in SUMMARY_FIELDS if k in full},ascii=True).encode())>SUMMARY_MAX:raise RagError('prepared summary exceeds byte cap')
             # The revision names every chunk by identity and hash, not by vector, so each batch is stored as soon as it is paid for.
@@ -368,7 +383,7 @@ class Core:
                 return repo.point(v,{'':vec,BM25_VECTOR:sparse(p['text'])} if self.bm25 else vec,
                                   {**fields,'_rag_kind':'chunk','_rag_index':i,'_rag_rev':rev,'_rag_format':LARGE_FORMAT,'_rag_labels':list(labels),'_rag_text':p['text'],
                                    '_rag_key':p['key'],'_rag_hash':p['hash'],'_rag_heading':p['heading'],'_rag_lines':p['lines']},rev,i)
-            self._store([point(p,reused[(p['key'],p['hash'])]) for p in pieces if (p['key'],p['hash']) in reused],repo)
+            self._store([point(p,ready[(p['key'],p['hash'])]) for p in pieces if (p['key'],p['hash']) in ready],repo)
             for batch,request in zip(batches,requests):
                 self._store([point(p,vec) for p,vec in zip(batch,self._embed(request))],repo)
         except Deadline:

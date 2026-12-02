@@ -663,13 +663,18 @@ class Rag(unittest.TestCase):
                     else:
                         self.call('delete',tableName='notes',id='tea');self.assertEqual(self.store.points,{})
 
-    def test_pathological_breaks_refuse_before_paid_calls_but_eight_hard_chunks_fit(self):
+    def test_eight_hard_chunks_stay_inline_and_extra_whitespace_chunks_use_batched_storage(self):
+        source='x'*32768
+        self.assertEqual(self.call(data=source,**{'mime-type':'text/markdown'})['data'],source)
+        self.assertEqual(len(self.call('get')['embeddings']),8)
         pathological=('x'*2198+'\n\n')*14+'x'*1968
         self.assertEqual(len(pathological.encode()),32768)
-        with self.assertRaisesRegex(RagError,'at least 9 chunks; limit 8'):self.call(data=pathological)
-        self.assertEqual(self.store.paid,[])
-        self.call(data='x'*32768)
-        self.assertEqual(len(self.call('get')['embeddings']),8)
+        self.assertNotIn('data',self.call(data=pathological))
+        self.assertIs(self.call('get',check=True)['complete'],True)
+        chunks=sorted((p['payload'] for p in self.store.points.values() if p['payload']['_rag_kind']=='chunk'),
+                      key=lambda p:p['_rag_index'])
+        self.assertGreater(len(chunks),8)
+        self.assertEqual(''.join(p['_rag_text'] for p in chunks),pathological)
 
     def test_chunk_format_whitespace_utf8_and_html_implicit_tags(self):
         source='a'*3000+'\n\n'+'b'*2000

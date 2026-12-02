@@ -34,7 +34,7 @@ class HTML(HTMLParser):
         if not self.hidden():self.output.append(data)
 
 
-def extract(record):
+def extract(record, *, chunk_limit=CHUNK_MAX):
     source=record['data'];mime=record['mime-type']
     if mime=='text/html':
         parser=HTML();parser.feed(source);parser.close();source=''.join(parser.output)
@@ -55,11 +55,12 @@ def extract(record):
                 if at>=0 and len(prefix[:candidate].encode())>=CHUNK_BYTES//2:
                     cut=candidate;break
         chunks.append(remaining[:cut]);remaining=remaining[cut:]
-        if len(chunks)>CHUNK_MAX:raise RagError('document needs at least '+str(len(chunks))+' chunks; limit 8')
+        if chunk_limit is not None and len(chunks)>chunk_limit:
+            raise RagError(f'document needs at least {len(chunks)} chunks; limit {chunk_limit}')
     return source,chunks
 
 
-# Markdown heading chunk format v1 for a file that arrives by bigfile reference.
+# Heading chunk format v1 for a large record.
 # 
 # A chunk's identity is its heading path, each heading told apart from same-titled
 # siblings by its ordinal, plus its part number inside that section: never a running
@@ -139,10 +140,11 @@ def _parts(body):
     return parts
 
 
-def chunks(source):
-    """Every chunk of a large Markdown file: key, heading path for display, first and last line, text and its SHA-256."""
+def chunks(source, *, markdown=True):
+    """Every chunk of a large record: key, headings, first and last line, text and its SHA-256."""
     result=[]
-    for path,display,first,last,body in sections(source):
+    found=sections(source) if markdown else [((),[],1,source.count('\n')+1,source)]
+    for path,display,first,last,body in found:
         line=first
         for number,part in enumerate(_parts(body)):
             if not part.strip():
