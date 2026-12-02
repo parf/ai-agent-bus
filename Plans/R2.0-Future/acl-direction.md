@@ -50,3 +50,5 @@ and stays that way; direction is about admitted principals, not about who
 administers the record.
 
 Open: [Q74](QUESTIONS.md#open-questions).
+
+- Consider a dedicated Agent inbox consume grant for independent readers ([R1 decision](../R1.0-Release/DECISIONS.md#recorded-decisions)).

@@ -219,7 +219,11 @@ identified, and these sources cannot establish whether one exists.
 · [Debug log](../../src/internal/api/journal.go#L91)
 · [Audit policy](../../docs/constitution.md#logs)
 
-## Proposed implementation and acceptance
+## Implementation and acceptance
+
+R1 reserves Agent inbox consumes for the Agent, its Owner and its
+Maintainers. Independent readers get no dedicated grant in R1.
+[№RD191](DECISIONS.md#recorded-decisions) · [№Q422](resolved.md#resolved-questions)
 
 - Use a consume-specific authorization check for Agent records after
   resolving the live target, retaining the reserved `#bus` guard. Reuse
@@ -238,9 +242,8 @@ identified, and these sources cannot establish whether one exists.
   and the runner's same-credential pools.
   Adjust the affected fixtures above and prove the authorization test
   fails if the old Agent `may` check is restored.
-- Promote the wording below when the change is accepted. Point inbox
-  selection and client help at the ACL rule where needed. The choice
-  about independent readers is [№Q422](QUESTIONS.md#open-questions).
+- Publish the wording below with the implementation. Point inbox
+  selection and client help at the ACL rule where needed.
 
 ### Proposed wording for the ACL reference
 

@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD191 Agent inbox consume authority
+  - Date: 2026-12-01
+  - Settled by: CEO under owner delegation; owner may revisit 2026-12-02
+  - Home: [Agent inbox access](agent-inbox-access.md#agent-inbox-access), [№Q422](resolved.md#resolved-questions)
+
 - ✅ RD190 The TypeScript client library is published to npm now, ahead of 1.0.0, as unscoped `ai-agent-bus-sdk` from `parf73`, at the bus's shared version; `ai-agent-bus-client` stays the CLI command package ([npm](distribution.md#npm); owner, 2026-11-12)
 
 - ✅ RD189 Schedule caps also count per holder Owner across all holders, 1 000 recurring and 100 000 one-shots; outcomes are kept 7 days per schedule, at most 1 000 per holder ([the schedule](cron-in-core.md#the-schedule); owner, 2026-11-12; settles Q416)

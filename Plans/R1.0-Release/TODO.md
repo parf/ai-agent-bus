@@ -652,9 +652,8 @@ Shipped in 1.0.x, so recorded as R1 work (owner, 2026-11-11).
 
 ## Agent inbox access
 
-- ⛔ T-59 Limit Agent inbox consumes to record authority
-  - Builds: the consume-specific permission and fixture updates in the [implementation plan](agent-inbox-access.md#proposed-implementation-and-acceptance)
-  - Depends: [№Q422](QUESTIONS.md#open-questions)
+- ⏳ T-59 Limit Agent inbox consumes to record authority
+  - Builds: the consume-specific permission and fixture updates in the [implementation plan](agent-inbox-access.md#implementation-and-acceptance)
   - Acceptance: an Allow-only caller can still send to the Agent and is refused a consume. The Agent, Owner and Maintainers can consume. Queue grants, User self-reads, PubSub empty waits and same-Agent runner pools follow their current rules.
   - Mutant: restore the general Allow check for Agent consumes and the Allow-only consume refusal assertion fails.
   - Home: [Agent inbox access](agent-inbox-access.md#agent-inbox-access)
