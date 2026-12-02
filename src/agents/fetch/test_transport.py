@@ -13,7 +13,7 @@ from unittest.mock import patch
 HERE=Path(__file__).resolve().parent;ROOT=HERE.parents[2]
 sys.path.insert(0,str(HERE))
 from policy import Refused
-from transport import get,ContentError,BODY_MAX,dial,framing
+from transport import get,get_meta,ContentError,BODY_MAX,dial,framing
 from test_policy import answers
 
 
@@ -72,6 +72,35 @@ class Transport(unittest.TestCase):
         self.server.raw=reply(b'',b'Location: http://127.0.0.1/secret\r\n',b'302 Found')
         with self.assertRaises(Refused):self.fetch()
         self.assertEqual(len(self.connects),1);self.assertEqual(len(self.server.calls),1)
+    def test_metadata_validators_only_on_first_hop(self):
+        redirects={'/start':'/same','/same':'http://other.example/final'}
+        self.server.raw=lambda path:reply(b'',f'Location: {redirects[path]}\r\n'.encode(),b'302 Found') if path in redirects else reply()
+        validators={'If-None-Match':'"v2"','If-Modified-Since':'Sun, 06 Nov 1994 08:49:37 GMT'}
+        result=get_meta('http://public.example/start',headers=validators,resolver=self.resolver,connector=self.connect)
+        self.assertEqual(result.final,'http://other.example/final')
+        self.assertEqual([path for path,_ in self.server.calls],['/start','/same','/final'])
+        for key,value in validators.items():self.assertEqual(self.server.calls[0][1][key],value)
+        for _,headers in self.server.calls[1:]:self.assertFalse(validators.keys() & headers.keys(),headers)
+    def test_metadata_redirect_rechecks_private_addresses_before_connecting(self):
+        for host in ('127.0.0.1','10.0.0.1'):
+            self.connects.clear();self.server.calls.clear()
+            redirect=reply(b'',f'Location: http://{host}/fixture\r\n'.encode(),b'302 Found')
+            self.server.raw=lambda path:redirect if path=='/start' else reply()
+            with self.subTest(host=host):
+                with self.assertRaises(Refused):
+                    get_meta('http://public.example/start',headers={},resolver=self.resolver,connector=self.connect)
+                self.assertEqual(len(self.connects),1)
+                self.assertEqual([path for path,_ in self.server.calls],['/start'])
+    def test_metadata_skips_non_success_body_reads_and_extraction_headers(self):
+        fields=b'Content-Type: application/octet-stream; charset=unsupported\r\nContent-Encoding: gzip\r\n'
+        for status in (b'304 Not Modified',b'404 Not Found',b'410 Gone'):
+            self.server.raw=reply(b'ignored',fields,status)
+            with self.subTest(status=status),patch('transport.Response.read',side_effect=AssertionError('read a non-2xx body')):
+                result=get_meta('http://public.example/',headers={},resolver=self.resolver,connector=self.connect)
+                self.assertEqual(result.status,int(status[:3]));self.assertEqual(result.data,b'')
+        self.server.raw=reply(b'must be extracted',fields)
+        with self.assertRaisesRegex(ContentError,'encoding refused'):
+            get_meta('http://public.example/',headers={},resolver=self.resolver,connector=self.connect)
     def test_same_host_redirect_rechecks_all_dns_answers(self):
         self.server.raw=reply(b'',b'Location: /next\r\n',b'302 Found');count=[0]
         def rebinding(*args,**kwargs):count[0]+=1;return answers('8.8.8.8') if count[0]==1 else answers('127.0.0.1')

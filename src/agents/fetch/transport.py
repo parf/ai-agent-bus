@@ -122,7 +122,7 @@ def headers_for(target,caller,raw):
     return dict(values.values())
 
 
-def request(raw, *, verb='GET', headers=None, body=None, policy=None, raw_reply=False, budget=60, resolver=socket.getaddrinfo, connector=dial, context=None):
+def request(raw, *, verb='GET', headers=None, body=None, policy=None, raw_reply=False, metadata=False, budget=60, resolver=socket.getaddrinfo, connector=dial, context=None):
     """One HTTP path. Socket waits are advisory; the parent is the hard deadline."""
     verb=method(verb);caller=request_headers(headers or {})
     if body is not None and (not isinstance(body,bytes) or len(body)>BODY_CURL):raise ValueError('request body limit')
@@ -140,7 +140,10 @@ def request(raw, *, verb='GET', headers=None, body=None, policy=None, raw_reply=
             connection.connect()
             sent=True
             connection.request(verb,target.target,body,headers_for(target,caller,raw_reply))
-            response=connection.getresponse();framing(response,maximum=maximum,raw=raw_reply,head=verb=='HEAD')
+            response=connection.getresponse()
+            success=200<=response.status<300
+            extract_body=success and response.status not in (204,205) and response.length!=0
+            framing(response,maximum=maximum,raw=raw_reply or (metadata and not extract_body),head=verb=='HEAD')
             if response.status in REDIRECTS:
                 locations=response.headers.get_all('Location',[])
                 if len(locations)!=1 or len(locations[0].encode())>4096:raise ContentError('redirect refused')
@@ -156,9 +159,10 @@ def request(raw, *, verb='GET', headers=None, body=None, policy=None, raw_reply=
                     if origin(following)!=origin(target):
                         if body or verb not in ('GET','HEAD'):raise Refused('cross-origin request replay refused')
                         caller={}
+                elif metadata:caller={}
                 target,private=following,next_private;continue
-            if not raw_reply and not 200<=response.status<300:raise ContentError('HTTP '+str(response.status))
-            data=response.read(maximum+1)
+            if not raw_reply and not metadata and not success:raise ContentError('HTTP '+str(response.status))
+            data=response.read(maximum+1) if raw_reply or (success and (not metadata or extract_body)) else b''
             if len(data)>maximum:raise ContentError('body too large')
             return Reply(response.status,response.getheaders(),data,target.value,response.headers.get('Content-Type',''))
         except (Refused,ContentError) as error:
@@ -179,6 +183,10 @@ def request(raw, *, verb='GET', headers=None, body=None, policy=None, raw_reply=
 def get(raw, *, budget=60, resolver=socket.getaddrinfo, connector=dial, context=None, policy=None):
     reply=request(raw,budget=budget,resolver=resolver,connector=connector,context=context,policy=policy)
     return reply.data,reply.content_type,reply.final
+
+
+def get_meta(raw, *, headers, **options):
+    return request(raw,headers=headers,metadata=True,**options)
 
 
 def curl(raw, *, verb, headers, body, policy=None, budget=60, resolver=socket.getaddrinfo, connector=dial, context=None):

@@ -1,20 +1,41 @@
 """Fixed network worker; requests arrive only on its private stdin pipe."""
 import json
 import base64
+from datetime import datetime,timezone
 import sys
-from policy import Refused,Policy,curl_fields,BODY_CURL
-from transport import get,curl,ContentError,Uncertain
-from extract import extract,WARNING,OUTPUT_MAX
+from policy import Refused,Policy,curl_fields,get_fields,GET_VALIDATORS
+from transport import get,get_meta,curl,ContentError,Uncertain
+from extract import extract,WARNING_TEXT,OUTPUT_MAX
+
+
+def json_answer(fields):
+    return json.dumps({'warning':WARNING_TEXT,**fields},ensure_ascii=False,separators=(',',':'),allow_nan=False)
 
 
 def raw_answer(reply):
     try:text=reply.data.decode('utf-8');encoding='utf-8'
     except UnicodeError:text=base64.b64encode(reply.data).decode();encoding='base64'
-    def output():return WARNING+json.dumps({'status':reply.status,'headers':reply.headers,'body':text,'body_encoding':encoding},ensure_ascii=False,separators=(',',':'),allow_nan=False)
+    def output():return json_answer({'status':reply.status,'headers':reply.headers,'body':text,'body_encoding':encoding})
     result=output()
     if len(result.encode())>OUTPUT_MAX and encoding=='utf-8':
         text=base64.b64encode(reply.data).decode();encoding='base64';result=output()
     if len(result.encode())>OUTPUT_MAX:raise Uncertain('request was sent; answer exceeds limits; do not retry automatically')
+    return result
+
+
+def meta_answer(reply,format):
+    headers={}
+    for name,value in reply.headers:headers.setdefault(name.lower(),value)
+    text=None
+    if 200<=reply.status<300:
+        text=extract(reply.data,reply.content_type,format,reply.final,warn=False) if reply.data else ''
+    result=json_answer({
+        'status':reply.status,'url':reply.final,
+        'fetched_at':datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z'),
+        'content_type':headers.get('content-type'),'etag':headers.get('etag'),
+        'last_modified':headers.get('last-modified'),'text':text,
+    })
+    if len(result.encode())>OUTPUT_MAX:raise ContentError('output too large')
     return result
 
 
@@ -24,6 +45,10 @@ def perform(request):
         if request.get('method')=='curl':
             reply=curl(request['url'],verb=request['verb'],headers=request['headers'],body=base64.b64decode(request['body_base64'],validate=True),budget=request['timeout'],**options)
             return {'ok':True,'body':raw_answer(reply),'class':'ok','bytes':len(reply.data)}
+        if request.get('meta'):
+            validators={header:request[key] for key,header in GET_VALIDATORS.items() if key in request}
+            reply=get_meta(request['url'],headers=validators,budget=request['timeout'],**options)
+            return {'ok':True,'body':meta_answer(reply,request['format']),'class':'ok','bytes':len(reply.data)}
         data,mime,final=get(request['url'],budget=request['timeout'],**options)
         body=extract(data,mime,request['format'],final)
         return {'ok':True,'body':body,'class':'ok','bytes':len(data)}
@@ -45,13 +70,14 @@ def main():
         if len(raw)>2*1024*1024:raise ValueError()
         request=json.loads(raw)
         if not isinstance(request,dict) or type(request.get('timeout')) not in (int,float) or not 0<request['timeout']<=60:raise ValueError()
-        expected={'url','format','timeout'} if request.get('method')!='curl' else {'method','verb','url','headers','body_base64','timeout'}
-        if 'allow' in request:Policy({'allow':request['allow']});expected.add('allow')
-        if set(request)!=expected:raise ValueError()
+        if 'allow' in request:Policy({'allow':request['allow']})
+        fields={k:v for k,v in request.items() if k not in ('timeout','allow')}
         if request.get('method')=='curl':
-            normalized=curl_fields({k:v for k,v in request.items() if k not in ('timeout','allow')})
-            request.update(normalized)
-        elif not isinstance(request.get('url'),str) or not 1<=len(request['url'].encode())<=4096 or request['format'] not in ('text','markdown'):raise ValueError()
+            normalized=curl_fields(fields)
+        else:
+            normalized=get_fields(fields)
+        if fields.keys()!=normalized.keys():raise ValueError()
+        request.update(normalized)
         result=perform(request)
     except Exception:
         result={'ok':False,'body':'error: could not fetch that URL','class':'worker','bytes':0}

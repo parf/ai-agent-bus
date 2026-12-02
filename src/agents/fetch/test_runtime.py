@@ -20,7 +20,7 @@ import worker
 import test_transport as fixtures
 from extract import WARNING,OUTPUT_MAX
 from policy import Refused
-from transport import ContentError
+from transport import ContentError,Reply
 
 
 class Runtime(unittest.TestCase):
@@ -30,6 +30,49 @@ class Runtime(unittest.TestCase):
         self.assertEqual(fetch.parse('{"method":"get","url":"https://example.org/","format":"markdown"}')['format'],'markdown')
         for raw in ('{"method":"get","url":"x","url":"y"}','{"method":"get","url":"x","format":"html"}','{"method":"post","url":"x"}','{"method":"get","url":"x","headers":{}}','{"method":"get","url":true}','{"method":"get","url":"x","format":NaN}','get '+'x'*4097):
             with self.subTest(raw=raw[:70]),self.assertRaises(ValueError):fetch.parse(raw)
+    def test_get_validators_require_metadata(self):
+        call={'method':'get','url':'https://example.org/'}
+        validators={'if_none_match':'"v2"','if_modified_since':'Sun, 06 Nov 1994 08:49:37 GMT'}
+        for key,value in validators.items():
+            for options in ({},{'meta':False}):
+                with self.subTest(key=key,options=options),self.assertRaisesRegex(ValueError,'require meta'):
+                    fetch.parse(json.dumps({**call,**options,key:value}))
+        self.assertEqual(fetch.parse(json.dumps({**call,'meta':True,**validators})),
+                         {'url':call['url'],'format':'text','meta':True,**validators})
+    def test_get_validator_types_bounds_and_http_dates(self):
+        call={'method':'get','url':'https://example.org/','meta':True}
+        for options in ({'meta':1},{'if_none_match':None},{'if_none_match':''},{'if_none_match':'x\ty'},
+                        {'if_none_match':'x\r\ny'},{'if_none_match':'é'},{'if_none_match':'x'*8193},
+                        {'if_modified_since':'tomorrow'},{'if_modified_since':'Thu, 31 Feb 1994 08:49:37 GMT'},
+                        {'if_modified_since':'Sun, 06 Nov 1994 08:49:37 +0000'}):
+            with self.subTest(options=str(options)[:100]),self.assertRaises(ValueError):
+                fetch.parse(json.dumps({**call,**options}))
+        for date in ('Sun, 06 Nov 1994 08:49:37 GMT','Sunday, 06-Nov-94 08:49:37 GMT','Sun Nov  6 08:49:37 1994'):
+            self.assertEqual(fetch.parse(json.dumps({**call,'if_modified_since':date}))['if_modified_since'],date)
+    def test_get_metadata_is_one_json_object_with_extracted_text(self):
+        final='https://example.org/final'
+        reply=Reply(200,[('content-type','text/html'),('eTAG','"v2"')],b'<h1>Hello</h1>',final,'text/html')
+        with patch.object(worker,'get_meta',return_value=reply):
+            result=worker.perform({'url':'https://example.org/','format':'markdown','meta':True,'timeout':1})
+        raw=result['body'];self.assertTrue(result['ok'],raw);self.assertTrue(raw.startswith('{'),raw)
+        value=json.loads(raw)
+        self.assertRegex(value.pop('fetched_at'),r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertEqual(value,{'warning':WARNING.strip(),'status':200,'url':final,'content_type':'text/html',
+                                'etag':'"v2"','last_modified':None,'text':'# Hello'})
+    def test_get_metadata_304_has_null_text_and_response_validators(self):
+        date='Sun, 06 Nov 1994 08:49:37 GMT';final='https://example.org/final'
+        reply=Reply(304,[('ETag','"v2"'),('Last-Modified',date)],b'',final,'')
+        raw=worker.meta_answer(reply,'text')
+        self.assertTrue(raw.startswith('{'),raw);value=json.loads(raw)
+        self.assertEqual((value['status'],value['url'],value['etag'],value['last_modified'],value['text']),
+                         (304,final,'"v2"',date,None))
+        self.assertIsNone(value['content_type'])
+    def test_get_metadata_other_statuses_never_extract_text(self):
+        for status in (300,404,410,500):
+            with self.subTest(status=status):
+                reply=Reply(status,[('Content-Type','text/plain')],b'ignored','https://example.org/','text/plain')
+                value=json.loads(worker.meta_answer(reply,'text'))
+                self.assertEqual(value['status'],status);self.assertIsNone(value['text'])
     def test_uniform_failures_do_not_echo_urls_or_operator_details(self):
         results=[]
         for reason in ('dns','address','connection','timeout'):
@@ -45,8 +88,9 @@ class Runtime(unittest.TestCase):
                 result=worker.perform({'url':'x','format':format,'timeout':1})
                 self.assertTrue(result['ok']);self.assertEqual(result['body'],WARNING+'hello')
     def test_real_child_refuses_literal_private_without_network(self):
-        result=fetch.run({'url':'http://127.0.0.1/','format':'text'},10)
-        self.assertFalse(result['ok']);self.assertEqual(result['body'],fetch.FAILURE);self.assertEqual(result['class'],'address')
+        for options in ({},{'meta':True}):
+            result=fetch.run({'url':'http://127.0.0.1/','format':'text',**options},10)
+            self.assertFalse(result['ok']);self.assertEqual(result['body'],fetch.FAILURE);self.assertEqual(result['class'],'address')
     def test_expired_deadline_and_config_refusal_do_not_launch_child(self):
         calls=[]
         def execute(*args):calls.append(args);self.fail('refused request launched child')

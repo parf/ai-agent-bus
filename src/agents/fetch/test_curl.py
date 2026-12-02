@@ -108,14 +108,15 @@ class Fields(unittest.TestCase):
     def test_binary_and_escaped_text_answers_round_trip_with_warning_and_cap(self):
         for body in (b'\xff\x00binary',b'\x00'*BODY_CURL,b'<script>untrusted</script>',b'{ "x": 1 }\n'):
             reply=Reply(429,[('Set-Cookie','a=1'),('Set-Cookie','b=2')],body,'https://example.org/','application/octet-stream')
-            raw=worker.raw_answer(reply);self.assertTrue(raw.startswith(WARNING));self.assertLessEqual(len(raw.encode()),OUTPUT_MAX)
-            value=json.loads(raw[len(WARNING):]);self.assertEqual(value['status'],429);self.assertEqual(value['headers'],[['Set-Cookie','a=1'],['Set-Cookie','b=2']])
+            raw=worker.raw_answer(reply);self.assertTrue(raw.startswith('{'));self.assertLessEqual(len(raw.encode()),OUTPUT_MAX)
+            value=json.loads(raw);self.assertEqual(value['warning'],WARNING.strip())
+            self.assertEqual(value['status'],429);self.assertEqual(value['headers'],[['Set-Cookie','a=1'],['Set-Cookie','b=2']])
             actual=base64.b64decode(value['body']) if value['body_encoding']=='base64' else value['body'].encode()
             self.assertEqual(actual,body)
     def test_binary_with_near_maximum_headers_still_fits_answer(self):
         reply=Reply(200,[('X-A','ÿ'*7000),('X-B','\t'*8000)],b'\xff'*BODY_CURL,'https://example.org/','application/octet-stream')
         output=worker.raw_answer(reply);self.assertLessEqual(len(output.encode()),OUTPUT_MAX)
-        value=json.loads(output[len(WARNING):]);self.assertEqual(base64.b64decode(value['body']),reply.data);self.assertEqual(value['headers'][0][1],'ÿ'*7000)
+        value=json.loads(output);self.assertEqual(base64.b64decode(value['body']),reply.data);self.assertEqual(value['headers'][0][1],'ÿ'*7000)
     def test_helper_preflight_and_popen_failures_are_definitely_not_sent(self):
         with self.assertRaises(fetch.NotSent):fetch.run({'url':'x'*(2*1024*1024),'format':'text'},1)
         with patch('fetch.subprocess.Popen',side_effect=OSError()):
@@ -286,8 +287,9 @@ class CurlHTTP(unittest.TestCase):
             env={'PATH':os.environ['PATH'],'AGENT_BUS_CONFIG':config,'AGENT_BUS_TOKEN':host_secret,'AB_ROLE_OWNER':'1'}
             body=json.dumps({'method':'curl','verb':'POST','url':self.url,'headers':{'Authorization':'Bearer '+secret},'body':' { "x": 1 }\n'})
             process=subprocess.run([str(dest/'fetch.py')],input=json.dumps({'body':body}),env=env,capture_output=True,text=True,timeout=3)
-            self.assertEqual(process.returncode,0);self.assertTrue(process.stdout.startswith(WARNING),process.stdout)
-            value=json.loads(process.stdout[len(WARNING):]);self.assertEqual(value['body'],' { "x": 1 }\n');self.assertEqual(value['status'],202)
+            self.assertEqual(process.returncode,0);self.assertTrue(process.stdout.startswith('{'),process.stdout)
+            value=json.loads(process.stdout);self.assertEqual(value['warning'],WARNING.strip())
+            self.assertEqual(value['body'],' { "x": 1 }\n');self.assertEqual(value['status'],202)
             self.assertEqual(len(self.server.calls),1);self.assertEqual(self.server.calls[0]['headers']['Authorization'],'Bearer '+secret)
             self.assertNotIn(secret,process.stderr);self.assertNotIn(host_secret,process.stdout+process.stderr);self.assertNotIn(self.url,process.stderr)
             for config in ({},{'allow':[]}):
@@ -296,6 +298,18 @@ class CurlHTTP(unittest.TestCase):
             self.assertEqual(len(self.server.calls),1)
             result=subprocess.run([str(dest/'fetch.py')],input=json.dumps({'ask':'future','body':body}),env={**env,'AGENT_BUS_CONFIG':'invalid'},capture_output=True,text=True,timeout=3)
             self.assertEqual(result.stdout.strip(),'unsupported: future');self.assertEqual(len(self.server.calls),1)
+    def test_get_metadata_round_trips_through_child(self):
+        date='Sun, 06 Nov 1994 08:49:37 GMT'
+        self.server.response=lambda event:(304,[('ETag','"v2"'),('Last-Modified',date)],b'')
+        call={'method':'get','url':self.url,'meta':True,'if_none_match':'"v2"','if_modified_since':date}
+        with contextlib.redirect_stderr(io.StringIO()):
+            raw=fetch.answer({'body':json.dumps(call)},{'allow':['127.0.0.1']})
+        self.assertTrue(raw.startswith('{'),raw)
+        value=json.loads(raw)
+        self.assertEqual((value['status'],value['etag'],value['last_modified'],value['text']),(304,'"v2"',date,None))
+        self.assertEqual(value['url'],self.url)
+        self.assertEqual(self.server.calls[0]['headers']['If-None-Match'],'"v2"')
+        self.assertEqual(self.server.calls[0]['headers']['If-Modified-Since'],date)
     def test_private_https_requires_normal_ca_and_hostname_verification(self):
         self.server.shutdown();self.thread.join(2);(ROOT/'tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp',prefix='curl-tls-') as directory:

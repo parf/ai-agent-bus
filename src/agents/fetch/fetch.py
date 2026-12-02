@@ -13,8 +13,8 @@ import time
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE),str(HERE/'support/agents/shared' if (HERE/'support').exists() else HERE.parent/'shared')]
 from metadata import dispatch
-from extract import OUTPUT_MAX,WARNING
-from policy import Policy,curl_fields
+from extract import OUTPUT_MAX,WARNING,WARNING_TEXT
+from policy import Policy,curl_fields,get_fields
 
 PIPE_MAX=2*1024*1024
 FAILURE='error: could not fetch that URL'
@@ -48,17 +48,16 @@ def parse(body):
         if value.get('method')=='curl':
             try:return curl_fields(value)
             except (ValueError,UnicodeError):raise CallError('invalid curl method, URL, headers or body') from None
-        if set(value)-{'method','url','format'}:raise CallError('unknown call field')
-        if value.get('method')!='get':raise CallError('use get <url> or JSON method get')
+        if value.pop('method',None)!='get':raise CallError('use get <url> or JSON method get')
+        if len(body.encode())>32768:raise ValueError()
+        try:return get_fields(value)
+        except ValueError as error:raise CallError(str(error)) from None
     elif body.startswith('curl '):
         verb,sep,rest=body[5:].partition(' ');target,sep2,payload=rest.partition(' ')
         if not sep:raise CallError('use curl <VERB> <url> [body...]')
         try:return curl_fields({'method':'curl','verb':verb,'url':target,'body':payload if sep2 else ''})
         except (ValueError,UnicodeError):raise CallError('invalid curl method, URL, headers or body') from None
-    else:value={'method':'get','url':body[4:] if body.startswith('get ') else body}
-    if len(body.encode())>32768:raise ValueError()
-    if not isinstance(value.get('url'),str) or not 1<=len(value['url'].encode())<=4096 or value.get('format','text') not in ('text','markdown'):raise ValueError()
-    return {'url':value['url'],'format':value.get('format','text')}
+    return get_fields({'url':body[4:] if body.startswith('get ') else body})
 
 
 def remaining(envelope):
@@ -105,7 +104,11 @@ def run(request,timeout,*,helper=None):
                     if len(buffers['out'])+len(buffers['err'])>PIPE_MAX:raise ValueError()
         result=loads(bytes(buffers['out']).decode())
         if not isinstance(result,dict) or set(result)!={'ok','body','class','bytes'} or type(result['ok']) is not bool or not isinstance(result['body'],str) or len(result['body'].encode())>OUTPUT_MAX or result['class'] not in ('ok','url','port','address','dns','connection','protocol','downgrade','timeout','network','content','worker','allowlist','unknown') or type(result['bytes']) is not int or not 0<=result['bytes']<=1<<20:raise ValueError()
-        if result['ok'] and not result['body'].startswith(WARNING):raise ValueError()
+        if result['ok']:
+            body=result['body']
+            if request.get('meta') or request.get('method')=='curl':
+                if not body.startswith('{') or loads(body).get('warning')!=WARNING_TEXT:raise ValueError()
+            elif not body.startswith(WARNING):raise ValueError()
     finally:
         selector.close()
         # Kill before reaping the leader, including a child holding a pipe open.

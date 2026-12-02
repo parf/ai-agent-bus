@@ -1,5 +1,6 @@
 """Public HTTP destinations, checked once and then used as numeric addresses."""
 from dataclasses import dataclass, replace
+from email.utils import parsedate_to_datetime
 import ipaddress
 import base64
 import fnmatch
@@ -107,6 +108,15 @@ def resolve(target, resolver=socket.getaddrinfo, *, private=False):
 BODY_CURL=256*1024
 TOKEN=re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 FORBIDDEN_HEADERS=frozenset(('host','connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade','content-length','expect'))
+GET_VALIDATORS={'if_none_match':'If-None-Match','if_modified_since':'If-Modified-Since'}
+DAY_NAME=r'(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
+MONTH=r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
+CLOCK=r'[0-9]{2}:[0-9]{2}:[0-9]{2}'
+HTTP_DATE=re.compile(
+    rf'{DAY_NAME}, [0-9]{{2}} {MONTH} [0-9]{{4}} {CLOCK} GMT'
+    rf'|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [0-9]{{2}}-{MONTH}-[0-9]{{2}} {CLOCK} GMT'
+    rf'|{DAY_NAME} {MONTH} (?:[0-9]{{2}}| [0-9]) {CLOCK} [0-9]{{4}}'
+)
 
 
 def unicast_address(value):
@@ -134,6 +144,29 @@ def request_headers(value):
         total+=len(name)+len(text)+4
         if total>16384:raise ValueError('request header limit')
         seen.add(name.lower());result[name]=text
+    return result
+
+
+def get_fields(value):
+    if set(value)-{'url','format','meta',*GET_VALIDATORS}:
+        raise ValueError('unknown get field')
+    target=value.get('url');format=value.get('format','text');meta=value.get('meta',False)
+    if not isinstance(target,str) or not 1<=len(target.encode())<=4096 or format not in ('text','markdown'):
+        raise ValueError('invalid get URL or format')
+    if type(meta) is not bool:raise ValueError('meta must be a boolean')
+    validators={key:value[key] for key in GET_VALIDATORS if key in value}
+    if validators and not meta:raise ValueError('get validators require meta: true')
+    request_headers({GET_VALIDATORS[key]:text for key,text in validators.items()})
+    if any(not text.strip() or '\t' in text for text in validators.values()):
+        raise ValueError('invalid get validator')
+    if 'if_modified_since' in validators:
+        date=validators['if_modified_since']
+        if not HTTP_DATE.fullmatch(date):raise ValueError('if_modified_since must be an HTTP-date')
+        try:parsedate_to_datetime(date)
+        except ValueError:raise ValueError('if_modified_since must be an HTTP-date') from None
+    result={'url':target,'format':format}
+    if meta:result['meta']=True
+    result.update(validators)
     return result
 
 
