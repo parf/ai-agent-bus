@@ -11,7 +11,11 @@ import (
 // Socket fixtures cannot inherit TMPDIR: deep checkouts exceed sun_path.
 func shortSocketDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "ab-go-")
+	base, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "ab-go-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,7 +50,7 @@ func assertWritableSocketRejected(t *testing.T, candidate SocketDir) {
 			t.Fatal(err)
 		}
 		picked, err := discoverSocket([]SocketDir{candidate}, "tester", true, os.Getuid())
-		if picked != "" || err == nil || !strings.Contains(err.Error(), path+" (directory is group- or other-writable)") {
+		if picked != "" || err == nil || !strings.Contains(err.Error(), path+" ("+candidate.Path+": directory is group- or other-writable)") {
 			t.Fatalf("mode %04o: writable socket directory was accepted or unexplained: %q, %v", mode, picked, err)
 		}
 	}

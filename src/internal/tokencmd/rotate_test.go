@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/api"
 )
 
 func TestRotateWithAKeyRotatesAfterTheProof(t *testing.T) {
@@ -42,7 +44,15 @@ func TestRotateAfterAProofForAnotherIdentityUsesTheSharedListener(t *testing.T) 
 	if err != nil {
 		t.Skip("no current account")
 	}
-	run := t.TempDir()
+	base, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := os.MkdirTemp(base, "ab-token-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(run) })
 	dir := filepath.Join(run, "agent-bus")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -82,6 +92,14 @@ func TestRotateAfterAProofForAnotherIdentityUsesTheSharedListener(t *testing.T) 
 	t.Setenv("XDG_RUNTIME_DIR", run)
 	t.Setenv("AGENT_BUS_ADDR", "")
 	t.Setenv("AGENT_BUS_TOKEN", "")
+	for _, tc := range []struct {
+		token bool
+		file  string
+	}{{false, "user-" + u.Username + ".sock"}, {true, "bus.sock"}} {
+		if got, err := api.DiscoverClientSocket(tc.token); got != filepath.Join(dir, tc.file) || err != nil {
+			t.Fatalf("fixture discovery (token=%v) = %q, %v; want %q", tc.token, got, err, filepath.Join(dir, tc.file))
+		}
+	}
 	key, _ := keygen(t)
 	out, err := stdout(t, func() error { return issue([]string{"bob@test", "--key=" + key, "--rotate"}) })
 	if err != nil || out != "ROTATED-TOKEN" {

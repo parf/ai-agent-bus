@@ -26,8 +26,16 @@ const (
 // list so discovery can explain why it never tried to connect there.
 type SocketDir struct {
 	Path          string
+	resolvedPath  string // native Darwin directory without the verified /var alias
 	systemAccount string
 	admissionErr  error
+}
+
+func (dir SocketDir) bindPath() string {
+	if dir.resolvedPath != "" {
+		return dir.resolvedPath
+	}
+	return dir.Path
 }
 
 // SocketDirs orders discovery candidates for the given platform and caller.
@@ -54,7 +62,10 @@ func socketDirs(goos string, getenv func(string) string, uid int, darwinTempDir 
 		temp := SocketDir{admissionErr: err}
 		if err == nil {
 			temp.Path = filepath.Join(base, "agent-bus")
-			temp.admissionErr = trustedSocketDir(temp.Path, uid, "")
+			temp.resolvedPath, temp.admissionErr = resolveDarwinVarAlias(temp.Path, os.Lstat, os.Readlink)
+			if temp.admissionErr == nil {
+				temp.admissionErr = trustedSocketDir(temp.bindPath(), uid, "")
+			}
 			if dirs[0].Path == temp.Path && temp.Path != installed {
 				dirs[0].admissionErr = temp.admissionErr
 			}
@@ -91,42 +102,96 @@ func readDarwinTempDir(run func(name string, args ...string) ([]byte, error)) (s
 	return path, nil
 }
 
+// The native Darwin path can be spelled through the system /var alias. Only
+// the trusted getconf candidate uses this mapping. Walk /private/var itself.
+func resolveDarwinVarAlias(path string, lstat func(string) (os.FileInfo, error), readlink func(string) (string, error)) (string, error) {
+	if !strings.HasPrefix(path, "/var/") {
+		return path, nil
+	}
+	info, err := lstat("/var")
+	if err != nil {
+		return "", err
+	}
+	owner, ok := socketOwnerUID(info)
+	if !ok || owner != 0 || info.Mode()&os.ModeSymlink == 0 {
+		return "", fmt.Errorf("/var: expected a root-owned symlink to /private/var; owner %s", socketOwnerName(owner, ok))
+	}
+	target, err := readlink("/var")
+	if err != nil {
+		return "", err
+	}
+	if target != "/private/var" && target != "private/var" {
+		return "", fmt.Errorf("/var: symlink points to %q; expected /private/var", target)
+	}
+	return "/private" + path, nil
+}
+
 func trustedSocketDir(path string, uid int, systemAccount string) error {
-	info, err := os.Lstat(path)
+	return checkSocketDir(path, uid, systemAccount, os.Lstat)
+}
+
+func checkSocketDir(path string, uid int, systemAccount string, lstat func(string) (os.FileInfo, error)) error {
+	leaf, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
-		return errors.New("not a real directory")
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return errors.New("directory is group- or other-writable")
-	}
-	if !trustedSocketOwner(info, uid, systemAccount) {
-		if systemAccount != "" {
-			return fmt.Errorf("directory is not owned by the caller, root or %s", systemAccount)
+	childUID := -1
+	for component := leaf; ; component = filepath.Dir(component) {
+		info, err := lstat(component)
+		if err != nil {
+			return err
 		}
-		return errors.New("directory is not owned by the caller")
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s: not a real directory (symlink)", component)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s: not a real directory", component)
+		}
+		owner, known := socketOwnerUID(info)
+		if !known || !admittedSocketOwner(owner, uid, systemAccount) && (component == leaf || owner != 0) {
+			return fmt.Errorf("%s: directory is not owned by an admitted account (owner %s)", component, socketOwnerName(owner, known))
+		}
+		stickyParent := component != leaf && info.Mode()&os.ModeSticky != 0 && (childUID == uid || childUID == 0)
+		if info.Mode().Perm()&0o022 != 0 && !stickyParent {
+			return fmt.Errorf("%s: directory is group- or other-writable", component)
+		}
+		if component == filepath.Dir(component) {
+			return nil
+		}
+		childUID = owner
 	}
-	return nil
 }
 
-func trustedSocketOwner(info os.FileInfo, uid int, systemAccount string) bool {
+func socketOwnerUID(info os.FileInfo) (int, bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return false
+		return -1, false
 	}
-	if int(stat.Uid) == uid {
+	return int(stat.Uid), true
+}
+
+func socketOwnerName(uid int, known bool) string {
+	if !known {
+		return "unknown"
+	}
+	if owner, err := user.LookupId(strconv.Itoa(uid)); err == nil {
+		return fmt.Sprintf("%s (uid %d)", owner.Username, uid)
+	}
+	return fmt.Sprintf("uid %d", uid)
+}
+
+func admittedSocketOwner(owner, uid int, systemAccount string) bool {
+	if owner == uid {
 		return true
 	}
 	if systemAccount == "" {
 		return false
 	}
-	if stat.Uid == 0 {
+	if owner == 0 {
 		return true
 	}
 	account, err := user.Lookup(systemAccount)
-	return err == nil && account.Uid == strconv.FormatUint(uint64(stat.Uid), 10)
+	return err == nil && account.Uid == strconv.Itoa(owner)
 }
 
 // SystemSocket is the installed daemon's shared listener.
@@ -147,10 +212,10 @@ func DefaultSocketPath() (string, error) {
 func defaultSocket(goos string, getenv func(string) string, uid int, dirs []SocketDir) (string, error) {
 	if goos == "darwin" {
 		temp := dirs[len(dirs)-1]
-		if temp.Path == "" {
+		if temp.resolvedPath == "" {
 			return "", fmt.Errorf("Darwin user temp directory unavailable: %w; set --socket or AGENT_BUS_SOCKET", temp.admissionErr)
 		}
-		return filepath.Join(temp.Path, sharedSocket), nil
+		return filepath.Join(temp.bindPath(), sharedSocket), nil
 	}
 	if len(dirs) > 1 {
 		return filepath.Join(dirs[0].Path, sharedSocket), nil
@@ -166,8 +231,15 @@ func PrepareSocketDir(dir string) error {
 
 func prepareSocketDir(dir, goos string, uid int, dirs []SocketDir) error {
 	if goos == "darwin" {
-		if temp := dirs[len(dirs)-1]; temp.Path != "" && dir == temp.Path && dir != darwinRuntimeDir {
+		if temp := dirs[len(dirs)-1]; dir != darwinRuntimeDir && (dir == temp.Path || dir == temp.resolvedPath) {
+			if temp.resolvedPath == "" {
+				return temp.admissionErr
+			}
+			dir = temp.resolvedPath
 			if errors.Is(temp.admissionErr, os.ErrNotExist) {
+				if err := trustedSocketDir(filepath.Dir(dir), uid, ""); err != nil {
+					return err
+				}
 				if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 					return err
 				}
@@ -223,15 +295,13 @@ func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (s
 			tried = append(tried, fmt.Sprintf("Darwin user temp directory (unavailable: %v)", dir.admissionErr))
 			continue
 		}
-		path := filepath.Join(dir.Path, sharedSocket)
+		path := filepath.Join(dir.bindPath(), sharedSocket)
 		if !hasToken && account != "" {
-			path = UserSocket(dir.Path, account)
+			path = UserSocket(dir.bindPath(), account)
 		}
 		err := dir.admissionErr
 		if err == nil {
-			if hasToken {
-				err = trustedSocketDir(dir.Path, uid, dir.systemAccount)
-			}
+			err = trustedSocketDir(dir.bindPath(), uid, dir.systemAccount)
 			if err == nil || errors.Is(err, os.ErrNotExist) {
 				fallback = path
 			}
@@ -251,7 +321,7 @@ func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (s
 		case errors.Is(err, syscall.ECONNREFUSED):
 			reason = "connection refused"
 		}
-		tried = append(tried, fmt.Sprintf("%s (%s)", path, reason))
+		tried = append(tried, fmt.Sprintf("%s (%s)", filepath.Join(dir.Path, filepath.Base(path)), reason))
 	}
 	return fallback, fmt.Errorf("no agent-bus daemon found; tried: %s; start agent-busd or run setup (docs/07-setup.md)", strings.Join(tried, ", "))
 }
@@ -270,8 +340,11 @@ func probeSocket(path string, uid int, systemAccount string, hasToken bool) erro
 	if info.Mode()&os.ModeSocket == 0 {
 		return errors.New("not a socket")
 	}
-	if hasToken && !trustedSocketOwner(info, uid, systemAccount) {
-		return errors.New("socket owner is not trusted")
+	if hasToken {
+		owner, known := socketOwnerUID(info)
+		if !known || !admittedSocketOwner(owner, uid, systemAccount) {
+			return fmt.Errorf("%s: socket owner is not trusted (owner %s)", path, socketOwnerName(owner, known))
+		}
 	}
 	conn, err := net.DialTimeout("unix", path, socketProbeTimeout)
 	if err != nil {

@@ -77,7 +77,7 @@ func TestDarwinUntrustedTempSocketIsNeverSelected(t *testing.T) {
 	}{
 		{name: "group writable", reason: "directory is group- or other-writable", mode: 0o770, uid: os.Getuid()},
 		{name: "other writable", reason: "directory is group- or other-writable", mode: 0o702, uid: os.Getuid()},
-		{name: "owned by another user", reason: "directory is not owned by the caller", mode: 0o700, uid: os.Getuid() + 1},
+		{name: "owned by another user", reason: "directory is not owned by an admitted account (owner ", mode: 0o700, uid: os.Getuid() + 1},
 		{name: "symlink", reason: "not a real directory", mode: 0o700, uid: os.Getuid(), link: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

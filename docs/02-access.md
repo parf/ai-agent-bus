@@ -304,7 +304,8 @@ The installed directory is `/run/agent-bus` on Linux and `/usr/local/var/run/age
 
 - The CLI chooses global `--addr`, then `AGENT_BUS_ADDR`, then discovery.
 - Discovery checks `$XDG_RUNTIME_DIR/agent-bus` when set, then the installed directory. macOS also checks `agent-bus` under the native directory from `getconf DARWIN_USER_TEMP_DIR`. It uses this fallback only when you own the `agent-bus` directory and group and other users lack write access.
-- Discovery looks for your account socket when you have no token. With a token, it accepts a caller-owned `bus.sock`, or the installed shared socket. It checks that group and other users cannot write to the directory, and that the directory and socket have trusted owners. The installed directory and socket may belong to root or the daemon account.
+- Discovery looks for your account socket when you have no token. With a token, it accepts your own `bus.sock` or the installed shared socket. The installed directory and socket may belong to root or the daemon account.
+- Discovery checks the directory and every ancestor. Ancestors must belong to you or root, or to the daemon account for the installed path. Group and other write access is refused, except on a sticky ancestor whose immediate child belongs to you or root. Symlinks are refused except for the verified macOS system alias described in [macOS daemon setup](platforms/macos.md#the-daemon).
 - Discovery probes each candidate without sending credentials. On Linux and macOS it reports `no agent-bus daemon found; tried: …` when none answers, with a reason for each rejected path.
 - An explicit address failure never falls back to another bus. An explicit or forwarded account socket can still accept a token for an agent owned by its mapped principal.
 - The token helper uses discovery when its address is unset; daemon bind defaults are separate from discovery.
