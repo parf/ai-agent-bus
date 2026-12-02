@@ -13,7 +13,7 @@ Owner decisions, 2026-11-06: every agent has its own SemVer; agents gain a `rele
 |---|---|
 | Where | `version` and `released` in the agent's `agent.json`, next to `description`, `license`, `author`, `homepage`, `docs` |
 | Start | every bundled agent starts at 1.0.0, with a note in its changelog; the pack was never deployed to a user, so the step back is safe; `#rag` keeps its app line, 0.4.x ([№Q393](resolved.md#Q393)) |
-| Changelog | `CHANGELOG.md` beside each `agent.json`, newest first; `#ab-ceo` writes the entry at deploy (`#rag` has one already) |
+| Changelog | `CHANGELOG.md` beside each `agent.json`, newest first; `#ab-ceo` writes the entry at deploy (`#rag` has one already): `deploy-bump.sh --agent-note=<agent dir>='<one or two lines>'`, required for every agent the deploy bumps and refused for any other, puts `## <new version>` and the note on top in the bump's own commit. It refuses, naming the agent and both versions, unless the changelog's top heading is the version being left; it never creates the file |
 | PATCH | rises once per deploy, by `#ab-ceo` through `deploy-bump.sh`, when anything the agent ships changed since the last deploy-bump commit; MINOR and MAJOR follow the usual rules |
 | Last bump | the newest deploy-bump commit (`Version X.Y.Z`): an agent is bumped when what it ships changed since it last shipped; its tests, help goldens and `CHANGELOG.md` do not count, at any depth; no state file |
 | What an agent ships | its folder; the `src/agents/shared` files it declares in `src/smoke-map.json` (its `agent_<name>` paths); the bundled Python client `src/clients/python/agent_bus` when its package bundles it, declared the same way |
@@ -21,7 +21,7 @@ Owner decisions, 2026-11-06: every agent has its own SemVer; agents gain a `rele
 | First value | written by the first per-agent bump; none is back-filled |
 | Users see | `version` and `released` in `--help`, `--help-json` and the web agent page, never the pack version |
 | Missing | every bundled agent under `src/agents` carries both `version` and `released`; `agent_pack` fails when any lacks either, and the pack fallback goes ([one interface](../../CLAUDE.md#working-rules)). "Absent shows nothing" applies only to outside agents: an agent that is not bundled and has no `released` shows no date, with no placeholder or fallback; a missing `version` likewise shows nothing, never the bus version ([№Q394](resolved.md#Q394)) |
-| Pack version | `src/agents/VERSION` and `src/agents/CHANGELOG.md` stay as internal deploy bookkeeping: they mark a package as the pack's and name what a deploy carried; no user surface shows them |
+| Pack version | `src/agents/VERSION` and `src/agents/CHANGELOG.md` stay as internal deploy bookkeeping: they mark a package as the pack's and name what a deploy carried; no user surface shows them. The pack's PATCH rises when the window changed `src/agents/` beyond the pack's `VERSION` and any `CHANGELOG.md`, an agent's included |
 
 ## First bump
 
