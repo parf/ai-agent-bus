@@ -1,5 +1,9 @@
 # server-info changelog
 
+## 1.0.3
+
+Internal only: its install check copies the picture its `agent.json` names. An installed agent behaves as before.
+
 ## 1.0.2
 
 A new picture in its own vivid colors.

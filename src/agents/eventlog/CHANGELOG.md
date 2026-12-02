@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.4
+
+Its bundled Python client waits at the bus for a reply or the next message instead of polling.
+
 ## 1.0.3
 
 Its bundled Python client can keep schedules: timed messages fired by the bus.

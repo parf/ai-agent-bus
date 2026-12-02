@@ -1,5 +1,13 @@
 # filescan changelog
 
+## 1.0.5
+
+A new subscription and a backlog are delivered at once, and a file the subscriber refuses steps aside instead of holding up the rest.
+
+## 1.0.4
+
+Its bundled Python client waits at the bus for a reply or the next message instead of polling.
+
 ## 1.0.3
 
 Its bundled Python client can keep schedules: timed messages fired by the bus.

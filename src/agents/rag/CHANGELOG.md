@@ -1,5 +1,13 @@
 # RAG changelog
 
+## 0.4.7
+
+A misconfiguration answer names the missing field or the fix, `install` lists table prompts, and a block refusal gives the block's own reason.
+
+## 0.4.6
+
+Its bundled Python client waits at the bus for a reply or the next message instead of polling.
+
 ## 0.4.5
 
 Its bundled Python client can keep schedules: timed messages fired by the bus.
