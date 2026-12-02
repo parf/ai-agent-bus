@@ -290,7 +290,7 @@ def reply_ok(result):
     return isinstance(body,dict) and body.get('status')=='ok' and 'error' not in body
 
 
-def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None):
+def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None,rank=None):
     """One delivery round for every subscriber; returns {sub_id: counts}.
 
     - Per subscriber: pending changes in key order, at most `batch`; stops at the first one not confirmed, so order holds (a row
@@ -322,6 +322,9 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
       possibly-delivered record is taken back, `refused` is warned and the rest of the batch goes on: one change the target
       will not take never holds up the others. `later(row, key)` true puts such a key after every other pending change, so
       refused keys never fill the batch while fresh ones wait.
+    - `rank(row, key)` orders the changes within each of those two groups, lowest first; equal ranks keep key order, so a
+      constant changes nothing. An agent that sends the same changes again round after round ranks them by their last attempt,
+      so the one tried longest ago goes first and none waits behind the others for ever.
     - `direct(row, key, action, record)` lets the agent deliver an agent subscriber's change itself, as a call it keeps open across
       rounds. It is asked for every change of the batch, after the authority check and before `settle` and `body`. None: not its
       row, and the round goes on as without the hook. 'confirmed': the target confirmed this very change; it is marked done.
@@ -347,6 +350,7 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
             row=data['subs'][sub_id];count={'sent':0,'confirmed':0,'dropped':0,'pending':0,'skipped':0};results[sub_id]=count
             entries=_fuse(pending(data,sub_id,lambda key,row=row:matches(row,key)),bool(rename and rename(row)))
             if later is not None:entries=sorted(entries,key=lambda e,row=row:bool(later(row,e[0])))   # stable: key order within each group
+            if rank is not None:entries=sorted(entries,key=lambda e,row=row:(bool(later is not None and later(row,e[0])),rank(row,e[0])))   # stable: key order where the ranks are equal
             if settle is None:todo=entries[:batch]
             else:
                 # Rows whose earlier send of this version is unknown are only asked about, so they take no place in the batch:

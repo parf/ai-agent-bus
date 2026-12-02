@@ -478,6 +478,7 @@ Built 2026-12-01 by `#ab-w1b` on `ab-w1b/T-58` ([plan](filescan.md#delivery-to-a
 | Not kept | open calls are not persisted: after a restart the unconfirmed changes are called again |
 | DBSync | supplies no hook and is unchanged; it ships the shared file, so its next deploy carries a bump |
 
-| Limit | retries are ordered by path and bounded by the 16 open calls: while 16 or more changes keep failing, a failed change that sorts later is not retried until those are confirmed or removed. New changes are not affected. A retry waits for the next round: a file event or the poll |
+| Retry order | new changes first; changes that already failed go in turn, the one whose last call started longest ago first, so a change that timed out is called again even behind 16 that are always refused. The order is a `confirms` row's only: the core takes it through the additive `rank` and RAG's order is as before |
+| Limit | a retry waits for the next round: a file event or the poll |
 
 Checks: `src/agents/filescan/test_confirms.py`, 24 tests against a fake confirming agent that honours each call's timeout; 21 mutants each fail one of them on an assertion, among them "any reply counts as confirmed", "no bound on open calls" and "the hash is not compared". The existing FileScan, `change_sync` and DBSync tests pass unchanged.

@@ -225,7 +225,7 @@ A `renamed` message carries the new `path`, the `old_path`, and the size, time, 
 | One call per path | While a call for a path is open, no second call goes for it, whatever changed since. A late ok for an older version confirms nothing; the newer version is called next |
 | A refusal steps aside | The other files go on in the same round; the refused one goes again behind the fresh ones. The log names it once per path and version |
 | Open calls | An instance keeps at most 16 calls unanswered over all its `confirms` subscriptions. The rest of a backlog waits for the next round and shows as `pending` |
-| Many failing files | New changes always go first. Among changes that already failed, the earliest paths are retried first, so while 16 or more keep failing, a later one waits until those are confirmed or removed |
+| Many failing files | New changes always go first. Changes that already failed are retried in turn, the one tried longest ago first, so every one of them is called again however many keep failing |
 | Subscription gone | An answer for a deleted subscription is dropped; a new subscription starts over |
 | Combines with | `/regex/`, `bigfile` and `replay:false`; not `as rag`. The agent gets `renamed` as well as `created`, `changed` and `deleted` |
 

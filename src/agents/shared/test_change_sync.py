@@ -286,6 +286,22 @@ class DeliveryTests(Base):
         self.assertEqual(self.round()[row['id']]['sent'],0);self.assertEqual(len(self.bus.sent),2)
         stored=self.state.load()['subs'][row['id']];self.assertEqual((stored['sent'],stored['confirmed'],stored['dropped']),(2,2,0))
 
+    def test_rank_orders_the_changes_lowest_first_within_the_later_groups_and_a_constant_changes_nothing(self):
+        runs=iter(range(100))
+        def order(**kw):
+            where=self.dir/f'run{next(runs)}';where.mkdir();self.state=cs.StateFile(where);self.bus=Bus()
+            self.put({k:item(k) for k in 'abcd'});self.add()
+            self.round(**kw);return [b.split()[1] for _,b,_ in self.bus.sent]
+        self.assertEqual(order(),['a','b','c','d'])
+        self.assertEqual(order(rank=lambda row,key:7),['a','b','c','d'],'equal ranks keep key order')
+        seen={'a':3,'b':1,'c':2,'d':0}
+        self.assertEqual(order(rank=lambda row,key:seen[key]),['d','b','c','a'],'the lowest rank goes first')
+        self.assertEqual(order(rank=lambda row,key:seen[key],batch=2),['d','b'],'and the batch is cut after the order')
+        late=lambda row,key:key in ('b','d')
+        self.assertEqual(order(later=late),['a','c','b','d'])
+        self.assertEqual(order(later=late,rank=lambda row,key:7),['a','c','b','d'],'a constant rank leaves the later groups as they were')
+        self.assertEqual(order(later=late,rank=lambda row,key:seen[key]),['c','a','d','b'],'rank orders inside each group, never across')
+
     def test_an_agent_target_needs_a_named_answer_contract_at_add_and_at_every_send(self):
         self.bus=Bus();self.bus.kinds['#rag@n.test']='agent'
         for contract in (None,lambda selector:False):

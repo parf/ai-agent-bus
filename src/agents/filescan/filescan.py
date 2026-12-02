@@ -244,7 +244,7 @@ class FileScan:
         # `confirms` calls stay open across rounds, each on its own thread. A thread writes only its own slot here, under this
         # lock, and never the state: the next round reads the slot and records the confirmation under its own state hold.
         # (sub id, path) -> {'what': (action, hash, renamed from), 'state': 'open' | 'ok' | 'refused' | 'silent', 'stale': bool}
-        self.confirm_lock=threading.Lock();self.confirms={};self.confirm_open=0;self.confirm_warned=set()
+        self.confirm_lock=threading.Lock();self.confirms={};self.confirm_open=0;self.confirm_warned=set();self.confirm_calls=0
         # The watch path's RAG memory, kept in its own file and written before the send it describes, so a restart inside a
         # large upsert's deadline sends nothing twice: (sub id, path) -> (hash, until) and (sub id, path) -> (hash, count).
         self.flight_path=Path(work)/FLIGHT_FILE;self.inflight,self.resends=self._load_flight()
@@ -367,7 +367,7 @@ class FileScan:
         def body(row,key,action,record):return self._body(row,key,action,record)
         def rename(row):return not row['selector'].get('rag')   # RAG has no rename: its rows keep delete then upsert (Q305)
         return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=lambda code,sub=None:self.warning(code,sub),ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
-                            later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct)
+                            later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct,rank=self._confirm_rank)
 
     # --- delivery to a confirming agent ---------------------------------------------------------------------------
     @staticmethod
@@ -386,6 +386,13 @@ class FileScan:
         with self.confirm_lock:
             slot=self.confirms.get((sub_id,key))
             return slot is not None and slot['state']!='ok'
+
+    def _confirm_rank(self,row,key):
+        """Among the paths that wait, the one whose last call started longest ago goes first, so a round's room goes round all of
+        them and none waits behind the others for ever. Every other change ranks the same and keeps its order."""
+        with self.confirm_lock:
+            slot=self.confirms.get((row['id'],key))
+            return slot['call'] if slot is not None and slot['state']!='ok' else 0
 
     def _direct(self,row,key,action,record):
         """The round's question for one pending change of a `confirms` subscriber (the core's `direct` hook), under the state hold.
@@ -408,7 +415,7 @@ class FileScan:
         except Exception:
             self.warning('body_failed',row['id']);return 'failed'
         slot={'what':what,'state':'open'}
-        with self.confirm_lock:self.confirms[ident]=slot;self.confirm_open+=1   # rounds run one at a time under the state hold: the room seen above is still there
+        with self.confirm_lock:self.confirm_calls+=1;slot['call']=self.confirm_calls;self.confirms[ident]=slot;self.confirm_open+=1   # rounds run one at a time under the state hold: the room seen above is still there
         if resend:row['dropped']=min(base.MAX_SAFE,row['dropped']+1)   # the earlier call for it was refused or never answered
         threading.Thread(target=self._confirm_call,args=(slot,ident,row['target'],payload),name='filescan-confirm',daemon=True).start()
         return 'sent'

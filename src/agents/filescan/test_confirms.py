@@ -208,6 +208,20 @@ class OpenCalls(Confirms):
         self.assertEqual(len(self.bus.open),16,'the next round fills the room they left');self.assertEqual(self.bus.most,16)
         self.assertEqual(self.warnings,[],'waiting for room is not a failure')
 
+    def test_retries_go_round_by_last_attempt_so_a_timed_out_file_is_called_again_behind_sixteen_refused_ones(self):
+        self.add(AGENT,'confirms');no=json.dumps({'error':'no'})
+        for n in range(18):self.put(f'f{n:02}.md',str(n))
+        late=('f16.md','f17.md');calls=lambda path:sum(1 for e in self.bus.made if e['body']['path']==path)
+        self.scan();self.assertEqual([calls(p) for p in late],[0,0],'sixteen went, the two late ones wait for room')
+        self.release(self.waiting(),no);self.scan()
+        self.assertEqual([calls(p) for p in late],[1,1],'never tried, so first')
+        for _ in range(2):   # the late two time out, the sixteen are refused again: every later round
+            self.release([e for e in self.waiting() if e['body']['path'] in late]);self.release(self.waiting(),no);self.scan()
+        self.assertEqual([calls(p) for p in late],[3,3],'each was called again on its turn, not left behind the refused ones')
+        counts=[calls(f'f{n:02}.md') for n in range(18)]
+        self.assertLessEqual(max(counts)-min(counts),1,f'the room went round all eighteen: {counts}')
+        self.assertEqual(self.bus.most,16)
+
     def test_a_change_that_waits_for_room_leaves_no_record_that_it_may_have_been_delivered(self):
         sub_id=self.add(AGENT,'confirms')['id']
         for n in range(18):self.put(f'f{n:02}.md',str(n))
