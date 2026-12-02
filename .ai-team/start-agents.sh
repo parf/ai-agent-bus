@@ -122,7 +122,9 @@ elif [[ -z $kitty_socket ]]; then
 elif kitty "${kitty_args[@]}" ls >/dev/null 2>&1; then
     printf 'Kitty: remote control ready (%s).\n' "$kitty_socket"
     kitty_ready=1
-    [[ -r $kitty_bg_image ]] && kitty "${kitty_args[@]}" set-background-image --all --layout centered "$kitty_bg_image" >/dev/null 2>&1 || true
+    if (( run )) && [[ -r $kitty_bg_image ]]; then
+        kitty "${kitty_args[@]}" set-background-image --all --layout centered "$kitty_bg_image" >/dev/null 2>&1 || true
+    fi
 else
     printf 'Kitty: socket unavailable (%s).\n' "$kitty_socket"
 fi
