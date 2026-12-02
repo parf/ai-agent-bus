@@ -32,13 +32,25 @@ func (b *Bus) may(caller string, r protocol.Record) bool {
 	return false
 }
 
-// mayConsume checks access to an inbox. Caller holds the lock.
+type agentInboxAccessError struct{}
+
+func (agentInboxAccessError) Error() string {
+	return "only the Agent, its Owner or its Maintainers may consume its inbox"
+}
+
+func (agentInboxAccessError) Unwrap() error { return ErrNotAllow }
+
+// authorizeConsume checks access to an inbox. Caller holds the lock.
 // ConsumeAddressed guards the daemon-owned inbox before looking it up.
-func (b *Bus) mayConsume(caller string, r protocol.Record) bool {
+func (b *Bus) authorizeConsume(caller string, r protocol.Record) error {
 	if r.Kind == protocol.KindAgent && r.Name != DaemonAgent {
-		return b.resourceManages(caller, r)
+		if !b.resourceManages(caller, r) {
+			return agentInboxAccessError{}
+		}
+	} else if !b.may(caller, r) {
+		return ErrNotAllow
 	}
-	return b.may(caller, r)
+	return nil
 }
 
 // sameResourceOwner resolves @owner in the target record's context. Only an

@@ -166,10 +166,26 @@ func TestAgentConsumeRequiresRecordAuthority(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 0)
 			defer cancel()
-			if _, err := b.ConsumeAs(ctx, tc.caller, agent, "", "", false, false); !errors.Is(err, ErrNotAllow) {
-				t.Fatalf("Allow-only consume = %v, want %v", err, ErrNotAllow)
+			_, err := b.ConsumeAs(ctx, tc.caller, agent, "", "", false, false)
+			const want = "only the Agent, its Owner or its Maintainers may consume its inbox"
+			if !errors.Is(err, ErrNotAllow) || err.Error() != want {
+				t.Fatalf("Allow-only consume = %v, want ErrNotAllow with %q", err, want)
 			}
 		})
+	}
+}
+
+func TestPubSubAllowsAnEmptyConsumeWait(t *testing.T) {
+	b := restrictedFixture(t, false)
+	const channel = "news@h"
+	const publisher = "outsider@h"
+	mustRegister(t, b, protocol.Record{
+		Name: channel, Kind: protocol.KindPubSub, Owner: "alice@h", Allow: []string{publisher},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := b.ConsumeAs(ctx, publisher, channel, "", "", false, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Allow-admitted PubSub wait = %v, want the wait to reach its deadline", err)
 	}
 }
 

@@ -652,10 +652,11 @@ Shipped in 1.0.x, so recorded as R1 work (owner, 2026-11-11).
 
 ## Agent inbox access
 
-- ⏳ T-59 Limit Agent inbox consumes to record authority
-  - Builds: the consume-specific permission and fixture updates in the [implementation plan](agent-inbox-access.md#implementation-and-acceptance)
+- ✅ T-59 Limit Agent inbox consumes to record authority
+  - Result: Implemented the [Agent inbox rule](../../docs/02-access.md#acl) and updated the CLI and MCP fixtures.
+  - Evidence: Focused core and API tests passed. The isolated MCP push smoke passed 19/19, including the Agent refusal and allowed Queue read. [Implementation and acceptance](agent-inbox-access.md#implementation-and-acceptance)
   - Acceptance: an Allow-only caller can still send to the Agent and is refused a consume. The Agent, Owner and Maintainers can consume. Queue grants, User self-reads, PubSub empty waits and same-Agent runner pools follow their current rules.
-  - Mutant: restore the general Allow check for Agent consumes and the Allow-only consume refusal assertion fails.
+  - Mutant: restoring Agent Allow failed all seven consume refusal assertions. Applying record authority to PubSub failed the deadline assertion. Restoring the generic Agent refusal text failed the HTTP assertion with 403 still intact. All three compiled.
   - Home: [Agent inbox access](agent-inbox-access.md#agent-inbox-access)
 
 ## `#bus` is always admitted

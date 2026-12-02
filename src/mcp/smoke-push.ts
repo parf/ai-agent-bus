@@ -101,7 +101,11 @@ try {
   await peer.register({ name: peerName, kind: "agent", allow: ["*"] });
   await shareFixtureInbox(await owner.as(me));
   const otherAgent = "#push-shared@srv1";
-  await peer.register({ name: otherAgent, kind: "agent", allow: [peerName] });
+  await peer.register({ name: otherAgent, kind: "agent", allow: [me, peerName] });
+  const otherRefusal = await call("ab_consume", { inbox: otherAgent, wait: "0s" });
+  check("Allow alone cannot read an Agent inbox",
+    otherRefusal.isError && otherRefusal.text.includes("only the Agent, its Owner or its Maintainers may consume its inbox"),
+    otherRefusal.text);
   await peer.send({ to: otherAgent, body: "read as the other agent" });
   const actingAsAgent = await owner.as(otherAgent);
   const otherMessage = await actingAsAgent.consume({ wait: "5s" });

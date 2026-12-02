@@ -15,22 +15,25 @@ func TestInboxSelectionIsIndependentOfMessageFilters(t *testing.T) {
 		{Kind: protocol.KindAgent, Name: "#reader@h", Owner: "admin@h", Allow: []string{"admin@h"}},
 		{Name: "jobs@h", Owner: "admin@h", Kind: protocol.KindQueue, Allow: []string{"#reader@h", "admin@h"}},
 		{Name: "filter@h", Owner: "admin@h", Kind: protocol.KindQueue, Allow: []string{"#reader@h", "admin@h"}},
-		{Kind: protocol.KindAgent, Name: "#secret@h", Owner: "admin@h", Allow: []string{"admin@h"}},
+		{Kind: protocol.KindAgent, Name: "#secret@h", Owner: "admin@h", Allow: []string{"#reader@h"}},
+		{Kind: protocol.KindQueue, Name: "private-jobs@h", Owner: "admin@h"},
 	} {
 		if _, err := c.bus.Register(record); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reader := c.as("#reader@h")
-	get := func(path string, want int, text string) {
+	get := func(path string, want int, text string) string {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.Header.Set(HeaderToken, reader)
 		w := httptest.NewRecorder()
 		c.srv.ServeHTTP(w, r)
-		if w.Code != want || text != "" && !strings.Contains(w.Body.String(), text) {
-			t.Fatalf("%s: %d %s, want %d containing %q", path, w.Code, w.Body.String(), want, text)
+		body := w.Body.String()
+		if w.Code != want || text != "" && !strings.Contains(body, text) {
+			t.Fatalf("%s: %d %s, want %d containing %q", path, w.Code, body, want, text)
 		}
+		return body
 	}
 	send := func(to, body, topic, tag string) {
 		t.Helper()
@@ -64,7 +67,15 @@ func TestInboxSelectionIsIndependentOfMessageFilters(t *testing.T) {
 	// retired overload's "no such topic" diagnostic.
 	get("/consume?topic=missing@h&wait=1ms", http.StatusNoContent, "")
 
-	get("/consume?inbox=#secret@h&wait=0s", http.StatusForbidden, "")
+	for _, tc := range []struct{ inbox, message string }{
+		{"%23secret@h", "only the Agent, its Owner or its Maintainers may consume its inbox"},
+		{"private-jobs@h", "not on that record's allow list"},
+	} {
+		body := get("/consume?inbox="+tc.inbox+"&wait=0s", http.StatusForbidden, tc.message)
+		if !strings.Contains(body, `"kind":"acl"`) {
+			t.Fatalf("%s: want ACL refusal, got %s", tc.inbox, body)
+		}
+	}
 	secret, err := c.bus.Activity("admin@h", "#secret@h")
 	if err != nil || len(secret) != 144 || secret[143].Refused != 1 {
 		t.Fatalf("selected inbox did not receive its refusal: %+v, %v", secret, err)

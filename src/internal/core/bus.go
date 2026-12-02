@@ -2014,9 +2014,9 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 		b.unlock()
 		return protocol.Envelope{}, fmt.Errorf("no inbox for %s: register it first (%w)", name, ErrUnknown)
 	}
-	if !b.mayConsume(caller, rec) {
+	if err := b.authorizeConsume(caller, rec); err != nil {
 		b.unlock()
-		return protocol.Envelope{}, ErrNotAllow
+		return protocol.Envelope{}, err
 	}
 	// After the ACL, for the same reason Send asks in that order.
 	if !onBus(rec) {

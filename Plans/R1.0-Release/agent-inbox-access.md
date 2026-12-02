@@ -1,34 +1,33 @@
 # Agent inbox access
 
-📌 **TL;DR:** A caller currently admitted to send to an Agent can also
-take messages from its inbox. Reserve Agent consumes for the Agent, its
-Owner and its Maintainers. The runner already reads as the Agent it serves.
-The live registry shows possible readers, while the daemon cannot identify
-which principal consumed from a named inbox.
+📌 **TL;DR:** Before T-59, admission through an Agent's Allow also granted
+inbox reads. The audit found three fixture reads and no confirmed live
+delegate. T-59 limits Agent inbox reads to record authority. See
+[ACL](../../docs/02-access.md#acl) for the current rule.
 
-## Current rule
+## Behavior before T-59
 
-`ConsumeAddressed` resolves the selected live record by exact name, then
-calls the general `may` check. `may` admits record authority and matches
-`Allow` by actor, group, runtime term or wildcard. The actor part of a
-role-bearing entry has the same effect as a plain entry. The same check
-covers immediate dequeues, waiting readers and filtered reads, including
-asks-only, shared readers and `original_to`. A filter selects messages in
-the chosen inbox. [Consume check](../../src/internal/core/bus.go#L1986)
+`ConsumeAddressed` resolved the selected live record by exact name and
+used the general `may` check. That check admitted record authority and
+matched `Allow` by actor, group, runtime term or wildcard. A role-bearing
+entry matched through its actor. The same rule covered immediate
+dequeues, waiting readers and filtered reads, including asks-only,
+shared readers and `original_to`. A filter selected messages within
+the chosen inbox. [Current consume check](../../src/internal/core/bus.go#L1987)
 · [ACL matcher](../../src/internal/core/acl.go#L19)
 · [Actor terms](../../src/internal/protocol/roles.go#L92)
 
 | Other callers of `may` | What they authorize |
 |---|---|
-| [`acl.go:61`](../../src/internal/core/acl.go#L61) | Agent-to-User delivery checks whether the recipient User may reach the sending Agent |
+| [`acl.go:82`](../../src/internal/core/acl.go#L82) | Agent-to-User delivery checks whether the recipient User may reach the sending Agent |
 | [`bus.go:1309`](../../src/internal/core/bus.go#L1309) | Destination admission for Send and MaySend, including admission checked on behalf of a principal |
 | [`manage.go:251`](../../src/internal/core/manage.go#L251), [`bus.go:1240`](../../src/internal/core/bus.go#L1240) | Discovery of live and inactive records |
 | [`manage.go:524`](../../src/internal/core/manage.go#L524) | Reading group membership |
 | [`bus.go:1879`](../../src/internal/core/bus.go#L1879) | Visibility on the PubSub unsubscribe path |
 | [`big.go:65`](../../src/internal/core/big.go#L65) | Reading a record's bigfiles. RAG uses this access for FileScan content |
 
-- **Daemon Owner and Administrators.** Neither office directly grants
-  consume. The same record authority or matching `Allow` is required today.
+- **Daemon Owner and Administrators.** Neither office directly granted
+  consume. Record authority or matching `Allow` was required.
   The daemon Owner can manage other records and obtain an Agent token
   separately. A read with that token acts as the Agent. Membership in
   `@administrators` by itself gives neither the read nor the token.
@@ -40,7 +39,7 @@ the chosen inbox. [Consume check](../../src/internal/core/bus.go#L1986)
   their own registered record's Owner and Maintainers. The template prefix
   and realm confer no inbox authority. `@owner` in `Allow` reaches both
   the User Owner and that User's directly owned Agents. In Maintainers,
-  it still gives that cohort record authority under the proposal.
+  it gives that cohort record authority.
   [Exact lookup](../../src/internal/core/status.go#L38)
   · [Ownership at registration](../../src/internal/core/bus.go#L625)
   · [Runtime terms](../../src/internal/core/manage.go#L147)
@@ -225,39 +224,14 @@ R1 reserves Agent inbox consumes for the Agent, its Owner and its
 Maintainers. Independent readers get no dedicated grant in R1.
 [№RD191](DECISIONS.md#recorded-decisions) · [№Q422](resolved.md#resolved-questions)
 
-- Use a consume-specific authorization check for Agent records after
-  resolving the live target, retaining the reserved `#bus` guard. Reuse
-  record authority including Maintainer groups and runtime terms. Keep
-  User consumes limited to the User and keep Queue consumes under the
-  existing Allow rule. Preserve the current PubSub empty-wait behavior
-  for admitted callers. Publications continue to be read from their
-  recipients' inboxes.
-- Verify that a known Allow-only principal may send and is refused on an
-  explicit Agent consume, while the Agent, Owner and Maintainers can
-  consume. Cover direct names, groups, runtime terms, wildcard and roles
-  where the current authorization treats them equivalently. Check the
-  daemon Owner and Administrator without record-level consume authority.
-  Preserve the scope of topic/tag, asks-only, `original_to` and share.
-- Verify Queue consumes via Allow, User self-reads, PubSub empty waits
-  and the runner's same-credential pools.
-  Adjust the affected fixtures above and prove the authorization test
-  fails if the old Agent `may` check is restored.
-- Publish the wording below with the implementation. Point inbox
-  selection and client help at the ACL rule where needed.
-
-### Proposed wording for the ACL reference
-
-In [ACL](../../docs/02-access.md#acl), add these two kind-specific bullets
-and make the grants table refer to each kind's rule.
-
-> On an Agent record, Allow governs who may discover it, send to it or
-> read its bigfiles. It also governs which Users the Agent may send to.
-> The Agent itself, its Owner and its Maintainers may consume its inbox.
-> For an instance, use the Owner and Maintainers of the instance's
-> record. Processes that serve an Agent, including the members of a
-> shared pool, use that Agent's credential.
->
-> For a Queue, Allow admits callers to send messages and consume from it.
-
-In the grants table, use “Grants access under the record kind's rules”
-for a matching actor.
+- The core checks record authority for an Agent inbox after resolving the
+  live target. The reserved `#bus` guard runs first. The generic Allow
+  check continues to serve Queue and PubSub reads, and a User reads its
+  own inbox. [ACL implementation](../../src/internal/core/acl.go#L45)
+- The Agent regression test covers Allow by name, group, role, runtime
+  term and wildcard, including Daemon Owner and Administrator callers.
+  The PubSub regression test covers empty waits by an admitted publisher.
+  [Core tests](../../src/internal/core/empty_acl_test.go#L137)
+- The affected CLI fixtures now read as the Agent. The MCP fixture
+  checks the Agent refusal, an Agent reading its own inbox, and an
+  allowed Queue read alongside push. [MCP smoke](../../src/mcp/smoke-push.ts#L103)
