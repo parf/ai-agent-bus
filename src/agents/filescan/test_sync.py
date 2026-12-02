@@ -45,19 +45,24 @@ class FakeRag:
         def delete(sha):self.bigfiles.pop(sha,None)
         return SimpleNamespace(lookup=lambda:{'name':name,'kind':self.kinds.get(name,'queue')},bigfile=SimpleNamespace(put=put,delete=delete))
     def send(self,to,body,**options):
-        # Only a large upsert is sent without waiting: a bigfile reference with its own deadline. RAG stores it later, unless it
+        # Demand sends its large upsert without waiting. RAG stores it later, unless it
         # refuses it (`reject_large`), which the sender never hears about.
         call=json.loads(body);assert to==RAG and call['method']=='upsert' and 'bigfile' in call and 'data' not in call,call
         assert options.get('wait')==fs.LARGE_WAIT and options.get('ttl',0)>=fs.LARGE_WAIT,options
         self.calls.append(call);self.sends.append(options)
-        reference=call['bigfile'];assert self.bigfiles.get(reference['name']) is not None,'the reference names an uploaded bigfile'
-        assert hashlib.sha256(self.bigfiles[reference['name']]).hexdigest()==call['content_hash']==reference['sha256']
+        self.check_reference(call)
         if call['source'] not in self.reject_large:
             self.records[(call['namespace'],call['tableName'],call['id'])]={k:call[k] for k in ('namespace','tableName','id','source','content_hash')}
     def upserts(self,path=None):return [c for c in self.calls if c['method']=='upsert' and (path is None or c['source']==path)]
+    def check_reference(self,call):
+        reference=call['bigfile'];assert self.bigfiles.get(reference['name']) is not None,'the reference names an uploaded bigfile'
+        assert 'data' not in call and hashlib.sha256(self.bigfiles[reference['name']]).hexdigest()==call['content_hash']==reference['sha256']
     def call(self,to,body,*,timeout,**options):
         call=json.loads(body);self.calls.append(call);self.clock.now+=self.clock.step
-        if call['method']=='upsert' and getattr(self,'standing',False):assert timeout==30.0,timeout
+        if 'bigfile' in call:
+            self.check_reference(call)
+            assert 0<timeout<=fs.LARGE_WAIT and options.get('ttl')==fs.LARGE_WAIT,(timeout,options)
+        elif call['method']=='upsert' and getattr(self,'standing',False):assert timeout==30.0,timeout
         else:assert timeout<=fs.SYNC_WAIT,timeout
         key=(call['namespace'],call['tableName'],call['id']);path=call.get('source') or call['id']
         if path in self.refuse:raise Refusal(403,'refused')
@@ -396,36 +401,44 @@ class LargeWatch(SyncBase):
         super().setUp()
         r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r);self.sub_id=r['id']
 
+    def make(self,extra):
+        agent=super().make(extra)
+        agent.after=lambda *_:None   # these checks explicitly move the clock and start a round
+        return agent
+
     def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))));finish_rag(self.agent)
     def pending(self):return json.loads(self.agent.handle(msg('status')))['subscribers'][0]['pending']
 
-    def test_a_large_file_stored_by_rag_is_confirmed_by_the_check_with_no_second_upsert(self):
-        self.put('big.md',LARGE);self.scan();self.assertEqual(self.pending(),1,'in flight shows as pending')
-        self.scan();self.assertEqual(self.pending(),0)
-        self.assertEqual([c['method'] for c in self.bus.calls],['upsert','get'])
+    def test_a_large_file_stored_by_rag_is_confirmed_by_its_reply(self):
+        self.put('big.md',LARGE);self.scan()
+        self.assertEqual(self.pending(),0)
+        self.assertEqual([c['method'] for c in self.bus.calls],['upsert'])
+        self.assertEqual(self.bus.sends,[])
 
-    def test_a_refused_large_file_is_only_checked_until_its_deadline_then_sent_again(self):
-        self.put('big.md',LARGE);self.bus.reject_large.add('big.md');self.scan()
-        for _ in range(3):self.scan()
-        self.assertEqual(len(self.bus.upserts('big.md')),1,'never sent again inside its deadline');self.assertEqual(self.pending(),1)
-        self.bus.reject_large.clear();self.wall.now+=fs.LARGE_WAIT+1;self.scan()
-        self.assertEqual(len(self.bus.upserts('big.md')),2,'after it, a check that does not prove it stored allows the resend')
-        self.scan();self.assertEqual(self.pending(),0)
+    def test_a_refused_large_file_is_named_at_once_and_retries_at_the_next_scan(self):
+        self.put('big.md',LARGE);self.bus.error.add('big.md');self.scan()
+        self.assertEqual(len(self.bus.upserts('big.md')),1);self.assertEqual(self.pending(),1)
+        self.assertIn('RAG refused it',self.agent.skipped[self.sub_id]['big.md'])
+        self.assertEqual(self.agent.inflight,{})
+        self.bus.error.clear();self.scan()
+        self.assertEqual(len(self.bus.upserts('big.md')),2);self.assertEqual(self.pending(),0)
 
     def test_a_restart_inside_the_deadline_sends_nothing_twice(self):
-        self.put('big.md',LARGE);self.bus.reject_large.add('big.md');self.scan()
+        self.put('big.md',LARGE);self.bus.lose.add('big.md');self.bus.store=False;self.scan()
         self.agent=self.make({})   # a runner reload: a fresh process on the same state
         for _ in range(3):self.scan()
         self.assertEqual(len(self.bus.upserts('big.md')),1,'in flight across the restart: only checked')
-        self.bus.reject_large.clear();self.wall.now+=fs.LARGE_WAIT+1;self.agent=self.make({});self.scan()
+        self.bus.lose.clear();self.wall.now+=fs.LARGE_WAIT+1;self.agent=self.make({});self.scan()
         self.assertEqual(len(self.bus.upserts('big.md')),2,'after the deadline the check allows one resend')
 
-    def test_files_in_flight_past_a_batch_never_hold_up_a_later_file(self):
+    def test_an_unanswered_bigfile_holds_only_its_targets_slot_until_deadline(self):
         self.agent=self.make({'batch':2})
         for n in range(3):self.put(f'a{n}.md',LARGE+str(n))
-        self.bus.reject_large.update({'a0.md','a1.md','a2.md'});self.put('z.md','small');self.scan();self.scan()
-        self.assertEqual(len(self.bus.upserts('z.md')),1,'a later small file goes while three large ones are in flight')
-        self.assertEqual(len(self.bus.upserts()),4,'each large file went once')
+        self.bus.lose.add('a0.md');self.bus.store=False;self.put('z.md','small');self.scan();self.scan()
+        self.assertEqual([up['source'] for up in self.bus.upserts()],['a0.md'])
+        self.bus.lose.clear();self.wall.now+=fs.LARGE_WAIT+1;self.scan()
+        self.assertEqual(len(self.bus.upserts('z.md')),1,'the slot reopens at the deadline')
+        self.assertEqual(self.pending(),0)
 
     def test_a_large_file_that_is_not_markdown_is_skipped_for_rag_and_named(self):
         self.put('big.txt',LARGE);self.scan()
@@ -433,15 +446,18 @@ class LargeWatch(SyncBase):
         named=json.loads(self.agent.handle(msg('status')))['skipped_for_rag']
         self.assertIn('not Markdown',next(iter(named.values()))['big.txt'])
 
-    def test_a_large_file_edited_in_flight_goes_at_once_with_its_new_hash(self):
-        self.put('big.md',LARGE);self.bus.reject_large.add('big.md');self.scan()
+    def test_a_large_file_edited_in_flight_waits_for_the_older_slot(self):
+        self.put('big.md',LARGE);self.bus.lose.add('big.md');self.bus.store=False;self.scan()
         self.put('big.md',LARGE+'more');self.scan()
+        self.assertEqual(len(self.bus.upserts('big.md')),1)
+        self.bus.lose.clear();self.wall.now+=fs.LARGE_WAIT+1;self.scan()
         (old,new)=self.bus.upserts('big.md');self.assertNotEqual(old['content_hash'],new['content_hash'])
 
     def test_an_ambiguous_bigfile_is_checked_but_never_reuploaded_in_flight(self):
         self.agent=self.make({'batch':1})
-        path='big.md';self.bus.reject_large.add(path)
+        path='big.md';self.bus.lose.add(path);self.bus.store=False
         self.put(path,LARGE);self.scan()
+        self.wall.now+=fs.LARGE_WAIT+1
         self.put(path,LARGE+'new version');self.scan()
         self.assertEqual(self.agent.state.load()['maybe'][self.sub_id][path],'?')
         self.assertEqual(len(self.bus.upserts(path)),2)
@@ -450,6 +466,8 @@ class LargeWatch(SyncBase):
         self.assertEqual([call['method'] for call in self.bus.calls[before:]],['get']*3)
         self.assertEqual(self.bus.ttls,uploads,'settling a live deadline does not upload again')
         self.assertEqual(self.pending(),1)
-        self.put('z.md','fresh');self.scan()
-        self.assertEqual(len(self.bus.upserts('z.md')),1,'an ambiguous check does not fill the send batch')
+        current=self.bus.upserts(path)[-1]
+        self.bus.records[('vault','notes',path)]={k:current[k] for k in fs.UPSERT_ECHO}
+        self.put('z.md','fresh');self.scan();self.scan()
+        self.assertEqual(len(self.bus.upserts('z.md')),1,'once the ambiguous version settles the fresh file can go')
         self.assertEqual(len(self.bus.upserts(path)),2)

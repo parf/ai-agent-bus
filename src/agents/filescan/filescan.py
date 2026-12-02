@@ -24,7 +24,7 @@ sys.path.insert(0,str(SUPPORT/'clients/python'))
 sys.path.insert(0,str(SUPPORT/'agents/shared'))
 sys.path.insert(0,str(HERE))
 from agent_bus import Bus
-from agent_bus.errors import BusError, Refusal
+from agent_bus.errors import BusError, BusTimeout, Refusal
 from agent_bus.message import CallReply
 import change_sync as core
 from metadata import dispatch, answer as metadata_answer
@@ -141,7 +141,7 @@ LARGE_NOT_MARKDOWN='over 32 KiB and not Markdown (.md or .markdown): RAG takes a
 FLIGHT_FILE='rag-flight.json'
 RESEND_MAX=3        # check-driven resends of one version of one file to RAG under the watch; each pays RAG's classification again
 RAG_WAIT=30.0      # one inline upsert's deadline for classification, embeddings and storage
-LARGE_WAIT=1800.0   # a large upsert's deadline, RAG's working time; also its queue `ttl`. In flight until then: no resend, only RAG's free check
+LARGE_WAIT=1800.0   # a large upsert's deadline and queue ttl; an unknown send is only checked inside that deadline
 SYNC_BOUND=20.0   # a `sync` call answers within this, well under the 30 s call deadline in agent.json; the rest waits for the next call
 SYNC_WAIT=5.0   # the longest one RAG answer is waited for inside a sync
 CHECK_FIELDS={'check':True}   # RAG's completeness check (Plans/R1.0-Release/rag/large-files.md#the-completeness-check)
@@ -244,6 +244,7 @@ class RagCall:
     fingerprint: str
     expected: tuple
     previous: str | None
+    until: float | None = None
     outcome: tuple | None = None
 
 
@@ -266,10 +267,11 @@ class FileScan:
         self.confirm_armed=False;self.after=_after
         self.confirm_rows=set();self.confirm_unadmitted={}   # sub id -> the admission refusal already warned about, until it changes
         self.rag_lock=threading.Lock();self.rag_calls={};self.rag_last={};self.rag_retry={}
+        self.rag_blocked={};self.rag_alarm=None   # bigfiles left by a previous process or an uncertain transport
         # The watch path's RAG memory, kept in its own file and written before the send it describes, so a restart inside a
         # large upsert's deadline sends nothing twice: (sub id, path) -> (hash, until) and (sub id, path) -> (hash, count).
         self.flight_path=Path(work)/FLIGHT_FILE;self.inflight,self.resends=self._load_flight()
-        self.watcher=None;self._uploaded=[];self.hints={};self.fallback=None;self._sent_delete=False;self._sent_upsert=None
+        self.watcher=None;self._uploaded=[];self.hints={};self.fallback=None;self._sent_delete=False;self._sent_upsert=None;self._sent_large=False
         try:self.state.clean_temporaries()
         except core.SyncError:pass
 
@@ -453,8 +455,16 @@ class FileScan:
         else sends nothing: a call for this path is still open (one call per path at a time, whatever version it carries), or the
         instance already keeps CONFIRM_OPEN calls open and the change waits for the next round."""
         if row['selector'].get('rag'):
-            if action!='delete' and self.rag_retry.get((row['id'],key))==record['fp']:return 'later'
-            with self.rag_lock:return 'open' if row['target'] in self.rag_calls else None
+            ident=(row['id'],key);target=row['target']
+            if action!='delete' and self.rag_retry.get(ident)==record['fp']:return 'later'
+            with self.rag_lock:
+                if target in self.rag_calls:return 'open'
+            blocked=self.rag_blocked.get(target,())
+            active=[i for i in blocked if i in self.inflight]
+            if active:
+                # The inherited version may be checked while it holds the slot, never sent again.
+                if action=='delete' or ident not in active or self.inflight[ident][0]!=record['fp']:return 'open'
+            return None
         if not row['selector'].get('confirms'):return None
         self.confirm_unadmitted.pop(row['id'],None)   # asked only once the target is admitted
         ident=(row['id'],key);what=self._confirm_what(action,record)
@@ -550,43 +560,63 @@ class FileScan:
 
     def _delivery_begin(self,state,retry_rag):
         self._confirm_begin(state)
+        self._trim_flight(state)
         if retry_rag:self.rag_retry.clear()
         with self.rag_lock:
             finished=[(target,call) for target,call in self.rag_calls.items() if call.outcome is not None]
             for target,_ in finished:del self.rag_calls[target]
+            live={(call.sub_id,call.key) for call in self.rag_calls.values()}
         counts={}
         for target,call in finished:
-            sub_id,key=call.sub_id,call.key
+            sub_id,key=call.sub_id,call.key;ident=(sub_id,key)
+            result,reason=call.outcome
+            if call.until is not None and (result is not None or reason=='send_refused'):
+                self._forget_rag_flight(ident)
             row=state['subs'].get(sub_id);record=state['items'].get(key)
             if not row or not row['selector'].get('rag') or row['target']!=target or not record or record.get('gone'):
                 continue
             maybe=state['maybe'][sub_id]
             if record['fp']!=call.fingerprint or key not in maybe:continue   # old version, deleted subscription or reset
-            result,reason=call.outcome
-            verdict=self._rag_confirmation(result,call.expected,(sub_id,key)) if reason is None else False
+            verdict=self._rag_confirmation(result,call.expected,ident) if reason is None else False
             counts.setdefault(sub_id,{'confirmed':0,'dropped':0})
             if verdict is True:
+                if call.until is not None and self.resends.pop(ident,None) is not None:self._persist_rag_flight()
                 maybe.pop(key,None);state['skipped'][sub_id].pop(key,None);state['marks'][sub_id][key]=call.fingerprint
                 field='confirmed'
             else:
-                self.rag_retry[(sub_id,key)]=call.fingerprint
+                # A silent bigfile can be settled by its free check as soon as the call closes.
+                if call.until is None or result is not None or reason=='send_refused':self.rag_retry[ident]=call.fingerprint
                 if verdict==core.REFUSED or reason=='send_refused':
                     if call.previous is None:maybe.pop(key,None)
                     else:maybe[key]=call.previous
                 self.warning(reason or ('refused' if verdict==core.REFUSED else 'unconfirmed'),sub_id)
                 field='dropped'
             row[field]=min(base.MAX_SAFE,row[field]+1);counts[sub_id][field]+=1
+        blocked={}
+        now=self.clock()
+        for ident,(fp,until) in self.inflight.items():
+            sub_id,key=ident;row=state['subs'].get(sub_id)
+            if ident not in live and until>now and row and row['selector'].get('rag') and state['maybe'][sub_id].get(key) in (fp,'?'):
+                blocked.setdefault(row['target'],[]).append(ident)
+        self.rag_blocked=blocked
         return counts
 
     def _defer_rag_call(self,row,key,record,payload,previous):
-        """Keep one inline upsert open per destination. The round already wrote down what may be sent."""
+        """Keep one upsert open per destination. The round already wrote down what may be sent."""
         if not row['selector'].get('rag') or self._sent_upsert is None:return None
         sub_id,target=row['id'],row['target'];fingerprint=record['fp']
-        call=RagCall(sub_id,key,fingerprint,self._sent_upsert,previous)
+        ident=(sub_id,key);until=self.clock()+LARGE_WAIT if self._sent_large else None
+        if until is not None:
+            self.inflight[ident]=(fingerprint,until)
+            try:self._save_flight()   # a restart must not resend an unacknowledged bigfile
+            except OSError:
+                self.inflight.pop(ident,None);self.warning('rag_unstarted',sub_id);self._confirm_retry();return False
+        call=RagCall(sub_id,key,fingerprint,self._sent_upsert,previous,until)
         with self.rag_lock:self.rag_calls[target]=call
         try:self._start_rag_call(target,call,payload)
         except Exception:
             with self.rag_lock:del self.rag_calls[target]
+            if until is not None:self._forget_rag_flight(ident)
             self.warning('rag_unstarted',sub_id);self._confirm_retry();return False
         self.rag_last[target]=sub_id
         return True
@@ -596,11 +626,45 @@ class FileScan:
 
     def _rag_call(self,target,call,payload):
         result=None;reason=None
-        try:result=self.bus.call(target,payload,timeout=RAG_WAIT,topic='filescan')
+        try:
+            if call.until is None:result=self.bus.call(target,payload,timeout=RAG_WAIT,topic='filescan')
+            else:
+                left=call.until-self.clock()
+                if left<=0:raise BusTimeout()
+                result=self.bus.call(target,payload,timeout=left,ttl=LARGE_WAIT,topic='filescan')
         except Refusal:reason='send_refused'
         except Exception:reason='send_unknown'
-        with self.rag_lock:call.outcome=(result,reason)
+        self._finish_rag_call(target,call,result,reason)
+
+    def _finish_rag_call(self,target,call,result,reason):
+        """Publish only the first outcome for the current call; an obsolete answer cannot wake a round."""
+        with self.rag_lock:
+            if self.rag_calls.get(target) is not call or call.outcome is not None:return
+            call.outcome=(result,reason)
         self._kick_round()
+
+    def _forget_rag_flight(self,ident):
+        if self.inflight.pop(ident,None) is not None:self._persist_rag_flight()
+
+    def _persist_rag_flight(self):
+        try:self._save_flight()
+        except OSError:pass   # a stale note only costs a free check
+
+    def _arm_rag_deadline(self):
+        """Wake once for the earliest inherited deadline. A live call already owns its wake."""
+        now=self.clock()
+        with self.rag_lock:
+            until=min((flight[1] for rows in self.rag_blocked.values() for ident in rows
+                       if (flight:=self.inflight.get(ident)) is not None),default=None)
+            if self.rag_alarm is not None and self.rag_alarm[0]==until:return
+            alarm=self.rag_alarm=(until,object()) if until is not None else None
+        if alarm is None:return
+        def wake():
+            with self.rag_lock:
+                if self.rag_alarm is not alarm:return
+                self.rag_alarm=None
+            self._kick_round()
+        self.after(max(0,until-now),wake)
 
     def _settle(self,row,key,record,wait):
         """Ask RAG's completeness check before resending a version that may already have been delivered.
@@ -659,13 +723,15 @@ class FileScan:
         os.replace(temp,self.flight_path)
 
     def _trim_flight(self,state):
-        """Forget notes for a subscription or file that is gone."""
+        """Forget notes for removed subscriptions and expired upserts to files that are gone."""
         keep=lambda k:k[0] in state['subs'] and k[1] in state['items'] and not state['items'][k[1]].get('gone')
-        stale=[k for k in self.inflight if not keep(k)]+[k for k in self.resends if not keep(k)]
-        if not stale:return
-        for k in stale:self.inflight.pop(k,None);self.resends.pop(k,None)
-        try:self._save_flight()
-        except OSError:pass
+        now=self.clock()
+        stale=[k for k,(_,until) in self.inflight.items() if k[0] not in state['subs'] or (until<=now and not keep(k))]
+        old_resends=[k for k in self.resends if not keep(k)]
+        if not stale and not old_resends:return
+        for k in stale:self.inflight.pop(k,None)
+        for k in old_resends:self.resends.pop(k,None)
+        self._persist_rag_flight()
 
     def _confirm(self,result):
         """A RAG delete confirms on ok or on `not_found`, when the record is already absent."""
@@ -739,7 +805,7 @@ class FileScan:
 
     def _rag_large(self,row,key,record,namespace,table,ident,key1,refused):
         """A text file over RAG's inline limit and within the cap: uploaded as a bigfile on this instance's record, RAG's upsert names it.
-        The upsert is sent with its own deadline and not waited on; until that deadline it is never sent again, only checked (`_settle`)."""
+        Like an inline upsert, its call is deferred outside the round."""
         if not rag_source_ok(key):return refused('its path is not valid as a RAG source (over 2048 characters or not NFC)')
         if rag_mime(key)!='text/markdown':return refused(LARGE_NOT_MARKDOWN)
         try:sha,size,text=scanning.digest(self.root,key,RAG_CAP)
@@ -748,9 +814,8 @@ class FileScan:
         reference=self._bigfile(key,sha,size,record['fp'],self._rag_ttl())['bigfile']   # a file changed since the scan raises: tried again next round
         call=rag_reference_upsert(namespace,table,ident,key,key1,reference,'text/markdown')
         self.skipped.get(row['id'],{}).pop(key,None)
-        self.inflight[(row['id'],key)]=(sha,self.clock()+LARGE_WAIT)
-        self._save_flight()   # before the send: a restart inside the deadline must know it is in flight (an OSError sends nothing)
-        return dumps(call),{'wait':LARGE_WAIT,'ttl':LARGE_WAIT}   # RAG honours `wait`; `ttl` is its time in RAG's queue (large-files.md#transport)
+        self._sent_upsert=tuple(call[k] for k in UPSERT_ECHO);self._sent_large=True
+        return dumps(call)
 
     def _rag_ttl(self):
         """A key RAG downloads must outlive the upsert's own deadline; every send uploads it afresh, so a resend never names a key
@@ -762,7 +827,7 @@ class FileScan:
         if len(found)<50 or key in found:found[key]=why
 
     def _body(self,row,key,action,record):
-        self._sent_delete=False;self._sent_upsert=None
+        self._sent_delete=False;self._sent_upsert=None;self._sent_large=False
         if row['selector'].get('rag'):return self._rag_body(row,key,action,record)
         change={'create':'created','change':'changed','delete':'deleted','rename':'renamed'}[action]
         message={'change':change,'path':key,'warning':WARNING}
@@ -800,9 +865,10 @@ class FileScan:
             if failure.code!='scan_busy':self.warning(failure.code)
 
     def _round(self,retry_rag=True):
-        state=self.state.load();self.prepare_matches(state);self._trim_flight(state)
+        state=self.state.load();self.prepare_matches(state)
         refused={i:len(k) for i,k in self.refused.items()}
         result=self.deliver(retry_rag=retry_rag)
+        self._arm_rag_deadline()
         # A `confirms` row still has changes pending and no call is open to end and ask for a round (the target is not admitted,
         # a message could not be built, the round ran out of time): ask here, or in `watch` mode nothing would for days.
         owed=any(isinstance(c,dict) and c.get('pending') and sub in self.confirm_rows for sub,c in (result or {}).items())
@@ -1030,6 +1096,7 @@ class FileScan:
                 state={'version':core.VERSION,'items':{},'subs':{},'marks':{},'meta':{}}
             core.reset(state);self.state.save(state)
             self.inflight.clear();self.resends.clear()
+            with self.rag_lock:self.rag_alarm=None
             try:self._save_flight()
             except OSError:pass
         return {'reset':True}

@@ -112,7 +112,7 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 | `state_corrupt` | The state file is damaged; `reset confirm:true` replaces it (its subscriptions are lost) |
 | A subscriber's `pending` never drops | RAG does not confirm the stored record, or the target refuses; fix the target. Changes wait and are sent again |
 | `skipped_for_rag` says `RAG never stored it whole` | RAG's check showed the file missing after the first send and three resends; fix RAG, then edit the file or `reset confirm:true` |
-| A file over 32 KiB stays pending, or `sync` lists it `in_flight` | RAG has 30 minutes to store a large file; until then only its check is asked. A file RAG refused shows the same until that time ends, then the check settles it |
+| A file over 32 KiB stays pending, or `sync` lists it `in_flight` | A watched or polled subscription waits for RAG's reply for up to 30 minutes and reports a refusal when it arrives. On-demand `sync` checks separately after the send |
 | `sync` answers `not_on_demand` | The instance is not in `mode` `demand`; a watching instance feeds RAG through `sub add … as rag` |
 
 ## Technical details
@@ -145,10 +145,10 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 
 ### When RAG's answer is lost
 
-| Inline `as rag` delivery | What FileScan does |
+| Watched or polled `as rag` delivery | What FileScan does |
 |---|---|
-| Upsert deadline | Gives each call 30 seconds for classification, embedding and storage. The delivery round can finish while the call is open |
-| One open upsert per RAG target | Other targets can keep receiving changes. A delete for the same target waits for the open call, then goes ahead of fresh upserts |
+| Upsert deadline | Gives each inline call 30 seconds and each by-reference call up to 30 minutes. The delivery round can finish while the call is open |
+| One open upsert per RAG target | Inline and by-reference calls use the same slot, including on a manual scan. Other targets can keep receiving changes. A delete for the same target waits for the open call, then goes ahead of fresh upserts |
 | Call finishes | Starts another delivery round at once, including on refusal or timeout. An unchanged failed file can retry after a scan |
 | Stop or subscription removal | An already sent upsert can still finish in RAG. FileScan drops answers to removed subscriptions. After a restart, FileScan checks whether RAG already holds a version that may have been sent |
 
@@ -160,15 +160,15 @@ An `as rag` upsert whose answer never came may still be stored and paid for, so 
 | Absent, partial, or another version | Sends it again, at most three times for one version of one file; then it waits, named in `skipped_for_rag`, until the file changes or `reset` |
 | Anything else: no answer, a storage error | Waits for the next round; the other files go on |
 
-- A new hash goes out at once when FileScan knows which older hash was sent. If FileScan lost track of which version reached RAG, it checks the current hash before resending.
+- After the target's current call finishes, a new hash can go out without checking a known older hash. If FileScan lost track of which version reached RAG, it checks the current hash before resending.
 - A refusal is a definite answer: the file steps aside, the rest of the batch goes on, and it goes again behind every fresh change, with no check. `status` names it in `skipped_for_rag` with RAG's reason until RAG takes it.
-- What is in flight and the resend count are written to `rag-flight.json` in the work directory before the send, so a restart keeps both; `reset confirm:true` clears them.
+- FileScan writes the large call's deadline and the resend count to `rag-flight.json` in the work directory before the call. After a restart, a complete check releases the target's slot. Otherwise the recorded deadline wakes one round when it expires. `reset confirm:true` clears this history.
 
 ### Large files in RAG
 
 - A Markdown file (`.md` or `.markdown`) over 32 KiB and within 1 MiB is uploaded as a bigfile on this instance's own record, and the upsert names it instead of carrying `data`, in [RAG's reference form](../../Plans/R1.0-Release/rag/large-files.md#the-upsert-by-reference). Its `content_hash` is the SHA-256 of the file's bytes, and `mime-type` is `text/markdown`, the only type RAG takes this way: any other file over 32 KiB is skipped for RAG and named.
-- RAG stores it in chunks and has 30 minutes to do so: the upsert goes with that deadline and is not waited on. **Until then the file is never sent again**, only checked; it shows in `pending`, and `sync` lists it as `in_flight`.
-- FileScan cannot read RAG's direct answer to such an upsert, so a refusal is not seen at once: the file stays pending until the 30 minutes end. After them, the check settles it: stored whole confirms it, anything less sends it again under the watch (within the bound above) or reports it `unknown` to `sync`.
+- A watched or polled subscription waits for RAG's reply outside the round. A reply, refusal or deadline opens the slot and starts another round. A call that ended without a usable reply is settled by the [completeness check](#when-rags-answer-is-lost) before any resend.
+- On-demand `sync` sends a reference and lists the file as `in_flight` until the free check confirms it or the 30-minute deadline expires. The check may then report the file as `unknown`.
 - Every send uploads the bigfile afresh, kept at least 1 hour, so a resend never names an expired key. The key is deleted once no present file has that hash.
 
 ### On-demand sync
