@@ -50,6 +50,11 @@
 | T-61 | Register + enable #fetch@parf.us (allow @owner, #claude/wiki.3) for memex M0 | [fetch](../../docs/agents/fetch.md) | #ab-dir | DONE: already registered, Allow set |
 | T-62 | Daemon bytes per queued message at 1/64/256 KiB bodies (in-process Go benchmark) for memex inbox bounds | memex D44/H62 | #ab-dir | DONE 022e1c55: ~600 B + body per msg |
 | T-63 | #fetch get metadata form: JSON with status, final URL, fetch time, type, ETag, Last-Modified, text; conditional If-None-Match/If-Modified-Since → 304 (memex M8) | [fetch](../../docs/agents/fetch.md) | #ab-dir | DONE deployed a924d91d (RD192); fetch agent-note bump at next deploy |
+| T-64 | memex rename: #rag/memex + #filescan/memex (copy wiki config), full paid replay into namespace memex; retire #filescan/wiki + #rag/wiki after memex confirms fed | owner 12-02, local/memex-ab-qa-rename.md | #ab-dir | DONE 14:57: memex 193 fed, wiki retired (records, namespace, tokens); left: user-runner entry + work dirs with T-68 |
+| T-65 | RAG: an inline document needing >8 chunks takes the large-document path instead of being skipped (all instances) | [rag](../../Plans/R1.0-Release/rag/README.md) | #ab-dir | DONE deployed 14:24, rag 0.4.8 on 4 instances |
+| T-66 | #ai@parf.us from 2 to ≥5 processes (owner via memex) | runner config | #ab-dir | DONE 14:23: 5 processes, 84 MiB/512 MiB |
+| T-67 | FileScan `as rag`: per-call budget ~30 s instead of the hard 5 s (J144), urgent for the memex replay | [filescan](../../docs/agents/filescan.md) | #ab-dir | DONE live 14:42 (e22028eb) on 3 user-runner filescans |
+| T-68 | FileScan: a "?" pending row goes through settle (free rag check confirms the existing record) — stops wiki's 3 bigfiles re-uploading every round | [filescan](../../docs/agents/filescan.md) | #ab-dir | DONE live 15:06 (484cf574), 0 repeat sends |
 
 ## Waiting on the owner
 
