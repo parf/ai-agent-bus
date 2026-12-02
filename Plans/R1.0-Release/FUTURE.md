@@ -92,3 +92,9 @@ Deferred by the owner on 2026-10-30; use the [manual macOS uninstall steps](mac2
 - **What:** FileScan and DBSync send only to a queue, and FileScan to RAG with `as rag`; any other agent target is refused as `agent_contract_missing`. A sink to a specific agent (for example `#telegram`) needs a named answer contract, tested against that real agent.
 - **Deferred:** a generic `as ok` contract would trust a claim about a peer's answer that no test checks, and the real eventlog answers neither `status: ok` nor a raw change message (J118, `#ab-lead1`, 2026-11-06).
 - **To start it:** someone needs that sink: add the contract's name, its confirm function checked against the real agent's answers, and a mutant that confirms on anything else.
+
+## Peer check on an automatically found socket
+
+- **What:** before a token goes over a socket the client found by itself (not one named by `AGENT_BUS_ADDR`), check the peer's uid (`SO_PEERCRED`, `getpeereid`) against the owner of the admitted directory, on every dial and reconnect, and refuse without sending the token on a mismatch.
+- **Deferred:** by `#ab-dir`, 2026-12-02, in T-70. The ancestor walk already keeps every path component writable only by root or the caller, so no other account can swap the socket between check and dial. A peer check on every dial would refuse forwarded sockets (`ssh -R`), whose peer is the user's own uid.
+- **To start it:** a socket directory another account can write is found admitted, or a same-account swap enters the threat model. Explicit and forwarded sockets stay exempt, with a mutant for the exemption.
