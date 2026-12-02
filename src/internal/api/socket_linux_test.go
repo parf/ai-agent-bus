@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -94,6 +95,35 @@ func TestLinuxSocketPathsGolden(t *testing.T) {
 	}
 	if got, want := SystemSocket(), filepath.Join(installed, shared); got != want {
 		t.Errorf("installed shared socket = %q, want %q", got, want)
+	}
+}
+
+func TestLinuxSocketCreatedUnderGroupWritableUmaskIsAdmitted(t *testing.T) {
+	// Umask is process-wide, so this test must run serially.
+	previousUmask := syscall.Umask(0o002)
+	defer syscall.Umask(previousUmask)
+
+	xdg := shortSocketDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", xdg)
+	path, err := DefaultSocketPath()
+	want := filepath.Join(xdg, "agent-bus", "bus.sock")
+	if err != nil || path != want {
+		t.Fatalf("default socket = %q, %v; want %q", path, err, want)
+	}
+	dir := filepath.Dir(path)
+	if err := PrepareSocketDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	listenGoldenSocket(t, path)
+	if got, err := DiscoverClientSocket(true); err != nil || got != path {
+		t.Fatalf("token discovery refused the daemon's new socket: got %q, %v; want %q", got, err, path)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o711 {
+		t.Fatalf("socket directory mode = %04o; want 0711", mode)
 	}
 }
 
