@@ -184,8 +184,10 @@ func (c cancelOnClose) Close() error { err := c.ReadCloser.Close(); c.cancel(); 
 // bigDo sends one streamed request; a refusal comes back as its text, as call's does.
 func bigDo(method, path string, q url.Values, body io.Reader, size int64, header map[string]string) (*http.Response, error) {
 	token := os.Getenv("AGENT_BUS_TOKEN")
-	if token == "" && !onOwnSocket() {
-		return nil, fmt.Errorf("set AGENT_BUS_TOKEN")
+	if token == "" {
+		if err := requireLocalAccount(); err != nil {
+			return nil, err
+		}
 	}
 	err := ensureDaemonProtocol(context.Background())
 	if err != nil {

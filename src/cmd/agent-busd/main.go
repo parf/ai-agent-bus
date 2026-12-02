@@ -53,8 +53,9 @@ func main() {
 		return
 	}
 	var c config
+	socketDefault, socketDefaultErr := api.DefaultSocketPath()
 	flag.StringVar(&c.addr, "addr", "127.0.0.1:6767", "TCP listen address, any interface; plain HTTP, so off loopback tokens and bodies cross the network unencrypted. AGENT_BUS_ADDR is the CLI's socket, never this")
-	flag.StringVar(&c.sock, "socket", env("AGENT_BUS_SOCKET", api.DefaultSocket()), "unix socket path")
+	flag.StringVar(&c.sock, "socket", env("AGENT_BUS_SOCKET", socketDefault), "unix socket path")
 	flag.StringVar(&c.owner, "owner", env("AGENT_BUS_OWNER", ""), "initial daemon owner (required; later transfers are durable)")
 	flag.StringVar(&c.db, "db", env("AGENT_BUS_DB", defaultDB()), "the SQLite database holding every durable entity, credential and queue")
 	flag.BoolVar(&c.create, "create", false, "create the database when it does not exist; without it a missing database refuses the start")
@@ -99,6 +100,9 @@ func main() {
 		}
 		fmt.Printf("database ready: %s\n", c.db)
 		return
+	}
+	if c.sock == "" && socketDefaultErr != nil {
+		log.Fatal(socketDefaultErr)
 	}
 	if os.Getenv(roleEnv) == roleBus {
 		watchParent()
@@ -216,11 +220,11 @@ func (a *accounts) mapping() map[string]string {
 	return out
 }
 
-// listen opens one account's socket: theirs to reach, nobody else's to read.
-// The chown needs CAP_CHOWN, which is the supervisor's and no child's
+// listen opens one account's mode-0600 socket. macOS grants access by ACL.
+// The Linux chown needs CAP_CHOWN, which is the supervisor's and no child's
 // (docs/08-processes.md#why-the-supervisor-holds-cap_chown); where it is
 // missing the failure is said out loud rather than left to look like it worked.
-func (a account) listen(path string) (net.Listener, error) {
+func (a account) listen(path string, acl socketACLSetter) (net.Listener, error) {
 	if err := clearStaleSocket(path); err != nil {
 		return nil, err
 	}
@@ -229,9 +233,17 @@ func (a account) listen(path string) (net.Listener, error) {
 		return nil, err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
+		l.Close()
 		return nil, err
 	}
-	if err := os.Chown(path, a.uid, -1); err != nil && os.Getuid() != a.uid {
+	if acl != nil {
+		if a.uid != os.Getuid() {
+			if err := acl.grant(path, a.account); err != nil {
+				l.Close()
+				return nil, fmt.Errorf("grant socket ACL for %s at %s: %w", a.account, path, err)
+			}
+		}
+	} else if err := os.Chown(path, a.uid, -1); err != nil && os.Getuid() != a.uid {
 		log.Printf("WARNING: %s stays this account's, not %s's: %v — it needs CAP_CHOWN",
 			path, a.account, err)
 	}

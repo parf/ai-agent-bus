@@ -7,4 +7,4 @@ package api
 // runtime directory for a job, so setup makes this one and it outlives a
 // reboot; the daemon clears a stale socket before it listens.
 // See docs/07-setup.md#macos.
-const SystemRuntimeDir = "/usr/local/var/run/agent-bus"
+const SystemRuntimeDir = darwinRuntimeDir

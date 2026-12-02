@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/auth"
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/journal"
@@ -77,11 +78,8 @@ func runSupervisor(c config) {
 	// walk through it to their own. Nobody can list it, and each socket is
 	// 0600 to its owner. See docs/02-access.md#local-socket.
 	dir := filepath.Dir(c.sock)
-	if err := os.MkdirAll(dir, 0o711); err != nil {
-		log.Fatalf("socket dir: %v", err)
-	}
-	if err := os.Chmod(dir, 0o711); err != nil {
-		log.Fatalf("socket dir: %v", err)
+	if err := api.PrepareSocketDir(dir); err != nil {
+		log.Fatalf("socket dir %s: %v", dir, err)
 	}
 	if err := clearStaleSocket(c.sock); err != nil {
 		log.Fatal(err)
@@ -105,7 +103,8 @@ func runSupervisor(c config) {
 	// nothing for anyone to configure. The account running the daemon is a
 	// user of it like any other, so it gets one without being asked for.
 	// See docs/02-access.md#local-socket.
-	c.users.add(ownerAccount(), me)
+	localOwner := ownerAccount()
+	c.users.add(localOwner, me)
 	keepUserSockets := map[string]bool{}
 	for _, u := range c.users.list() {
 		keepUserSockets["user-"+u.account+".sock"] = true
@@ -116,21 +115,16 @@ func runSupervisor(c config) {
 	paths := []string{c.sock}
 	names := []string{"tcp", "shared"}
 	ls := []net.Listener{tcp, shared}
-	for _, u := range c.users.list() {
-		path := filepath.Join(dir, "user-"+u.account+".sock")
-		l, err := u.listen(path)
-		if err != nil {
-			log.Fatalf("socket for %s: %v", u.account, err)
-		}
-		paths = append(paths, path)
-		// The daemon account's own socket is the daemon Owner's, whoever
-		// that is after a transfer; the bus child resolves it from the store.
-		if u.account == ownerAccount() {
-			names = append(names, "owner:")
-		} else {
-			names = append(names, "user:"+u.name.String())
-		}
-		ls = append(ls, l)
+	accountListeners, err := listenAccountSockets(dir, localOwner, c.users.list(), platformSocketACL())
+	if err != nil {
+		shared.Close()
+		tcp.Close()
+		log.Fatal(err)
+	}
+	for _, socket := range accountListeners {
+		paths = append(paths, socket.path)
+		names = append(names, socket.name)
+		ls = append(ls, socket.listener)
 	}
 	fds := make([]*os.File, len(ls))
 	for i, l := range ls {

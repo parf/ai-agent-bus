@@ -19,11 +19,12 @@ import (
 
 // The reduced setup on macOS (docs/07-setup.md#macos): one dedicated account,
 // a launchd job for the daemon, its storage private to that account, TLS as
-// on Linux. No per-role accounts, no cgroup limits, no web job, no per-user
-// sockets: without CAP_CHOWN the daemon cannot hand a socket to another
-// account, so people reach it with a token.
+// on Linux. The daemon grants mapped logins access to their account sockets
+// with an ACL. Setup keeps its reduced scope without per-role accounts,
+// cgroup limits or a web job.
 type darwinLayout struct {
 	account string // the daemon's account, a hidden role account
+	login   string // the installer account to map on a fresh database
 	home    string // its home: the database and the logs, 0700
 	run     string // the sockets, 0711
 	plist   string // the launchd job
@@ -72,6 +73,9 @@ func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 	if tlsDir != "" {
 		args = append(args, "--tls-dir", tlsDir)
 	}
+	if l.login != "" && l.login != l.account {
+		args = append(args, "--user", l.login+"="+owner)
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -107,7 +111,7 @@ func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, insta
 	steps = append(steps,
 		fmt.Sprintf("create the hidden role account %s, with no login shell and no password", l.account),
 		fmt.Sprintf("make %s %s's own, 0700: the database and its logs", l.home, l.account),
-		fmt.Sprintf("make %s %s's own, 0711: everyone walks through to the shared socket, nobody lists it", l.run, l.account),
+		fmt.Sprintf("make %s %s's own, 0711: logins can walk through to their socket", l.run, l.account),
 		fmt.Sprintf("initialize the database %s as %s", filepath.Join(l.home, "agent-bus.db"), l.account))
 	if s := tlsC.step(); s != "" {
 		steps = append(steps, s)
@@ -116,6 +120,9 @@ func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, insta
 		fmt.Sprintf("write %s and (re)load it into launchd's system domain, then wait until the daemon reports the installed release", l.plist))
 	if key != "" {
 		steps = append(steps, fmt.Sprintf("make %s the first user, from %s", me, key))
+	}
+	if l.login != "" && l.login != l.account {
+		steps = append(steps, fmt.Sprintf("on a fresh database, map %s to %s for its local socket", l.login, me))
 	}
 	return steps
 }
@@ -132,6 +139,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	if err != nil {
 		return fmt.Errorf("--owner: %w", err)
 	}
+	l.login = invoker()
 	explicitExe := exe != ""
 	if !explicitExe {
 		self, err := os.Executable()
@@ -205,10 +213,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	}
 	fmt.Printf("agent-busd %s (%s) runs under launchd as %s, owned by %s, state in %s\n",
 		node.Version, node.Build, l.account, node.Owner, l.home)
-	// No per-user sockets (darwinLayout): a person calls with a token, on the
-	// shared socket or the port.
-	fmt.Printf("Your token: sudo -u %s %s token %s; then AGENT_BUS_TOKEN=<it> agent-bus status\n",
-		l.account, filepath.Join(filepath.Dir(exe), "agent-bus"), me)
+	fmt.Println(l.socketHint())
 	if tlsC.enabled() {
 		if cert, err := tlsdir.LoadCert(tlsC.dir); err == nil {
 			fmt.Printf("TLS is on for %s beside plain HTTP, certificate %s. A client elsewhere sets:\n    AGENT_BUS_ADDR=https://<this host>:%s AGENT_BUS_TLS_FINGERPRINT=%s\n",
@@ -216,6 +221,16 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		}
 	}
 	return nil
+}
+
+func (l darwinLayout) socketHint() string {
+	if l.login != "" {
+		path := api.UserSocket(l.run, l.login)
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+			return fmt.Sprintf("Your account socket is %s. Run agent-bus status as %s.", path, l.login)
+		}
+	}
+	return "Mapped logins can run agent-bus status on their account socket. See docs/02-access.md#local-socket for the account map."
 }
 
 // install makes the account, its directories, the database, TLS and the job,

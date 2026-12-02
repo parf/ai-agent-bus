@@ -12,8 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/user"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,7 +35,11 @@ const RestartForSockets = "saved; restart agent-busd to apply the socket change"
 
 func Dial(addr string) (*http.Client, string) {
 	if addr == "" {
-		addr = DefaultSocket()
+		var err error
+		addr, err = DefaultSocketPath()
+		if err != nil {
+			return failedSocketDial(err)
+		}
 	}
 	if strings.HasPrefix(addr, "https://") {
 		return dialTLS(addr)
@@ -59,73 +61,28 @@ func Dial(addr string) (*http.Client, string) {
 	return client, "http://unix"
 }
 
+// DialClient respects an explicit address or discovers the local socket.
+func DialClient(addr string) (*http.Client, string) {
+	if addr == "" {
+		var err error
+		addr, err = DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != "")
+		if err != nil {
+			return failedSocketDial(err)
+		}
+	}
+	return Dial(addr)
+}
+
+func failedSocketDial(err error) (*http.Client, string) {
+	return &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, err
+	}}}, "http://unix"
+}
+
 // The one thing a call carries. There is no name beside it: the token backs
 // exactly one principal, so a name on the wire could only agree or be a typo.
 // See docs/02-access.md#what-a-call-carries.
 const HeaderToken = "X-Agent-Bus-Token"
-
-// SystemSocket is that daemon's shared listener, beside the per-account ones.
-func SystemSocket() string { return filepath.Join(SystemRuntimeDir, "bus.sock") }
-
-// DefaultSocket is where the daemon listens and the CLI looks, in one place
-// because the two binaries have to agree — see docs/02-access.md#local-socket.
-func DefaultSocket() string {
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		return filepath.Join(dir, "agent-bus", "bus.sock")
-	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("agent-bus-%d.sock", os.Getuid()))
-}
-
-// ClientSocket discovers a local listener without changing the daemon's
-// default bind path. A supplied token must use the shared listener.
-func ClientSocket() string { return ClientSocketFor(os.Getenv("AGENT_BUS_TOKEN") != "") }
-
-// ClientSocketFor is that discovery for a caller that does or does not hold a
-// token to present: a token is never presented on a user socket, which speaks
-// only for its login account and ignores the header.
-func ClientSocketFor(hasToken bool) string {
-	dirs := []string{}
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		dirs = append(dirs, filepath.Join(dir, "agent-bus"))
-	}
-	dirs = append(dirs, SystemRuntimeDir)
-	account := ""
-	if u, err := user.Current(); err == nil {
-		account = u.Username
-	}
-	return clientSocket(dirs, account, hasToken)
-}
-
-// With no listener found it answers the installed directory's path, never a
-// guess in world-writable /tmp: a socket anyone could have created there would
-// be handed the caller's token. The call then fails, naming that path.
-func clientSocket(dirs []string, account string, hasToken bool) string {
-	path := ""
-	for _, dir := range dirs {
-		path = filepath.Join(dir, "bus.sock")
-		if !hasToken && account != "" {
-			path = UserSocket(dir, account)
-		}
-		if fi, err := os.Stat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
-			return path
-		}
-	}
-	return path
-}
-
-// UserSocket is one account's own socket in the daemon's socket directory.
-// The name carries the account so that a person, a script and the daemon all
-// work it out the same way. See docs/02-access.md#local-socket.
-func UserSocket(dir, account string) string {
-	return filepath.Join(dir, "user-"+account+".sock")
-}
-
-// IsUserSocket says whether a path is one of those, which is how a client
-// knows the socket will supply its credential.
-func IsUserSocket(path string) bool {
-	base := filepath.Base(path)
-	return strings.HasPrefix(base, "user-") && strings.HasSuffix(base, ".sock")
-}
 
 const maxWait = 60 * time.Second
 

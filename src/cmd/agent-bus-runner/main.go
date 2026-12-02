@@ -155,7 +155,12 @@ func main() {
 	}
 	r.addr = os.Getenv("AGENT_BUS_ADDR")
 	if r.addr == "" {
-		r.addr = api.ClientSocket()
+		var err error
+		r.addr, err = api.DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != "")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "agent-bus-runner:", err)
+			os.Exit(1)
+		}
 	}
 	r.bus = newClient(r.addr)
 	// Every read states where this runner is, so a pool's listing shows each
@@ -769,10 +774,7 @@ type client struct {
 }
 
 func newClient(addr string) *client {
-	if addr == "" {
-		addr = api.ClientSocket()
-	}
-	c, base := api.Dial(addr)
+	c, base := api.DialClient(addr)
 	// The runner is its person's agent wherever it connects, so its token is
 	// always stated: an account socket alone would make it the account's User.
 	return &client{http: c, base: base, token: os.Getenv("AGENT_BUS_TOKEN")}

@@ -812,8 +812,10 @@ func callRawCtx(ctx context.Context, method, path string, q url.Values, body any
 	token := os.Getenv("AGENT_BUS_TOKEN")
 	// A newcomer has no credential yet: enrolment is how they get one, so it is
 	// the one call made without. Every other verb still needs a token or a socket.
-	if token == "" && !onOwnSocket() && !(method == "POST" && path == "/enrol") && !(path == "/identity" && ctx.Value(enrolling{}) != nil) {
-		return nil, 0, fmt.Errorf("set AGENT_BUS_TOKEN")
+	if token == "" && !(method == "POST" && path == "/enrol") && !(path == "/identity" && ctx.Value(enrolling{}) != nil) {
+		if err := requireLocalAccount(); err != nil {
+			return nil, 0, err
+		}
 	}
 	var buf io.Reader
 	if body != nil {
@@ -880,23 +882,26 @@ func whoamiContext(ctx context.Context) (string, error) {
 	return got.You, nil
 }
 
-// onOwnSocket says whether we are talking over a socket the daemon opened
-// for this account, which is the one place a token is not needed.
-func onOwnSocket() bool {
-	// Judged from the address, not from transport's base URL: that is
-	// "http://localhost" over a unix socket too.
-	addr := socketPath()
-	return !api.IsTCP(addr) && api.IsUserSocket(addr)
+func requireLocalAccount() error {
+	addr := explicitAddress()
+	if addr == "" {
+		var err error
+		addr, err = api.DiscoverClientSocket(false)
+		if err != nil {
+			return err
+		}
+	}
+	if api.IsTCP(addr) || !api.IsUserSocket(addr) {
+		return fmt.Errorf("set AGENT_BUS_TOKEN")
+	}
+	return nil
 }
 
-func socketPath() string {
+func explicitAddress() string {
 	if cliAddress != "" {
 		return cliAddress
 	}
-	if a := os.Getenv("AGENT_BUS_ADDR"); a != "" {
-		return a
-	}
-	return api.ClientSocket()
+	return os.Getenv("AGENT_BUS_ADDR")
 }
 
 // transport speaks HTTP over either a unix socket or loopback TCP: same
@@ -906,7 +911,7 @@ func socketPath() string {
 var transport = sync.OnceValues(connect)
 
 func connect() (*http.Client, string) {
-	return api.Dial(socketPath())
+	return api.DialClient(explicitAddress())
 }
 
 // A runner starts as the account and then becomes its agent. On the
@@ -917,7 +922,10 @@ func connect() (*http.Client, string) {
 // socket beside it, as it always did.
 func useToken(token string) {
 	os.Setenv("AGENT_BUS_TOKEN", token)
-	addr := socketPath()
+	addr := explicitAddress()
+	if addr == "" {
+		addr = api.ClientSocket()
+	}
 	if !api.IsUserSocket(addr) || api.IsTCP(addr) {
 		return
 	}

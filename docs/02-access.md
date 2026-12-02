@@ -295,14 +295,16 @@ never performs cleanup.
 
 | Socket or directory | Access |
 |---|---|
-| `/run/agent-bus/user-<account>.sock` | Owned by that account, mode `600` |
-| `/run/agent-bus/bus.sock` | Shared, mode `666`; does not supply an identity |
-| `/run/agent-bus/` | Mode `711`: traversable, not listable by other users |
+| `user-<account>.sock` on Linux | Mode `600`, owned by the mapped account |
+| `user-<account>.sock` on macOS | Mode `600`, owned by the daemon. The mapped login gets a `read,write` ACL |
+| `bus.sock` | Shared, mode `666`. A caller supplies a token |
+| Installed socket directory | Mode `711`. Other users can reach a socket by name |
 
-That directory is `/run/agent-bus` on Linux and `/usr/local/var/run/agent-bus` on macOS, where only the daemon account’s own socket exists ([macOS](platforms/macos.md#the-daemon)).
+The installed directory is `/run/agent-bus` on Linux and `/usr/local/var/run/agent-bus` on [macOS](platforms/macos.md#the-daemon).
 
 - The CLI chooses global `--addr`, then `AGENT_BUS_ADDR`, then discovery.
-- Discovery checks the login runtime directory before the installed directory; without a token it chooses the account socket, with one the shared socket.
+- Discovery checks `$XDG_RUNTIME_DIR/agent-bus` when set, then the installed directory. macOS also checks `agent-bus` under the native directory from `getconf DARWIN_USER_TEMP_DIR`. It uses this fallback only when you own the `agent-bus` directory and group and other users lack write access.
+- In each directory discovery looks for the account socket when you have no token, or `bus.sock` when you supply one. When it finds no socket, it lists the paths it checked and why each was skipped.
 - An explicit address failure never falls back to another bus.
 - The token helper uses discovery when its address is unset; daemon bind defaults are separate from discovery.
 
@@ -310,7 +312,7 @@ That directory is `/run/agent-bus` on Linux and `/usr/local/var/run/agent-bus` o
 - Its own account gets a socket too.
 - A launcher obtains a session token over its account socket.
 - A runner or launcher started on an account socket stays there once the daemon answers as its agent. If that socket cannot act as the Agent, the client falls back to the shared listener; a forwarded setup must then provide that listener too.
-- Socket ownership needs [supervisor-only CAP_CHOWN](08-processes.md#why-the-supervisor-holds-cap_chown), not a root-running bus child.
+- Linux changes socket ownership with [supervisor-only CAP_CHOWN](08-processes.md#why-the-supervisor-holds-cap_chown). macOS leaves ownership with the daemon and grants the mapped account an ACL.
 
 - Setup flags seed the editable account map once.
 - The stored map is then authoritative and Owner/Administrators change it through the existing [administration path](administration.md#administering-the-account-map); a full daemon restart replaces the listeners.

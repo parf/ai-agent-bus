@@ -27,6 +27,8 @@ Already installed? Use the same instruction to **update AgentBus or configure th
 | Checked archive | Follow [archive installation](../src/INSTALL.md#from-a-release-archive) |
 | macOS node | Use the full archive and the [macOS instructions](platforms/macos.md#the-daemon) |
 
+On a fresh macOS install, run `agent-bus status` as the login that ran setup. It uses the login's local socket.
+
 The npm wrapper needs Node 18 or newer. Full Linux setup requires a **root-owned Node executable and global prefix**, with no group/other write access, including parent directories. Do not run setup with sudo through nvm or another user-owned Node installation. Client-only use needs no root.
 
 Installing an npm package creates no service accounts or units until you explicitly run setup. npm installation trusts the registry; archive installation verifies its supplied checksums and manifest before setup.
