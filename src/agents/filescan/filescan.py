@@ -24,6 +24,7 @@ sys.path.insert(0,str(SUPPORT/'agents/shared'))
 sys.path.insert(0,str(HERE))
 from agent_bus import Bus
 from agent_bus.errors import BusError, Refusal
+from agent_bus.message import CallReply
 import change_sync as core
 from metadata import dispatch, answer as metadata_answer
 from subscriptions import SubscriptionError
@@ -37,7 +38,7 @@ MAX_REQUEST=4096
 SUB_ROLES=frozenset({'read','write'})
 ERROR_TEXT={
     'invalid_request':'Invalid call; ask help.','invalid_config':'Invalid Configuration.','forbidden':'This call needs a direct instance role.',
-    'invalid_selector':'Invalid subscription selector.','invalid_filter':'Unsupported path filter.','invalid_target':'Destination must be an agent or queue.','agent_contract_missing':'An agent destination needs an answer contract: `as rag` is the only one; any other target must be a queue.',
+    'invalid_selector':'Invalid subscription selector.','invalid_filter':'Unsupported path filter.','invalid_target':'Destination must be an agent or queue.','agent_contract_missing':'An agent destination needs an answer contract: `as rag` for RAG, or `confirms` for an agent that answers {"status":"ok"} to each change; any other target must be a queue.',
     'invalid_id':'Invalid subscription id.','not_found':'No such subscription.','not_author':'Only the creator or direct instance managers may do this.',
     'limit':'Subscription limit reached.','admission_refused':'Creator is not admitted to source or destination.',
     'admission_unavailable':'Creator admission could not be checked.','store_unknown':'State storage failed or is damaged.',
@@ -83,7 +84,7 @@ def parse(body):
 
 
 def sub_args(text,words):
-    """sub add <target> [/regex/] [bigfile | as rag [<namespace> [<table>]]] [replay:false]"""
+    """sub add <target> [/regex/] [bigfile] [confirms] [replay:false], or … as rag [<namespace> [<table>]] in place of both"""
     args={'target':words[2]};rest=text.split(None,3)[3] if len(words)>3 else ''
     if rest.startswith('/'):
         m=re.match(r'(/(?:\\.|[^/\\])*/[a-z]*)(?:\s+(.*))?\Z',rest,re.S)
@@ -94,6 +95,7 @@ def sub_args(text,words):
         t=tokens.pop(0)
         if t=='replay:false':args['replay']=False
         elif t=='bigfile' and 'rag' not in args:args['bigfile']=True
+        elif t=='confirms':args['confirms']=True
         elif t=='as' and tokens[:1]==['rag']:
             tokens.pop(0);args['rag']=True
             for key in ('namespace','table'):
@@ -117,7 +119,8 @@ def sync_args(text,words):
 
 
 def selector(value):
-    if not isinstance(value,dict) or set(value)-{'pattern','rag','namespace','table','bigfile'}:raise ValueError()
+    if not isinstance(value,dict) or set(value)-{'pattern','rag','namespace','table','bigfile','confirms'}:raise ValueError()
+    if 'confirms' in value and (value['confirms'] is not True or value.get('rag')):raise ValueError()   # RAG has its own contract
     if 'bigfile' in value and (value['bigfile'] is not True or value.get('rag')):raise ValueError()   # RAG takes text, never a reference
     if 'pattern' in value:
         if not isinstance(value['pattern'],str):raise ValueError()
@@ -142,6 +145,17 @@ SYNC_WAIT=5.0   # the longest one RAG answer is waited for inside a sync
 CHECK_FIELDS={'check':True}   # RAG's completeness check (Plans/R1.0-Release/rag/large-files.md#the-completeness-check)
 CHECK_ANSWER=('namespace','tableName','id','source','content_hash','indexed_at','complete')
 CHECK_DAMAGED=('invalid canonical head','invalid chunk references','chunk identity mismatch','invalid stored record')
+CONFIRM_WAIT=30.0   # a `confirms` agent's time to answer one change: long enough to fetch a bigfile and store the change
+CONFIRM_OPEN=16     # the most `confirms` calls one instance keeps unanswered, over all its subscriptions
+
+
+def confirm_ok(result):
+    """A `confirms` agent's answer that confirms a change: a reply whose body is JSON with `status: ok` and no error.
+    A `done` receipt, any other body and an error do not confirm."""
+    if not isinstance(result,CallReply):return False
+    try:body=json.loads(result.message.body)
+    except (ValueError,TypeError,AttributeError):return False
+    return isinstance(body,dict) and body.get('status')=='ok' and 'error' not in body
 
 
 def rag_reference_upsert(namespace,table,ident,path,key1,reference,mime):
@@ -223,10 +237,14 @@ class FileScan:
         self.root=root
         self.warning=warning or (lambda code,sub=None:print('filescan: '+code+(' '+sub if sub else ''),file=sys.stderr))
         self.state=core.StateFile(work,max_bytes=self.settings['state_max'])
-        self.subs=core.SyncSubscriptions(bus,bus.name,self.state,validate_selector=selector,agent_contract=lambda sel:bool(sel.get('rag')),clock=clock)
+        self.subs=core.SyncSubscriptions(bus,bus.name,self.state,validate_selector=selector,agent_contract=lambda sel:bool(sel.get('rag') or sel.get('confirms')),clock=clock)
         self.lock=threading.Lock()
         self.matched={};self.skipped={};self.refused={}   # refused: sub id -> paths RAG refused, sent after every fresh change
         self.kick=None;self._drain=False   # kick: the timer's trigger, set by run(); asks for another round at once
+        # `confirms` calls stay open across rounds, each on its own thread. A thread writes only its own slot here, under this
+        # lock, and never the state: the next round reads the slot and records the confirmation under its own state hold.
+        # (sub id, path) -> {'what': (action, hash, renamed from), 'state': 'open' | 'ok' | 'refused' | 'silent', 'stale': bool}
+        self.confirm_lock=threading.Lock();self.confirms={};self.confirm_open=0;self.confirm_warned=set()
         # The watch path's RAG memory, kept in its own file and written before the send it describes, so a restart inside a
         # large upsert's deadline sends nothing twice: (sub id, path) -> (hash, until) and (sub id, path) -> (hash, count).
         self.flight_path=Path(work)/FLIGHT_FILE;self.inflight,self.resends=self._load_flight()
@@ -348,8 +366,93 @@ class FileScan:
         def matches(row,key):return self._wanted(row,key)
         def body(row,key,action,record):return self._body(row,key,action,record)
         def rename(row):return not row['selector'].get('rag')   # RAG has no rename: its rows keep delete then upsert (Q305)
-        return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=lambda code,sub=None:self.warning(code,sub),ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag')),rename=rename,settle=self._settle,
-                            later=lambda row,key:key in self.refused.get(row['id'],()))
+        return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=lambda code,sub=None:self.warning(code,sub),ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
+                            later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct)
+
+    # --- delivery to a confirming agent ---------------------------------------------------------------------------
+    @staticmethod
+    def _confirm_what(action,record):
+        """What one confirm call stands for: the action, the file's hash and, for a rename, the path it came from."""
+        return (action,record.get('fp') if action!='delete' and record else None,record.get('from') if action=='rename' else None)
+
+    @staticmethod
+    def _confirm_same(slot,now):
+        """Whether a call's answer is for the change pending now: a delete for a delete, else the same file hash. The one place
+        an answer is matched to a version, for the round's question and for the clean-up before it."""
+        return (slot[0]=='delete')==(now[0]=='delete') and slot[1]==now[1]
+
+    def _confirm_waits(self,sub_id,key):
+        """A path with a call open, refused or unanswered goes behind the fresh ones, so it never takes their place in a batch."""
+        with self.confirm_lock:
+            slot=self.confirms.get((sub_id,key))
+            return slot is not None and slot['state']!='ok'
+
+    def _direct(self,row,key,action,record):
+        """The round's question for one pending change of a `confirms` subscriber (the core's `direct` hook), under the state hold.
+        'confirmed' when the agent answered ok to the call for this very change; 'sent' when a call for it starts now; anything
+        else sends nothing: a call for this path is still open (one call per path at a time, whatever version it carries), or the
+        instance already keeps CONFIRM_OPEN calls open and the change waits for the next round."""
+        if not row['selector'].get('confirms'):return None
+        ident=(row['id'],key);what=self._confirm_what(action,record)
+        with self.confirm_lock:
+            slot=self.confirms.get(ident);resend=False
+            if slot is not None:
+                if slot['state']=='open':return 'open'
+                same=self._confirm_same(slot['what'],what) and not slot.get('stale')
+                if same and slot['state']=='ok':
+                    del self.confirms[ident];self.confirm_warned.discard(ident+(what,));return 'confirmed'
+                resend=same   # refused or unanswered: this very change goes again, now, on this round
+                if not same:del self.confirms[ident]   # the answer was for another change: dropped, never applied
+            if self.confirm_open>=CONFIRM_OPEN:return 'full'
+        try:payload=self._body(row,key,action,record)
+        except Exception:
+            self.warning('body_failed',row['id']);return 'failed'
+        slot={'what':what,'state':'open'}
+        with self.confirm_lock:self.confirms[ident]=slot;self.confirm_open+=1   # rounds run one at a time under the state hold: the room seen above is still there
+        if resend:row['dropped']=min(base.MAX_SAFE,row['dropped']+1)   # the earlier call for it was refused or never answered
+        threading.Thread(target=self._confirm_call,args=(slot,ident,row['target'],payload),name='filescan-confirm',daemon=True).start()
+        return 'sent'
+
+    def _confirm_call(self,slot,ident,target,payload):
+        """One confirm call, on its own thread, for up to CONFIRM_WAIT. It writes the outcome into its own slot and nothing else:
+        the state is the round's. An answer for a slot that was replaced or made stale meanwhile changes nothing."""
+        outcome='silent'
+        try:
+            outcome='ok' if confirm_ok(self.bus.call(target,payload,timeout=CONFIRM_WAIT,topic='filescan')) else 'refused'
+        except Refusal:outcome='refused'
+        except Exception:outcome='silent'   # no answer in time, or an outcome that cannot be known
+        warn=kick=False
+        with self.confirm_lock:
+            self.confirm_open-=1
+            slot['state']=outcome
+            if self.confirms.get(ident) is slot and not slot.get('stale'):
+                kick=outcome=='ok'
+                if outcome=='refused' and ident+(slot['what'],) not in self.confirm_warned:
+                    self.confirm_warned.add(ident+(slot['what'],));warn=True
+        if warn:self.warning('refused',ident[0])   # once per path and version, however many rounds send it again
+        if kick:self._kick_round()   # the round records it now; a refusal or silence waits for the next round of its own
+
+    def _trim_confirms(self,state):
+        """Before a round: an answer counts only for a subscription that still exists with `confirms` and for the change that is
+        pending for it now. A closed slot that no longer fits is dropped; an open one is marked stale, so its answer is dropped
+        when it comes and the path gets no second call meanwhile."""
+        with self.confirm_lock:
+            if not self.confirms:
+                self.confirm_warned.clear();return
+            subs={ident[0] for ident in self.confirms}
+        now={}
+        for sub_id in subs:
+            row=state['subs'].get(sub_id)
+            if row is None or not row['selector'].get('confirms'):continue
+            for key,action,record in core.pending(state,sub_id,lambda key,row=row:self._wanted(row,key)):
+                now[(sub_id,key)]=self._confirm_what(action,record)
+        with self.confirm_lock:
+            for ident,slot in list(self.confirms.items()):
+                found=now.get(ident)
+                if found is not None and self._confirm_same(slot['what'],found):continue
+                if slot['state']=='open':slot['stale']=True
+                else:del self.confirms[ident]
+            self.confirm_warned={w for w in self.confirm_warned if w[:2] in self.confirms}
 
     def _settle(self,row,key,record,wait):
         """Before a RAG upsert whose earlier send of this version has an unknown outcome is sent again: RAG's completeness check.
@@ -447,10 +550,13 @@ class FileScan:
         for sub_id,row in state['subs'].items():
             pattern=row['selector'].get('pattern')
             if not pattern:continue
-            result=path_matches(pattern,keys)
+            # A `confirms` subscriber's unconfirmed sends are filtered too: a file sent, never confirmed and then removed is in
+            # neither the items nor the marks, and its delete is still owed.
+            mine=sorted(set(keys)|set(state['maybe'].get(sub_id,{}))) if row['selector'].get('confirms') else keys
+            result=path_matches(pattern,mine)
             if result is None:
                 self.warning('filter_timeout',sub_id);self.matched[(sub_id,pattern)]={};continue
-            self.matched[(sub_id,pattern)]=dict(zip(keys,result))
+            self.matched[(sub_id,pattern)]=dict(zip(mine,result))
 
     def _rag_body(self,row,key,action,record):
         """RAG's own upsert and delete, no bridge agent. A file RAG cannot take is skipped for it and named in status."""
@@ -546,7 +652,7 @@ class FileScan:
             if failure.code!='scan_busy':self.warning(failure.code)
 
     def _round(self):
-        state=self.state.load();self.prepare_matches(state);self._trim_flight(state)
+        state=self.state.load();self.prepare_matches(state);self._trim_flight(state);self._trim_confirms(state)
         refused={i:len(k) for i,k in self.refused.items()}
         result=self.deliver()
         self._collect_bigfiles()
@@ -810,7 +916,12 @@ class FileScan:
         if method=='sync':return dumps(self.sync(message,args))
         if method=='sub.add':
             if self.settings['mode']=='demand':return error('on_demand')
-            value={k:args[k] for k in ('rag','namespace','table','bigfile') if k in args}
+            value={k:args[k] for k in ('rag','namespace','table','bigfile','confirms') if k in args}
+            if value.get('confirms') is True and not value.get('rag'):
+                # A queue confirms by accepting the send; only an agent can answer. Every other refusal is `sub add`'s own.
+                try:kind=self.bus.record(base.destination(self.bus,base.target_text(args['target']))).lookup()['kind']
+                except Exception:kind=None
+                if kind=='queue':return error('invalid_target','`confirms` needs an agent destination.')
             if 'pattern' in args:value['pattern']=args['pattern']
             replay=args.get('replay',not self.settings['baseline'])
             if not isinstance(replay,bool):raise ValueError('invalid_request')

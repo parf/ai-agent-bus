@@ -1,0 +1,285 @@
+"""FileScan delivery to an agent that confirms each change (`sub add <agent> confirms`), against a fake confirming agent.
+
+The fake keeps every call open until the test answers it, and honours the timeout the call was given: an answer that comes
+later than that timeout is a timeout, as at the bus."""
+import hashlib
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE));sys.path.insert(0,str(HERE.parent/'shared'));sys.path.insert(0,str(HERE.parents[1]/'clients/python'))
+import filescan as fs
+import change_sync as core
+import test_filescan as base
+from agent_bus.errors import BusTimeout, Refusal
+from agent_bus.message import CallDone, CallReply
+
+AGENT='#memex@n.test';OTHER='#memex2@n.test';QUEUE='#q@n.test'
+OK=json.dumps({'status':'ok'})
+
+
+class ConfirmBus(base.BigBus):
+    """The bus with a confirming agent on it: a call to an agent stays open until `answer` gives it a reply."""
+    def __init__(self):
+        super().__init__();self.guard=threading.Lock();self.open=[];self.made=[];self.most=0
+        self.kinds[AGENT]='agent';self.kinds[OTHER]='agent'
+
+    def call(self,to,body,*,timeout,**options):
+        entry={'to':to,'body':json.loads(body),'timeout':timeout,'event':threading.Event(),'reply':None,'after':0.0}
+        with self.guard:
+            self.open.append(entry);self.made.append(entry);self.most=max(self.most,len(self.open))
+        entry['event'].wait(20)   # the test answers or lets go; never a real 30 s wait
+        with self.guard:self.open.remove(entry)
+        reply=entry['reply']
+        if reply is None or entry['after']>timeout:raise BusTimeout()
+        if reply=='done':return CallDone(SimpleNamespace(body=''))
+        if reply=='send refused':raise Refusal(403,'refused')
+        return CallReply(SimpleNamespace(body=reply))
+
+
+class Confirms(base.Base):
+    def setUp(self):
+        super().setUp();self.bus=ConfirmBus();self.agent=self.make({'max_file_size':'64B'})
+        self.addCleanup(self.let_go)
+
+    def let_go(self):
+        with self.bus.guard:waiting=list(self.bus.open)
+        self.release(waiting)
+
+    def release(self,entries,reply=None,after=0.0):
+        """Answer these open calls (None: let them time out) and wait until each has left the bus and written its outcome."""
+        for entry in entries:
+            entry['reply']=reply;entry['after']=after;entry['event'].set()
+        def ended():
+            with self.bus.guard:return not any(e in self.bus.open for e in entries)
+        self.until(ended,'the answered calls to leave the bus');self.idle()
+
+    def until(self,condition,what):
+        end=time.monotonic()+5
+        while not condition():
+            if time.monotonic()>end:self.fail('timed out waiting for '+what)
+            time.sleep(0.002)
+
+    def idle(self):
+        """Every answered call has written its outcome: the agent's count of open calls is the bus's."""
+        self.until(lambda:self.agent.confirm_open==len(self.bus.open),'the answered calls to end')
+
+    def scan(self):
+        r=self.call('scan');self.assertNotIn('error',r,r);return r
+
+    def waiting(self,path=None,to=None):
+        with self.bus.guard:return [e for e in self.bus.open if (path is None or e['body']['path']==path) and (to is None or e['to']==to)]
+
+    def answer(self,path,reply,after=0.0,to=None):
+        found=self.waiting(path,to);self.assertEqual(len(found),1,f'one open call for {path}: {found}')
+        self.release(found,reply,after)
+
+    def sub(self,sub_id=None):
+        rows=self.call('sub list')['subscriptions']
+        return rows[0] if sub_id is None else next(r for r in rows if r['id']==sub_id)
+
+    def sha(self,text):return hashlib.sha256(text.encode()).hexdigest()
+
+
+class Contract(Confirms):
+    def test_an_ok_reply_marks_the_change_tracked_and_it_is_never_sent_again(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        call=self.waiting('a.md')[0]
+        self.assertEqual({k:call['body'][k] for k in ('change','path','sha256','text')},{'change':'created','path':'a.md','sha256':self.sha('one'),'text':'one'},'the message a queue gets')
+        self.assertEqual(call['timeout'],30.0)
+        self.assertEqual(self.sub()['pending'],1,'open is not confirmed')
+        self.answer('a.md',OK);self.scan()
+        row=self.sub();self.assertEqual((row['pending'],row['confirmed'],row['sent']),(0,1,1))
+        self.scan();self.scan();self.assertEqual(len(self.bus.made),1)
+
+    def test_an_error_reply_leaves_it_pending_and_the_next_file_goes_in_the_same_round(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.put('b.md','two');self.scan()
+        self.assertEqual(sorted(e['body']['path'] for e in self.waiting()),['a.md','b.md'],'both went in one round')
+        self.answer('a.md',json.dumps({'error':{'code':'store_failed','text':'no'}}));self.answer('b.md',OK);self.scan()
+        row=self.sub();self.assertEqual((row['pending'],row['confirmed']),(1,1),'b is tracked, a is not')
+        self.assertEqual([e['body']['path'] for e in self.waiting()],['a.md'],'a went again on the next round')
+        self.assertEqual(self.sub()['dropped'],1)
+
+    def test_a_reply_that_says_ok_and_error_or_is_not_json_does_not_confirm(self):
+        self.add(AGENT,'confirms');self.put('a.md','one')
+        for reply in (json.dumps({'status':'ok','error':'x'}),'ok','error: no','"ok"',json.dumps({'status':'done'}),'send refused'):
+            self.scan();self.answer('a.md',reply)
+        self.scan();self.assertEqual((self.sub()['confirmed'],self.sub()['pending']),(0,1))
+
+    def test_no_reply_leaves_it_pending_and_it_goes_again_on_the_next_round_not_sooner(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        self.scan();self.scan()
+        self.assertEqual(len(self.bus.made),1,'an open call is never doubled')
+        self.answer('a.md',None)   # the 30 s pass with no reply
+        time.sleep(0.05);self.assertEqual(len(self.bus.made),1,'a timeout asks for no round of its own')
+        self.assertEqual(self.sub()['pending'],1)
+        self.scan();self.assertEqual(len(self.bus.made),2,'the next round sends it again')
+        self.scan();self.assertEqual(len(self.bus.made),2)
+
+    def test_an_ok_for_an_older_version_does_not_confirm_the_newer_one(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        self.put('a.md','two two');self.scan()
+        self.assertEqual(len(self.bus.made),1,'one call per path at a time, whatever the version')
+        self.answer('a.md',OK);self.scan()   # the ok is for `one`
+        self.assertEqual((self.sub()['confirmed'],self.sub()['pending']),(0,1),'the old ok confirmed nothing')
+        marks=self.agent.state.load()['marks'][self.sub()['id']];self.assertNotIn('a.md',marks)
+        call=self.waiting('a.md')[0];self.assertEqual(call['body']['sha256'],self.sha('two two'),'the newer version went')
+        self.answer('a.md',OK);self.scan();self.assertEqual((self.sub()['confirmed'],self.sub()['pending']),(1,0))
+
+    def test_a_late_ok_for_a_create_does_not_confirm_the_same_content_created_again_after_a_delete(self):
+        self.agent=self.make({'delete_pct':100});self.put('keep.txt','k')   # the mass-delete guard is not this test's subject
+        self.add(AGENT,r'/a\.md$/ confirms');self.put('a.md','one');self.scan()
+        (Path(self.root)/'a.md').unlink();self.scan()   # the delete is pending while the create's call is open
+        self.answer('a.md',OK)
+        self.put('a.md','one');self.scan()
+        self.assertEqual(self.sub()['confirmed'],0,'the ok was for a change that is no longer the pending one')
+        self.assertEqual(self.sub()['pending'],1);self.assertEqual(len(self.waiting('a.md')),1)
+
+    def test_a_done_receipt_does_not_confirm_a_confirms_subscription_and_the_core_rule_is_as_before(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan();self.answer('a.md','done');self.scan()
+        self.assertEqual((self.sub()['confirmed'],self.sub()['pending']),(0,1))
+        self.assertTrue(core.reply_ok(CallDone(SimpleNamespace(body=''))),'the core still counts done for the paths that use it')
+        self.assertFalse(fs.confirm_ok(CallDone(SimpleNamespace(body=''))))
+
+    def test_an_ok_after_ten_seconds_but_within_thirty_confirms_and_one_after_thirty_does_not(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.put('b.md','two');self.scan()
+        self.answer('a.md',OK,after=12.0);self.answer('b.md',OK,after=31.0);self.scan()
+        self.assertEqual((self.sub()['confirmed'],self.sub()['pending']),(1,1))
+        self.assertEqual({e['timeout'] for e in self.bus.made},{30.0})
+
+    def test_a_queue_beside_it_is_confirmed_by_the_send_as_before(self):
+        self.add(QUEUE);self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        rows={r['target']:r for r in self.call('sub list')['subscriptions']}
+        self.assertEqual((rows[QUEUE]['confirmed'],rows[QUEUE]['pending']),(1,0));self.assertEqual(rows[AGENT]['pending'],1)
+        self.assertEqual(len(self.bus.sent),1);self.assertEqual(self.bus.sent[0][2],{'topic':'filescan','tag':'change'})
+
+    def test_a_refusal_warns_once_per_path_and_version_across_several_rounds(self):
+        self.add(AGENT,'confirms');self.put('a.md','one')
+        for _ in range(4):
+            self.scan();self.answer('a.md',json.dumps({'error':'no'}))
+        self.assertEqual(self.warnings.count('refused'),1,'four refusals of one version')
+        self.put('a.md','two two');self.scan();self.answer('a.md',json.dumps({'error':'no'}));self.scan();self.answer('a.md',json.dumps({'error':'no'}))
+        self.assertEqual(self.warnings.count('refused'),2,'a new version warns once more')
+
+    def test_a_restart_forgets_the_open_calls_and_sends_the_pending_changes_again(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        self.agent=self.make({'max_file_size':'64B'});self.scan()
+        self.assertEqual(len(self.bus.made),2,'at least once: the restarted instance does not know the call that is still open')
+        old=self.waiting('a.md');self.assertEqual(len(old),2)
+        for entry in old:entry['reply']=OK;entry['event'].set()
+        self.until(lambda:not self.bus.open and self.agent.confirm_open==0,'both calls to end')
+        self.scan();self.assertEqual((self.sub()['confirmed'],self.sub()['pending']),(1,0))
+
+
+class OpenCalls(Confirms):
+    def test_a_backlog_against_a_silent_agent_never_has_more_than_the_bound_open_on_the_instance(self):
+        self.assertEqual(fs.CONFIRM_OPEN,16)
+        first=self.add(AGENT,'confirms')['id'];second=self.add(OTHER,'confirms')['id']
+        for n in range(30):self.put(f'f{n:02}.md',str(n))
+        for _ in range(4):self.scan()
+        self.assertEqual(len(self.bus.open),16,'the bound is reached, over both subscriptions');self.assertEqual(self.bus.most,16)
+        self.assertEqual(len({(e['to'],e['body']['path']) for e in self.bus.made}),16,'no path was called twice')
+        self.assertEqual(self.sub(first)['pending']+self.sub(second)['pending'],60,'the rest waits, still pending')
+        self.release(self.waiting()[:3])   # three time out
+        self.scan()
+        self.assertEqual(len(self.bus.open),16,'the next round fills the room they left');self.assertEqual(self.bus.most,16)
+        self.assertEqual(self.warnings,[],'waiting for room is not a failure')
+
+    def test_a_change_that_waits_for_room_leaves_no_record_that_it_may_have_been_delivered(self):
+        sub_id=self.add(AGENT,'confirms')['id']
+        for n in range(18):self.put(f'f{n:02}.md',str(n))
+        self.scan()
+        maybe=self.agent.state.load()['maybe'][sub_id]
+        self.assertEqual(sorted(maybe),sorted(e['body']['path'] for e in self.bus.made),'only what was really sent')
+        self.assertEqual(len(maybe),16);self.assertEqual(self.sub()['sent'],16)
+
+
+class Subscriptions(Confirms):
+    def test_a_bare_agent_target_is_refused_and_the_text_names_both_contracts(self):
+        r=self.call(f'sub add {AGENT}').get('error',{});self.assertEqual(r.get('code'),'agent_contract_missing')
+        self.assertIn('as rag',r['text']);self.assertIn('confirms',r['text'])
+        self.assertEqual(self.call(f'sub add {AGENT} /x/ bigfile').get('error',{}).get('code'),'agent_contract_missing')
+        self.assertEqual(self.call('sub list')['subscriptions'],[])
+
+    def test_confirms_with_as_rag_is_refused_in_either_order(self):
+        for form in ('confirms as rag vault notes','as rag vault notes confirms'):
+            r=self.call(f'sub add {AGENT} {form}');self.assertEqual(r.get('error',{}).get('code'),'invalid_selector',form)
+        self.assertEqual(self.call('sub list')['subscriptions'],[])
+
+    def test_confirms_on_a_queue_is_refused_naming_it(self):
+        r=self.call(f'sub add {QUEUE} confirms').get('error',{})
+        self.assertEqual((r.get('code'),r.get('text')),('invalid_target','`confirms` needs an agent destination.'))
+        self.assertEqual(self.call('sub list')['subscriptions'],[])
+
+    def test_confirms_combines_with_a_filter_bigfile_and_replay_false(self):
+        self.put('old.md','old');self.scan()
+        row=self.add(AGENT,r'/\.md$/ bigfile confirms replay:false')
+        self.assertEqual(row['selector'],{'bigfile':True,'confirms':True,'pattern':r'/\.md$/'})
+        self.put('new.md','n'*100);self.put('skip.txt','t');self.scan()
+        self.assertEqual([e['body']['path'] for e in self.bus.made],['new.md'],'the filter and replay:false hold')
+        self.assertEqual(self.bus.made[0]['body']['bigfile']['sha256'],self.sha('n'*100))
+
+    def test_a_bigfile_key_lives_until_this_subscriber_confirms_that_version(self):
+        self.agent=self.make({'max_file_size':'64B','delete_pct':100});self.put('keep.txt','k')
+        self.add(AGENT,r'/big/ bigfile confirms');self.put('big.md','n'*100);self.scan()
+        key=(base.NAME,self.sha('n'*100));self.assertIn(key,self.bus.files)
+        self.answer('big.md',json.dumps({'error':'not yet'}))
+        (Path(self.root)/'big.md').unlink();self.scan()   # the file is gone; the delete goes, unconfirmed
+        self.assertIn(key,self.bus.files,'an unconfirmed subscriber may still fetch it')
+        self.answer('big.md',OK);self.scan()
+        self.assertNotIn(key,self.bus.files,'the delete is confirmed: nothing needs the key')
+
+    def test_an_answer_for_a_deleted_subscription_is_dropped_and_a_new_one_starts_over(self):
+        old=self.add(AGENT,'confirms')['id'];self.put('a.md','one');self.scan()
+        self.assertEqual(self.call(f'sub delete {old}'),{'deleted':True})
+        new=self.add(AGENT,'confirms')['id'];self.assertNotEqual(old,new)
+        self.scan();self.assertEqual(len(self.bus.made),2,'the new subscription sends its own call')
+        first,second=self.bus.made
+        first['reply']=OK;first['event'].set();self.until(lambda:first not in self.bus.open and self.agent.confirm_open==1,'the old call to end')
+        self.scan()
+        self.assertEqual((self.sub(new)['confirmed'],self.sub(new)['pending']),(0,1),'the old subscription\'s ok confirms nothing for the new one')
+        self.assertNotIn(old,self.agent.state.load()['marks'])
+        self.assertFalse([k for k in self.agent.confirms if k[0]==old],'the old slot is gone')
+        self.release([second],OK);self.scan()
+        self.assertEqual((self.sub(new)['confirmed'],self.sub(new)['pending']),(1,0))
+
+    def test_an_answer_does_not_count_once_the_subscription_no_longer_has_confirms(self):
+        sub_id=self.add(AGENT,'confirms')['id'];self.put('a.md','one');self.scan()
+        data=self.agent.state.load();data['subs'][sub_id]['selector']={};self.agent.state.save(data)
+        self.answer('a.md',OK);self.scan()
+        self.assertEqual(self.agent.state.load()['marks'][sub_id],{},'nothing was confirmed')
+        self.assertIn('agent_contract_missing',self.warnings)
+
+
+class Threads(Confirms):
+    def test_a_call_thread_writes_its_slot_and_never_the_state(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        touched=[];state=self.agent.state
+        for name in ('load','save','hold'):
+            real=getattr(state,name)
+            setattr(state,name,lambda *a,_real=real,_name=name,**k:(touched.append((threading.current_thread().name,_name)),_real(*a,**k))[1])
+        self.answer('a.md',OK)
+        self.assertEqual([t for t in touched if t[0]=='filescan-confirm'],[],'the answer read and wrote no state: the round records it')
+        self.assertEqual(self.sub()['pending'],1);self.scan();self.assertEqual(self.sub()['pending'],0)
+        self.assertIn('save',{name for _,name in touched},'the round did write it')
+
+    def test_an_ok_asks_for_a_round_at_once_and_a_refusal_or_silence_does_not(self):
+        kicks=[];self.agent.kick=lambda:kicks.append(1)
+        self.add(AGENT,'confirms');kicks.clear()
+        self.put('a.md','one');self.put('b.md','two');self.put('c.md','three');self.scan();kicks.clear()
+        self.answer('a.md',json.dumps({'error':'no'}));self.answer('b.md',None);self.assertEqual(kicks,[])
+        self.answer('c.md',OK);self.until(lambda:kicks,'the ok to ask for a round');self.assertEqual(kicks,[1])
+
+    def test_call_threads_are_daemons_so_a_stop_never_waits_for_them(self):
+        self.add(AGENT,'confirms');self.put('a.md','one');self.scan()
+        mine=[t for t in threading.enumerate() if t.name=='filescan-confirm']
+        self.assertTrue(mine);self.assertTrue(all(t.daemon for t in mine))
+
+
+if __name__=='__main__':
+    import unittest
+    unittest.main()

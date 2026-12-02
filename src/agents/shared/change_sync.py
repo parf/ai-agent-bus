@@ -290,7 +290,7 @@ def reply_ok(result):
     return isinstance(body,dict) and body.get('status')=='ok' and 'error' not in body
 
 
-def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None):
+def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None):
     """One delivery round for every subscriber; returns {sub_id: counts}.
 
     - Per subscriber: pending changes in key order, at most `batch`; stops at the first one not confirmed, so order holds (a row
@@ -322,6 +322,11 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
       possibly-delivered record is taken back, `refused` is warned and the rest of the batch goes on: one change the target
       will not take never holds up the others. `later(row, key)` true puts such a key after every other pending change, so
       refused keys never fill the batch while fresh ones wait.
+    - `direct(row, key, action, record)` lets the agent deliver an agent subscriber's change itself, as a call it keeps open across
+      rounds. It is asked for every change of the batch, after the authority check and before `settle` and `body`. None: not its
+      row, and the round goes on as without the hook. 'confirmed': the target confirmed this very change; it is marked done.
+      'sent': the agent sent it now; it counts as sent and stays possibly delivered. Anything else: nothing was sent now and
+      nothing new is recorded (a call still open, or no room for one); the rest of the batch goes on.
     - The author's may-send to the target and to the source, and the target's record, are checked again before every send.
     - A `body` that raises sends nothing: the key's possibly-delivered record is taken back, `body_failed` is warned and the
       subscriber's batch stops there, so order holds.
@@ -378,6 +383,19 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
                     if kind=='agent' and (ok is None or (agent_contract is not None and not agent_contract(row))):
                         # No answer contract for an agent: nothing is sent, because nothing could say it was done.
                         count['dropped']+=1;row['dropped']=min(base.MAX_SAFE,row['dropped']+1);warning('agent_contract_missing',sub_id);break
+                    if direct is not None and kind=='agent':
+                        verdict=direct(row,key,action,record)
+                        if verdict=='confirmed':
+                            attempted.update(_keys(key,action,record));count['confirmed']+=1;row['confirmed']=min(base.MAX_SAFE,row['confirmed']+1)
+                            for k in _keys(key,action,record):data['maybe'][sub_id].pop(k,None);data['skipped'][sub_id].pop(k,None)
+                            if action=='rename':data['marks'][sub_id].pop(record['from'],None)
+                            if action=='delete':data['marks'][sub_id].pop(key,None)
+                            else:data['marks'][sub_id][key]=record['fp']
+                            continue
+                        if verdict=='sent':
+                            attempted.update(_keys(key,action,record));count['sent']+=1;row['sent']=min(base.MAX_SAFE,row['sent']+1)
+                            count['in_flight']=count.get('in_flight',0)+1;continue
+                        if verdict is not None:continue   # nothing sent now: what the batch wrote down for it is taken back below
                     if settle is not None and action in ('create','change') and earlier.get(key)==record['fp']:
                         verdict=settle(row,key,record,max(0.05,min(SETTLE_WAIT,deadline-time.monotonic())))
                         if verdict=='confirmed':
