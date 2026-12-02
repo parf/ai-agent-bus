@@ -1,4 +1,4 @@
-// An agent's image: the same rules as internal/agentmeta/image.go (Plans/R1.1/agent-images.md#rules).
+// An agent's image: the same rules as internal/agentmeta/image.go (Plans/R1.2/agent-images.md#rules).
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";

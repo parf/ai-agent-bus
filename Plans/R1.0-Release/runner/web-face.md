@@ -119,7 +119,7 @@ the acceptance check must hold it on this redirect too.
 
 ## Useful additions
 
-RT11 RW10–RW17 moved to [R1.1](../../R1.1/runner-web.md#useful-additions) by owner decision (Q299), 2026-11-01, and RW4 and RW8 by Q311, 2026-11-02; the R1 minimum and acceptance below stay here.
+RT11 RW10–RW17 moved to [R1.1](../../R1.2/runner-web.md#useful-additions) by owner decision (Q299), 2026-11-01, and RW4 and RW8 by Q311, 2026-11-02; the R1 minimum and acceptance below stay here.
 
 ## Acceptance checklist
 

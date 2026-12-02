@@ -1,5 +1,5 @@
 // The agent picture: disk first by hash, then the image ask, always behind the
-// visitor's own help answer (Plans/R1.1/agent-images.md#how-the-web-gets-it).
+// visitor's own help answer (Plans/R1.2/agent-images.md#how-the-web-gets-it).
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

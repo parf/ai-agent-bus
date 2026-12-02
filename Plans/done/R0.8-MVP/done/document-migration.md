@@ -25,7 +25,7 @@
 | `docs/02-access.md#encrypted-sessions` | [owner](../../../R2.0-Future/access.md#encrypted-sessions) |
 | `docs/02-access.md#key-confirmation` | [owner](../../../R2.0-Future/access.md#key-confirmation) |
 | `docs/00-overview.md#chaining` | [owner](../../../R1.0-Release/federation.md#chaining) |
-| `docs/03-records.md#registry-sync` | [owner](../../../R1.1/registry.md#registry-sync) |
+| `docs/03-records.md#registry-sync` | [owner](../../../R1.2/registry.md#registry-sync) |
 | `docs/04-messaging.md#shared-locks` | [owner](../../../R1.0-Release/done/locks.md#shared-locks) |
 | `docs/06-dedicated-runner.md#what-it-does` | [owner](../../../R1.0-Release/runner-implementation.md#what-the-runner-does) |
 | `docs/06-dedicated-runner.md#one-name-on-many-hosts` | [owner](../../../R1.0-Release/runner-implementation.md#one-name-on-many-hosts) |
@@ -33,11 +33,11 @@
 | `docs/06-dedicated-runner.md#what-an-instance-is` | [owner](../../../R1.0-Release/runner-implementation.md#what-an-instance-is) |
 | `docs/06-dedicated-runner.md#who-it-runs-as` | [owner](../../../R1.0-Release/runner-implementation.md#who-it-runs-as) |
 | `docs/06-dedicated-runner.md#fits-the-other-pieces` | [owner](../../../R1.0-Release/runner-implementation.md#fits-the-other-pieces) |
-| `docs/05-discovery.md#where-a-member-says-it-is` | [owner](../../../R1.1/discovery.md#where-a-member-says-it-is) |
-| `docs/05-discovery.md#health-checker` | [owner](../../../R1.1/discovery.md#health-checker) |
-| `docs/05-discovery.md#stats` | [owner](../../../R1.1/discovery.md#stats) |
-| `docs/05-discovery.md#exports` | [owner](../../../R1.1/discovery.md#exports) |
-| `docs/07-setup.md#reload` | [owner](../../../R1.1/operations.md#reload) |
+| `docs/05-discovery.md#where-a-member-says-it-is` | [owner](../../../R1.2/discovery.md#where-a-member-says-it-is) |
+| `docs/05-discovery.md#health-checker` | [owner](../../../R1.2/discovery.md#health-checker) |
+| `docs/05-discovery.md#stats` | [owner](../../../R1.2/discovery.md#stats) |
+| `docs/05-discovery.md#exports` | [owner](../../../R1.2/discovery.md#exports) |
+| `docs/07-setup.md#reload` | [owner](../../../R1.2/operations.md#reload) |
 | `docs/03-records.md#how-long-a-record-lives` | [owner](../../../R1.2/records.md#how-long-a-record-lives) |
 | `docs/02-access.md#service-to-service` | [owner](../../../R1.2/access.md#agent-to-agent) |
 | `docs/01-identity.md#how-to-reach-a-person` | [owner](../../../R1.2/people.md#how-to-reach-a-person) |
@@ -140,7 +140,7 @@ D identifiers are the settled-row ordinal in the [original index](decisions-befo
 | D76 | [owner](../../../../docs/03-records-agent.md#agent-templates) |
 | D77 | [owner](../../../../docs/03-records-agent.md#agent-templates) |
 | D78 | [owner](../../../../docs/03-records-channel.md#the-two-channel-kinds) |
-| D79 | [owner](../../../R1.1/registry.md#registry-sync) |
+| D79 | [owner](../../../R1.2/registry.md#registry-sync) |
 | D80 | [owner](../../../R1.0-Release/federation.md#chaining) |
 | D81 | [owner](../../../../docs/04-messaging.md#inbox-queues) |
 | D82 | [owner](../../../../docs/04-messaging.md#verbs) |
@@ -260,9 +260,9 @@ D identifiers are the settled-row ordinal in the [original index](decisions-befo
 | D196 | [owner](../../../../docs/02-access.md#what-a-call-carries) |
 | D197 | [owner](../../../R1.0-Release/runner-implementation.md#reaching-the-runner) |
 | D198 | [owner](../../../R1.0-Release/runner-implementation.md#reaching-the-runner) |
-| D199 | [owner](../../../R1.1/operations.md#runner-unit) |
-| D200 | [owner](../../../R1.1/operations.md#runner-unit) |
-| D201 | [owner](../../../R1.1/operations.md#runner-unit) |
+| D199 | [owner](../../../R1.2/operations.md#runner-unit) |
+| D200 | [owner](../../../R1.2/operations.md#runner-unit) |
+| D201 | [owner](../../../R1.2/operations.md#runner-unit) |
 | D202 | [owner](../../../R1.0-Release/runner-implementation.md#what-an-instance-is) |
 | D203 | [owner](../../../R1.0-Release/runner-implementation.md#the-three-env-layers) |
 | D204 | [owner](../../../R1.0-Release/runner-implementation.md#the-three-env-layers) |
@@ -304,7 +304,7 @@ D identifiers are the settled-row ordinal in the [original index](decisions-befo
 | D240 | [owner](../../../../docs/04-messaging.md#request-and-reply) |
 | D241 | [owner](../../../../docs/05-discovery.md#rules-it-is-built-to) |
 | D242 | [owner](../../../../docs/05-discovery.md#rules-it-is-built-to) |
-| D243 | [owner](../../../R1.1/discovery.md#dashboard-extensions) |
+| D243 | [owner](../../../R1.2/discovery.md#dashboard-extensions) |
 | D244 | [owner](../../../../docs/05-discovery.md#rules-it-is-built-to) |
 | D245 | [owner](../../../../docs/05-discovery.md#signing-in) |
 | D246 | [owner](../../../../docs/05-discovery.md#signing-in) |

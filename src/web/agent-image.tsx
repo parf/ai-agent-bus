@@ -1,4 +1,4 @@
-// An agent's picture (Plans/R1.1/agent-images.md#how-the-web-gets-it): help names
+// An agent's picture (Plans/R1.2/agent-images.md#how-the-web-gets-it): help names
 // its hash, as the visitor; the bytes come from the installed pack on disk when
 // a bundled agent's file there has that hash, else from the agent's image ask.
 import { readFileSync } from "node:fs";

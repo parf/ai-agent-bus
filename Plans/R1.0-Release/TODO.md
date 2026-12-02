@@ -64,7 +64,7 @@ the 0.8 line; R1 releases as 1.0.0 ([decision](DECISIONS.md#recorded-decisions))
   - State: one-message serving built 0.8.123; M.1, M.2, M.4, M.6a and M.9–M.13 are ✅ in [runner waves](#runner-waves)
   - Depends: [method metadata](done/method-metadata.md#method-metadata); the pool hostname field, now R1 ([where a member says it is](runner-implementation.md#where-a-member-says-it-is))
 
-- ✅ RT11 — RW4/RW8 moved to [R1.1](../R1.1/TODO.md#runner-web-additions), low priority, by the owner ([Q311](DECISIONS.md#recorded-decisions)). [Runners section in the web face](runner/web-face.md#goal) — status, per-agent controls, host files and instances are built, and RW18–RW27 are [met](runner/web-face.md#acceptance-checklist); while [RW10–RW13 and RW15–RW17 move to R1.1; RW14 is built, 0.8.211](../R1.1/TODO.md#runner-web-additions) (Q299)
+- ✅ RT11 — RW4/RW8 moved to [R1.1](../R1.2/TODO.md#runner-web-additions), low priority, by the owner ([Q311](DECISIONS.md#recorded-decisions)). [Runners section in the web face](runner/web-face.md#goal) — status, per-agent controls, host files and instances are built, and RW18–RW27 are [met](runner/web-face.md#acceptance-checklist); while [RW10–RW13 and RW15–RW17 move to R1.1; RW14 is built, 0.8.211](../R1.2/TODO.md#runner-web-additions) (Q299)
   - State: the information page and per-agent management page are separate; denied management shows Access denied
   - Home: [Minimum and acceptance checklist](runner/web-face.md#minimum-checklist)
 
@@ -120,7 +120,7 @@ Plan for discussion of the note above: [shorter prompts](short-prompts.md#propos
 
 - ✅ J27 Lock waiters are served in arrival order ([issue](../issues/2026-10/2026-10-30.md#locks)) — **0.9.185**, `de98f55d`; deployed 2026-10-30 ([result](DONE.md#j27-lock-waiters-in-arrival-order))
 
-- RT19 Moved to [R1.1](../R1.1/TODO.md#runner-extensions) by owner decision (Q299), 2026-11-01.
+- RT19 Moved to [R1.1](../R1.2/TODO.md#runner-extensions) by owner decision (Q299), 2026-11-01.
 
 > **Serg Parf:** git agent; ~ autopull / pull on demand,; status, more - come with ideas
 
@@ -132,8 +132,8 @@ T-24's last step, S2v, landed as `84f3534a`, 0.9.284; agent events
 ([RT34](#rt34-agent-events)) have also landed.
 Still open for R1, besides what the rows below say: the first npm publication
 at the release (P.1, [Q300](DECISIONS.md#recorded-decisions)). B.31 moved to
-[R1.1](../R1.1/TODO.md#imap-large-transfer). RT11 is closed: RW4/RW8 moved to
-[R1.1](../R1.1/TODO.md#runner-web-additions) ([Q311](DECISIONS.md#recorded-decisions)).
+[R1.1](../R1.2/TODO.md#imap-large-transfer). RT11 is closed: RW4/RW8 moved to
+[R1.1](../R1.2/TODO.md#runner-web-additions) ([Q311](DECISIONS.md#recorded-decisions)).
 Federation is the [upstream mount](federation.md#upstream-mount); it targets 1.0.x and starts only on the owner's go-ahead ([RD181](DECISIONS.md#recorded-decisions)).
 
 ## Dependencies
@@ -239,14 +239,14 @@ configuration written under `runner/` on the host, then a `reload` call.
   - Result: the combined runner/ports/sandbox runtime and tests are byte-identical to reviewed `e80f5143`; focused runner+sandbox `-race` 154/0, no skips, and guides3/0. [Evidence](DONE.md#m5-host-controls-and-settings-overrides). The inherited malformed/unknown answer-line test LOW is J50, a separate follow-up after landing.
 
 - ✅ M.6 Pools and edges (M.6a `9871870d`, docs `553faa81`) (audit 2026-10-30: the daemon already lets two readers share an inbox; `share` in `agents.json` is parsed and read by nothing; no member hostname field)
-  - M.6a wire `share` to the consume call and add the member hostname field with the listing (L, daemon change, owner restarts); M.6b moved to [R1.1](../R1.1/TODO.md#runner-extensions) (Q299)
+  - M.6a wire `share` to the consume call and add the member hostname field with the listing (L, daemon change, owner restarts); M.6b moved to [R1.1](../R1.2/TODO.md#runner-extensions) (Q299)
   - State M.6a 2026-10-30, branch `ab-w2b/M6a` (owner chose A in `local/w2a/m6a-member-host.md`): the daemon part is built: `host` on consume (1–64 of letters, digits, `.`, `-`; a 400 names it), a per-name map of host to last read, 2 minutes, at most 32 with a `hosts_cut` flag, in memory only; the lookup's `hosts` list, `ls --table <name>`'s Hosts line, the web record page. Wired on `ab-w2b/M6a-share`: the runner and `agent-bus run` state their host on every read (`AGENT_BUS_READER_HOST` when the unit sets it, else the machine's hostname; none is sent if it fails the 1–64 `[A-Za-z0-9.-]` check), `consume --host=`, and a served agent's `share` in `agents.json` rides its reads. Two runners serve one name, sharing its messages between them, and the listing shows both hosts, through the token handed over once (`TestTwoRunnersServeOneNameSharingMessagesAndTheListingShowsBothHosts`, no new code needed); `agent-bus run`'s host send is pinned by a real run. Landed and deployed: two runners serving one name is checked by `9871870d`
   - Builds: `share`; the member hostname field (daemon change)
   - Hostname settled by owner, 2026-10-30 15:25, option A: optional `host` on each consume, refreshed when the read begins or ends, held in memory for 2 minutes; bounded to 32 hosts per name, never routing/authority or durable state. Validation and listing substance: [where a member says it is](runner-implementation.md#where-a-member-says-it-is). Pool members still read the pool's own inbox ([№Q159](DECISIONS.md#recorded-decisions)).
   - Acceptance: two runners serve one name, shared between them, and a listing shows both hosts
   - Mutant: built; mutant not recorded (the two-runner test pins the behaviour).
 
-- M.7 Moved to [R1.1](../R1.1/TODO.md#runner-extensions) by owner decision (Q299), 2026-11-01.
+- M.7 Moved to [R1.1](../R1.2/TODO.md#runner-extensions) by owner decision (Q299), 2026-11-01.
 
 
 - ✅ M.10 The runner acts as its person
@@ -425,9 +425,9 @@ and no daemon change. A row that needs a format first proposes it for approval.
   - Acceptance: [the plan's acceptance](imap-folders.md#acceptance-for-the-todo-item)
   - Mutants: [the plan's list](imap-folders.md#acceptance-for-the-todo-item)
 
-- B.31 Moved to [R1.1](../R1.1/TODO.md#imap-large-transfer); remains parked
-  per the owner's 2026-11-01 decision. [Plan](../R1.1/imap-large-transfer.md#help-text)
-  and [questions](../R1.1/QUESTIONS.md#imap-large-transfer) moved with it.
+- B.31 Moved to [R1.1](../R1.2/TODO.md#imap-large-transfer); remains parked
+  per the owner's 2026-11-01 decision. [Plan](../R1.2/imap-large-transfer.md#help-text)
+  and [questions](../R1.2/QUESTIONS.md#imap-large-transfer) moved with it.
 
 - ✅ B.32 Bigfiles (formerly big keys; renamed in T-22) — **approved 2026-11-01 11:05**, built in stages: 2a `90dddc07` 0.9.252 (API, memory holder, authority); 2b `36d43221` 0.9.253 (file holder, limits, expiry, 503 when the directory fails); 2d `5d259db5` 0.9.258 (early refusals drained); 2c `1a95ec19` 0.9.260 (IMAP `part`/`append`); T-22 `07a3422c` 0.9.262 (the rename, `bigfile/` directory); T-23 `516fae57` 0.9.263 (index in the database). [Plan](bigfile.md#use-it), [result and evidence](DONE.md#b32-status-close-out), [guide](../../docs/03-records-kv.md#bigfiles); [decision](DECISIONS.md#recorded-decisions). The Rust, PHP and Java clients do not carry bigfile (T-24).
   - Builds: a bus store of named big values in memory or a file, with `bigfile put|get|ls|rm`; Maintainers upload and download, allow-list principals download only; IMAP `part --bigfile` and `append --bigfile` use it
@@ -497,9 +497,9 @@ and no daemon change. A row that needs a format first proposes it for approval.
   - B.27d WhatsApp: deferred to R2.0 until a public HTTPS address is decided, [plan](../R2.0-Future/whatsapp.md)
   - B.27e Facebook Messenger: deferred to R2.0 until a public HTTPS address is decided, [plan](../R2.0-Future/messenger.md)
 
-- B.15 Moved to [R1.1](../R1.1/TODO.md#node-cleanup) by owner decision (Q299), 2026-11-01.
+- B.15 Moved to [R1.1](../R1.2/TODO.md#node-cleanup) by owner decision (Q299), 2026-11-01.
 
-- RT23 Moved to [R1.1](../R1.1/TODO.md#agent-capabilities) by owner decision (Q299), 2026-11-01.
+- RT23 Moved to [R1.1](../R1.2/TODO.md#agent-capabilities) by owner decision (Q299), 2026-11-01.
 
 - ✅ RT24 The bus on the bus: Landed as `bfeb5f58` (0.9.224): the settled read-only help/status/version/ls set is complete; AI CLI `ab_send` with ask `help` has component coverage only, with no end-to-end test. Management methods remain future scope. [Acceptance and original task detail](done/rt24-bus-close-out.md#acceptance-map); [current contract](../../docs/agents/bus.md#what-it-does).
 
@@ -577,7 +577,7 @@ Final Fable review of T0 `af1c7e06` ([issues](../issues/2026-11/2026-11-02.md), 
 - ✅ FR.I2 team 1: `src/web/web-face/records.md` describes the Events card (`0ffd8572`, no bump).
 - ✅ FR.A2 team 2: agent-log calls resolve the target with `b.entity` and answer `not_found` for an inactive record or User (`09018860`).
 - ✅ FR.A3 team 2 (with A4): `sub add` refuses a target that cannot admit `#bus`, and `#bus` itself; the bus guide says a Personal agent is no target (`4d0fb211`).
-  Letting Personal agents admit `#bus` was [№Q328](../R1.1/resolved.md#Q328), now [the Personal rules](../../docs/03-records.md#personal-and-shared).
+  Letting Personal agents admit `#bus` was [№Q328](../R1.2/resolved.md#Q328), now [the Personal rules](../../docs/03-records.md#personal-and-shared).
 - ✅ FR.D1 team 1: one name grammar through `protocol.ParseName`, with a shared vector for the Python and TypeScript helpers (`f32f605d`, 0.9.303).
 - ✅ FR.C1 team 2: one daemon-wide bucket groups dirty alert snapshots into transactions (`4b2610a5`).
   Alerts reach disk within about 100 ms; a clean stop flushes all. `dropped` stays admission-only and unchanged.

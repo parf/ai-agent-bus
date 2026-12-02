@@ -2,28 +2,12 @@
 
 ## Scope
 
-Not started. Discovery and observability, operations, additional storage
-backends and the peer registry, plus [runner backups](backups.md#backing-it-up) moved from R1. The release's own extensions — record-defined roles, federation chaining, locks, the key-value store, Resource records,
-method metadata, the runner, the client libraries and installable
-distribution — stayed in [R1](../R1.0-Release/README.md#scope); the tools
-stage is [R1.2](../R1.2/README.md#scope).
+1. The [Web Face AI assistant](ai-setup.md#web-face-chat) (T-34/T-73).
+2. [Streaming answers](streaming.md#streaming), paired with the assistant panel.
+3. [macOS as a first-class platform](../R1.0-Release/macos.md#macos), with [T-70 sockets](../R1.0-Release/macos.md#t-70-local-sockets-without-configuration), the T-71 team agent on the Mac, and the [MAC.3 sandbox plan](macos.md#mac3-sandbox).
+4. [Runner backups](backups.md#backing-it-up).
 
-| Topic | Canonical knowledge |
-|---|---|
-| Streaming answers (proposed) | [Streaming](streaming.md#streaming) |
-| Web Face AI setup chat (T-34, moved from R1) | [Chat scope](ai-setup.md#web-face-chat) |
-| Discovery and observability | [Discovery and observability](discovery.md#where-a-member-says-it-is) |
-| Runner hardening (M.14) | moved to R1.2 on 2026-11-06: [Runner hardening](../R1.2/runner-hardening.md#runner-hardening-proposal) |
-| Runner extensions moved from R1 | [Edges, named hosts and root runner](runner.md#edge-runners); [web additions](runner-web.md#useful-additions); [macOS sandbox](macos.md#mac3-sandbox) |
-| Agent capabilities (RT23) | [Proposal](agent-capabilities.md#proposal); [Q191](QUESTIONS.md#agent-capabilities) |
-| Node cleanup (B.15) | [Lasting bounds](node-cleanup.md#lasting-bounds) |
-| Runner backups | [Backup contract](backups.md#backing-it-up); [RT13 and RBK1](TODO.md#backups) |
-| Operations | [Operations](operations.md#reload) |
-| Calendar agent (CAL.1), Google and Apple calendar agents (CAL.2, CAL.3); not planned | [tasks](TODO.md#calendar) |
-| Storage backends | [Storage backends](storage.md#backends) |
-| Peer registry | [Registry sync](registry.md#registry-sync) |
-| MCP agents: `--mcp` answering a tools list, and the `mcp` tag (proposed) | [MCP agents](mcp-agents.md#mcp-agents) |
-| MCP latest revision (waiting for Codex and OpenCode) | [K.37](TODO.md#mcp-latest-revision); the rule is the [constitution's](../../docs/constitution.md#external-protocols) |
+## Planning
 
 Open choices are in [questions](QUESTIONS.md#open-questions); recorded choices
 are in [decisions](DECISIONS.md#recorded-decisions). Execution prerequisites

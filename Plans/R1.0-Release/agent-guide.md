@@ -107,7 +107,7 @@ note. Do not invent policies for the gaps below. The daemon subscription
 exercise follows Q325: revoking a source role after add still permits delivery,
 but revoking the creator's may-send to the target prevents delivery; target
 Allow is also checked on every send. App-helper exercises retain their current
-per-delivery recheck, pending [Q326 after 1.0](../R1.1/QUESTIONS.md#access-context). Optional subscription exercises wait for P3 and T-31d.
+per-delivery recheck, pending [Q326 after 1.0](../R1.2/QUESTIONS.md#access-context). Optional subscription exercises wait for P3 and T-31d.
 
 ### Single source and real runs
 
@@ -322,7 +322,7 @@ as a gap is a proposed place to resolve it, not evidence of a rule already there
   App helpers, including named `#eventlog`, currently recheck the creator's
   reach on every delivery, as the shared vectors' `revoked-source` and
   `revoked-target` cases assert. Whether they follow the daemon is
-  [Q326, post-1.0](../R1.1/QUESTIONS.md#access-context); keep their behavior
+  [Q326, post-1.0](../R1.2/QUESTIONS.md#access-context); keep their behavior
   unchanged and do not claim one general permission rule.
 
 - **Check may-send before forwarding for someone.** Decide whether the author's
@@ -402,7 +402,7 @@ Thus publish/subscribe alone does not promise retries, replay or deduplication.
 | Filters | Selector plus portable bounded regex is our profile; Redis channel glob matching differs. Describe the supported grammar, not generic broker interchangeability. |
 | Delivery | Shared subscriptions attempt each matching copy once and drop/count refusal or uncertainty; this fits an at-most-once-style forwarding profile, not Google's acknowledged redelivery model. An uncertain attempt may have arrived. |
 | Dedupe | No shared global event dedupe is promised: logwatch repeated arrivals and multiple matching subscriptions remain distinct copies. Redis also documents multiple delivery when channel and pattern subscriptions overlap; applications needing idempotent effects must handle that explicitly. |
-| Permission | Daemon `#bus` checks the SOURCE right once at creation. Every send still checks the creator's may-send to the target and the target's Allow ([Q325 decision](DECISIONS.md#recorded-decisions)). App emitters, including `#eventlog`, keep their per-delivery recheck unchanged ([shared vectors](../../src/testdata/subscriptions.json), `revoked-source` and `revoked-target`); changing them is [Q326, post-1.0](../R1.1/QUESTIONS.md#access-context). No general authorization rule is claimed. |
+| Permission | Daemon `#bus` checks the SOURCE right once at creation. Every send still checks the creator's may-send to the target and the target's Allow ([Q325 decision](DECISIONS.md#recorded-decisions)). App emitters, including `#eventlog`, keep their per-delivery recheck unchanged ([shared vectors](../../src/testdata/subscriptions.json), `revoked-source` and `revoked-target`); changing them is [Q326, post-1.0](../R1.2/QUESTIONS.md#access-context). No general authorization rule is claimed. |
 
 Recommendation: call this standard publish/subscribe with our documented
 send-once subscription profile. Keep naming, filters and delivery unchanged;

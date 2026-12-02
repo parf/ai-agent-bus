@@ -73,7 +73,7 @@
   - Home: [verification](../../CLAUDE.md#verification).
 - **The agent-author guide plan is approved with the owner's changes** (Q324) — owner, 2026-11-02. Audience: a developer who already knows how the daemon works. It opens with three ways to run an agent (the CLI tool, the runner, your own process), with a diagram and one page each carrying the same tested time-service example. Then three tiers: absolute minimum (help; one request, one answer), suggested (status first, Configuration vs Secret, event levels in the agent's own log, state and KV, refusals, send once, restart-safe, graceful stop), and more (ack and done, optional roles, locks, bigfile, the standard publish/subscribe pattern, may-send). It leaves out what the bus handles: tokens, enrolment, protocol checks.
   - Home: [agent guide plan](agent-guide.md).
-- **An event subscription is authorized once, when it is created** (Q325) — owner, 2026-11-02: "daemon do not care about app roles; ignore; - yes creation time only". For the daemon's `#bus` agent logs (T-29), the right to read the source log is checked when the subscription is created, not again; ordinary delivery admission to the target still applies to each send. Whether the shared helpers follow was [№Q326](../R1.1/resolved.md#Q326); which do is [subscriptions § source check](../../docs/agents/subscriptions.md#source-check).
+- **An event subscription is authorized once, when it is created** (Q325) — owner, 2026-11-02: "daemon do not care about app roles; ignore; - yes creation time only". For the daemon's `#bus` agent logs (T-29), the right to read the source log is checked when the subscription is created, not again; ordinary delivery admission to the target still applies to each send. Whether the shared helpers follow was [№Q326](../R1.2/resolved.md#Q326); which do is [subscriptions § source check](../../docs/agents/subscriptions.md#source-check).
   - Home: [shared subscriptions](../../docs/agents/subscriptions.md).
 - **Client libraries get event-log support in 1.0.0** (Q322) — owner, 2026-11-02: "agree". An example per client, shared test cases and a subscribe helper only where needed, after the T-29 daemon parts.
   - Home: [clients and agent events](../issues/done/2026-11/2026-11-02-client-api-audit.md).
@@ -84,7 +84,7 @@
 - **Agent events are in R1, unified with `#eventlog`** (Q312) — owner, 2026-11-02: "review our eventlog; try to unify systems … daemon itself "bus" agent should provide … agent's logs subscriptions similar to eventlog", then "go … good sane web presentation, few recent lines + expand". One model and verb set for both; the daemon keeps each agent's log and its subscriptions; the web shows a few recent lines per agent with an expand. Plan and estimate: T-29.
   - Home: [agent events](agent-events/README.md#levels).
 - **Runner web RW4 (stale last observation) and RW8 (per-setting saved vs applied) leave R1** (Q311) — owner, 2026-11-02: "ideally just ignore; our values are ~ good enough for most cases". Parked in R1.1 with RW10–RW17, low priority.
-  - Home: [runner web additions](../R1.1/TODO.md#runner-web-additions).
+  - Home: [runner web additions](../R1.2/TODO.md#runner-web-additions).
 - **Protocol stays 1 until the 1.0.0 release; wire changes before it amend protocol 1** — owner, 2026-11-02: "until R1 - do not raise protocol version; just update old one". The rule that a wire change raises the protocol number applies from 1.0.0 on.
   - Home: [daemon API stability](../../docs/09-daemon-api.md#protocol-version).
 - **The "no such data" refusal kind is `not_found`, renamed from `unknown` before 1.0** (Q304) — owner, 2026-11-01; a missing endpoint stays `no_route`. Renaming after 1.0 would be a breaking change.
@@ -106,7 +106,7 @@
 - **Key-value limits are what ships: signed 64-bit integers and 512 KiB values** (Q297) — owner, 2026-11-01: "agree"; the docs were corrected, behaviour untouched. The earlier unenforced 2^62 and 128 KiB targets are dropped.
   - Home: [key-value rules](../../docs/03-records-kv.md#rules).
 - **Agent status is seen on the agent's own page; no mass polling** (Q191) — owner, 2026-11-01: "go to agent own page to see status, = no mass polling". `ab_ls` shows no status; the web offers restart on `failed` only. RT23 itself moved to R1.1 (Q299).
-  - Home: [agent capabilities](../R1.1/agent-capabilities.md#proposal).
+  - Home: [agent capabilities](../R1.2/agent-capabilities.md#proposal).
 - **The protocol card lives in both places** (Q183) — owner, 2026-11-01: "agree"; the MCP instructions hold the minimum, which cannot be skipped, and a short doc holds the rest, read when needed.
   - Home: [shorter prompts](short-prompts.md#proposal).
 - **Message style is guidance in the protocol card only** (Q184) — owner, 2026-11-01; no size hint from the face.
@@ -298,7 +298,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 - ✅ RD118 The runner answers `status` itself when what it sees decides it: `starting`, `stopping` or `failed` (a crashed, refused or unconfigured agent). While the agent runs, `status` goes to the script, or answers `unsupported: status` under `--no-asks`
   - Why: owner, 2026-10-26: "runner answers status itself (starting, failed from what it sees) - yes - WHEN it can"
   - Date: 2026-10-26
-  - Home: [RT25](TODO.md#bundled-agents) and [Q191 policy](../R1.1/agent-capabilities.md#proposal)
+  - Home: [RT25](TODO.md#bundled-agents) and [Q191 policy](../R1.2/agent-capabilities.md#proposal)
 
 - ✅ RD117 Every agent kind handles asks in one shape: the ask first, `unsupported: <ask>` for one it does not handle, the normal flow only without an ask. Existing agents are rewritten, with no compatibility layer; `--no-asks` on `agent-bus run` and `"asks": "none"` in a package let any shell script run unchanged, answered `unsupported` for every ask metadata cannot answer
   - Why: owner, 2026-10-26: "want to have uniform design for all kinds of agents … there are no old scripts yet, we will rewrite them all … optionally a special flag to auto answer all AGENT_BUS_ASK as unsupported; this way we can use any shell script w/o any changes/wrappers"
@@ -308,7 +308,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 - ✅ RD116 For an ask, the runner answers from package metadata when it can. An ask it cannot answer from metadata, `status` included, goes to the script as `AGENT_BUS_ASK=<ask>` with empty input, never refused or dropped; `help: native` still sends the help asks to the script
   - Why: owner, 2026-10-26: "answering from metadata = good; if we can - we can answer; however if we can['t] - we should pass AGENT_BUS_ASK=<ask> and empty input"
   - Date: 2026-10-26
-  - Home: [package help](../../docs/runner/configuration.md#package-help) and [Q191 policy](../R1.1/agent-capabilities.md#proposal), pending the change
+  - Home: [package help](../../docs/runner/configuration.md#package-help) and [Q191 policy](../R1.2/agent-capabilities.md#proposal), pending the change
 
 - ✅ RD115 An AI CLI session started without `--descr` describes itself as `<runtime> <cwd>` (`claude /usr/local/src/ai-agent-bus`), refreshed at each start; a purpose set by `--descr` or edited on the web stays until replaced
   - Why: owner, 2026-10-26: "upon start all ab-* ai-cli starters should add CWD as description \"$name $CWD\""; keeps J12, which stopped resumes from erasing a purpose
@@ -353,7 +353,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 - ✅ RD110 Stale session records are removed from a reviewed list, and old build caches, crash dumps, release versions and logs are cleaned with a lasting bound (settles №Q189)
   - Why: owner, 2026-10-20: "yes & make sure not to keep old junk versions and logs - clean it up - last time we had 100gb+ of junk"
   - Date: 2026-10-20
-  - Home: [B.15](../R1.1/TODO.md#node-cleanup)
+  - Home: [B.15](../R1.2/TODO.md#node-cleanup)
 
 - ✅ RD106 Claude sessions load the bus channel as a published plugin, allowed through `--channels`, never through `--dangerously-load-development-channels`; no launcher keystroke answering and no channel-free fallback (settles №Q185)
   - Why: owner, 2026-10-20: "we are going to release this so #2 and #3 not for us = do #1"
@@ -394,7 +394,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 - ✅ RD99 The runner's `status` adds how each agent runs, its sandbox and limits, and a memory-only lifecycle snapshot: start times and the last exit, with no counters or history
   - Why: the owner found the live runner page "clearly incomplete"; Claude B chose the fields with Codex, for the owner's review
   - Date: 2026-10-18
-  - Home: [runners in the web face, RW11](../R1.1/TODO.md#runner-web-additions); the fields land in [reading status](../../docs/runner/operations.md#reading-status) with the code
+  - Home: [runners in the web face, RW11](../R1.2/TODO.md#runner-web-additions); the fields land in [reading status](../../docs/runner/operations.md#reading-status) with the code
 
 - ✅ RD98 The Telegram agent is the Slack agent's twin: its methods, keywords, forms and subscriptions wherever Telegram allows
   - Why: owner instruction, built by OpenCode with Claude B answering its questions
@@ -906,11 +906,11 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 - FileScan and DBSync decisions, moved from [R1.1 decisions](../R1.1/DECISIONS.md#recorded-decisions) on 2026-11-11 with their plans; questions keep their R1.1 records.
 
 - **Q355 FileScan's first root is `/home/parf/src/mdhouse` for `#filescan/mdhouse` on the user-account runner, controlled by mdhouse as Maintainer** — Owner, 2026-11-06.
-  - Home: [resolved](../R1.1/resolved.md#Q355).
+  - Home: [resolved](../R1.2/resolved.md#Q355).
 - **Q372–Q375 FileScan gets a finite `sync` on on-demand instances only: a bounded call that resumes, removal of files gone from the folder, `max_per_scan` as the run bound** — Owner, 2026-11-06.
-  - Home: [resolved](../R1.1/resolved.md#Q372), [on-demand sync](filescan.md#on-demand-sync).
+  - Home: [resolved](../R1.2/resolved.md#Q372), [on-demand sync](filescan.md#on-demand-sync).
 - **Q334, Q305–Q310, Q314–Q320 Build FileScan and DBSync: shared core, replay the existing base by default, system paths allowed, MySQL and PostgreSQL first** — Owner, 2026-11-05.
-  - Home: [resolved](../R1.1/resolved.md#Q334).
+  - Home: [resolved](../R1.2/resolved.md#Q334).
 - **FileScan host boundary** — Owner, 2026-11-05 (Q308).
   - Home: [host and sandbox](filescan.md#host-and-sandbox).
 - **FileScan watch roots are the node owner's** — #ab-dir, 2026-11-05 (replaces the record Owner setting `dir`).

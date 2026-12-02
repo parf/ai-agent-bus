@@ -2,7 +2,7 @@
 
 ## Scope
 
-Stage extensions are proposed, not started. Catalogue entries built ahead
+Completed work is marked in [TODO](TODO.md#objective) and [DONE](DONE.md#mcp-call). Catalogue entries built ahead
 of the stage are marked in [the catalogue](services.md#the-catalogue). Tools build on the preceding stage. Catalogue entries should work as ordinary agents; other stage extensions may need daemon changes.
 
 | Topic | Canonical knowledge |
@@ -20,6 +20,22 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | Voice agent | [Voice agent](voice-agent.md#voice-agent), with the owner's credit-union sample |
 | Asana and Linear | [Work trackers](trackers.md#work-trackers) |
 | Catalogue image | [Catalogue image](image.md#the-image) |
+| Windows CLI client | [Plan](windows-cli.md#windows-cli-client) and [WIN.1–WIN.3](TODO.md#windows-cli-client) |
+| MCP agents | [Plan](mcp-agents.md#mcp-agents) and [K.46](TODO.md#mcp-agents) |
+| Storage backends | [Backend contract](storage.md#backends) and [K.1.2](TODO.md#storage-acceptance) |
+| Peer registry | [Registry sync](registry.md#registry-sync) |
+| Dashboard extensions | [Dashboard extensions](discovery.md#dashboard-extensions) |
+| Discovery and operations | [Discovery and observability](discovery.md#where-a-member-says-it-is), [operations](operations.md#reload) |
+| Runner extensions, runner web and root runner | [Extensions](runner.md#edge-runners), [web additions](runner-web.md#useful-additions), [root runner](root-runner.md#what-the-starter-is-today) |
+| Agent capabilities (RT23) | [Proposal](agent-capabilities.md#proposal) and [task](TODO.md#agent-capabilities) |
+| Agent images and versions | [Images](agent-images.md#rules), [versions](agent-versions.md#rules) |
+| Agents split | [AS.1](TODO.md#agents-split) |
+| Node cleanup (B.15) | [Lasting bounds](node-cleanup.md#lasting-bounds) |
+| Calendar and Alexa | [Calendar](TODO.md#calendar), [Alexa](TODO.md#alexa) |
+| AI agent methods (T-36) | [Task](TODO.md#ai-agent-methods) |
+| MCP latest revision and MCP call | [K.37](TODO.md#mcp-latest-revision), [T-54](DONE.md#mcp-call) |
+| IMAP large transfer (B.31) | [Plan](imap-large-transfer.md#help-text) and [task](TODO.md#imap-large-transfer) |
+| Visitor IP on web-face edits | [Dependency](TODO.md#dependencies) |
 
 Open choices are in [questions](QUESTIONS.md#open-questions); recorded choices are in [decisions](DECISIONS.md#recorded-decisions).
 Execution prerequisites are in [TODO](TODO.md#objective).

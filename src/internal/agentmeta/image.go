@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// Image caps (Plans/R1.1/agent-images.md#rules): the bytes alone do not bound
+// Image caps (Plans/R1.2/agent-images.md#rules): the bytes alone do not bound
 // the decoded size, so the header's width and height are bounded too.
 const (
 	ImageMaxBytes  = 256 << 10

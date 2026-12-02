@@ -41,7 +41,7 @@ These are many tools and should feel like one set. What makes them one is the
 | how it is addressed | a name and an inbox, `#template/instance@realm` where there are several copies ([identity § names](../../docs/01-identity-and-authority.md#names)) |
 | who may call it | the record's ACL, applied by the daemon before delivery ([identity § acl](../../docs/02-access.md#acl)) |
 | what it needs | `env.dist`, the declared surface — which is also what makes an upload checkable and says whether an instance is required at all ([runner § the three env layers](../R1.0-Release/runner-implementation.md#the-three-env-layers)) |
-| what it costs | counters per (principal, agent), the same pair everywhere ([discovery § stats](../R1.1/discovery.md#stats)) |
+| what it costs | counters per (principal, agent), the same pair everywhere ([discovery § stats](discovery.md#stats)) |
 | what it is | the version it answers with, when that arrives ([TODO R1.1](../R1.1/TODO.md#todo-r11)) |
 | **how it fails** | **an upstream refusing is an answer, not a failure.** A rate limit or a provider error comes back as the reply, as it was given; no reply is reserved for the **tool itself** being broken. Otherwise every caller learns two error channels and guesses which one it is in |
 

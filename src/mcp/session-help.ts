@@ -18,7 +18,7 @@ export async function answerSessionAsk(bus: Bus, e: Envelope, env: NodeJS.Proces
       ? JSON.stringify({ description, version, tags, runtime, cwd, body_formats: ["text"], methods: {}, config: {}, secrets: [], asks: ["help", "help-config", "help-secret", "help-json", "mcp"] })
       : `${description}\nRuntime: ${runtime}\nCWD: ${cwd}\nTags: ${tags.join(", ") || "none"}`;
   }
-  // The runtime's picture (Plans/R1.1/agent-images.md#how-the-web-gets-it); an unknown runtime has none.
+  // The runtime's picture (Plans/R1.2/agent-images.md#how-the-web-gets-it); an unknown runtime has none.
   const image: Record<string, () => string> = Object.hasOwn(sessionImages, runtime) ? { image: () => sessionImages[runtime]! } : {};
   const body = dispatchAsk(e.ask, () => help, { "help-config": () => "none", "help-secret": () => "none", ...image })!;
   const target = e.reply_to ?? { name: e.from, topic: e.topic, tag: e.tag };

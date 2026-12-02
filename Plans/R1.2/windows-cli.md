@@ -1,6 +1,6 @@
 # Windows CLI client
 
-📌 **TL;DR:** A Windows client edition: the `agent-bus` CLI over pinned HTTPS, and `ab-claude`, `ab-codex` and `ab-opencode` launchers written in Go as one module meant for every OS. No daemon, runner, sandbox, keeper or `run`, and no bun on Windows. About 43 working days in two parts (CLI 5, Go launchers and face 38), proved by a cross-build in every gate and a Windows CI job. R1.1; the Linux and macOS switch to the Go client is [R1.2](../R1.2/TODO.md#go-only-client). Owner answers of 2026-10-30 are in [decisions](DECISIONS.md#recorded-decisions); the open choice is [Q268](QUESTIONS.md#open-questions).
+📌 **TL;DR:** A Windows client edition: the `agent-bus` CLI over pinned HTTPS, and `ab-claude`, `ab-codex` and `ab-opencode` launchers written in Go as one module meant for every OS. No daemon, runner, sandbox, keeper or `run`, and no bun on Windows. About 43 working days in two parts (CLI 5, Go launchers and face 38), proved by a cross-build in every gate and a Windows CI job. R1.2, with the [Linux and macOS switch to the Go client](TODO.md#go-only-client). Owner answers of 2026-10-30 are in [decisions](DECISIONS.md#recorded-decisions); the answer to [Q268](QUESTIONS.md#windows-cli) is recorded.
 
 ## Why
 
@@ -100,7 +100,7 @@ Reaching the bus in Go reuses the CLI's client, so the face and the launcher gai
 | Docs | 1.5 |
 | Total | 38 (32 to 50) |
 
-Two risks inside it. The face today uses the TypeScript MCP SDK, so the Go face either hand-writes the stdio protocol it needs (initialize, tools, resources and the Claude channel notification) or takes a Go SDK that meets the revision in use: [Q268](QUESTIONS.md#open-questions). And a Go face and a TypeScript face would both exist until the R1.2 switch, so a tool change before then lands twice.
+Two risks inside it. The face today uses the TypeScript MCP SDK, so the Go face either hand-writes the stdio protocol it needs (initialize, tools, resources and the Claude channel notification) or takes a Go SDK that meets the revision in use: [Q268](QUESTIONS.md#windows-cli). And a Go face and a TypeScript face would both exist until the R1.2 switch, so a tool change before then lands twice.
 
 ### Rejected alternative: limited launchers on bun
 
@@ -108,7 +108,7 @@ The compiled `agent-bus-ts.exe` with the parts that cannot work on Windows remov
 
 ### R1.2: Linux and macOS move to the Go client
 
-Linux and macOS keep bun until then. The switch is R1.2 work, [Go-only client on Linux and macOS](../R1.2/TODO.md#go-only-client): the `ab-*` shims and the Claude channel plugin call the Go binaries, `agent-bus-ts` stays for the web face only, and the launcher tests and smokes run against the Go module. About 10 days plus a soak on this team's own windows, after the Windows module exists. It does not touch R1.
+Linux and macOS keep bun until then. The switch is R1.2 work, [Go-only client on Linux and macOS](TODO.md#go-only-client): the `ab-*` shims and the Claude channel plugin call the Go binaries, `agent-bus-ts` stays for the web face only, and the launcher tests and smokes run against the Go module. About 10 days plus a soak on this team's own windows, after the Windows module exists. It does not touch R1.
 
 ## What stays out
 
@@ -147,4 +147,4 @@ The CLI part is 5 days, down from 6: no state directory and no file-name encodin
 
 ## Release
 
-R1.1, owner-moved 2026-10-30, the Go launchers with the CLI. R1's 11-04 date holds: nothing here is in R1's critical path, and the shared files (`internal/proctitle`, `package.sh`) are the ones [MAC.1](../R1.0-Release/macos.md#mac1-client-and-runner-on-macos) already touched. Acceptance is in [WIN.1](TODO.md#windows-cli-client) to WIN.3.
+R1.2 since 2026-12-02. The owner moved the Go launchers with the CLI to R1.1 on 2026-10-30. R1's 11-04 date holds: nothing here is in R1's critical path, and the shared files (`internal/proctitle`, `package.sh`) are the ones [MAC.1](../R1.0-Release/macos.md#mac1-client-and-runner-on-macos) already touched. Acceptance is in [WIN.1](TODO.md#windows-cli-client) to WIN.3.

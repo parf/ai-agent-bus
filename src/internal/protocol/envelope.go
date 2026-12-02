@@ -341,7 +341,7 @@ const (
 	AskHelpConfig = "help-config"
 	AskHelpSecret = "help-secret"
 	AskHelpJSON   = "help-json"
-	AskImage      = "image" // the agent's picture, in base64 (Plans/R1.1/agent-images.md#how-the-web-gets-it)
+	AskImage      = "image" // the agent's picture, in base64 (Plans/R1.2/agent-images.md#how-the-web-gets-it)
 )
 
 // What a full queue does, declared per record, inboxes included.

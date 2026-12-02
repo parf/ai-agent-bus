@@ -41,23 +41,26 @@ Bundled integrations and the composed RAG app have their own [scope](R1.0-Releas
 
 ## R1.1
 
-**Operations, observability and storage proposals.** R1.1 has no open implementation scope until the owner opens it; current missing parts and fixes continue on 1.0.x ([scope decision](R1.1/QUESTIONS.md#scope)). The [plan](R1.1/README.md#scope) retains operations, storage, backups and peer-registry proposals; new identity and encryption wait in [R2.0](#r20).
+**Web Face AI assistant, streaming, macOS and runner backups.** See the [R1.1 scope](R1.1/README.md#scope).
 
-| Major change from MVP | Proposed result | Owning design |
+| Major change from R1 | Proposed result | Owning design |
 |---|---|---|
-| Richer operations | Health, load history, deployment controls and record origin extend the MVP's current-state view | [Dashboard extensions](R1.1/discovery.md#dashboard-extensions), [reload](R1.1/operations.md#reload) |
+| Web Face AI assistant | Use an AI session from the dashboard | [Web Face chat](R1.1/ai-setup.md#web-face-chat) |
 | Streamed answers | Long answers can stream once their protocol contract is agreed | [Streaming](R1.1/streaming.md#streaming) |
+| macOS support | Use the bus on macOS | [macOS plan](R1.0-Release/macos.md#macos) |
 | Deployment recovery | Recover deployment configuration from an encrypted backup | [Backup contract](R1.1/backups.md#backing-it-up) |
-| Peer registry | Peer nodes can exchange registry records | [Peer registry](R1.1/registry.md#registry-sync) |
-
-Peer authenticity and clocks moved to [R1.3](R1.3/QUESTIONS.md#peer-registry); moving the whole registry plan remains an open choice there. Encrypted delivery to absent receivers and authorization freshness are [future auth choices](R2.0-Future/QUESTIONS.md#access-context).
 
 ## R1.2
 
-**Make the platform useful out of the box with a catalogue of ordinary agents.** Where R1 and R1.1 build the operating mechanisms, R1.2 proposes tools that use them, adds the catalogue to the image and improves agent-to-agent and person-facing workflows. Stage extensions are not started; catalogue entries already built are marked in the catalogue. Entries use the ordinary agent interface, while other extensions may require daemon work ([R1.2 scope](R1.2/README.md#scope), [prerequisites](R1.2/TODO.md#objective)).
+**Make the platform useful out of the box with a catalogue of ordinary agents.** R1.2 proposes tools that use the operating mechanisms, adds the catalogue to the image and improves agent-to-agent and person-facing workflows. Stage extensions are not started; catalogue entries already built are marked in the catalogue. Entries use the ordinary agent interface, while other extensions may require daemon work ([R1.2 scope](R1.2/README.md#scope), [prerequisites](R1.2/TODO.md#objective)).
 
 | Major change from R1.1 | Proposed result | Owning design |
 |---|---|---|
+| Windows CLI client | Run the Go client and its launchers on Windows | [Windows CLI](R1.2/windows-cli.md#windows-cli-client) |
+| MCP agents | Discover agents that answer with an MCP tools list | [MCP agents](R1.2/mcp-agents.md#mcp-agents) |
+| Additional storage backends | Select MySQL or PostgreSQL as an alternative to SQLite | [Backends](R1.2/storage.md#backends) |
+| Richer operations | Health, load history, deployment controls and record origin extend the MVP's current-state view | [Dashboard extensions](R1.2/discovery.md#dashboard-extensions), [reload](R1.2/operations.md#reload) |
+| Peer registry | Peer nodes can exchange registry records | [Peer registry](R1.2/registry.md#registry-sync) |
 | Runner hardening | Deferred runner safety and isolation work | [Hardening proposal](R1.2/runner-hardening.md#runner-hardening-proposal), moved from R1.1 |
 | Additional chat integrations | Discord and Google Chat; Google Chat requires a corporate Workspace account | [Discord](R1.2/discord.md#discord-agent-b27a), [Google Chat](R1.2/google-chat.md#google-chat-agent-b27b) |
 | **Bundled useful agents** | Teams can deploy existing tools instead of first writing every integration themselves | [Catalogue](R1.2/services.md#the-catalogue) |
@@ -67,7 +70,7 @@ Peer authenticity and clocks moved to [R1.3](R1.3/QUESTIONS.md#peer-registry); m
 | Registry housekeeping | Incidental records can expire while deliberately retained and actively served records remain | [Record lifetime](R1.2/records.md#how-long-a-record-lives) |
 | Reaching people | Contact preferences and ordinary delivery agents can route messages and operational alerts to humans | [Contact routes](R1.2/people.md#how-to-reach-a-person), [alerting](R1.2/services.md#the-bus-watching-itself) |
 
-Catalogue selection, shared-state authority and contact visibility still have [open choices](R1.2/QUESTIONS.md#open-questions). The separate upstream integration request remains an [external dependency](R1.2/README.md#external-dependency).
+Peer authenticity and clocks are open in [R1.3](R1.3/QUESTIONS.md#peer-registry). Catalogue selection, shared-state authority and contact visibility still have [open choices](R1.2/QUESTIONS.md#open-questions). The separate upstream integration request remains an [external dependency](R1.2/README.md#external-dependency).
 
 ## R1.3
 

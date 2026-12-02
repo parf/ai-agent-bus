@@ -146,7 +146,7 @@ def normalize_tags(tags):
     return sorted(normalized)
 
 
-# An agent's image: the same rules as internal/agentmeta/image.go (Plans/R1.1/agent-images.md#rules).
+# An agent's image: the same rules as internal/agentmeta/image.go (Plans/R1.2/agent-images.md#rules).
 IMAGE_MAX_BYTES = 256 << 10
 IMAGE_MAX_PIXELS = 512
 

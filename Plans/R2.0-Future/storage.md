@@ -1,7 +1,7 @@
 # Storage alternatives
 
 The [constitution](../../docs/constitution.md#persistence-and-loading) owns current
-storage direction; [R1.1 storage](../R1.1/storage.md#backends) owns additional backends.
+storage direction; [R1.1 storage](../R1.2/storage.md#backends) owns additional backends.
 The encryption, replication and runner-storage proposals below remain future
 work; they are not prerequisites for that release.
 
@@ -9,7 +9,7 @@ work; they are not prerequisites for that release.
 
 The earlier adapter-based database proposal is split between
 [0.7 storage work](../done/R0.8-MVP/0.7.0-TODO.md#storage-and-identity) and
-[R1.1 adapters](../R1.1/storage.md#backends).
+[R1.1 adapters](../R1.2/storage.md#backends).
 
 Built storage is defined in [setup § storage](../../docs/administration.md#storage).
 The [0.7 plan](../done/R0.8-MVP/0.7.0-TODO.md#storage-and-identity) replaces that backend.
@@ -34,7 +34,7 @@ provides it and how failover works. Required boundaries:
 
 | | |
 |---|---|
-| **it is a copy of one node, not peer sync** | peers are separate daemons that exchange **registry records through git**, newer wins per entry ([registry § registry sync](../R1.1/registry.md#registry-sync)). This is the same node's data on a second box, for taking over — two different problems that would otherwise both be called replication |
+| **it is a copy of one node, not peer sync** | peers are separate daemons that exchange **registry records through git**, newer wins per entry ([registry § registry sync](../R1.2/registry.md#registry-sync)). This is the same node's data on a second box, for taking over — two different problems that would otherwise both be called replication |
 | **it is not AUTH's replicas either** | those are **signed generations**, and a replica is trusted because the signature is, not because it was copied ([AUTH role § bundle](auth.md#bundle)). Copying cannot produce authority |
 | **and locks stay out of it** | they are live state, deliberately not persisted, and a lock that survived onto a standby would be a claim about processes that are not there ([messaging § shared locks](../R1.0-Release/done/locks.md#shared-locks)). Replication carries what is durable, which is what makes *durable* worth stating |
 

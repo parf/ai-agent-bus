@@ -16,7 +16,7 @@ job, without a database of its own beside the bus.
 |---|---|
 | Who | the record's Owner, Maintainers and own Agent — the same authority as its [private values](../../../docs/constitution.md#-private-values) and its [shared locks](locks.md#shared-locks) (Q107) |
 | Three kinds | string, int and JSON, each its own table and namespace (owner, 2026-09-30). The owner's call families — `kv_get`, `kv_int_get`, `kv_json_get` and so on — are one verb with a kind on every face: `kv get --int` on the CLI, `ab_kv_get` with `kind` in MCP |
-| Where it lives | the daemon's own state, behind the same persistence ports as everything else it stores: SQLite first, the other [backends](../../R1.1/storage.md#backends) as they serve the rest |
+| Where it lives | the daemon's own state, behind the same persistence ports as everything else it stores: SQLite first, the other [backends](../../R1.2/storage.md#backends) as they serve the rest |
 
 **Atomic is the whole point of it.** Two workers reading, deciding and writing
 back cannot divide a list between them; an `add`, an `inc` or a `shift` can,

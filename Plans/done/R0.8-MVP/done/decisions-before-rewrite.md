@@ -96,7 +96,7 @@ Dated where it matters; the runner split and what it touched is 2026-09-11.
 | MCP tool info stored raw, shape-checked | [services § service and template](../../../../docs/03-records-agent.md#agent-templates) |
 | Destructive methods are a hint in the description, enforced by nobody | [services § service and template](../../../../docs/03-records-agent.md#agent-templates) |
 | Topics are first-class records; kind, TTL, bound, overflow declared at creation | [services § topics](../../../../docs/03-records-channel.md#the-two-channel-kinds) |
-| Peer registry sync is git push/pull on start; newer record wins per entry | [services § registry sync](../../../R1.1/registry.md#registry-sync) |
+| Peer registry sync is git push/pull on start; newer record wins per entry | [services § registry sync](../../../R1.2/registry.md#registry-sync) |
 | Chaining queries an upstream, never replicates it | [overview § chaining](../../../R1.0-Release/federation.md#chaining) |
 | Per-agent queue on start; the address outlives the process | [messaging § inbox queues](../../../../docs/04-messaging.md#inbox-queues) |
 | `send` to a known receiver, `publish` to a topic, `consume` your own queue | [messaging § verbs](../../../../docs/04-messaging.md#verbs) |
@@ -152,7 +152,7 @@ Dated where it matters; the runner split and what it touched is 2026-09-11.
 | Deleting a served record forgets the name and cannot stop the process, which re-registers if it restarts | [services § how long a record lives](../../../R1.2/records.md#how-long-a-record-lives) |
 | One owner, exactly one user: *whose is this?* needs one answer, and an expression can match many or none | [identity § ownership](../../../../docs/01-identity-and-authority.md#ownership) |
 | The maintainer is a group and may change the ACL except its owner entry; only the owner moves ownership | [identity § ownership](../../../../docs/01-identity-and-authority.md#ownership) |
-| A member states its hostname at registration: stated never observed, a label never an input, one entry per member | [discovery § where a member says it is](../../../R1.1/discovery.md#where-a-member-says-it-is) |
+| A member states its hostname at registration: stated never observed, a label never an input, one entry per member | [discovery § where a member says it is](../../../R1.2/discovery.md#where-a-member-says-it-is) |
 | A backup is `runner/` and nothing else: `service.d` is a checkout that can be fetched again | [runner § backing it up](../../../R1.1/backups.md#backing-it-up) |
 | One encrypted archive, and the key is the operator's — never the daemon's | [runner § backing it up](../../../R1.1/backups.md#backing-it-up) |
 | `services.json` lists every **installed** service, not every started one, and holds the host's options beside them | [runner § the list of what is installed](../../../R1.0-Release/runner-implementation.md#the-list-of-what-is-installed) |
@@ -282,7 +282,7 @@ Dated where it matters; the runner split and what it touched is 2026-09-11.
 | A newcomer with no balance cannot reach `pay` | owner | [future/billing.md](../../../R2.0-Future/billing.md#billing-role--future) |
 | Direct talk bypasses billing | owner | [future/billing.md](../../../R2.0-Future/billing.md#billing-role--future) |
 | `authorized_keys` regeneration would drop the setup-installed token key | owner | [AUTH role § SSH admin](../../../R2.0-Future/auth.md#ssh-admin) |
-| Peer sync trusts unsigned records; no clock authority for "newer wins" | owner | [services § registry sync](../../../R1.1/registry.md#registry-sync) |
+| Peer sync trusts unsigned records; no clock authority for "newer wins" | owner | [services § registry sync](../../../R1.2/registry.md#registry-sync) |
 | How a queued body is decrypted by a receiver that was not present when it was sent | owner, with the MVP | [access § encrypted sessions](../../../../docs/02-access.md#trust-boundary) |
 | What carries a service's method information | owner, with the MVP faces | [services § service and template](../../../../docs/03-records-agent.md#agent-templates) |
 | What else lives in the store, and whether RocksDB replaces it — holding the daemon's and the runner's data encrypted and replicating itself, linked in or a unit of its own | owner | [setup § storage](../../../../docs/administration.md#storage) |

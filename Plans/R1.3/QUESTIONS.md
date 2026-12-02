@@ -28,7 +28,7 @@ the rule; where that statement lives and what checks it is not settled.
 <a id="Q5"></a>
 
 - ❓ Q5 Peer sync trusts unsigned records and has no clock authority
-  - Context: a peer can push an unsigned record for any name, and "newer wins" compares clocks that are not synchronised ([registry § registry sync](../R1.1/registry.md#registry-sync))
+  - Context: a peer can push an unsigned record for any name, and "newer wins" compares clocks that are not synchronised ([registry § registry sync](../R1.2/registry.md#registry-sync))
   - Settled by: the owner
   > 💬 👤parf elaborate
   >
@@ -41,8 +41,8 @@ the rule; where that statement lives and what checks it is not settled.
 <a id="Q367"></a>
 
 - ❓ Q367 Does the whole peer registry move to R1.3 with its trust question (№Q5)
-  - Context: №Q5 moved here on 2026-11-06 (owner). The registry plan ([registry sync](../R1.1/registry.md#registry-sync)) and its row in the R1.1 [dependencies](../R1.1/TODO.md#dependencies) still sit in R1.1 and wait on №Q5 for record authenticity and clock authority, so the plan and its blocking question are in two stages
+  - Context: №Q5 moved here on 2026-11-06 (owner). The registry plan ([registry sync](../R1.2/registry.md#registry-sync)) and its row in the R1.2 [dependencies](../R1.2/TODO.md#dependencies) moved to R1.2 on 2026-12-02 and wait on №Q5 for record authenticity and clock authority, so the plan and its blocking question are in two stages
   - Settled by: the owner
-  - ( ) Move the whole peer registry to R1.3: `registry.md`, its TODO row and its scope row follow №Q5, and R1.1 keeps none of it 🌟
-  - ( ) Only №Q5 moves: the registry plan stays in R1.1 as work blocked on a question in R1.3 ⭐
-  > 💡👾 Move it all: the registry cannot be built until №Q5 is answered, and R1.1 has no open scope until the owner opens it ([№Q136](../R1.1/QUESTIONS.md#scope)), so one stage should hold the plan and its question.
+  - ( ) Move the whole peer registry to R1.3: `registry.md`, its TODO row and its scope row follow №Q5, and R1.2 keeps none of it 🌟
+  - ( ) Only №Q5 moves: the registry plan stays in R1.2 as work blocked on a question in R1.3 ⭐
+  > 💡👾 Move it all: the registry cannot be built until №Q5 is answered, so one stage should hold the plan and its question.

@@ -95,7 +95,7 @@ re-registering when it starts.
 
 **The health checker ignores both**, because both are declared: a record that
 was turned off on purpose is not one that failed
-([health checker](../R1.1/discovery.md#health-checker)). What the checker reports
+([health checker](discovery.md#health-checker)). What the checker reports
 is observed, what this verb writes is stated, and a listing that cannot tell
 them apart cannot answer *did this break, or did you mean it*.
 
@@ -109,7 +109,7 @@ state, and an owner reaching for one is reaching for `down`.
 
 That keeps the axis clean. A **declared** state is a decision somebody made and
 the registry holds; **observed** is what the health checker concluded
-([health checker](../R1.1/discovery.md#health-checker)); and this is neither —
+([health checker](discovery.md#health-checker)); and this is neither —
 it is the service answering for itself, in the moment, and gone the moment it
 is true again. A record that could be marked briefly-down would be a third
 thing to keep in step with the other two, and stale the second nobody updated
@@ -149,7 +149,7 @@ its whole wait on silence and learning nothing at the end of it.
 restarting from crashed from between two reads, and claims none of them. All
 three mean nobody will answer this moment, which is the only thing the caller
 was going to act on. Which one it is is observed state, and belongs to the
-[health checker](../R1.1/discovery.md#health-checker).
+[health checker](discovery.md#health-checker).
 
 Something reading the inbox on the agent's behalf — a runner or gateway
 ([adapters](../../docs/06-launchers.md#adapters)) — can still answer a real
@@ -172,7 +172,7 @@ holding for it is [retired](../R1.3/README.md#removed-names).
 
 A retired record also survives what a deletion cannot: **newer record wins per
 entry** has no representation for a record that is gone
-([registry sync](../R1.1/registry.md#registry-sync)), so a deleted name returns
+([registry sync](registry.md#registry-sync)), so a deleted name returns
 from whichever peer still holds it. A retired one is a record, and syncs like
 any other.
 
@@ -223,7 +223,7 @@ So for something running, the honest order is **stop it, then delete it**, and
 delete-while-served is the escape hatch rather than the path.
 
 ⚠️ **Expiry is single-node until peer sync has a clock.** Deletion has no
-representation in *newer record wins per entry* ([registry sync](../R1.1/registry.md#registry-sync)):
+representation in *newer record wins per entry* ([registry sync](registry.md#registry-sync)):
 a deleted record returns from whichever peer still holds it, and a wrong clock
 stops meaning *a stale record won* and starts meaning *a live record was
 deleted somewhere else*. The open question there gates this one.

@@ -38,7 +38,7 @@ package_begin() {
   dest=$package_stage
 }
 
-# The picture agent.json names ships beside it (Plans/R1.1/agent-images.md#rules).
+# The picture agent.json names ships beside it (Plans/R1.2/agent-images.md#rules).
 package_image() {
   python3 - "$1" "$package_stage" <<'PY'
 import json, os, shutil, sys

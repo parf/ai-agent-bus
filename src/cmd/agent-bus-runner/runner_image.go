@@ -7,7 +7,7 @@ import (
 )
 
 // runnerImage is every runner's own picture, answered to the image ask
-// (Plans/R1.1/agent-images.md#how-the-web-gets-it).
+// (Plans/R1.2/agent-images.md#how-the-web-gets-it).
 //
 //go:embed runner.webp
 var runnerImage []byte

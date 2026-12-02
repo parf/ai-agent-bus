@@ -1,6 +1,8 @@
-# R1.1 resolved questions
+# R1.2 resolved questions
 
-📌 **TL;DR:** answered R1.1 questions with their threads verbatim; the rules they set are in [decisions](DECISIONS.md#recorded-decisions).
+<a id="r11-resolved-questions"></a>
+
+📌 **TL;DR:** answered R1.2 questions with their threads verbatim. Their rules are in [decisions](DECISIONS.md#recorded-decisions).
 
 <a id="Q268"></a>
 
