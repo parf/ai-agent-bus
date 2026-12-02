@@ -643,6 +643,13 @@ Shipped in 1.0.x, so recorded as R1 work (owner, 2026-11-11).
 - ✅ T-35 Glyph-led launcher tab titles (1.0.3, 1.0.8): [completed](done/t35-and-call-body.md#launcher-tab-titles)
 - ✅ `agent-bus call --body` prints only the reply body (1.0.14): [completed](done/t35-and-call-body.md#cli-reply-body)
 
+## FileScan delivery to a confirming agent
+
+- T-58 [Delivery to a confirming agent](filescan.md#delivery-to-a-confirming-agent) (CEO, owner-delegated, 2026-12-01), for memex's folder connector
+  - Acceptance, against a fake confirming agent: an ok reply marks the change tracked; an error reply leaves it pending, and the next file still goes in the same round; no reply leaves it pending and it goes again on the next round, not sooner; an ok for an older version does not confirm the newer one; a `done` receipt does not confirm; a backlog larger than the open-call bound against a silent agent never has more than 32 confirm calls open on the instance; a bare agent target is refused as `agent_contract_missing`; `confirms` with `as rag` is refused; a refusal warns once per path and version across several rounds.
+  - Mutant: count any reply as confirmed, and the error case fails on an assertion.
+  - The user guide ([FileScan](../../docs/agents/filescan.md#what-it-does)) ships the `confirms` form in the same branch; the normal gate lands it.
+
 ## `#bus` is always admitted
 
 - ✅ RT36 [`#bus` is always admitted](bus-admission.md#the-rule): built on `claude/RT35`, [result](DONE.md#rt35-and-rt36-schedules-in-the-core); mutants not run (owner, 2026-11-12: no mutants outside a release)
