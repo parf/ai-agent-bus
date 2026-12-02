@@ -205,9 +205,9 @@ M.14 moved to [R1.2 runner hardening](../R1.2/runner-hardening.md#runner-hardeni
 
 ## J143 package digests and user-runner deploys
 
-Draft for review. This belongs in R1 because it corrects the shipped runner's
+#ab-dir settled parts 1–2 on 2026-12-02. Part 3 waits on [№Q423](QUESTIONS.md#Q423).
+This belongs in R1 because it corrects the shipped runner's
 reload behavior using its existing package sources and deployment interface.
-The choice about this node's user runner is in [№Q423](QUESTIONS.md#Q423).
 
 [J143](../issues/2026-12/2026-12-02.md#runner) exposed a gap between reload
 and deployment. A checkout edit can reach every kept instance of a package
