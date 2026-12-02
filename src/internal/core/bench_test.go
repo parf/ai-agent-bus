@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -58,5 +60,44 @@ func BenchmarkSendIntoAFullRing(b *testing.B) {
 		if _, err := bus.Send(protocol.Envelope{From: "src@h", To: "#ringy@h", Body: "x"}); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkQueuedMessageHeap measures the retained heap added by filling an
+// empty inbox through Send. The delta includes the queue's spare capacity
+// and the recent-envelope feed. Each body has its own backing storage.
+// Use -benchtime=1x to take one batch per size.
+func BenchmarkQueuedMessageHeap(b *testing.B) {
+	const messages = 256
+	for _, kib := range []int{1, 64, 256} {
+		b.Run(fmt.Sprintf("%dKiB", kib), func(b *testing.B) {
+			body := strings.Repeat("x", kib*1024)
+			var retained int64
+			for b.Loop() {
+				bus := benchBus(b, 0)
+				var before, after runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&before)
+				for range messages {
+					_, err := bus.Send(protocol.Envelope{From: "src@h", To: "#sink@h", Body: strings.Clone(body)})
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
+				if queued := len(bus.inboxes["#sink@h"].queue); queued != messages {
+					b.Fatalf("queued %d messages, want %d", queued, messages)
+				}
+				runtime.GC()
+				runtime.ReadMemStats(&after)
+				runtime.KeepAlive(bus)
+				retained += int64(after.HeapAlloc) - int64(before.HeapAlloc)
+			}
+			runtime.KeepAlive(body)
+			bytesPerMessage := float64(retained) / float64(b.N) / messages
+			b.ReportMetric(0, "ns/op")
+			b.ReportMetric(messages, "msgs/batch")
+			b.ReportMetric(bytesPerMessage, "retained-B/msg")
+			b.ReportMetric(bytesPerMessage/float64(len(body)), "heap/body")
+		})
 	}
 }
