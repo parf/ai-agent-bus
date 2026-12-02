@@ -70,6 +70,11 @@
       "type": "string",
       "example": "INBOX",
       "default": "INBOX"
+    },
+    "dir": {
+      "help": "Archive directory to read, inside a root the host lists; needs.dir binds it",
+      "type": "string",
+      "example": "/srv/vault/mail"
     }
   },
   "body_formats": [
