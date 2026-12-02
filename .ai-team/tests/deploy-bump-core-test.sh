@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# T-44: deploy-bump.sh over throwaway repositories. Run: bash deploy-bump.test.sh [script].
+# deploy-bump.sh, the bus and pack bump (T-44 cases, from T-44): summary rules, refusals that change
+# nothing, the commit and its restore, the pack trigger. Run: bash .ai-team/tests/deploy-bump-core-test.sh [script]   (default .ai-team/deploy-bump.sh)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-script=${1:-$here/deploy-bump.sh}
+script=$(realpath "${1:-$here/../deploy-bump.sh}")
 d=$(mktemp -d "/usr/local/src/ai-agent-bus/tmp/deploy-bump-test.XXXXXX")
 trap 'rm -rf "$d"' EXIT
 fail=0
