@@ -109,17 +109,17 @@
       "returns": "{result,confirmed,remaining,capped,sent,files}"
     },
     "sub.add": {
-      "help": "Send each change under the folder to a queue, and send it again until the bus accepts it. The files that already exist are sent first unless replay:false. `bigfile` also sends the contents of a file over max_file_size or not text, as a bigfile the subscriber can get. `as rag` sends RAG's own upsert and delete calls to RAG, which must confirm the stored record; any other agent is refused.",
+      "help": "Send each change under the folder to a queue, and send it again until the bus accepts it. The files that already exist are sent first unless replay:false. `bigfile` also sends the contents of a file over max_file_size or not text, as a bigfile the subscriber can get. `confirms` sends each change as a call to an agent that answers {\"status\":\"ok\"} once it has stored it, and sends it again until it does. `as rag` sends RAG's own upsert and delete calls to RAG, which must confirm the stored record; any other agent is refused.",
       "role": [
         "read",
         "write"
       ],
-      "text": "sub add <target> [/regex/] [bigfile | as rag [<namespace> [<table>]]] [replay:false]",
+      "text": "sub add <target> [/regex/] [bigfile] [confirms] [replay:false] | sub add <target> [/regex/] as rag [<namespace> [<table>]] [replay:false]",
       "args": [
         {
           "name": "target",
           "type": "string",
-          "help": "Destination queue, or RAG with `as rag`; the creator's grants are checked at add and before every send"
+          "help": "Destination queue, an agent with `confirms`, or RAG with `as rag`; the creator's grants are checked at add and before every send"
         },
         {
           "name": "pattern",

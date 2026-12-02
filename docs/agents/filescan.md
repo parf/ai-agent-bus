@@ -22,7 +22,8 @@
 | `status` | Mode and any fallback, files tracked, each subscriber's progress, last scan, state size against its cap, files skipped for RAG, a paused guard |
 | `scan [confirm:true]` | Walks the folder now; `confirm:true` (Owners and Maintainers) releases a held mass delete |
 | `reset confirm:true` | Forgets every tracked file and mark, keeps the subscriptions and replays everything. **Pending deletes are lost.** Owners and Maintainers only; a damaged state file is replaced and its subscriptions go with it |
-| `sub add <target> [/regex/] [bigfile \| as rag [<namespace> [<table>]]] [replay:false]` | Sends each change to a queue until the bus accepts it, or to RAG with `as rag` until RAG confirms; any other agent is refused as `agent_contract_missing`; existing files first unless `replay:false` |
+| `sub add <target> [/regex/] [bigfile] [confirms] [replay:false]` | Sends each change to a queue until the bus accepts it, or with `confirms` to an agent until it [answers ok](#an-agent-that-confirms); a bare agent is refused as `agent_contract_missing`; existing files first unless `replay:false` |
+| `sub add <target> [/regex/] as rag [<namespace> [<table>]] [replay:false]` | Sends RAG's own calls to RAG until RAG confirms the stored record |
 | `sub list`, `sub delete <id>` | Your subscriptions with sent, confirmed, dropped and pending counts; delete one and its marks |
 | `sync <target> [as rag [<namespace> [<table>]]] [resend:true]` | On a `demand` instance only: reads the whole folder and sends RAG every file it has not confirmed, then answers `confirmed`, `incomplete`, `unknown` or `failed` ([on-demand sync](#on-demand-sync)) |
 
@@ -30,7 +31,7 @@
 
 - A bus runner with Python 3 and Linux for the instant path.
 - The node owner's `roots` entry for this agent ([Installing it](#installing-it)): **without one it watches nothing.**
-- A grant with `read` or `write` on this instance, and a target queue, or RAG with `as rag`, that admits both you and this instance.
+- A grant with `read` or `write` on this instance, and a target that admits both you and this instance: a queue, an agent with `confirms`, or RAG with `as rag`.
 
 ## Try this first
 
@@ -103,7 +104,9 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 | `paused` in `status`, `scan` answers `paused` | The guard held a delete; look at the folder, then `scan confirm:true`. A changed `dir` needs `reset confirm:true` |
 | `fallback: inotify is not available` or `watch limit reached` | The folder is polled instead, or in part; raise the kernel's `fs.inotify.max_user_watches` or accept the poll |
 | `body_failed` warnings for a `bigfile` subscriber | A big file cannot be stored as a bigfile: the record is at its 100 keys or 256 MiB, the file changed during the upload, or the store is unavailable; the change waits and is tried again |
-| `sub add` answers `agent_contract_missing` | The target is an agent other than RAG; use a queue, or `as rag` for RAG |
+| `sub add` answers `agent_contract_missing` | The target is an agent and the call names no answer contract; add `confirms` for an agent that answers `{"status":"ok"}`, `as rag` for RAG, or use a queue |
+| `sub add … confirms` answers `invalid_target` or `invalid_selector` | `confirms` needs an agent, not a queue, and cannot be combined with `as rag` |
+| A `confirms` subscriber's `pending` stays up and the log says `refused` | The agent answers something other than `{"status":"ok"}`, or nothing within 30 s, or its reply is not admitted; fix the agent or admit it on this instance. Each pending change is called again every round, with no limit |
 | `state full` | Raise `state_max`, exclude more, or split the folder; the old state is untouched |
 | `state_corrupt` | The state file is damaged; `reset confirm:true` replaces it (its subscriptions are lost) |
 | A subscriber's `pending` never drops | RAG does not confirm the stored record, or the target refuses; fix the target. Changes wait and are sent again |
@@ -134,8 +137,9 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 - A `bigfile` subscriber gets such a file's contents as a [bigfile](../03-records-kv.md#bigfiles) on this instance's own record, named by the file's SHA-256 and kept for `bigfile_ttl`; the message carries its record, name, size, hash and expiry instead of `contents`. A file over 32 MiB stays `contents: omitted`. A refused or changed-underneath upload is retried on the next round, and while a big upload runs the round is busy, so `sub add` can answer `busy`. `bigfile` cannot be combined with `as rag`.
 - **Let the target download it.** The target fetches the bigfile itself, so the instance's access list must admit it: `agent-bus manage '#filescan/vault@node.example' --add-allow '#consumer@node.example'`. A term with no role label grants no FileScan role (`read` or `write`). FileScan cannot ask the bus whether a target is admitted (the bus answers only whether a caller may send), so `sub add … bigfile` does not warn; an unadmitted target is refused when it downloads.
 - **A path holds one key.** FileScan deletes a bigfile when no present file has that hash and every `bigfile` subscriber that wants the path has confirmed what it is now: a newer version, or the delete.
-- **Expiry and room.** For a queue, confirmed means the bus queued the message, so a superseded or deleted file's key goes as soon as the newer version or the delete is queued: only a consumer that keeps up fetches every version, and a file created and quickly deleted may never be fetchable. A backlog older than `bigfile_ttl` also leaves a reference that no longer downloads; the message's `expires` says when. A record holds at most 100 keys or 256 MiB, so a large replay waits on `body_failed` until keys are freed or expire. Raise `bigfile_ttl` for a slow consumer, and replay in smaller sets with a `/regex/` or `baseline`.
+- **Expiry and room.** For a `confirms` agent, a key stays until that agent has answered ok for that version or for what replaced it, and each new call uploads it again, so a key that expired while the agent was down is there for the next call. For a queue, confirmed means the bus queued the message, so a superseded or deleted file's key goes as soon as the newer version or the delete is queued: only a consumer that keeps up fetches every version, and a file created and quickly deleted may never be fetchable. A backlog older than `bigfile_ttl` also leaves a reference that no longer downloads; the message's `expires` says when. A record holds at most 100 keys or 256 MiB, so a large replay waits on `body_failed` until keys are freed or expire. Raise `bigfile_ttl` for a slow consumer, and replay in smaller sets with a `/regex/` or `baseline`.
 - `as rag` sends [RAG](rag.md#what-it-does)'s own `upsert` and `delete`. Each upsert carries the relative path FileScan reports as its `source` and the SHA-256 of the exact text as its `content_hash`, which RAG checks; a path RAG cannot take as a source (blank, over 2048 **bytes**, a control character or not NFC) is skipped for RAG and named in `status`. The path is the id (a `sha256:` hash when it is over 128 **bytes** or odd, the path kept in `key1`). A Markdown file over RAG's 32 KiB inline limit and within 1 MiB goes [by bigfile reference](#large-files-in-rag). Any other file over 32 KiB, a file over 1 MiB, or one that is not text is skipped for RAG and named in `status`; RAG may still hold its earlier text, so a delete is sent for it (RAG refusing to delete an id it does not hold counts as done).
+- A `confirms` agent gets the same message as a call and [answers ok](#an-agent-that-confirms) when it has stored it.
 - Delivery is **at least once**: an unconfirmed change goes again on the next round, so a subscriber must accept a repeat, and **a delete must be idempotent**: after a crash it may arrive for a file the subscriber never received.
 
 ### When RAG's answer is lost
@@ -207,6 +211,24 @@ A replayable session, [`filescan-session.jsonl`](../../src/agents/filescan/fixtu
 A `created` message is the first one a subscriber gets for a path, so a replay sends every existing file as `created`. A `deleted` message has only `change`, `path` and `warning`.
 
 A `renamed` message carries the new `path`, the `old_path`, and the size, time, hash and text of the file as it is now, so a file written right after its rename arrives as one `renamed` with the new content.
+
+#### An agent that confirms
+
+`sub add '#memex@node.example' confirms` is for an agent that stores each change and says so. A queue only proves the bus took the message; `confirms` proves the agent has it.
+
+- ✅ **The call:** the same change message, sent as a call with topic `filescan`. Reply to that call with `{"status":"ok"}` after the change is stored. In a Python handler, return that string.
+- ❌ **What does not confirm:** a `done` receipt (a handler that returns nothing), any other body, a body with `error`, a refused send, or no reply within 30 s.
+- ⚠️ **Repeats:** an unconfirmed change is called again on the next round, with no limit, so the agent must accept a repeat and treat a delete as idempotent, including for a file it never got. After a FileScan restart every unconfirmed change is called again, even one whose call was still open.
+
+| Rule | What happens |
+|---|---|
+| One call per path | While a call for a path is open, no second call goes for it, whatever changed since. A late ok for an older version confirms nothing; the newer version is called next |
+| A refusal steps aside | The other files go on in the same round; the refused one goes again behind the fresh ones. The log names it once per path and version |
+| Open calls | An instance keeps at most 16 calls unanswered over all its `confirms` subscriptions. The rest of a backlog waits for the next round and shows as `pending` |
+| Subscription gone | An answer for a deleted subscription is dropped; a new subscription starts over |
+| Combines with | `/regex/`, `bigfile` and `replay:false`; not `as rag`. The agent gets `renamed` as well as `created`, `changed` and `deleted` |
+
+The agent's reply is a send to this instance, so the instance's access list must admit the agent, as for a bigfile download: `agent-bus manage '#filescan/vault@node.example' --add-allow '#memex@node.example'`.
 
 **The `as rag` form** sends RAG's own calls. FileScan counts an upsert as stored only when RAG answers with the stored record and that record repeats the `namespace`, `tableName`, `id`, `source` and `content_hash` sent; it counts a delete on `{"status":"ok"}` or on RAG's `not_found` refusal. Any other answer leaves the file pending, and it is sent again:
 
