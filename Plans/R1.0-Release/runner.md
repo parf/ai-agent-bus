@@ -203,9 +203,99 @@ Detail is in the
 
 M.14 moved to [R1.2 runner hardening](../R1.2/runner-hardening.md#runner-hardening-proposal) by owner decision (to R1.1 on 2026-11-01, to R1.2 on 2026-11-06).
 
+## J143 package digests and user-runner deploys
+
+Draft for review. This belongs in R1 because it corrects the shipped runner's
+reload behavior using its existing package sources and deployment interface.
+The choice about this node's user runner is in [№Q423](QUESTIONS.md#Q423).
+
+[J143](../issues/2026-12/2026-12-02.md#runner) exposed a gap between reload
+and deployment. A checkout edit can reach every kept instance of a package
+on the next reload or rereading control, even during a deploy hold. Fresh
+per-message processes can read the changed files sooner. A Python import
+can cause a restart merely by writing bytecode. An edit to a shared module
+can leave a kept process on old code because the digest walks just the agent
+directory. [Source selection](../../src/cmd/agent-bus-runner/config.go#L188)
+gives each instance of the selected package the same base digest, which
+[reconciliation](../../src/cmd/agent-bus-runner/serve.go#L383) compares.
+
+Until the fix is deployed, treat a user-runner reload or rereading control
+after a FileScan landing as a deploy of all its checkout instances. List them
+and warn their owners first, including mdhouse. Investigate from a worktree
+or with `python3 -B`. Read the live checkout as text.
+
+### 1. Ignore generated files
+
+Apply the same digest exclusions to package and checkout support roots.
+Skip directories named `__pycache__` and entries whose basename matches
+`*.pyc` or `*.local*`, along with the existing `.git` exclusion. Keep the
+content, relative path, mode and link-target checks for the remaining files.
+Keep per-instance Configuration and env in the existing reconciliation path.
+
+### 2. Include shared code
+
+The import and packaging inventory covers the current bundled runtime
+entry points. Standalone services run by their own units follow those units'
+deployment paths.
+
+| Entry points | Checkout dependencies | Installed form |
+|---|---|---|
+| FileScan and DBSync | Python client plus shared metadata, sync, subscription and filter code. | Both packagers copy these shared modules and the Python client under `support/`. [FileScan packager](../../src/agents/filescan/package.sh), [DBSync packager](../../src/agents/dbsync/package.sh) |
+| AI, DB, Debug, Eventlog, Fetch, IMAP, Qdrant, RAG, Say, SMS-Telnyx, SMTP, Transcribe, TTS, Voyage and Webhook | Python shared modules for metadata and, where used, subscriptions, mail, provider calls, speech or env parsing. | The packagers copy the helpers each agent uses. [Shared modules](../../src/agents/shared/), [Eventlog packager](../../src/agents/eventlog/package.sh), [IMAP packager](../../src/agents/imap/package.sh) |
+| tmux-sessions | The runner-managed standalone entry imports shared Python metadata and env parsing. Git, Logwatch, ServerInfo and Systemd also import shared Python; their manifests describe separate units. | tmux-sessions has its own self-contained runner packager. [tmux-sessions packager](../../src/agents/standalone/tmux-sessions/package.sh), [standalone selection](../../src/cmd/agent-bus-runner/directories.go#L202) |
+| Slack, Telegram and Discord | Bun follows imports into `agents/shared` and the TypeScript client. | Each packager builds a single JS entry point that includes those imports. [Slack](../../src/agents/slack/package.sh), [Telegram](../../src/agents/telegram/package.sh), [Discord](../../src/agents/discord/package.sh) |
+
+| Option | Effect |
+|---|---|
+| 🌟 Fold known checkout support into the digest for bundled agents selected from a Git checkout. Keep installed packages self-contained. | The supported checkout path picks up shared changes on reload. A shared change can restart several checkout agents because the digest covers shared roots, with no per-agent import graph. Installed packages continue to hash their packaged dependencies. |
+| Rely on the packagers alone. | Deploys include the correct shared code because the package contains it. A user who intentionally keeps the supported checkout path still misses shared changes on reload. |
+| Compute each agent's transitive imports. | Potentially restarts fewer checkout agents. Python path construction and dynamic imports, plus Bun's resolution rules, make a general loader-level scan hard to verify and maintain. |
+
+Use the existing [checkout source boundary](../../src/cmd/agent-bus-runner/directories.go#L166)
+to select the additional inputs. Hash stable relative inputs from
+`src/agents/shared`, `src/clients/python/agent_bus`,
+`src/clients/typescript/src`, and the runtime version files
+`src/agents/VERSION` and `src/internal/version/VERSION`. Label each root in
+the digest so identical relative names in different trees stay distinct.
+Compute the common input digest once per load for each checkout. Scope the
+walk to the repository's code inputs, outside dependency caches and build
+output. Preserve the existing sandbox
+read roots and symlink boundaries. Installed and release packages continue
+to use their own trees and the [existing replacement path](../../docs/runner/operations.md#deploying-an-agent).
+Use the existing manifests and runner commands.
+
+### 3. Deployment choice
+
+If the owner selects installed packages in [№Q423](QUESTIONS.md#Q423), begin
+with FileScan on this node's user runner. Its `agent.d/filescan` package
+shadows the bundled checkout for all instances. Use `install filescan` for
+a bundled-only agent and `install --replace filescan` if a writable entry
+already exists. Start from a verified bundled release or a self-contained
+package deployed with the existing full-commit form. A checkout used as the
+bundled build source must be clean, fixed at the approved revision, and kept
+there through staging. Verify the previous approved package can be
+redeployed before the cutover.
+
+Schedule the deployment with the owners of `wiki`, `mdhouse` and `memex`.
+A package deploy is still a restart of the affected instances using that
+package. Record the selected `agent_dir` and each instance's status and
+start time before and after. Retain inventory, env, tokens, records and
+work data. If readiness fails after publication, redeploy the previous
+verified package and confirm each instance is healthy.
+
+### Acceptance
+
+Run against a throwaway runner and fixture packages. Check the running
+worker identity or start count as well as the digest. The runner changes
+need two readers.
+
+| Part | Passing evidence | Mutant that must fail on an assertion |
+|---|---|---|
+| 1. Generated files | Add, change and remove `__pycache__`, `*.pyc` and `*.local*` in the package and a checkout support root. Reload and a rereading control keep a fixed worker running. An ordinary code or executable-mode change still restarts it. | Treat a new bytecode or local scratch entry as a digest input. |
+| 2. Shared code | In distinct checkout fixtures, change only the shared Python sync module, a shared Bun module and a client source file. Each fresh digest causes the corresponding worker to restart. The same checkout edits leave an installed package's worker running. A package replacement carrying the new helper restarts it and yields the new fixture response. | Omit checkout support from the digest. The shared-only edit leaves the checkout worker on the old version. |
+| 3. Installed deployment, if chosen | Start three FileScan fixture instances. Publish a vetted package to the writable package directory. Change the checkout and reload or operate on a different fixture. All three keep their installed code and worker identities. The next explicit replacement restarts the affected instances onto the new fixture version. Failed staging keeps the previous package and inventory, and a rollback after publication restores the old fixture version. Repeat the replacement check on a system-runner fixture. | Reverse installed and bundled source precedence. The installed-isolation case then observes the checkout version or an unwanted restart. |
+
 ## Open decisions
 
-| | |
-|---|---|
-No runner question is open ([questions](QUESTIONS.md#open-questions)). [№Q15](DECISIONS.md#recorded-decisions), [№Q19](DECISIONS.md#recorded-decisions), [№Q33](DECISIONS.md#recorded-decisions),
+[№Q423](QUESTIONS.md#Q423) asks where this node's user runner gets shared-project agent code. [№Q15](DECISIONS.md#recorded-decisions), [№Q19](DECISIONS.md#recorded-decisions), [№Q33](DECISIONS.md#recorded-decisions),
 [№Q139](DECISIONS.md#recorded-decisions), Q150–Q165 are settled ([decisions](DECISIONS.md#recorded-decisions)).
