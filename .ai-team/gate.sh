@@ -14,9 +14,10 @@
 # once per deploy with .ai-team/deploy-bump.sh, so a body with "bump" is refused,
 # and so is "-- line" without stable.
 # A Markdown-only branch containing docs/ pages runs DOCS_CHECK plus smoke --fast,
-# with no lock or normal gate (J121). Plans/ and root-only Markdown keep the docs
-# path below when fast selection names no executable check. LICENSE.md and
-# non-Markdown changes always run normal; the selector owns doc-reading checks.
+# with no lock or normal gate (J121). Plans/, .claude/ (J130) and root-only
+# Markdown keep the docs path below when fast selection names no executable
+# check. LICENSE.md and non-Markdown changes always run normal; the selector
+# owns doc-reading checks.
 # "stable" is the release landing (Plans/R1.0-Release: the 1.0.0 commit): the
 # branch itself carries VERSION X.Y.0 above main's and its changelog; the gate
 # raises nothing. It refuses unless the branch is exactly one commit with such a
@@ -110,13 +111,14 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     grep -qE "^## ${bv//./\\.}( |\$)" "$WT/$cl" 2>/dev/null || receipt refused "stable: $cl has no '## $bv' heading in the branch"
   fi
 
-  # All changed paths, old and new names, must be Markdown under Plans/, docs/
-  # or at the root, excluding the shipped LICENSE.md. A docs/ page needs the
-  # selected doc-reading checks, at fast only. Plans/ and root-only Markdown
-  # keep the existing selector fallback rule; any other answer runs normal.
+  # All changed paths, old and new names, must be Markdown under Plans/, docs/,
+  # .claude/ (J130) or at the root, excluding the shipped LICENSE.md. A docs/
+  # page needs the selected doc-reading checks, at fast only. Plans/, .claude/
+  # and root-only Markdown keep the existing selector fallback rule; any other
+  # answer runs normal.
   local docs_only=1 docs_fast=0 f sel
   while IFS= read -r f; do
-    [[ $f =~ ^(Plans|docs)/.+\.md$ || ( $f =~ ^[^/]+\.md$ && $f != LICENSE.md ) ]] || { docs_only=0; break; }
+    [[ $f =~ ^(Plans|docs|\.claude)/.+\.md$ || ( $f =~ ^[^/]+\.md$ && $f != LICENSE.md ) ]] || { docs_only=0; break; }
     [[ $f != docs/* ]] || docs_fast=1
   done < <(g diff --name-only --no-renames main HEAD)
   if ((docs_only && !docs_fast)); then
