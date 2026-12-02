@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # deploy-bump: one version bump per deploy (TD6, Plans/Team.v2/DECISIONS.md).
 # #ab-ceo runs it in the main checkout before a deploy; a landing never bumps.
-# Usage: .ai-team/deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--seed]
+# Usage: .ai-team/deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed]
+# AV.3: every agent the plan bumps also gets its own changelog entry, "## <new version>" and its --agent-note, on top of
+# src/agents/<agent dir>/CHANGELOG.md in the same commit. A bumped agent without a note refuses by name, and so does a note
+# for an agent that is not bumped. The entry is written only when that changelog's top heading is the agent's version before
+# the bump: ahead, behind, without a heading or without the file refuses, naming the agent and both versions; the file is
+# never created. A seed or stamp row takes no note and writes no entry. CHANGELOG.md never ships, so the entry starts no bump.
 # AV.1: every bundled agent has its own version and released (agent.json). Besides the bus and pack bumps below,
 # each agent whose shipped files changed since the last deploy gets PATCH+1 and released=<today UTC>, written together into its agent.json inside the
 # same commit, measured from the newest deploy commit (the `Version X.Y.Z` commit that changed src/internal/version/VERSION):
@@ -13,12 +18,13 @@
 # A bump the previous deploy window missed (shipped changes, no version/released change in that window) refuses by
 # agent name with the commit range; --accept-missed bumps those agents now.
 # --plan prints the per-agent plan (kind, agent, old, new; nothing for an agent not bumped) and exits, writing nothing.
+# Under each bump row it prints the note slot to fill and the window's commit subjects for that agent's shipped paths.
 # The window is every commit since the last one that changed the bus VERSION.
 # It raises PATCH in src/internal/version/VERSION once and writes one entry
 #   ## X.Y.Z — YYYY-MM-DD
 #   <summary>
 # on top of CHANGELOG.<X.Y>.md (resolved from VERSION, never created). When the
-# window changed src/agents/ beyond the pack's own VERSION and CHANGELOG.md, it
+# window changed src/agents/ beyond the pack's own VERSION and any CHANGELOG.md (the pack's or an agent's), it
 # also raises the agent pack's PATCH in src/agents/VERSION and writes the same
 # form of entry, from --agents-summary, on top of src/agents/CHANGELOG.md; then
 # --agents-summary is required, and it is refused when the window has no agents
@@ -29,14 +35,16 @@
 # Refuses, changing nothing: not on main; a version file or changelog modified or
 # staged; a version not X.Y.Z; a changelog missing or already holding the new
 # heading; no commit since the last VERSION change; a summary empty, over two
-# lines or with a blank line. Exit 0 committed, 1 refused, 2 the commit failed
+# lines, with a blank line or with a line that is a Markdown heading (one to six "#", then a space or the end). Exit 0 committed, 1 refused, 2 the commit failed
 # (every file restored).
 set -uo pipefail
 REPO=${DEPLOY_REPO:-/usr/local/src/ai-agent-bus}
 V=src/internal/version/VERSION AV=src/agents/VERSION ACL=src/agents/CHANGELOG.md
+# Bookkeeping that never starts a pack bump: the pack's own VERSION and every CHANGELOG.md under src/agents/, an agent's too.
+PACK_SKIP=(":(exclude)$AV" ":(exclude,glob)src/agents/**/CHANGELOG.md")
 refuse() { echo "deploy-bump refused: $1" >&2; exit 1; }
 g() { git -C "$REPO" "$@"; }
-usage="usage: deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--seed] [--accept-missed]
+usage="usage: deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed] [--accept-missed]
        deploy-bump.sh --plan | --ship=<agent dir> | --help | -h"
 help() {
   cat <<H
@@ -45,11 +53,15 @@ $usage
   --summary=<text>         required: one or two lines for the bus changelog entry
   --agents-summary=<text>  one or two lines for src/agents/CHANGELOG.md; required when the window changed src/agents/,
                            refused when it did not or when the window already sets src/agents/VERSION
+  --agent-note=<dir>=<text>  repeatable, one per bumped agent (for example --agent-note=standalone/git='...'): one or two
+                           lines for that agent's own CHANGELOG.md entry; required for every agent --plan shows as bump,
+                           refused for any other; the changelog's top heading must be the agent's version before the bump
   --seed                   the first per-agent bump: an agent.json without version gets 1.0.0 and without released the day;
                            without it, a bundled agent lacking either is refused by name
   --accept-missed          bump now an agent whose shipped files changed in the previous deploy window without its version
                            or released changing there (otherwise refused by name, with the commit range)
-  --plan                   print the per-agent plan (kind, agent, old, new) and exit; writes nothing
+  --plan                   print the per-agent plan (kind, agent, old, new) and exit; writes nothing; each bump row is
+                           followed by its --agent-note slot and the window's commit subjects as a draft
   --ship=<agent dir>       print the paths that agent ships (for example standalone/git) and exit; writes nothing
   --help, -h               this text; changes nothing
 
@@ -58,11 +70,17 @@ H
 }
 
 summary="" have_summary=0 asummary="" have_asummary=0 seed=0 plan_only=0 ship= accept_missed=0
+declare -A note=()
 for a in "$@"; do
   case $a in
     --help|-h) help; exit 0 ;;
     --summary=*) summary=${a#--summary=}; have_summary=1 ;;
     --agents-summary=*) asummary=${a#--agents-summary=}; have_asummary=1 ;;
+    --agent-note=*)
+      nv=${a#--agent-note=}
+      [[ $nv == ?*=* ]] || refuse "--agent-note needs <agent dir>=<text>, got '$nv'"
+      [[ -z ${note[${nv%%=*}]+x} ]] || refuse "--agent-note given twice for agent ${nv%%=*}"
+      note[${nv%%=*}]=${nv#*=} ;;
     --seed) seed=1 ;;
     --plan) plan_only=1 ;;
     --accept-missed) accept_missed=1 ;;
@@ -147,6 +165,25 @@ def deploy_commits():
 def shipped_names(paths, a, b):
     return [n for n in git('diff', '--name-only', a, b, '--', *paths).split('\n')
             if n and Path(n).name not in ('CHANGELOG.md', 'help.golden.json') and not TESTFILE.search(Path(n).name)]
+def changelog_head(rel):
+    """The top version heading of the agent's own CHANGELOG.md: None without the file, '' without a heading."""
+    path = AG / rel / 'CHANGELOG.md'
+    if not path.is_file():
+        return None
+    found = re.search(r'^## (\S+)', path.read_text(), re.M)
+    return found[1] if found else ''
+def subjects(rel):
+    """The window's commit subjects for what this agent ships, newest first: the draft for its note."""
+    deploys = deploy_commits()
+    if not deploys:
+        return
+    _, paths = shipped(rel)
+    # A bump missed in the previous deploy window (--accept-missed) has its commits there, not after the newest deploy.
+    for start in deploys[:2]:
+        found = [line.split(' ', 1) for line in git('log', '--format=%H %s', f'{start}..HEAD', '--', *paths).splitlines()]
+        found = [subject for commit, subject in found if shipped_names(paths, f'{commit}~1', commit)]
+        if found:
+            print('\n'.join(found)); return
 def plan():
     deploys = deploy_commits()
     baseline = deploys[0] if deploys else ''
@@ -193,6 +230,12 @@ def plan():
         if missed:
             names = names or ['(missed in the previous deploy window)']
         if names:
+            # The agent's own changelog must stand at the version being left, or the new entry would sit on a gap.
+            head = changelog_head(rel)
+            if head is None:
+                print(f'refuse\t{rel}\thas no CHANGELOG.md beside its agent.json (version {data["version"]}): write it by hand first'); continue
+            if head != data['version']:
+                print(f'refuse\t{rel}\tCHANGELOG.md head is {head or "missing"}, agent.json version is {data["version"]}: bring the changelog to {data["version"]} by hand first'); continue
             major, minor, patch = data['version'].split('.')
             print(f'bump\t{rel}\t{data["version"]}\t{major}.{minor}.{int(patch) + 1}')
 def edit(path, new):
@@ -212,6 +255,8 @@ if mode == 'plan':
     plan()
 elif mode == 'ship':
     print('\n'.join(shipped(sys.argv[5])[1]))
+elif mode == 'subjects':
+    subjects(sys.argv[5])
 else:
     edit(sys.argv[5], sys.argv[6])
 PYEOF
@@ -226,13 +271,24 @@ fresh() { ! grep -qE "^## ${2//./\\.}( |$)" "$REPO/$1" || refuse "$1 already has
 lines() { # what text: one or two lines, none blank
   [[ $2 != *$'\n'*$'\n'* ]] || refuse "$1 has more than two lines"
   [[ $2 != *$'\n'* || ( -n ${2%%$'\n'*} && -n ${2#*$'\n'} ) ]] || refuse "$1 has a blank line"
+  local line; while IFS= read -r line; do
+    [[ ! $line =~ ^#{1,6}(\ |$) ]] || refuse "$1 has a line that is a Markdown heading ('${line:0:20}'): it would read as an entry"
+  done <<<"$2"
 }
 
 if [[ -n $ship ]]; then
   python3 -I -c "$AV_PY" "$REPO" ship 0 "$(date -u +%F)" "$ship"; exit $?
 fi
 if ((plan_only)); then
-  AV_ACCEPT_MISSED=$accept_missed python3 -I -c "$AV_PY" "$REPO" plan "$seed" "$(date -u +%F)"; exit $?
+  rows=$(AV_ACCEPT_MISSED=$accept_missed python3 -I -c "$AV_PY" "$REPO" plan "$seed" "$(date -u +%F)") || exit $?
+  while IFS=$'\t' read -r kind rel old new; do
+    [[ -n $kind ]] || continue
+    printf '%s\t%s\t%s%s\n' "$kind" "$rel" "$old" "${new:+$'\t'$new}"
+    [[ $kind == bump ]] || continue
+    echo "  note: --agent-note=$rel='<one or two lines for src/agents/$rel/CHANGELOG.md, ## $new>'"
+    python3 -I -c "$AV_PY" "$REPO" subjects "$seed" "$(date -u +%F)" "$rel" | sed 's/^/  draft: /'
+  done <<<"$rows"
+  exit 0
 fi
 [[ $(g symbolic-ref -q --short HEAD) == main ]] || refuse "$REPO is not on main"
 clean "$V"
@@ -246,7 +302,7 @@ count=$(g rev-list --count "$last..HEAD")
 ((count > 0)) || refuse "no commit since the last VERSION change (${last:0:8})"
 fresh "$cl" "$next"
 # The pack is bumped only for a change to the agents themselves.
-agents=$(g diff --name-only "$last" HEAD -- src/agents/ ":(exclude)$AV" ":(exclude)$ACL")
+agents=$(g diff --name-only "$last" HEAD -- src/agents/ "${PACK_SKIP[@]}")
 anext=""
 if [[ -n $agents && -n $(g diff --name-only "$last" HEAD -- "$AV") ]]; then
   ((!have_asummary)) || refuse "--agents-summary given, but the window already sets $AV ($(tr -d '[:space:]' <"$REPO/$AV")): the pack is not bumped again"
@@ -262,14 +318,27 @@ fi
 # Each bundled agent's own bump, planned before anything is written.
 utoday=$(date -u +%F)
 plan=$(AV_ACCEPT_MISSED=$accept_missed python3 -I -c "$AV_PY" "$REPO" plan "$seed" "$utoday") || refuse "cannot plan the per-agent bumps"
-agent_rel=() agent_new=() agent_note=()
+agent_rel=() agent_new=() agent_line=() note_rel=() note_new=()
 while IFS=$'\t' read -r kind rel old new; do
   [[ -n $kind ]] || continue
   case $kind in
     refuse) refuse "agent $rel $old" ;;
-    *) clean "src/agents/$rel/agent.json"; agent_rel+=("$rel"); agent_new+=("$new"); agent_note+=("$rel $kind ${old/#-/none}→$new") ;;
+    *) clean "src/agents/$rel/agent.json"; agent_rel+=("$rel"); agent_new+=("$new"); agent_line+=("$rel $kind ${old/#-/none}→$new")
+       # Only a bump writes a changelog entry; the plan has already held its changelog head to the old version.
+       if [[ $kind == bump ]]; then
+         [[ -n ${note[$rel]+x} && -n ${note[$rel]//[[:space:]]/} ]] || {
+           echo "deploy-bump refused: --agent-note=$rel='<one or two lines>' is required: agent $rel is bumped $old→$new; its commits:" >&2
+           python3 -I -c "$AV_PY" "$REPO" subjects "$seed" "$utoday" "$rel" | sed 's/^/  /' >&2
+           exit 1; }
+         lines "the note for agent $rel" "${note[$rel]}"
+         clean "src/agents/$rel/CHANGELOG.md"; fresh "src/agents/$rel/CHANGELOG.md" "$new"
+         note_rel+=("$rel"); note_new+=("$new")
+       fi ;;
   esac
 done <<<"$plan"
+for rel in "${!note[@]}"; do
+  [[ " ${note_rel[*]} " == *" $rel "* ]] || refuse "--agent-note given for agent $rel, which this deploy does not bump"
+done
 if ((!have_summary)) || [[ -z ${summary//[[:space:]]/} ]]; then
   echo "deploy-bump refused: --summary='<one or two lines>' is required; the $count commits since ${last:0:8}:" >&2
   g log --format='  %s' "$last..HEAD" >&2
@@ -279,7 +348,7 @@ lines "the summary" "$summary"
 if [[ -n $anext ]]; then
   if ((!have_asummary)) || [[ -z ${asummary//[[:space:]]/} ]]; then
     echo "deploy-bump refused: --agents-summary='<one or two lines>' is required: the window changed src/agents/; its commits:" >&2
-    g log --format='  %s' "$last..HEAD" -- src/agents/ ":(exclude)$AV" ":(exclude)$ACL" >&2
+    g log --format='  %s' "$last..HEAD" -- src/agents/ "${PACK_SKIP[@]}" >&2
     exit 1
   fi
   lines "the agents summary" "$asummary"
@@ -290,6 +359,8 @@ files=("$V" "$cl") tmps=()
 [[ -n $anext ]] && files+=("$AV" "$ACL")
 nbase=${#files[@]}
 for rel in "${agent_rel[@]}"; do files+=("src/agents/$rel/agent.json"); done
+ncl=${#files[@]}
+for rel in "${note_rel[@]}"; do files+=("src/agents/$rel/CHANGELOG.md"); done
 trap 'rm -f "${tmps[@]}"' EXIT
 for f in "${files[@]}"; do
   t=$(mktemp "$REPO/$f.XXXXXX") || refuse "cannot write temporary files"
@@ -308,6 +379,9 @@ fi
 for i in "${!agent_rel[@]}"; do
   python3 -I -c "$AV_PY" "$REPO" edit "$seed" "$utoday" "$REPO/${files[nbase+i]}" "${agent_new[i]}" >"${tmps[nbase+i]}" || refuse "cannot write ${files[nbase+i]}"
 done
+for i in "${!note_rel[@]}"; do
+  entry "${files[ncl+i]}" "## ${note_new[i]}" "${note[${note_rel[i]}]}" "${tmps[ncl+i]}" || refuse "cannot build the entry for agent ${note_rel[i]}"
+done
 restore() { g checkout -q HEAD -- "${files[@]}"; }
 for i in "${!files[@]}"; do
   chmod --reference="$REPO/${files[i]}" "${tmps[i]}"
@@ -319,4 +393,5 @@ if ! g commit -q -m "Version $next" -- "${files[@]}"; then
   exit 2
 fi
 echo "deploy-bump: $next${anext:+ and agent pack $anext} committed $(g rev-parse --short HEAD) for $count commits since ${last:0:8}"
-((${#agent_note[@]})) && printf 'deploy-bump agent: %s\n' "${agent_note[@]}"
+if ((${#agent_line[@]})); then printf 'deploy-bump agent: %s\n' "${agent_line[@]}"; fi
+exit 0
