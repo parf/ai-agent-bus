@@ -276,6 +276,10 @@ configuration written under `runner/` on the host, then a `reload` call.
 
 - ✅ M.8 Deploy over the bus: Implementation `6945c1a2`, landed through final gate/bump commit `e952c374` (0.9.228), with M.8b `20769d8f` (0.9.233) and M.8c `44497ffe` (no bump). [Acceptance and original task detail](done/m8-deploy-close-out.md#acceptance-map); [current contract](../../docs/runner/operations.md#deploying-an-agent).
 
+- ☐ [J143 runner package digests and user-runner deploys](runner.md#j143-package-digests-and-user-runner-deploys)
+  - Parts 1–2 are approved. Part 3 proceeds if the owner selects installed packages in [№Q423](QUESTIONS.md#Q423).
+  - [Acceptance and mutants](runner.md#acceptance) for each part.
+
 ## Bundled agents
 
 Asked for by the owner on 2026-10-17. Each is an entry of the
