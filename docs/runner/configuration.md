@@ -200,7 +200,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 |---|---|
 | Processes | A fixed count (`processes` as a number), each in the agent's cgroup and sandbox |
 | What it is told | `AGENT_BUS_NAME`; its own `AGENT_BUS_TOKEN`, since it talks to the bus itself; `AGENT_BUS_ADDR` with the bus socket mounted in; `AGENT_BUS_WORK`, its work folder; `AGENT_BUS_CONFIG` at start when configured; its env files. Not the bus Secret: it reads that as its record |
-| A change | A changed command, package files, Configuration, env values or private env-source classification restarts it at `reload` |
+| A change | A changed command, package files, Configuration, env values or private env-source classification restarts it at `reload`. Package comparison skips `__pycache__` directories and entries matching `*.pyc` or `*.local*`. A bundled agent running from a Git checkout also restarts when its shared, client or version inputs change. |
 | Stopping | `SIGTERM` to its processes, then its cgroup is killed after its `deadline`, 10 s by default |
 | A bus restart | Only the socket is mounted, never its folder, whose account sockets would identify it as the runner. A new socket cannot appear in the mount, so each sandboxed process is stopped and started again within about 2 s of the new socket |
 | `env.dist` | Only describes its keys: no defaults are injected and no requirements enforced |

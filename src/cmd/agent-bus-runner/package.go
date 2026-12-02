@@ -95,7 +95,10 @@ func checkoutSupportDigest(agents string) (string, error) {
 
 func hashPackageEntry(h io.Writer, path, label string, entry fs.DirEntry, open func(string) (*os.File, error), readlink func(string) (string, error)) error {
 	name := entry.Name()
-	if name == ".git" || (entry.IsDir() && name == "__pycache__") || strings.HasSuffix(name, ".pyc") || strings.Contains(name, ".local") {
+	ignored := name == ".git" || (entry.IsDir() && name == "__pycache__") ||
+		strings.HasSuffix(name, ".pyc") || strings.Contains(name, ".local")
+	// A linked package's root can have any basename.
+	if label != "." && ignored {
 		if entry.IsDir() {
 			return fs.SkipDir
 		}

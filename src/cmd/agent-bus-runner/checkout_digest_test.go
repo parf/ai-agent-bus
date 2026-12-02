@@ -90,6 +90,37 @@ func readDigestWorker(t *testing.T, r *runner, b *core.Bus, key string) digestWo
 	return digestWorkerState{digest, reply.Body, string(starts)}
 }
 
+func TestReloadDigestsLinkedPackageDespiteRootName(t *testing.T) {
+	for _, name := range []string{"x.local", "x.pyc", "__pycache__"} {
+		t.Run(name, func(t *testing.T) {
+			r, b, original := configurationFixture(t, "", "printf unused")
+			dir := filepath.Join(t.TempDir(), name)
+			writeDigestWorker(t, dir, "version")
+			input := filepath.Join(dir, "version")
+			writeFile(t, input, "old\n")
+			link := filepath.Dir(original)
+			if err := os.RemoveAll(link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(dir, link); err != nil {
+				t.Fatal(err)
+			}
+			r.reload()
+			before := readDigestWorker(t, r, b, "fixture")
+			if before.reply != "old" || before.starts != "old\n" {
+				t.Fatalf("linked fixture did not start on old code: %+v", before)
+			}
+			writeFile(t, input, "new\n")
+			r.reload()
+			after := readDigestWorker(t, r, b, "fixture")
+			if after.digest == before.digest || after.reply != "new" || after.starts != "old\nnew\n" {
+				t.Fatalf("editing package %s must change its digest and restart the worker: reply %q, starts %q, digest changed %t (before %s)",
+					name, after.reply, after.starts, after.digest != before.digest, before.digest)
+			}
+		})
+	}
+}
+
 func TestReloadIgnoresGeneratedDigestInputs(t *testing.T) {
 	r, b, _ := checkoutDigestFixture(t)
 	shared := filepath.Join(r.bundled, "shared")
