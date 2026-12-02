@@ -2,7 +2,7 @@
 
 ## 1.0.5
 
-Ships the shared delivery change made for filescan; dbsync itself behaves as before.
+Internal only: the delivery code it shares with filescan changed; dbsync behaves as before.
 
 ## 1.0.4
 
