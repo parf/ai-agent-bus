@@ -231,6 +231,16 @@ The recommendations below are retained parked proposals.
   - ( ) Keep OpenCode's allow-all ⭐
   > 💡👾 One rule for every face: file tools read and write local files, so the operator approves them.
 
+## Web Face AI chat
+
+<a id="Q424"></a>
+
+- ❓ Q424 What should Ask AI do on macOS until confinement is proven
+  - The [confinement plan](ai-setup.md#session-confinement) keeps the user's Bus credential and account socket out of the AI session. The shipped Mac runner lacks the Linux sandbox and the person's user-account runner. An advisory launch would still need a supported per-user launch path.
+  - ( ) Show Ask AI as unavailable on macOS until the same confinement, per-user login and push checks pass. 🌟
+  - ( ) Allow an explicit advisory Mac mode if per-user launch works. Warn before start that prompt injection can bypass panel confirmation and act as the signed-in OS user. ⭐
+  > 💡👾 Wait for equivalent confinement. Ask AI would otherwise offer a weaker confirmation guarantee on macOS.
+
 ## RAG for mdhouse
 
 - ✅ Q353 → [№Q353](resolved.md#Q353)

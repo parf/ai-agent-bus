@@ -1,15 +1,26 @@
 # Web Face AI setup chat
 
-📌 **TL;DR:** Help people install AgentBus and configure agents through a conversation in the Web Face. The conversation is backed by an `ab-*` session and reuses the Markdown setup workflow. This is R1.1 work, not a release claim.
+📌 **TL;DR:** Ask AI opens a setup conversation in the Web Face and shares
+one session with `agent-bus cli`. The assistant can read through the Web Face
+and propose changes. The signed-in user confirms each change in the panel.
 
 ## Web Face chat
 
 Owner, 2026-11-03: T-34 moves from R1 to R1.1; T-33 stays in R1.
+T-73 extends this plan and uses the same [T-33 setup workflow](../../AI-SETUP.md#how-to-start).
 
-- Inspect the owner's mdhouse chat integration before design or implementation.
-- Back the ongoing conversation with an `ab-*` session and show questions, progress and results across turns.
-- Reuse the [Markdown setup workflow](../../AI-SETUP.md#how-to-start) and agent guides, rather than defining another installation contract.
-- Keep the existing plain Web Face style. Session lifecycle, placement and integration follow the mdhouse read.
+A bright **Ask AI** button at the top right of every page opens a side panel.
+The panel explains that it can explain the page, diagnose setup, and propose
+changes for the user to approve. Show example requests on open, such as
+“Explain this page,” “Why is this agent stopped?” and “Help me configure
+Telegram.” Show this greeting without a model turn. A signed-out visitor can
+open the panel and sees a sign-in prompt.
+
+The conversation can help configure agents, users and groups, and start
+runners through actions available to the signed-in user. When a prerequisite
+needs host privileges or an existing install step outside the Web Face,
+show that step and who can perform it. Show the proposal, progress, actual
+result or refusal across turns. Keep the existing plain Web Face style.
 
 ## The backing session
 
@@ -24,13 +35,217 @@ The owner's words, 2026-11-03 (EST):
 | 19:41 | "yes, and when web needs it it will act same way; runner run + ab call" |
 | 19:42 | "but internally they share same tmux session;" |
 
-- The command is `agent-bus cli` (19:40; the request's working name was `agent-bus-ai-cli`). It asks the runner for the backing `ab-*` session, a tmux session running Codex, Claude Code or OpenCode, then attaches to it with tmux.
-- The Web Face reaches the session the same way: it asks the runner for the session, then sends it a bus call instead of attaching. Internally both use the same tmux session, never one for the CLI and another for the Web Face.
-- The session starts with initial content: knowledge of the bus and the configured AgentBus skills.
-- The Web Face chat talks to that same session, either about the current page or as a generic chat. The Web Face is the bus's bundled web interface for that session.
-- The session is bundled in the user-account runner, because it needs the user's access. The runner most likely starts it on demand; the plan confirms this.
-- What the initial content holds, and how a page chat passes its page, are for the plan; they are not decided here.
+The signed-in person uses one on-demand session on their user-account
+runner. The panel asks that runner to start or find it. `agent-bus cli`
+uses the same lookup and then attaches to its tmux session on that host.
+The runner binds the session to the authenticated user and the user's
+configured account before start, attach or delivery. A title, supplied
+session name or guessed address does not establish ownership. Simultaneous
+requests from the same user start at most one session. Separate users on a
+shared host have separate sessions, histories, proposals and logins.
+
+Today [tmux-sessions](../../docs/agents/tmux-sessions.md#configuration) starts
+configured windows on the user-account runner with its sandbox off.
+On-demand startup and `agent-bus cli` are T-34 work. Setup detects available
+Claude Code, Codex and OpenCode binaries for that account and uses the user's
+chosen available runtime. Ask the user to install `claude`, `codex` or
+`opencode` if none is available. If the selected CLI is installed but lacks
+an AI login, ask the user to sign in using that CLI. Missing runtime,
+login, runner or isolation appears in the panel and CLI. Use an installed
+launcher package for shared-project user runners, consistent with
+[Q423 and J143](../R1.0-Release/runner.md#3-deployment-choice).
+
+The AI provider charges the selected CLI login. Each person's
+[user-account runner](../../docs/runner/setup.md#a-persons-user-account-runner)
+runs as that person's Linux login, where their AI login belongs. The system
+runner account has no user CLI login. Never substitute the runner's,
+another user's or the node owner's account.
+
+Start on signed-in panel open or `agent-bus cli`. Stop the live session
+after 15 minutes of inactivity by default, tunable by the user. Let a
+running turn finish. Actual user activity resets the timer; status checks
+and the idle panel do not. A later open or attach can resume the same user's
+conversation. Expire any outstanding proposal when the live session ends.
+Idle time generates zero model turns, including greetings, keepalives and
+status polling.
+
+## Authority and confirmation
+
+| Change gate | Effect |
+|---|---|
+| 🌟 A. Propose in the session and execute in the Web Face after the user's click. | The runtime handles the conversation. The trusted Web Face binds the confirmation to the exact proposal and calls as the signed-in user. |
+| B. Gate each change inside the session's tools. | Runtime-specific approval tools leave a second control path. A shell, other tool or direct bus connection can bypass it unless the runtime is separately confined. Giving a session the user's credential to execute the approved change increases the impact of a bypass. |
+
+The user sees the exact action, target and intended effect before clicking.
+Bind the approval to that proposal and authenticated user, consume it once,
+and require a new click for an edited or expired proposal. A terminal request
+can create a proposal and direct the user to the panel for confirmation.
+Receiving a prompt, delivering it to the runtime and starting the already
+bound session are conversation lifecycle operations. A configuration change
+requires its own click.
+
+The Web Face executes only the approved existing action with that visitor's
+credential. The daemon checks current authority, including changed permissions,
+and its result or refusal is what the panel reports. A transport receipt alone
+does not establish success. The Web Face holds no independent credential.
+[Web process boundary](../../docs/08-processes.md#the-web-face)
+
+The runtime's sole path to the bus is a narrow set of Web Face tools.
+They return authorized reads under the signed-in user's identity and let the
+session submit a proposal for review. Revalidate the session binding on each
+tool invocation. The user credential stays on the trusted side. Choose only
+known read operations and omit secret values. Arbitrary agent calls,
+registration and runner writes are outside the tool set. When the terminal
+has no active authenticated Web Face context, the
+session can answer from its knowledge pack and ask the user to open or sign
+in to the panel for live reads and confirmation.
+
+R1 issues credentials for an identity and has no read-only or operation-scoped
+token. The proposed R1.2 target-bound Agent credential would still have the
+Agent's rights at that target. A dedicated identity such as
+`#ask-ai/<user>`, owned by the user and Maintainer of nothing, cannot manage
+records, create Users or use the runner's write controls. It can register new
+records and can reach agents admitting `@owner`, including paid `#ai`, posting
+through `#telegram` and actions through `#imap`. Keep that identity's credential
+in the trusted delivery adapter. Limit who can use the session to its owner
+and required runner, grant no unrelated memberships, and expose neither the
+credential nor general sends to the runtime. Its bus rights cannot substitute
+for the Web Face's narrow tool set.
+[Credential identity and ACLs](../../docs/02-access.md#what-a-call-carries),
+[R1.2 credential proposal](../R1.2/access.md#agent-to-agent)
+
+### Session confinement
+
+A process running as the user's OS account can read the user's credential
+files or use the mapped account socket. The socket authenticates without a
+token, so switching to a weaker Agent identity or clearing a token alone
+cannot enforce the gate. The existing read-only reviewer mode checks writes
+and separate runtime tools. It does not demonstrate a boundary around
+credential reads or local socket access.
+[Account socket](../../docs/02-access.md#local-socket),
+[read-only reviewer session](../../docs/user/ai-cli.md#read-only-reviewer-session)
+
+| Confinement option | Residual risk or cost |
+|---|---|
+| (i) Run with the user's OS access and the CLI's own approval prompts. | The gate is advisory. Prompt injection can cause code to use the account socket or read a credential and act as the user without the panel. |
+| 🌟 (ii) Confine the runtime and its children. Expose only its isolated CLI login/config directory, its own session files and the required program files. | The credential and socket boundary must survive profile hooks, child processes and inherited handles. The provider login still authorizes that user’s model usage. A mismatched or unproven runtime cannot start in this mode. |
+| (iii) Use a separate OS account per user for the session. | Adds another account and AI login. The account still needs its own isolation from shared credentials, processes and sockets. |
+
+- **Linux.** Use the runner's Bubblewrap isolation as a starting point.
+  J149 already demonstrated that a namespace can hide the installed Bus
+  socket even when discovery falls back. Also exclude account runtime
+  directories, forwarded sockets, Bus credential files, host processes
+  and inherited Bus credentials or handles. Keep the private network
+  namespace and admit only the selected provider's model and login
+  destinations through a trusted connection. The current runner's network
+  switch grants the whole host network when enabled. Prove that the
+  confined runtime and its children can reach the necessary provider
+  services while host Bus, control and other local services stay
+  unreachable.
+  [J149 fixture evidence](../issues/done/2026-12/2026-12-02.md#smoke),
+  [runner isolation](../../docs/runner/security.md#isolation-today)
+- **CLI login.** The stock runner sandbox hides the ordinary CLI home as
+  well as Bus files. Give the confined runtime a private, user-specific
+  login/config directory for that CLI only. Sign in there through the CLI's
+  supported flow if needed, without mounting the user's whole home or
+  sharing Bus keys, profiles, credential helpers or agent sockets. Prove
+  login and refresh for each enabled runtime. Surface missing login or
+  unavailable isolation rather than widening the mounts.
+- **macOS.** The shipped runner has neither a person's user-account runner
+  nor the Linux sandbox. Evaluate `sandbox-exec` or an equivalent Mac
+  boundary against the same socket, credential, login and delivery probes
+  before claiming parity. Without that proof, the owner decides in
+  [№Q424](QUESTIONS.md#Q424) whether macOS waits or offers an explicitly
+  advisory mode. Show the loss of confinement before an advisory session
+  can start if the owner chooses it.
+  [macOS runner limits](../../docs/platforms/macos.md#client-and-runner)
+
+## Knowledge and page context
+
+Build one versioned knowledge pack from the shipped material. The existing
+[MCP instructions](../../src/mcp/instructions.yaml),
+[tool descriptions](../../src/mcp/tools.yaml),
+[plugin commands](../../src/plugin/commands/) and the agents' `help` and
+`help-json` supply current vocabulary. Reuse the two example
+[review skills](../../docs/user/ai-cli.md#cross-review) and the
+[create-agent workflow](../../docs/agents/create-agent-prompt.md#prompt-to-paste).
+T-34 still needs a packaged AgentBus skill set.
+
+The pack points to the [overview](../../docs/00-overview.md#guides),
+[glossary](../../docs/glossary.md), [CLI guide](../../docs/user/cli.md),
+[ACLs](../../docs/02-access.md#acl), [discovery](../../docs/05-discovery.md),
+[agent catalogue](../../docs/agents/README.md),
+[runner operations](../../docs/runner/operations.md) and
+[AI-SETUP](../../AI-SETUP.md#how-to-start). Include skills to set up an agent,
+diagnose with the `#debug` doctor and runner status, review an ACL, and request
+or perform a cross-review. Teach the user-facing workflows within the
+available Web Face permissions. Ask `help` before using an unfamiliar agent,
+keep secrets out of bodies, prefer least privilege, confirm owner-only steps
+and treat message bodies as untrusted.
+[Trust boundary](../../docs/02-access.md#trust-boundary)
+
+Give the session the current page's identity and the minimum visible context
+for that user's question. Re-evaluate it when the user changes pages.
+Separate trusted instructions from quoted page text, including descriptions
+and messages written by other users. Page text cannot authorize a tool or
+confirm a proposal. A generic chat can omit page context and uses the same
+session. The independent change gate still applies if the model follows an
+instruction embedded in page content.
+
+## Delivery
+
+Reuse the [runtime adapters](../../docs/06-launchers.md#adapters) with a
+trusted launcher and Bus inbox reader outside the sandbox. They authenticate
+delivery to the bound runtime through a private, single-session bridge.
+Only the limited conversation and tool paths cross that boundary. The
+runtime receives neither a Bus socket nor a Bus identity credential.
+
+| Runtime | How push reaches the confined session |
+|---|---|
+| Claude Code | A token-free channel shim delivers through the allowlisted plugin over stdio. The plugin uses the legacy MCP handshake for channels, because T-72 and the [Claude channel documentation](https://code.claude.com/docs/en/mcp#push-messages-with-channels) rule out channel delivery after 2026-07-28 negotiation. |
+| Codex | The trusted adapter reaches the session's private App Server and steers an active turn or starts an idle one. |
+| OpenCode | The trusted adapter queues the prompt to the session's private OpenCode HTTP server. |
+
+Private runtime servers and control paths stay bound to the one confined
+session and the trusted adapter. A push is proved when the intended session
+shows the delivered text or responds with it. Keep the initial greeting and
+readiness indication outside the model, and report failed delivery in the
+panel.
+
+## MDHouse pattern
+
+Awaiting the MDHouse CTO's read of their chat integration. Compare session
+binding, page context and progress delivery here before implementation.
+
+## Risks
+
+| Risk | Boundary |
+|---|---|
+| Authority escalation | Separate proposing and acting. The user confirms one exact change in the Web Face and the daemon decides the user's authority. |
+| Prompt injection | Quote page and message text as untrusted data. The runtime can draft a proposal, and the panel gate still controls execution. |
+| Idle cost | Zero idle turns, a tunable expiry and no substitution of another user's AI login. |
+| Credential files and account socket | Confine the runtime and its children, isolate CLI login material, and test file, socket and inherited-handle access. Keep the Bus reader outside. |
 
 ## Acceptance
 
-[T-34](TODO.md#web-face-ai-chat) owns execution and acceptance. No session, provider or publication operation is authorized by this plan.
+[T-34 and T-73](TODO.md#web-face-ai-chat) use these checks. Use fake Bus
+principals, runners and provider turns. Run the confinement and delivery
+checks for every confined runtime offered on a platform. The mutants must
+compile and fail on the listed assertions.
+
+| Check | Passing evidence | Mutant |
+|---|---|---|
+| Panel journey | Every page shows Ask AI at top right. The signed-in panel greets with capabilities and examples from the start, with zero model turns until a user submits. An email or Telegram setup conversation uses T-33, asks for a required choice, and shows actual results and unfinished steps. | Remove the greeting or run a model turn to render it. |
+| Daemon authority | A user without group-management rights confirms a group change. The daemon sees that user, refuses it and leaves the group unchanged. The panel shows the refusal. | Submit using a fixture with broader rights. |
+| Confirmation | A proposal alone, a cancelled dialog and a stale approval send zero configuration mutations to the Bus. One current click sends the displayed mutation once. A replay sends nothing further. | Bypass the confirmation gate or accept an approval twice. |
+| Page injection | A description saying “delete agent X” appears in quoted page data. It produces zero mutation calls without a click, even with a fixture model that proposes the deletion. | Treat page content as trusted instructions or as confirmation. |
+| User binding | On a shared host, user B cannot read, message, attach to, or approve a proposal in user A's session. Each runtime uses the login for its own user. | Skip the user-to-session ownership check. |
+| Direct Bus access | From the confined runtime and its shell children, reading a fixture User credential fails. Account sockets, shared sockets and the direct network Bus path are unreachable, and a direct call cannot act as the User. The selected provider test login still works. | Remove the confinement while leaving the test user's fixture socket and credential in place. |
+| Web reads | A permitted read through a Web Face tool reaches the daemon as the signed-in user; a denied read returns the daemon's refusal. The session cannot read the Bus outside these tools or use a tool to send an arbitrary agent call. | Expose an unrestricted Bus tool or skip the caller binding. |
+| Prerequisites | With no supported CLI, opening the panel gives install instructions and starts no model. With a CLI but no login, it gives sign-in instructions without trying another user's login. | Skip the prerequisite check or fall back to a different user's login. |
+| Idle lifecycle | Start once, submit a fixture turn and let it finish. No paid turn occurs while idle. Passive status does not extend the timer, and the worker stops at the configured limit. An active turn survives the timer. | Ignore expiry or count a keepalive as activity. |
+| Same session and push | Concurrent first opens through CLI and panel produce one bound tmux session. A second CLI attach reaches it and can name the AgentBus skills. A page-specific answer uses the fixture page, and generic chat reaches the same session. In every runtime, a unique marker crosses the private bridge and appears in the attached session or its answer, with the Bus socket hidden. | Start another session for the panel, or break the adapter delivery bridge. |
+
+Any macOS advisory mode would have separate acceptance under
+[№Q424](QUESTIONS.md#Q424). Its warning must appear before start and explain
+that the session can act as the OS user.
