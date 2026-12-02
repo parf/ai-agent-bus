@@ -645,7 +645,7 @@ Shipped in 1.0.x, so recorded as R1 work (owner, 2026-11-11).
 
 ## FileScan delivery to a confirming agent
 
-- ✅ T-58 [Delivery to a confirming agent](filescan.md#delivery-to-a-confirming-agent) (CEO, owner-delegated, 2026-12-01), for memex's folder connector: built on `ab-w1b/T-58`, [result](DONE.md#t-58-filescan-delivery-to-a-confirming-agent); the normal gate and two readers are the landing steps
+- ✅ T-58 [Delivery to a confirming agent](filescan.md#delivery-to-a-confirming-agent) (CEO, owner-delegated, 2026-12-01), for memex's folder connector: landed as `96c80f414`, readers `#ab-qa1` and `#ab-w2b`, [result](DONE.md#t-58-filescan-delivery-to-a-confirming-agent); live after the next agent deploy
 
 ## Agent inbox access
 
