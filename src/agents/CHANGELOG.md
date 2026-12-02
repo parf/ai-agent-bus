@@ -9,7 +9,7 @@ filescan 1.0.5 and rag 0.4.7: wiki RAG fixes J131–J134, J138; dbsync 1.0.5 shi
 
 ## 1.0.10 — 2026-11-17
 
-Tests only: the pack owns the image checks, the pack-version count is 16, tmux-sessions ships agent.webp, the server-info install check copies its image
+Agents bundling the Python client wait at the bus for a reply or the next message instead of polling. Tests: the pack owns the image checks, the pack-version count is 16, tmux-sessions ships agent.webp, the server-info install check copies its image
 
 ## 1.0.9 — 2026-11-12
 
