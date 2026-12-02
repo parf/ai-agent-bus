@@ -211,7 +211,9 @@ class Core:
         """Labels for a text, as upsert would assign them, without storing anything: one paid #ai call."""
         settings=repo.prompt('get',v['tableName'])
         if settings is None:raise RagError(no_prompts(v))
-        source,_=extract(v)
+        source,chunks=extract(v)
+        if len(chunks)>CHUNK_MAX:
+            mdchunks.chunks(source,mime=v['mime-type'])   # Apply the same batched chunk limit as upsert.
         request=self._classification(settings,source)
         if len(dumps(request).encode())>(1<<20)-1024:raise RagError('provider request exceeds 1 MiB before provider work')
         labels,probabilities=self._labels(self.backend.decide(request),settings)
@@ -311,7 +313,7 @@ class Core:
         return sorted(best.values(),key=lambda r:(-next(iter(r['scores'].values())),r['tableName'],r['id'])),want
     def upsert(self,v,repo):
         if 'bigfile' in v:return self.upsert_large(v,repo)
-        source,chunks=extract(v,chunk_limit=None)
+        source,chunks=extract(v)
         if len(chunks)>CHUNK_MAX:
             digest=hashlib.sha256(v['data'].encode()).hexdigest()
             return self._store_large(v,repo,source,digest)
@@ -351,7 +353,7 @@ class Core:
     def _store_large(self,v,repo,source,digest):
         """Store each batch of chunks as soon as its vectors are ready, then publish the head."""
         dims=self.cfg['dimensions']
-        pieces=mdchunks.chunks(source,markdown=v['mime-type']=='text/markdown')
+        pieces=mdchunks.chunks(source,mime=v['mime-type'])
         settings=repo.prompt('get',v['tableName'])
         if settings is None:raise RagError(no_prompts(v))
         # Jev reads at most 32 KiB: a large file is classified by its first 32 KiB of text.

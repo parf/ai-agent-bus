@@ -121,11 +121,27 @@ class Large(unittest.TestCase):
         self.assertEqual(self.store.downloads,[])
         self.assertIs(self.check(fields['id'])['complete'],True)
 
+    def test_classify_assigns_the_same_labels_as_a_nine_chunk_inline_upsert(self):
+        self.app.cfg['classify']=True
+        data={'data':inline_markdown(),'mime-type':'text/markdown'}
+        upsert=self.call(method='upsert',id='inline.md',source='inline.md',**data)
+        upsert_prompt=next(request for target,request in self.store.paid if target=='ai')
+        self.store.paid.clear()
+        agent=Agent(None,{});agent.core=self.app
+        body=dumps({'method':'classify','namespace':'team','tableName':'docs',**data})
+        reply=agent.handle(SimpleNamespace(ask=None,roles=(),body=body,envelope={}))
+        self.assertTrue(reply.startswith('{'),reply)
+        self.assertEqual(json.loads(reply)['labels'],upsert['classification_ids'])
+        self.assertEqual(self.store.paid,[('ai',upsert_prompt)])
+
     def test_a_promoted_inline_markdown_with_too_many_headings_is_refused_unpaid(self):
+        self.app.cfg['classify']=True
         text=('x'*2198+'\n\n')*10+''.join(f'## S{i}\n\nx\n\n' for i in range(LARGE_CHUNKS+1))
         self.assertLessEqual(len(text.encode()),DATA_MAX)
-        with self.assertRaisesRegex(RagError,'more than 256 chunks; limit 256'):
-            self.call(method='upsert',id='inline.md',source='inline.md',data=text,**{'mime-type':'text/markdown'})
+        data={'data':text,'mime-type':'text/markdown'}
+        for call in ({'method':'upsert','id':'inline.md','source':'inline.md'}, {'method':'classify'}):
+            with self.subTest(method=call['method']),self.assertRaisesRegex(RagError,'more than 256 chunks; limit 256'):
+                self.call(**call,**data)
         self.assertEqual(self.store.paid,[])
 
     def test_a_promoted_inline_upsert_validates_and_uses_supplied_vectors(self):

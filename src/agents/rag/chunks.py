@@ -34,7 +34,7 @@ class HTML(HTMLParser):
         if not self.hidden():self.output.append(data)
 
 
-def extract(record, *, chunk_limit=CHUNK_MAX):
+def extract(record):
     source=record['data'];mime=record['mime-type']
     if mime=='text/html':
         parser=HTML();parser.feed(source);parser.close();source=''.join(parser.output)
@@ -55,8 +55,6 @@ def extract(record, *, chunk_limit=CHUNK_MAX):
                 if at>=0 and len(prefix[:candidate].encode())>=CHUNK_BYTES//2:
                     cut=candidate;break
         chunks.append(remaining[:cut]);remaining=remaining[cut:]
-        if chunk_limit is not None and len(chunks)>chunk_limit:
-            raise RagError(f'document needs at least {len(chunks)} chunks; limit {chunk_limit}')
     return source,chunks
 
 
@@ -140,10 +138,10 @@ def _parts(body):
     return parts
 
 
-def chunks(source, *, markdown=True):
+def chunks(source, *, mime='text/markdown'):
     """Every chunk of a large record: key, headings, first and last line, text and its SHA-256."""
     result=[]
-    found=sections(source) if markdown else [((),[],1,source.count('\n')+1,source)]
+    found=sections(source) if mime=='text/markdown' else [((),[],1,source.count('\n')+1,source)]
     for path,display,first,last,body in found:
         line=first
         for number,part in enumerate(_parts(body)):
@@ -162,6 +160,6 @@ def chunks(source, *, markdown=True):
 def chunk_bound(payload):
     """How many chunks a stored head may name: 256 for a large file's format, eight for every other record."""
     format_=payload.get('_rag_format')
-    if format_ is None:return 8
+    if format_ is None:return CHUNK_MAX
     if format_!=LARGE_FORMAT:raise RagError('unknown chunk format')
     return LARGE_CHUNKS
