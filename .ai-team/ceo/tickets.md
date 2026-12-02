@@ -47,11 +47,14 @@
 | T-58 | FileScan delivers to any agent that confirms each change (generic RAG confirm contract), for memex's folder connector | [filescan](../../Plans/R1.0-Release/filescan.md) | #ab-dir | DONE 96c80f41; deploy (filescan+dbsync, agent-notes) with 12-02 batch |
 | T-59 | P4: agent inbox consume only by the agent, its Owner, Maintainers; allow = send only (memex least privilege) — impact audit + plan first | [ACL](../../docs/02-access.md#acl) | #ab-dir | DONE ec9cf260 (RD191); deploy-ready daemon, restart → owner 12-02; J142 open |
 | T-60 | #imap/* subscriptions: accept-from sender allow-list (*@domain, user@domain; non-matching not forwarded, counted) for memex | [imap-folders](../../Plans/R1.0-Release/imap-folders.md) | #ab-dir | DONE deployed 83aa9332, 5 imap instances ok; next deploy: imap agent-note bump + agent-bus-setup rebuild |
+| T-61 | Register + enable #fetch@parf.us (allow @owner, #claude/wiki.3) for memex M0 | [fetch](../../docs/agents/fetch.md) | #ab-dir | DONE: already registered, Allow set |
+| T-62 | Daemon bytes per queued message at 1/64/256 KiB bodies (in-process Go benchmark) for memex inbox bounds | memex D44/H62 | #ab-dir | DONE 022e1c55: ~600 B + body per msg |
+| T-63 | #fetch get metadata form: JSON with status, final URL, fetch time, type, ETag, Last-Modified, text; conditional If-None-Match/If-Modified-Since → 304 (memex M8) | [fetch](../../docs/agents/fetch.md) | #ab-dir | DONE deployed a924d91d (RD192); fetch agent-note bump at next deploy |
 
 ## Waiting on the owner
 
 0. 2026-12-01: push held (owner: "wait with pushes"); 20 unpushed commits incl. the owner's 15 (11-24..25); review, test and new features 12-02.
-0b. T-59 landed ec9cf260 (RD191; Q422 settled by me: no delegate consume grant, revisit if you like). Live only after a daemon rebuild + restart: your slot 12-02. Also in that deploy: agent-bus-setup rebuild (T-60), filescan+dbsync packages (T-58), imap, say, filescan, dbsync agent-note bumps.
+0b. T-59 landed ec9cf260 (RD191; Q422 settled by me: no delegate consume grant, revisit if you like). Live only after a daemon rebuild + restart: your slot 12-02. Also in that deploy: agent-bus-setup rebuild (T-60), filescan+dbsync packages (T-58), imap, say, filescan, dbsync, fetch agent-note bumps. After it (me): #memex/mail.in bound 1000→250, allow only #imap/f1f; tell wiki "12-02 deploy live" (topic memex-m0).
 1. Relaunch the CEO window (start-ceo.sh) to turn transcript saving back on.
 2. Apply the window config (record is parf's): `agent-bus config '#tmux-sessions/ab-dvp@parf.us' - < .ai-team/ab-dvp-v2-config.json`; takes effect at the next window start.
 3. Open questions: see [questions.md](questions.md); expected Q220–Q227 (T-6, RT17) and Q230–Q237 (T-7).
