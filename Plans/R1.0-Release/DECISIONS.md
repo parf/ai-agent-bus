@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD192 Fetch metadata and curl answer format
+  - Date: 2026-12-02
+  - Settled by: CEO under owner delegation
+  - Home: [Fetch response metadata](fetch-meta.md#fetch-response-metadata)
+
 - ✅ RD191 Agent inbox consume authority
   - Date: 2026-12-01
   - Settled by: CEO under owner delegation; owner may revisit 2026-12-02
