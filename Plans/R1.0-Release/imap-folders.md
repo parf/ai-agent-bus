@@ -121,6 +121,23 @@ The [IMAP guide](../../docs/agents/imap.md#what-it-does) owns today's calls; one
 
 `sub add --folder` ([Q274](DECISIONS.md#recorded-decisions)): the poller watches each subscribed folder with its own forwarding progress. `sub list` gains a folder column, `status` one line per synced or subscribed folder; IDLE where the server offers it, else polling. Subscriptions without a folder keep the configured mailbox.
 
+## Sender allow-list (T-60)
+
+Approved 2026-12-01 (#ab-lead2, #ab-ceo): a subscription can name the senders whose mail it forwards, with the same `from=` token and author allow-list meaning as [Slack](../../docs/agents/slack.md#forward-only-useful-errors).
+
+| Rule | |
+|---|---|
+| Call | `sub add <target> [from=<pat>[,<pat>...]] [/regex/] [--folder F]`; JSON `"from": ["<pat>", ...]` |
+| Pattern | `user@domain`, exact, or `*@domain`, that whole domain and no subdomain. No bare domain, no other `*`, no regex. At most 20 patterns, each at most 254 bytes, 1024 bytes in all |
+| Checked at add | every pattern; one bad pattern refuses the add. `from=` empty or whitespace-only refuses the add: it never means "allow none" |
+| Normal form | the whole address in lower case, its domain as IDNA A-labels; stored in the subscription's selector at add, and the mail's sender folded the same way at match |
+| What is matched | the RFC 5322 `From` header only, never `Sender`, `Return-Path` or the envelope; it must hold exactly one addr-spec. Zero, several or an unparsable one is never forwarded, as for every subscription today. Display names and comments never match |
+| With `/regex/` | both must match (AND) |
+| Count | `rejected`, beside `sent` and `dropped` in `sub list`: mail that passed `/regex/` and failed `from=`. It is not a drop: no warning, no runbook |
+| Unchanged | no `from=` behaves as before; stored subscriptions load as they are |
+
+Mutants (compiling, assertion-red): `*@domain` matching a subdomain; case not folded; `Sender` read instead of `From`; two `From` addresses accepted; regex OR instead of AND; a reject counted as dropped; an empty `from=` accepted.
+
 ## Docs touched when built
 
 | Doc | Change |
