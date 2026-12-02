@@ -231,6 +231,7 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
   - Home: [Web Face chat](ai-setup.md#web-face-chat), [the backing session](ai-setup.md#the-backing-session).
   - Depends: [T-33's Markdown workflow](../../AI-SETUP.md#how-to-start) and the [MDHouse integration read](ai-setup.md#mdhouse-pattern).
   - ☐ T-73 Extend T-34 with the Ask AI panel, page context, session confinement and Web Face confirmation. Follow the [authority plan](ai-setup.md#authority-and-confirmation).
+  - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary. The macOS choice is [№Q424](QUESTIONS.md#Q424).
 
 ## AI agent methods

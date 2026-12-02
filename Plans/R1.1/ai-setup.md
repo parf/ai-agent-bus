@@ -135,13 +135,7 @@ credential reads or local socket access.
   J149 already demonstrated that a namespace can hide the installed Bus
   socket even when discovery falls back. Also exclude account runtime
   directories, forwarded sockets, Bus credential files, host processes
-  and inherited Bus credentials or handles. Keep the private network
-  namespace and admit only the selected provider's model and login
-  destinations through a trusted connection. The current runner's network
-  switch grants the whole host network when enabled. Prove that the
-  confined runtime and its children can reach the necessary provider
-  services while host Bus, control and other local services stay
-  unreachable.
+  and inherited Bus credentials or handles.
   [J149 fixture evidence](../issues/done/2026-12/2026-12-02.md#smoke),
   [runner isolation](../../docs/runner/security.md#isolation-today)
 - **CLI login.** The stock runner sandbox hides the ordinary CLI home as
@@ -159,6 +153,19 @@ credential reads or local socket access.
   advisory mode. Show the loss of confinement before an advisory session
   can start if the owner chooses it.
   [macOS runner limits](../../docs/platforms/macos.md#client-and-runner)
+
+### Network egress
+
+V1 requires restricted network egress as a build part. Inside the
+confined session and its children, only the selected provider's model
+and login hosts are reachable. The host Bus TCP and HTTPS endpoints, the
+Web Face and other local services are unreachable. Reads, proposals and
+push use the trusted session bridge described below. The existing runner
+network switch grants access to the host network.
+[Runner network reach](../../docs/runner/security.md#network-reach)
+
+No v1 on the host network. If restricted egress slips, take the
+host-network fallback to the owner as a question then.
 
 ## Knowledge and page context
 
@@ -240,7 +247,8 @@ compile and fail on the listed assertions.
 | Confirmation | A proposal alone, a cancelled dialog and a stale approval send zero configuration mutations to the Bus. One current click sends the displayed mutation once. A replay sends nothing further. | Bypass the confirmation gate or accept an approval twice. |
 | Page injection | A description saying “delete agent X” appears in quoted page data. It produces zero mutation calls without a click, even with a fixture model that proposes the deletion. | Treat page content as trusted instructions or as confirmation. |
 | User binding | On a shared host, user B cannot read, message, attach to, or approve a proposal in user A's session. Each runtime uses the login for its own user. | Skip the user-to-session ownership check. |
-| Direct Bus access | From the confined runtime and its shell children, reading a fixture User credential fails. Account sockets, shared sockets and the direct network Bus path are unreachable, and a direct call cannot act as the User. The selected provider test login still works. | Remove the confinement while leaving the test user's fixture socket and credential in place. |
+| Direct Bus access | From the confined runtime and its shell children, reading a fixture User credential fails. Account and shared sockets are unreachable, and a direct call cannot act as the User. | Remove the confinement while leaving the test user's fixture socket and credential in place. |
+| Network egress | From inside the confined session, requests reach only the selected provider's fixture model and login hosts. The fixture host Bus TCP and HTTPS endpoints, the Web Face, other local services and a second provider are unreachable. | Grant host network access. The Bus endpoint unreachable assertion fails. |
 | Web reads | A permitted read through a Web Face tool reaches the daemon as the signed-in user; a denied read returns the daemon's refusal. The session cannot read the Bus outside these tools or use a tool to send an arbitrary agent call. | Expose an unrestricted Bus tool or skip the caller binding. |
 | Prerequisites | With no supported CLI, opening the panel gives install instructions and starts no model. With a CLI but no login, it gives sign-in instructions without trying another user's login. | Skip the prerequisite check or fall back to a different user's login. |
 | Idle lifecycle | Start once, submit a fixture turn and let it finish. No paid turn occurs while idle. Passive status does not extend the timer, and the worker stops at the configured limit. An active turn survives the timer. | Ignore expiry or count a keepalive as activity. |
