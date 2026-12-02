@@ -1,3 +1,4 @@
+import { initAskAI } from "./ask-ai.ts";
 import { rowsFor } from "../textarea.ts";
 import { normalizeTags } from "../tags.ts";
 // The browser side: icons, theme, sidebar, palette, shortcuts, copy, charts.
@@ -318,6 +319,7 @@ function openMethodAnchor() {
 function start() {
   icons();
   initSidebar();
+  initAskAI();
   initForms();
   initCopy();
   initShortcuts();

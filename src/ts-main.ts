@@ -27,6 +27,10 @@ if (!(part in parts) && process.argv[2] && `agent-bus-${process.argv[2]}` in par
 // session ab-claude started, and is silent otherwise.
 if (part === "agent-bus-mcp" && process.argv[2] === "channel") {
   process.argv.splice(2, 1);
+  if (process.env.AGENT_BUS_ASK_AI_BRIDGE) {
+    await import("./mcp/ask-ai-channel.ts");
+    process.exit(0);
+  }
   if (!process.env.AGENT_BUS_MCP_ENTRY) {
     console.error("agent-bus channel: start this session with ab-claude");
     process.exit(0);

@@ -1,10 +1,12 @@
 // Every address the face answers, by page family.
 import { route } from "../router.ts";
+import { askAI } from "../ask-ai.ts";
 import { postSignIn, postSignOut } from "./landing.tsx";
 import { home, activity, diagnostics } from "./node.tsx";
 
 route("GET", "/", home, false);
 route("POST", "/signin", postSignIn, false);
+route("POST", "/ask-ai", askAI, false);
 route("POST", "/signout", postSignOut, false);
 route("GET", "/activity", activity);
 route("GET", "/diagnostics", diagnostics);

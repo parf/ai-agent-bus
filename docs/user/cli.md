@@ -83,6 +83,13 @@ Five programs; you use the first one almost always.
 - `agent-bus bigfile ls <record> -h` adds a header and sizes like `1.5K`; without it, lines are tab-separated with sizes in bytes.
 - `--addr=<address>` goes before the command.
 
+## Ask AI session
+
+`agent-bus cli` opens the same session as **Ask AI** in the Web Face when
+the assistant is enabled on your Linux user-account runner. Run it on that
+runner's host from your own login. If the node reports “Ask AI is not enabled
+yet,” the session cannot start there.
+
 ## Option spelling
 
 - Write long options as `--name` or `--name=value`.

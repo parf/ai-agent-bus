@@ -34,6 +34,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/agentmeta"
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/cgroup"
 	"github.com/parf/ai-agent-bus/internal/display"
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -183,10 +184,10 @@ type runner struct {
 	readHost  string    // the hostname its reads state; empty states none
 	person    string    // the User that agent is — and so every agent it serves — owned by
 	realm     string
-	agents    string // shared agent.d
-	bundled   string // bundled agents; opt-in
+	agents    string         // shared agent.d
+	bundled   string         // bundled agents; opt-in
 	identity  daemonProtocol // the daemon's identity, as read at each load; nil asks the bus
-	host      string // runner/
+	host      string         // runner/
 	say       io.Writer
 	bus       *client // as the runner's agent
 	addr      string  // where the bus is: a socket path, or an address
@@ -221,6 +222,9 @@ type runner struct {
 	// applyStarted runs in apply once it is past its closing check; nil but in a test (J100).
 	applyStarted func()
 
+	// Real Ask AI startup stays closed until session confinement is available.
+	askAI *askai.Controller
+
 	events *eventSink // what the runner observed of each agent, written to its own log; nil writes nothing
 }
 
@@ -230,6 +234,9 @@ func (r *runner) run(ctx context.Context) error {
 	r.ctx, r.served = ctx, map[string]*served{}
 	if err := r.become(); err != nil {
 		return err
+	}
+	if r.askAI != nil {
+		defer r.askAI.Close()
 	}
 	r.events = newEventSink(r)
 	r.events.start()
@@ -569,6 +576,9 @@ func (r *runner) handle(e protocol.Envelope) {
 	switch body := strings.TrimSpace(e.Body); {
 	case body == "status":
 		answer = string(mustJSON(r.status()))
+	case verbOf(body) == askai.Verb:
+		go r.answerAskAI(e)
+		return
 	case managing[verbOf(body)] && !r.mayManage(e):
 		answer = fmt.Sprintf("error: %s is for the runner's Owner and Maintainers: it reaches the host's files and their secrets", verbOf(body))
 	case body == "reload":

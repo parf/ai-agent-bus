@@ -195,8 +195,9 @@ Give the session the current page's identity and the minimum visible context
 for that user's question. Re-evaluate it when the user changes pages.
 Separate trusted instructions from quoted page text, including descriptions
 and messages written by other users. Page text cannot authorize a tool or
-confirm a proposal. A generic chat can omit page context and uses the same
-session. The independent change gate still applies if the model follows an
+confirm a proposal. A user can include a selected range as quoted data, with
+the nearest heading anchor where one is available. A generic chat can omit
+page context and uses the same session. The independent change gate still applies if the model follows an
 instruction embedded in page content.
 
 ## Delivery
@@ -266,6 +267,24 @@ Source — `#md/cto`, 2026-12-02, and the MDHouse files
 | Prompt injection | Quote page and message text as untrusted data. The runtime can draft a proposal, and the panel gate still controls execution. |
 | Idle cost | Zero idle turns, a tunable expiry and no substitution of another user's AI login. |
 | Credential files and account socket | Confine the runtime and its children, isolate CLI login material, and test file, socket and inherited-handle access. Keep the Bus reader outside. |
+
+## Build slices
+
+| Slice | Behaviour |
+|---|---|
+| S1 | The Web Face and `agent-bus cli` use the same owner-bound Linux user runner session. The panel greets and reports channel readiness without a model turn. It sends quoted page context, optionally with the selected range, acknowledges daemon admission and shows the whole answer or plain-language failure. Fake runtime tests exercise the Claude channel. Real startup reports “Ask AI is not enabled yet” until S2 supplies confinement. |
+| S2 | Confine the runtime away from credentials and the bus, restrict provider egress, and enable the Linux Claude session when the boundary is available. |
+| S2.1 | [Stream Ask AI job progress](streaming.md#ask-ai-job-progress) after S2. Keep recent per-user jobs and their audit on the trusted side, with catch-up on reconnect. |
+| S3 | Add proposals and one-click Web Face confirmation, with the daemon deciding whether the user's request is allowed. |
+| S4 | Add Codex and OpenCode delivery and detect the installed CLI. |
+
+S1's delivery fixture requires the intended session to receive a unique
+marker through the legacy channel and answer with the matching reply ID.
+Omitting the channel notification must fail the marker assertion. The panel
+shows progress during the current request. The session line names Claude
+and, when ready, explains how to attach with `agent-bus cli`. Login and idle
+status, reset/new conversation and compact follow the confined runtime
+lifecycle. A per-session question audit comes with durable jobs.
 
 ## Acceptance
 

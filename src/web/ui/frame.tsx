@@ -3,6 +3,7 @@
 import { h, Fragment, type Child, Html, render } from "../jsx.ts";
 import type { Ctx, Identity } from "../ctx.ts";
 import type { buildLocal } from "../assets.ts";
+import { AskAIButton, AskAIPanel } from "./ask-ai.tsx";
 import { DocumentationLinks } from "./documentation.tsx";
 import { Icon, Logo, Avatar } from "./kit.tsx";
 import { COPYRIGHT } from "../version.ts";
@@ -89,6 +90,7 @@ const Topbar = ({ you, section }: { you: string; section: Section }) => <header 
       </a>
       <button type="submit" class="icon-btn" aria-label="Sign out" data-tooltip="Sign out"><Icon name="log-out" /></button>
     </form>
+    <AskAIButton />
   </div>
 </header>;
 
@@ -167,7 +169,7 @@ export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<strin
       {signedIn ? <Sidebar section={o.section ?? ""} id={id} personal={o.personal} busSetup={busSetup} /> : null}
       <div class="shell">
         {signedIn ? <Topbar you={o.you ?? ""} section={o.section ?? ""} /> : <header class="topbar bare-top" aria-label="Site header"><Brand id={id} />
-          <button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="Switch theme"><Icon name="sun" className="when-dark" /><Icon name="moon" className="when-light" /></button></header>}
+          <button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="Switch theme"><Icon name="sun" className="when-dark" /><Icon name="moon" className="when-light" /></button><AskAIButton /></header>}
         <main id="main" tabindex="-1">
           {o.flash ? <div class="toast" role="status" data-toast>{<Icon name="circle-check" />}<span>{o.flash}</span></div> : null}
           <DocumentationLinks section={o.section ?? ""} path={ctx.path} method={ctx.method} signedIn={signedIn} />
@@ -175,6 +177,7 @@ export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<strin
         </main>
         <Footer id={id} at={ctx.started} />
       </div>
+      <AskAIPanel signedIn={signedIn} />
     </body>
   </html>;
   return "<!doctype html>" + render(doc);

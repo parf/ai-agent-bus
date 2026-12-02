@@ -1,0 +1,73 @@
+import { expect, test } from "bun:test";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { lines } from "./rpc.ts";
+
+const scratch = fileURLToPath(new URL("../../tmp/", import.meta.url));
+const entry = fileURLToPath(new URL("./ask-ai-channel.ts", import.meta.url));
+
+test("the intended Claude session observes the pushed question and answers with its reply ID", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const root = mkdtempSync(join(scratch, "w73-"));
+  const path = join(root, "channel.sock");
+  const listener = createServer().listen(path);
+  let proc: ReturnType<typeof Bun.spawn<"pipe", "pipe", "pipe">> | undefined;
+  let bridge: Socket | undefined;
+  try {
+    await once(listener, "listening");
+    const connection = once(listener, "connection");
+    proc = Bun.spawn([process.execPath, fileURLToPath(new URL("../plugin/channel.ts", import.meta.url))], {
+      env: { HOME: root, CLAUDE_CONFIG_DIR: root, AGENT_BUS_ASK_AI_BRIDGE: path, AGENT_BUS_MCP_ENTRY: entry },
+      stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    });
+    [bridge] = await connection as [Socket];
+    const bridgeRows = createInterface({ input: bridge })[Symbol.asyncIterator]();
+    const messages = lines(proc.stdout);
+    const send = (method: string, id?: number, params?: unknown) => {
+      proc!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      return proc!.stdin.flush();
+    };
+
+    await send("initialize", 1, { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "Claude fixture", version: "1" } });
+    const initialized = JSON.parse((await messages.next()).value!);
+    expect(initialized.result.protocolVersion).toBe("2025-11-25");
+    expect(initialized.result.capabilities.experimental).toEqual({ "claude/channel": {} });
+    await send("notifications/initialized");
+    await send("tools/list", 2);
+    expect(JSON.parse((await bridgeRows.next()).value!)).toEqual({ kind: "ready" });
+    const tools = JSON.parse((await messages.next()).value!);
+    expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["reply"]);
+
+    const id = "fixture-turn";
+    const marker = "T73-CLAUDE-INTENDED-" + crypto.randomUUID();
+    bridge.write(JSON.stringify({ kind: "prompt", id, text: marker }) + "\n");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let event: string | void;
+    try {
+      event = await Promise.race([messages.next().then(row => row.value), new Promise<void>(resolve => { timer = setTimeout(resolve, 1000); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+    const pushed = event === undefined ? null : JSON.parse(event);
+    expect(pushed?.params?.content, "intended Claude session did not observe the pushed marker").toBe(marker);
+    expect(pushed.method).toBe("notifications/claude/channel");
+    expect(pushed.params.meta.reply_id).toBe(id);
+
+    await send("tools/call", 3, { name: "reply", arguments: { reply_id: "stale-turn", text: "old" } });
+    expect(JSON.parse((await messages.next()).value!).result.isError).toBe(true);
+    await send("tools/call", 4, { name: "reply", arguments: { reply_id: id, text: "Observed " + marker } });
+    expect(JSON.parse((await bridgeRows.next()).value!)).toEqual({ kind: "answer", id, text: "Observed " + marker });
+    const answer = JSON.parse((await messages.next()).value!);
+    expect(answer.result.content[0].text).toBe("Answer returned to the Web Face.");
+  } finally {
+    bridge?.destroy();
+    listener.close();
+    proc?.kill();
+    await proc?.exited;
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 7000);

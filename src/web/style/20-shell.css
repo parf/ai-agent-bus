@@ -100,3 +100,28 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 }
 
 .account-link[aria-current="page"] { background:var(--primary-bg); color:var(--primary-text); }
+
+/* Ask AI stays alongside the page and becomes a sheet on narrow screens. */
+.ask-ai-open { white-space: nowrap; }
+.bare-top .theme-btn { margin-left: auto; }
+.ask-ai {
+  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(100%, 28rem);
+  height: 100dvh; max-height: 100dvh; max-width: 100vw; padding: 1.25rem;
+  border: 0; border-left: 1px solid var(--border); background: var(--surface-1);
+  color: var(--text-1); box-shadow: var(--shadow-lg); overflow: auto;
+}
+.ask-ai::backdrop { background: rgb(0 0 0 / .24); }
+.ask-ai[open] { display: flex; flex-direction: column; gap: .75rem; }
+.ask-ai-heading { display: flex; align-items: center; justify-content: space-between; }
+.ask-ai h2, .ask-ai p, .ask-ai ul { margin: 0; }
+.ask-ai-status { color: var(--text-2); }
+.ask-ai-messages { flex: 1; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-ai-messages p { padding: .7rem; border-bottom: 1px solid var(--border); }
+.ask-ai [data-ask-ai-form]:not([hidden]) { display: grid; gap: .55rem; }
+.ask-ai textarea { width: 100%; }
+.ask-ai [data-ask-ai-send] { justify-self: end; }
+@media (max-width: 560px) {
+  .topbar .search-btn span { display: none; }
+  .topbar .search-btn { flex: 0 0 auto; padding: 0 .6rem; }
+  .ask-ai { inset: auto 0 0; width: 100%; height: min(82dvh, 40rem); border-left: 0; border-top: 1px solid var(--border); }
+}

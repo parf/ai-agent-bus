@@ -113,7 +113,7 @@ same-origin files. The design and its reasons are in
 
 Every HTML page is one document: head, then for a signed-in visitor a sidebar
 and a top bar, `<main id=main>`, and the footer. The sign-in page has a bare top
-bar with the brand and the theme toggle, and no sidebar.
+bar with the brand, the theme toggle and **Ask AI**. It has no sidebar.
 
 <details><summary>Head</summary>
 
@@ -138,6 +138,13 @@ bar with the brand and the theme toggle, and no sidebar.
 | Brand (sidebar; sign-in top bar) | logo, `AgentBus`, `v{version}` with `title="Build daemon {build_info}"` when a build string exists (`v unavailable` without a version), `@ {host}` (`@ host unavailable`); `node unavailable` in place of both when the call failed | `/identity` |
 | Sidebar | the twelve entries below; a collapse button keeps it to icons | fixed |
 | Top bar | drawer button (narrow screens), the palette button `Jump to… ⌘K`, theme toggle, the account link (avatar and `{you}`, `aria-current=page` on `/account`) → `/account`, and a sign-out button in `<form method=post action=/signout class=who>` | `/status` `you` |
+
+**Ask AI** opens a right-side panel, or a bottom sheet on a narrow screen.
+Signed-out visitors get a sign-in link. The signed-in panel shows its greeting
+and example questions while the runner reports readiness. The panel accepts a
+question when its Claude session is ready and can include selected page text.
+The panel shows acknowledgement as soon as the question is accepted and
+then shows the whole answer or a plain-language delivery failure. An unavailable runtime says “Ask AI is not enabled yet.”
 
 | # | Entry | Path | Mark | Keys |
 |---|---|---|---|---|

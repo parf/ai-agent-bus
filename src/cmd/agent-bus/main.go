@@ -125,6 +125,8 @@ func main() {
 		err = send(rest)
 	case "call":
 		err = callVerb(rest)
+	case "cli":
+		err = askAICLI(rest)
 	case "consume":
 		err = consume(rest)
 	case "ack":
