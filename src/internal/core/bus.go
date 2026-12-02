@@ -303,10 +303,11 @@ func New() *Bus {
 // Register states a record. A name in a realm a directory backs cannot be
 // created this way — it has to be enrolled, or the first caller to ask for a
 // name would become it. See docs/01-identity-and-authority.md#registration.
-// onBus reports whether a record has a queue here. Four of the five kinds are
-// names something on this bus reads; a service is reached at its own address by
-// whoever wants it, so nothing is delivered to it, nothing is consumed from it,
-// and it never has a queue to hold, bound or expire.
+// onBus reports whether a record has a queue here. Four of the seven kinds,
+// user, agent, queue and pubsub, are names something on this bus sends to; a
+// service is reached at its own address by whoever wants it, a group is a list
+// and a resource is a card, so nothing is delivered to them, nothing is
+// consumed from them, and they never have a queue to hold, bound or expire.
 // See docs/03-records.md#record-kinds.
 func onBus(r protocol.Record) bool {
 	return r.Kind != protocol.KindService && r.Kind != protocol.KindGroup && r.Kind != protocol.KindResource
@@ -378,8 +379,8 @@ func validateKind(r protocol.Record) error {
 			return fmt.Errorf("%w: a personal group is named @<owner>/<name>, and %s is not", ErrKind, r.Name)
 		}
 	}
-	// Deliver-To is what a 📣 does instead of holding a queue, so it is the
-	// one kind that has one: the other three receive rather than fan out.
+	// Deliver-To is what a 📣 does instead of holding a queue: its list is who
+	// receives a copy. An 👾 or 📮 forwards through one slot instead.
 	// See docs/04-messaging.md#deliver-to.
 	// deliver_to: a list on a 📣, one slot on an 👾 or 📮, and nothing on any
 	// other kind (docs/constitution.md#common-record-fields).
