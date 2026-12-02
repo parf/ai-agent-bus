@@ -59,6 +59,19 @@ Native code and focused setup acceptance are [verified](done/mac2.md#checks-and-
 - Acceptance, on the Mac: install the darwin archive, the daemon runs under launchd as the dedicated account and not root, a registered agent completes a request and a reply, a restart of the job keeps the registry, and the installing user cannot read the storage directory
 - Mutants: run the job as root and the account check fails; make the storage directory world-readable and the privacy check fails; lose the registry across a restart and the persistence check fails
 
+### T-70 local sockets without configuration
+
+| Host | Discovery order | Daemon default |
+|---|---|---|
+| Linux | `$XDG_RUNTIME_DIR/agent-bus` when set, then `/run/agent-bus` | Keep the existing XDG or per-UID temp path |
+| macOS | `$XDG_RUNTIME_DIR/agent-bus` when set, then `/usr/local/var/run/agent-bus`, then `$TMPDIR/agent-bus` | A hand-started daemon binds `$TMPDIR/agent-bus/bus.sock` and creates its account socket. Launchd keeps the installed path |
+
+- One resolver supplies the directory order to the daemon, CLI and runner. In each directory a token uses `bus.sock`. A caller without a token uses `user-<account>.sock` when the account is known. Explicit addresses keep precedence. When discovery finds no daemon, name the checked paths and their failure reasons.
+- The macOS temp directory is admitted only when its `agent-bus` directory is real, caller-owned and has no group or other write permission. A hand-started daemon prepares that directory before binding. Linux clients keep their existing temp-path exclusion.
+- macOS setup seeds the installer's local account mapping as Linux does. The daemon owns each account socket at mode `0600` and grants the mapped login an ACL for `read,write`. The setter is injectable, and a failed grant refuses startup naming the account and path. The native spike on macOS 26.5.2 confirmed that `connect` needs the ACL's write permission.
+- Verify the Linux paths with the pre-change golden and an order mutant. Test macOS resolver order, rejected temp paths, absent-daemon diagnostics and recorded ACL calls on Linux. Cross-build and vet for Darwin. On the Mac, verify token-free CLI status and runner discovery for both launchd and a hand-started daemon.
+- Docs live in [Local socket](../../docs/02-access.md#local-socket), [macOS daemon setup](../../docs/platforms/macos.md#the-daemon) and [manual installation](../../docs/07-setup.md#manual-installation).
+
 ### MAC.3 sandbox
 
 Moved to [R1.1](../R1.1/macos.md#mac3-sandbox) by owner decision (Q299), 2026-11-01.
