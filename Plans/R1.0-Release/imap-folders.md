@@ -138,6 +138,8 @@ Approved 2026-12-01 (#ab-lead2, #ab-ceo): a subscription can name the senders wh
 
 Mutants (compiling, assertion-red): `*@domain` matching a subdomain; case not folded; `Sender` read instead of `From`; two `From` addresses accepted; regex OR instead of AND; a reject counted as dropped; an empty `from=` accepted.
 
+Built on branch `ab-w2a/T-60`; the [IMAP guide](../../docs/agents/imap.md#technical-details) now owns these rules (call table, troubleshooting, subscription details), with its help text and the [subscriptions table](../../docs/agents/subscriptions.md#what-each-helper-does-today).
+
 ## Docs touched when built
 
 | Doc | Change |

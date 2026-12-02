@@ -14,7 +14,7 @@ Each helper decides only what a subscription watches:
 
 | Helper | Watches |
 |---|---|
-| [IMAP](imap.md#what-it-does) | new mail in one mailbox, matched on sender and subject |
+| [IMAP](imap.md#what-it-does) | new mail in one mailbox, matched on sender and subject, optionally from chosen senders |
 | [Logwatch](logwatch.md#what-it-does) | new lines from its log sources |
 | [Slack](slack.md#what-it-does) | messages in one channel, optionally from chosen authors |
 | [Telegram](telegram.md#reply-routing) | messages in one chat |
@@ -69,10 +69,10 @@ says. Telegram works like Slack.
 
 | Rule | [IMAP](imap.md#what-it-does) | [Logwatch](logwatch.md#what-it-does) | [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing) |
 |---|---|---|---|
-| Calls | `sub add <target> [/regex/]`, matched on sender and subject | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors before the filter |
+| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors before the filter |
 | Delivery | each copy is tagged with its subscription id; the mail body is fetched once for all of them | every matching arrival is sent, repeated lines included | one copy per match |
 | Start | from the mailbox's next message at `sub add` | from now; history read at start is not sent | from now; Telegram after a restart still sends what arrived while it was down |
-| Listing | shows the first UID in place of a selector | the shared row | adds the channel, and the reason for an invalid filter |
+| Listing | shows the first UID in place of a selector, and `from=` with its `rejected` count when set | the shared row | adds the channel, and the reason for an invalid filter |
 
 <a id="filters"></a>
 <details>

@@ -203,11 +203,17 @@
       "args": []
     },
     "sub add": {
-      "text": "sub add <target> [/regex/] [--folder]",
-      "help": "Forward mail that arrives after this add to a destination; the old backlog is never forwarded. A missing or empty filter matches ALL new mail in the selected folder. The author's permission to send is checked at add and on each forward, and the receiver must also admit this IMAP instance. At most 20 subscriptions per creator, 100 in total. --folder <name> (JSON folder) selects the subscription mailbox; omitted keeps the configured mailbox. Per-folder baseline and UIDVALIDITY; other folders never feed this subscription.",
+      "text": "sub add <target> [from=<sender>,…] [/regex/] [--folder]",
+      "help": "Forward mail that arrives after this add to a destination; the old backlog is never forwarded. A missing or empty filter matches ALL new mail in the selected folder. from=, before the filter, forwards only mail whose From address is listed; other mail the filter passed counts as rejected. The author's permission to send is checked at add and on each forward, and the receiver must also admit this IMAP instance. At most 20 subscriptions per creator, 100 in total. --folder <name> (JSON folder) selects the subscription mailbox; omitted keeps the configured mailbox. Per-folder baseline and UIDVALIDITY; other folders never feed this subscription.",
       "args": [
         {
           "name": "target"
+        },
+        {
+          "name": "from",
+          "type": "list",
+          "optional": true,
+          "help": "Senders: user@domain or *@domain (that domain only, no subdomains), at most 20; matched against the one From address, case-insensitive"
         },
         {
           "name": "folder",
@@ -224,7 +230,7 @@
     },
     "sub list": {
       "text": "sub list",
-      "help": "Review your subscriptions: folder, target, creator, filter, first UID and sent and dropped counts. Direct Owners and Maintainers see all, including damaged rows marked invalid_state for repair. No mailbox connection. A blank line separates the cached per-folder status lines at the end."
+      "help": "Review your subscriptions: folder, target, creator, filter, first UID and sent and dropped counts, with from= and its rejected count when set. Direct Owners and Maintainers see all, including damaged rows marked invalid_state for repair. No mailbox connection. A blank line separates the cached per-folder status lines at the end."
     },
     "sub delete": {
       "text": "sub delete <id>",
