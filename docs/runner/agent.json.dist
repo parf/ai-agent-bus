@@ -4,6 +4,7 @@
   "command": "./fetch.sh --quiet",
   "form": "args",
   "asks": "none",
+  "help": "native",
   "serves": "runner",
   "processes": "0..3",
   "deadline": "30s",
@@ -27,6 +28,7 @@
   "license": "MIT",
   "author": "Example author",
   "homepage": "https://example.com/mail",
+  "docs": "https://example.com/mail/guide",
   "image": "agent.webp",
   "methods": {
     "fetch": {

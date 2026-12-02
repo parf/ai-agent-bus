@@ -95,8 +95,11 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | `serves` | `runner` (default): a script per message; `itself`: kept processes that read their own inbox ([below](#agents-that-serve-themselves)) |
 | `version`, `released` | Own version and the UTC day it was released (`YYYY-MM-DD`), shown in help. A bundled agent carries both ([helper version](../agents/README.md#helper-version)); any other agent without them shows none |
 | `license`, `author`, `homepage` | License (SPDX), author and documentation link shown in help |
+| `docs` | Link to the agent's guide, shown in help as `Docs:` and in `help-json` |
 | `image` | Optional picture: a file in the package folder, suggested `agent.avif` or `agent.webp`; square AVIF, WebP, PNG or JPEG, at most 512×512 and 256 KiB, never through a symlink. A file that breaks a rule refuses the package by name. Help names it with its SHA-256; the runner answers the `image` ask with it in base64; the web shows it |
 | `body_formats`, `arguments`, `methods`, `config` | Call, method and Configuration descriptions ([package help](#package-help)) |
+| `help` | `native`: the script answers the help asks itself ([package help](#package-help)); any other value refuses the package |
+| `asks` | `none`: asks the package metadata cannot answer reply `unsupported: <ask>` without running the script ([package help](#package-help)); any other value refuses the package |
 | `processes` | A count or `min..max`, default `0..1`. Per-message scripts use the maximum; `jsonl` pools use both bounds. An agent that serves itself takes a fixed count |
 | `in_flight` | Concurrent messages per `jsonl` process; default 1 |
 | `idle` | How long an extra idle `jsonl` process waits before shrinking the pool; default 5 minutes |
@@ -104,7 +107,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | `tags` | Labels, joined with inventory tags and the automatic `runner` label ([tag rules](../03-records.md#tags)) |
 | `roles` | Roles the agent understands, registered on its record; grants no caller any role |
 | `depends` | Agents started before this one, as bus names (`#db`); see below |
-| `needs.network` | Requests the [network access described by the isolation rules](security.md#isolation-today) |
+| `needs.network` | A list of host names, such as `["api.example.com"]`. A nonempty list grants the host's [network reach](security.md#network-reach); the names are not an allowlist |
 | `needs.dir` | `true`: the directory named by the agent's Configuration key `dir` is bound read-only into its sandbox, and its checked real path is given as `AGENT_BUS_DIR`; it must lie inside one of the node owner's [`roots`](#inventory) ([rules](security.md#isolation-today)) |
 | `needs.memory` | Memory the agent needs, as `2G`; above the host's `limits.memory` the agent is refused by name |
 
@@ -172,7 +175,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 <summary>What each help answer contains</summary>
 
 - `help`, `help-config` and `help-secret` answer text.
-- `help-json` answers one object: description, license, version, author, homepage, methods, asks, config, secrets, `body_formats` and `hidden_methods`.
+- `help-json` answers one object: description, license, version, released, author, homepage, docs, methods, asks, config, secrets, `body_formats` and `hidden_methods`, plus `image` and `image_sha256` when the package names a picture.
 - `hidden_methods` holds only a `count` and the sorted required role names, never method names, descriptions, arguments or examples.
 - Native scope limits apply before the count; the Owner and Maintainers see zero.
 - Secrets are name, help, required and has-default flags, never values.
