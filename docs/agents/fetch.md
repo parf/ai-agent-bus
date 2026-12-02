@@ -64,12 +64,13 @@ agent-bus help '#fetch@node.example'
 ## Get with metadata
 
 Set `"meta":true` in a JSON `get` call to receive the final response status
-and caching headers along with the text. Add `if_none_match`,
-`if_modified_since`, or both to make a conditional read. Use the previous
-`etag` or `last_modified` value. Validator values use visible ASCII and
-the header size limits. Fetch accepts all three HTTP-date forms and
-sends the date as IMF-fixdate.
-[HTTP date formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7)
+and caching headers along with the text.
+
+- For a conditional read, set `if_none_match` to the previous `etag`,
+  `if_modified_since` to the previous `last_modified`, or set both.
+- Validator values use visible ASCII and follow the header size limits.
+- Fetch accepts all three HTTP-date forms and sends the date as IMF-fixdate.
+  [HTTP date formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7)
 
 | Field | Contents |
 |---|---|
