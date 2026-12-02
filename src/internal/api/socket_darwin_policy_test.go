@@ -61,7 +61,7 @@ func TestDarwinSocketDirsUseTheNativeTempDirAcrossSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { listener.Close() })
-		if got, err := discoverSocket(dirs, "tester", tc.token); got != want || err != nil {
+		if got, err := discoverSocket(dirs, "tester", tc.token, os.Getuid()); got != want || err != nil {
 			t.Errorf("token=%v: socket = %q, %v; want %q", tc.token, got, err, want)
 		}
 	}
@@ -111,7 +111,7 @@ func TestDarwinUntrustedTempSocketIsNeverSelected(t *testing.T) {
 			}
 			dirs := socketDirs("darwin", getenv, tc.uid, func() (string, error) { return base, nil })
 			dirs[1].Path = filepath.Join(base, "absent-installation")
-			if got, err := discoverSocket(dirs, "tester", true); got != filepath.Join(dirs[1].Path, "bus.sock") || err == nil || !strings.Contains(err.Error(), tc.reason) {
+			if got, err := discoverSocket(dirs, "tester", true, tc.uid); got != filepath.Join(dirs[1].Path, "bus.sock") || err == nil || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("unsafe temp socket selected or unexplained: %q, %v", got, err)
 			}
 			if err := prepareSocketDir(candidate, "darwin", tc.uid, dirs); err == nil || !strings.Contains(err.Error(), tc.reason) {
@@ -153,7 +153,7 @@ func TestDarwinTempLookupDoesNotFallBackToEnvironment(t *testing.T) {
 	}
 	dirs := socketDirs("darwin", getenv, os.Getuid(), func() (string, error) { return "", errors.New("getconf unavailable") })
 	dirs[0].Path = filepath.Join(base, "absent-installation")
-	if got, err := discoverSocket(dirs, "tester", true); got != filepath.Join(dirs[0].Path, "bus.sock") || err == nil || !strings.Contains(err.Error(), "Darwin user temp directory (unavailable: getconf unavailable)") {
+	if got, err := discoverSocket(dirs, "tester", true, os.Getuid()); got != filepath.Join(dirs[0].Path, "bus.sock") || err == nil || !strings.Contains(err.Error(), "Darwin user temp directory (unavailable: getconf unavailable)") {
 		t.Fatalf("missing native path: got %q, %v", got, err)
 	}
 	if got, err := defaultSocket("darwin", getenv, os.Getuid(), dirs); got != "" || err == nil || !strings.Contains(err.Error(), "--socket or AGENT_BUS_SOCKET") {
@@ -189,10 +189,26 @@ func TestMissingDaemonListsSocketCandidatesAndReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(base, "missing")
-	dirs := []SocketDir{{Path: wrong}, {Path: missing}}
-	_, err := discoverSocket(dirs, "tester", true)
-	want := "no agent-bus daemon found; tried: " + filepath.Join(wrong, "bus.sock") + " (not a socket), " + filepath.Join(missing, "bus.sock") + " (missing); start agent-busd or run setup (docs/07-setup.md)"
-	if err == nil || err.Error() != want {
-		t.Fatalf("diagnostic = %v, want %q", err, want)
+	native := filepath.Join(base, "native")
+	getenv := func(key string) string {
+		if key == "XDG_RUNTIME_DIR" {
+			return base
+		}
+		return ""
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			dirs := socketDirs(goos, getenv, os.Getuid(), func() (string, error) { return native, nil })
+			dirs[0].Path, dirs[1].Path = wrong, missing
+			_, err := discoverSocket(dirs, "tester", true, os.Getuid())
+			want := "no agent-bus daemon found; tried: " + filepath.Join(wrong, "bus.sock") + " (not a socket), " + filepath.Join(missing, "bus.sock") + " (missing)"
+			if goos == "darwin" {
+				want += ", " + filepath.Join(native, "agent-bus", "bus.sock") + " (missing)"
+			}
+			want += "; start agent-busd or run setup (docs/07-setup.md)"
+			if err == nil || err.Error() != want {
+				t.Fatalf("diagnostic = %v, want %q", err, want)
+			}
+		})
 	}
 }

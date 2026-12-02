@@ -3,14 +3,17 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -22,8 +25,9 @@ const (
 // SocketDir is a candidate directory. A failed admission check remains in the
 // list so discovery can explain why it never tried to connect there.
 type SocketDir struct {
-	Path         string
-	admissionErr error
+	Path          string
+	systemAccount string
+	admissionErr  error
 }
 
 // SocketDirs orders discovery candidates for the given platform and caller.
@@ -35,20 +39,22 @@ func SocketDirs(goos string, getenv func(string) string, uid int) []SocketDir {
 
 func socketDirs(goos string, getenv func(string) string, uid int, darwinTempDir func() (string, error)) []SocketDir {
 	installed := darwinRuntimeDir
+	systemAccount := "_agentbusd"
 	if goos == "linux" {
 		installed = linuxRuntimeDir
+		systemAccount = "agent-busd"
 	}
 	var dirs []SocketDir
 	if xdg := getenv("XDG_RUNTIME_DIR"); xdg != "" {
 		dirs = append(dirs, SocketDir{Path: filepath.Join(xdg, "agent-bus")})
 	}
-	dirs = append(dirs, SocketDir{Path: installed})
+	dirs = append(dirs, SocketDir{Path: installed, systemAccount: systemAccount})
 	if goos == "darwin" {
 		base, err := darwinTempDir()
 		temp := SocketDir{admissionErr: err}
 		if err == nil {
 			temp.Path = filepath.Join(base, "agent-bus")
-			temp.admissionErr = trustedTempSocketDir(temp.Path, uid)
+			temp.admissionErr = trustedSocketDir(temp.Path, uid, "")
 			if dirs[0].Path == temp.Path && temp.Path != installed {
 				dirs[0].admissionErr = temp.admissionErr
 			}
@@ -85,7 +91,7 @@ func readDarwinTempDir(run func(name string, args ...string) ([]byte, error)) (s
 	return path, nil
 }
 
-func trustedTempSocketDir(path string, uid int) error {
+func trustedSocketDir(path string, uid int, systemAccount string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -93,14 +99,34 @@ func trustedTempSocketDir(path string, uid int) error {
 	if !info.IsDir() {
 		return errors.New("not a real directory")
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(stat.Uid) != uid {
-		return errors.New("directory is not owned by the caller")
-	}
 	if info.Mode().Perm()&0o022 != 0 {
 		return errors.New("directory is group- or other-writable")
 	}
+	if !trustedSocketOwner(info, uid, systemAccount) {
+		if systemAccount != "" {
+			return fmt.Errorf("directory is not owned by the caller, root or %s", systemAccount)
+		}
+		return errors.New("directory is not owned by the caller")
+	}
 	return nil
+}
+
+func trustedSocketOwner(info os.FileInfo, uid int, systemAccount string) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	if int(stat.Uid) == uid {
+		return true
+	}
+	if systemAccount == "" {
+		return false
+	}
+	if stat.Uid == 0 {
+		return true
+	}
+	account, err := user.Lookup(systemAccount)
+	return err == nil && account.Uid == strconv.FormatUint(uint64(stat.Uid), 10)
 }
 
 // SystemSocket is the installed daemon's shared listener.
@@ -146,7 +172,7 @@ func prepareSocketDir(dir, goos string, uid int, dirs []SocketDir) error {
 					return err
 				}
 			}
-			if err := trustedTempSocketDir(dir, uid); err != nil {
+			if err := trustedSocketDir(dir, uid, ""); err != nil {
 				return err
 			}
 			return os.Chmod(dir, 0o700)
@@ -158,18 +184,21 @@ func prepareSocketDir(dir, goos string, uid int, dirs []SocketDir) error {
 	return os.Chmod(dir, 0o711)
 }
 
-// DiscoverClientSocket returns the first matching local socket, or returns a
-// diagnostic for the paths it checked. Address overrides skip this search.
+// DiscoverClientSocket returns the first reachable local socket, or a
+// diagnostic for the paths it checked. Auto-discovery presents a token only
+// on a trusted shared socket. Explicit addresses bypass discovery, including
+// account sockets that accept tokens for agents their principal owns.
 func DiscoverClientSocket(hasToken bool) (string, error) {
 	account := ""
 	if current, err := user.Current(); err == nil {
 		account = current.Username
 	}
-	return discoverSocket(SocketDirs(runtime.GOOS, os.Getenv, os.Getuid()), account, hasToken)
+	uid := os.Getuid()
+	return discoverSocket(SocketDirs(runtime.GOOS, os.Getenv, uid), account, hasToken, uid)
 }
 
-// ClientSocket retains the path-only form used by callers that report their
-// own dial errors. Discovery never falls back to an untrusted temp directory.
+// ClientSocket retains the path-only form for callers inspecting a path.
+// Callers sending credentials must use discovery's error-returning form.
 func ClientSocket() string { return ClientSocketFor(os.Getenv("AGENT_BUS_TOKEN") != "") }
 
 func ClientSocketFor(hasToken bool) string {
@@ -182,11 +211,11 @@ func clientSocket(dirs []string, account string, hasToken bool) string {
 	for _, dir := range dirs {
 		candidates = append(candidates, SocketDir{Path: dir})
 	}
-	path, _ := discoverSocket(candidates, account, hasToken)
+	path, _ := discoverSocket(candidates, account, hasToken, os.Getuid())
 	return path
 }
 
-func discoverSocket(dirs []SocketDir, account string, hasToken bool) (string, error) {
+func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (string, error) {
 	var fallback string
 	var tried []string
 	for _, dir := range dirs {
@@ -198,27 +227,58 @@ func discoverSocket(dirs []SocketDir, account string, hasToken bool) (string, er
 		if !hasToken && account != "" {
 			path = UserSocket(dir.Path, account)
 		}
-		reason := "not a socket"
 		err := dir.admissionErr
 		if err == nil {
-			fallback = path
-			var info os.FileInfo
-			info, err = os.Stat(path)
-			if err == nil && info.Mode()&os.ModeSocket != 0 {
-				return path, nil
+			if hasToken {
+				err = trustedSocketDir(dir.Path, uid, dir.systemAccount)
+			}
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				fallback = path
+			}
+			if err == nil {
+				err = probeSocket(path, uid, dir.systemAccount, hasToken)
+				if err == nil {
+					return path, nil
+				}
 			}
 		}
+		reason := err.Error()
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			reason = "missing"
 		case errors.Is(err, os.ErrPermission):
 			reason = "permission denied"
-		case err != nil:
-			reason = err.Error()
+		case errors.Is(err, syscall.ECONNREFUSED):
+			reason = "connection refused"
 		}
 		tried = append(tried, fmt.Sprintf("%s (%s)", path, reason))
 	}
 	return fallback, fmt.Errorf("no agent-bus daemon found; tried: %s; start agent-busd or run setup (docs/07-setup.md)", strings.Join(tried, ", "))
+}
+
+const socketProbeTimeout = 200 * time.Millisecond
+
+func probeSocket(path string, uid int, systemAccount string, hasToken bool) error {
+	stat := os.Stat
+	if hasToken {
+		stat = os.Lstat // Never follow a shared socket name to another listener.
+	}
+	info, err := stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return errors.New("not a socket")
+	}
+	if hasToken && !trustedSocketOwner(info, uid, systemAccount) {
+		return errors.New("socket owner is not trusted")
+	}
+	conn, err := net.DialTimeout("unix", path, socketProbeTimeout)
+	if err != nil {
+		return err
+	}
+	conn.Close() // The probe never sends any bytes, including credentials.
+	return nil
 }
 
 // UserSocket is one account's own socket in the daemon's socket directory.

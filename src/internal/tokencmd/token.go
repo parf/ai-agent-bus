@@ -150,7 +150,11 @@ func loginPrincipal() (string, error) {
 	const instruction = "no name given and no login socket: pass <name>"
 	addr := os.Getenv("AGENT_BUS_ADDR")
 	if addr == "" {
-		addr = api.ClientSocket()
+		var err error
+		addr, err = api.DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != "")
+		if err != nil {
+			return "", fmt.Errorf("%s", instruction)
+		}
 	}
 	if api.IsTCP(addr) || !api.IsUserSocket(addr) {
 		return "", fmt.Errorf("%s", instruction)
@@ -278,9 +282,12 @@ func post(path string, body any, token string) ([]byte, int, error) {
 	}
 	addr := os.Getenv("AGENT_BUS_ADDR")
 	if addr == "" {
-		// The token presented here may not be the environment's (a rotation
-		// after a key proof presents the proof's): a user socket would ignore it.
-		addr = api.ClientSocketFor(token != "")
+		// The token presented here may come from a key proof. Auto-discovery
+		// uses a trusted shared socket when presenting a token.
+		addr, err = api.DiscoverClientSocket(token != "")
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	client, base := api.Dial(addr)
 	req, err := http.NewRequest("POST", base+path, bytes.NewReader(b))
