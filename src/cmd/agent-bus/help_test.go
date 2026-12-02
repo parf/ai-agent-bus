@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -20,7 +17,6 @@ import (
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/store/memory"
-	"golang.org/x/sys/unix"
 )
 
 func TestAgentHelpPlainAndTerminalOutput(t *testing.T) {
@@ -65,7 +61,7 @@ func TestAgentHelpPlainAndTerminalOutput(t *testing.T) {
 		}
 	}()
 	strip := regexp.MustCompile("\x1b\\[[0-9;]*m")
-	run := func(terminal bool, noColour *string, args ...string) (string, string, error) {
+	run := func(t *testing.T, terminal bool, noColour *string, args ...string) (string, string, error) {
 		t.Helper()
 		deadline, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
@@ -86,38 +82,8 @@ func TestAgentHelpPlainAndTerminalOutput(t *testing.T) {
 			err := cmd.Run()
 			return stdout.String(), stderr.String(), err
 		}
-		fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		master := os.NewFile(uintptr(fd), "pty")
-		defer master.Close()
-		if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-			t.Fatal(err)
-		}
-		number, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
-		if err != nil {
-			t.Fatal(err)
-		}
-		slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|unix.O_NOCTTY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd.Stdout = slave
-		if err := cmd.Start(); err != nil {
-			slave.Close()
-			t.Fatal(err)
-		}
-		slave.Close()
-		out, readErr := io.ReadAll(master)
-		err = cmd.Wait()
-		if readErr != nil && !errors.Is(readErr, unix.EIO) {
-			t.Fatal(readErr)
-		}
-		if deadline.Err() != nil {
-			t.Fatal("help command did not finish")
-		}
-		return strings.ReplaceAll(string(out), "\r\n", "\n"), stderr.String(), err
+		out, err := runCLIWithPTY(t, deadline, cmd)
+		return out, stderr.String(), err
 	}
 	tags := map[string]bool{}
 	for _, form := range []string{"", "config", "secret", "json"} {
@@ -127,7 +93,7 @@ func TestAgentHelpPlainAndTerminalOutput(t *testing.T) {
 			args = append(args, form)
 			ask += "-" + form
 		}
-		out, stderr, err := run(false, nil, args...)
+		out, stderr, err := run(t, false, nil, args...)
 		if err != nil || stderr != "" || strings.Contains(out, "\x1b") {
 			t.Fatalf("piped help must be plain: %v stderr=%q out=%q", err, stderr, out)
 		}
@@ -144,43 +110,45 @@ func TestAgentHelpPlainAndTerminalOutput(t *testing.T) {
 		}
 		tags[e.Tag] = true
 	}
-	for _, form := range []string{"", "secret", "json"} {
-		args := []string{"help", "#helper@h"}
-		if form != "" {
-			args = append(args, form)
+	t.Run("terminal", func(t *testing.T) {
+		for _, form := range []string{"", "secret", "json"} {
+			args := []string{"help", "#helper@h"}
+			if form != "" {
+				args = append(args, form)
+			}
+			out, stderr, err := run(t, true, nil, args...)
+			if err != nil || stderr != "" || !strings.Contains(out, "\x1b[") {
+				t.Fatalf("terminal help needs colour: %v %q %q", err, stderr, out)
+			}
+			plain := strip.ReplaceAllString(out, "")
+			if form == "json" && !json.Valid([]byte(plain)) {
+				t.Fatalf("coloured JSON is not valid after stripping: %q", plain)
+			}
+			if form == "" && (!strings.Contains(out, "\x1b[33mrole:") || !strings.Contains(out, "\x1b[31mdestructive")) {
+				t.Fatalf("role/destructive marks need colour: %q", out)
+			}
+			if form == "secret" && !strings.Contains(out, "\x1b[1;31m(required)") {
+				t.Fatalf("required Secret is not marked: %q", out)
+			}
 		}
-		out, stderr, err := run(true, nil, args...)
-		if err != nil || stderr != "" || !strings.Contains(out, "\x1b[") {
-			t.Fatalf("terminal help needs colour: %v %q %q", err, stderr, out)
+		empty := ""
+		for _, test := range []struct {
+			name string
+			env  *string
+			flag bool
+		}{{"NO_COLOR", &empty, false}, {"flag", nil, true}} {
+			args := []string{"help", "#helper@h"}
+			if test.flag {
+				args = append(args, "--no-color")
+			}
+			out, stderr, err := run(t, true, test.env, args...)
+			if err != nil || stderr != "" || out != strings.ReplaceAll(strings.ReplaceAll(bodies["help"], "\x1b", ""), "\x07", "") || strings.Contains(out, "\x1b") {
+				t.Fatalf("%s must disable colour: %v %q %q", test.name, err, stderr, out)
+			}
 		}
-		plain := strip.ReplaceAllString(out, "")
-		if form == "json" && !json.Valid([]byte(plain)) {
-			t.Fatalf("coloured JSON is not valid after stripping: %q", plain)
-		}
-		if form == "" && (!strings.Contains(out, "\x1b[33mrole:") || !strings.Contains(out, "\x1b[31mdestructive")) {
-			t.Fatalf("role/destructive marks need colour: %q", out)
-		}
-		if form == "secret" && !strings.Contains(out, "\x1b[1;31m(required)") {
-			t.Fatalf("required Secret is not marked: %q", out)
-		}
-	}
-	empty := ""
-	for _, test := range []struct {
-		name string
-		env  *string
-		flag bool
-	}{{"NO_COLOR", &empty, false}, {"flag", nil, true}} {
-		args := []string{"help", "#helper@h"}
-		if test.flag {
-			args = append(args, "--no-color")
-		}
-		out, stderr, err := run(true, test.env, args...)
-		if err != nil || stderr != "" || out != strings.ReplaceAll(strings.ReplaceAll(bodies["help"], "\x1b", ""), "\x07", "") || strings.Contains(out, "\x1b") {
-			t.Fatalf("%s must disable colour: %v %q %q", test.name, err, stderr, out)
-		}
-	}
+	})
 	for _, args := range [][]string{{"help", "#missing@h"}, {"help", "#silent@h", "--wait", "100ms"}} {
-		out, stderr, err := run(false, nil, args...)
+		out, stderr, err := run(t, false, nil, args...)
 		if err == nil || out != "" || stderr == "" || strings.HasPrefix(stderr, "{") {
 			t.Fatalf("refusal/timeout must be a plain stderr error: %v %q %q", err, out, stderr)
 		}
@@ -188,7 +156,7 @@ func TestAgentHelpPlainAndTerminalOutput(t *testing.T) {
 			t.Fatalf("missing timeout reason: %q", stderr)
 		}
 	}
-	out, stderr, err := run(false, nil, "call", "#helper@h", "--help")
+	out, stderr, err := run(t, false, nil, "call", "#helper@h", "--help")
 	var envelope protocol.Envelope
 	if err != nil || stderr != "" || json.Unmarshal([]byte(out), &envelope) != nil || envelope.Body != bodies["help"] {
 		t.Fatalf("script call help envelope changed: %v %q %q", err, stderr, out)

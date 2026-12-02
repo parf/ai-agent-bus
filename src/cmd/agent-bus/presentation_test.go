@@ -48,6 +48,12 @@ func cliPresentation(t *testing.T, tty bool, address, token string, args ...stri
 		}
 		return stdout.String(), stderr.String(), err
 	}
+	out, err := runCLIWithPTY(t, ctx, cmd)
+	return out, stderr.String(), err
+}
+
+func runCLIWithPTY(t *testing.T, ctx context.Context, cmd *exec.Cmd) (string, error) {
+	t.Helper()
 	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +85,7 @@ func cliPresentation(t *testing.T, tty bool, address, token string, args ...stri
 	if readErr != nil && !errors.Is(readErr, unix.EIO) {
 		t.Fatal(readErr)
 	}
-	return strings.ReplaceAll(string(out), "\r\n", "\n"), stderr.String(), err
+	return strings.ReplaceAll(string(out), "\r\n", "\n"), err
 }
 
 func TestCLIShortHelpAndTTYListing(t *testing.T) {
