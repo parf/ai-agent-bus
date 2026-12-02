@@ -25,7 +25,7 @@ def record():
     with tempfile.TemporaryDirectory() as tmp:
         root=os.path.join(os.path.realpath(tmp),'vault');work=os.path.join(os.path.realpath(tmp),'work');os.makedirs(root);os.makedirs(work)
         bus=base.RagBus();bus.kinds['#rag@n.test']='agent';bus.kinds['#queue@n.test']='queue'
-        agent=fs.FileScan(bus,{'delete_pct':60,'max_file_size':'64B','namespace':'vault','table':'notes'},root,work,clock=lambda:T0+500,warning=lambda *a:None)
+        agent=base.immediate_rag(fs.FileScan(bus,{'delete_pct':60,'max_file_size':'64B','namespace':'vault','table':'notes'},root,work,clock=lambda:T0+500,warning=lambda *a:None))
         counter=itertools.count(1);agent.subs.id_factory=lambda:'%012x'%next(counter)
         def put(rel,data,at):
             p=Path(root)/rel;p.parent.mkdir(parents=True,exist_ok=True)
@@ -33,6 +33,7 @@ def record():
         steps=[];seen={'sent':0,'calls':0}
         def step(name,body,roles=('owner',)):
             answer=json.loads(agent.handle(base.msg(body=body,roles=roles)))
+            if body=='scan' and 'error' not in answer:base.finish_rag(agent)
             sent=[{'to':to,'topic':o['topic'],'tag':o['tag'],'body':json.loads(b)} for to,b,o in bus.sent[seen['sent']:]]
             calls=[{'to':to,'body':json.loads(b)} for to,b,o in bus.calls[seen['calls']:]]
             seen['sent']=len(bus.sent);seen['calls']=len(bus.calls)

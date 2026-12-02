@@ -5,6 +5,7 @@ The shared sync core keeps the state file, the subscriptions and the confirmed d
 walks the tree, answers the calls and builds each message. The directory is bound read-only by the
 runner (`needs.dir`) and arrives as AGENT_BUS_DIR; nothing a caller sends can change it.
 """
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -139,6 +140,7 @@ RAG_CAP=1<<20   # the largest file sent to RAG, by bigfile reference (Q371)
 LARGE_NOT_MARKDOWN='over 32 KiB and not Markdown (.md or .markdown): RAG takes a large file by reference as text/markdown only'
 FLIGHT_FILE='rag-flight.json'
 RESEND_MAX=3        # check-driven resends of one version of one file to RAG under the watch; each pays RAG's classification again
+RAG_WAIT=30.0      # one inline upsert's deadline for classification, embeddings and storage
 LARGE_WAIT=1800.0   # a large upsert's deadline, RAG's working time; also its queue `ttl`. In flight until then: no resend, only RAG's free check
 SYNC_BOUND=20.0   # a `sync` call answers within this, well under the 30 s call deadline in agent.json; the rest waits for the next call
 SYNC_WAIT=5.0   # the longest one RAG answer is waited for inside a sync
@@ -235,6 +237,16 @@ def include_warning(pattern,count,example):
     return {'code':'include_names_directory','pattern':pattern,'count':count,'message':f"include '{pattern}' names a directory{advice}"}
 
 
+@dataclass
+class RagCall:
+    sub_id: str
+    key: str
+    fingerprint: str
+    expected: tuple
+    previous: str | None
+    outcome: tuple | None = None
+
+
 class FileScan:
     def __init__(self,bus,configuration,root,work,*,clock=time.time,monotonic=time.monotonic,warning=None):
         self.bus,self.clock,self.monotonic=bus,clock,monotonic
@@ -253,10 +265,11 @@ class FileScan:
         self.confirm_lock=threading.Lock();self.confirms={};self.confirm_open=0;self.confirm_warned=set();self.confirm_calls=0
         self.confirm_armed=False;self.after=_after
         self.confirm_rows=set();self.confirm_unadmitted={}   # sub id -> the admission refusal already warned about, until it changes
+        self.rag_lock=threading.Lock();self.rag_calls={};self.rag_last={};self.rag_retry={}
         # The watch path's RAG memory, kept in its own file and written before the send it describes, so a restart inside a
         # large upsert's deadline sends nothing twice: (sub id, path) -> (hash, until) and (sub id, path) -> (hash, count).
         self.flight_path=Path(work)/FLIGHT_FILE;self.inflight,self.resends=self._load_flight()
-        self.watcher=None;self._uploaded=[];self._sent_key=None;self.hints={};self.fallback=None;self._sent_delete=False;self._sent_upsert=None
+        self.watcher=None;self._uploaded=[];self.hints={};self.fallback=None;self._sent_delete=False;self._sent_upsert=None
         try:self.state.clean_temporaries()
         except core.SyncError:pass
 
@@ -370,12 +383,35 @@ class FileScan:
             return 'deletes',f"one pass would delete {n} of {tracked} tracked files (limits {self.settings['delete_pct']} % and {self.settings['delete_max']}); scan confirm:true after checking the folder"
         return None
 
-    def deliver(self):
+    def deliver(self,retry_rag=True):
         def matches(row,key):return self._wanted(row,key)
         def body(row,key,action,record):return self._body(row,key,action,record)
         def rename(row):return not row['selector'].get('rag')   # RAG has no rename: its rows keep delete then upsert (Q305)
         return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=self._deliver_warning,ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
-                            later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct,rank=self._confirm_rank,begin=self._confirm_begin)
+                            later=self._delivery_later,direct=self._direct,rank=self._confirm_rank,begin=lambda data:self._delivery_begin(data,retry_rag),
+                            defer_call=self._defer_rag_call,order=self._delivery_order,delete_first=lambda row:row['selector'].get('rag'))
+
+    def _delivery_later(self,row,key):
+        ident=(row['id'],key)
+        return key in self.refused.get(row['id'],()) or ident in self.rag_retry or self._confirm_waits(*ident)
+
+    def _delivery_order(self,data):
+        """A shared RAG target takes turns among its subscriptions, with owed deletes first."""
+        subs=data['subs'];items=data['items'];order=sorted(subs);targets={}
+        for index,sub_id in enumerate(order):
+            row=subs[sub_id]
+            if row['selector'].get('rag'):targets.setdefault(row['target'],[]).append(index)
+        self.rag_last={target:last for target,last in self.rag_last.items() if target in targets}
+        def priority(sub_id,last):
+            owed=data['marks'][sub_id].keys() | data['maybe'][sub_id].keys()
+            deleting=any((key not in items or items[key].get('gone')) and self._wanted(subs[sub_id],key) for key in owed)
+            return not deleting,sub_id<=last,sub_id
+        for target,positions in targets.items():
+            if len(positions)==1:continue
+            last=self.rag_last.get(target,'')
+            choices=sorted((order[index] for index in positions),key=lambda sub_id:priority(sub_id,last))
+            for index,sub_id in zip(positions,choices):order[index]=sub_id
+        return order
 
     def _deliver_warning(self,code,sub=None):
         """A round's warning. A `confirms` row whose target is not admitted is retried every CONFIRM_RETRY, so its refusal is
@@ -412,10 +448,13 @@ class FileScan:
             return slot['call'] if slot is not None and slot['state']!='ok' else 0
 
     def _direct(self,row,key,action,record):
-        """The round's question for one pending change of a `confirms` subscriber (the core's `direct` hook), under the state hold.
+        """Under the state hold, pass over blocked RAG work or deliver a `confirms` change.
         'confirmed' when the agent answered ok to the call for this very change; 'sent' when a call for it starts now; anything
         else sends nothing: a call for this path is still open (one call per path at a time, whatever version it carries), or the
         instance already keeps CONFIRM_OPEN calls open and the change waits for the next round."""
+        if row['selector'].get('rag'):
+            if action!='delete' and self.rag_retry.get((row['id'],key))==record['fp']:return 'later'
+            with self.rag_lock:return 'open' if row['target'] in self.rag_calls else None
         if not row['selector'].get('confirms'):return None
         self.confirm_unadmitted.pop(row['id'],None)   # asked only once the target is admitted
         ident=(row['id'],key);what=self._confirm_what(action,record)
@@ -509,6 +548,60 @@ class FileScan:
                 else:del self.confirms[ident]
             self.confirm_warned={w for w in self.confirm_warned if w[:2] in self.confirms}
 
+    def _delivery_begin(self,state,retry_rag):
+        self._confirm_begin(state)
+        if retry_rag:self.rag_retry.clear()
+        with self.rag_lock:
+            finished=[(target,call) for target,call in self.rag_calls.items() if call.outcome is not None]
+            for target,_ in finished:del self.rag_calls[target]
+        counts={}
+        for target,call in finished:
+            sub_id,key=call.sub_id,call.key
+            row=state['subs'].get(sub_id);record=state['items'].get(key)
+            if not row or not row['selector'].get('rag') or row['target']!=target or not record or record.get('gone'):
+                continue
+            maybe=state['maybe'][sub_id]
+            if record['fp']!=call.fingerprint or key not in maybe:continue   # old version, deleted subscription or reset
+            result,reason=call.outcome
+            verdict=self._rag_confirmation(result,call.expected,(sub_id,key)) if reason is None else False
+            counts.setdefault(sub_id,{'confirmed':0,'dropped':0})
+            if verdict is True:
+                maybe.pop(key,None);state['skipped'][sub_id].pop(key,None);state['marks'][sub_id][key]=call.fingerprint
+                field='confirmed'
+            else:
+                self.rag_retry[(sub_id,key)]=call.fingerprint
+                if verdict==core.REFUSED or reason=='send_refused':
+                    if call.previous is None:maybe.pop(key,None)
+                    else:maybe[key]=call.previous
+                self.warning(reason or ('refused' if verdict==core.REFUSED else 'unconfirmed'),sub_id)
+                field='dropped'
+            row[field]=min(base.MAX_SAFE,row[field]+1);counts[sub_id][field]+=1
+        return counts
+
+    def _defer_rag_call(self,row,key,record,payload,previous):
+        """Keep one inline upsert open per destination. The round already wrote down what may be sent."""
+        if not row['selector'].get('rag') or self._sent_upsert is None:return None
+        sub_id,target=row['id'],row['target'];fingerprint=record['fp']
+        call=RagCall(sub_id,key,fingerprint,self._sent_upsert,previous)
+        with self.rag_lock:self.rag_calls[target]=call
+        try:self._start_rag_call(target,call,payload)
+        except Exception:
+            with self.rag_lock:del self.rag_calls[target]
+            self.warning('rag_unstarted',sub_id);self._confirm_retry();return False
+        self.rag_last[target]=sub_id
+        return True
+
+    def _start_rag_call(self,target,call,payload):
+        threading.Thread(target=self._rag_call,args=(target,call,payload),name='filescan-rag',daemon=True).start()
+
+    def _rag_call(self,target,call,payload):
+        result=None;reason=None
+        try:result=self.bus.call(target,payload,timeout=RAG_WAIT,topic='filescan')
+        except Refusal:reason='send_refused'
+        except Exception:reason='send_unknown'
+        with self.rag_lock:call.outcome=(result,reason)
+        self._kick_round()
+
     def _settle(self,row,key,record,wait):
         """Before a RAG upsert whose earlier send of this version has an unknown outcome is sent again: RAG's completeness check.
         Complete with this hash and source confirms it with no paid resend; proof that RAG does not hold it whole allows the resend;
@@ -517,8 +610,9 @@ class FileScan:
         if not sel.get('rag'):return 'resend'
         namespace=sel.get('namespace') or self.settings['namespace'];table=sel.get('table') or self.settings['table']
         if not namespace or not table:return 'resend'   # the body names why it is skipped
+        ident=(row['id'],key)
         verdict=rag_check(self.bus,row['target'],namespace,table,key,record['fp'],timeout=wait)
-        ident=(row['id'],key);flight=self.inflight.get(ident)
+        flight=self.inflight.get(ident)
         if flight and flight[0]==record['fp'] and self.clock()<flight[1]:
             if verdict!='complete':return 'wait'   # a large upsert still in flight is never sent again
         if verdict=='complete':
@@ -574,23 +668,23 @@ class FileScan:
         except OSError:pass
 
     def _confirm(self,result):
-        """The target's reply counts as confirmed only when it shows the job done. A RAG upsert answers with the stored record: it counts
-        when that record is the namespace, table, id, source and content hash that were sent. A RAG delete counts on ok, or on
-        RAG's `not_found` refusal (it does not hold that id). Any other answer, `not_found` to an upsert included, is not confirmed."""
+        """A RAG delete confirms on ok or on `not_found`, when the record is already absent."""
         text=getattr(getattr(result,'message',None),'body','')
-        if self._sent_upsert is not None:
-            try:record=json.loads(text)
-            except (TypeError,ValueError):
-                if isinstance(text,str) and text.startswith('error:') and self._sent_key:
-                    self._skip(self._sent_key[0],self._sent_key[1],'RAG refused it: '+text[7:200])   # an unadmitted download names itself here
-                    self.refused.setdefault(self._sent_key[0],set()).add(self._sent_key[1])
-                    return core.REFUSED   # not stored: it steps aside, the rest of the batch goes on (J133)
-                return False
-            stored=isinstance(record,dict) and 'error' not in record and tuple(record.get(k) for k in UPSERT_ECHO)==self._sent_upsert
-            if stored and self._sent_key:self.refused.get(self._sent_key[0],set()).discard(self._sent_key[1])
-            return stored
         if core.reply_ok(result):return True
         return self._sent_delete and isinstance(text,str) and text.startswith('error: not_found:')
+
+    def _rag_confirmation(self,result,expected,ident):
+        sub_id,key=ident;text=getattr(getattr(result,'message',None),'body','')
+        try:record=json.loads(text)
+        except (TypeError,ValueError):
+            if isinstance(text,str) and text.startswith('error:'):
+                self._skip(sub_id,key,'RAG refused it: '+text[7:200])
+                self.refused.setdefault(sub_id,set()).add(key)
+                return core.REFUSED
+            return False
+        stored=isinstance(record,dict) and 'error' not in record and tuple(record.get(k) for k in UPSERT_ECHO)==expected
+        if stored:self.refused.get(sub_id,set()).discard(key)
+        return stored
 
     def _wanted(self,row,key):
         pattern=row['selector'].get('pattern')
@@ -634,13 +728,14 @@ class FileScan:
         try:sha,size,text=scanning.digest(self.root,key,RAG_TEXT)
         except OSError:return refused('unreadable')
         if text is None:return refused('not UTF-8 text, or over the limit')
+        if sha!=record['fp']:raise OSError('the file changed since it was scanned')
         if not rag_source_ok(key):return refused('its path is not valid as a RAG source (over 2048 characters or not NFC)')
         # RAG 0.3 requires `source`; it is the path FileScan itself reports for the file, and RAG checks the hash against the text.
         call={'method':'upsert','namespace':namespace,'tableName':table,'id':ident,'data':text,'mime-type':rag_mime(key),
               'source':key,'content_hash':hashlib.sha256(text.encode()).hexdigest()}
         if key1:call['key1']=key1
         self.skipped.get(row['id'],{}).pop(key,None)
-        self._sent_upsert=tuple(call[k] for k in UPSERT_ECHO);self._sent_key=(row['id'],key)
+        self._sent_upsert=tuple(call[k] for k in UPSERT_ECHO)
         return dumps(call)
 
     def _rag_large(self,row,key,record,namespace,table,ident,key1,refused):
@@ -656,7 +751,6 @@ class FileScan:
         self.skipped.get(row['id'],{}).pop(key,None)
         self.inflight[(row['id'],key)]=(sha,self.clock()+LARGE_WAIT)
         self._save_flight()   # before the send: a restart inside the deadline must know it is in flight (an OSError sends nothing)
-        self._sent_upsert=tuple(call[k] for k in UPSERT_ECHO);self._sent_key=(row['id'],key)
         return dumps(call),{'wait':LARGE_WAIT,'ttl':LARGE_WAIT}   # RAG honours `wait`; `ttl` is its time in RAG's queue (large-files.md#transport)
 
     def _rag_ttl(self):
@@ -669,7 +763,7 @@ class FileScan:
         if len(found)<50 or key in found:found[key]=why
 
     def _body(self,row,key,action,record):
-        self._sent_delete=False;self._sent_upsert=None;self._sent_key=None
+        self._sent_delete=False;self._sent_upsert=None
         if row['selector'].get('rag'):return self._rag_body(row,key,action,record)
         change={'create':'created','change':'changed','delete':'deleted','rename':'renamed'}[action]
         message={'change':change,'path':key,'warning':WARNING}
@@ -701,15 +795,15 @@ class FileScan:
         try:
             drain,self._drain=self._drain and paths is None,False
             if not drain:self.scan(paths=paths)
-            self._round()
+            self._round(retry_rag=not drain)
         except Paused:pass  # the guard is named in status and was warned about once
         except core.SyncError as failure:
             if failure.code!='scan_busy':self.warning(failure.code)
 
-    def _round(self):
+    def _round(self,retry_rag=True):
         state=self.state.load();self.prepare_matches(state);self._trim_flight(state)
         refused={i:len(k) for i,k in self.refused.items()}
-        result=self.deliver()
+        result=self.deliver(retry_rag=retry_rag)
         # A `confirms` row still has changes pending and no call is open to end and ask for a round (the target is not admitted,
         # a message could not be built, the round ran out of time): ask here, or in `watch` mode nothing would for days.
         owed=any(isinstance(c,dict) and c.get('pending') and sub in self.confirm_rows for sub,c in (result or {}).items())

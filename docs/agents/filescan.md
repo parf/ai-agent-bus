@@ -106,7 +106,7 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 | `body_failed` warnings for a `bigfile` subscriber | A big file cannot be stored as a bigfile: the record is at its 100 keys or 256 MiB, the file changed during the upload, or the store is unavailable; the change waits and is tried again |
 | `sub add` answers `agent_contract_missing` | The target is an agent and the call names no answer contract; add `confirms` for an agent that answers `{"status":"ok"}`, `as rag` for RAG, or use a queue |
 | `sub add … confirms` answers `invalid_target` or `invalid_selector` | `confirms` needs an agent, not a queue, and cannot be combined with `as rag` |
-| `confirm_unstarted` warnings | The instance could not start a thread for a call, usually at the runner's process limit; the change waits and is called on a later round |
+| `confirm_unstarted` or `rag_unstarted` warnings | The instance could not start a thread for a call, usually at the runner's process limit. The change waits for a later round |
 | A `confirms` subscriber's `pending` stays up while `dropped` grows | The agent answers something other than `{"status":"ok"}`, or nothing within 30 s, or its reply is not admitted; fix the agent or admit it on this instance. The log says `refused` with the subscription id, once per file version, only for an answer that is not ok; a target that is not admitted is logged once, and delivery resumes within a minute of the access being fixed. Pending changes are called again about once a minute, up to 16 at a time, with no limit on repeats |
 | `state full` | Raise `state_max`, exclude more, or split the folder; the old state is untouched |
 | `state_corrupt` | The state file is damaged; `reset confirm:true` replaces it (its subscriptions are lost) |
@@ -144,6 +144,13 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 - Delivery is **at least once**: an unconfirmed change goes again on the next round, so a subscriber must accept a repeat, and **a delete must be idempotent**: after a crash it may arrive for a file the subscriber never received.
 
 ### When RAG's answer is lost
+
+| Inline `as rag` delivery | What FileScan does |
+|---|---|
+| Upsert deadline | Gives each call 30 seconds for classification, embedding and storage. The delivery round can finish while the call is open |
+| One open upsert per RAG target | Other targets can keep receiving changes. A delete for the same target waits for the open call, then goes ahead of fresh upserts |
+| Call finishes | Starts another delivery round at once, including on refusal or timeout. An unchanged failed file can retry after a scan |
+| Stop or subscription removal | An already sent upsert can still finish in RAG. FileScan drops answers to removed subscriptions. After a restart, FileScan checks files recorded as possibly delivered for the same hash before resending them |
 
 An `as rag` upsert whose answer never came may still be stored and paid for, so FileScan does not simply send it again. Before it does, it asks RAG's free [completeness check](../../Plans/R1.0-Release/rag/large-files.md#the-completeness-check) for that file:
 

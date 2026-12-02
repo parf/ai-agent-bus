@@ -290,7 +290,7 @@ def reply_ok(result):
     return isinstance(body,dict) and body.get('status')=='ok' and 'error' not in body
 
 
-def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None,rank=None,begin=None):
+def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,deadline=None,warning=lambda code,sub_id:None,ok=None,agent_contract=None,rename=None,settle=None,later=None,direct=None,rank=None,begin=None,defer_call=None,order=None,delete_first=None):
     """One delivery round for every subscriber; returns {sub_id: counts}.
 
     - Per subscriber: pending changes in key order, at most `batch`; stops at the first one not confirmed, so order holds (a row
@@ -330,8 +330,12 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
       row, and the round goes on as without the hook. 'confirmed': the target confirmed this very change; it is marked done.
       'sent': the agent sent it now; it counts as sent and stays possibly delivered. Anything else: nothing was sent now and
       nothing new is recorded (a call still open, or no room for one); the rest of the batch goes on.
-    - `begin(data)` is called once, under the round's hold, with the state the round works on, before any subscriber: for
-      what an agent keeps in memory beside the state and must match to it with no other round in between. It must not save.
+    - `begin(data)` is called once under the hold before any subscriber. It can apply completed deferred calls to the state
+      and return counts by subscriber. When it does, the round saves those outcomes before sending anything else.
+    - `defer_call(row, key, record, payload, previous)` can start an ordinary agent call outside the round. The attempt is
+      already journaled and `previous` is the prior possibly-delivered mark. True means started, False means never sent,
+      and None leaves it to the normal call path. The agent records the answer in a later `begin`.
+    - `order(data)` may supply the subscriber order. `delete_first(row)` puts a subscriber's deletes before other changes.
     - The author's may-send to the target and to the source, and the target's record, are checked again before every send.
     - A `body` that raises sends nothing: the key's possibly-delivered record is taken back, `body_failed` is warned and the
       subscriber's batch stops there, so order holds.
@@ -348,12 +352,17 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
     results={};dirty=False
     with state.hold():
         data=state.load()
-        if begin is not None:begin(data)
-        for sub_id in sorted(data['subs']):
+        finished=(begin(data) if begin is not None else None) or {}
+        if finished:
+            try:state.save(data)
+            except SyncError as error:warning(error.code,None);return results
+        for sub_id in order(data) if order is not None else sorted(data['subs']):
             row=data['subs'][sub_id];count={'sent':0,'confirmed':0,'dropped':0,'pending':0,'skipped':0};results[sub_id]=count
+            count.update(finished.get(sub_id,{}))
             entries=_fuse(pending(data,sub_id,lambda key,row=row:matches(row,key)),bool(rename and rename(row)))
             if later is not None:entries=sorted(entries,key=lambda e,row=row:bool(later(row,e[0])))   # stable: key order within each group
             if rank is not None:entries=sorted(entries,key=lambda e,row=row:(bool(later is not None and later(row,e[0])),rank(row,e[0])))   # stable: key order where the ranks are equal
+            if delete_first is not None and delete_first(row):entries.sort(key=lambda e:e[1]!='delete')
             if settle is None:todo=entries[:batch]
             else:
                 # Rows whose earlier send of this version is unknown are only asked about, so they take no place in the batch:
@@ -433,7 +442,12 @@ def deliver(bus,source,state,*,matches,body,topic,tag,batch=20,confirm_wait=5.0,
                             if action=='delete':data['marks'][sub_id].pop(key,None);data['skipped'][sub_id].pop(key,None)
                             else:data['skipped'][sub_id][key]=record['fp']
                             continue
+                        deferred=defer_call(row,key,record,payload,earlier[key]) if defer_call is not None and kind=='agent' and 'wait' not in options else None
+                        if deferred is False:
+                            attempted.difference_update(_keys(key,action,record));continue
                         count['sent']+=1;row['sent']=min(base.MAX_SAFE,row['sent']+1)
+                        if deferred is True:
+                            count['in_flight']=count.get('in_flight',0)+1;continue
                         if kind=='queue':
                             bus.send(row['target'],payload,topic=topic,tag=tag,**options);confirmed=True
                         elif 'wait' in options:

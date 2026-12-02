@@ -13,6 +13,7 @@ import unittest
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE));sys.path.insert(0,str(HERE.parent/'shared'));sys.path.insert(0,str(HERE.parents[1]/'clients/python'))
 import filescan as fs
+from test_filescan import finish_rag, immediate_rag
 from agent_bus.errors import BusTimeout, Refusal
 from agent_bus.message import CallReply
 
@@ -56,7 +57,8 @@ class FakeRag:
     def upserts(self,path=None):return [c for c in self.calls if c['method']=='upsert' and (path is None or c['source']==path)]
     def call(self,to,body,*,timeout,**options):
         call=json.loads(body);self.calls.append(call);self.clock.now+=self.clock.step
-        assert timeout<=fs.SYNC_WAIT,timeout
+        if call['method']=='upsert' and getattr(self,'standing',False):assert timeout==30.0,timeout
+        else:assert timeout<=fs.SYNC_WAIT,timeout
         key=(call['namespace'],call['tableName'],call['id']);path=call.get('source') or call['id']
         if path in self.refuse:raise Refusal(403,'refused')
         if path in self.error:return CallReply(SimpleNamespace(body='error: not stored; prior record unchanged: scripted'))
@@ -94,7 +96,9 @@ class SyncBase(unittest.TestCase):
         self.clock=Clock();self.wall=Clock();self.wall.now=time.time();self.bus=FakeRag(self.clock);self.agent=self.make({})
 
     def make(self,extra):
-        return fs.FileScan(self.bus,{**self.CONFIG,**extra},self.root,self.work,clock=self.wall,monotonic=self.clock,warning=lambda *a:None)
+        config={**self.CONFIG,**extra};self.bus.standing=config['mode']!='demand'
+        agent=fs.FileScan(self.bus,config,self.root,self.work,clock=self.wall,monotonic=self.clock,warning=lambda *a:None)
+        return immediate_rag(agent) if self.bus.standing else agent
 
     def put(self,rel,data='x'):
         p=Path(self.root)/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(data)
@@ -241,7 +245,7 @@ class WatchResend(SyncBase):
         super().setUp()
         r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r)
 
-    def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))))
+    def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))));finish_rag(self.agent)
 
     def test_a_lost_answer_then_a_complete_check_sends_no_second_upsert(self):
         self.put('a.md','one');self.bus.lose.add('a.md');self.scan();self.bus.lose.clear()
@@ -337,7 +341,7 @@ class LargeWatch(SyncBase):
         super().setUp()
         r=json.loads(self.agent.handle(msg(f'sub add {RAG} as rag vault notes')));self.assertNotIn('error',r,r)
 
-    def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))))
+    def scan(self):self.assertNotIn('error',json.loads(self.agent.handle(msg('scan'))));finish_rag(self.agent)
     def pending(self):return json.loads(self.agent.handle(msg('status')))['subscribers'][0]['pending']
 
     def test_a_large_file_stored_by_rag_is_confirmed_by_the_check_with_no_second_upsert(self):

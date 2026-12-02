@@ -31,6 +31,19 @@ class Bus(fake.Bus):
     name=NAME
 
 
+def immediate_rag(agent):
+    """Older wire fixtures use immediate replies but still record each outcome in the next round."""
+    agent._start_rag_call=agent._rag_call
+    return agent
+
+
+def finish_rag(agent):
+    for _ in range(100):
+        if not agent.rag_calls:return
+        agent._round(retry_rag=False)
+    raise AssertionError('the fixture did not finish its immediate RAG calls')
+
+
 def msg(who='#me@n.test',roles=('write',),body='',ask=None,original=None):
     env={'from':who,'roles':list(roles),'body':body}
     if original:env['original_to']=original
@@ -550,6 +563,13 @@ class RagTests(Base):
     def setUp(self):
         super().setUp();self.bus=RagBus();self.agent=self.make({})
 
+    def make(self,config):return immediate_rag(super().make(config))
+
+    def call(self,body,**kw):
+        answer=super().call(body,**kw)
+        if body=='scan' and 'error' not in answer:finish_rag(self.agent)
+        return answer
+
     def rag(self,extra='as rag vault notes'):
         self.bus.kinds[RAG]='agent';return self.add(RAG,extra=extra)
 
@@ -702,7 +722,12 @@ class DrainTests(Base):
         super().setUp();self.bus=RagBus();self.kicks=0;self.agent=self.make({'batch':2,'namespace':'vault','table':'notes'})
 
     def make(self,config):
-        agent=super().make(config);agent.kick=self._kick;return agent
+        agent=immediate_rag(super().make(config));agent.kick=self._kick;return agent
+
+    def call(self,body,**kw):
+        answer=super().call(body,**kw)
+        if body=='scan' and 'error' not in answer:finish_rag(self.agent)
+        return answer
 
     def _kick(self):self.kicks+=1;self.kicked=True
 
