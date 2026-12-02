@@ -27,6 +27,7 @@ the tools stage is [R1.2](../R1.2/README.md#scope).
 | Agents for the runner | [What R1 adds](agents.md#what-moved-and-what-r1-adds); the shared shape stays in the [catalogue](../R1.2/services.md#rules-they-all-obey) |
 | RAG service | [RAG](rag/README.md#rag-service), built from agents as blocks; steps in [its TODO](rag/TODO.md#steps) |
 | Record-defined roles | [Roles](../../docs/03-records-agent.md#roles) |
+| Agent inbox access | [Consume authority proposal](agent-inbox-access.md#agent-inbox-access) |
 | Daemon configuration | [RT22 approved plan](daemon-configuration.md#approved-plan) |
 | Method metadata | [Method metadata](done/method-metadata.md#method-metadata) |
 | File scanner (FS.1–FS.3), moved from R1.1 | [FileScan plan](filescan.md#steps-and-estimate); [completed](done/filescan-dbsync.md#filescan) |
