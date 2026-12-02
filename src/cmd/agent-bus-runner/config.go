@@ -185,6 +185,11 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 	var out []installed
 	seen := map[string]bool{}
 	packages := map[string]bool{}
+	type supportDigest struct {
+		digest string
+		err    error
+	}
+	checkoutDigests := map[string]supportDigest{}
 	for _, source := range sources {
 		agentDir := source.path
 		entries, err := os.ReadDir(agentDir)
@@ -232,6 +237,15 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 			digest := ""
 			if refused == "" {
 				digest, err = packageDigest(path)
+				if err == nil && source.checkout != "" {
+					support, ok := checkoutDigests[source.checkout]
+					if !ok {
+						support.digest, support.err = checkoutSupportDigest(source.checkout)
+						checkoutDigests[source.checkout] = support
+					}
+					digest += support.digest
+					err = support.err
+				}
 				if err != nil {
 					refused = err.Error()
 				}

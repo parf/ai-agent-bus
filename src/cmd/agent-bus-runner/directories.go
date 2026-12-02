@@ -17,6 +17,7 @@ type agentSource struct {
 	path       string
 	bundled    bool
 	standalone bool
+	checkout   string // the bundled Git checkout's src/agents root
 }
 
 // Resolve the installed launcher link before detecting a git checkout. A
@@ -48,7 +49,14 @@ func bundledDirectory(executable string) string {
 func (r *runner) sources() []agentSource {
 	sources := []agentSource{{path: r.agents}}
 	if r.bundled != "" {
-		sources = append(sources, agentSource{path: r.bundled, bundled: true}, agentSource{path: filepath.Join(r.bundled, "standalone"), bundled: true, standalone: true})
+		checkout := ""
+		if gitAgentDirectory(r.bundled) {
+			checkout = r.bundled
+		}
+		sources = append(sources,
+			agentSource{path: r.bundled, bundled: true, checkout: checkout},
+			agentSource{path: filepath.Join(r.bundled, "standalone"), bundled: true, standalone: true, checkout: checkout},
+		)
 	}
 	return sources
 }
