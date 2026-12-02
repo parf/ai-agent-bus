@@ -137,6 +137,7 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 		"agents/imap/wire.py",
 		"agents/imap/budget.py",
 		"agents/imap/matching.py",
+		"agents/imap/senders.py",
 		"agents/imap/progress.py",
 		"agents/imap/outbox.py",
 		"agents/imap/publication.py",
