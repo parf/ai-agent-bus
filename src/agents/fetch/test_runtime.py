@@ -48,7 +48,8 @@ class Runtime(unittest.TestCase):
             with self.subTest(options=str(options)[:100]),self.assertRaises(ValueError):
                 fetch.parse(json.dumps({**call,**options}))
         for date in ('Sun, 06 Nov 1994 08:49:37 GMT','Sunday, 06-Nov-94 08:49:37 GMT','Sun Nov  6 08:49:37 1994'):
-            self.assertEqual(fetch.parse(json.dumps({**call,'if_modified_since':date}))['if_modified_since'],date)
+            self.assertEqual(fetch.parse(json.dumps({**call,'if_modified_since':date}))['if_modified_since'],
+                             'Sun, 06 Nov 1994 08:49:37 GMT')
     def test_get_metadata_is_one_json_object_with_extracted_text(self):
         final='https://example.org/final'
         reply=Reply(200,[('content-type','text/html'),('eTAG','"v2"')],b'<h1>Hello</h1>',final,'text/html')

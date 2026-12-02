@@ -1,6 +1,7 @@
 """Public HTTP destinations, checked once and then used as numeric addresses."""
 from dataclasses import dataclass, replace
-from email.utils import parsedate_to_datetime
+from datetime import timezone
+from email.utils import format_datetime, parsedate_to_datetime
 import ipaddress
 import base64
 import fnmatch
@@ -162,8 +163,10 @@ def get_fields(value):
     if 'if_modified_since' in validators:
         date=validators['if_modified_since']
         if not HTTP_DATE.fullmatch(date):raise ValueError('if_modified_since must be an HTTP-date')
-        try:parsedate_to_datetime(date)
+        try:parsed=parsedate_to_datetime(date)
         except ValueError:raise ValueError('if_modified_since must be an HTTP-date') from None
+        if parsed.tzinfo is None:parsed=parsed.replace(tzinfo=timezone.utc)
+        validators['if_modified_since']=format_datetime(parsed,usegmt=True)
     result={'url':target,'format':format}
     if meta:result['meta']=True
     result.update(validators)

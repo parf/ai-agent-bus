@@ -310,6 +310,16 @@ class CurlHTTP(unittest.TestCase):
         self.assertEqual(value['url'],self.url)
         self.assertEqual(self.server.calls[0]['headers']['If-None-Match'],'"v2"')
         self.assertEqual(self.server.calls[0]['headers']['If-Modified-Since'],date)
+    def test_get_metadata_sends_legacy_dates_as_imf_fixdate(self):
+        self.server.response=lambda event:(304,[],b'')
+        for date in ('Sunday, 06-Nov-94 08:49:37 GMT','Sun Nov  6 08:49:37 1994'):
+            with self.subTest(date=date),contextlib.redirect_stderr(io.StringIO()):
+                call={'method':'get','url':self.url,'meta':True,'if_modified_since':date}
+                raw=fetch.answer({'body':json.dumps(call)},{'allow':['127.0.0.1']})
+                self.assertTrue(raw.startswith('{'),raw)
+                self.assertEqual(self.server.calls[-1]['headers']['If-Modified-Since'],
+                                 'Sun, 06 Nov 1994 08:49:37 GMT')
+        self.assertEqual(len(self.server.calls),2)
     def test_private_https_requires_normal_ca_and_hostname_verification(self):
         self.server.shutdown();self.thread.join(2);(ROOT/'tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp',prefix='curl-tls-') as directory:

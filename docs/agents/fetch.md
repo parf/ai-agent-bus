@@ -67,7 +67,8 @@ Set `"meta":true` in a JSON `get` call to receive the final response status
 and caching headers along with the text. Add `if_none_match`,
 `if_modified_since`, or both to make a conditional read. Use the previous
 `etag` or `last_modified` value. Validator values use visible ASCII and
-the header size limits. The date must be an HTTP-date.
+the header size limits. Fetch accepts all three HTTP-date forms and
+sends the date as IMF-fixdate.
 [HTTP date formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7)
 
 | Field | Contents |
