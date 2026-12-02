@@ -145,6 +145,6 @@ See [configuration](03-records-agent.md#configuring-a-template) for access and t
 
 - A line the reference parser skips is refused by the bus, with its line number but no private text.
 - NUL bytes are refused because a process environment cannot carry them.
-- Invalid stored Secrets cause their records to be ignored and reported at load. Invalid runner env files must be corrected before use.
+- A stored Secret that is not a valid env file [refuses startup](constitution.md#what-refuses-the-start). Invalid runner env files must be corrected before use.
 
 Stored text stays as written. Parsing removes quotes and decodes the escapes above for process delivery. The daemon, runner and Slack reader use the same syntax.
