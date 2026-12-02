@@ -252,6 +252,7 @@ class FileScan:
         # (sub id, path) -> {'what': (action, hash, renamed from), 'state': 'open' | 'ok' | 'refused' | 'silent', 'stale': bool, 'call': its number among the instance's calls}
         self.confirm_lock=threading.Lock();self.confirms={};self.confirm_open=0;self.confirm_warned=set();self.confirm_calls=0
         self.confirm_armed=False;self.after=_after
+        self.confirm_rows=set();self.confirm_unadmitted={}   # sub id -> the admission refusal already warned about, until it changes
         # The watch path's RAG memory, kept in its own file and written before the send it describes, so a restart inside a
         # large upsert's deadline sends nothing twice: (sub id, path) -> (hash, until) and (sub id, path) -> (hash, count).
         self.flight_path=Path(work)/FLIGHT_FILE;self.inflight,self.resends=self._load_flight()
@@ -373,8 +374,16 @@ class FileScan:
         def matches(row,key):return self._wanted(row,key)
         def body(row,key,action,record):return self._body(row,key,action,record)
         def rename(row):return not row['selector'].get('rag')   # RAG has no rename: its rows keep delete then upsert (Q305)
-        return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=lambda code,sub=None:self.warning(code,sub),ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
+        return core.deliver(self.bus,self.bus.name,self.state,matches=matches,body=body,topic='filescan',tag='change',batch=self.settings['batch'],warning=self._deliver_warning,ok=self._confirm,agent_contract=lambda row:bool(row['selector'].get('rag') or row['selector'].get('confirms')),rename=rename,settle=self._settle,
                             later=lambda row,key:key in self.refused.get(row['id'],()) or self._confirm_waits(row['id'],key),direct=self._direct,rank=self._confirm_rank)
+
+    def _deliver_warning(self,code,sub=None):
+        """A round's warning. A `confirms` row whose target is not admitted is retried every CONFIRM_RETRY, so its refusal is
+        warned once, until the admission changes: admitted again (a call is asked for) or refused for another reason."""
+        if code.startswith('admission_') and sub in self.confirm_rows:
+            if self.confirm_unadmitted.get(sub)==code:return
+            self.confirm_unadmitted[sub]=code
+        self.warning(code,sub)
 
     # --- delivery to a confirming agent ---------------------------------------------------------------------------
     @staticmethod
@@ -407,6 +416,7 @@ class FileScan:
         else sends nothing: a call for this path is still open (one call per path at a time, whatever version it carries), or the
         instance already keeps CONFIRM_OPEN calls open and the change waits for the next round."""
         if not row['selector'].get('confirms'):return None
+        self.confirm_unadmitted.pop(row['id'],None)   # asked only once the target is admitted
         ident=(row['id'],key);what=self._confirm_what(action,record)
         with self.confirm_lock:
             slot=self.confirms.get(ident);resend=False
@@ -682,6 +692,8 @@ class FileScan:
     def _round(self):
         state=self.state.load();self.prepare_matches(state);self._trim_flight(state);self._trim_confirms(state)
         refused={i:len(k) for i,k in self.refused.items()}
+        self.confirm_rows={i for i,r in state['subs'].items() if r['selector'].get('confirms')}
+        self.confirm_unadmitted={i:c for i,c in self.confirm_unadmitted.items() if i in state['subs']}
         result=self.deliver()
         # A `confirms` row still has changes pending and no call is open to end and ask for a round (the target is not admitted,
         # a message could not be built, the round ran out of time): ask here, or in `watch` mode nothing would for days.

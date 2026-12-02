@@ -368,6 +368,22 @@ class Retry(Confirms):
         self.assertEqual([delay for delay,_ in self.timers],[60.0]);self.assertEqual(self.kicks,[],'never at once')
         self.bus.allow.clear();self.timers[0][1]();self.agent.tick();self.assertEqual(len(self.bus.made),1,'admitted again: the retry round calls it')
 
+    def test_a_target_not_admitted_warns_once_over_many_retry_rounds_and_once_more_when_refused_again(self):
+        self.put('a.md','one');self.bus.allow[('#me@n.test',AGENT)]=False
+        for _ in range(5):self.scan()
+        self.assertEqual(len(self.warnings),1,self.warnings);code=self.warnings[0];self.assertTrue(code.startswith('admission_'),code)
+        self.assertEqual(self.sub()['dropped'],5,'each round still counts it');self.assertEqual(len(self.timers),1,'and the retry keeps running')
+        self.bus.allow.clear();self.scan();self.assertEqual(len(self.bus.made),1,'admitted again: delivery resumes by itself')
+        self.answer('a.md',None);self.bus.allow[('#me@n.test',AGENT)]=False
+        for _ in range(3):self.scan()
+        self.assertEqual(self.warnings.count(code),2,'refused again after being admitted: one new warning')
+
+    def test_a_queue_row_not_admitted_warns_every_round_as_before(self):
+        self.call(f"sub delete {self.sub()['id']}");self.bus.kinds[QUEUE]='queue';self.add(QUEUE)
+        self.put('a.md','one');self.bus.allow[('#me@n.test',QUEUE)]=False
+        for _ in range(3):self.scan()
+        self.assertEqual(len([w for w in self.warnings if w.startswith('admission_')]),3)
+
     def test_a_round_that_leaves_nothing_pending_or_has_no_confirms_row_sets_no_timer(self):
         self.put('a.md','one');self.scan();self.answer('a.md',OK);self.scan();self.assertEqual(self.sub()['pending'],0)
         self.call(f"sub delete {self.sub()['id']}");self.bus.kinds[QUEUE]='queue';self.add(QUEUE)
