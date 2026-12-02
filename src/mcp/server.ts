@@ -928,7 +928,8 @@ process.on("exit", () => shutDown("exit"));
 
 if (mode === "claude") {
   // The Claude Code channel contract: one notification, content plus string
-  // metadata. The session needs --dangerously-load-development-channels.
+  // metadata. The launcher loads it with `--channels plugin:agent-bus@agent-bus-local`
+  // and refuses --dangerously-load-development-channels.
   deliver = async (e) => {
     remember(e);
     await server.notification({
