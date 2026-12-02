@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.8
+
+Inline `upsert` uses batched storage when a document needs more than eight chunks. `classify` uses the same chunk limit as `upsert`, up to 256 chunks.
+
 ## 0.4.7
 
 A misconfiguration answer names the missing field or the fix, a call into a table without prompts names the table and how to set them, and a block refusal gives the block's own reason.
