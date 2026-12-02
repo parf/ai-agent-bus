@@ -221,8 +221,42 @@ panel.
 
 ## MDHouse pattern
 
-Awaiting the MDHouse CTO's read of their chat integration. Compare session
-binding, page context and progress delivery here before implementation.
+MDHouse uses a thin Bus client in a right-side panel that becomes a bottom
+sheet on narrow screens. Opening it refreshes the live agent list. It shows
+the target chip, a note box with voice input, and numbered actions. The empty
+panel gives a short usage hint. It has no greeting.
+
+Each instance has one shared, long-lived assistant. First launch starts or
+reuses it on the dedicated `tmux -L mdhouse` server, with no idle stop.
+`#mdhouse@<host>` is the server's Bus identity. The first-launch assistant
+has its own runtime-bound address. Endpoint tokens stay on the server.
+
+Send returns a job ID. The page receives sent, ack, answer, done, timeout and
+error events over a WebSocket. A reconnecting page reads the job to catch up.
+The answer arrives whole. The server sends its fixed instruction for the
+selected action, the file path, the page URL and any typed note. Page text
+stays out of the request. MDHouse makes rendered HTML passive so authored
+HTML cannot trigger panel actions.
+
+The agent edits the file directly without a confirmation step. MDHouse
+checks same origin, restricts sends to its administrator or owner, denies
+Team members and validates target names. The session runs without a
+sandbox that hides the user's credentials.
+
+| Decision | What we take or change | Why |
+|---|---|---|
+| Take | Thin panel client | Session ownership and Bus operations stay on the trusted side. |
+| Take | A path or URL when the session can resolve it through an authorized read | This keeps unnecessary page text out of model input. |
+| Take | Passive rendered HTML | Authored page content cannot trigger panel controls. |
+| Take | Job events with catch-up | A reload or lost connection can recover progress and the final answer. |
+| Take | Owner-only session routes | Only each session's owner can use its routes. The daemon still decides what that user may change. |
+| Differ | One on-demand session per user, shared by CLI and panel | Each user keeps their own history, login and idle limit. |
+| Differ | Confine the session away from Bus credentials and sockets | The runtime cannot bypass confirmation by acting as the user. |
+| Differ | Execute changes in the Web Face after a click | Each approved change runs under the signed-in user's current rights. |
+
+Source — `#md/cto`, 2026-12-02, and the MDHouse files
+`src/ui/AgentBusPanel.tsx`, `src/lib/agent-bus.ts`, `src/lib/passive.ts`,
+`src/lib/first-launch.ts` and `doc/agent-bus.md`.
 
 ## Risks
 
