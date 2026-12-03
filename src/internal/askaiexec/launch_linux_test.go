@@ -82,6 +82,7 @@ type confinementReport struct {
 	ManagedReadOnly bool
 	RuntimeMode     fs.FileMode
 	InheritedSocket bool
+	Created         fs.FileMode
 	PublicHTTP      string
 	PublicLiteral   string
 	PublicHTTPS     string
@@ -105,6 +106,7 @@ func runFakeClaude() error {
 		HostTmux:       canDial("unix", input.TmuxSocket),
 		HostTCP:        canDial("tcp", input.BusTCP),
 		BridgeEnv:      os.Getenv("AGENT_BUS_ASK_AI_BRIDGE"),
+		Created:        createdMode(profile),
 	}
 	_, err = os.ReadFile(input.Credential)
 	report.BusFile = err == nil
@@ -224,6 +226,10 @@ func canDial(network, addr string) bool {
 }
 
 func TestLaunchConfinesRuntime(t *testing.T) {
+	// A runner started by hand keeps its shell's umask (J169). The umask is
+	// the process's, so this test does not run in parallel.
+	previous := syscall.Umask(0o002)
+	t.Cleanup(func() { syscall.Umask(previous) })
 	for _, tool := range []string{"bwrap", "tmux"} {
 		if _, err := trustedTool(tool); err != nil {
 			t.Skipf("SKIP real Ask AI confinement: %v", err)
@@ -381,6 +387,9 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	}
 	if got.BridgeEnv != bridgeInside || got.RuntimeMode != 0700 {
 		t.Errorf("bridge or private runtime boundary: env=%q mode=%#o", got.BridgeEnv, got.RuntimeMode)
+	}
+	if got.Created != 0600 {
+		t.Errorf("under a runner umask of 002 the confined runtime created its file as %#o, want 0600", got.Created)
 	}
 	if got.ChannelError != "" {
 		t.Errorf("confined channel did not negotiate and return the marker: %s", got.ChannelError)

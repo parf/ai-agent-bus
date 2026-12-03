@@ -13,11 +13,31 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
+
+// The macOS login check and version run Claude with no sandbox. A runner
+// started by hand keeps its shell's umask, and Claude must not (J169).
+func TestAskAIMacCommandRunsClaudeUnderAPrivateUmask(t *testing.T) {
+	previous := syscall.Umask(0o002)
+	t.Cleanup(func() { syscall.Umask(previous) })
+	dir := t.TempDir()
+	claude := filepath.Join(dir, "claude")
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$(umask)\" \"$*\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := askAIMacCommand(context.Background(), claude, []string{"PATH=/usr/bin:/bin"}, dir, "auth", "status", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(out)), "0077 auth status --json"; got != want {
+		t.Errorf("Claude under a runner umask of 002 ran as %q, want %q", got, want)
+	}
+}
 
 // The Linux profile is what the sandbox paths make it. The macOS session
 // passes real paths through the same code; the Linux bytes must not move.

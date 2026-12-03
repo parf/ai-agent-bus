@@ -4,11 +4,9 @@ import (
 	"context"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
@@ -33,14 +31,6 @@ func askAIPeerUID(conn *net.UnixConn) (int, error) {
 		return -1, sockErr
 	}
 	return int(cred.Uid), nil
-}
-
-func askAIMacCommand(ctx context.Context, claude string, env []string, dir string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, args...)
-	cmd.Env, cmd.Dir = env, dir
-	return cmd.Output()
 }
 
 func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Session, error) {

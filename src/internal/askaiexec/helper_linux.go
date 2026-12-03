@@ -31,6 +31,9 @@ func MaybeRunHelper() bool {
 			return true
 		}
 		work := os.Args[2]
+		// This process is the session's alone: Bubblewrap, the helper inside
+		// and the runtime inherit a private umask from it.
+		syscall.Umask(0o077)
 		if err := runHostHelper(work, os.Args[4:]); err != nil {
 			writeStartup(work, err.Error())
 			fmt.Fprintln(os.Stderr, err)

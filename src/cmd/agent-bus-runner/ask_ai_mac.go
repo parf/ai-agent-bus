@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
@@ -18,6 +20,17 @@ import (
 
 // macOS binds a socket path of at most 103 bytes.
 const askAIMacSocketMax = 103
+
+// One short Claude command against the dedicated profile: the login check
+// and the version. It builds on Linux so a test there can run it.
+func askAIMacCommand(ctx context.Context, claude string, env []string, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	argv := askaiexec.PrivateUmask(append([]string{claude}, args...)...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env, cmd.Dir = env, dir
+	return cmd.Output()
+}
 
 func askAIMacPlace(base, tmux, workdir string) askAIPlace {
 	return askAIPlace{base: base, job: "ch-", bridge: "c.sock", maxSocket: askAIMacSocketMax, tmux: tmux, workdir: workdir,

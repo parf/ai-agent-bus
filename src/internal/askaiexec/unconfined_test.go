@@ -5,12 +5,14 @@ package askaiexec
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -22,15 +24,32 @@ func isUnconfinedFake() bool {
 }
 
 type unconfinedReport struct {
-	Argv []string
-	Env  []string
-	Cwd  string
+	Argv    []string
+	Env     []string
+	Cwd     string
+	Created fs.FileMode
+}
+
+// createdMode is the mode a runtime's own new file gets when it asks for
+// 0666: what its umask leaves of it.
+func createdMode(dir string) fs.FileMode {
+	path := filepath.Join(dir, ".umask-probe")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+	if err != nil {
+		return 0
+	}
+	file.Close()
+	defer os.Remove(path)
+	if stat, err := os.Stat(path); err == nil {
+		return stat.Mode().Perm()
+	}
+	return 0
 }
 
 func runUnconfinedFake() {
 	cwd, _ := os.Getwd()
-	out, _ := json.Marshal(unconfinedReport{Argv: os.Args, Env: os.Environ(), Cwd: cwd})
 	profile := os.Getenv("CLAUDE_CONFIG_DIR")
+	out, _ := json.Marshal(unconfinedReport{Argv: os.Args, Env: os.Environ(), Cwd: cwd, Created: createdMode(profile)})
 	if os.WriteFile(filepath.Join(profile, ".result"), out, 0600) == nil {
 		os.Rename(filepath.Join(profile, ".result"), filepath.Join(profile, "result.json"))
 	}
@@ -49,6 +68,10 @@ func unconfinedTmux(t *testing.T) string {
 }
 
 func TestUnconfinedSessionRunsClaudeWithTheSharedLimits(t *testing.T) {
+	// A runner started by hand keeps its shell's umask (J169). The umask is
+	// the process's, so this test does not run in parallel.
+	previous := syscall.Umask(0o002)
+	t.Cleanup(func() { syscall.Umask(previous) })
 	tmux := unconfinedTmux(t)
 	self, err := os.Executable()
 	if err != nil {
@@ -154,6 +177,9 @@ func TestUnconfinedSessionRunsClaudeWithTheSharedLimits(t *testing.T) {
 		slices.Sort(got.Env)
 		if !slices.Equal(got.Env, wantEnv) {
 			t.Errorf("unconfined Claude environment = %q, want exactly %q", got.Env, wantEnv)
+		}
+		if got.Created != 0600 {
+			t.Errorf("under a runner umask of 002 the unconfined runtime created its file as %#o, want 0600", got.Created)
 		}
 		if cwd, _ := filepath.EvalSymlinks(work); got.Cwd != work && got.Cwd != cwd {
 			t.Errorf("unconfined Claude started in %s, want the dedicated %s", got.Cwd, work)

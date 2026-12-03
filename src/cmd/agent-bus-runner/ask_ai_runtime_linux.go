@@ -127,7 +127,8 @@ func askAIClaudeLoggedIn(ctx context.Context, claude, profile string) (bool, err
 		"--setenv", "HOME", claudeHomeInside, "--setenv", "CLAUDE_CONFIG_DIR", claudeProfileInside,
 		"--setenv", "PATH", "/usr/bin", "--setenv", "DISABLE_TELEMETRY", "1", "--chdir", claudeHomeInside,
 		"--", "/opt/ask-ai/claude", "auth", "status", "--json")
-	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+	argv := askaiexec.PrivateUmask(append([]string{"/usr/bin/bwrap"}, args...)...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	out, err := cmd.Output()
 	if signedIn, known := askAILoginState(out, err); known == nil || err == nil {

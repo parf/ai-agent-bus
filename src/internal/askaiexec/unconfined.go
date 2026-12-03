@@ -37,7 +37,9 @@ func ClaudeEnv(user, home, profile string) []string {
 func unconfinedCommand(opts Options) []string {
 	argv := append([]string{"/usr/bin/env", "-i"}, ClaudeEnv(opts.User, opts.Home, opts.ClaudeConfigDir)...)
 	argv = append(argv, "AGENT_BUS_ASK_AI_BRIDGE="+opts.BridgeSocket)
-	return append(argv, claudeArgv(opts.ClaudePath, opts.ClaudeSessionID)...)
+	// The pane's command sets the umask itself: the tmux server that starts
+	// it may be older than this launch.
+	return PrivateUmask(append(argv, claudeArgv(opts.ClaudePath, opts.ClaudeSessionID)...)...)
 }
 
 func checkUnconfined(opts Options) error {
