@@ -73,21 +73,6 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - A caller with the write role and a listed team can create, update and comment once, with the issue identifier and URL in each answer. A read-only caller, an empty team list or an unlisted target sends zero mutations. Dropping the write response yields an unknown outcome and a mutation count of one.
   - The package works outside the checkout and matches setup's file contract. Mutants break URL host validation, workspace binding, variables, redaction, count and byte caps, role and team checks, one-attempt writes and inclusion of a required runtime file.
 
-## Admin MCP
-
-- ☐ T-75 [Admin MCP](admin-mcp.md#admin-mcp), approved by the owner on 2026-12-03.
-  - Slices: [AM1–AM5](admin-mcp.md#build-slices). AM1, the shared capability list and its drift check, comes first.
-  - Acceptance and mutants: [admin MCP acceptance](admin-mcp.md#acceptance).
-  - AM1a: the list is `src/internal/capabilities/capabilities.json`, checked both ways against the route inventory and the CLI's command table.
-  - AM1b: the runner dispatches from one verb table, and both help surfaces are checked against it.
-  - AM1c: the Web Face's admin forms and reads take their route or verb from the list, and a test fails on a capability it offers with no form, or a form outside the list. A destructive capability needs its danger zone's `danger=1`. The runner's `read` and `write` are Web-Face-only capabilities; `runner.install`, `credential.issue` and `mount.*` are MCP-only. The packaged tree carries the list beside `VERSION`. The runner leg checks every verb in the runner's verb table both ways, and its refusal is built from that table.
-  - AM2: `agent-bus-ts admin-mcp` serves a read tool for every `aiOffered` read capability, each request as its bearer token's caller, on loopback only.
-  - AM3: a change tool for every other `aiOffered` capability, so every one has a tool; a destructive tool needs its target's name in `confirm`; `marks` tell apart a shared route's capabilities in both faces; each change both faces offer is checked for parity. `credential.rotate` is destructive and `credential.issue` only issues.
-  - AM3b: each body capability's `allow` list is the only set of fields it sends, enforced in the shared `withMarks` for both faces, a written `bodyJSON` included; the deny lists are gone. The daemon's handlers decode named request types, and a drift check in `internal/api` reads each capability route's type from source requires one direct decode per handler, fails on a handler call it cannot resolve statically, and fails on a field, nested members included by dotted name, that no allow list, mark or `not_exposed` entry classifies.
-  - AM4: the [five skills](admin-mcp.md#skills) ship through the plugin and authenticated MCP prompts from the same files. The delivery fixtures and capability check pin their text and tool names.
-  - AM5: off loopback the server answers only over TLS, and then only to the names and addresses its certificate covers, loopback names included, on the scheme's port when the Host names none. Setup and a release switch check it where systemd runs it, drop-ins included, over TLS by a certificate name. Setup installs `agent-bus-admin-mcp.service` beside the web face, as its account and inside its walls, which a check keeps equal; [the user page](../../docs/admin-mcp.md#connect-your-client). Claude Code (`claude mcp list`) and Codex (app-server `mcpServerStatus/list`) connected on the development node to a fixture daemon with a fixture token and throwaway client homes, with no model call, and both refused a wrong token. Cursor and Claude Desktop are documented, not run here.
-  - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
-
 ## Web Face AI chat
 
 - ✅ T-77 Ask AI visibility and anonymous-route permissions → [done](DONE.md#ask-ai).

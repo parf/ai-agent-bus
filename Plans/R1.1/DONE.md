@@ -32,6 +32,21 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-78 slice 2 requires HTTPS or a loopback Web Face bind for Ask AI. The face uses its listener configuration. On plain HTTP with a non-loopback bind, the endpoint refuses before contacting the runner, even with a loopback Host or an HTTPS forwarding header.
   - The fixture admits a loopback address reached on a different local port, as with SSH local forwarding, and a TLS listener on a non-loopback bind. Removing the guard fails on 200 where the plaintext fixture expects 403.
 
+## Admin MCP
+
+- ✅ T-75 [Admin MCP](admin-mcp.md#admin-mcp), approved by the owner on 2026-12-03. Landed AM1a `553d267c`, AM1b `4339a7ae`, AM1c `7ae52832`, AM2 `6351d96b`, AM3 `beafc833`, AM3b `59d4b96a` and its key replacement `b7e3cede`, AM4 `af4c1cca`, AM5 `424db693`. Writers `#ab-w2a` and `#ab-w2c`; readers `#ab-qa1`, `#ab-qa2`, `#ab-w1c`, `#ab-w2a` and `#ab-w2c`, never a slice's own writer.
+  - Slices: [AM1–AM5](admin-mcp.md#build-slices). AM1, the shared capability list and its drift check, comes first.
+  - Acceptance and mutants: [admin MCP acceptance](admin-mcp.md#acceptance).
+  - AM1a: the list is `src/internal/capabilities/capabilities.json`, checked both ways against the route inventory and the CLI's command table.
+  - AM1b: the runner dispatches from one verb table, and both help surfaces are checked against it.
+  - AM1c: the Web Face's admin forms and reads take their route or verb from the list, and a test fails on a capability it offers with no form, or a form outside the list. A destructive capability needs its danger zone's `danger=1`. The runner's `read` and `write` are Web-Face-only capabilities; `runner.install`, `credential.issue` and `mount.*` are MCP-only. The packaged tree carries the list beside `VERSION`. The runner leg checks every verb in the runner's verb table both ways, and its refusal is built from that table.
+  - AM2: `agent-bus-ts admin-mcp` serves a read tool for every `aiOffered` read capability, each request as its bearer token's caller, on loopback only.
+  - AM3: a change tool for every other `aiOffered` capability, so every one has a tool; a destructive tool needs its target's name in `confirm`; `marks` tell apart a shared route's capabilities in both faces; each change both faces offer is checked for parity. `credential.rotate` is destructive and `credential.issue` only issues.
+  - AM3b: each body capability's `allow` list is the only set of fields it sends, enforced in the shared `withMarks` for both faces, a written `bodyJSON` included; the deny lists are gone. The daemon's handlers decode named request types, and a drift check in `internal/api` reads each capability route's type from source requires one direct decode per handler, fails on a handler call it cannot resolve statically, and fails on a field, nested members included by dotted name, that no allow list, mark or `not_exposed` entry classifies.
+  - AM4: the [five skills](admin-mcp.md#skills) ship through the plugin and authenticated MCP prompts from the same files. The delivery fixtures and capability check pin their text and tool names.
+  - AM5: off loopback the server answers only over TLS, and then only to the names and addresses its certificate covers, loopback names included, on the scheme's port when the Host names none. Setup and a release switch check it where systemd runs it, drop-ins included, over TLS by a certificate name. Setup installs `agent-bus-admin-mcp.service` beside the web face, as its account and inside its walls, which a check keeps equal; [the user page](../../docs/admin-mcp.md#connect-your-client). Claude Code (`claude mcp list`) and Codex (app-server `mcpServerStatus/list`) connected on the development node to a fixture daemon with a fixture token and throwaway client homes, with no model call, and both refused a wrong token. Cursor and Claude Desktop are documented, not run here.
+  - Revision: the face stays on the current MCP SDK and revisions; the 2026-07-28 choice stays open as [Q425](../R1.2/QUESTIONS.md#Q425).
+
 ## Linear
 
 - ✅ LIN1 bundled [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes. Landed at `5f79ba78`. Readers `#ab-w2a` and `#ab-w1c`.

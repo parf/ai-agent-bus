@@ -6,7 +6,7 @@ Ask AI uses it for admin work.
 
 ## Scope
 
-The owner added this on 2026-12-03 as R1.1 scope item 8 ([T-75](TODO.md#admin-mcp)).
+The owner added this on 2026-12-03 as R1.1 scope item 8 ([T-75](DONE.md#admin-mcp)).
 
 - A person asks their AI client to set up or fix the bus. The client does the work through tools with the person's rights instead of composing CLI lines.
 - It is an admin console over MCP's Streamable HTTP transport, not an agent session. It has no inbox, and its only calls are the admin verbs of a runner or `#bus`. The [MCP face](../../src/mcp/README.md#the-mcp-face) still serves agent sessions over stdio.
