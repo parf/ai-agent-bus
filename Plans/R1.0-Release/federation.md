@@ -34,6 +34,12 @@
 - The mount's Owner owns it, and it is private until granted, so a new remote name opens nothing on this bus by itself.
 - When the name leaves the remote listing, its record is kept and shown offline until its Owner removes it, so its grants are not lost to a brief remote change.
 
+### First wave
+
+- **Shown:** remote agents and queues. Remote users and groups are not listed yet, because a user record must be its own User's and a group's name takes no prefix ([FUTURE](FUTURE.md#mounted-users-and-groups)). Services, pub/subs and resources are not mounted. The journal says what a listing leaves out, by kind and count.
+- **Offline:** a mounted record shows `readers` 0 whenever its mount cannot vouch for it: the connection is down, the listing no longer names it, or the mount is invalid or gone. The mount record's own state goes to the journal only.
+- **Host:** a mount's host is written in ASCII, `xn--…` for an internationalized name; any other is refused.
+
 ## One-way first
 
 Local callers reach remote ones; remote callers never reach local ones ([RD201](DECISIONS.md#recorded-decisions)).

@@ -98,3 +98,9 @@ Deferred by the owner on 2026-10-30; use the [manual macOS uninstall steps](mac2
 - **What:** before a token goes over a socket the client found by itself (not one named by `AGENT_BUS_ADDR`), check the peer's uid (`SO_PEERCRED`, `getpeereid`) against the owner of the admitted directory, on every dial and reconnect, and refuse without sending the token on a mismatch.
 - **Deferred:** by `#ab-dir`, 2026-12-02, in T-70. The ancestor walk already keeps every path component writable only by root or the caller, so no other account can swap the socket between check and dial. A peer check on every dial would refuse forwarded sockets (`ssh -R`), whose peer is the user's own uid.
 - **To start it:** a socket directory another account can write is found admitted, or a same-account swap enters the threat model. Explicit and forwarded sockets stay exempt, with a mutant for the exemption.
+
+## Mounted users and groups
+
+- **What:** a mount shows the remote users and groups its user may see, as it shows agents and queues ([first wave](federation.md#first-wave)).
+- **Deferred:** it needs a core exception. A user record must be its own User's (restore refuses another Owner), and a group's name takes no `<prefix>:` (lead1, 2026-12-03, FED-S4).
+- **To start it:** sends to a remote user or group are wanted, and the exception is designed.
