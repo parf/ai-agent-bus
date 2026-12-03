@@ -126,11 +126,14 @@ function request(path: string, cookie?: string, form?: Record<string, string>, o
   return handle(new Request(ORIGIN + path, { headers, method: form ? "POST" : "GET", body: form && new URLSearchParams(form) }));
 }
 
-test("the shared frame greets without a model turn and signed-out visitors get sign-in", async () => {
-  const signedOut = await (await request("/")).text();
-  expect(signedOut).toContain("data-ask-ai-open");
-  expect(signedOut).toContain("to ask about AgentBus");
-  expect(signedOut).not.toContain("data-ask-ai-form");
+test("only signed-in visitors see Ask AI, which greets without a model turn", async () => {
+  for (const path of ["/", "/not-a-page"]) {
+    for (const cookie of [undefined, "bad-cookie", "deadbeef"]) {
+      const signedOut = await (await request(path, cookie)).text();
+      expect(signedOut).not.toContain("data-ask-ai-open");
+      expect(signedOut).not.toContain('id="ask-ai"');
+    }
+  }
 
   const signedIn = await (await request("/", ALICE)).text();
   expect(signedIn).toContain("data-ask-ai-open");

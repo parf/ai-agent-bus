@@ -26,7 +26,6 @@ export function initAskAI() {
   const button = document.querySelector<HTMLButtonElement>("[data-ask-ai-open]");
   const dialog = document.querySelector<HTMLDialogElement>("#ask-ai");
   if (!button || !dialog) return;
-  dialog.querySelector("[data-ask-ai-signin]")?.addEventListener("click", () => dialog.close());
   const form = dialog.querySelector<HTMLFormElement>("[data-ask-ai-form]");
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
   const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");

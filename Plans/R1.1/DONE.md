@@ -22,6 +22,8 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-73.6 S4 added confined Codex and OpenCode sessions, CLI detection and native job previews. Landed at `f98f952e`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73 hardening made the profile entries a host sign-in loads runner-owned: read-only in the session and checked before each start. Readers `#ab-qa2` and `#ab-w2a`.
 - ✅ T-73.7 S5a built the macOS Ask AI session: Claude under tmux as the person, sockets in the private temp directory, trust recorded for its own working directory, and `agent-bus cli`. The person's runner in macOS setup is S5b. Readers `#ab-qa2` and a Claude reader.
+- ✅ T-77 The Web Face shows Ask AI only for a daemon-verified session. The anonymous route inventory checks refusal before any daemon command and permits only a credential-free identity read. Sign-in accepts the visitor's login credential, and sign-out can clear the browser cookie without a session.
+  - Verification: signed-in and signed-out frames, every registered route, and every Ask AI action including job streaming and proposal confirmation. Removing a route's sign-in guard fails the permission test for that route.
 
 ## Linear
 

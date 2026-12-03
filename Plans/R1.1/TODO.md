@@ -85,6 +85,8 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 ## Web Face AI chat
 
+- ✅ T-77 Ask AI visibility and anonymous-route permissions → [done](DONE.md#ask-ai).
+
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
   - Home: [Web Face chat](ai-setup.md#web-face-chat), [the backing session](ai-setup.md#the-backing-session).
   - Depends: [T-33's Markdown workflow](../../AI-SETUP.md#how-to-start) and the [MDHouse integration read](ai-setup.md#mdhouse-pattern).

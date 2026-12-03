@@ -77,7 +77,7 @@ const Sidebar = ({ section, id, personal, busSetup }: { section: Section; id: Id
   </div>
 </aside>;
 
-const Topbar = ({ you, section }: { you: string; section: Section }) => <header class="topbar" aria-label="Site header">
+const Topbar = ({ you, section, showAskAI }: { you: string; section: Section; showAskAI: boolean }) => <header class="topbar" aria-label="Site header">
   <button type="button" class="icon-btn menu-btn" data-action="drawer" aria-label="Open navigation"><Icon name="menu" /></button>
   <button type="button" class="search-btn" data-action="palette" aria-label="Search records, users and pages">
     <Icon name="search" /><span>Jump to…</span><kbd>⌘K</kbd>
@@ -90,7 +90,7 @@ const Topbar = ({ you, section }: { you: string; section: Section }) => <header 
       </a>
       <button type="submit" class="icon-btn" aria-label="Sign out" data-tooltip="Sign out"><Icon name="log-out" /></button>
     </form>
-    <AskAIButton />
+    {showAskAI ? <AskAIButton /> : null}
   </div>
 </header>;
 
@@ -160,16 +160,18 @@ export function flashRedirect(ctx: Ctx, to: string, key: keyof typeof FLASH): Re
 export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<string> {
   const id = await ctx.identity();
   const signedIn = o.signedIn ?? false;
+  const status = signedIn ? await ctx.status().catch(() => undefined) : undefined;
+  const showAskAI = !!status?.you;
   // The bus setup is the daemon Owner's alone, so only they get its link.
-  const busSetup = signedIn && !!(await ctx.status().catch(() => undefined))?.daemon_owner;
+  const busSetup = !!status?.daemon_owner;
   const doc = <html lang="en" data-theme={theme(ctx)} data-sidebar={ctx.cookies["ab_sidebar"] === "collapsed" ? "collapsed" : undefined}>
     {head(o)}
     <body class={`${signedIn ? "app" : "bare"} ${o.bodyClass ?? ""}`}>
       <a class="skip-link" href="#main">Skip to main content</a>
       {signedIn ? <Sidebar section={o.section ?? ""} id={id} personal={o.personal} busSetup={busSetup} /> : null}
       <div class="shell">
-        {signedIn ? <Topbar you={o.you ?? ""} section={o.section ?? ""} /> : <header class="topbar bare-top" aria-label="Site header"><Brand id={id} />
-          <button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="Switch theme"><Icon name="sun" className="when-dark" /><Icon name="moon" className="when-light" /></button><AskAIButton /></header>}
+        {signedIn ? <Topbar you={o.you ?? ""} section={o.section ?? ""} showAskAI={showAskAI} /> : <header class="topbar bare-top" aria-label="Site header"><Brand id={id} />
+          <button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="Switch theme"><Icon name="sun" className="when-dark" /><Icon name="moon" className="when-light" /></button></header>}
         <main id="main" tabindex="-1">
           {o.flash ? <div class="toast" role="status" data-toast>{<Icon name="circle-check" />}<span>{o.flash}</span></div> : null}
           <DocumentationLinks section={o.section ?? ""} path={ctx.path} method={ctx.method} signedIn={signedIn} />
@@ -177,7 +179,7 @@ export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<strin
         </main>
         <Footer id={id} at={ctx.started} />
       </div>
-      <AskAIPanel signedIn={signedIn} />
+      {showAskAI ? <AskAIPanel /> : null}
     </body>
   </html>;
   return "<!doctype html>" + render(doc);
