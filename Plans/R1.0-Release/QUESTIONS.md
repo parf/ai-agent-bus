@@ -11,10 +11,10 @@ suggestion with `✅ 💡` or `🚫 💡`.
 
 ## T-76 server install
 
-The fixed-release install on the `agent-bus` server (AlmaLinux 10.3), with the web face and mdhouse.
+The fixed-release install on the `agent-bus` server (AlmaLinux 10.3), with the web face and mdhouse `2.3.4`.
 
 - ❓ Q444 What realm should the new node use?
-  - ( ) Use `agent-bus`, the server's hostname. The first Owner is `parf@agent-bus`. 🌟
+  - ( ) Use `agent-bus`, the server's hostname. Keep `parf` as the local Owner. 🌟
   - ( ) Use a DNS-qualified realm. Supply its exact name before setup. ⭐
   > 💡👾 Use `agent-bus` for this fresh, local node. The realm can name the bus while SSH provides access.
 
@@ -24,9 +24,19 @@ The fixed-release install on the `agent-bus` server (AlmaLinux 10.3), with the w
   > 💡👾 Use the authenticated SSH connection for now. The host already listens on TCP 80, and this choice requires no changes to that listener.
 
 - ❓ Q446 Which new ports may this install expose?
-  - ( ) Keep daemon TCP `6767` and web TCP `6780` on IPv4 loopback. Add no inbound firewall openings. For mdhouse, prefer a separate free loopback port after #md/cto confirms its supported port and bind. 🌟
+  - ( ) Keep daemon TCP `6767` and web TCP `6780` on IPv4 loopback. Add no inbound firewall openings. Bind mdhouse to `127.0.0.1:7777`. 🌟
   - ( ) Open a specific service to a specific network. Name the service, allowed source range and port before any listener or firewall change. ⭐
-  > 💡👾 Open no new inbound ports. TCP 22 and 80 are already listening. The probe found no listeners on 6767 or 6780.
+  > 💡👾 Open no new inbound ports. TCP 22 and 80 are already listening. The probe found no listeners on 6767, 6780 or 7777.
+
+- ❓ Q447 Which directory should mdhouse serve?
+  - ( ) Create `$HOME/notes` as parf for this install. 🌟
+  - ( ) Serve an existing directory. Supply its exact path and confirm that parf should be able to edit it. ⭐
+  > 💡👾 Start with `$HOME/notes`, a dedicated directory with permissions limited to parf.
+
+- ❓ Q448 Who may use mdhouse on this multi-account host?
+  - ( ) Keep Personal mode with no mdhouse logins only if parf is the sole interactive account. Recheck before starting the service and stop if that condition is false.
+  - ( ) Configure mdhouse logins before starting its listener or service, following mdhouse's access guide. 🌟
+  > 💡👾 Configure logins first. The probe found root, hb, dev, parf and gitapi with interactive shells. wheel contains parf and dev. The sudoers.d directory was inaccessible to the login, so the probe cannot enumerate its grants.
 
 ## Upgrading pre-1.0 data
 
