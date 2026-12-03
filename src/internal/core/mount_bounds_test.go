@@ -136,3 +136,26 @@ func TestAMountLimitIsAPositiveWholeNumber(t *testing.T) {
 		t.Errorf("max_listing_bytes 4096 holds %d", m.MaxBytes)
 	}
 }
+
+// H3(d): an alias that would show two remote records under one local name,
+// beside a native one or beside another alias, is refused, never resolved by
+// whichever comes first.
+func TestAnAmbiguousAliasSetIsRefused(t *testing.T) {
+	b, up, _, j := listedBus(t)
+	m := configureMount(t, b, up, map[string]any{MountAliasesKey: map[string]string{"#other@a": "#g:mail@a"}})
+	b.MountListed(m, []ports.Listed{
+		{Name: "#mail@a", Kind: protocol.KindAgent},
+		{Name: "#other@a", Kind: protocol.KindAgent},
+		{Name: "jobs@a", Kind: protocol.KindQueue},
+	})
+	if got := mounted(b); len(got) != 0 {
+		t.Errorf("an alias beside the native name created %v", got)
+	}
+	if !j.has("mount g's listing is refused: 2 remote records would share local names; its aliases collide") {
+		t.Errorf("the collision is not journalled: %q", j.lines)
+	}
+	raw, _ := json.Marshal(map[string]any{MountAliasesKey: map[string]string{"#x@a": "#g:cs1", "#y@a": "#g:cs1"}})
+	if _, err := b.Configure("mount/g", "boss", raw); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("two aliases for one local name: %v, want refused", err)
+	}
+}

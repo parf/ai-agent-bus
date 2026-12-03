@@ -85,7 +85,8 @@ func mountLimit(cfg map[string]json.RawMessage, key string, def int) (int, error
 
 // readMountSettings reads a mount's aliases and limits. An alias must map a
 // remote name to a local one under this prefix with the same spelling of
-// kind.
+// kind, and no two may name the same remote or the same local name: an
+// ambiguous set is refused whole, never resolved by whichever comes first.
 func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error) {
 	set := mountSettings{rows: defaultMaxRows, descr: defaultMaxDescr, records: defaultMaxRecords}
 	if len(raw) == 0 {
@@ -117,13 +118,17 @@ func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error
 		return set, fmt.Errorf("its %s is not an object of names", MountAliasesKey)
 	}
 	set.aliases = make(map[string]string, len(m))
+	taken := map[string]bool{}
 	for remote, local := range m {
 		r, err := protocol.ParseName(remote)
 		l, lerr := protocol.ParseName(local)
 		if err != nil || lerr != nil || r.Mount != "" || l.Mount != prefix || l.Agent != r.Agent {
 			return set, fmt.Errorf("its %s map a name that is not a remote one to a local one under %s:", MountAliasesKey, prefix)
 		}
-		set.aliases[r.String()] = l.String()
+		if _, twice := set.aliases[r.String()]; twice || taken[l.String()] {
+			return set, fmt.Errorf("its %s are ambiguous: two name the same remote or local name", MountAliasesKey)
+		}
+		set.aliases[r.String()], taken[l.String()] = l.String(), true
 	}
 	return set, nil
 }
@@ -168,7 +173,8 @@ func mountedName(prefix string, e ports.Listed, aliases map[string]string) (stri
 // mount's Owner, so a new remote name opens nothing here by itself; and its reader count until the next fetch. This is the one
 // path that creates a mounted name (localName). A listing from a mount no
 // longer held as m is dropped. A listing over the
-// mount's limits is refused whole and stages nothing. The journal hears counts, never the remote's words.
+// mount's limits, or one its aliases make ambiguous, is refused whole and
+// stages nothing. The journal hears counts, never the remote's words.
 func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 	b.mu.Lock()
 	defer b.unlock()
@@ -206,6 +212,7 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		e     ports.Listed
 	}
 	var show []shown
+	twice := map[string]int{}
 	skipped := map[string]int{}
 	hidden, unread := 0, 0
 	for _, e := range entries {
@@ -223,6 +230,17 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 			continue
 		}
 		show = append(show, shown{local, e})
+		twice[local]++
+	}
+	collide := 0
+	for _, n := range twice {
+		if n > 1 {
+			collide += n
+		}
+	}
+	if collide > 0 {
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d remote records would share local names; its %s collide", m.Prefix, collide, MountAliasesKey))
+		return
 	}
 	have, fresh := 0, 0
 	for name := range b.records {
