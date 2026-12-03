@@ -92,9 +92,11 @@ gate() { # body: the receipt on stdout
 calls() { wc -l <"$R/.calls"; }
 qmap() { git -C "$R" show main:src/smoke-map.json | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("quarantine")))'; }
 issues() { git -C "$R" grep -h -E '^- ⚪ J13[1-4] |\.run1' main -- Plans/issues; }
+allocated_j() { git -C "$R" show main:src/smoke-map.json | jq -r '.quarantine.go_unit.TestCLIRestart // "(none)"'; }
 
 allocation_case() {
-  local label=$1 main_id=$2 worker_id=$3 want=$4 path out got
+  local label=$1 main_id=$2 worker_id=$3 want=$4
+  local worker_path=${5:-Plans/issues/2026-11/2026-11-02.md} path out got
   MAIN_J='' repo "$label" "$SAFE"
   if [[ -n $main_id ]]; then
     path=Plans/issues/2026-11/2026-11-01.md
@@ -103,16 +105,39 @@ allocation_case() {
     git -C "$R" commit -qm 'File on main'
   fi
   if [[ -n $worker_id ]]; then
-    path=Plans/issues/2026-11/2026-11-02.md
     git -C "$R" checkout -qb worker/fix
-    printf -- '- ⚪ %s filed on the worker branch.\n' "$worker_id" >"$R/$path"
-    git -C "$R" add -- "$path"
+    mkdir -p "$R/$(dirname "$worker_path")"
+    printf -- '- ⚪ %s filed on the worker branch.\n' "$worker_id" >"$R/$worker_path"
+    git -C "$R" add -- "$worker_path"
     git -C "$R" commit -qm 'File on worker branch'
     git -C "$R" checkout -q main
   fi
   out=$(gate 'feat T-6')
-  got=$(git -C "$R" show main:src/smoke-map.json | jq -r '.quarantine.go_unit.TestCLIRestart // "(none)"')
+  got=$(allocated_j)
   ok "$label: expected $want, got $got" '[[ $got == "$want" && $(tail -n 1 <<<"$out") == "gate landed:"* ]]'
+}
+
+allocation_grep_failure() {
+  local out receipt got base stub=$SCRATCH/bad-git
+  MAIN_J='' repo grep-error "$SAFE"
+  base=$(git -C "$R" rev-parse main)
+  mkdir -p "$stub"
+  cat >"$stub/git" <<'STUB'
+#!/usr/bin/env bash
+if [[ ${1:-} == -C && ${3:-} == grep ]]; then
+  echo 'fixture: cannot read the grep tree' >&2
+  exit 2
+fi
+exec "$REAL_GIT" "$@"
+STUB
+  chmod +x "$stub/git"
+  out=$(REAL_GIT=$(command -v git) PATH="$stub:$PATH" gate 'feat T-6')
+  receipt=$(tail -n 1 <<<"$out")
+  got=$(allocated_j)
+  ok "grep-error: expected failed allocation and unchanged main; got $receipt, quarantine $got" \
+    '[[ $receipt == "gate failed: T-6 feat — cannot allocate a quarantine J id (exit 2;"* &&
+         $(git -C "$R" rev-parse main) == "$base" && $got == "(none)" ]] &&
+     grep -Fxq "git grep for quarantine J ids failed (exit 2)" "$R"/tmp/gate-logs/*.log'
 }
 
 allocation_cases() {
@@ -120,7 +145,9 @@ allocation_cases() {
   allocation_case branch-only '' J1 J2
   allocation_case main-only J130 '' J131
   allocation_case branch-higher J99 J102 J103
+  allocation_case team-note-only '' J86 J87 .ai-team/worker/checkpoint.md
   allocation_case no-ids '' '' J1
+  allocation_grep_failure
 }
 
 results() { echo; echo "passed $pass, failed $fail"; [[ $fail == 0 ]]; }
