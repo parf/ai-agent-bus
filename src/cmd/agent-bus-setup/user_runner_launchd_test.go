@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"flag"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -99,6 +100,70 @@ func TestDarwinUserRunnerTakesADottedLogin(t *testing.T) {
 	// The Linux rule is unchanged: no dots.
 	if personName.MatchString("john.smith") || askai.LoginName("linux", "john.smith") {
 		t.Error("a dotted login was admitted on Linux")
+	}
+}
+
+// J170: the Mac's own daemon had the login parf mapped to parf@localhost.
+func TestDarwinUserRunnerGoesOnlyToTheLoginsOwnUser(t *testing.T) {
+	u := userRunner{person: "parf", uid: 501, gid: 20, home: "/Users/parf", name: "#runner/parf-user@localhost"}
+	for _, tc := range []struct {
+		name, accounts string
+		users          []string // the bus Users that exist
+		want           string   // the refusal, or "" when the plan goes ahead
+	}{
+		{"mapped to its own name", `{"mappings":[{"account":"parf","principal":"parf"}]}`, []string{"parf"}, ""},
+		{"mapped to another principal", `{"mappings":[{"account":"parf","principal":"parf@localhost"}]}`, []string{"parf@localhost"},
+			"the login parf is mapped to the bus User parf@localhost"},
+		// A bare User of the login's name exists, yet the login is somebody else: never that User's runner.
+		{"another principal beside a same-named User", `{"mappings":[{"account":"parf","principal":"parf@localhost"}]}`, []string{"parf", "parf@localhost"},
+			"the login parf is mapped to the bus User parf@localhost"},
+		{"not mapped", `{"mappings":[{"account":"pat","principal":"parf"}]}`, []string{"parf"}, "the login parf is not mapped to a bus User"},
+		{"no mappings at all", `{"mappings":[]}`, []string{"parf"}, "the login parf is not mapped to a bus User"},
+		{"a map that cannot be read", ``, []string{"parf"}, "read the daemon's account map"},
+	} {
+		var asked []string
+		ops := hostUserOps{self: "/usr/local/bin/agent-bus-setup", bus: &ownerClient{http: http.Client{Transport: setupLookupTransport(func(r *http.Request) (*http.Response, error) {
+			asked = append(asked, r.Method+" "+r.URL.Path+" "+r.URL.Query().Get("name"))
+			switch {
+			case r.URL.Path == "/accounts" && tc.accounts == "":
+				return setupReply(403, `{"error":"not the owner"}`)
+			case r.URL.Path == "/accounts":
+				return setupReply(200, tc.accounts)
+			case r.URL.Path == "/lookup" && slices.Contains(tc.users, r.URL.Query().Get("name")):
+				return setupReply(200, `{"name":"`+r.URL.Query().Get("name")+`","kind":"user"}`)
+			case r.URL.Path == "/lookup":
+				return setupReply(404, `{}`)
+			}
+			t.Errorf("%s: setup made a call a dry run must not make: %s %s", tc.name, r.Method, r.URL)
+			return setupReply(500, `{}`)
+		})}}}
+		for _, verb := range []string{"install", "enable"} {
+			asked = nil
+			err := darwinApplyUserRunner(verb, u, ops, false, true)
+			if verb == "enable" && tc.want == "" {
+				// Nothing is provisioned in this fixture; the map was accepted first.
+				if err == nil || !strings.Contains(err.Error(), "is not provisioned") {
+					t.Errorf("%s: enable after an accepted map: %v", tc.name, err)
+				}
+				continue
+			}
+			if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("%s: %s = %v, want %q", tc.name, verb, err, tc.want)
+			}
+			if err != nil && tc.want != "" && tc.accounts != "" && !strings.Contains(err.Error(), "agent-bus-admin account set parf parf") {
+				t.Errorf("%s: the refusal does not say how to map the login: %v", tc.name, err)
+			}
+			if tc.want != "" && slices.Contains(asked, "GET /lookup parf") {
+				t.Errorf("%s: %s went on to the same-named User after a refused map: %v", tc.name, verb, asked)
+			}
+		}
+		// Taking a runner away never depends on the map.
+		for _, verb := range []string{"disable", "uninstall"} {
+			asked = nil
+			if err := darwinApplyUserRunner(verb, u, ops, false, true); err != nil || slices.Contains(asked, "GET /accounts ") {
+				t.Errorf("%s: %s = %v, calls %v", tc.name, verb, err, asked)
+			}
+		}
 	}
 }
 

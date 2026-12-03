@@ -157,6 +157,9 @@ func darwinApplyUserRunner(verb string, u userRunner, ops hostUserOps, purge, dr
 		}
 		return apply(u.person+"'s user-account runner", plan, dry)
 	}
+	if err := darwinLoginIsItsUser(ops.bus, u.person); err != nil {
+		return err
+	}
 	person, active, err := ops.bus.lookup(u.person)
 	if err != nil {
 		return err
@@ -208,6 +211,34 @@ func darwinApplyUserRunner(verb string, u userRunner, ops hostUserOps, purge, dr
 		return job.replace(func() error { return helper("launchd-write", []byte(job.plist(ops.self))) })
 	}})
 	return apply(u.person+"'s user-account runner", plan, dry)
+}
+
+// A user-account runner binds a login to the bus User of the same name
+// (docs/runner/setup.md#a-persons-user-account-runner). The daemon's account
+// map says which principal the login really is; any other answer would hand
+// the runner to a User the login cannot act as.
+func darwinLoginIsItsUser(bus *ownerClient, login string) error {
+	code, out, err := bus.call("GET", "/accounts", nil)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("read the daemon's account map: %d %v", code, err)
+	}
+	var view struct {
+		Mappings []struct{ Account, Principal string }
+	}
+	if err := json.Unmarshal(out, &view); err != nil {
+		return fmt.Errorf("read the daemon's account map: %w", err)
+	}
+	fix := fmt.Sprintf("create a bus User named %s if there is none, then run: agent-bus-admin account set %s %s, and restart the daemon", login, login, login)
+	for _, m := range view.Mappings {
+		if m.Account != login {
+			continue
+		}
+		if m.Principal == login {
+			return nil
+		}
+		return fmt.Errorf("the login %s is mapped to the bus User %s; a user-account runner needs it mapped to a User of the same name: %s", login, m.Principal, fix)
+	}
+	return fmt.Errorf("the login %s is not mapped to a bus User; a user-account runner needs it mapped to a User of the same name: %s", login, fix)
 }
 
 type darwinRunnerJob struct {
