@@ -247,4 +247,19 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 	if target, _ := os.Readlink(opts.TmuxSocket); target != newer {
 		t.Errorf("closing the session changed a record it no longer owned: %q", target)
 	}
+	// The next start, once the recorded server is gone, runs on a socket of its own again.
+	if err := exec.Command(tmux, "-S", newer, "kill-server").Run(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err != nil {
+		t.Fatalf("a start after the recorded server ended: %v", err)
+	}
+	defer next.Close()
+	if next.Socket() == own || next.Socket() == newer || filepath.Dir(next.Socket()) != run {
+		t.Fatalf("the next start runs on %q, not a socket of its own beside %q", next.Socket(), own)
+	}
+	if target, err := os.Readlink(opts.TmuxSocket); err != nil || target != next.Socket() {
+		t.Fatalf("the fixed name records %q (%v), want the next start's %q", target, err, next.Socket())
+	}
 }
