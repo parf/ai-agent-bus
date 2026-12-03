@@ -245,8 +245,18 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 		t.Fatal(err)
 	}
 	own := process.Socket()
+	select {
+	case <-process.Done():
+		t.Fatal("a running session reported itself done")
+	default:
+	}
 	if err := process.Close(); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-process.Done():
+	default:
+		t.Error("a closed session did not report itself done")
 	}
 	if hasOn(own, opts.TmuxSession) {
 		t.Error("the tmux session outlived its stop")
