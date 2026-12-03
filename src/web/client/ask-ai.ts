@@ -124,12 +124,12 @@ export function initAskAI() {
     readiness = new AbortController();
     if (action === "open") {
       showReady({ state: "starting" });
-      status.textContent = "Checking your Claude session…";
+      status.textContent = "Checking your Ask AI session…";
     }
     void checkReadiness(action, reply => {
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
-        status.textContent = reply.message ?? (reply.state === "ready" ? "Claude is ready." : "Waiting for Claude to start…");
+        status.textContent = reply.message ?? (reply.state === "ready" ? "Ask AI is ready." : "Waiting for Ask AI to start…");
       }
     }, readiness.signal);
   }
@@ -204,9 +204,9 @@ export function initAskAI() {
       chat.append(message("You", job.question));
       const working = job.state === "progress" || job.state === "accepted";
       const text = working
-        ? [job.preview, "Accepted by the runner. Claude is working…"].filter(Boolean).join("\n\n")
+        ? [job.preview, "Accepted by the runner. Ask AI is working…"].filter(Boolean).join("\n\n")
         : [job.preview, job.message].filter(Boolean).join("\n\n");
-      chat.append(message("Claude", text));
+      chat.append(message("Ask AI", text));
     }
     messages?.replaceChildren(chat);
     if (messages) messages.scrollTop = messages.scrollHeight;
@@ -229,7 +229,7 @@ export function initAskAI() {
           return;
         }
         showReady(reply);
-        status.textContent = reply.message ?? "Waiting for Claude to start…";
+        status.textContent = reply.message ?? "Waiting for Ask AI to start…";
         if (action === "reset" && reply.state === "starting") {
           hideThrough = jobs.at(-1)?.started ?? 0;
           messages.replaceChildren();
@@ -264,7 +264,7 @@ export function initAskAI() {
       if (reply.job) {
         showJobs([reply.job]);
         if (input.value.trim() === prompt) input.value = "";
-        status.textContent = "Claude is ready.";
+        status.textContent = "Ask AI is ready.";
       } else {
         status.textContent = reply.message ?? "The runner did not confirm the question. Check recent Ask AI jobs for its result.";
         if (reply.state === "disabled") showReady(reply);
@@ -294,5 +294,5 @@ async function checkReadiness(action: "open" | "status", update: (reply: Reply) 
     if (!signal.aborted) update({ state: "failed", message: "The user-account runner could not be reached." });
     return;
   }
-  if (!signal.aborted) update({ state: "failed", message: "Claude did not become ready. Reopen Ask AI to check again." });
+  if (!signal.aborted) update({ state: "failed", message: "Ask AI did not become ready. Reopen Ask AI to check again." });
 }

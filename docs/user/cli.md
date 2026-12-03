@@ -86,28 +86,41 @@ Five programs; you use the first one almost always.
 ## Ask AI session
 
 Run `agent-bus cli` from your own Linux login on your user-account runner's
-host. It attaches to the same Claude Code session as **Ask AI** in the Web
-Face. The runner requires an installed AgentBus package with the compiled
-channel and a Claude Code executable on that host.
+host. It attaches to the same confined session as **Ask AI** in the Web Face.
 
-The panel gives the install or sign-in instruction if a prerequisite is
-missing. Sign in using the dedicated profile it names. For the default
-profile, run this yourself on the runner host:
+- The runner uses Claude Code when installed. If Claude is absent and exactly
+  one supported CLI is installed, the runner uses that CLI.
+- To choose, set `AGENT_BUS_ASK_AI_RUNTIME` to `claude`, `codex`, or
+  `opencode` on your user-account runner.
+- Codex 0.173.0 and OpenCode 2.2.7 are the qualified native versions.
+  Ask AI reports the reason if it cannot start the selected CLI.
+
+The panel names any missing prerequisite. Run the applicable sign-in
+command yourself on the runner host after Ask AI creates its dedicated
+profile. These commands keep the AI login separate from your usual CLI
+profile.
 
 ```sh
 CLAUDE_CONFIG_DIR="$HOME/.local/state/agent-bus-ask-ai/claude" claude auth login
+
+CODEX_HOME="$HOME/.local/state/agent-bus-ask-ai/codex" codex login
+
+ask_ai_opencode="$HOME/.local/state/agent-bus-ask-ai/opencode"
+XDG_DATA_HOME="$ask_ai_opencode" XDG_CONFIG_HOME="$ask_ai_opencode/config" \
+  XDG_STATE_HOME="$ask_ai_opencode/state" XDG_CACHE_HOME="$ask_ai_opencode/cache" \
+  opencode auth login
 ```
 
-The runner installs the approved channel in that dedicated profile. The
-effective [Claude channel policy](../06-launchers.md#claude-channel-plugin)
-must allow it.
+Claude also requires the effective [channel policy](../06-launchers.md#claude-channel-plugin)
+to allow the approved plugin. The runner installs it in the dedicated
+Claude profile.
 
 - An attached terminal keeps the session open. Once idle, it stops after
   15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on the user runner.
 - **New conversation** starts a fresh session.
-- **Compact** requests Claude's context compaction.
+- **Compact** requests context compaction in the selected CLI.
 - The panel shows when the runner accepts your question, updates the preview
-  as Claude records visible text, and replaces it with the whole answer.
+  as the selected CLI produces visible text, and replaces it with the whole answer.
   Reopen or reload to resume viewing the job. **Recent questions** shows the
   questions saved for your account. If the runner restarts mid-answer, the
   panel shows the saved preview and marks the job interrupted.

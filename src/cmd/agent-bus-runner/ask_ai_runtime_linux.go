@@ -185,10 +185,14 @@ func startRunnerAskAI(ctx context.Context, person string) (*askai.Session, error
 }
 
 func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Session, error) {
-	claude, err := resolveAskAIClaude(home)
+	selected, err := selectAskAIRuntime(home, os.Getenv("AGENT_BUS_ASK_AI_RUNTIME"))
 	if err != nil {
 		return nil, err
 	}
+	if selected.runtime != "" {
+		return prepareNativeAskAI(ctx, home, uid, selected)
+	}
+	claude := selected.path
 	profile, err := askAIProfile(home, uid)
 	if err != nil {
 		return nil, fmt.Errorf("provisioning dedicated Ask AI profile: %w", err)
@@ -203,7 +207,7 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	if !loggedIn {
 		return nil, &askai.Prerequisite{
 			Hint:  "Sign in to Claude Code using the dedicated Claude profile at " + profile + " on the runner host, then reopen Ask AI.",
-			Login: "Sign-in required",
+			Login: "Sign-in required", Runtime: "Claude Code",
 		}
 	}
 	entry, err := askAIChannelEntry()
@@ -216,10 +220,12 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	if err := checkAskAIProfile(profile, uid); err != nil {
 		return nil, err
 	}
-	return launchRunnerAskAI(ctx, uid, claude, profile, entry)
+	return launchRunnerAskAI(ctx, uid, askaiexec.Options{
+		ClaudePath: claude, ClaudeConfigDir: profile, ChannelEntry: entry,
+	})
 }
 
-func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry string) (*askai.Session, error) {
+func launchRunnerAskAI(ctx context.Context, uid int, opts askaiexec.Options) (*askai.Session, error) {
 	base := askAIRuntimeRoot(uid)
 	if resolved, err := filepath.EvalSymlinks(base); err != nil || resolved != base {
 		return nil, &askai.Prerequisite{Hint: "Ask AI requires the Linux login's private runtime directory at " + base + "."}
@@ -262,13 +268,11 @@ func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry stri
 	id[6] = id[6]&0x0f | 0x40
 	id[8] = id[8]&0x3f | 0x80
 	sessionID := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
-	proc, err := askaiexec.Launch(ctx, askaiexec.Options{
-		ClaudeSessionID: sessionID,
-		ClaudePath:      claude, ClaudeConfigDir: profile, ChannelEntry: entry,
-		BridgeSocket: path, TmuxSocket: tmuxSocket, TmuxSession: askai.TmuxSession,
-	})
+	opts.ClaudeSessionID = sessionID
+	opts.BridgeSocket, opts.TmuxSocket, opts.TmuxSession = path, tmuxSocket, askai.TmuxSession
+	proc, err := askaiexec.Launch(ctx, opts)
 	if err != nil {
-		return nil, &askai.Prerequisite{Hint: "Ask AI could not start Claude in the Linux sandbox: " + err.Error()}
+		return nil, &askai.Prerequisite{Hint: "Ask AI could not start the session in the Linux sandbox: " + err.Error()}
 	}
 	defer func() {
 		if !handedOff {
@@ -287,7 +291,10 @@ func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry stri
 	}
 	conn, err := listener.AcceptUnix()
 	if err != nil {
-		return nil, &askai.Prerequisite{Hint: "Claude did not open the approved Ask AI channel. Check the dedicated sign-in and managed Claude channel policy.", Login: "Channel unavailable"}
+		if opts.Runtime != "" {
+			return nil, &askai.Prerequisite{Hint: "The selected CLI did not open its confined Ask AI channel.", Runtime: askAIRuntimeName(opts.Runtime)}
+		}
+		return nil, &askai.Prerequisite{Hint: "Claude did not open the approved Ask AI channel. Check the dedicated sign-in and managed Claude channel policy.", Login: "Channel unavailable", Runtime: "Claude Code"}
 	}
 	if peer, err := askAIPeerUID(conn); err != nil || peer != uid {
 		conn.Close()
@@ -295,8 +302,7 @@ func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry stri
 	}
 
 	var stop sync.Once
-	session := askai.NewSession(conn, askai.Runtime{
-		Preview: askai.ClaudePreview(profile, sessionID),
+	runtime := askai.Runtime{
 		Stop: func() {
 			stop.Do(func() {
 				_ = proc.Close()
@@ -304,10 +310,15 @@ func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry stri
 			})
 		},
 		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, tmuxSocket) },
-		Compact:  func(ctx context.Context) error { return compactAskAITerminal(ctx, tmuxSocket) },
-	})
+	}
+	if opts.Runtime == "" {
+		runtime.Preview = askai.ClaudePreview(opts.ClaudeConfigDir, sessionID)
+		runtime.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, tmuxSocket) }
+	} else {
+		runtime.Name = askAIRuntimeName(opts.Runtime)
+	}
 	handedOff = true
-	return session, nil
+	return askai.NewSession(conn, runtime), nil
 }
 
 const askAITmuxPane = askai.TmuxSession + ":0.0"

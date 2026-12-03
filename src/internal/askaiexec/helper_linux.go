@@ -53,6 +53,16 @@ func MaybeRunHelper() bool {
 			writeStartup(work, err.Error())
 			fmt.Fprintln(os.Stderr, err)
 		}
+	case nativeHelperArg:
+		if len(os.Args) != 4 || (Runtime(os.Args[3]) != Codex && Runtime(os.Args[3]) != OpenCode) {
+			fmt.Fprintln(os.Stderr, "invalid Ask AI native helper arguments")
+			return true
+		}
+		work := os.Args[2]
+		if err := runAskAIHelper(work, Runtime(os.Args[3]), ""); err != nil {
+			writeStartup(work, err.Error())
+			fmt.Fprintln(os.Stderr, err)
+		}
 	default:
 		return false
 	}
@@ -96,6 +106,10 @@ func runHostHelper(work string, args []string) error {
 }
 
 func runSandboxHelper(work, id string) error {
+	return runAskAIHelper(work, "", id)
+}
+
+func runAskAIHelper(work string, runtime Runtime, id string) error {
 	if err := verifyHostSockets(); err != nil {
 		return err
 	}
@@ -112,18 +126,22 @@ func runSandboxHelper(work, id string) error {
 	defer signal.Stop(interrupt)
 	go forwardEgress(ctx, listener)
 	proxy := "http://" + listener.Addr().String()
-	cmd := exec.CommandContext(ctx, claudeInside,
-		"--session-id", id,
-		"--channels", claudeChannel,
-		"--tools", claudeBuiltInTools,
-		"--allowedTools", claudeAllowedTools,
-	)
+	argv := []string{claudeInside, "--session-id", id, "--channels", claudeChannel,
+		"--tools", claudeBuiltInTools, "--allowedTools", claudeAllowedTools}
+	noProxy := ""
+	label := "Claude"
+	if runtime != "" {
+		argv = []string{channelInside, "ask-ai-native", string(runtime)}
+		noProxy = "127.0.0.1"
+		label = string(runtime)
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = "/home/ask-ai"
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = append(os.Environ(), "HTTP_PROXY="+proxy, "HTTPS_PROXY="+proxy, "NO_PROXY=",
-		"http_proxy="+proxy, "https_proxy="+proxy, "no_proxy=")
+	cmd.Env = append(os.Environ(), "HTTP_PROXY="+proxy, "HTTPS_PROXY="+proxy, "NO_PROXY="+noProxy,
+		"http_proxy="+proxy, "https_proxy="+proxy, "no_proxy="+noProxy)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("starting Claude inside the Ask AI sandbox: %w", err)
+		return fmt.Errorf("starting %s inside the Ask AI sandbox: %w", label, err)
 	}
 	if err := writeStartup(work, "ready"); err != nil {
 		cmd.Process.Kill()
@@ -131,7 +149,7 @@ func runSandboxHelper(work, id string) error {
 		return fmt.Errorf("recording Ask AI sandbox readiness: %w", err)
 	}
 	if err := cmd.Wait(); err != nil {
-		fmt.Fprintf(os.Stderr, "Claude exited: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%s exited: %v\n", label, err)
 	}
 	return nil
 }

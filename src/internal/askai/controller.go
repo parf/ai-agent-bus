@@ -13,8 +13,9 @@ const DefaultIdle = 15 * time.Minute
 // A prerequisite carries a user-facing instruction with no process output or
 // credential. Any unexpected startup error becomes a short generic refusal.
 type Prerequisite struct {
-	Hint  string
-	Login string
+	Hint    string
+	Login   string
+	Runtime string
 }
 
 func (e *Prerequisite) Error() string { return e.Hint }
@@ -71,7 +72,7 @@ func (c *Controller) launch() {
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.startCancel = cancel
 	c.starting = true
-	c.last = Result{State: Starting, Runtime: "Claude Code"}
+	c.last = Result{State: Starting}
 	go func() {
 		session, err := c.start(ctx)
 		c.mu.Lock()
@@ -88,9 +89,9 @@ func (c *Controller) launch() {
 			c.startCancel = nil
 			var hint *Prerequisite
 			if errors.As(err, &hint) {
-				c.last = Result{State: Failed, Runtime: "Claude Code", Login: hint.Login, Message: hint.Hint}
+				c.last = Result{State: Failed, Runtime: hint.Runtime, Login: hint.Login, Message: hint.Hint}
 			} else {
-				c.last = Failure("The confined Claude session could not start.")
+				c.last = Failure("The confined Ask AI session could not start.")
 			}
 			return
 		}
@@ -165,10 +166,10 @@ func (c *Controller) submit(req Request) Result {
 	}
 	session := c.session
 	if session == nil || session.state() != Ready {
-		return Failure("The question was not delivered. Open Ask AI to start a Claude session.")
+		return Failure("The question was not delivered. Open Ask AI to start your session.")
 	}
 	if c.active || session.busy() {
-		return Failure("The question was not delivered. The Claude session is answering another question.")
+		return Failure("The question was not delivered. The Ask AI session is answering another question.")
 	}
 	result := c.jobs.start(req.JobID, c.generation, req.Prompt)
 	if result.Job == nil {
@@ -197,12 +198,18 @@ func (c *Controller) status(ctx context.Context) Result {
 		if c.last.State != "" {
 			return c.last
 		}
-		return Failure("The Claude session is stopped. Open Ask AI to start it.")
+		return Failure("The Ask AI session is stopped. Open Ask AI to start it.")
 	}
 	if c.session.state() == Failed {
-		return Failure("The Claude session closed. Open Ask AI to start a new session.")
+		if reason := c.session.refusal.Load(); reason != nil {
+			return Result{State: Failed, Runtime: c.session.runtimeName(), Message: reason.Hint, Login: reason.Login}
+		}
+		return Failure("The Ask AI session closed. Open Ask AI to start a new session.")
 	}
-	out := Result{State: c.session.state(), Runtime: "Claude Code", Login: "Signed in"}
+	out := Result{State: c.session.state(), Runtime: c.session.runtimeName()}
+	if out.State == Ready {
+		out.Login = "Signed in"
+	}
 	out.Proposal = c.session.currentProposal("", false)
 	out.Attached = c.session.attached(ctx)
 	if !out.Attached && !c.active && !c.session.busy() {
@@ -213,7 +220,7 @@ func (c *Controller) status(ctx context.Context) Result {
 
 func (c *Controller) control(ctx context.Context, action string) Result {
 	if c.starting || c.session == nil || c.session.state() != Ready {
-		return Failure("The Claude session is not ready.")
+		return Failure("The Ask AI session is not ready.")
 	}
 	if c.active || c.session.busy() || c.session.attached(ctx) {
 		return Failure("Finish the current question and detach the terminal before changing this conversation.")
@@ -223,11 +230,11 @@ func (c *Controller) control(ctx context.Context, action string) Result {
 		c.launch()
 		return c.last
 	}
-	if c.session.runtime.Compact == nil {
-		return Failure("Compaction is unavailable.")
-	}
-	if err := c.session.runtime.Compact(ctx); err != nil {
-		return Failure("The Claude session could not receive the compact request.")
+	if err := c.session.compact(ctx); err != nil {
+		if c.session.runtime.Name != "" || c.session.runtime.Compact == nil {
+			return Failure(err.Error())
+		}
+		return Failure("The Ask AI session could not receive the compact request.")
 	}
 	c.lastActive = time.Now()
 	out := c.status(ctx)
@@ -259,5 +266,5 @@ func (c *Controller) expire() {
 		return
 	}
 	c.stop()
-	c.last = Failure("The Claude session stopped after being idle. Open Ask AI to start it again.")
+	c.last = Failure("The Ask AI session stopped after being idle. Open Ask AI to start it again.")
 }

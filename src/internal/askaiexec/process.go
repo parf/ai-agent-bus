@@ -1,10 +1,22 @@
 // Package askaiexec owns the confined terminal process for an Ask AI session.
-// The caller owns the Bus bridge and provisions the dedicated Claude profile.
+// The caller owns the Bus bridge and provisions the dedicated runtime profile.
 package askaiexec
 
 import "context"
 
+type Runtime string
+
+const (
+	Codex    Runtime = "codex"
+	OpenCode Runtime = "opencode"
+)
+
 type Options struct {
+	// An empty runtime selects the existing Claude channel.
+	Runtime         Runtime
+	NativePath      string
+	NativeProfile   string
+	Knowledge       []byte
 	ClaudePath      string
 	ClaudeSessionID string
 	ClaudeConfigDir string

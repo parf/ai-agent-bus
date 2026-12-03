@@ -48,9 +48,13 @@ func launch(ctx context.Context, opts Options, policy egressPolicy, managedPath 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	managed, err := managedSettingsMount(managedPath, readManaged)
-	if err != nil {
-		return nil, err
+	var managed ports.Overlay
+	var err error
+	if opts.Runtime == "" {
+		managed, err = managedSettingsMount(managedPath, readManaged)
+		if err != nil {
+			return nil, err
+		}
 	}
 	opts, err = checkOptions(opts)
 	if err != nil {
@@ -95,6 +99,11 @@ func launch(ctx context.Context, opts Options, policy egressPolicy, managedPath 
 	}
 	go serveEgress(ctx, listener, policy)
 
+	if opts.Runtime != "" {
+		if err := writeNativePolicy(stage, opts); err != nil {
+			return nil, err
+		}
+	}
 	wrapped, err := sandboxCommand(opts, bwrap, self, work, listener.Addr().String(), managed)
 	if err != nil {
 		return nil, err
@@ -210,14 +219,18 @@ func trustedTool(name string) (string, error) {
 }
 
 func checkOptions(opts Options) (Options, error) {
-	if !claudeSessionID.MatchString(opts.ClaudeSessionID) {
+	runtime, executable, profilePath, ordinary, err := runtimePaths(&opts)
+	if err != nil {
+		return Options{}, err
+	}
+	if opts.Runtime == "" && !claudeSessionID.MatchString(opts.ClaudeSessionID) {
 		return Options{}, errors.New("invalid Ask AI Claude session ID")
 	}
 	if !sessionName.MatchString(opts.TmuxSession) {
 		return Options{}, errors.New("invalid Ask AI tmux session name")
 	}
 	for _, value := range []struct{ label, path string }{
-		{"Claude executable", opts.ClaudePath}, {"Claude profile", opts.ClaudeConfigDir},
+		{runtime + " executable", *executable}, {runtime + " profile", profilePath},
 		{"bridge socket", opts.BridgeSocket}, {"tmux socket", opts.TmuxSocket}, {"channel entry", opts.ChannelEntry},
 	} {
 		if !filepath.IsAbs(value.path) || filepath.Clean(value.path) != value.path || strings.ContainsAny(value.path, "\r\n\x00") {
@@ -228,24 +241,30 @@ func checkOptions(opts Options) (Options, error) {
 	if err != nil {
 		return Options{}, fmt.Errorf("reading the runner's User home for profile isolation: %w", err)
 	}
-	profile, err := filepath.EvalSymlinks(opts.ClaudeConfigDir)
+	profile, err := filepath.EvalSymlinks(profilePath)
 	if err != nil {
-		return Options{}, fmt.Errorf("reading the dedicated Claude profile: %w", err)
+		return Options{}, fmt.Errorf("reading the dedicated %s profile: %w", runtime, err)
 	}
 	canonicalHome, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		// Services may use a non-existent HOME. Only include existing aliases.
 		canonicalHome = filepath.Clean(home)
 	}
-	for _, avoid := range []string{home, canonicalHome, filepath.Join(canonicalHome, ".claude"), opts.BridgeSocket, opts.TmuxSocket} {
-		if within(profile, avoid) || avoid == filepath.Join(canonicalHome, ".claude") && within(avoid, profile) {
-			return Options{}, errors.New("Ask AI requires a dedicated Claude profile separate from the User home, ordinary Claude profile and host sockets")
+	for _, avoid := range []string{home, canonicalHome, opts.BridgeSocket, opts.TmuxSocket} {
+		if within(profile, avoid) {
+			return Options{}, fmt.Errorf("Ask AI requires a dedicated %s profile separate from the User home and host sockets", runtime)
 		}
 	}
-	if profile != opts.ClaudeConfigDir {
-		return Options{}, errors.New("Ask AI Claude profile path must not traverse symlinks")
+	for _, dir := range ordinary {
+		path := filepath.Join(canonicalHome, dir)
+		if within(profile, path) || within(path, profile) {
+			return Options{}, fmt.Errorf("Ask AI cannot mount its ordinary %s profile", runtime)
+		}
 	}
-	if err := userDirectory("Claude profile", profile, 0077); err != nil {
+	if profile != profilePath {
+		return Options{}, fmt.Errorf("Ask AI %s profile path must not traverse symlinks", runtime)
+	}
+	if err := userDirectory(runtime+" profile", profile, 0077); err != nil {
 		return Options{}, err
 	}
 	if err := userDirectory("tmux socket directory", filepath.Dir(opts.TmuxSocket), 0022); err != nil {
@@ -258,7 +277,7 @@ func checkOptions(opts Options) (Options, error) {
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
 		return Options{}, errors.New("Ask AI bridge path must name an existing Unix socket")
 	}
-	for _, path := range []*string{&opts.ClaudePath, &opts.ChannelEntry} {
+	for _, path := range []*string{executable, &opts.ChannelEntry} {
 		resolved, err := filepath.EvalSymlinks(*path)
 		if err != nil {
 			return Options{}, fmt.Errorf("resolving Ask AI executable %s: %w", *path, err)
@@ -291,8 +310,13 @@ func userDirectory(label, path string, deny fs.FileMode) error {
 func sandboxCommand(opts Options, bwrap, self, work, egress string, managed ports.Overlay) ([]string, error) {
 	overlay := []ports.Overlay{
 		{Src: opts.BridgeSocket, Dst: bridgeInside}, {Src: egress, Dst: egressInside},
-		{Src: opts.ClaudePath, Dst: claudeInside}, {Src: opts.ChannelEntry, Dst: channelInside},
-		{Src: self, Dst: helperInside},
+		{Src: opts.ChannelEntry, Dst: channelInside}, {Src: self, Dst: helperInside},
+	}
+	if opts.Runtime == "" {
+		overlay = append(overlay, ports.Overlay{Src: opts.ClaudePath, Dst: claudeInside})
+	} else {
+		overlay = append(overlay, ports.Overlay{Src: opts.NativePath, Dst: "/opt/ask-ai/" + string(opts.Runtime)},
+			ports.Overlay{Src: filepath.Join(filepath.Dir(work), "knowledge.md"), Dst: nativeGuide})
 	}
 	if managed.Src != "" {
 		overlay = append(overlay, managed)
@@ -306,6 +330,9 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string, managed port
 		}
 	}
 	child := []string{helperInside, sandboxHelperArg, work, opts.ClaudeSessionID}
+	if opts.Runtime != "" {
+		child = []string{helperInside, nativeHelperArg, work, string(opts.Runtime)}
+	}
 	args := (sandbox.Bwrap{}).Wrap(ports.Job{
 		Argv: child, Work: work, Over: overlay, Seccomp: true,
 	})
@@ -339,6 +366,9 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string, managed port
 		"--setenv", "DISABLE_ERROR_REPORTING", "1",
 		"--setenv", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1",
 		"--setenv", "ENABLE_CLAUDEAI_MCP_SERVERS", "false",
+	}
+	if opts.Runtime != "" {
+		env = nativeSandboxEnv(opts, work)
 	}
 	return slices.Insert(args, end, env...), nil
 }

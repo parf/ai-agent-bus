@@ -28,12 +28,25 @@ func TestAskAIFindsOnlyTheOwnersUserAccountRunner(t *testing.T) {
 }
 
 func TestAskAIDeliveryRequiresTheCurrentReply(t *testing.T) {
+	for _, name := range []string{"Claude Code", "Codex", "OpenCode"} {
+		t.Run(name, func(t *testing.T) {
+			runtime := Runtime{}
+			if name != "Claude Code" {
+				runtime.Name = name
+			}
+			checkAskAIDelivery(t, name, runtime)
+		})
+	}
+}
+
+func checkAskAIDelivery(t *testing.T, name string, runtime Runtime) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	runner, peer := net.Pipe()
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(time.Second))
-	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) { return NewSession(runner, Runtime{}), nil }, testJobs(t))
+	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) { return NewSession(runner, runtime), nil }, testJobs(t))
 	defer controller.Close()
 	if got := controller.Dispatch(ctx, Request{Action: Open}); got.State != Starting {
 		t.Fatalf("session before channel handshake = %+v", got)
@@ -47,6 +60,9 @@ func TestAskAIDeliveryRequiresTheCurrentReply(t *testing.T) {
 			t.Fatal("the session never became ready")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	if reply := controller.Dispatch(ctx, Request{Action: Status}); reply.Runtime != name {
+		t.Fatalf("the selected session was reported as %+v", reply)
 	}
 	admitted := controller.Dispatch(ctx, Request{
 		Action: "prompt", JobID: testJobID, Prompt: "Describe this page",
@@ -74,6 +90,22 @@ func TestAskAIDeliveryRequiresTheCurrentReply(t *testing.T) {
 	if err := read.Decode(&receipt); err != nil || receipt.Kind != "proposal-result" || receipt.Text != "" {
 		t.Fatalf("the runner did not accept the proposal for review: %+v (%v)", receipt, err)
 	}
+	sequence := 1
+	if runtime.Name != "" {
+		for _, preview := range []string{"first", "first and second"} {
+			if err := write.Encode(packet{Kind: Progress, ID: "previous", Text: "wrong output"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := write.Encode(packet{Kind: Progress, ID: req.ID, Text: preview}); err != nil {
+				t.Fatal(err)
+			}
+			got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: sequence}).Job
+			sequence++
+			if got == nil || got.State != Progress || got.Sequence != sequence || got.Preview != preview {
+				t.Fatalf("expected whole preview for the bound job, got %+v", got)
+			}
+		}
+	}
 	for _, frame := range []packet{
 		{Kind: Answer, ID: "previous", Text: "stale answer"},
 		{Kind: Answer, ID: req.ID, Text: "answer to this prompt"},
@@ -82,7 +114,7 @@ func TestAskAIDeliveryRequiresTheCurrentReply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: 1}).Job; got == nil || got.State != Answer || got.Message != "answer to this prompt" {
+	if got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: sequence}).Job; got == nil || got.State != Answer || got.Message != "answer to this prompt" {
 		t.Fatalf("session returned %+v", got)
 	}
 	if p := controller.Dispatch(ctx, Request{Action: Status}).Proposal; p == nil || p.Target != "#target" {

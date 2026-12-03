@@ -55,6 +55,7 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, job progress, confirmation and runtime adapters.
   - S2.1 acceptance exercises the [whole-preview contract](streaming.md#ask-ai-job-progress) with the Claude transcript reader, durable owner-only jobs and reconnect without resubmission.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
+  - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-preview contract](streaming.md#ask-ai-job-progress) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
   - ☐ S5 macOS unconfined Ask AI, after S4: [plan](ai-setup.md#s5-macos-session), following the [macOS decision](ai-setup.md#session-confinement); waits on [Q432, Q434 and Q435](QUESTIONS.md#ask-ai-on-macos).

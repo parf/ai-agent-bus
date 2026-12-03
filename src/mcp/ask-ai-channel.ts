@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ProposalForwarder, proposalTool, toolError } from "./ask-ai-propose.ts";
 import { version } from "./version.ts";
 
 const path = process.env.AGENT_BUS_ASK_AI_BRIDGE;
@@ -28,46 +29,8 @@ function send(packet: object): Promise<void> {
 let initialized = false;
 let ready = false;
 let pending = "";
-let pendingProposal: { id: string; finish: (message?: string) => void } | undefined;
+const proposals = new ProposalForwarder(send);
 
-function toolError(text: string) {
-  return { isError: true, content: [{ type: "text" as const, text }] };
-}
-
-const proposalActions = ["agent-description", "group-members", "user-status"];
-
-async function propose(args: Record<string, unknown>) {
-  if (!ready) return toolError("The Ask AI channel is not ready.");
-  if (pendingProposal) return toolError("Wait for the previous proposal to reach the panel.");
-  const { action, target, value } = args;
-  if (typeof action !== "string" || !proposalActions.includes(action)) {
-    return toolError("Ask AI does not support that proposed action. Use the corresponding Web Face page.");
-  }
-  if (typeof target !== "string" || !target || value === undefined ||
-      Object.keys(args).some(key => key !== "action" && key !== "target" && key !== "value")) {
-    return toolError("An Ask AI proposal needs an action, a canonical target and its new value.");
-  }
-  const proposal = { action, target, value };
-  if (Buffer.byteLength(JSON.stringify(proposal)) > 12 * 1024) return toolError("The Ask AI proposal is too large.");
-
-  const id = crypto.randomUUID();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const outcome = new Promise<string | undefined>(finish => {
-    pendingProposal = { id, finish };
-    timer = setTimeout(() => finish("The runner did not confirm receipt of the proposal. Check the Ask AI panel."), 6000);
-  });
-  try {
-    await send({ kind: "propose", id, proposal });
-    const error = await outcome;
-    if (error) return toolError(error);
-    return { content: [{ type: "text" as const, text: "Proposal submitted for review. Open the Ask AI panel to confirm it." }] };
-  } catch {
-    return toolError("The proposal could not be delivered to the Ask AI runner.");
-  } finally {
-    clearTimeout(timer);
-    pendingProposal = undefined;
-  }
-}
 server.oninitialized = () => { initialized = true; };
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   if (initialized && !ready) {
@@ -82,24 +45,13 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       properties: { reply_id: { type: "string" }, text: { type: "string" } },
       required: ["reply_id", "text"],
     },
-  }, {
-    name: "propose",
-    description: "Submit one change for the owner to review in the Ask AI panel. This never applies the change. Use canonical names. For agent-description, value is the new description. For group-members, value is the complete replacement list of member names. For user-status, value is active or inactive.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: proposalActions },
-        target: { type: "string" },
-        value: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
-      },
-      required: ["action", "target", "value"],
-      additionalProperties: false,
-    },
-  }] };
+  }, proposalTool] };
 });
 server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   const args = params.arguments ?? {};
-  if (params.name === "propose") return propose(args);
+  if (params.name === "propose") {
+    return ready ? proposals.propose(args) : toolError("The Ask AI channel is not ready.");
+  }
   if (params.name !== "reply") return toolError("Unknown Ask AI tool.");
   const { reply_id, text } = args;
   if (!pending || reply_id !== pending || typeof text !== "string" ||
@@ -118,9 +70,7 @@ try {
   for await (const line of createInterface({ input: bridge, crlfDelay: Infinity })) {
     const packet = JSON.parse(line);
     if (packet.kind === "proposal-result") {
-      if (pendingProposal?.id === packet.id && (packet.text === undefined || typeof packet.text === "string")) {
-        pendingProposal?.finish(packet.text);
-      }
+      proposals.accept(packet.id, packet.text);
       continue;
     }
     if (packet.kind !== "prompt" || typeof packet.id !== "string" || !packet.id || typeof packet.text !== "string" || !ready) {

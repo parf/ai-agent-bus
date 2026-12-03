@@ -23,7 +23,7 @@ type draft struct {
 type Proposal struct {
 	ID string `json:"id"`
 	draft
-	expires time.Time
+	expires time.Time `json:"-"`
 }
 
 func canonicalPlainName(name string) bool {

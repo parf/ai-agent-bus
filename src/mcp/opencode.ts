@@ -119,17 +119,33 @@ export class Opencode {
     });
   }
 
+  async messages(): Promise<unknown> {
+    if (!this.#session) throw new Error("opencode: no session bound yet");
+    const page = await this.#request<{ data: unknown }>("GET", `/api/session/${encodeURIComponent(this.#session)}/message?limit=100`, undefined, 3000);
+    return page.data;
+  }
+
+  async compact(): Promise<void> {
+    if (!this.#session) throw new Error("opencode: no session bound yet");
+    await this.#request("POST", `/api/session/${encodeURIComponent(this.#session)}/compact`, {}, 3000);
+  }
+
   // Delivery needs no event stream. The launcher's tab marker reads one: the
   // stream is volatile by contract, so every reconnect starts from a clear
   // state (onReset) rather than a guess, and nothing is polled.
   #watching?: AbortController;
-  watch(onEvent: (event: Record<string, unknown>) => void, onReset: () => void): void {
+  watch(onEvent: (event: Record<string, unknown>) => void, onReset: () => void, onConnect?: () => Promise<void>): void {
     const abort = this.#watching = new AbortController();
     void (async () => {
       while (!abort.signal.aborted) {
+        const attempt = new AbortController();
         try {
-          const response = await fetch(this.#url + "/api/event", { headers: this.#auth ? { authorization: this.#auth } : {}, signal: abort.signal });
+          const response = await fetch(this.#url + "/api/event", {
+            headers: this.#auth ? { authorization: this.#auth } : {},
+            signal: AbortSignal.any([abort.signal, attempt.signal]),
+          });
           if (!response.ok || !response.body) throw new Error(`answered ${response.status}`);
+          await onConnect?.();
           let buffer = "";
           for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
             buffer += chunk;
@@ -137,12 +153,14 @@ export class Opencode {
             buffer = lines.pop()!;
             // A line that never ends is not an event; drop the connection rather than grow.
             if (buffer.length > SSE_LINE_MAX) throw new Error("event line too long");
-            for (const line of lines) if (line.startsWith("data: ")) {
+            for (const line of lines) if (line.length <= SSE_LINE_MAX && line.startsWith("data: ")) {
               try { onEvent(JSON.parse(line.slice(6))); } catch { /* not an event */ }
             }
           }
         } catch { /* reconnect below */ }
+        finally { attempt.abort(); }
         onReset();
+        if (abort.signal.aborted) return;
         await new Promise(done => setTimeout(done, 1000));
       }
     })();

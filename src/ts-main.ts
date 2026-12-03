@@ -36,6 +36,16 @@ if (part === "agent-bus-mcp" && process.argv[2] === "channel") {
     process.exit(0);
   }
 }
+if (part === "agent-bus-mcp" && process.argv[2] === "ask-ai-native") {
+  const { runNativeAskAI } = await import("./mcp/ask-ai-native.ts");
+  await runNativeAskAI(process.argv[3]);
+  process.exit(0);
+}
+if (part === "agent-bus-mcp" && process.argv[2] === "ask-ai-proposal") {
+  const { serveNativeProposal } = await import("./mcp/ask-ai-native-proposal.ts");
+  await serveNativeProposal();
+  process.exit(0);
+}
 if (!(part in parts)) {
   console.error(`agent-bus-ts: run as one of ${Object.keys(parts).join(", ")}`);
   process.exit(2);

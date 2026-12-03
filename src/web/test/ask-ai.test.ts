@@ -178,7 +178,7 @@ test("the panel gets the daemon refusal in plain words without a job acknowledge
   expect(JSON.parse(await r.text())).toEqual({ state: "failed", message: "the fixture runner does not allow this caller" });
   refuse = '{"diagnostic":{"internal":"raw shape"}}';
   expect(await (await request("/ask-ai", ALICE, form)).json()).toEqual({
-    state: "failed", message: "The question could not be delivered to the Claude session.",
+    state: "failed", message: "The question could not be delivered to the Ask AI session.",
   });
 });
 
@@ -197,6 +197,11 @@ test("session health and controls stay bound to the owner's existing runner", as
   expect(sent.map(call => [call.to, call.owner, JSON.parse(call.body.slice("ask-ai ".length))])).toEqual(
     ["open", "status", "compact", "reset"].map(action => [RUNNER, "alice", { action }]),
   );
+  for (const runtime of ["Codex", "OpenCode"]) {
+    runnerReply = { state: "ready", runtime };
+    const response = await request("/ask-ai", ALICE, { action: "status" });
+    expect(await response.json()).toMatchObject({ state: "ready", runtime });
+  }
 });
 
 test("quoted page injection can leave a proposal but cannot dispatch it without confirmation", async () => {

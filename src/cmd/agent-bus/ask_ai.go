@@ -94,7 +94,7 @@ func openAskAI(ctx context.Context, person, runner string, wait time.Duration) e
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errors.New("the Claude session did not become ready before the attach deadline")
+			return errors.New("the Ask AI session did not become ready before the attach deadline")
 		case <-timer.C:
 		}
 	}

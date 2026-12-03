@@ -4,6 +4,7 @@ import { json } from "./http.ts";
 
 const disabled = "Ask AI is not enabled yet.";
 const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub/channel", "/resource"]);
+const runtimes = new Set(["Claude Code", "Codex", "OpenCode"]);
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
 const proposalStates = new Set(["taken", "dismissed", "disabled", "failed"]);
 const jobStates = new Set(["disabled", "job", "failed"]);
@@ -144,7 +145,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
   const { action } = request;
   const opening = action !== "prompt";
   const changing = action === "take-proposal" || action === "dismiss-proposal";
-  const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Claude session.";
+  const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Ask AI session.";
   try {
     const { you } = await ctx.status();
     if (!/^[a-z][a-z0-9_-]{0,21}$/.test(you)) return { state: "disabled", message: disabled };
@@ -170,7 +171,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     let reply: Partial<Record<keyof RunnerReply, unknown>>;
     try { reply = JSON.parse(result.body); } catch {
       return opening ? { state: "disabled", message: disabled } :
-        failure("The runner did not confirm delivery to the Claude session.");
+        failure("The runner did not confirm delivery to the Ask AI session.");
     }
     const allowed = action === "prompt" ? jobStates : action === "jobs" ? historyStates :
       action === "watch-job" ? watchStates : changing ? proposalStates : openStates;
@@ -195,7 +196,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     return {
       state: reply.state,
       message: typeof reply.message === "string" ? reply.message : undefined,
-      runtime: reply.runtime === "Claude Code" ? reply.runtime : undefined,
+      runtime: typeof reply.runtime === "string" && runtimes.has(reply.runtime) ? reply.runtime : undefined,
       login: typeof reply.login === "string" ? reply.login : undefined,
       idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
       attached: reply.attached === true ? true : undefined,
