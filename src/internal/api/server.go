@@ -1140,8 +1140,18 @@ func (s *Server) reply(w http.ResponseWriter, v any, err error) {
 // read applies the shared request schema policy: unknown members ignored,
 // duplicate known members and invalid types refused.
 func (s *Server) read(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := decodeRequest(http.MaxBytesReader(w, r.Body, 1<<20), v); err != nil {
-		s.badBody(w, err)
+	const limit = protocol.MaxJSONRequestBytes
+	if r.ContentLength > limit {
+		s.refuse(w, http.StatusBadRequest, "malformed", fmt.Sprintf("JSON request body is %d bytes; limit is %d bytes", r.ContentLength, limit))
+		return false
+	}
+	if err := decodeRequest(http.MaxBytesReader(w, r.Body, limit), v); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.refuse(w, http.StatusBadRequest, "malformed", fmt.Sprintf("JSON request body is at least %d bytes; limit is %d bytes", tooLarge.Limit+1, tooLarge.Limit))
+		} else {
+			s.badBody(w, err)
+		}
 		return false
 	}
 	return true

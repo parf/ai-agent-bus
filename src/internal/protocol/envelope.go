@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// MaxJSONRequestBytes bounds a standard daemon JSON request, including its
+// envelope and escaping. Endpoints with their own body limits set those separately.
+const MaxJSONRequestBytes = 1 << 20
+
 // Envelope is what the bus reads, counts and routes. The body is carried but
 // not interpreted; from R1 it is ciphertext.
 // See docs/02-access.md#trust-boundary.

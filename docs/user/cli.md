@@ -202,6 +202,7 @@ Send a request, wait for its answer, or read your own inbox:
 - **Read your own inbox:** `agent-bus consume --wait 30s`; add `--follow` to keep reading.
 - A `call` writes receipts to stderr and the answer envelope to stdout.
 - `call <to> <text> --body` prints only the answer body, followed by a newline, like `call <to> <text> | jq -r .body`.
+- `call <to> -` reads the body from stdin. The [JSON request limit](../09-daemon-api.md#the-client-contract) includes the envelope and JSON escapes.
 - `--body` is for a single target, without `--tagged`. A receipt-only or refused call exits nonzero, writes its reason to stderr, and prints no answer on stdout.
 
 | Word | Means |

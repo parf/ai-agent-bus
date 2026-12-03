@@ -450,9 +450,6 @@ func send(args []string) error {
 // call names its own inbox as the reply route, and the daemon holds the answer
 // for this filtered read instead of the push adapter's
 // (docs/04-messaging.md#one-reader-per-inbox).
-// callStdinMax bounds a body read from stdin; the daemon refuses a larger message anyway.
-const callStdinMax = 8 << 20
-
 func callVerb(args []string) error {
 	pos, flags, err := splitJoined(args, true, "tagged")
 	if err := only(flags, err, "topic", "tag", "tagged", "wait", "help", "mcp", "help-config", "help-secret", "help-json", "status", "body"); err != nil {
@@ -474,13 +471,15 @@ func callVerb(args []string) error {
 	}
 	text := strings.Join(pos[1:], " ")
 	if ask == "" && len(pos) == 2 && pos[1] == "-" {
-		// `call <to> -` sends stdin as the body, as its usage says: a body too long for one argument, such as base64 audio.
-		raw, err := io.ReadAll(io.LimitReader(os.Stdin, callStdinMax+1))
+		// The daemon's JSON limit includes the envelope and escaping, so raw
+		// input above that limit cannot fit and need not be read in full.
+		const limit = protocol.MaxJSONRequestBytes
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
 		if err != nil {
 			return fmt.Errorf("reading the body from stdin: %w", err)
 		}
-		if len(raw) > callStdinMax {
-			return fmt.Errorf("a body read from stdin is at most %d bytes", callStdinMax)
+		if len(raw) > limit {
+			return fmt.Errorf("stdin body is at least %d bytes; JSON request limit is %d bytes", len(raw), limit)
 		}
 		text = string(raw)
 	}

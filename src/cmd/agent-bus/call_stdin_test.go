@@ -5,11 +5,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,7 +51,14 @@ func TestCallDashSendsStdinAsTheBody(t *testing.T) {
 	}
 	daemon := api.New(b, tokens, "owner@h")
 	defer daemon.Close()
-	server := httptest.NewServer(daemon.Handler())
+	var sentSize atomic.Int64
+	handler := daemon.Handler()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/send" {
+			sentSize.Store(r.ContentLength)
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	if _, err := b.SetUser("owner@h", protocol.User{Name: "bob@h", PersonName: "Bob"}, true); err != nil {
 		t.Fatal(err)
@@ -100,4 +110,20 @@ func TestCallDashSendsStdinAsTheBody(t *testing.T) {
 	if err != nil || out != "a -\n" {
 		t.Fatalf("a dash among words is text: err=%v out=%q", err, out)
 	}
+	t.Run("escaping exceeds the wire limit", func(t *testing.T) {
+		sentSize.Store(0)
+		out, stderr, err := cliStdin(t, server.URL, token, strings.Repeat("<", 200000), "call", "#echo@h", "-", "--wait=2s")
+		size := sentSize.Load()
+		want := fmt.Sprintf("JSON request body is %d bytes; limit is 1048576 bytes", size)
+		if err == nil || out != "" || size <= 1<<20 || !strings.Contains(stderr, want) {
+			t.Fatalf("escaped request size %d: err=%v stdout=%q stderr=%q, want %q", size, err, out, stderr, want)
+		}
+	})
+	t.Run("oversized stdin is refused before send", func(t *testing.T) {
+		sentSize.Store(0)
+		out, stderr, err := cliStdin(t, server.URL, token, strings.Repeat("x", 2<<20), "call", "#echo@h", "-", "--wait=2s")
+		if err == nil || out != "" || sentSize.Load() != 0 || !strings.Contains(stderr, "stdin body is at least 1048577 bytes; JSON request limit is 1048576 bytes") {
+			t.Fatalf("oversized stdin: err=%v sent=%d stdout=%q stderr=%q", err, sentSize.Load(), out, stderr)
+		}
+	})
 }
