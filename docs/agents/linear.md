@@ -31,7 +31,7 @@ agent-bus call '#linear@node.example' 'get TEAM-123'
 | --- | --- |
 | `get` | `id` is a full issue identifier or UUID. Optional `limit` and `cursor` page the comments. Text form `get TEAM-123`. |
 | `fetch` | `url` is an HTTPS `linear.app` issue URL for this workspace. The same paging fields apply. Text form `fetch https://linear.app/example-workspace/issue/TEAM-123`. |
-| `list` | Optional team UUID in `team` and workflow state UUID in `status`. Issues are newest updated first. |
+| `list` | Optional team UUID in `team` and workflow state UUID in `status`. Issues are newest updated first. A null `team` reads the whole workspace despite a default team; the same holds for `search`, `statuses` and `labels`. |
 | `search` | `text` and optional `team`. Linear orders matches by relevance. |
 | `teams`, `statuses`, `labels`, `projects`, `users` | Use the returned UUIDs in issue requests. `statuses` and `labels` accept an optional `team`. |
 | `create` | `title` and `team` or the default team. Optional `description`, `status`, `assignee`, `project` and `labels`. |

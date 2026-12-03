@@ -516,6 +516,18 @@ class LinearAgent(unittest.TestCase):
         self.assertEqual(self.fixture.mutations(), [])
         self.assertNotIn(KEY, json.dumps(got))
 
+    def test_a_null_team_reads_the_whole_workspace_despite_a_default(self):
+        config = {**self.config, 'default_team': TEAM}
+        self.fixture.data('LinearList', 'issues', page([]))
+        self.call({'method': 'list'}, config=config)
+        self.call({'method': 'list', 'team': None}, config=config)
+        scoped, wide = self.fixture.requests('LinearList')
+        self.assertEqual(scoped['variables']['filter'], {'team': {'id': {'eq': TEAM}}})
+        self.assertEqual(wide['variables']['filter'], {})
+        got = self.call({'method': 'create', 'title': 'Example', 'team': None},
+                        config={**config, 'write_teams': [TEAM]}, roles=['write'])
+        self.assertEqual(got.get('error'), 'invalid_request')
+
 
 if __name__ == '__main__':
     unittest.main()

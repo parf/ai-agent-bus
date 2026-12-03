@@ -228,6 +228,9 @@ def page_args(value, max_items):
 
 
 def team_for(value, default_team):
+    # An explicit null asks for no team: workspace-wide reads despite a default.
+    if 'team' in value and value['team'] is None:
+        return None
     return uuid_value(value['team'], 'team') if 'team' in value else default_team
 
 
