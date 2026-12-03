@@ -356,5 +356,5 @@ func mountUse(r protocol.Record) (ports.Mount, bool, error) {
 	if err != nil {
 		return ports.Mount{}, false, fmt.Errorf("%w: %s: %v", ErrConfig, r.Name, err)
 	}
-	return ports.Mount{Prefix: n.Local, Addr: strings.TrimSuffix(r.Addr, "/"), Pin: pin, Token: token, MaxBytes: set.bytes}, true, nil
+	return ports.Mount{Prefix: n.Local, Addr: strings.TrimSuffix(r.Addr, "/"), Pin: pin, Token: token, Gen: r.ID, MaxBytes: set.bytes}, true, nil
 }

@@ -172,7 +172,7 @@ func mountedName(prefix string, e ports.Listed, aliases map[string]string) (stri
 // its local record the first time it is listed, private, owned by the
 // mount's Owner, so a new remote name opens nothing here by itself; and its reader count until the next fetch. This is the one
 // path that creates a mounted name (localName). A listing from a mount no
-// longer held as m is dropped. A listing over the
+// longer held as m, its generation included, is dropped. A listing over the
 // mount's limits, or one its aliases make ambiguous, is refused whole and
 // stages nothing. The journal hears counts, never the remote's words.
 func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {

@@ -19,10 +19,13 @@ type Upstream interface {
 
 // Mount is one usable mount: its prefix, the remote's https:// address, the
 // pinned fingerprint or "" for the system's roots, and the remote user's
-// token, which goes nowhere but the remote. MaxBytes caps one listing's
-// body; 0 is the upstream's default.
+// token, which goes nowhere but the remote. Gen is the mount record's own
+// ID, never handed out again, so a mount deleted and created anew is another
+// mount and a listing fetched for the old one is not the new one's. MaxBytes
+// caps one listing's body; 0 is the upstream's default.
 type Mount struct {
 	Prefix, Addr, Pin, Token string
+	Gen                      uint32
 	MaxBytes                 int
 }
 

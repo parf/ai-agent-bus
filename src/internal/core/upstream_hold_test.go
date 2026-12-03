@@ -78,7 +78,7 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	b := mountBus(t)
 	up := &fakeUpstream{}
 	b.Upstream(up)
-	g := ports.Mount{Prefix: "g", Addr: mountAddr, Token: "sentinel-one"}
+	g := ports.Mount{Prefix: "g", Addr: mountAddr, Token: "sentinel-one", Gen: recordID(t, b, "mount/g")}
 	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
 		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g})
 	}
@@ -100,7 +100,7 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	if _, err := b.SetSecret("mount/h", "boss", "MOUNT_TOKEN=sentinel-h"); err != nil {
 		t.Fatal(err)
 	}
-	h := ports.Mount{Prefix: "h", Addr: "https://other.example:7777", Token: "sentinel-h"}
+	h := ports.Mount{Prefix: "h", Addr: "https://other.example:7777", Token: "sentinel-h", Gen: recordID(t, b, "mount/h")}
 	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g, h}) {
 		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g, h})
 	}
