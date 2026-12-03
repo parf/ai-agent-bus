@@ -381,3 +381,35 @@ func TestAskAIStopThatFailsSaysSoAndLeavesResetToRetireIt(t *testing.T) {
 		t.Fatal("reset after a failed stop did not retire the surviving session")
 	}
 }
+
+// A start the stop cancelled finishes late without touching the start that
+// replaced it: Open does not begin a third while the second runs.
+func TestAskAIStoppedStartLeavesTheNextStartRunning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var starts atomic.Int32
+	first, second := make(chan struct{}), make(chan struct{})
+	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+		if starts.Add(1) == 1 {
+			<-first
+		} else {
+			<-second
+		}
+		return nil, errors.New("fixture start")
+	}, nil)
+	defer controller.Close()
+	defer close(second)
+	controller.Dispatch(ctx, Request{Action: Open})
+	controller.Dispatch(ctx, Request{Action: Stop})
+	controller.Dispatch(ctx, Request{Action: Open})
+	for deadline := time.Now().Add(time.Second); starts.Load() < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the second start never began")
+		}
+	}
+	close(first)
+	time.Sleep(50 * time.Millisecond)
+	if got := controller.Dispatch(ctx, Request{Action: Open}); got.State != Starting || starts.Load() != 2 {
+		t.Fatalf("open while the second start runs = %+v, starts %d", got, starts.Load())
+	}
+}

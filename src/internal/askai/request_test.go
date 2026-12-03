@@ -52,3 +52,13 @@ func TestRunnerNameTakesTheLoginRuleOfItsSystem(t *testing.T) {
 		t.Errorf("a runner name over the bus limit was handed out: %q (%d)", got, len(got))
 	}
 }
+
+// The face's stop on sign-out is an action the runner takes, alone.
+func TestAskAIStopDecodesAloneAsTheFaceSendsIt(t *testing.T) {
+	if req, err := Decode(`ask-ai {"action":"stop"}`); err != nil || req.Action != Stop {
+		t.Fatalf("stop = %+v, %v", req, err)
+	}
+	if _, err := Decode(`ask-ai {"action":"stop","prompt":"x"}`); err == nil {
+		t.Fatal("stop with a prompt was accepted")
+	}
+}
