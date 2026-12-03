@@ -133,7 +133,6 @@ type askAIPlace struct {
 	bridge    string // name of the bridge socket in it
 	maxSocket int    // longest socket path the OS binds; 0 for no check
 	tmux      string
-	workdir   string // where the runtime starts
 }
 
 const askAITmuxPane = askai.TmuxSession + ":0.0"

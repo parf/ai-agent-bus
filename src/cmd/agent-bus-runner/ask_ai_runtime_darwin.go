@@ -30,8 +30,8 @@ func askAIPeerUID(conn *net.UnixConn) (int, error) {
 }
 
 // A launcher session: the person's private temporary directory for its
-// sockets, their own tmux, and their home to start in.
-func askAILauncherPlace(uid int, home string) (askAIPlace, error) {
+// sockets, and their own tmux.
+func askAILauncherPlace(uid int) (askAIPlace, error) {
 	tmux, err := askai.MacTmux(uid, os.Getenv("PATH"))
 	if err != nil {
 		return askAIPlace{}, &askai.Prerequisite{Hint: err.Error()}
@@ -40,5 +40,5 @@ func askAILauncherPlace(uid int, home string) (askAIPlace, error) {
 	if err != nil {
 		return askAIPlace{}, &askai.Prerequisite{Hint: "Ask AI requires your private macOS temporary directory, and it is not usable: " + err.Error()}
 	}
-	return askAIMacPlace(base, tmux, home), nil
+	return askAIMacPlace(base, tmux), nil
 }

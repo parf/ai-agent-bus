@@ -9,8 +9,8 @@ const askAIMacSocketMax = 103
 
 // A Mac session keeps its sockets in the person's private temporary
 // directory, under names short enough to bind.
-func askAIMacPlace(base, tmux, workdir string) askAIPlace {
-	return askAIPlace{base: base, job: "ch-", bridge: "c.sock", maxSocket: askAIMacSocketMax, tmux: tmux, workdir: workdir}
+func askAIMacPlace(base, tmux string) askAIPlace {
+	return askAIPlace{base: base, job: "ch-", bridge: "c.sock", maxSocket: askAIMacSocketMax, tmux: tmux}
 }
 
 // Ask AI answers on the two systems that have a session.

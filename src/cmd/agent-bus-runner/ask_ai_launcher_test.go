@@ -552,7 +552,7 @@ func waitAskAIState(t *testing.T, c *askai.Controller, want string) {
 func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	base := shortAskAIBase(t)
 	uid := os.Geteuid()
-	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	var got askaiexec.LauncherOptions
 	proc := &fakeLauncherProcess{done: make(chan struct{})}
 	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
@@ -610,7 +610,7 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testing.T) {
 	base := shortAskAIBase(t)
 	uid := os.Geteuid()
-	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	proc := &fakeLauncherProcess{done: make(chan struct{})}
 	first := make(chan net.Conn, 1)
 	var bridge string
@@ -691,7 +691,7 @@ func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 func TestAskAILauncherStopSaysWhenTheServerDidNotStop(t *testing.T) {
 	base := shortAskAIBase(t)
 	uid := os.Geteuid()
-	place := askAIPlace{base: base, job: "st-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	place := askAIPlace{base: base, job: "st-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	proc := &fakeLauncherProcess{done: make(chan struct{}), closeErr: errors.New("kill-server refused")}
 	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 		go func() {
@@ -822,7 +822,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		launched++
 		return nil, errors.New("not in this test")
 	}
-	place := askAIPlace{base: base, job: "si-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	place := askAIPlace{base: base, job: "si-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	peer := func(*net.UnixConn) (int, error) { return os.Geteuid(), nil }
 	_, err = launchLauncherAskAI(ctx, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base}, base, launch, peer, askAIRunAs)
 	var prerequisite *askai.Prerequisite

@@ -17,7 +17,7 @@ import (
 func TestAskAIMacSocketsFitTheSystemLimit(t *testing.T) {
 	// The longest per-user directory macOS hands out, behind the /private alias.
 	const base = "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T"
-	place := askAIMacPlace(base, "/opt/homebrew/bin/tmux", "/Users/pat/work")
+	place := askAIMacPlace(base, "/opt/homebrew/bin/tmux")
 	tmux := askai.TmuxSocketIn(place.base)
 	// os.MkdirTemp appends at most ten digits to the pattern.
 	bridge := filepath.Join(filepath.Dir(tmux), place.job+"4294967295", place.bridge)
@@ -38,7 +38,7 @@ func TestAskAIMacSocketsFitTheSystemLimit(t *testing.T) {
 		t.Fatal("an unbindable layout reached the launch")
 		return nil, nil
 	}
-	_, err := launchLauncherAskAI(t.Context(), uid, askAIMacPlace(deep, "/usr/bin/tmux", deep), "codex", askaiexec.LauncherOptions{}, "", launch, askAIPeerUID, askAIRunAs)
+	_, err := launchLauncherAskAI(t.Context(), uid, askAIMacPlace(deep, "/usr/bin/tmux"), "codex", askaiexec.LauncherOptions{}, "", launch, askAIPeerUID, askAIRunAs)
 	if err == nil || !strings.Contains(err.Error(), "longer than this system allows") {
 		t.Errorf("an unbindable socket path was not refused by name: %v", err)
 	}

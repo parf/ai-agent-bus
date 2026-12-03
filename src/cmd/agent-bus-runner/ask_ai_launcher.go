@@ -333,7 +333,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, err
 	}
-	place, err := askAILauncherPlace(uid, home)
+	place, err := askAILauncherPlace(uid)
 	if err != nil {
 		return nil, err
 	}
