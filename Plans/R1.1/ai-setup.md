@@ -365,8 +365,9 @@ user docs.
   start. On macOS they are not a boundary: the unconfined session can change
   them, and what it writes lasts until the next start. Linux binds them
   read-only and refuses a changed one.
-- **The working directory:** a dedicated empty directory in Ask AI's state,
-  never the person's home.
+- **The working directory:** a dedicated directory in Ask AI's state, never
+  the person's home. The runner empties it at each start, so project
+  settings a session leaves there do not reach the next one.
   - With `CLAUDE_CONFIG_DIR` set, Claude keeps its user settings, history
     and plugins in the dedicated profile instead of `~/.claude`
     ([settings][cc-settings], [environment variables][cc-env]).
