@@ -379,3 +379,13 @@ func TestRemoteLeasesCountAgainstTheMountsBound(t *testing.T) {
 		t.Errorf("%d ended leases are still held", n)
 	}
 }
+
+// A mounted name whose record is gone has no lock to take a turn at: it is
+// no such record, never a record that is not mounted.
+func TestAGoneMountedRecordHasNoLockTurn(t *testing.T) {
+	b, _, _, _ := forwardBus(t)
+	turn, err := b.MountedLock(context.Background(), "#g:gone@a", "L")
+	if turn != nil || !errors.Is(err, ErrUnknown) {
+		t.Errorf("a turn at a gone mounted record's lock: %v, %v", turn, err)
+	}
+}

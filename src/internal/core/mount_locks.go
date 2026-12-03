@@ -52,16 +52,20 @@ type LockTurn struct {
 }
 
 // MountedLock is the turn at the remote side of record's lock name when
-// record is mounted, and nil for any other record. It routes the operation
-// as a call is routed, takes a slot of the mount's max_calls, and waits up
-// to ctx for any earlier operation on the same lock to end. Caller holds
-// nothing.
+// record is mounted, and nil for any other record; a mounted name whose
+// record is gone is no such record. It routes the operation as a call is
+// routed, takes a slot of the mount's max_calls, and waits up to ctx for any
+// earlier operation on the same lock to end. Caller holds nothing.
 func (b *Bus) MountedLock(ctx context.Context, record, name string) (*LockTurn, error) {
-	b.mu.Lock()
-	r, live := b.entity(LockRecord(record))
-	if !live || mountPrefix(r.Name) == "" {
-		b.unlock()
+	record = LockRecord(record)
+	if mountPrefix(record) == "" {
 		return nil, nil
+	}
+	b.mu.Lock()
+	r, live := b.entity(record)
+	if !live {
+		b.unlock()
+		return nil, ErrUnknown
 	}
 	op, err := b.mountedOp(r.Name)
 	if err != nil {
@@ -163,7 +167,7 @@ func (t *LockTurn) Extend(ctx context.Context, ttl time.Duration, cut time.Time)
 func (b *Bus) GiveBack(ctx context.Context, record, name string, holding func() bool) {
 	t, err := b.MountedLock(ctx, record, name)
 	if t == nil {
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrUnknown) {
 			b.mu.Lock()
 			b.warnRepeated("mount %s could not give back a lock its user may hold on the remote: %s; the remote's ttl ends it", mountPrefix(LockRecord(record)), err.Error())
 			b.unlock()
