@@ -24,6 +24,7 @@ type Session struct {
 	accepting     bool
 	closed        bool
 	refused       bool // the runtime said unavailable: the session ends
+	drops         int  // connections lost; a reconnect deadline belongs to one
 	end           sync.Once
 	done          chan struct{}
 	turn          *turn
@@ -85,6 +86,10 @@ func (s *Session) install(conn net.Conn) {
 	go s.read(conn, s.gone)
 }
 
+// redialGrace is how long a new connection waits for a live one to end: a
+// restarted channel may dial before its old connection's end is read.
+var redialGrace = time.Second
+
 // acceptMore takes a reconnect while no connection is live and refuses a
 // second one while one is.
 func (s *Session) acceptMore() {
@@ -93,12 +98,20 @@ func (s *Session) acceptMore() {
 		s.mu.Lock()
 		if err != nil {
 			s.accepting = false
-			ended := !s.live
-			s.mu.Unlock()
-			if ended {
+			if !s.live {
 				s.finish()
 			}
+			s.mu.Unlock()
 			return
+		}
+		if s.live && !s.closed && s.state() != Failed {
+			gone := s.gone
+			s.mu.Unlock()
+			select {
+			case <-gone:
+			case <-time.After(redialGrace):
+			}
+			s.mu.Lock()
 		}
 		if s.live || s.closed || s.state() == Failed {
 			s.mu.Unlock()
@@ -112,6 +125,9 @@ func (s *Session) acceptMore() {
 }
 
 func (s *Session) finish() { s.end.Do(func() { close(s.done) }) }
+
+// Done closes when the session has ended: its bridge closed or it failed.
+func (s *Session) Done() <-chan struct{} { return s.done }
 
 // current is the live connection and the channel that closes when it ends.
 func (s *Session) current() (net.Conn, chan struct{}) {
@@ -155,21 +171,23 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 		s.live = false
 		s.ready.Store(false)
 		close(gone)
-		ended := !s.accepting || s.refused
-		s.mu.Unlock()
-		if ended {
+		if !s.accepting || s.refused {
 			s.finish()
 		} else if s.runtime.Reconnect > 0 {
-			// A channel that does not come back fails the session, so Open starts a new one.
+			// A channel that is not back and ready by the deadline fails the
+			// session, so Open starts a new one. The check and the failure hold
+			// the lock adoption takes; a later drop starts its own deadline.
+			s.drops++
+			drop := s.drops
 			time.AfterFunc(s.runtime.Reconnect, func() {
 				s.mu.Lock()
-				stale := !s.live && s.gone == gone
-				s.mu.Unlock()
-				if stale {
+				defer s.mu.Unlock()
+				if s.drops == drop && !s.ready.Load() {
 					s.finish()
 				}
 			})
 		}
+		s.mu.Unlock()
 	}()
 	input := bufio.NewScanner(conn)
 	input.Buffer(nil, 128<<10)

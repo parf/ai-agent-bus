@@ -154,3 +154,53 @@ func TestAskAIBridgeSessionFailsWhenNoChannelReturns(t *testing.T) {
 	channel.Close()
 	waitState(t, s, Failed)
 }
+
+// A connection whose end reaches the session's reader late, as when the
+// runner is slow to read a restarted channel's close.
+type lateEOF struct {
+	net.Conn
+	delay time.Duration
+}
+
+func (c lateEOF) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil {
+		time.Sleep(c.delay)
+	}
+	return n, err
+}
+
+func TestAskAIBridgeAcceptsAnImmediateRedialBeforeTheOldEndIsRead(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(lateEOF{first, 300 * time.Millisecond}, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	channel.Close()
+	again := bridge.dial(t)
+	if err := json.NewEncoder(again).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatalf("the immediate redial was refused: %v", err)
+	}
+	waitState(t, s, Ready)
+	answerOne(t, s, again)
+}
+
+func TestAskAIBridgeSessionFailsWhenTheReplacementNeverSaysReady(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 100 * time.Millisecond})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	channel.Close()
+	silent := bridge.dial(t)
+	defer silent.Close()
+	waitState(t, s, Failed)
+}
