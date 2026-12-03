@@ -546,6 +546,10 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 	if err != nil {
 		return forwardFailure{failAddress, ports.ErrNotSent}
 	}
+	// Never replayed: without GetBody the transport sends the request again
+	// only while none of it was written, so a stream that fails after the
+	// remote may have read it ends here, as unknown.
+	req.GetBody = nil
 	req.Header.Set(HeaderToken, l.m.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := l.rt.RoundTrip(req)
