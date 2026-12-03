@@ -236,7 +236,7 @@ test("the panel gets the daemon refusal in plain words without a job acknowledge
 });
 
 test("session health and controls stay bound to the owner's existing runner", async () => {
-  runnerReply = { state: "failed", runtime: "Claude Code", login: "Sign-in required", message: "Use your dedicated profile." };
+  runnerReply = { state: "failed", runtime: "Claude Code", login: "Sign-in required", message: "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI." };
   expect(await (await request("/ask-ai", ALICE, { action: "open" })).json()).toEqual(runnerReply);
 
   runnerReply = { state: "ready", runtime: "Claude Code", login: "Signed in", idle_until: Date.now() + 60_000 };

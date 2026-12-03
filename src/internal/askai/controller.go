@@ -113,7 +113,7 @@ func (c *Controller) launchWith(parent context.Context) {
 			if errors.As(err, &hint) {
 				c.last = Result{State: Failed, Runtime: hint.Runtime, Login: hint.Login, Message: hint.Hint}
 			} else {
-				c.last = Failure("The confined Ask AI session could not start.")
+				c.last = Failure("The Ask AI session could not start.")
 			}
 			return
 		}

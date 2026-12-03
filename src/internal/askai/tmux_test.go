@@ -79,8 +79,8 @@ func TestMacTmuxComesOnlyFromATrustedInstall(t *testing.T) {
 	if got, err := MacTmux(person, dirs[2]); err == nil {
 		t.Errorf("PATH did not come before the package directories: %q", got)
 	}
-	if ClaudeProject("/home/ask-ai") != "-home-ask-ai" ||
-		ClaudeProject("/Users/pat/.local/state/agent-bus-ask-ai/work") != "-Users-pat--local-state-agent-bus-ask-ai-work" {
+	if ClaudeProject("/home/pat") != "-home-pat" ||
+		ClaudeProject("/Users/pat/.config/my_work") != "-Users-pat--config-my-work" {
 		t.Error("the transcript directory no longer follows Claude's naming of a working directory")
 	}
 	if TmuxSocket(1001) != "/run/user/1001/agent-bus-ask-ai/tmux.sock" {

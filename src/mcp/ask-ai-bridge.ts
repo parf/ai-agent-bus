@@ -1,7 +1,7 @@
 // The runtime's end of the runner's Ask AI bridge, for a runtime with no
 // channel of its own: the runner's prompts become native turns, and the turn's
-// previews and answer go back. The confined native adapter and the launcher's
-// Codex and OpenCode starts both serve it.
+// previews and answer go back. The launcher's Codex and OpenCode starts
+// serve it.
 import { once } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import { createInterface } from "node:readline";

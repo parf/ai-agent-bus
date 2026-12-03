@@ -152,7 +152,7 @@ func ClaudeProject(workdir string) string {
 	}, workdir)
 }
 
-// ClaudePreview reads only the dedicated session's root rollout. Missing,
+// ClaudePreview reads only this session's own root rollout. Missing,
 // unrecognized or unattributable output simply leaves the preview empty.
 func ClaudePreview(profile, workdir, session string) func(string) func(context.Context, func(string)) {
 	name := filepath.Join("projects", ClaudeProject(workdir), session+".jsonl")
