@@ -213,6 +213,7 @@ agent-bus call '#runner/<you>@<realm>' --wait 2m backup
 - **Where:** `runner/backups/runner-<host>-<time>.tar.gz.age` and its public `.info`, both new files, never replaced. **An archive stays on this disk until you copy it off.**
 - **The answer** is the `.info` sidecar: host, time, package names, what is left out and the recipient fingerprints, never a value.
 - **Needs `age` on the host:** backup and restore use absolute PATH directories on Linux. On macOS they also check the Apple Silicon and Intel Homebrew bin directories. The resolved file must be a regular executable, protected from group and other writes. Its owner must be root, the calling login or, for a Homebrew path, the owner of that bin directory. An unsafe executable is refused by path.
+  If an `age` executable you installed has mode `0775`, run `chmod g-w /path/to/age` on the resolved file to remove group write permission.
 - **A symbolic link or special file under `runner/`** refuses the backup by name.
 
 | In the backup | Left out |

@@ -63,3 +63,24 @@ func TestFindTrustedChecksResolvedFileAndStopsOnUnsafeFirstMatch(t *testing.T) {
 	}
 	checkRefusal(owner, "no write permission for group or others")
 }
+
+func TestFindTrustedSkipsRelativePathEntries(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	absolute := filepath.Join(root, "absolute")
+	for _, dir := range []string{"relative", absolute} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "age"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := FindTrusted("age", []string{"relative", absolute}, nil, os.Geteuid())
+	if want := filepath.Join(absolute, "age"); err != nil || got != want {
+		t.Fatalf("relative PATH entry was not skipped: got %q, %v, want %q", got, err, want)
+	}
+}
