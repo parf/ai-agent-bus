@@ -103,8 +103,8 @@ type link struct {
 	// may reach; probe is nil for an address that does not parse, which is
 	// never dialled.
 	probe, send, consume *url.URL
-	// base is the remote's address, which every key-value route is joined
-	// to.
+	// base is the remote's address, which every key-value and lock route
+	// is joined to.
 	base     *url.URL
 	hostport string
 	// tag marks every message this mount forwards, and is the one tag its

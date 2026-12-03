@@ -16,7 +16,7 @@ import (
 // the operation then goes to the remote record as the mount's user, and
 // nothing of it is ever kept in this daemon's store.
 
-// mountOp is one key-value operation on its way through a mount:
+// mountOp is one key-value or lock operation on its way through a mount:
 // the upstream, the mount as held, and the remote record's name. It holds a
 // slot of the mount's max_calls until endOp.
 type mountOp struct {

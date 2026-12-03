@@ -33,12 +33,14 @@ type Upstream interface {
 	// ErrRefused or ErrOutcomeUnknown, in this daemon's words, never the
 	// remote's. Never called holding core's lock.
 	Forward(ctx context.Context, m Mount, out Outbound, accepted func(id string) error) error
-	// KV does one key-value operation on a held mount's remote record as
-	// the mount's user, through the remote's own client routes: one round trip each, bounded by ctx and the probe
+	// KV does one key-value operation on a held mount's remote record, and
+	// Lock one lock operation, as the mount's user, through the remote's
+	// own client routes: one round trip each, bounded by ctx and the probe
 	// timeout, never sent again. They fail as Forward does: at once, sending
 	// nothing, for a mount not held or down, and otherwise with ErrNotSent,
 	// a Refusal or ErrOutcomeUnknown. Never called holding core's lock.
 	KV(ctx context.Context, m Mount, op KVOp) (KVReply, error)
+	Lock(ctx context.Context, m Mount, op LockOp) error
 }
 
 // KVOp is one key-value operation on a remote record, as the remote's
@@ -72,6 +74,20 @@ type KVReply struct {
 	Results json.RawMessage
 	List    map[KVKind][]KVEntry
 }
+
+// LockOp is one lock operation on a remote record as the mount's user: Op
+// is one of the LockOp constants. A take never waits on the remote.
+type LockOp struct {
+	Op, Record, Name string
+	TTL              time.Duration
+}
+
+// The lock operations a mount carries: never a forced release.
+const (
+	LockOpTake    = "take"
+	LockOpExtend  = "extend"
+	LockOpRelease = "release"
+)
 
 // Refusal is a remote's own refusal of an operation a mount carried: its
 // status and kind, and never its words. It is ErrRefused.

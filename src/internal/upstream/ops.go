@@ -13,13 +13,14 @@ import (
 	"github.com/parf/ai-agent-bus/internal/ports"
 )
 
-// A mount carries key-value operations on a mounted record to the
+// A mount carries key-value and lock operations on a mounted record to the
 // remote's own client routes, as the mount's user: checked here, done there
 // (Plans/R1.0-Release/federation.md#one-way-first). Nothing here is new to
 // the remote: each is the route any client of it calls
-// (docs/09-daemon-api.md#key-value).
+// (docs/09-daemon-api.md#key-value, #locks).
 
-// The remote's key-value routes.
+// The remote's key-value and lock routes. A take is always the remote's
+// try-lock: a mount never waits on the remote.
 const (
 	kvGetPath    = "/kv"
 	kvSetPath    = "/kv/set"
@@ -27,12 +28,18 @@ const (
 	kvIncPath    = "/kv/inc"
 	kvJSONPath   = "/kv/json"
 	kvListPath   = "/kv/list"
+	takePath     = "/try-lock"
+	extendPath   = "/extend"
+	releasePath  = "/release"
 )
 
 // maxKVAnswer bounds one key-value answer: a value at its limit, every byte
-// escaped, with its envelope (internal/api's kvBody). A listing is bounded
-// as the mount's listing is.
-const maxKVAnswer = 6*(512<<10) + 64<<10
+// escaped, with its envelope (internal/api's kvBody); maxLockAnswer bounds a
+// lock's. A listing is bounded as the mount's listing is.
+const (
+	maxKVAnswer   = 6*(512<<10) + 64<<10
+	maxLockAnswer = 64 << 10
+)
 
 // KV does one key-value operation on a held mount's remote record as its
 // user (ports.Upstream). An answer that is not what the route answers is
@@ -192,4 +199,31 @@ func kvListing(raw []byte) (map[ports.KVKind][]ports.KVEntry, bool) {
 		out[kind] = list
 	}
 	return out, true
+}
+
+// lockBody is a lock route's request.
+type lockBody struct {
+	Record string `json:"record"`
+	Name   string `json:"name"`
+	TTL    string `json:"ttl,omitempty"`
+}
+
+// Lock does one lock operation on a held mount's remote record as its user
+// (ports.Upstream): a take that never waits, an extend or a release, and
+// never a forced one. A 200 is the remote's yes; its body says nothing more.
+func (u *Upstream) Lock(ctx context.Context, m ports.Mount, op ports.LockOp) error {
+	in := lockBody{Record: op.Record, Name: op.Name}
+	var path string
+	switch op.Op {
+	case ports.LockOpTake:
+		path, in.TTL = takePath, op.TTL.String()
+	case ports.LockOpExtend:
+		path, in.TTL = extendPath, op.TTL.String()
+	case ports.LockOpRelease:
+		path = releasePath
+	default:
+		return forwardFailure{failProtocol, ports.ErrNotSent}
+	}
+	_, err := u.call(ctx, m, http.MethodPost, path, nil, in, maxLockAnswer)
+	return err
 }

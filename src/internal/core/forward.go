@@ -144,15 +144,17 @@ func (b *Bus) mountRoute(name string) (ports.Mount, mountSettings, string, error
 
 // slot takes one of the mount's max_calls for an operation on its way.
 // max_calls bounds everything the mount holds: its calls waiting for an
-// answer, those ended within their wait, whose ids stay spent, and every
-// call and key-value operation on its way. Past it an operation is refused before anything is sent, and
+// answer, those ended within their wait, whose ids stay spent, the remote
+// locks its user may hold, and every call, key-value and lock operation on
+// its way. Past it an operation is refused before anything is sent, and
 // nothing held is forgotten to make room. unslot gives it back. Caller holds
 // b.mu.
 func (b *Bus) slot(prefix string, set mountSettings) error {
 	now := time.Now()
 	b.pruneForwarded(prefix, now)
-	if len(b.forwards[prefix])+len(b.spent[prefix])+b.forwarding[prefix] >= set.calls {
-		return fmt.Errorf("%w: mount %s holds %d calls, waiting for an answer, ended within their wait or on their way; nothing was sent", ErrFull, prefix, set.calls)
+	b.pruneLeases(prefix, now)
+	if len(b.forwards[prefix])+len(b.spent[prefix])+b.forwarding[prefix]+len(b.leases[prefix]) >= set.calls {
+		return fmt.Errorf("%w: mount %s holds %d calls and locks, waiting for an answer, ended within their wait or on their way; nothing was sent", ErrFull, prefix, set.calls)
 	}
 	if b.forwarding == nil {
 		b.forwarding = map[string]int{}

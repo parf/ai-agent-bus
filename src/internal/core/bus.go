@@ -208,8 +208,13 @@ type Bus struct {
 	spent      map[string]map[string]time.Time
 	expiry     map[string]*deadlines
 	mounted    uint64
-	listed     map[string]map[string]int
-	mountSaid  map[string]map[string]bool
+	// leases are the remote locks each mount's user may hold for a local
+	// holder, by prefix and lock (mount_locks.go), and leaseExpiry their
+	// ends, earliest first. They live in memory only, as locks do.
+	leases      map[string]map[string]*lease
+	leaseExpiry map[string]*deadlines
+	listed      map[string]map[string]int
+	mountSaid   map[string]map[string]bool
 	// staging is the undo log of the management write in progress (commit.go).
 	staging *staged
 	// creds is the face's credential index, bound at start (credentials.go).

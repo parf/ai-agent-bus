@@ -1,18 +1,21 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
-// S6: a mounted record's key-value store is checked here and done there (Plans/R1.0-Release/federation.md#one-way-first, A5).
+// S6: a mounted record's key-value store and locks are checked here and
+// done there (Plans/R1.0-Release/federation.md#one-way-first, A5).
 
 // remoteSays is a remote's own refusal, as the upstream hands one on.
 func remoteSays(status int, kind string) error {
@@ -215,5 +218,151 @@ func TestAKVOperationHoldsASlotOnItsWay(t *testing.T) {
 		if err := b.KVSet("boss", "#g:mail@a", ports.KVString, "k", ports.KVValue{Bytes: []byte("v")}, ""); err != nil {
 			t.Fatalf("operation %d after the first ended: %v", i, err)
 		}
+	}
+}
+
+// lockOps are the lock operations the mount carried, as op names.
+func lockOps(up *fakeUpstream) []string {
+	var out []string
+	for _, op := range up.carried() {
+		if l, ok := op.(ports.LockOp); ok {
+			out = append(out, l.Op)
+		}
+	}
+	return out
+}
+
+// takeTurn takes a turn at #g:mail@a's lock L and takes the remote lock
+// for a local hold of ttl.
+func takeTurn(b *Bus, ttl time.Duration) error {
+	t, err := b.MountedLock(context.Background(), "#g:mail@a", "L")
+	if err != nil {
+		return err
+	}
+	defer t.Done()
+	return t.Take(context.Background(), ttl, time.Now().Add(ttl))
+}
+
+// A take goes to the remote as a take of the remote record's lock, as the
+// mount's user. While the mount's user still holds it for a holder before,
+// the next holder's take extends that lease, so the remote sees no release
+// between them; after the last holder, a give-back releases it.
+func TestTheNextLocalHolderExtendsTheRemoteLease(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	if err := takeTurn(b, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	b.GiveBack(context.Background(), "#g:mail@a", "L", func() bool { return true })
+	if err := takeTurn(b, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	b.GiveBack(context.Background(), "#g:mail@a", "L", func() bool { return false })
+	if got := strings.Join(lockOps(up), " "); got != "take extend release" {
+		t.Errorf("the remote saw %q, want a take, the hand-over's extend, then the release", got)
+	}
+	for _, op := range up.carried() {
+		if l, ok := op.(ports.LockOp); ok && (l.Record != "#mail@a" || l.Name != "L") {
+			t.Errorf("a lock operation on %s %s", l.Record, l.Name)
+		}
+	}
+}
+
+// An unknown outcome may have left the remote lock held for the holder it
+// was for: until that lease could end, every local take is busy at once and
+// sends nothing, and the lease is never taken for a new holder.
+func TestAnUnknownTakeLeavesTheLockBusyUntilItsTTL(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	up.lock = func(context.Context, ports.LockOp) error { return mountClasses["unknown"] }
+	if err := takeTurn(b, 400*time.Millisecond); !errors.Is(err, ports.ErrOutcomeUnknown) {
+		t.Fatalf("a take whose outcome is unknown: %v", err)
+	}
+	up.lock = nil
+	if err := takeTurn(b, time.Minute); !errors.Is(err, ErrBusy) {
+		t.Errorf("a take after an unknown one: %v", err)
+	}
+	if got := lockOps(up); len(got) != 1 {
+		t.Errorf("the remote saw %v, want the one take", got)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if err := takeTurn(b, time.Minute); err != nil {
+		t.Errorf("a take once the unknown one's lease has ended: %v", err)
+	}
+	if got := strings.Join(lockOps(up), " "); got != "take take" {
+		t.Errorf("the remote saw %q, want a take anew, never an extend of the unknown lease", got)
+	}
+}
+
+// After a restart nothing is known of the leases before it: a remote that
+// says the lock is busy, the mount's own lease of before included, is busy
+// here, and the mount never tries to take that lease for its own.
+func TestALeaseFromBeforeARestartIsNeverTaken(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	up.lock = func(_ context.Context, op ports.LockOp) error {
+		if op.Op == ports.LockOpTake {
+			return remoteSays(http.StatusConflict, "busy")
+		}
+		return nil
+	}
+	if err := takeTurn(b, time.Minute); !errors.Is(err, ErrBusy) || !errors.Is(err, ports.ErrRefused) {
+		t.Errorf("a take the remote says is busy: %v", err)
+	}
+	if got := strings.Join(lockOps(up), " "); got != "take" {
+		t.Errorf("the remote saw %q, want the take alone", got)
+	}
+}
+
+// A lease the remote no longer holds for the mount is taken anew on the
+// next holder's turn; one it holds for another is busy.
+func TestAHandOverTheRemoteNoLongerHoldsIsTakenAnew(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	if err := takeTurn(b, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	up.lock = func(_ context.Context, op ports.LockOp) error {
+		if op.Op == ports.LockOpExtend {
+			return remoteSays(http.StatusNotFound, "not_found")
+		}
+		return nil
+	}
+	if err := takeTurn(b, time.Minute); err != nil {
+		t.Errorf("a hand-over the remote let go of: %v", err)
+	}
+	if got := strings.Join(lockOps(up), " "); got != "take extend take" {
+		t.Errorf("the remote saw %q", got)
+	}
+	up.lock = func(_ context.Context, op ports.LockOp) error { return remoteSays(http.StatusConflict, "busy") }
+	if err := takeTurn(b, time.Minute); !errors.Is(err, ErrBusy) {
+		t.Errorf("a hand-over the remote holds for another: %v", err)
+	}
+}
+
+// The remote leases the mount's user may hold count against its max_calls
+// until they end, and once they have, operations are admitted again.
+func TestRemoteLeasesCountAgainstTheMountsBound(t *testing.T) {
+	b, _, _, _ := forwardBus(t)
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"max_calls":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"L1", "L2"} {
+		turn, err := b.MountedLock(context.Background(), "#g:mail@a", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := turn.Take(context.Background(), 300*time.Millisecond, time.Now().Add(300*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		turn.Done()
+	}
+	if _, err := b.KVGet("boss", "#g:mail@a", ports.KVString, "k"); !errors.Is(err, ErrFull) {
+		t.Errorf("an operation while two leases fill max_calls 2: %v", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if _, err := b.KVGet("boss", "#g:mail@a", ports.KVString, "k"); err != nil {
+		t.Errorf("an operation once the leases have ended: %v", err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n := len(b.leases["g"]); n != 0 {
+		t.Errorf("%d ended leases are still held", n)
 	}
 }

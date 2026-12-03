@@ -7,6 +7,7 @@ package api
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/locks"
+	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -110,7 +112,96 @@ func (s *Server) lockTake(w http.ResponseWriter, r *http.Request, caller protoco
 		s.reply(w, lockAnswer{Record: record, Name: name, Holder: who}, &locks.HeldBy{Holder: who})
 		return
 	}
+	if err := s.mountedTake(r.Context(), record, name, caller.String(), ttl); err != nil {
+		s.reply(w, nil, err)
+		return
+	}
 	s.reply(w, lockAnswer{Record: record, Name: name, Holder: caller.String()}, nil)
+}
+
+// A mounted record's locks are checked here and done there: the local table
+// keeps its holders distinct, and while any of them holds a lock the
+// mount's user holds the remote's (core's LockTurn,
+// Plans/R1.0-Release/federation.md#one-way-first).
+
+// mountedTake takes a mounted record's remote lock for the local hold just
+// granted to holder, and gives the local hold back in the same operation
+// when that fails or its outcome is unknown, so no local holder is ever left
+// without the remote's lease. Any other record has nothing to take.
+func (s *Server) mountedTake(ctx context.Context, record, name, holder string, ttl time.Duration) error {
+	if !core.Mounted(record) {
+		return nil
+	}
+	err := func() error {
+		l, ok := s.locks.Held(record, name)
+		if !ok || l.Holder != holder {
+			return fmt.Errorf("%w: the local hold ended before the mount's turn; %w", core.ErrUpstream, ports.ErrNotSent)
+		}
+		ctx, cancel := context.WithDeadline(ctx, l.Expires)
+		defer cancel()
+		turn, err := s.bus.MountedLock(ctx, record, name)
+		if err != nil {
+			return err
+		}
+		defer turn.Done()
+		if now, ok := s.locks.Held(record, name); !ok || now != l {
+			return fmt.Errorf("%w: the local hold ended before the mount's turn; %w", core.ErrUpstream, ports.ErrNotSent)
+		}
+		return turn.Take(ctx, ttl, l.Expires)
+	}()
+	if err != nil {
+		_ = s.locks.Release(record, name, holder, false)
+	}
+	return err
+}
+
+// mountedExtend extends a mounted record's lock for its local holder: the
+// remote lease first, then the local hold to no later than the remote's.
+// When the remote no longer holds it for the mount, the local hold ends
+// too; when nothing was sent, or the outcome is unknown, the local hold
+// stays as it was, within the lease it had.
+func (s *Server) mountedExtend(ctx context.Context, record, name, holder string, ttl time.Duration) error {
+	l, ok := s.locks.Held(record, name)
+	switch {
+	case !ok:
+		return locks.ErrNotHeld
+	case l.Holder != holder:
+		return &locks.HeldBy{Holder: l.Holder}
+	}
+	ctx, cancel := context.WithDeadline(ctx, l.Expires)
+	defer cancel()
+	turn, err := s.bus.MountedLock(ctx, record, name)
+	if err != nil {
+		return err
+	}
+	defer turn.Done()
+	if l, ok = s.locks.Held(record, name); !ok || l.Holder != holder {
+		return locks.ErrNotHeld
+	}
+	sent, err := turn.Extend(ctx, ttl, l.Expires)
+	switch {
+	case err == nil:
+		if left := time.Until(sent.Add(ttl)); left > 0 {
+			return s.locks.Extend(record, name, holder, left)
+		}
+		_ = s.locks.Release(record, name, holder, false)
+		return fmt.Errorf("%w: its ttl ran out on the way to the remote; %w", core.ErrUpstream, ports.ErrOutcomeUnknown)
+	case errors.Is(err, ports.ErrRefused):
+		_ = s.locks.Release(record, name, holder, false)
+	}
+	return err
+}
+
+// mountedGiveBack gives a mounted record's remote lock back after a local
+// release, unless a local holder was handed it meanwhile.
+func (s *Server) mountedGiveBack(ctx context.Context, record, name string) {
+	if !core.Mounted(record) {
+		return
+	}
+	s.bus.GiveBack(ctx, record, name, func() bool {
+		_, held := s.locks.Held(record, name)
+		return held
+	})
 }
 
 func (s *Server) lockRelease(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
@@ -127,6 +218,9 @@ func (s *Server) lockRelease(w http.ResponseWriter, r *http.Request, caller prot
 		return
 	}
 	err := s.locks.Release(record, name, caller.String(), false)
+	if err == nil {
+		s.mountedGiveBack(r.Context(), record, name)
+	}
 	var by *locks.HeldBy
 	if errors.As(err, &by) {
 		s.reply(w, lockAnswer{Record: record, Name: name, Holder: by.Holder}, err)
@@ -144,7 +238,12 @@ func (s *Server) lockExtend(w http.ResponseWriter, r *http.Request, caller proto
 	if !ok {
 		return
 	}
-	err := s.locks.Extend(record, name, caller.String(), ttl)
+	var err error
+	if core.Mounted(record) {
+		err = s.mountedExtend(r.Context(), record, name, caller.String(), ttl)
+	} else {
+		err = s.locks.Extend(record, name, caller.String(), ttl)
+	}
 	var by *locks.HeldBy
 	if errors.As(err, &by) {
 		s.reply(w, lockAnswer{Record: record, Name: name, Holder: by.Holder}, err)
@@ -195,6 +294,9 @@ func (s *Server) lockReleaseForce(w http.ResponseWriter, r *http.Request, caller
 	in.Record = record
 	err := s.locks.Release(in.Record, in.Name, caller.String(), true)
 	var displaced *locks.Displaced
+	if err == nil || errors.As(err, &displaced) {
+		s.mountedGiveBack(r.Context(), in.Record, in.Name)
+	}
 	if errors.As(err, &displaced) {
 		s.reply(w, lockAnswer{Record: in.Record, Name: in.Name, Holder: displaced.Previous}, nil)
 		return

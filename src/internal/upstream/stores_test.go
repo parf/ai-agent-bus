@@ -19,7 +19,7 @@ import (
 )
 
 // S6 across two daemons on loopback TLS: a mounted record's key-value store
-// is checked here and done there, on the remote record, as the
+// and locks are checked here and done there, on the remote record, as the
 // mount's user (Plans/R1.0-Release/federation.md#one-way-first).
 
 // remoteLog is what reached the remote's key-value and lock routes, by
@@ -127,6 +127,31 @@ func (s *stores) do(t *testing.T, who, method, path string, body any) (int, map[
 	return ask(t, s.local, s.tokens[who], method, path, body)
 }
 
+// remoteHolder is who holds remote #mail@r's lock name, as its Owner sees.
+func (s *stores) remoteHolder(t *testing.T, name string) string {
+	t.Helper()
+	code, out := ask(t, s.remoteAPI, s.tokens["owner@r"], http.MethodGet, "/holders?record="+url.QueryEscape("#mail@r"), nil)
+	if code != http.StatusOK {
+		t.Fatalf("the remote's holders: %d %v", code, out)
+	}
+	held, _ := out["locks"].(map[string]any)[name].(map[string]any)
+	holder, _ := held["holder"].(string)
+	return holder
+}
+
+// localHolder is who holds #g:mail@r's lock name here.
+func (s *stores) localHolder(t *testing.T, name string) (string, time.Time) {
+	t.Helper()
+	code, out := s.do(t, "boss", http.MethodGet, "/holders?record="+url.QueryEscape("#g:mail@r"), nil)
+	if code != http.StatusOK {
+		t.Fatalf("this bus's holders: %d %v", code, out)
+	}
+	held, _ := out["locks"].(map[string]any)[name].(map[string]any)
+	holder, _ := held["holder"].(string)
+	at, _ := time.Parse(time.RFC3339Nano, func() string { s, _ := held["expires"].(string); return s }())
+	return holder, at
+}
+
 // noLocalValues fails when this bus's store holds any value at all: only
 // mounted records' stores are used here.
 func (s *stores) noLocalValues(t *testing.T, after string) {
@@ -213,5 +238,135 @@ func TestAMountedStoreIsCheckedHereAndRefusedThereAsTheMounts(t *testing.T) {
 	code, out := s.do(t, "boss", http.MethodGet, get, nil)
 	if text, _ := out["error"].(string); code != http.StatusBadGateway || out["kind"] != "upstream" || !strings.Contains(text, "acl") {
 		t.Errorf("the remote refusing the mount's user: %d %v", code, out)
+	}
+}
+
+// lockOn is a lock request on #g:mail@r.
+func lockOn(name, ttl string) map[string]any {
+	return map[string]any{"record": mailR, "name": name, "ttl": ttl}
+}
+
+// Two local callers take the lock one after the other: each is its own
+// holder here, the remote sees the mount's user hold it throughout, with no
+// release between them, and after the last release the remote lock is free.
+func TestTwoLocalHoldersInTurnAreOneRemoteHolder(t *testing.T) {
+	s := mountedStores(t)
+	if code, out := s.do(t, "boss", http.MethodPost, "/lock", lockOn("L", "10s")); code != 200 {
+		t.Fatalf("boss's take: %d %v", code, out)
+	}
+	if who := s.remoteHolder(t, "L"); who != "mnt@r" {
+		t.Errorf("the remote holder is %q, want the mount's user", who)
+	}
+	took := make(chan int, 1)
+	go func() {
+		code, _ := s.do(t, "kim", http.MethodPost, "/lock?wait=5s", lockOn("L", "10s"))
+		took <- code
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if code, out := s.do(t, "boss", http.MethodPost, "/release", map[string]any{"record": mailR, "name": "L"}); code != 200 {
+		t.Fatalf("boss's release: %d %v", code, out)
+	}
+	if code := <-took; code != 200 {
+		t.Fatalf("kim's take after boss's release: %d", code)
+	}
+	if who, _ := s.localHolder(t, "L"); who != "kim" {
+		t.Errorf("the holder here is %q, want kim", who)
+	}
+	if who := s.remoteHolder(t, "L"); who != "mnt@r" {
+		t.Errorf("the remote holder after the hand-over is %q", who)
+	}
+	if got := s.log.seen(); got != "/try-lock /extend" {
+		t.Errorf("the remote saw %q, want a take, then the hand-over's extend and no release", got)
+	}
+	if code, out := s.do(t, "kim", http.MethodPost, "/release", map[string]any{"record": mailR, "name": "L"}); code != 200 {
+		t.Fatalf("kim's release: %d %v", code, out)
+	}
+	if who := s.remoteHolder(t, "L"); who != "" {
+		t.Errorf("after the last release the remote lock is %q's", who)
+	}
+	if got := s.log.seen(); got != "/try-lock /extend /release" {
+		t.Errorf("the remote saw %q", got)
+	}
+}
+
+// A take whose outcome is unknown leaves no local holder, and the lock
+// stays busy here, sending nothing, until the lease it may have made ends.
+func TestAnUnknownTakeLeavesNoHolderAndTheLockBusy(t *testing.T) {
+	s := mountedStores(t)
+	s.log.set("/try-lock", http.StatusBadGateway, true)
+	code, out := s.do(t, "boss", http.MethodPost, "/lock", lockOn("L", "1s"))
+	if text, _ := out["error"].(string); code != http.StatusBadGateway || !strings.Contains(text, "unknown") {
+		t.Fatalf("a take whose answer was lost: %d %v", code, out)
+	}
+	if who, _ := s.localHolder(t, "L"); who != "" {
+		t.Errorf("%s holds the lock here after a take whose outcome is unknown", who)
+	}
+	if who := s.remoteHolder(t, "L"); who != "mnt@r" {
+		t.Fatalf("the remote holder is %q: the fixture's remote did not take it", who)
+	}
+	if code, _ := s.do(t, "kim", http.MethodPost, "/lock", lockOn("L", "10s")); code != http.StatusConflict {
+		t.Errorf("kim's take while the remote may hold it for boss: %d", code)
+	}
+	if got := s.log.seen(); got != "/try-lock" {
+		t.Errorf("the remote saw %q, want boss's take alone", got)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if code, out := s.do(t, "kim", http.MethodPost, "/lock", lockOn("L", "10s")); code != 200 {
+		t.Errorf("kim's take once that lease ended: %d %v", code, out)
+	}
+}
+
+// A lock the remote holds for anybody else is busy at once, and leaves no
+// local holder.
+func TestALockHeldOnTheRemoteIsBusyHere(t *testing.T) {
+	s := mountedStores(t)
+	if code, out := ask(t, s.remoteAPI, s.tokens["owner@r"], http.MethodPost, "/lock", map[string]any{"record": "#mail@r", "name": "L", "ttl": "10s"}); code != 200 {
+		t.Fatalf("the remote Owner's own take: %d %v", code, out)
+	}
+	if code, out := s.do(t, "boss", http.MethodPost, "/lock?wait=2s", lockOn("L", "10s")); code != http.StatusConflict || out["kind"] != "busy" {
+		t.Errorf("boss's take of a lock held on the remote: %d %v", code, out)
+	}
+	if who, _ := s.localHolder(t, "L"); who != "" {
+		t.Errorf("%s holds it here", who)
+	}
+}
+
+// An extend goes to the remote first; the local hold then runs no later
+// than the remote's lease. An extend that was not answered leaves the local
+// hold as it was; one the remote refuses, its lease gone, ends it.
+func TestAnExtendKeepsTheLocalHoldWithinTheRemoteLease(t *testing.T) {
+	s := mountedStores(t)
+	if code, out := s.do(t, "boss", http.MethodPost, "/lock", lockOn("L", "10s")); code != 200 {
+		t.Fatalf("boss's take: %d %v", code, out)
+	}
+	s.log.mu.Lock()
+	s.log.delay = 300 * time.Millisecond
+	s.log.mu.Unlock()
+	start := time.Now()
+	if code, out := s.do(t, "boss", http.MethodPost, "/extend", lockOn("L", "20s")); code != 200 {
+		t.Fatalf("boss's extend: %d %v", code, out)
+	}
+	_, until := s.localHolder(t, "L")
+	if late := until.Sub(start.Add(20 * time.Second)); late > 100*time.Millisecond {
+		t.Errorf("the local hold runs %s past the remote lease's earliest end", late)
+	}
+	s.log.mu.Lock()
+	s.log.delay = 0
+	s.log.mu.Unlock()
+	s.log.set("/extend", http.StatusBadGateway, false)
+	if code, _ := s.do(t, "boss", http.MethodPost, "/extend", lockOn("L", "60s")); code != http.StatusBadGateway {
+		t.Errorf("an extend whose answer was lost: %d", code)
+	}
+	if who, now := s.localHolder(t, "L"); who != "boss" || !now.Equal(until) {
+		t.Errorf("after it the hold is %q's until %s, want boss's until %s", who, now, until)
+	}
+	if code, out := ask(t, s.remoteAPI, s.tokens["owner@r"], http.MethodPost, "/release-force", map[string]any{"record": "#mail@r", "name": "L"}); code != 200 {
+		t.Fatalf("the remote Owner's forced release: %d %v", code, out)
+	}
+	if code, _ := s.do(t, "boss", http.MethodPost, "/extend", lockOn("L", "60s")); code != http.StatusNotFound {
+		t.Errorf("an extend of a lease the remote let go: %d", code)
+	}
+	if who, _ := s.localHolder(t, "L"); who != "" {
+		t.Errorf("%s still holds it here after the remote let it go", who)
 	}
 }

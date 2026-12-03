@@ -326,6 +326,23 @@ func (s *Store) Holders(record string) map[string]Lock {
 	return out
 }
 
+// Held is one lock's hold, purged if it expired, and whether anybody holds
+// it.
+func (s *Store) Held(record, name string) (Lock, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := key{record: record, name: name}
+	e := s.held[k]
+	if e == nil {
+		return Lock{}, false
+	}
+	if time.Now().After(e.expires) {
+		s.expire(k)
+		return Lock{}, false
+	}
+	return Lock{Holder: e.holder, Expires: e.expires}, true
+}
+
 // DropWhere forgets the holds on every record gone says is gone, and wakes
 // their waiters: a deactivation ends that record's locks now, and nobody
 // else's (docs/01-identity-and-authority.md#shared-locks).

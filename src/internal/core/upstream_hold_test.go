@@ -25,10 +25,11 @@ type fakeUpstream struct {
 	// forward in place of accepting it as r<n>.
 	sent    []ports.Outbound
 	forward func(context.Context, ports.Mount, ports.Outbound, func(string) error) error
-	// kv answers a key-value operation in place of the remote, and ops is
-	// every one carried.
-	kv  func(ports.KVOp) (ports.KVReply, error)
-	ops []any
+	// kv and lock answer a key-value or lock operation in place of the
+	// remote, and ops is every one carried.
+	kv   func(ports.KVOp) (ports.KVReply, error)
+	lock func(context.Context, ports.LockOp) error
+	ops  []any
 }
 
 func (f *fakeUpstream) KV(ctx context.Context, m ports.Mount, op ports.KVOp) (ports.KVReply, error) {
@@ -42,7 +43,18 @@ func (f *fakeUpstream) KV(ctx context.Context, m ports.Mount, op ports.KVOp) (po
 	return hook(op)
 }
 
-// carried is every key-value operation the mount carried.
+func (f *fakeUpstream) Lock(ctx context.Context, m ports.Mount, op ports.LockOp) error {
+	f.mu.Lock()
+	f.ops = append(f.ops, op)
+	hook := f.lock
+	f.mu.Unlock()
+	if hook == nil {
+		return nil
+	}
+	return hook(ctx, op)
+}
+
+// carried is every key-value and lock operation the mount carried.
 func (f *fakeUpstream) carried() []any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
