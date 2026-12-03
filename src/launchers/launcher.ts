@@ -246,6 +246,8 @@ ${COPYRIGHT}`);
     askListener = nativeProposalListener(bridge.proposals, () => bridge.ready);
     askEnv.ASK_AI_PROPOSAL_URL = askListener.url;
     askEnv.ASK_AI_PROPOSAL_AUTH = askListener.token;
+    // The proposal tool calls the launcher on loopback, past any proxy the person set.
+    Object.assign(askEnv, loopbackNoProxy(process.env));
   }
   const proposalCommand = askAIProposalCommand(compiled, process.execPath, import.meta.dir);
   const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-bus/sessions");
@@ -396,7 +398,7 @@ ${COPYRIGHT}`);
     };
     // TOML inline table; strings are JSON-escaped, never interpreted by a shell.
     serverArgs.push("-c", `mcp_servers.agent-bus={command=${JSON.stringify(mcp.command)},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`);
-    if (askBridge) serverArgs.push("-c", `mcp_servers.ask_ai={command=${JSON.stringify(proposalCommand[0])},args=[${proposalCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env_vars=["ASK_AI_PROPOSAL_URL","ASK_AI_PROPOSAL_AUTH"],enabled_tools=["propose"],default_tools_approval_mode="approve"}`);
+    if (askBridge) serverArgs.push("-c", `mcp_servers.ask_ai={command=${JSON.stringify(proposalCommand[0])},args=[${proposalCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env_vars=[${Object.keys(askEnv).map(k => JSON.stringify(k)).join(",")}],enabled_tools=["propose"],default_tools_approval_mode="approve"}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
