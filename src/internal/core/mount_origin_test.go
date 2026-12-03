@@ -1,16 +1,19 @@
 package core
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
-// H3: a mounted record is bound to its mount. It is owned by the mount's
-// current Owner, and it is of the remote the mount pointed at when it was
-// listed: a mount deleted, or pointed at another remote, takes its records
-// and their grants with it; a new pin or token is the same remote.
+// H3: a mounted record follows its mount, in the mount's own write. It is
+// owned by the mount's current Owner; a mount deleted, or pointed at another
+// remote, takes its records and their grants with it, and an alias change
+// the records it remaps; a new pin or token is the same remote. Nothing is
+// stored on the record to say so.
 
 // grantedListing lists remoteListing on m and grants ann #g:mail@a.
 func grantedListing(t *testing.T, b *Bus, m ports.Mount) {
@@ -41,32 +44,105 @@ func TestAMountedRecordIsOwnedByItsMountsOwner(t *testing.T) {
 	if r := b.records["#g:late@a"]; r.Owner != "nxt" {
 		t.Errorf("a record listed after the transfer is %s's", r.Owner)
 	}
+	// Directly, a mounted record changes no Owner.
+	if _, err := b.Manage("nxt", Management{Name: "#g:mail@a", Owner: &owner}); !errors.Is(err, ErrNotOwner) || !strings.Contains(err.Error(), "its Owner is always its mount's") {
+		t.Errorf("a direct transfer of #g:mail@a: %v", err)
+	}
 }
 
-func TestAMountPointedElsewhereLosesItsRecordsAndGrants(t *testing.T) {
+// A mounted agent re-owned leaves its old Owner's Personal cohort as any
+// transferred agent does; a record that could not be valid under the new
+// Owner refuses the mount's transfer whole.
+func TestAMountsTransferMovesItsRecordsAsATransferWould(t *testing.T) {
+	b, _, m, _ := listedBus(t)
+	b.MountListed(m, remoteListing)
+	if _, err := b.Register(protocol.Record{Name: "#notes", Owner: "boss", Tags: []string{"personal"}, Allow: []string{"#g:mail@a"}}); err != nil {
+		t.Fatal(err)
+	}
+	personal, allow := []string{"personal"}, []string{"#helper"}
+	if _, err := b.Manage("boss", Management{Name: "g:jobs@a", Tags: &personal, Allow: &allow}); err != nil {
+		t.Fatal(err)
+	}
+	owner := "nxt"
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Owner: &owner}); !errors.Is(err, ErrPersonal) {
+		t.Fatalf("a transfer boss's Personal g:jobs@a cannot follow: %v", err)
+	}
+	for _, name := range []string{"mount/g", "#g:mail@a", "g:jobs@a"} {
+		if r := b.records[name]; r.Owner != "boss" {
+			t.Errorf("the refused transfer moved %s to %s", name, r.Owner)
+		}
+	}
+	shared := []string{}
+	if _, err := b.Manage("boss", Management{Name: "g:jobs@a", Tags: &shared}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Owner: &owner}); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.records["#notes"]; len(r.Allow) != 0 {
+		t.Errorf("boss's Personal #notes still admits the re-owned #g:mail@a: %v", r.Allow)
+	}
+}
+
+// failingStore refuses every commit while fail is set.
+type failingStore struct {
+	ports.Store
+	fail bool
+}
+
+func (f *failingStore) Commit(c ports.Change) error {
+	if f.fail {
+		return errors.New("sentinel-store-down")
+	}
+	return f.Store.Commit(c)
+}
+
+// A re-point the store refuses changes neither the mount nor its records:
+// they are one write.
+func TestARepointThatDoesNotCommitChangesNothing(t *testing.T) {
 	b, up, m, j := listedBus(t)
 	grantedListing(t, b, m)
-	// The same remote, written another way, keeps them.
-	same := "https://REMOTE.example:7777/"
-	if _, err := b.Manage("boss", Management{Name: "mount/g", Addr: &same}); err != nil {
-		t.Fatal(err)
-	}
-	if got := mounted(b); len(got) != 2 {
-		t.Fatalf("the same remote written another way wiped them: %v", got)
-	}
+	f := &failingStore{Store: b.store, fail: true}
+	b.store = f
 	other := "https://other.example:7777"
-	if _, err := b.Manage("boss", Management{Name: "mount/g", Addr: &other}); err != nil {
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Addr: &other}); err == nil {
+		t.Fatal("the re-point committed through a store that refuses")
+	}
+	if r := b.records["mount/g"]; r.Addr != mountAddr {
+		t.Errorf("the mount moved to %s", r.Addr)
+	}
+	if r, ok := b.records["#g:mail@a"]; !ok || len(r.Allow) != 1 {
+		t.Errorf("its record or grant went with the refused write: %+v", r)
+	}
+	if got := up.held(t); len(got) != 1 || got[0] != m {
+		t.Errorf("the upstream holds %+v after a write that did not commit", got)
+	}
+	if j.has("removed") {
+		t.Errorf("a wipe that did not commit was journalled: %q", j.lines)
+	}
+}
+
+// A mounted queue holds no configuration, so its grant edit is valid and it
+// survives a restart as it was.
+func TestAMountedQueueKeepsItsGrantAcrossARestart(t *testing.T) {
+	b, _, m, _ := listedBus(t)
+	b.MountListed(m, remoteListing)
+	allow := []string{"ann"}
+	if _, err := b.Manage("boss", Management{Name: "g:jobs@a", Allow: &allow}); err != nil {
+		t.Fatalf("a grant on a mounted queue: %v", err)
+	}
+	saved, err := b.store.Load()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := mounted(b); len(got) != 0 {
-		t.Errorf("pointed at another remote, the mount keeps %v", got)
+	back := New()
+	j := &reports{}
+	back.Journal(j)
+	if err := back.Restore(saved); err != nil {
+		t.Fatal(err)
 	}
-	if !j.has("mount g points at another remote: removed 2 mounted records and 1 grants") {
-		t.Errorf("the wipe is not journalled: %q", j.lines)
-	}
-	b.MountListed(up.held(t)[0], remoteListing)
-	if r, ok := b.records["#g:mail@a"]; !ok || len(r.Allow) != 0 {
-		t.Errorf("the new remote's #g:mail@a inherits %v (exists %v)", r.Allow, ok)
+	if r, ok := back.records["g:jobs@a"]; !ok || len(r.Allow) != 1 || len(r.Config) != 0 {
+		t.Errorf("after a restart g:jobs@a is %+v (exists %v); ignored %v, journal %q", r, ok, back.ignored, j.lines)
 	}
 }
 

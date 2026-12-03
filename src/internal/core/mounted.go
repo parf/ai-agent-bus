@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -170,9 +171,8 @@ func mountedName(prefix string, e ports.Listed, aliases map[string]string) (stri
 }
 
 // mountOrigin is the remote a mount points at: its scheme, host and port,
-// the port written even when it is the default. A mounted record keeps the
-// origin it was listed from; a new pin or token is the same remote, and
-// another origin is another remote (syncMounted).
+// the port written even when it is the default. Another origin is another
+// remote; a new pin or token is the same one (followMount).
 func mountOrigin(addr string) string {
 	u, err := url.Parse(addr)
 	if err != nil {
@@ -185,25 +185,10 @@ func mountOrigin(addr string) string {
 	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
-// mountedConfig is where a mounted record keeps its origin: its
-// Configuration, which no local caller writes (mountedOnly) or reads.
-type mountedConfig struct {
-	Origin string `json:"origin"`
-}
-
-func recordOrigin(r protocol.Record) string {
-	var c mountedConfig
-	if json.Unmarshal(r.Config, &c) != nil {
-		return ""
-	}
-	return c.Origin
-}
-
 // MountListed takes one fetch of a held mount's remote listing
 // (ports.Upstream). Each remote agent and queue the mount's user may see gets
-// its local record the first time it is listed, private, owned by the
-// mount's Owner and bound to its origin, so a new remote name opens nothing
-// here by itself; and its reader count until the next fetch. This is the one
+// its local record the first time it is listed, private and owned by the
+// mount's Owner, so a new remote name opens nothing here by itself; and its reader count until the next fetch. This is the one
 // path that creates a mounted name (localName). A listing from a mount no
 // longer held as m, its generation included, is dropped. A listing over the
 // mount's limits, or one its aliases make ambiguous, is refused whole and
@@ -290,12 +275,11 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d mounted records and %d new, over its %s %d", m.Prefix, have, fresh, MountMaxRecordsKey, set.records))
 		return
 	}
-	origin, _ := json.Marshal(mountedConfig{Origin: mountOrigin(mount.Addr)})
 	listed := map[string]int{}
 	for _, s := range show {
 		listed[s.local] = max(s.e.Readers, 0)
 		if _, exists := b.records[s.local]; !exists {
-			b.setRecord(s.local, protocol.Record{Name: s.local, Kind: s.e.Kind, Owner: mount.Owner, Descr: s.e.Descr, Config: origin, Full: protocol.OverflowStrict, At: time.Now()})
+			b.setRecord(s.local, protocol.Record{Name: s.local, Kind: s.e.Kind, Owner: mount.Owner, Descr: s.e.Descr, Full: protocol.OverflowStrict, At: time.Now()})
 		}
 	}
 	if err := b.commit(); err != nil {
@@ -363,55 +347,101 @@ func (b *Bus) sayMount(prefix string, lines []string) {
 	b.mountSaid[prefix] = said
 }
 
-// syncMounted keeps every mounted record bound to its mount: owned by the
-// mount's current Owner, and from its current origin. A mount deleted, or
-// pointed at another remote, takes its records and their grants with it,
-// never left for a later mount to inherit; a new pin or token keeps them.
-// Each wipe is one journal line of counts. Caller holds b.mu; it commits
-// what it changes.
-func (b *Bus) syncMounted() {
-	type tally struct{ records, grants int }
-	gone, moved := map[string]*tally{}, map[string]*tally{}
-	var drop []string
-	for name, r := range b.records {
-		prefix := mountPrefix(name)
-		if prefix == "" {
-			continue
+// followMounts stages, in the write that changes a mount, what the change
+// means for the records the mount shows, so both commit or neither does
+// (commitTransfer). A mount deleted, created anew or pointed at another
+// remote takes its records and their grants with it; a new Owner takes them
+// over as a transfer would. A new pin or token changes none of them.
+// It answers the journal lines of what it removed, to say once the write has
+// committed, and an error that refuses the whole write. Caller holds b.mu.
+func (b *Bus) followMounts() ([]string, error) {
+	s := b.staging
+	if s == nil {
+		return nil, nil
+	}
+	var mounts []string
+	for name := range s.records {
+		if isMount(name) {
+			mounts = append(mounts, name)
 		}
-		mount, ok := b.records[mountTemplate+"/"+prefix]
-		var t map[string]*tally
-		switch {
-		case !ok:
-			t = gone
-		case recordOrigin(r) != mountOrigin(mount.Addr):
-			t = moved
-		case r.Owner != mount.Owner:
-			r.Owner = mount.Owner
-			b.setRecord(name, r)
-			continue
-		default:
-			continue
+	}
+	sort.Strings(mounts)
+	var lines []string
+	for _, name := range mounts {
+		line, err := b.followMount(name, s.records[name])
+		if err != nil {
+			return nil, err
 		}
-		if t[prefix] == nil {
-			t[prefix] = &tally{}
+		if line != "" {
+			lines = append(lines, line)
 		}
-		t[prefix].records++
-		t[prefix].grants += len(r.Allow)
-		drop = append(drop, name)
 	}
-	for _, name := range drop {
-		b.forgetName(name)
+	return lines, nil
+}
+
+// followMount is followMounts for one mount, old its value before the write
+// or nil.
+func (b *Bus) followMount(name string, old *protocol.Record) (string, error) {
+	prefix := strings.TrimPrefix(name, mountTemplate+"/")
+	var children []string
+	for local := range b.records {
+		if mountPrefix(local) == prefix {
+			children = append(children, local)
+		}
 	}
-	if err := b.commit(); err != nil {
-		b.report(ports.Warning, "mounted records were not brought in line with their mounts: %v", err)
-		return
+	if len(children) == 0 {
+		return "", nil
 	}
-	for prefix, t := range gone {
-		b.report(ports.Warning, "mount %s is gone: removed %d mounted records and %d grants", prefix, t.records, t.grants)
+	sort.Strings(children)
+	cur, exists := b.records[name]
+	why := ""
+	var wipe []string
+	switch {
+	case !exists:
+		why, wipe = "is gone", children
+	case old == nil || old.ID != cur.ID:
+		why, wipe = "is created anew", children
+	case mountOrigin(old.Addr) != mountOrigin(cur.Addr):
+		why, wipe = "points at another remote", children
 	}
-	for prefix, t := range moved {
-		b.report(ports.Warning, "mount %s points at another remote: removed %d mounted records and %d grants", prefix, t.records, t.grants)
+	grants := 0
+	for _, local := range wipe {
+		grants += len(b.records[local].Allow)
+		b.forgetName(local)
 	}
+	if exists && old != nil && old.Owner != cur.Owner {
+		for _, local := range children {
+			r, kept := b.records[local]
+			if !kept {
+				continue
+			}
+			if err := b.reownMounted(local, r, cur.Owner); err != nil {
+				return "", err
+			}
+		}
+	}
+	if len(wipe) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("mount %s %s: removed %d mounted records and %d grants", prefix, why, len(wipe), grants), nil
+}
+
+// reownMounted gives a mounted record to its mount's new Owner as a transfer
+// gives any record: an agent leaves its old Owner's Personal cohort, and the
+// record itself must still be valid under its new Owner, or the mount's
+// write is refused whole. A mounted record has no credential to move (M2).
+// Caller holds b.mu.
+func (b *Bus) reownMounted(name string, r protocol.Record, owner string) error {
+	was := r.Owner
+	r.Owner = owner
+	if err := b.validatePersonal(r); err != nil {
+		return fmt.Errorf("%s cannot follow its mount to %s: %w", name, owner, err)
+	}
+	if r.Kind == protocol.KindAgent {
+		b.leaveCohort(name, was)
+	}
+	b.setRecord(name, r)
+	return nil
 }
 
 // mountedReaders is a mounted record's reader count: its remote's, from the

@@ -205,6 +205,16 @@ func (b *Bus) setAccounts(accounts map[string]string) {
 func (b *Bus) commit() error { return b.commitTransfer(nil, nil, nil) }
 
 func (b *Bus) commitTransfer(values map[string]ports.Credential, kv map[uint32][]ports.StoredKV, schedules map[uint32][]ports.Schedule) error {
+	// A mount's records follow its change in the same write, or the write
+	// does not happen.
+	followed, err := b.followMounts()
+	if err != nil {
+		if s := b.staging; s != nil {
+			b.staging = nil
+			b.rollback(s)
+		}
+		return err
+	}
 	s := b.staging
 	b.staging = nil
 	if s == nil {
@@ -242,7 +252,6 @@ func (b *Bus) commitTransfer(values map[string]ports.Credential, kv map[uint32][
 		}
 		return apply()
 	}
-	var err error
 	if values != nil {
 		importer, ok := b.creds.(ports.CredentialImport)
 		if !ok {
@@ -278,21 +287,20 @@ func (b *Bus) commitTransfer(values map[string]ports.Credential, kv map[uint32][
 	if values == nil {
 		b.publishCredentials(s.creds)
 	}
+	for _, line := range followed {
+		b.report(ports.Warning, "%s", line)
+	}
 	// A committed change to a mount, or to a User, who may own one, is what
-	// the upstream holds from now; and a mount's records follow its change
-	// (syncMounted).
-	mounts := false
+	// the upstream holds from now, and only once it has committed.
+	hold := len(s.users) > 0
 	for name := range s.records {
 		if isMount(name) {
-			mounts = true
+			hold = true
 			break
 		}
 	}
-	if mounts || len(s.users) > 0 {
+	if hold {
 		b.holdMounts()
-	}
-	if mounts {
-		b.syncMounted()
 	}
 	return nil
 }

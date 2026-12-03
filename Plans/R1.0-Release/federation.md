@@ -31,8 +31,8 @@
 ### When a mounted name appears and goes
 
 - A mounted name's local record is created when the remote listing first shows it ([RD202](DECISIONS.md#recorded-decisions)).
-- The mount's current Owner owns it, and it is private until granted, so a new remote name opens nothing on this bus by itself. A transfer of the mount transfers its records.
-- It belongs to the remote it was listed from: the mount address's scheme, host and port. Deleting the mount, or pointing it at another remote, deletes its records and their grants, never left for a later mount to inherit; the journal says how many. A new pin or token is the same remote and keeps them.
+- The mount's current Owner owns it, and it is private until granted, so a new remote name opens nothing on this bus by itself. A transfer of the mount transfers its records as any transfer would; a mounted record's Owner never changes on its own.
+- It follows its mount in the mount's own write. Deleting the mount, or changing its address's scheme, host or port, deletes its records and their grants, never left for a later mount to inherit. The journal says how many. A new pin or token keeps them. If a record cannot follow, the mount's write is refused whole.
 - When the name leaves the remote listing, its record is kept and shown offline until its Owner removes it, so its grants are not lost to a brief remote change.
 
 ### First wave

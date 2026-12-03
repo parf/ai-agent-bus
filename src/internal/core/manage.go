@@ -628,6 +628,10 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		return protocol.Record{}, ErrNotOwner
 	}
 	if change.Owner != nil {
+		// A mounted record is always its mount's Owner's (followMount).
+		if mountPrefix(name) != "" {
+			return protocol.Record{}, fmt.Errorf("%w: %s is a mounted record; its Owner is always its mount's", ErrNotOwner, name)
+		}
 		owner, err := canon(*change.Owner)
 		if err != nil {
 			return protocol.Record{}, err
@@ -655,20 +659,7 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		// leave every one naming the old Owner (docs/02-access.md#token-lifetime).
 		if r.Kind == protocol.KindAgent && owner != r.Owner {
 			b.stageCredential(name, &ports.CredentialPair{UserID: b.users[owner].ID, AgentID: r.ID})
-			// And it leaves its old Owner's cohort: every Personal record of
-			// that Owner loses its grants to it in this same commit, or the
-			// record would admit an agent outside the cohort it names
-			// (docs/03-records.md#personal-and-shared).
-			for other, o := range b.records {
-				if other == name || o.Owner != r.Owner || !o.IsPersonal() {
-					continue
-				}
-				allow, maint := dropACL(o.Allow, name), drop1(o.Maintainers, name)
-				if len(allow) != len(o.Allow) || len(maint) != len(o.Maintainers) {
-					o.Allow, o.Maintainers = allow, maint
-					b.setRecord(other, o)
-				}
-			}
+			b.leaveCohort(name, r.Owner)
 		}
 		r.Owner = owner
 	}
@@ -774,6 +765,23 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		return protocol.Record{}, err
 	}
 	return b.withLiveness(name, b.answer(who, r)), nil
+}
+
+// leaveCohort is an agent leaving its Owner's Personal cohort on a transfer:
+// every Personal record of that Owner loses its grants to it in the same
+// commit, or the record would admit an agent outside the cohort it names
+// (docs/03-records.md#personal-and-shared). Caller holds b.mu.
+func (b *Bus) leaveCohort(name, owner string) {
+	for other, o := range b.records {
+		if other == name || o.Owner != owner || !o.IsPersonal() {
+			continue
+		}
+		allow, maint := dropACL(o.Allow, name), drop1(o.Maintainers, name)
+		if len(allow) != len(o.Allow) || len(maint) != len(o.Maintainers) {
+			o.Allow, o.Maintainers = allow, maint
+			b.setRecord(other, o)
+		}
+	}
 }
 
 // visible adds daemon-derived control permissions, never caller claims.
