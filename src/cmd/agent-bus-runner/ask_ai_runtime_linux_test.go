@@ -53,28 +53,6 @@ func TestAskAIBridgeStaysInsideTheOwnersRuntimeDirectory(t *testing.T) {
 	}
 }
 
-func TestAskAIBridgeReadsTheUnixPeerUID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bridge")
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	peer, err := listener.AcceptUnix()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer peer.Close()
-	if got, err := askAIPeerUID(peer); got != os.Geteuid() || err != nil {
-		t.Fatalf("Unix peer was uid %d: %v", got, err)
-	}
-}
-
 func TestAskAIBridgeContinuesAfterRefusedPeers(t *testing.T) {
 	listener, dial := askAIBridgeFixture(t, time.Second)
 	wrong := dial()

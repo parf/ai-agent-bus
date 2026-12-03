@@ -1,11 +1,10 @@
 #!/bin/sh
-# T-73 S5a: the macOS Ask AI session, checked on the Mac itself.
+# T-78: the macOS Ask AI launcher session, checked on the Mac itself.
 #
 # Run as the Mac's user from a checkout under ~/agent-bus-dev:
 #     sh src/acceptance/mac-ask-ai.sh
 # It needs Go and tmux (brew install tmux). It uses no sudo, no sign-in, no
-# model and no bus: Claude is a stand-in. Close any open Ask AI session of
-# this login first; the session test uses the login's own socket.
+# model and no bus: the launcher is a stand-in.
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "FAIL: run this on macOS" >&2; exit 1; }
@@ -30,13 +29,13 @@ go vet ./internal/askai/ ./internal/askaiexec/ ./internal/api/ ./cmd/agent-bus-r
 echo "== tmux and the private temp directory"
 check ./internal/askai/ TestMacTmuxComesOnlyFromATrustedInstall
 check ./internal/api/ TestDarwinUserTempDirIsAdmittedBeforeUse
-echo "== the unconfined launch under the Mac's own tmux"
-check ./internal/askaiexec/ TestUnconfinedSessionRunsClaudeWithTheSharedLimits
-echo "== the runner: trust record, socket length, start order"
-check ./cmd/agent-bus-runner/ TestAskAIRecordsTrustForItsOwnDirectoryOnly TestAskAIMacSocketsFitTheSystemLimit \
-	TestAskAIMacStartPreparesTheSessionInOrder
-echo "== a session with a stand-in Claude: start, stop, start again (real temp directory, tmux, LOCAL_PEERCRED)"
-check ./cmd/agent-bus-runner/ TestMacAskAISessionStartsStopsAndStartsAgain
+echo "== the launcher session under the Mac's own tmux"
+check ./internal/askaiexec/ TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot \
+	TestLauncherStartThatCannotRecordItsSocketStopsItsServer TestLauncherServerThatDoesNotStopKeepsItsSocketAndRecord
+echo "== the runner: trusted programs, socket length, the bridge and its peer check (LOCAL_PEERCRED)"
+check ./cmd/agent-bus-runner/ TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin TestAskAIMacSocketsFitTheSystemLimit \
+	TestAskAIBridgeReadsTheUnixPeerUID TestAskAILauncherBridgeKeepsOneConnectionLive \
+	TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack
 echo "== agent-bus cli"
 check ./cmd/agent-bus/ TestAskAICLIAttachesWhereTheRunnerPutTheSession
 
@@ -46,19 +45,11 @@ echo "disk: $(du -sh "$HOME/agent-bus-dev" 2>/dev/null | cut -f1) in ~/agent-bus
 cat <<'DESK'
 
 Not provable over SSH; the owner's steps at the Mac's desk, once a person's
-runner runs there (S5b). Install Claude Code as the person first: one owned
-by another login, such as an administrator's Homebrew copy, is refused.
- 1. In Terminal, sign in to the dedicated profile (the Keychain is locked over SSH):
-      CLAUDE_CONFIG_DIR="$HOME/.local/state/agent-bus-ask-ai/claude" claude auth login
- 2. As an administrator, allow the Ask AI channel in
-      /Library/Application Support/ClaudeCode/managed-settings.json
- 3. Run `agent-bus cli`: real Claude starts with no folder-trust prompt, in
-    the Ask AI working directory, and answers a question in the panel channel.
- 4. Close it and run `agent-bus cli` again: the second start also succeeds.
- 5. Ask a question holding a unique marker: it comes back in the answer.
- 6. From another existing login, connect to the bridge socket (for example
-    `sudo -u nobody nc -U <bridge>`): the runner refuses that peer. The
-    stand-in session above proves only the accepting side of the peer check.
- 7. Put a fixture hook in your own ~/.claude/settings.json: it does not run
-    in the Ask AI session.
+runner runs there.
+ 1. In Terminal, run `ab-claude` once and sign in to Claude (the Keychain is
+    locked over SSH).
+ 2. Run `agent-bus cli`: Claude starts in your home, as you, and answers.
+ 3. Close it and run `agent-bus cli` again: the second start also succeeds.
+ 4. From another existing login, connect to the bridge socket (for example
+    `sudo -u nobody nc -U <bridge>`): the runner refuses that peer.
 DESK

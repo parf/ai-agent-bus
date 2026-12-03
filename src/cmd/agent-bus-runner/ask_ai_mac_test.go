@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,5 +62,35 @@ func TestAskAISaysWhyALoginIsLeftOut(t *testing.T) {
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || (got != "" && !strings.Contains(got, tc.person)) {
 			t.Errorf("the %s runner %s of %q answers %q, want it to hold %q", tc.goos, tc.name, tc.person, got, tc.want)
 		}
+	}
+}
+
+// The peer check reads the system's own credential call: SO_PEERCRED on
+// Linux, LOCAL_PEERCRED on macOS.
+func TestAskAIBridgeReadsTheUnixPeerUID(t *testing.T) {
+	// A short directory: a Mac binds at most 103 bytes of socket path.
+	dir, err := os.MkdirTemp("", "pu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "bridge")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	peer, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if got, err := askAIPeerUID(peer); got != os.Geteuid() || err != nil {
+		t.Fatalf("Unix peer was uid %d: %v", got, err)
 	}
 }
