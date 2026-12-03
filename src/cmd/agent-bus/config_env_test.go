@@ -1,20 +1,21 @@
 package main
 
 import (
-	"github.com/parf/ai-agent-bus/internal/protocol"
-	"github.com/parf/ai-agent-bus/internal/sandbox"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/sandbox"
 )
 
 func TestRunScriptConfigurationAtEveryStart(t *testing.T) {
 	var raw atomic.Value
 	raw.Store("null")
-	srv := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runTestBus(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/secret" { // an agent with no bus secret
 			http.NotFound(w, r)
 			return
@@ -28,10 +29,6 @@ func TestRunScriptConfigurationAtEveryStart(t *testing.T) {
 		}
 		w.Write([]byte(`{}`))
 	}))
-	defer srv.Close()
-	old := transport
-	defer func() { transport = old }()
-	transport = func() (*http.Client, string) { return srv.Client(), srv.URL }
 	t.Setenv("AGENT_BUS_CONFIG", "inherited-wrong")
 	dir := t.TempDir()
 	out := filepath.Join(dir, "seen")

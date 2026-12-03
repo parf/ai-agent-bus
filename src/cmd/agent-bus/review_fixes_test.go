@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/parf/ai-agent-bus/internal/protocol"
-	"github.com/parf/ai-agent-bus/internal/sandbox"
 	"io"
 	"net/http"
 	"os"
@@ -11,11 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/sandbox"
 )
 
 func TestRunConfigurationFailureAnswers(t *testing.T) {
 	posts := make(chan protocol.Envelope, 4)
-	server := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runTestBus(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/secret" { // an agent with no bus secret
 			http.NotFound(w, r)
 			return
@@ -29,10 +30,6 @@ func TestRunConfigurationFailureAnswers(t *testing.T) {
 		posts <- e
 		io.WriteString(w, `{}`)
 	}))
-	defer server.Close()
-	old := transport
-	defer func() { transport = old }()
-	transport = func() (*http.Client, string) { return server.Client(), server.URL }
 	dir := t.TempDir()
 	handle(agent{Name: "#fixture@h", Script: "touch ran", Algo: algoArgs, work: dir, box: sandbox.Off{}, say: io.Discard}, protocol.Envelope{ID: "m", From: "caller@h"})
 	if len(posts) != 1 {

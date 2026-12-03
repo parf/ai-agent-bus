@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -13,6 +15,41 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/sandbox"
 )
+
+// runTestBus gives tokenless run fixtures an explicit account socket. Their
+// stub daemon still uses the same protocol handshake as the HTTP fixtures.
+func runTestBus(t *testing.T, handler http.Handler) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const name = "user-run.sock"
+	addr := filepath.Join(dir, name)
+	if len(addr) > 103 {
+		// Use a relative socket name inside the private directory when the
+		// absolute test path would exceed the BSD/macOS sun_path limit.
+		t.Chdir(dir)
+		addr = name
+	}
+	listener, err := net.Listen("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: protocolTestHandler(handler)}
+	go server.Serve(listener)
+	t.Cleanup(func() {
+		server.Close()
+		listener.Close()
+	})
+
+	oldAddress, oldTransport := cliAddress, transport
+	t.Cleanup(func() { cliAddress, transport = oldAddress, oldTransport })
+	cliAddress = ""
+	t.Setenv("AGENT_BUS_ADDR", addr)
+	t.Setenv("AGENT_BUS_TOKEN", "")
+	transport = sync.OnceValues(connect)
+}
 
 // secretBus serves /config and /secret for one agent; the secret is read from
 // the pointer at every request, and a status other than 200 answers as it.
@@ -27,7 +64,7 @@ func newSecretBus(t *testing.T, name string) *secretBus {
 	b := &secretBus{name: name}
 	b.secret.Store("")
 	b.status.Store(200)
-	srv := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runTestBus(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/secret":
 			if r.URL.Query().Get("name") != b.name {
@@ -45,10 +82,6 @@ func newSecretBus(t *testing.T, name string) *secretBus {
 			w.Write([]byte(`{"id":"r"}`))
 		}
 	}))
-	t.Cleanup(srv.Close)
-	old := transport
-	t.Cleanup(func() { transport = old })
-	transport = func() (*http.Client, string) { return srv.Client(), srv.URL }
 	return b
 }
 

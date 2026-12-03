@@ -19,13 +19,17 @@ import (
 // Older fake-daemon tests do not own the handshake; keep it out of their
 // route/body assertions. Tests below and real-daemon tests use NewServer.
 func protocolTestServer(h http.Handler) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(protocolTestHandler(h))
+}
+
+func protocolTestHandler(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/identity" {
 			io.WriteString(w, `{"protocol":1,"protocol_min":1}`)
 			return
 		}
 		h.ServeHTTP(w, r)
-	}))
+	})
 }
 func cliProtocolTransport(t *testing.T, server *httptest.Server) {
 	old := transport
