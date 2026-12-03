@@ -36,9 +36,13 @@ type Options struct {
 type Process struct {
 	done   chan struct{}
 	cancel context.CancelFunc
+	socket string // a launcher session's own tmux server socket
 
 	err error
 }
+
+// Socket is a launcher session's own tmux server socket.
+func (p *Process) Socket() string { return p.socket }
 
 // Done closes after the session and its resources have been released.
 func (p *Process) Done() <-chan struct{} { return p.done }

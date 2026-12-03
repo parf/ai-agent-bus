@@ -2,10 +2,13 @@ package askaiexec
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -18,15 +21,21 @@ import (
 
 // LauncherOptions names everything a launcher session runs with.
 type LauncherOptions struct {
-	Launcher     string   // the bundled ab-claude, ab-codex or ab-opencode
+	// Command is the launcher by its canonical path and its fixed arguments,
+	// executed as given: the release's agent-bus-ts or a checkout's bun.
+	Command      []string
 	SessionID    string   // Claude's session id, which the runner chooses; empty for Codex and OpenCode
 	Env          []string // the launcher's whole environment, without the bridge and the bus address
 	BusAddress   string   // the person's own account socket, found for them by the runner
 	BridgeSocket string
 	TmuxPath     string
-	TmuxSocket   string
-	TmuxSession  string
-	WorkDir      string // the person's own directory, where the runtime starts
+	// TmuxSocket is the fixed name agent-bus cli attaches to: a link to the
+	// socket of the server this start begins, one of its own each start.
+	TmuxSocket  string
+	TmuxSession string
+	WorkDir     string // the person's own directory, where the runtime starts
+	// Retire is Reset's: a live server the link records is stopped, not refused.
+	Retire bool
 }
 
 // The pane's command holds no value: a command line is world-readable, so
@@ -34,7 +43,7 @@ type LauncherOptions struct {
 // always several arguments, which tmux executes directly, never through a
 // shell; /usr/bin/env gets no assignments.
 func launcherCommand(opts LauncherOptions) []string {
-	argv := []string{"/usr/bin/env", opts.Launcher}
+	argv := append([]string{"/usr/bin/env"}, opts.Command...)
 	if opts.SessionID != "" {
 		argv = append(argv, "--session-id", opts.SessionID)
 	}
@@ -59,8 +68,16 @@ func checkLauncher(opts LauncherOptions, euid int) error {
 	if !sessionName.MatchString(opts.TmuxSession) {
 		return errors.New("invalid Ask AI tmux session name")
 	}
+	if len(opts.Command) < 2 {
+		return errors.New("Ask AI requires the launcher command with its arguments")
+	}
+	for _, arg := range opts.Command[1:] {
+		if arg == "" || strings.ContainsAny(arg, "\r\n\x00;") {
+			return fmt.Errorf("Ask AI launcher argument refused: %q", arg)
+		}
+	}
 	for _, value := range []struct{ label, path string }{
-		{"launcher", opts.Launcher}, {"tmux executable", opts.TmuxPath}, {"bridge socket", opts.BridgeSocket},
+		{"launcher", opts.Command[0]}, {"tmux executable", opts.TmuxPath}, {"bridge socket", opts.BridgeSocket},
 		{"tmux socket", opts.TmuxSocket}, {"working directory", opts.WorkDir}, {"bus socket", opts.BusAddress},
 	} {
 		// tmux reads a trailing ";" in an argument as a command separator.
@@ -73,7 +90,7 @@ func checkLauncher(opts LauncherOptions, euid int) error {
 			return fmt.Errorf("Ask AI launcher environment entry refused: %q", strings.SplitN(kv, "=", 2)[0])
 		}
 	}
-	if err := userDirectory("tmux socket directory", filepath.Dir(opts.TmuxSocket), 0022); err != nil {
+	if err := userDirectory("tmux socket directory", filepath.Dir(opts.TmuxSocket), 0077); err != nil {
 		return err
 	}
 	if opts.TmuxSocket == opts.BridgeSocket {
@@ -98,20 +115,40 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	if err := checkLauncher(opts, euid); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	connection := tmuxSession{program: opts.TmuxPath, socket: opts.TmuxSocket, work: opts.WorkDir}
 	start, stop := context.WithTimeout(ctx, startupWait)
 	defer stop()
-	// A fresh server on the session's own socket, so the launcher's
-	// environment is the server's. A server already there is not this
-	// start's: it is refused, never stopped or reused.
-	if live, err := connection.serverWithin(start, time.Second); err != nil {
-		cancel()
+	// The server the link records may still be live: it is not this start's,
+	// so it is refused, unless Reset retires it. A dead one's socket goes.
+	dir := filepath.Dir(opts.TmuxSocket)
+	previous, err := recordedSocket(opts.TmuxSocket)
+	if err != nil {
 		return nil, err
-	} else if live {
-		cancel()
-		return nil, ErrSessionRunning
 	}
+	if previous != "" {
+		old := tmuxSession{program: opts.TmuxPath, socket: previous, work: opts.WorkDir}
+		live, err := old.serverWithin(start, time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if live && !opts.Retire {
+			return nil, ErrSessionRunning
+		}
+		if live {
+			if err := old.closeServer(); err != nil {
+				return nil, err
+			}
+		}
+		if previous != opts.TmuxSocket {
+			_ = os.Remove(previous)
+		}
+	}
+	// A server of its own on a socket of its own, so the launcher's
+	// environment is that server's and no other server shares it.
+	var name [4]byte
+	rand.Read(name[:])
+	own := filepath.Join(dir, fmt.Sprintf("tmux-%x.sock", name))
+	ctx, cancel := context.WithCancel(ctx)
+	connection := tmuxSession{program: opts.TmuxPath, socket: own, work: opts.WorkDir}
 	argv := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.TmuxSession, "-c", opts.WorkDir},
 		launcherCommand(opts)...)
 	out, err := connection.runEnv(start, launcherEnv(opts), argv...)
@@ -131,13 +168,57 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 		cancel()
 		return nil, ErrSessionRunning
 	}
-	process := &Process{done: make(chan struct{}), cancel: cancel}
+	// Record the server under the fixed name, atomically.
+	link := filepath.Join(dir, fmt.Sprintf(".tmux-link-%x", name))
+	if err := os.Symlink(own, link); err == nil {
+		err = os.Rename(link, opts.TmuxSocket)
+	}
+	if err != nil {
+		_ = os.Remove(link)
+		_ = connection.closeServer()
+		cancel()
+		return nil, fmt.Errorf("recording the Ask AI tmux socket: %w", err)
+	}
+	process := &Process{done: make(chan struct{}), cancel: cancel, socket: own}
 	go func() {
 		connection.wait(ctx)
-		process.finish(connection.closeServer())
+		err := connection.closeServer()
+		// Only this start's own socket, and the record only while it names it.
+		if target, rerr := os.Readlink(opts.TmuxSocket); rerr == nil && target == own {
+			_ = os.Remove(opts.TmuxSocket)
+		}
+		_ = os.Remove(own)
+		process.finish(err)
 	}()
 	return process, nil
 }
+
+// recordedSocket is the server socket the fixed name records: a link's
+// target in the same directory, the name itself when an older start left a
+// socket there, or "" when there is none.
+func recordedSocket(fixed string) (string, error) {
+	info, err := os.Lstat(fixed)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", err
+	case info.Mode()&os.ModeSocket != 0:
+		return fixed, nil
+	case info.Mode()&os.ModeSymlink == 0:
+		return "", fmt.Errorf("Ask AI tmux socket %s is neither a socket nor a link to one", fixed)
+	}
+	target, err := os.Readlink(fixed)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Dir(target) != filepath.Dir(fixed) || !recordedName.MatchString(filepath.Base(target)) {
+		return "", fmt.Errorf("Ask AI tmux socket %s links outside its own directory", fixed)
+	}
+	return target, nil
+}
+
+var recordedName = regexp.MustCompile(`^tmux-[0-9a-f]{8}\.sock$`)
 
 // ErrSessionRunning: the Ask AI tmux socket already has a live server.
 var ErrSessionRunning = errors.New("an Ask AI session is already running; Reset ends it")

@@ -16,13 +16,13 @@ import (
 )
 
 func TestLauncherCommandCarriesNoValueAndTheEnvironmentCarriesTheBridge(t *testing.T) {
-	opts := LauncherOptions{Launcher: "/opt/agent-bus/launchers/ab-codex", Env: []string{"HOME=/home/pat", "OPENAI_API_KEY=sk-secret"},
+	opts := LauncherOptions{Command: []string{"/opt/agent-bus/agent-bus-ts", "launcher", "codex"}, Env: []string{"HOME=/home/pat", "OPENAI_API_KEY=sk-secret"},
 		BridgeSocket: "/run/user/1000/b.sock", BusAddress: "/run/agent-bus/user-pat.sock"}
-	if got := launcherCommand(opts); !slices.Equal(got, []string{"/usr/bin/env", opts.Launcher}) {
+	if got := launcherCommand(opts); !slices.Equal(got, []string{"/usr/bin/env", "/opt/agent-bus/agent-bus-ts", "launcher", "codex"}) {
 		t.Fatalf("Codex launcher command = %q", got)
 	}
-	opts.Launcher, opts.SessionID = "/opt/agent-bus/launchers/ab-claude", "72300000-0000-4000-8000-000000000005"
-	if got := launcherCommand(opts); !slices.Equal(got, []string{"/usr/bin/env", opts.Launcher, "--session-id", opts.SessionID}) {
+	opts.Command, opts.SessionID = []string{"/opt/agent-bus/agent-bus-ts", "launcher", "claude"}, "72300000-0000-4000-8000-000000000005"
+	if got := launcherCommand(opts); !slices.Equal(got, []string{"/usr/bin/env", "/opt/agent-bus/agent-bus-ts", "launcher", "claude", "--session-id", opts.SessionID}) {
 		t.Fatalf("Claude launcher command = %q", got)
 	}
 	want := []string{"HOME=/home/pat", "OPENAI_API_KEY=sk-secret", "AGENT_BUS_ASK_AI_BRIDGE=/run/user/1000/b.sock", "AGENT_BUS_ADDR=/run/agent-bus/user-pat.sock"}
@@ -64,7 +64,7 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 	t.Setenv("AGENT_BUS_TOKEN", "runner-only")
 	const session = "72300000-0000-4000-8000-000000000005"
 	const secret = "PROVIDER_KEY=sk-never-in-argv"
-	opts := LauncherOptions{Launcher: launcher, SessionID: session, Env: []string{"HOME=" + home, "PATH=/usr/bin:/bin", "REPORT=" + report, secret},
+	opts := LauncherOptions{Command: []string{launcher, "launcher", "claude"}, SessionID: session, Env: []string{"HOME=" + home, "PATH=/usr/bin:/bin", "REPORT=" + report, secret},
 		BusAddress: filepath.Join(run, "user-pat.sock"), BridgeSocket: bridge, TmuxPath: tmux, TmuxSocket: filepath.Join(run, "tmux.sock"),
 		TmuxSession: "launcher-test", WorkDir: home}
 	hasOn := func(socket, name string) bool {
@@ -88,8 +88,9 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 		{"a root runner", "never starts a session as root", 0, func(*LauncherOptions) {}},
 		{"the runner's bus credential", "environment entry refused", os.Geteuid(), func(o *LauncherOptions) { o.Env = append(slices.Clip(o.Env), "AGENT_BUS_TOKEN=x") }},
 		{"a session ID that is not one", "session ID", os.Geteuid(), func(o *LauncherOptions) { o.SessionID = "--dangerously-skip-permissions" }},
-		{"a relative launcher", "launcher requires an absolute", os.Geteuid(), func(o *LauncherOptions) { o.Launcher = "ab-claude" }},
-		{"a path tmux would split", "launcher requires an absolute", os.Geteuid(), func(o *LauncherOptions) { o.Launcher = launcher + ";" }},
+		{"a relative launcher", "launcher requires an absolute", os.Geteuid(), func(o *LauncherOptions) { o.Command = []string{"agent-bus-ts", "launcher", "claude"} }},
+		{"a path tmux would split", "launcher requires an absolute", os.Geteuid(), func(o *LauncherOptions) { o.Command = []string{launcher + ";", "launcher", "claude"} }},
+		{"an argument tmux would split", "launcher argument refused", os.Geteuid(), func(o *LauncherOptions) { o.Command = []string{launcher, "launcher;", "claude"} }},
 	} {
 		refused := opts
 		refusal.change(&refused)
@@ -146,13 +147,19 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 	if _, err := os.Stat(report); err == nil {
 		t.Fatal("a start over a live server ran the launcher in it")
 	}
-	if err := exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "kill-server").Run(); err != nil {
-		t.Fatal(err)
-	}
+	// Reset retires the surviving server and starts.
+	opts.Retire = true
 
 	process, err := launchLauncher(ctx, opts, os.Geteuid())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Reset's start over the surviving server: %v", err)
+	}
+	if hasOn(opts.TmuxSocket, "theirs") {
+		t.Fatal("Reset left the surviving server running")
+	}
+	opts.Retire = false
+	if target, err := os.Readlink(opts.TmuxSocket); err != nil || target != process.Socket() || filepath.Dir(target) != run {
+		t.Fatalf("the fixed name records %q (%v), want this start's own socket %q", target, err, process.Socket())
 	}
 	var data []byte
 	for data == nil {
@@ -171,7 +178,7 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 	if len(parts) != 3 {
 		t.Fatalf("launcher report = %q", data)
 	}
-	if args := strings.Split(parts[0], "\n"); !slices.Equal(args, []string{"--session-id", session}) {
+	if args := strings.Split(parts[0], "\n"); !slices.Equal(args, []string{"launcher", "claude", "--session-id", session}) {
 		t.Errorf("launcher arguments = %q", args)
 	}
 	env := strings.Split(parts[1], "\n")
@@ -200,10 +207,44 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 			}
 		}
 	}
+	// A later start is refused while this one's server is live; the launcher never runs again.
+	if err := os.Remove(report); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := launchLauncher(ctx, opts, os.Geteuid()); !errors.Is(err, ErrSessionRunning) {
+		if err == nil {
+			again.Close()
+		}
+		t.Fatalf("a start while the recorded server is live = %v, want %v", err, ErrSessionRunning)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := os.Stat(report); err == nil {
+		t.Fatal("a refused start ran the launcher")
+	}
+	// Close stops only this start's own server: here the fixed name has come
+	// to record another server, which stays.
+	newer := filepath.Join(run, "tmux-0badc0de.sock")
+	if out, err := exec.Command(tmux, "-f", "/dev/null", "-S", newer, "new-session", "-d", "-s", "newer", "sleep", "30").CombinedOutput(); err != nil {
+		t.Fatalf("starting the newer server: %v (%s)", err, out)
+	}
+	t.Cleanup(func() { exec.Command(tmux, "-S", newer, "kill-server").Run() })
+	if err := os.Remove(opts.TmuxSocket); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(newer, opts.TmuxSocket); err != nil {
+		t.Fatal(err)
+	}
+	own := process.Socket()
 	if err := process.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if has() {
+	if hasOn(own, opts.TmuxSession) {
 		t.Error("the tmux session outlived its stop")
+	}
+	if !hasOn(newer, "newer") {
+		t.Error("closing the session stopped a server it did not begin")
+	}
+	if target, _ := os.Readlink(opts.TmuxSocket); target != newer {
+		t.Errorf("closing the session changed a record it no longer owned: %q", target)
 	}
 }

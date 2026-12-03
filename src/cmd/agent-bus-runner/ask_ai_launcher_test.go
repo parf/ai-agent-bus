@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/user"
@@ -53,18 +54,37 @@ func TestAskAIOpenTakesTodaysPathUnlessTheLauncherSwitchIsExactlyOne(t *testing.
 	}
 }
 
-// A directory tree for the chain checks: every directory root-owned 0755
-// unless the test says otherwise.
+// A file tree for the program and chain checks: an entry is a file or a
+// directory with its owner and mode; any other ancestor of an entry is a
+// root-owned 0755 directory, and anything else does not exist.
 type fakeDirs map[string]struct {
 	owner int
 	mode  fs.FileMode
 }
 
-func (f fakeDirs) stat(dir string) (int, fs.FileMode, error) {
-	if d, ok := f[dir]; ok {
+func (f fakeDirs) stat(path string) (int, fs.FileMode, error) {
+	if d, ok := f[path]; ok {
 		return d.owner, d.mode, nil
 	}
-	return 0, fs.ModeDir | 0o755, nil
+	for entry := range f {
+		if path == "/" || strings.HasPrefix(entry, path+"/") {
+			return 0, fs.ModeDir | 0o755, nil
+		}
+	}
+	return -1, 0, fs.ErrNotExist
+}
+
+// resolve follows the test's links, and finds only what the tree holds.
+func (f fakeDirs) resolver(links map[string]string) func(string) (string, error) {
+	return func(path string) (string, error) {
+		if target, ok := links[path]; ok {
+			path = target
+		}
+		if _, _, err := f.stat(path); err != nil {
+			return "", err
+		}
+		return path, nil
+	}
 }
 
 func TestAskAIRefusesADirectoryAnotherLoginCanChange(t *testing.T) {
@@ -91,101 +111,195 @@ func TestAskAIRefusesADirectoryAnotherLoginCanChange(t *testing.T) {
 			t.Errorf("%s: refusal = %v, want it to name %q", dir, err, want)
 		}
 	}
-	kept := askAITrustedPath([]string{"/home/alice/.local/bin", "/srv/shared/bin", "/opt/world", "/home/bob/bin", "/usr/bin", "/missing"}, me,
-		func(dir string) (string, error) {
-			if dir == "/missing" {
-				return "", fs.ErrNotExist
-			}
-			return dir, nil
-		}, dirs.stat)
-	if want := []string{"/home/alice/.local/bin", "/usr/bin"}; !slices.Equal(kept, want) {
-		t.Fatalf("launcher PATH = %q, want %q", kept, want)
-	}
 }
 
-func TestAskAIRefusesAProgramTheLaunchWouldRunFromAnotherLoginsReach(t *testing.T) {
+func TestAskAIRunsAProgramOnlyByItsCheckedCanonicalPath(t *testing.T) {
 	const me = 1000
 	exe := fs.FileMode(0o755)
 	files := fakeDirs{
-		"/usr/bin/readlink":      {0, exe},
-		"/usr/bin/dirname":       {0, exe},
-		"/home/alice/bin/claude": {me, exe},
-		"/home/alice/bin/notes":  {me, 0o644},
-		"/srv/bob/claude":        {1001, exe},
-		"/srv/open/claude":       {me, exe},
-		"/srv/open":              {0, fs.ModeDir | 0o777},
-		"/home/alice/bin/codex":  {me, 0o775},
+		"/usr/bin/tmux": {0, exe},
+		"/home/alice/.local/share/claude/versions/2/claude": {me, exe},
+		"/home/alice/bin/notes":                             {me, 0o644},
+		"/home/alice/bin/codex":                             {me, 0o775},
+		"/home/alice/bin/mine":                              {me, 0o700},
+		"/opt/root-only/tool":                               {0, 0o700},
+		"/srv/bob/claude":                                   {1001, exe},
+		"/srv/open":                                         {0, fs.ModeDir | 0o777},
+		"/srv/open/claude":                                  {me, exe},
 	}
-	links := map[string]string{"/home/alice/bin/evil": "/srv/bob/claude", "/home/alice/bin/loose": "/srv/open/claude"}
-	resolve := func(path string) (string, error) {
-		if target, ok := links[path]; ok {
-			return target, nil
-		}
-		if _, ok := files[path]; ok {
-			return path, nil
-		}
-		return "", fs.ErrNotExist
-	}
-	path := []string{"/usr/bin", "/home/alice/bin"}
-	if err := askAICheckTools(path, []string{"readlink", "dirname", "claude", "absent", "notes"}, me, resolve, files.stat); err != nil {
-		t.Fatalf("the person's own programs were refused: %v", err)
-	}
-	for name, want := range map[string]string{
-		"evil":  "evil at /home/alice/bin/evil: /srv/bob/claude is owned by uid 1001, not by you or root",
-		"loose": "loose at /home/alice/bin/loose: /srv/open is writable by group or others",
-		"codex": "codex at /home/alice/bin/codex: /home/alice/bin/codex is writable by group or others",
+	resolve := files.resolver(map[string]string{
+		// The person's tool directory holds a link: the launch gets its target.
+		"/home/alice/.local/bin/claude": "/home/alice/.local/share/claude/versions/2/claude",
+		"/home/alice/bin/evil":          "/srv/bob/claude",
+		"/home/alice/bin/loose":         "/srv/open/claude",
+	})
+	for path, want := range map[string]string{
+		"/usr/bin/tmux":                 "/usr/bin/tmux",
+		"/home/alice/.local/bin/claude": "/home/alice/.local/share/claude/versions/2/claude",
+		"/home/alice/bin/mine":          "/home/alice/bin/mine",
 	} {
-		if err := askAICheckTools(path, []string{name}, me, resolve, files.stat); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: refusal = %v, want %q", name, err, want)
+		if got, err := askAIProgram(path, me, true, resolve, files.stat); err != nil || got != want {
+			t.Errorf("%s = %q, %v; want %q", path, got, err, want)
+		}
+	}
+	// A script the launcher's interpreter reads needs no execute bit.
+	if _, err := askAIProgram("/home/alice/bin/notes", me, false, resolve, files.stat); err != nil {
+		t.Errorf("a script that is only read was refused: %v", err)
+	}
+	for path, want := range map[string]string{
+		"claude":                "claude is not an absolute path",
+		"/home/alice/bin/evil":  "/srv/bob/claude is owned by uid 1001, not by you or root",
+		"/home/alice/bin/loose": "/srv/open is writable by group or others",
+		"/home/alice/bin/codex": "/home/alice/bin/codex is writable by group or others",
+		"/home/alice/bin/notes": "/home/alice/bin/notes is not executable by you",
+		"/opt/root-only/tool":   "/opt/root-only/tool is not executable by you",
+		"/home/alice/bin":       "/home/alice/bin is not a regular file",
+		"/home/alice/bin/gone":  "/home/alice/bin/gone cannot be resolved",
+	} {
+		if _, err := askAIProgram(path, me, true, resolve, files.stat); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: refusal = %v, want %q", path, err, want)
 		}
 	}
 }
 
-func TestAskAIRefusesALauncherInADirectoryAnotherLoginCanChange(t *testing.T) {
-	root := shortAskAIBase(t)
-	if err := os.MkdirAll(filepath.Join(root, "release", "launchers"), 0o755); err != nil {
-		t.Fatal(err)
+// The person's machine as askAILaunchFor sees it: a release and a checkout,
+// each with the ab-* scripts beside the launcher, and the runtimes.
+func askAILaunchTree(me int) (fakeDirs, map[string]string) {
+	exe, read := fs.FileMode(0o755), fs.FileMode(0o644)
+	return fakeDirs{
+			"/opt/agent-bus/bin/agent-bus-runner":           {0, exe},
+			"/opt/agent-bus/bin/agent-bus-ts":               {0, exe},
+			"/opt/agent-bus/bin/launchers/ab-claude":        {0, exe},
+			"/home/alice":                                   {me, fs.ModeDir | 0o700},
+			"/home/alice/src":                               {me, fs.ModeDir | 0o755},
+			"/home/alice/src/ab":                            {me, fs.ModeDir | 0o755},
+			"/home/alice/src/ab/src":                        {me, fs.ModeDir | 0o755},
+			"/home/alice/src/ab/src/go.mod":                 {me, read},
+			"/home/alice/src/ab/src/agent-bus-runner":       {me, exe},
+			"/home/alice/src/ab/src/agent-bus-ts":           {me, exe},
+			"/home/alice/src/ab/src/launchers":              {me, fs.ModeDir | 0o755},
+			"/home/alice/src/ab/src/launchers/launcher.ts":  {me, read},
+			"/home/alice/src/ab/src/launchers/ab-codex":     {me, exe},
+			"/home/alice/.bun/bin/bun":                      {me, exe},
+			"/home/alice/.local/share/claude/versions/2/cl": {me, exe},
+			"/usr/lib/node_modules/codex/bin/codex.js":      {0, exe},
+			"/srv/bob/opencode":                             {1001, exe},
+		}, map[string]string{
+			"/home/alice/.local/bin/claude": "/home/alice/.local/share/claude/versions/2/cl",
+			"/usr/bin/codex":                "/usr/lib/node_modules/codex/bin/codex.js",
+			"/usr/bin/opencode":             "/srv/bob/opencode",
+		}
+}
+
+// lookPath as the runner's own: an absolute candidate is taken if it exists,
+// a name is found among the links the tree puts on PATH.
+func askAILookPath(files fakeDirs, links map[string]string) func(string) (string, error) {
+	return func(name string) (string, error) {
+		candidates := []string{name}
+		if !filepath.IsAbs(name) {
+			candidates = []string{"/usr/bin/" + name}
+		}
+		for _, c := range candidates {
+			if _, ok := links[c]; ok {
+				return c, nil
+			}
+			if _, _, err := files.stat(c); err == nil {
+				return c, nil
+			}
+		}
+		return "", fs.ErrNotExist
 	}
-	exe, launcher := filepath.Join(root, "release", "agent-bus-runner"), filepath.Join(root, "release", "launchers", "ab-claude")
-	for _, file := range []string{exe, launcher} {
-		if err := os.WriteFile(file, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
+}
+
+func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *testing.T) {
+	const me = 1000
+	files, links := askAILaunchTree(me)
+	resolve, look := files.resolver(links), askAILookPath(files, links)
+	for _, c := range []struct {
+		exe, runtime string
+		command      []string
+		binary       string
+	}{
+		{"/opt/agent-bus/bin/agent-bus-runner", "claude", []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"},
+			"/home/alice/.local/share/claude/versions/2/cl"},
+		// A checkout runs launcher.ts with bun, even where a built agent-bus-ts sits beside it.
+		{"/home/alice/src/ab/src/agent-bus-runner", "codex", []string{"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", "codex"},
+			"/usr/lib/node_modules/codex/bin/codex.js"},
+	} {
+		got, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, look, resolve, files.stat)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.exe, c.runtime, err)
+		}
+		if !slices.Equal(got.command, c.command) || got.runtime != c.binary {
+			t.Fatalf("%s %s = %q running %q; want %q running %q", c.exe, c.runtime, got.command, got.runtime, c.command, c.binary)
+		}
+		for _, arg := range got.command {
+			if strings.Contains(arg, "/launchers/ab-") {
+				t.Fatalf("the launch runs an ab-* script: %q", got.command)
+			}
 		}
 	}
-	trusted := fakeDirs{}
-	if got, err := askAILauncherPath("claude", os.Geteuid(), exe, trusted.stat); err != nil || got != launcher {
-		t.Fatalf("launcher = %q, %v", got, err)
-	}
-	unsafe := fakeDirs{filepath.Join(root, "release"): {os.Geteuid(), fs.ModeDir | 0o775}}
-	want := filepath.Join(root, "release") + " is writable by group or others"
-	if _, err := askAILauncherPath("claude", os.Geteuid(), exe, unsafe.stat); err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("a launcher under a group-writable directory = %v, want a refusal naming %q", err, want)
+	for _, c := range []struct {
+		name, exe, runtime, want string
+		files                    fakeDirs
+		hidden                   string // a program the runner's lookup does not find
+	}{
+		{"a runtime another login owns", "/opt/agent-bus/bin/agent-bus-runner", "opencode",
+			"Ask AI refuses OpenCode: /srv/bob/opencode is owned by uid 1001", nil, ""},
+		{"no runtime", "/opt/agent-bus/bin/agent-bus-runner", "codex", "Install Codex (codex)", nil, "codex"},
+		{"a runner under a directory another login can change", "/opt/agent-bus/bin/agent-bus-runner", "claude",
+			"Ask AI refuses this runner's own installation: /opt/agent-bus is writable by group or others",
+			fakeDirs{"/opt/agent-bus": {0, fs.ModeDir | 0o775}}, ""},
+		{"a checkout's launcher another login can change", "/home/alice/src/ab/src/agent-bus-runner", "claude",
+			"Ask AI refuses the launcher: /home/alice/src/ab/src/launchers/launcher.ts is writable by group or others",
+			fakeDirs{"/home/alice/src/ab/src/launchers/launcher.ts": {me, 0o664}}, ""},
+		{"a checkout without bun", "/home/alice/src/ab/src/agent-bus-runner", "claude", "Install bun", nil, "bun"},
+	} {
+		tree := fakeDirs{}
+		maps.Copy(tree, files)
+		maps.Copy(tree, c.files)
+		lookAt := askAILookPath(tree, links)
+		if c.hidden != "" {
+			lookAt = func(name string) (string, error) {
+				if filepath.Base(name) == c.hidden {
+					return "", fs.ErrNotExist
+				}
+				return askAILookPath(tree, links)(name)
+			}
+		}
+		_, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, lookAt, tree.resolver(links), tree.stat)
+		var prerequisite *askai.Prerequisite
+		if !errors.As(err, &prerequisite) || !strings.Contains(prerequisite.Hint, c.want) {
+			t.Errorf("%s: %v, want a prerequisite naming %q", c.name, err, c.want)
+		}
 	}
 }
 
 func TestAskAILauncherGetsThePersonsEnvironmentWithoutTheRunnersCredential(t *testing.T) {
-	env := askAILauncherEnv([]string{
-		"PATH=/usr/bin:/srv/shared/bin:/bin", "HOME=/elsewhere", "USER=other", "AGENT_BUS_TOKEN=runner-secret", "AGENT_BUS_ADDR=/run/agent-bus/bus.sock",
-		"ASK_AI_PROPOSAL_AUTH=Bearer stale", "NOTIFY_SOCKET=/run/systemd/notify", "INVOCATION_ID=x", "CLAUDE_BIN=/srv/other/claude",
-		"XDG_RUNTIME_DIR=/run/user/1000", "CLAUDE_CONFIG_DIR=/home/alice/.claude-work", "LANG=en_US.UTF-8",
-	}, "/home/alice", "alice", 1000, func(dir string) (string, error) {
-		// The person's tool directory is a link; PATH gets what it was checked as.
-		if dir == "/home/alice/.local/bin" {
-			return "/data/alice/bin", nil
-		}
-		return dir, nil
-	}, fakeDirs{"/srv/shared": {0, fs.ModeDir | 0o775}}.stat)
-	for _, gone := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_ADDR", "ASK_AI_PROPOSAL_AUTH", "NOTIFY_SOCKET", "INVOCATION_ID", "CLAUDE_BIN"} {
+	environ := []string{
+		"PATH=/home/alice/bin:/srv/shared/bin:/usr/bin", "HOME=/elsewhere", "USER=other", "AGENT_BUS_TOKEN=runner-secret",
+		"AGENT_BUS_ADDR=/run/agent-bus/bus.sock", "ASK_AI_PROPOSAL_AUTH=Bearer stale", "NOTIFY_SOCKET=/run/systemd/notify", "INVOCATION_ID=x",
+		"CLAUDE_BIN=/srv/other/claude", "OPENCODE_BIN=opencode", "KITTY_WINDOW_ID=3", "KONSOLE_DBUS_SERVICE=:1.2", "TMUX=/tmp/tmux-1000/default,1,0",
+		"TMUX_PANE=%1", "XDG_RUNTIME_DIR=/run/user/1000", "CLAUDE_CONFIG_DIR=/home/alice/.claude-work", "LANG=en_US.UTF-8",
+	}
+	env := askAILauncherEnv(environ, "/home/alice", "alice", "linux")
+	for _, gone := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_ADDR", "ASK_AI_PROPOSAL_AUTH", "NOTIFY_SOCKET", "INVOCATION_ID",
+		"CLAUDE_BIN", "OPENCODE_BIN", "KITTY_WINDOW_ID", "KONSOLE_DBUS_SERVICE", "TMUX", "TMUX_PANE"} {
 		if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, gone+"=") }) {
 			t.Fatalf("%s reached the launcher: %q", gone, env)
 		}
 	}
 	for _, kept := range []string{"XDG_RUNTIME_DIR=/run/user/1000", "CLAUDE_CONFIG_DIR=/home/alice/.claude-work", "LANG=en_US.UTF-8",
-		"HOME=/home/alice", "USER=alice", "LOGNAME=alice", "TERM=xterm-256color",
-		"PATH=/data/alice/bin:/home/alice/.bun/bin:/usr/bin:/bin"} {
+		"HOME=/home/alice", "USER=alice", "LOGNAME=alice", "TERM=xterm-256color", "PATH=/usr/bin:/bin"} {
 		if !slices.Contains(env, kept) {
 			t.Fatalf("%s missing from the launcher environment %q", kept, env)
 		}
+	}
+	if paths := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return !strings.HasPrefix(kv, "PATH=") }); len(paths) != 1 {
+		t.Fatalf("the launcher environment has PATH %q", paths)
+	}
+	if darwin := askAILauncherEnv(environ, "/Users/alice", "alice", "darwin"); !slices.Contains(darwin, "PATH=/usr/bin:/bin:/usr/sbin:/sbin") {
+		t.Fatalf("macOS launcher environment %q", darwin)
 	}
 	if got := askAIClaudeProfile(env, "/home/alice"); got != "/home/alice/.claude-work" {
 		t.Fatalf("Claude profile = %q", got)
@@ -235,6 +349,7 @@ type fakeLauncherProcess struct {
 }
 
 func (p *fakeLauncherProcess) Done() <-chan struct{} { return p.done }
+func (p *fakeLauncherProcess) Socket() string        { return "" }
 func (p *fakeLauncherProcess) Close() error {
 	p.once.Do(func() { p.closed.Store(true); close(p.done) })
 	return nil
@@ -302,7 +417,7 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	defer cancel()
 	var started *askai.Session
 	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Launcher: "/opt/ab-claude", WorkDir: base}, base, launch, peer)
+		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, WorkDir: base}, base, launch, peer)
 		started = s
 		return s, err
 	}, nil)
@@ -367,7 +482,7 @@ func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testi
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Launcher: "/opt/ab-codex", WorkDir: base}, base, launch, peer)
+		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, base, launch, peer)
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})

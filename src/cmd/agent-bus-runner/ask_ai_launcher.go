@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -50,23 +50,6 @@ func askAILauncherRuntime(selected string) (string, error) {
 		return selected, nil
 	}
 	return "", &askai.Prerequisite{Hint: "Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode."}
-}
-
-// The launcher installed with this runner: <dir>/launchers/ab-<runtime> in a
-// release and in a checkout alike. It and every directory above it must be
-// beyond any other login's reach.
-func askAILauncherPath(runtime string, uid int, exe string, stat askAIDirStat) (string, error) {
-	exe, err := filepath.EvalSymlinks(exe)
-	if err == nil {
-		var path string
-		if path, err = resolveAskAIExecutable(filepath.Join(filepath.Dir(exe), "launchers", "ab-"+runtime)); err == nil {
-			if err := askAIUnsafeDir(filepath.Dir(path), uid, stat); err != nil {
-				return "", &askai.Prerequisite{Hint: "Ask AI refuses the launcher ab-" + runtime + ": " + err.Error()}
-			}
-			return path, nil
-		}
-	}
-	return "", &askai.Prerequisite{Hint: "Install the AgentBus launchers alongside this user-account runner to enable Ask AI: ab-" + runtime + " was not found or is not protected from other writers."}
 }
 
 // askAIStatDir reports a directory's owner and mode, following links.
@@ -113,107 +96,134 @@ func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
 	return nil
 }
 
-// askAITrustedPath keeps the PATH directories that resolve to a directory
-// only the person or root can change: anything else would run another
-// login's program as the person. It keeps the checked, resolved directory,
-// so no link can be pointed elsewhere after the check.
-func askAITrustedPath(dirs []string, uid int, resolve func(string) (string, error), stat askAIDirStat) []string {
-	var kept []string
-	for _, dir := range dirs {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		resolved, err := resolve(dir)
-		if err != nil || slices.Contains(kept, resolved) {
-			continue
-		}
-		if err := askAIUnsafeDir(resolved, uid, stat); err != nil {
-			log.Printf("Ask AI leaves %s off the launcher's PATH: %v", dir, err)
-			continue
-		}
-		kept = append(kept, resolved)
+// askAIProgram is one program a launch runs, resolved by the runner to its
+// canonical file and checked: a regular file owned by root or the person,
+// not writable by group or others, under a directory chain no other login can
+// change, and executable by the person when it is run. The launch gets this
+// canonical path and runs it as given, so no link or name is followed later.
+func askAIProgram(path string, uid int, run bool, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("%s is not an absolute path", path)
 	}
-	return kept
+	canonical, err := resolve(path)
+	if err != nil {
+		return "", fmt.Errorf("%s cannot be resolved: %v", path, err)
+	}
+	owner, mode, err := stat(canonical)
+	perm := mode.Perm()
+	switch {
+	case err != nil:
+		err = fmt.Errorf("%s cannot be checked: %v", canonical, err)
+	case !mode.IsRegular():
+		err = fmt.Errorf("%s is not a regular file", canonical)
+	case owner != 0 && owner != uid:
+		err = fmt.Errorf("%s is owned by uid %d, not by you or root", canonical, owner)
+	case perm&0o022 != 0:
+		err = fmt.Errorf("%s is writable by group or others (mode %#o)", canonical, perm)
+	case run && (owner == uid && perm&0o100 == 0 || owner != uid && perm&0o011 == 0):
+		err = fmt.Errorf("%s is not executable by you", canonical)
+	default:
+		err = askAIUnsafeDir(filepath.Dir(canonical), uid, stat)
+	}
+	if err != nil {
+		return "", err
+	}
+	return canonical, nil
 }
 
-// The programs a launcher start runs by name: the launcher script's own
-// tools, the launcher's, and the runtime.
-var askAILauncherTools = []string{"readlink", "dirname", "id", "git", "ps", "lsof"}
-
-// askAICheckTools finds each program as the launch will, the first
-// executable in dirs, and refuses one whose file or directory chain another
-// login could change: a trusted directory can still hold a link to anything.
-func askAICheckTools(dirs, names []string, uid int, resolve func(string) (string, error), stat askAIDirStat) error {
-	for _, name := range names {
-		for _, dir := range dirs {
-			candidate := filepath.Join(dir, name)
-			resolved, err := resolve(candidate)
-			if err != nil {
-				continue
-			}
-			owner, mode, err := stat(resolved)
-			if err != nil || !mode.IsRegular() || mode.Perm()&0o111 == 0 {
-				continue
-			}
-			switch {
-			case owner != 0 && owner != uid:
-				err = fmt.Errorf("%s is owned by uid %d, not by you or root", resolved, owner)
-			case mode.Perm()&0o022 != 0:
-				err = fmt.Errorf("%s is writable by group or others (mode %#o)", resolved, mode.Perm())
-			default:
-				err = askAIUnsafeDir(filepath.Dir(resolved), uid, stat)
-			}
-			if err != nil {
-				return fmt.Errorf("%s at %s: %v", name, candidate, err)
-			}
-			break
+// askAIFirst is the first candidate that exists, for the runner to resolve:
+// a name the runner looks up itself, never one the launch looks up later.
+func askAIFirst(candidates []string, lookPath func(string) (string, error)) string {
+	for _, candidate := range candidates {
+		if found, err := lookPath(candidate); err == nil && filepath.IsAbs(found) {
+			return found
 		}
 	}
-	return nil
+	return ""
 }
 
-// A release runs its compiled agent-bus-ts; a checkout runs the source with bun.
-func askAILauncherNeedsBun(launcher string) bool {
-	release := filepath.Dir(filepath.Dir(launcher))
-	info, err := os.Stat(filepath.Join(release, "agent-bus-ts"))
-	_, checkout := os.Stat(filepath.Join(release, "go.mod"))
-	return err != nil || info.Mode().Perm()&0o111 == 0 || checkout == nil
+// askAILaunch is what a launcher start runs: the launcher command, by
+// canonical paths, and the runtime the launcher runs as given. A release runs
+// its compiled agent-bus-ts; a checkout runs launcher.ts with bun. The ab-*
+// scripts stay the person's own terminal entry; a launch never runs them.
+type askAILaunch struct {
+	command []string
+	runtime string // the runtime's canonical path
+}
+
+func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (string, error), resolve func(string) (string, error), stat askAIDirStat) (askAILaunch, error) {
+	refuse := func(what string, err error) (askAILaunch, error) {
+		return askAILaunch{}, &askai.Prerequisite{Hint: "Ask AI refuses " + what + ": " + err.Error()}
+	}
+	exe, err := askAIProgram(exe, uid, true, resolve, stat)
+	if err != nil {
+		return refuse("this runner's own installation", err)
+	}
+	dir := filepath.Dir(exe)
+	var launch askAILaunch
+	_, _, checkout := stat(filepath.Join(dir, "go.mod"))
+	if ts, terr := askAIProgram(filepath.Join(dir, "agent-bus-ts"), uid, true, resolve, stat); terr == nil && checkout != nil {
+		launch.command = []string{ts, "launcher", runtime}
+	} else {
+		script, err := askAIProgram(filepath.Join(dir, "launchers", "launcher.ts"), uid, false, resolve, stat)
+		if err != nil {
+			return refuse("the launcher", err)
+		}
+		bunPath := askAIFirst([]string{filepath.Join(home, ".bun", "bin", "bun"), "bun"}, lookPath)
+		if bunPath == "" {
+			return askAILaunch{}, &askai.Prerequisite{Hint: "Install bun to run the Ask AI launcher from this checkout."}
+		}
+		bun, err := askAIProgram(bunPath, uid, true, resolve, stat)
+		if err != nil {
+			return refuse("bun", err)
+		}
+		launch.command = []string{bun, script, runtime}
+	}
+	found := askAIFirst([]string{filepath.Join(home, ".local", "bin", runtime), runtime}, lookPath)
+	name := askAILauncherName(runtime)
+	if found == "" {
+		return askAILaunch{}, &askai.Prerequisite{Hint: "Install " + name + " (" + runtime + ") on your user-account runner to use Ask AI.", Runtime: name}
+	}
+	if launch.runtime, err = askAIProgram(found, uid, true, resolve, stat); err != nil {
+		return refuse(name, err)
+	}
+	return launch, nil
 }
 
 // Process-manager variables that belong to the runner's own service.
 var askAIRunnerOnlyEnv = []string{"NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES", "INVOCATION_ID",
 	"JOURNAL_STREAM", "MANAGERPID", "WATCHDOG_PID", "WATCHDOG_USEC", "SYSTEMD_EXEC_PID"}
 
+// Variables that switch on the launcher's desktop styling (kitty, Konsole and
+// its D-Bus helpers) or point it at another tmux: an Ask AI launch has none.
+var askAIStylingEnv = []string{"KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "KITTY_PID", "KONSOLE_DBUS_SERVICE", "KONSOLE_DBUS_SESSION",
+	"KONSOLE_DBUS_WINDOW", "KONSOLE_VERSION", "TMUX", "TMUX_PANE"}
+
+// askAIFixedPath is the launch's whole PATH: system directories root keeps.
+// Everything else a launch runs is given to it by canonical path.
+func askAIFixedPath(goos string) string {
+	if goos == "darwin" {
+		return "/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	return "/usr/bin:/bin"
+}
+
 // The launcher's environment: the runner's, as the person, without the
 // runner's own bus credential and address, an outer Ask AI session's
-// proposal pair, or its service manager's variables. The person's usual tool
-// directories lead PATH, since a service's PATH lacks them.
-func askAILauncherEnv(environ []string, home, login string, uid int, resolve func(string) (string, error), stat askAIDirStat) []string {
+// proposal pair, a runtime path it did not set, desktop styling, or its
+// service manager's variables; PATH is the fixed system one.
+func askAILauncherEnv(environ []string, home, login, goos string) []string {
 	var env []string
-	path := ""
 	for _, kv := range environ {
-		key, value, ok := strings.Cut(kv, "=")
-		if !ok || strings.HasPrefix(key, "AGENT_BUS_") || key == "CLAUDE_BIN" || key == "CODEX_BIN" || key == "OPENCODE_BIN" || strings.HasPrefix(key, "ASK_AI_") || slices.Contains(askAIRunnerOnlyEnv, key) ||
-			key == "HOME" || key == "USER" || key == "LOGNAME" || strings.ContainsRune(kv, 0) {
-			continue
-		}
-		if key == "PATH" {
-			path = value
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok || strings.HasPrefix(key, "AGENT_BUS_") || strings.HasPrefix(key, "ASK_AI_") || strings.HasSuffix(key, "_BIN") ||
+			slices.Contains(askAIRunnerOnlyEnv, key) || slices.Contains(askAIStylingEnv, key) ||
+			key == "HOME" || key == "USER" || key == "LOGNAME" || key == "PATH" || strings.ContainsRune(kv, 0) {
 			continue
 		}
 		env = append(env, kv)
 	}
-	dirs := filepath.SplitList(path)
-	if len(dirs) == 0 {
-		dirs = []string{"/usr/local/bin", "/usr/bin", "/bin"}
-	}
-	for _, dir := range []string{filepath.Join(home, ".bun", "bin"), filepath.Join(home, ".local", "bin")} {
-		if !slices.Contains(dirs, dir) {
-			dirs = append([]string{dir}, dirs...)
-		}
-	}
-	dirs = askAITrustedPath(dirs, uid, resolve, stat)
-	env = append(env, "HOME="+home, "USER="+login, "LOGNAME="+login, "PATH="+strings.Join(dirs, string(filepath.ListSeparator)))
+	env = append(env, "HOME="+home, "USER="+login, "LOGNAME="+login, "PATH="+askAIFixedPath(goos))
 	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TERM=") }) {
 		env = append(env, "TERM=xterm-256color")
 	}
@@ -239,7 +249,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, err
 	}
-	launcher, err := askAILauncherPath(runtime, uid, exe, askAIStatDir)
+	launch, err := askAILaunchFor(exe, runtime, home, uid, exec.LookPath, filepath.EvalSymlinks, askAIStatDir)
 	if err != nil {
 		return nil, err
 	}
@@ -253,32 +263,16 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
-	environ := os.Environ()
-	env := askAILauncherEnv(environ, home, login, uid, filepath.EvalSymlinks, askAIStatDir)
-	var path []string
-	for _, kv := range env {
-		if value, ok := strings.CutPrefix(kv, "PATH="); ok {
-			path = filepath.SplitList(value)
-		}
-	}
-	tools := slices.Clip(askAILauncherTools)
-	if askAILauncherNeedsBun(launcher) {
-		tools = append(tools, "bun")
-	}
-	// OpenCode's launcher prefers the person's own wrapper wherever PATH is.
-	runtimeDirs := path
-	if runtime == "opencode" {
-		runtimeDirs = append([]string{filepath.Join(home, ".local", "bin")}, path...)
-	}
-	err = askAICheckTools(path, tools, uid, filepath.EvalSymlinks, askAIStatDir)
-	if err == nil {
-		err = askAICheckTools(runtimeDirs, []string{runtime}, uid, filepath.EvalSymlinks, askAIStatDir)
-	}
+	tmux, err := askAIProgram(place.tmux, uid, true, filepath.EvalSymlinks, askAIStatDir)
 	if err != nil {
-		return nil, &askai.Prerequisite{Hint: "Ask AI refuses a program the launch would run: " + err.Error()}
+		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}
+	place.tmux = tmux
+	environ := os.Environ()
+	// The launcher runs this runtime as given (launchers/ask-ai.ts).
+	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime)
 	return launchLauncherAskAI(ctx, uid, place, runtime, askaiexec.LauncherOptions{
-		Launcher: launcher, Env: env, BusAddress: bus, WorkDir: home, TmuxPath: place.tmux,
+		Command: launch.command, Env: env, BusAddress: bus, WorkDir: home, TmuxPath: place.tmux, Retire: askai.Resetting(ctx),
 	}, askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 		proc, err := askaiexec.LaunchLauncher(ctx, opts)
 		if err != nil {
@@ -292,6 +286,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 type askAIProcess interface {
 	Done() <-chan struct{}
 	Close() error
+	Socket() string
 }
 
 // launchLauncherAskAI binds the bridge, starts the launcher, and keeps the
@@ -318,7 +313,9 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	if err := checkAskAIBridgePath(path, place.base); err != nil {
 		return nil, err
 	}
-	if place.maxSocket > 0 && max(len(path), len(tmuxSocket)) > place.maxSocket {
+	// Each start's own tmux socket sits beside the fixed name (askaiexec).
+	own := filepath.Join(parent, "tmux-00000000.sock")
+	if place.maxSocket > 0 && max(len(path), len(tmuxSocket), len(own)) > place.maxSocket {
 		return nil, &askai.Prerequisite{Hint: "Ask AI cannot bind its sockets: the path " + path + " is longer than this system allows."}
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
@@ -372,6 +369,11 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		conn.Close()
 		return nil, err
 	}
+	// The runner speaks to its own server, never to whatever the fixed name records later.
+	serverSocket := proc.Socket()
+	if serverSocket == "" {
+		serverSocket = tmuxSocket
+	}
 	var stop sync.Once
 	session := askai.Runtime{
 		Accept: func() (net.Conn, error) {
@@ -389,11 +391,11 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 				_ = os.RemoveAll(job)
 			})
 		},
-		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, place.tmux, tmuxSocket) },
+		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, place.tmux, serverSocket) },
 	}
 	if runtime == "claude" {
 		session.Preview = askai.ClaudePreview(claudeProfile, opts.WorkDir, sessionID)
-		session.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, place.tmux, tmuxSocket) }
+		session.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, place.tmux, serverSocket) }
 	} else {
 		session.Name = name
 	}
