@@ -66,6 +66,23 @@ out=$(bash ./git-install-agents.sh 2>&1) || { echo "a healthy run failed: $out";
 # A listing over the cap is not compared: one warning naming the person.
 out=$(AB_LIST_CAP=10 bash ./git-install-agents.sh 2>&1) && { echo "an over-cap listing exited 0: $out"; exit 1; }
 [ "$(grep -c '^warning: ' <<<"$out")" = 1 ] && [[ $out == *"warning: alice's user-runner package listing is over 10 bytes; not compared"* ]] || { echo "an over-cap listing was not refused by name: $out"; exit 1; }
+# Both failed listings can leave partial output. Neither may compare it as a package listing.
+cat >"$d/bin/timeout" <<'FAKE'
+#!/bin/bash
+printf '%s\n' 'eventlog partial ./agent.json'
+exit "$LISTING_EXIT"
+FAKE
+chmod +x "$d/bin/timeout"
+for listing_exit in 124 7; do
+  if [ "$listing_exit" = 124 ]; then
+    want="warning: listing alice's user-runner packages timed out; not compared"
+  else
+    want="warning: could not list alice's user-runner packages; not compared"
+  fi
+  rc=0; out=$(PATH="$d/bin:$PATH" LISTING_EXIT="$listing_exit" bash ./git-install-agents.sh 2>&1) || rc=$?
+  [ "$rc" = 1 ] || { echo "listing exit $listing_exit returned $rc, want 1: $out"; exit 1; }
+  [ "$(grep -c '^warning: ' <<<"$out")" = 1 ] && grep -Fxq "$want" <<<"$out" || { echo "listing exit $listing_exit did not give only the expected warning: $out"; exit 1; }
+done
 # Without AB_TEST the seams are ignored: the real unit directory, systemctl, getent and
 # setpriv from PATH (all mocks here), never the listing as the caller.
 mkdir "$d/prod"
