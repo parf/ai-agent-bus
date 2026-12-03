@@ -20,6 +20,7 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-73.4 S3.1 added one-click Web Face confirmation of Ask AI proposals under the visitor’s credential. Landed at `7f3e3c1c`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73.5 S2.1 added Claude job previews, owner-only history and reconnect recovery. Landed at `c406d066`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73.6 S4 added confined Codex and OpenCode sessions, CLI detection and native job previews. Landed at `f98f952e`. Readers `#ab-qa1` and `#ab-qa2`.
+- ✅ T-73 hardening made the profile entries a host sign-in loads runner-owned: read-only in the session and checked before each start. Readers `#ab-qa2` and `#ab-w2a`.
 
 ## Linear
 

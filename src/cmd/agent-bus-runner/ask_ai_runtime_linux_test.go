@@ -229,6 +229,10 @@ test "$CLAUDE_CONFIG_DIR" = /home/ask-ai/.claude
 test ! -e "$CLAUDE_CONFIG_DIR/.credentials.json"
 test ! -e /run/agent-bus
 test -z "${AGENT_BUS_TOKEN:-}"
+# The probe may write Claude's own state and none of the profile sinks.
+if ( : >> "$CLAUDE_CONFIG_DIR/settings.json" ) 2>/dev/null; then exit 3; fi
+if ( : > "$CLAUDE_CONFIG_DIR/plugins/planted" ) 2>/dev/null; then exit 3; fi
+: > "$CLAUDE_CONFIG_DIR/.claude.json"
 printf '%s\n' '{"loggedIn":false}'
 exit 1
 `)
@@ -240,6 +244,32 @@ exit 1
 	profile := filepath.Join(home, ".local", "state", "agent-bus-ask-ai", "claude")
 	if session != nil || err == nil || !strings.Contains(err.Error(), "Sign in to Claude Code") || !strings.Contains(err.Error(), profile) {
 		t.Fatalf("missing dedicated login did not return the sign-in hint: %v", err)
+	}
+	// A later start refuses what an earlier session may have left for the host.
+	for _, plant := range []struct{ file, body, want string }{
+		{"skills/planted/SKILL.md", "planted", "skills/planted/SKILL.md"},
+		{"settings.json", `{"hooks":{}}`, "settings.json"},
+	} {
+		path := filepath.Join(profile, plant.file)
+		kept, _ := os.ReadFile(path)
+		askAISinkFile(t, path, plant.body)
+		if session, err := prepareRunnerAskAI(ctx, home, uid); session != nil || err == nil || !strings.Contains(err.Error(), plant.want) {
+			t.Errorf("a start with a planted %s was not refused by name: %v", plant.file, err)
+		}
+		if plant.file == "settings.json" {
+			askAISinkFile(t, path, string(kept))
+		} else if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if session, err := prepareRunnerAskAI(ctx, home, uid); session != nil || err == nil || !strings.Contains(err.Error(), "Sign in to Claude Code") {
+		t.Fatalf("a cleaned profile did not return to the sign-in hint: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(profile, ".claude.json")); err != nil {
+		t.Errorf("the login probe could not write Claude's own state: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "plugins", "planted")); err == nil {
+		t.Error("the login probe could write into a profile sink")
 	}
 	if data, err := os.ReadFile(ordinary); err != nil || string(data) != "ordinary-profile-sentinel" {
 		t.Fatal("the ordinary Claude profile was changed")

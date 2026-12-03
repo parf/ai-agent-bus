@@ -128,6 +128,9 @@ func prepareNativeAskAI(ctx context.Context, home string, uid int, selected askA
 	if err := checkAskAIProfile(profile, uid); err != nil {
 		return nil, &askai.Prerequisite{Hint: label + "'s dedicated Ask AI profile has an unsafe entry. Review " + profile + ".", Runtime: label}
 	}
+	if err := provisionAskAINativeSinks(selected.runtime, profile, uid); err != nil {
+		return nil, err
+	}
 	entry, err := askAIChannelEntry()
 	if err != nil {
 		return nil, err

@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
 
 const (
@@ -188,7 +190,13 @@ func askAIClaudeLoggedIn(ctx context.Context, claude, profile string) (bool, err
 	for _, path := range []string{"/usr/lib", "/usr/lib64", "/lib", "/lib64"} {
 		args = append(args, "--ro-bind-try", path, path)
 	}
-	args = append(args, "--bind", profile, claudeProfileInside, "--ro-bind", claude, "/opt/ask-ai/claude",
+	// The probe gets the session's view: state writable, sinks read-only.
+	sinks, err := askaiexec.SinkBinds("", profile, claudeProfileInside)
+	if err != nil {
+		return false, err
+	}
+	args = append(append(args, "--bind", profile, claudeProfileInside), sinks...)
+	args = append(args, "--ro-bind", claude, "/opt/ask-ai/claude",
 		"--setenv", "HOME", claudeHomeInside, "--setenv", "CLAUDE_CONFIG_DIR", claudeProfileInside,
 		"--setenv", "PATH", "/usr/bin", "--setenv", "DISABLE_TELEMETRY", "1", "--chdir", claudeHomeInside,
 		"--", "/opt/ask-ai/claude", "auth", "status", "--json")

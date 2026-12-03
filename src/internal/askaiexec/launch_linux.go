@@ -346,9 +346,17 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string, managed port
 	if end < 0 {
 		return nil, errors.New("Ask AI could not locate the shared Bubblewrap command boundary")
 	}
-	env := []string{
+	sinks, err := SinkBinds(opts.Runtime, opts.ClaudeConfigDir, profileInside)
+	if opts.Runtime != "" {
+		sinks, err = nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	env := append(append([]string{
 		"--unshare-user", "--disable-userns", "--clearenv",
 		"--bind", opts.ClaudeConfigDir, profileInside,
+	}, sinks...),
 		"--perms", "0700", "--dir", runtimeInside,
 		"--setenv", "PATH", "/usr/bin:/bin",
 		"--setenv", "HOME", "/home/ask-ai",
@@ -366,9 +374,11 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string, managed port
 		"--setenv", "DISABLE_ERROR_REPORTING", "1",
 		"--setenv", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1",
 		"--setenv", "ENABLE_CLAUDEAI_MCP_SERVERS", "false",
-	}
+	)
 	if opts.Runtime != "" {
-		env = nativeSandboxEnv(opts, work)
+		if env, err = nativeSandboxEnv(opts, work); err != nil {
+			return nil, err
+		}
 	}
 	return slices.Insert(args, end, env...), nil
 }

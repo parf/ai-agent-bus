@@ -145,7 +145,10 @@ credential reads or local socket access.
   supported flow if needed, without mounting the user's whole home or
   sharing Bus keys, profiles, credential helpers or agent sockets. Prove
   login and refresh for each enabled runtime. Surface missing login or
-  unavailable isolation rather than widening the mounts.
+  unavailable isolation rather than widening the mounts. The person signs
+  in on the host against the same directory, so the entries a host run
+  loads as hooks, MCP servers or plugins are runner-owned: read-only in the
+  session and checked before each start.
 - **macOS.** Ask AI runs as the user's ordinary process, without the Linux
   sandbox. Before start, the panel and CLI say plainly that the macOS
   session is unconfined. Prompt injection can act as the signed-in OS user

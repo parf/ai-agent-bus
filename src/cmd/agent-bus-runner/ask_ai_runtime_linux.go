@@ -221,6 +221,17 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	if err := checkAskAIProfile(profile, uid); err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI's dedicated Claude profile contains an unsafe entry. Review the profile at " + profile + "."}
 	}
+	state := filepath.Dir(profile)
+	if err := checkAskAIClaudeSinks(state, profile); err != nil {
+		return nil, err
+	}
+	// The sinks exist, runner-written, before anything runs against the profile.
+	if err := provisionAskAIClaudeSinks(state, profile); err != nil {
+		return nil, fmt.Errorf("provisioning the approved Ask AI plugin: %w", err)
+	}
+	if err := checkAskAIProfile(profile, uid); err != nil {
+		return nil, err
+	}
 	loggedIn, err := askAIClaudeLoggedIn(ctx, claude, profile)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: err.Error()}
@@ -233,12 +244,6 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	}
 	entry, err := askAIChannelEntry()
 	if err != nil {
-		return nil, err
-	}
-	if err := provisionAskAIProfile(profile); err != nil {
-		return nil, fmt.Errorf("provisioning the approved Ask AI plugin: %w", err)
-	}
-	if err := checkAskAIProfile(profile, uid); err != nil {
 		return nil, err
 	}
 	return launchRunnerAskAI(ctx, uid, askaiexec.Options{

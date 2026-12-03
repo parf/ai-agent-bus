@@ -37,7 +37,8 @@ func runtimePaths(opts *Options) (label string, executable *string, profile stri
 }
 
 // Both natives load policy from the trusted adapter. The packed knowledge is
-// read-only, and the only persistent mount is the runtime's dedicated login.
+// read-only, and the only persistent mount is the session root of the
+// runtime's dedicated login, with its sinks read-only.
 func writeNativePolicy(stage string, opts Options) error {
 	if len(opts.Knowledge) == 0 {
 		return errors.New("Ask AI native session requires its knowledge pack")
@@ -52,14 +53,19 @@ func writeNativePolicy(stage string, opts Options) error {
 	return os.WriteFile(filepath.Join(stage, nativePolicy), policy, 0600)
 }
 
-func nativeSandboxEnv(opts Options, work string) []string {
+func nativeSandboxEnv(opts Options, work string) ([]string, error) {
 	in := codexPolicyIn
+	root, inside := SessionRoot(opts.Runtime, opts.NativeProfile), SessionRoot(opts.Runtime, nativeProfile)
 	if opts.Runtime == OpenCode {
 		in = openCodePolicyIn
 	}
-	return []string{
-		"--unshare-user", "--disable-userns", "--clearenv",
-		"--bind", opts.NativeProfile, nativeProfile,
+	sinks, err := SinkBinds(opts.Runtime, root, inside)
+	if err != nil {
+		return nil, err
+	}
+	// The trusted policy goes last: for Codex it covers the config.toml sink.
+	mounts := append([]string{"--unshare-user", "--disable-userns", "--clearenv", "--bind", root, inside}, sinks...)
+	return append(mounts,
 		"--ro-bind", filepath.Join(filepath.Dir(work), nativePolicy), in,
 		"--perms", "0700", "--dir", runtimeInside,
 		"--setenv", "PATH", "/usr/bin:/bin",
@@ -68,5 +74,5 @@ func nativeSandboxEnv(opts Options, work string) []string {
 		"--setenv", "AGENT_BUS_ASK_AI_BRIDGE", bridgeInside,
 		"--setenv", "TERM", "xterm-256color",
 		"--setenv", "LANG", "C.UTF-8",
-	}
+	), nil
 }

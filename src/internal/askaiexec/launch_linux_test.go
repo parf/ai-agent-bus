@@ -27,6 +27,13 @@ func TestMain(m *testing.M) {
 	if MaybeRunHelper() {
 		return
 	}
+	if os.Args[0] == channelInside && len(os.Args) == 3 && os.Args[1] == "ask-ai-native" {
+		if err := runNativeSinkProbe(Runtime(os.Args[2])); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Args[0] == channelInside {
 		if err := runFixtureChannel(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -74,6 +81,7 @@ type confinementReport struct {
 	PublicHTTP      string
 	PublicLiteral   string
 	PublicHTTPS     string
+	Sinks           sinkReport
 }
 
 func runFakeClaude() error {
@@ -162,6 +170,8 @@ func runFakeClaude() error {
 	report.HostPublic = ownBody == "host-bus"
 	report.Private = privateBody == "host-bus"
 
+	report.Sinks = probeSinks("", profile)
+
 	out, err := json.Marshal(report)
 	if err != nil {
 		return err
@@ -225,6 +235,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	if err := os.Mkdir(profile, 0700); err != nil {
 		t.Fatal(err)
 	}
+	seedSinks(t, "", profile)
 	bridge := filepath.Join(dir, "bridge")
 	bus := filepath.Join(dir, "bus")
 	tmux := filepath.Join(dir, "tmux")
@@ -336,6 +347,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	}
 	defer process.Close()
 	got := waitReport(t, ctx, process, profile)
+	assertSinks(t, "", profile, got.Sinks)
 	wantClaudeArgv := []string{"/opt/ask-ai/claude",
 		"--session-id", sessionID,
 		"--channels", "plugin:agent-bus@agent-bus-local",
@@ -388,7 +400,19 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	if want := []string{bridgeInside, egressInside}; !slices.Equal(got.UnixSockets, want) {
 		t.Errorf("runtime saw more than the two allowed Unix sockets: %v", got.UnixSockets)
 	}
+	sinkMounts := map[string]bool{}
+	for _, sink := range Sinks("") {
+		sinkMounts[profileInside+"/"+sink.Path] = true
+	}
+	for mount := range sinkMounts {
+		if !slices.Contains(got.Mounts, mount) {
+			t.Errorf("profile sink is not a mount of its own inside: %s", mount)
+		}
+	}
 	for _, mount := range got.Mounts {
+		if sinkMounts[mount] {
+			continue
+		}
 		switch mount {
 		case "/", "/dev", "/dev/pts", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom",
 			"/dev/tty", "/dev/console", "/proc", "/tmp", bridgeInside, egressInside, claudeInside, channelInside,

@@ -87,6 +87,22 @@ func testNativeAskAI(t *testing.T, runtime Runtime, executable, adapter string) 
 		}
 	}
 
+	// The runner's placeholders: the real CLI must run with every sink read-only.
+	for _, sink := range Sinks(runtime) {
+		path := filepath.Join(SessionRoot(runtime, profile), sink.Path)
+		var err error
+		if sink.Dir {
+			err = os.Mkdir(path, 0700)
+		} else if sink.Path == "hooks.json" {
+			err = os.WriteFile(path, []byte("{}\n"), 0600)
+		} else {
+			err = os.WriteFile(path, nil, 0600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	var calls atomic.Int32
 	var validTools atomic.Bool
 	tools := nativeFixtureTools{runtime: runtime}
