@@ -259,6 +259,19 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 	for _, left := range []string{".claude/settings.json", ".mcp.json"} {
 		askAISinkFile(t, filepath.Join(workdir, left), `{"hooks":{}}`)
 	}
+	// Links a session left there are removed, never followed.
+	outside := filepath.Join(state, "outside")
+	askAISinkFile(t, filepath.Join(outside, "kept"), "kept")
+	for link, target := range map[string]string{"to-file": filepath.Join(outside, "kept"), "to-dir": outside} {
+		if err := os.Symlink(target, filepath.Join(workdir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		if body, err := os.ReadFile(filepath.Join(outside, "kept")); err != nil || string(body) != "kept" {
+			t.Errorf("emptying the working directory reached a file outside it: %q, %v", body, err)
+		}
+	}()
 	host.launch = func(launch func(context.Context, int, askAIPlace, askaiexec.Options) (*askai.Session, error)) func(context.Context, int, askAIPlace, askaiexec.Options) (*askai.Session, error) {
 		return func(ctx context.Context, uid int, where askAIPlace, opts askaiexec.Options) (*askai.Session, error) {
 			if entries, err := os.ReadDir(workdir); err != nil || len(entries) != 0 {
@@ -282,6 +295,31 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 				return "", errors.New("Ask AI requires tmux, and none is installed.")
 			}
 			return func() { host.tmux = old }
+		}},
+		{"a working directory that is a link", "could not empty its working directory", func() func() {
+			if err := os.Remove(workdir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, workdir); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if err := os.Remove(workdir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"a working directory others can read", "could not empty its working directory", func() func() {
+			if err := os.Mkdir(workdir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			askAISinkFile(t, filepath.Join(workdir, "theirs"), "kept")
+			return func() {
+				if _, err := os.Stat(filepath.Join(workdir, "theirs")); err != nil {
+					t.Errorf("a directory that was not admitted was emptied: %v", err)
+				}
+				os.RemoveAll(workdir)
+			}
 		}},
 		{"an unusable temp directory", "private macOS temporary directory", func() func() {
 			old := host.tempDir

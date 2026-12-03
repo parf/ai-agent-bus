@@ -99,9 +99,12 @@ func prepareMacAskAI(ctx context.Context, home, user string, uid int, selected s
 	})
 }
 
-// Remove and recreate one directory of the Ask AI state, never following a
-// link out of it.
+// Remove and recreate one directory of the Ask AI state. Only a private
+// directory of the runner user is emptied, and no link is followed out of it.
 func emptyAskAIDir(state, name string, uid int) error {
+	if err := makeAskAIDir(filepath.Join(state, name), uid, 0077); err != nil {
+		return err
+	}
 	dir, err := os.OpenRoot(state)
 	if err != nil {
 		return err
