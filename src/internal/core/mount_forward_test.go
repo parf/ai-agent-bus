@@ -539,10 +539,47 @@ func TestEveryChangeOfTheLinkEndsItsWaitingCalls(t *testing.T) {
 	}
 }
 
+// An alias remap is a new incarnation of the mount, with a link and a tag
+// of its own, and the calls waiting through the old one keep their ids
+// spent: when the remote takes a new call under the same id before the old
+// call's deadline, the old call's reply, through either link, reaches no
+// caller.
+func TestAnIDAfterAnAliasRemapAnswersNoNewCaller(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		return accepted("c1")
+	}
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"aliases":{"#mail@a":"#g:m1"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	again := up.held(t)[0]
+	if again.Inc == m.Inc {
+		t.Fatalf("an alias remap kept the incarnation %d", m.Inc)
+	}
+	b.MountListed(again, remoteListing)
+	ann := []string{"ann"}
+	if _, err := b.Manage("boss", Management{Name: "#g:m1", Allow: &ann}); err != nil {
+		t.Fatal(err)
+	}
+	e := call("30s")
+	e.To = "#g:m1"
+	if _, err := b.Send(e); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already in use") {
+		t.Errorf("a call under the old call's id: %v", err)
+	}
+	for _, through := range []ports.Mount{m, again} {
+		b.MountAnswered(through, ports.Answer{Re: "c1", Body: "pong"})
+	}
+	handedNothing(t, b)
+}
+
 // A call the remote takes while its mount is being deleted and created
 // anew, or let go and held again exactly as it was, is not recorded, and its
 // caller hears the remote may have taken it: the link it went through is
-// gone, even when the one held now has the same settings.
+// gone, even when the one held now has the same settings. Its id stays
+// spent: a call through the new link under it is a duplicate.
 func TestAnAcceptanceAcrossADeleteAndRecreateIsRefused(t *testing.T) {
 	for name, change := range map[string]func(*Bus) error{
 		"a delete and re-create": func(b *Bus) error {
@@ -566,9 +603,12 @@ func TestAnAcceptanceAcrossADeleteAndRecreateIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b, up, m, _ := forwardBus(t)
 			entered, release := make(chan struct{}), make(chan struct{})
+			var first atomic.Bool
 			up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
-				close(entered)
-				<-release
+				if first.CompareAndSwap(false, true) {
+					close(entered)
+					<-release
+				}
 				return accepted("1")
 			}
 			done := make(chan error, 1)
@@ -592,9 +632,14 @@ func TestAnAcceptanceAcrossADeleteAndRecreateIsRefused(t *testing.T) {
 				t.Errorf("a call taken across the change: %v", err)
 			}
 			b.mu.Lock()
-			defer b.mu.Unlock()
-			if n := len(b.forwards["g"]); n != 0 {
+			n := len(b.forwards["g"])
+			b.mu.Unlock()
+			if n != 0 {
 				t.Errorf("%d calls recorded through a retired link", n)
+			}
+			grantedListing(t, b, up.held(t)[0])
+			if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already in use") {
+				t.Errorf("a call under the refused id: %v", err)
 			}
 		})
 	}
@@ -652,7 +697,8 @@ func TestATerminalReplyEndsTheCall(t *testing.T) {
 // A call counts once against the bound: on its way until the remote takes
 // it, then waiting. With one slot free and a call between its acceptance
 // and its return, one more call is admitted and the next refused. A count
-// that reaches zero is forgotten, and a gone mount's counts with it.
+// that reaches zero is forgotten, and a gone mount's counts with it; its
+// ids stay spent until their deadlines.
 func TestAMountCountsEachCallOnce(t *testing.T) {
 	b, up, m, _ := forwardBus(t)
 	b.mu.Lock()
@@ -710,8 +756,11 @@ func TestAMountCountsEachCallOnce(t *testing.T) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.forwards) != 0 || len(b.forwarding) != 0 || len(b.spent) != 0 {
-		t.Errorf("a gone mount's counts are kept: %d waiting, %v on their way, %d spent", len(b.forwards), b.forwarding, len(b.spent))
+	if len(b.forwards) != 0 || len(b.forwarding) != 0 {
+		t.Errorf("a gone mount's counts are kept: %d waiting, %v on their way", len(b.forwards), b.forwarding)
+	}
+	if n := len(b.spent["g"]); n != maxForwarded {
+		t.Errorf("a gone mount keeps %d spent ids, want all %d of its calls'", n, maxForwarded)
 	}
 }
 

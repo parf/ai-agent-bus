@@ -193,6 +193,9 @@ type Bus struct {
 	upstream     ports.Upstream
 	mountRefused map[string]string
 	held         map[string]ports.Mount
+	// heldConfig is the Configuration each held mount had when holdMounts
+	// last gave it its incarnation.
+	heldConfig map[string]string
 	// forwards are the messages each mount carried that wait for an answer,
 	// by prefix and the remote's id for them, and forwarding how many more
 	// are on their way there (forward.go). They live in memory only: after a

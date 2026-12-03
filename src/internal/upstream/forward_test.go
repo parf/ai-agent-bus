@@ -253,8 +253,11 @@ func TestEachMountGenerationHasItsOwnTag(t *testing.T) {
 	m.Gen = 2
 	u.Hold([]ports.Mount{m})
 	second := u.tagOf("g")
-	if len(first) != 32 || len(second) != 32 || first == second {
-		t.Errorf("tags %q and %q: want two different 128-bit values", first, second)
+	m.Inc = 1
+	u.Hold([]ports.Mount{m})
+	third := u.tagOf("g")
+	if len(first) != 32 || len(second) != 32 || len(third) != 32 || first == second || second == third {
+		t.Errorf("tags %q, %q and %q: want a new 128-bit value for each generation and incarnation", first, second, third)
 	}
 }
 

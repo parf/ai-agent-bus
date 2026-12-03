@@ -272,7 +272,7 @@ func (b *Bus) holdMounts() {
 		}
 	}
 	sort.Strings(names)
-	held, refused := []ports.Mount{}, map[string]bool{}
+	held, refused, configured := []ports.Mount{}, map[string]bool{}, map[string]string{}
 	for _, name := range names {
 		r := b.records[name]
 		// Live as every other record is: its own status active and its
@@ -290,13 +290,16 @@ func (b *Bus) holdMounts() {
 			continue
 		}
 		if ok {
-			// The same mount as held before keeps its incarnation; anything
-			// else held for the prefix is another one (ports.Mount.Inc).
+			// The same mount as held before, configured as before, keeps its
+			// incarnation; anything else held for the prefix, an alias or a
+			// limit changed included, is another one (ports.Mount.Inc), with
+			// a connection and a tag of its own.
 			was, before := b.held[m.Prefix]
-			if m.Inc = was.Inc; !before || was != m {
+			if m.Inc = was.Inc; !before || was != m || b.heldConfig[m.Prefix] != string(r.Config) {
 				b.mounted++
 				m.Inc = b.mounted
 			}
+			configured[m.Prefix] = string(r.Config)
 			held = append(held, m)
 		}
 	}
@@ -317,7 +320,7 @@ func (b *Bus) holdMounts() {
 			delete(b.mountSaid, prefix)
 		}
 	}
-	b.held = now
+	b.held, b.heldConfig = now, configured
 	b.retireForwarded()
 	b.upstream.Hold(held)
 }

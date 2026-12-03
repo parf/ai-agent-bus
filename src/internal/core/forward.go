@@ -196,6 +196,7 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 		b.warnRepeated("mount %s's remote took a message under an id that is not one: its answer would answer nothing", prefix)
 		return unknown(prefix, "the remote's id for it is not one")
 	case b.held[prefix] != out.m || b.records[out.to].ID != out.toID:
+		b.spend(prefix, id, out.until)
 		return unknown(prefix, "it changed while the message was on its way")
 	case b.forwards[prefix][id] != nil || b.spent[prefix][id].After(time.Now()):
 		if f := b.forwards[prefix][id]; f != nil {
@@ -291,30 +292,27 @@ func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	}
 }
 
-// retireForwarded forgets every waiting message that went through a mount
-// no longer held as it was, or to a mounted record that is gone or another
-// now, and the journal counts them: their callers time out, since no answer
-// can be told to be theirs. Called by holdMounts, b.mu held.
+// retireForwarded ends every waiting call that went through a mount no
+// longer held as it was: its id stays spent until the call's deadline, the
+// journal counts them, and their callers time out, since no answer can be
+// told to be theirs. Every waiting call of a prefix went through the
+// incarnation held when the remote took it, so one look per prefix tells.
+// Called by holdMounts, b.mu held.
 func (b *Bus) retireForwarded() {
 	for prefix, waiting := range b.forwards {
-		gone := 0
+		var through ports.Mount
+		for _, f := range waiting {
+			through = f.m
+			break
+		}
+		if b.held[prefix] == through {
+			continue
+		}
 		for id, f := range waiting {
-			if b.held[prefix] != f.m || b.records[f.to].ID != f.toID {
-				delete(waiting, id)
-				gone++
-			}
+			b.spend(prefix, id, f.until)
 		}
-		if gone > 0 {
-			b.report(ports.Warning, "mount %s dropped %d calls waiting for an answer: the mount changed, and their callers will time out", prefix, gone)
-		}
-		if len(waiting) == 0 {
-			delete(b.forwards, prefix)
-		}
-	}
-	for prefix := range b.spent {
-		if _, held := b.held[prefix]; !held {
-			delete(b.spent, prefix)
-		}
+		delete(b.forwards, prefix)
+		b.report(ports.Warning, "mount %s dropped %d calls waiting for an answer: the mount changed, and their callers will time out", prefix, len(waiting))
 	}
 }
 
