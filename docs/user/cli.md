@@ -111,10 +111,13 @@ XDG_DATA_HOME="$ask_ai_opencode" XDG_CONFIG_HOME="$ask_ai_opencode/config" \
   opencode auth login
 ```
 
-Signing in again later is safe. The runner owns the settings, hook, MCP and
-plugin entries of each dedicated profile; the session cannot change them, and
-Ask AI refuses to start when one has changed. This holds for these sign-in
-commands only: never start an interactive CLI session on a dedicated profile.
+Signing in again later is safe:
+
+- The runner owns the settings, hook, MCP and plugin entries of each
+  dedicated profile. The session cannot change them.
+- Ask AI refuses to start when one of them has changed.
+- This holds for these sign-in commands only. Never start an interactive
+  CLI session on a dedicated profile.
 
 Claude also requires the effective [channel policy](../06-launchers.md#claude-channel-plugin)
 to allow the approved plugin. The runner installs it in the dedicated
