@@ -599,6 +599,9 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	if err != nil {
 		return protocol.Record{}, err
 	}
+	if err := localName(name); err != nil {
+		return protocol.Record{}, err
+	}
 	if err := unwritten(r); err != nil {
 		return protocol.Record{}, err
 	}
@@ -921,6 +924,9 @@ func (b *Bus) Configure(name, caller string, cfg json.RawMessage) (protocol.Reco
 		// issued a credential, with no key ever proved.
 		// See docs/01-identity-and-authority.md#registration.
 		if err := b.vouchedFor(n); err != nil {
+			return protocol.Record{}, err
+		}
+		if err := localName(n); err != nil {
 			return protocol.Record{}, err
 		}
 		// Configuring is not a second way to describe a record, only a way

@@ -614,6 +614,9 @@ func (b *Bus) SetUserWithProfileDetails(caller string, in protocol.User, create,
 	if _, err := protocol.ParseName(in.Name); err != nil {
 		return protocol.User{}, fmt.Errorf("%w: invalid user name: %v", ErrProfile, err)
 	}
+	if err := localName(in.Name); err != nil {
+		return protocol.User{}, err
+	}
 	providerProfile, observedGithub, githubChanged, err := b.githubChange(who, in.Name, in.GithubUser)
 	if err != nil {
 		return protocol.User{}, err

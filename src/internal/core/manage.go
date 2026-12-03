@@ -480,6 +480,9 @@ func (b *Bus) SetGroup(caller, name string, members []string) error {
 		}
 		owner = b.admin
 	case !exists:
+		if err := localName(name); err != nil {
+			return err
+		}
 		if owner, err = b.ownerFor(who); err != nil {
 			return err
 		}

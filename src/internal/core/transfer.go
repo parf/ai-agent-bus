@@ -263,7 +263,7 @@ func (b *Bus) ImportRecords(caller string, data RecordBackup, choices ImportChoi
 	users := map[string]protocol.User{}
 	for _, u := range data.Users {
 		n, e := canon(u.Name)
-		if e != nil || n != u.Name || !plainName(n) || u.Status != protocol.StatusActive && u.Status != protocol.StatusInactive {
+		if e != nil || n != u.Name || !plainName(n) || localName(n) != nil || u.Status != protocol.StatusActive && u.Status != protocol.StatusInactive {
 			return report, fmt.Errorf("invalid user in backup")
 		}
 		if _, ok := users[n]; ok {
@@ -273,7 +273,7 @@ func (b *Bus) ImportRecords(caller string, data RecordBackup, choices ImportChoi
 	}
 	for _, r := range data.Records {
 		n, e := canon(r.Name)
-		if e != nil || n != r.Name || n == DaemonAgent || reservedTerm(n) {
+		if e != nil || n != r.Name || n == DaemonAgent || reservedTerm(n) || localName(n) != nil {
 			return report, fmt.Errorf("invalid or reserved record in backup")
 		}
 		if _, ok := records[n]; ok {
