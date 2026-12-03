@@ -3,9 +3,12 @@ package api
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
+	"go/importer"
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -56,11 +59,26 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
+		if ok, err := build.Default.MatchFile(dir, e.Name()); err != nil || !ok {
+			continue
+		}
 		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		files = append(files, f)
+	}
+	// Types resolve every call to what it calls: an aliased import, a
+	// renamed receiver or a method value cannot hide a decode.
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	if _, err := conf.Check("api", fset, files, info); err != nil {
+		t.Fatal(err)
 	}
 	methods := map[string]*ast.FuncDecl{}
 	for _, f := range files {
@@ -77,7 +95,7 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 	// Everything in the package that reads a request body, directly or
 	// through another: a handler that decodes through any of them, beside
 	// its one s.read, would accept a second shape the check never reads.
-	bodyReaders := readersOf(files)
+	bodyReaders := readersOf(files, info)
 	spell := func(e ast.Expr) string {
 		var b strings.Builder
 		printer.Fprint(&b, fset, e)
@@ -121,14 +139,22 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 			fn := methods[handler]
 			decls := map[string]ast.Expr{}
 			reads := 0
-			var indirect []string
+			var indirect, opaque []string
+			request := requestParam(fn, info)
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if name := callee(x); name == "m:read" || name == "m:readStrict" {
+					target, static, skip := calleeOf(x, info)
+					switch {
+					case skip:
+					case !static:
+						if why := opaqueCall(x, target, request, info); why != "" {
+							opaque = append(opaque, why)
+						}
+					case target == ".read" || target == ".readStrict":
 						reads++
-					} else if bodyReaders[name] {
-						indirect = append(indirect, strings.TrimPrefix(strings.TrimPrefix(name, "m:"), "f:"))
+					case bodyReaders[target]:
+						indirect = append(indirect, target)
 					}
 				case *ast.SelectorExpr:
 					if x.Sel.Name == "Body" {
@@ -137,6 +163,10 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 				}
 				return true
 			})
+			if len(opaque) > 0 {
+				out[route] = fmt.Sprintf("handler %s calls %s, which the drift check cannot follow; call a named function or method", handler, strings.Join(opaque, ", "))
+				return true
+			}
 			if reads > 1 || len(indirect) > 0 {
 				out[route] = fmt.Sprintf("handler %s decodes %d times directly and through %v; it must decode once, with s.read", handler, reads, indirect)
 				return true
@@ -178,27 +208,136 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-// callee names what a call calls: "m:x" for a method value s.x, "f:x" for
-// a package function x, "" otherwise.
-func callee(c *ast.CallExpr) string {
-	switch f := c.Fun.(type) {
+// calleeOf names the function a call reaches, when the types fix it: a
+// package function or a method of a concrete type, by its short name
+// (".read" for a method, "decodeRequest" for a function, "encoding/json.Unmarshal"
+// outside the package). A call through a func value, a func field or an
+// interface is not static: its name is what the call goes through. A
+// conversion, a builtin and a function literal called in place are skipped;
+// a literal's body is walked with its handler.
+func calleeOf(c *ast.CallExpr, info *types.Info) (name string, static, skip bool) {
+	if tv := info.Types[c.Fun]; tv.IsType() || tv.IsBuiltin() {
+		return "", false, true
+	}
+	fun := ast.Unparen(c.Fun)
+	switch x := fun.(type) {
+	case *ast.IndexExpr:
+		fun = x.X
+	case *ast.IndexListExpr:
+		fun = x.X
+	}
+	switch f := fun.(type) {
+	case *ast.FuncLit:
+		return "", false, true
 	case *ast.Ident:
-		return "f:" + f.Name
-	case *ast.SelectorExpr:
-		if id, ok := f.X.(*ast.Ident); ok && id.Name == "s" {
-			return "m:" + f.Sel.Name
+		if fn, ok := info.Uses[f].(*types.Func); ok {
+			return funcName(fn), true, false
 		}
-		if id, ok := f.X.(*ast.Ident); ok && (id.Name == "json" || id.Name == "jsonshape") {
-			return "p:" + id.Name + "." + f.Sel.Name
+		return typeName(info.TypeOf(f)), false, false
+	case *ast.SelectorExpr:
+		if sel := info.Selections[f]; sel != nil {
+			if sel.Kind() == types.MethodVal && !types.IsInterface(sel.Recv()) {
+				return funcName(sel.Obj().(*types.Func)), true, false
+			}
+			if sel.Kind() == types.MethodVal {
+				return typeName(sel.Recv()) + "." + f.Sel.Name, false, false
+			}
+			return typeName(sel.Recv()) + "." + f.Sel.Name, false, false
+		}
+		if fn, ok := info.Uses[f.Sel].(*types.Func); ok {
+			return funcName(fn), true, false
+		}
+		return typeName(info.TypeOf(f)), false, false
+	}
+	return types.ExprString(c.Fun), false, false
+}
+
+// funcName is ".m" for a method of this package, "f" for its function,
+// and the full name of anything outside it.
+func funcName(fn *types.Func) string {
+	if fn.Pkg() == nil || fn.Pkg().Path() != "api" {
+		return fn.FullName()
+	}
+	if fn.Signature().Recv() != nil {
+		return "." + fn.Name()
+	}
+	return fn.Name()
+}
+
+func typeName(t types.Type) string {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	return types.TypeString(t, func(p *types.Package) string { return p.Name() })
+}
+
+// knownOpaque are the calls a capability handler may make through a value
+// the types cannot follow. Each is handed no request: a call that is given
+// the request, or its body, is never known.
+var knownOpaque = map[string]string{
+	"error.Error":         "an error's text",
+	"ports.Journal.Audit": "the audit log, written after the decode",
+}
+
+// opaqueCall names a call the check cannot follow, or "" when it is known.
+func opaqueCall(c *ast.CallExpr, target string, request types.Object, info *types.Info) string {
+	given := false
+	reader := types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, "Read",
+		types.NewSignatureType(nil, nil, nil,
+			types.NewTuple(types.NewVar(token.NoPos, nil, "p", types.NewSlice(types.Typ[types.Byte]))),
+			types.NewTuple(types.NewVar(token.NoPos, nil, "n", types.Typ[types.Int]), types.NewVar(token.NoPos, nil, "err", types.Universe.Lookup("error").Type())),
+			false))}, nil).Complete()
+	for _, a := range c.Args {
+		if t := info.TypeOf(a); t != nil && (typeName(t) == "http.Request" || types.Implements(t, reader)) {
+			given = true
+		}
+		// The request is handed over when it, or a value holding it, is an
+		// argument; a call's result in an argument is that call's business,
+		// checked on its own.
+		ast.Inspect(a, func(n ast.Node) bool {
+			if _, ok := n.(*ast.CallExpr); ok {
+				return false
+			}
+			if id, ok := n.(*ast.Ident); ok && request != nil && info.Uses[id] == request {
+				given = true
+			}
+			return !given
+		})
+	}
+	if _, known := knownOpaque[target]; known && !given {
+		return ""
+	}
+	return types.ExprString(c.Fun) + " (" + target + ")"
+}
+
+// requestParam is the handler's *http.Request parameter.
+func requestParam(fn *ast.FuncDecl, info *types.Info) types.Object {
+	for _, f := range fn.Type.Params.List {
+		for _, n := range f.Names {
+			if o := info.Defs[n]; o != nil && typeName(o.Type()) == "http.Request" {
+				return o
+			}
 		}
 	}
-	return ""
+	return nil
+}
+
+// bodyReadersOutside are the calls outside the package that read a body.
+var bodyReadersOutside = []string{
+	"encoding/json.NewDecoder", "encoding/json.Unmarshal", "(*encoding/json.Decoder).Decode",
+	"github.com/parf/ai-agent-bus/internal/jsonshape.Decode",
+	"(*net/http.Request).ParseForm", "(*net/http.Request).ParseMultipartForm",
+	"(*net/http.Request).FormValue", "(*net/http.Request).PostFormValue",
+	"(*net/http.Request).FormFile", "(*net/http.Request).MultipartReader",
 }
 
 // readersOf is every function and method of the package that reads a
 // request body: it touches a Body, decodes JSON, or calls one that does.
-func readersOf(files []*ast.File) map[string]bool {
-	readers := map[string]bool{"p:json.NewDecoder": true, "p:json.Unmarshal": true, "p:jsonshape.Decode": true}
+func readersOf(files []*ast.File, info *types.Info) map[string]bool {
+	readers := map[string]bool{}
+	for _, r := range bodyReadersOutside {
+		readers[r] = true
+	}
 	calls := map[string][]string{}
 	for _, f := range files {
 		for _, d := range f.Decls {
@@ -206,14 +345,11 @@ func readersOf(files []*ast.File) map[string]bool {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			name := "f:" + fn.Name.Name
-			if fn.Recv != nil {
-				name = "m:" + fn.Name.Name
-			}
+			name := funcName(info.Defs[fn.Name].(*types.Func))
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if c := callee(x); c != "" {
+					if c, static, _ := calleeOf(x, info); static {
 						calls[name] = append(calls[name], c)
 					}
 				case *ast.SelectorExpr:
@@ -280,6 +416,11 @@ func fieldDrift(bodies map[string]string, list capabilities.List, types map[stri
 			continue
 		}
 		typ, known := types[spelled]
+		if strings.Contains(spelled, " ") {
+			// What the scan found instead of a type, in its own words.
+			problems = append(problems, route+": "+spelled)
+			continue
+		}
 		if !known {
 			problems = append(problems, route+": "+spelled+" is not a request type the drift check reads")
 			continue
@@ -395,32 +536,98 @@ func TestFieldDriftNamesWhatIsWrong(t *testing.T) {
 
 	dir := t.TempDir()
 	src := `package api
+
+import (
+	"encoding/json"
+	js "encoding/json"
+	"io"
+	"net/http"
+)
+
+type Server struct {
+	d   decoder
+	k   keeper
+	err error
+}
+
+func (s *Server) read(w http.ResponseWriter, r *http.Request, v any) bool { return json.NewDecoder(r.Body).Decode(v) == nil }
+func (s *Server) audited(string, http.HandlerFunc) http.HandlerFunc { return nil }
+func g(h http.HandlerFunc) http.HandlerFunc { return h }
+func decodeRequest(io.Reader, any) {}
+
+type oneRequest struct{ Name string }
+type decoder interface{ decode(*http.Request) }
+type keeper interface{ decode(*http.Request) }
+
 func (s *Server) anon(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Name string }
-	if s.read(w, r, &in) {}
+	if s.read(w, r, &in) {
+	}
 }
-type oneRequest struct{ Name string }
 func (s *Server) twice(w http.ResponseWriter, r *http.Request) {
 	var in oneRequest
-	if s.read(w, r, &in) {}
+	if s.read(w, r, &in) {
+	}
 	var again oneRequest
-	if s.read(w, r, &again) {}
+	if s.read(w, r, &again) {
+	}
 }
 func (s *Server) helped(w http.ResponseWriter, r *http.Request) {
 	var in oneRequest
-	if s.read(w, r, &in) {}
+	if s.read(w, r, &in) {
+	}
 	s.extra(r)
 }
 func (s *Server) extra(r *http.Request) { decodeRequest(r.Body, nil) }
+func (s *Server) aliased(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {
+	}
+	var raw []byte
+	_ = js.Unmarshal(raw, &in)
+}
+func (s *Server) viaValue(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {
+	}
+	more := s.extra
+	more(r)
+}
+func (s *Server) viaInterface(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {
+	}
+	s.d.decode(r)
+}
+func (s *Server) known(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {
+	}
+	_ = s.err.Error()
+}
+func (s *Server) handed(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {
+	}
+	s.k.decode(r)
+}
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /fixture", g(s.audited("x", s.anon)))
 	mux.HandleFunc("POST /twice", g(s.twice))
 	mux.HandleFunc("POST /helped", g(s.helped))
+	mux.HandleFunc("POST /aliased", g(s.aliased))
+	mux.HandleFunc("POST /value", g(s.viaValue))
+	mux.HandleFunc("POST /interface", g(s.viaInterface))
+	mux.HandleFunc("POST /known", g(s.known))
+	mux.HandleFunc("POST /handed", g(s.handed))
 }
 `
 	if err := os.WriteFile(filepath.Join(dir, "fixture.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A known call stays known only while it is handed no request.
+	knownOpaque["api.keeper.decode"] = "a fixture"
+	defer delete(knownOpaque, "api.keeper.decode")
 	bodies := routeBodies(t, dir)
 	if got := bodies["POST /fixture"]; got != "handler anon decodes an anonymous struct; name it" {
 		t.Errorf("an anonymous request struct was read as %q", got)
@@ -430,7 +637,22 @@ func (s *Server) routes(mux *http.ServeMux) {
 	if got := bodies["POST /twice"]; got != "handler twice decodes 2 times directly and through []; it must decode once, with s.read" {
 		t.Errorf("a handler decoding twice was read as %q", got)
 	}
-	if got := bodies["POST /helped"]; got != "handler helped decodes 1 times directly and through [extra]; it must decode once, with s.read" {
+	if got := bodies["POST /helped"]; got != "handler helped decodes 1 times directly and through [.extra]; it must decode once, with s.read" {
 		t.Errorf("a handler decoding through a helper was read as %q", got)
+	}
+	if got := bodies["POST /aliased"]; got != "handler aliased decodes 1 times directly and through [encoding/json.Unmarshal]; it must decode once, with s.read" {
+		t.Errorf("a decode through an aliased import was read as %q", got)
+	}
+	// A call the types cannot follow fails by name, unless it is a known
+	// one handed no request.
+	for route, want := range map[string]string{
+		"POST /value":     "handler viaValue calls more (func(r *http.Request)), which the drift check cannot follow; call a named function or method",
+		"POST /interface": "handler viaInterface calls s.d.decode (api.decoder.decode), which the drift check cannot follow; call a named function or method",
+		"POST /known":     "oneRequest",
+		"POST /handed":    "handler handed calls s.k.decode (api.keeper.decode), which the drift check cannot follow; call a named function or method",
+	} {
+		if got := bodies[route]; got != want {
+			t.Errorf("%s was read as %q, want %q", route, got, want)
+		}
 	}
 }
