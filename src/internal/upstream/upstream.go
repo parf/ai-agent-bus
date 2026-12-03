@@ -306,8 +306,8 @@ func (u *Upstream) start(m ports.Mount) *link {
 // run probes a mount until it is stopped: every Every while it answers, and
 // after a failure again with backoff. The journal hears each change between
 // online and offline, with the failure's category alone.
+// Its connections are stop's to close, a dial in progress included (dial).
 func (u *Upstream) run(l *link) {
-	defer l.rt.CloseIdleConnections()
 	defer l.online.Store(false)
 	ctx := l.life
 	if l.probe == nil {
