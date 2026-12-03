@@ -13,12 +13,25 @@ func TestManagementRejectsPartialInvalidChanges(t *testing.T) {
 	b := New()
 	known(t, b, "owner@h")
 	b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#svc@h", Owner: "owner@h", Descr: "original"})
-	if _, err := b.Manage("owner@h", Management{Name: "#svc@h", Descr: ptr("lost"), Bound: ptr(-1)}); !errors.Is(err, ErrBound) {
-		t.Fatal(err)
-	}
-	got, _ := b.Lookup("owner@h", "#svc@h")
-	if got.Descr != "original" {
-		t.Fatal("invalid change partly applied")
+	for _, tc := range []struct {
+		name   string
+		change Management
+		want   error
+	}{
+		{"bound", Management{Bound: ptr(-1)}, ErrBound},
+		{"ttl", Management{TTL: ptr("0s")}, ErrTTL},
+		{"overflow", Management{Full: ptr("overwrite")}, ErrOverflow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.change.Name, tc.change.Descr = "#svc@h", ptr("lost")
+			if _, err := b.Manage("owner@h", tc.change); !errors.Is(err, tc.want) {
+				t.Fatalf("daemon must refuse invalid %s with %v, got %v", tc.name, tc.want, err)
+			}
+			got, _ := b.Lookup("owner@h", "#svc@h")
+			if got.Descr != "original" {
+				t.Fatal("invalid change partly applied")
+			}
+		})
 	}
 }
 

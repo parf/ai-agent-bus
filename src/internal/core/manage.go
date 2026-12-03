@@ -725,11 +725,8 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		}
 	}
 	if change.TTL != nil {
-		if *change.TTL != "" {
-			d, err := time.ParseDuration(*change.TTL)
-			if err != nil || d <= 0 {
-				return protocol.Record{}, ErrTTL
-			}
+		if err := protocol.ValidateQueueTTL(*change.TTL); err != nil {
+			return protocol.Record{}, err
 		}
 		r.TTL = *change.TTL
 	}
@@ -740,8 +737,8 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		r.Bound = *change.Bound
 	}
 	if change.Full != nil {
-		if *change.Full != protocol.OverflowStrict && *change.Full != protocol.OverflowRing {
-			return protocol.Record{}, ErrOverflow
+		if err := protocol.ValidateQueueOverflow(*change.Full); err != nil {
+			return protocol.Record{}, err
 		}
 		r.Full = *change.Full
 	}

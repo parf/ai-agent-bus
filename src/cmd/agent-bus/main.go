@@ -1247,7 +1247,7 @@ func die(format string, a ...any) {
 func manage(args []string) error {
 	pos, flags, err := split(args)
 	fields := map[string]string{"allow": "allow", "maintainers": "maintainers", "deliver-to": "subs", "tags": "tags"}
-	allowed := []string{"descr", "status", "owner", "deliver-to", "roles", "tags"}
+	allowed := []string{"descr", "status", "owner", "deliver-to", "roles", "tags", "bound", "ttl", "overflow"}
 	for _, op := range []string{"add", "add-to-set", "remove"} {
 		for f := range fields {
 			allowed = append(allowed, op+"-"+f)
@@ -1260,6 +1260,25 @@ func manage(args []string) error {
 		return fmt.Errorf("manage wants one record name")
 	}
 	change := map[string]any{"name": pos[0]}
+	n, err := bound(flags)
+	if err != nil {
+		return fmt.Errorf("--bound: %w", err)
+	}
+	if n != 0 {
+		change["bound"] = n
+	}
+	if v, ok := flags["ttl"]; ok {
+		if err := protocol.ValidateQueueTTL(v); err != nil {
+			return err
+		}
+		change["ttl"] = v
+	}
+	if v, ok := flags["overflow"]; ok {
+		if err := protocol.ValidateQueueOverflow(v); err != nil {
+			return err
+		}
+		change["overflow"] = v
+	}
 	for _, k := range []string{"descr", "status", "owner"} {
 		if v, ok := flags[k]; ok {
 			change[k] = v

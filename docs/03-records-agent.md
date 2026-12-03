@@ -46,7 +46,7 @@ and these of its own:
 
 | Field | |
 |---|---|
-| `ttl`, `bound`, `overflow` | its inbox's message lifetime, capacity and what a full inbox does ([overflow](04-messaging.md#overflow)) |
+| `ttl`, `bound`, `overflow` | its inbox's message lifetime, capacity and what a full inbox does ([overflow](04-messaging.md#overflow)). Set them with [`manage`](user/cli.md#-changing-a-record) using `--ttl=duration`, `--bound=count` and `--overflow=ring\|strict` |
 | `deliver_to` | one slot: forward what arrives to another 👾, 📮 or 📣 ([Deliver-To](04-messaging.md#deliver-to)) |
 | `config`, `secret` | JSON settings visible to Owner and Maintainers, and a private env-file Secret, its Owner's and Maintainers' to write ([configuring a template](#configuring-a-template)) |
 | `script` | what `agent-bus run` serves it with, written by the runner and informational ([script agents](06-dedicated-runner.md#script-agents)) |

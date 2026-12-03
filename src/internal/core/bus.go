@@ -44,10 +44,10 @@ var (
 	ErrBadName         = errors.New("bad name")
 	ErrReceipt         = errors.New(`a receipt is "ack" or "done"`)
 	ErrFull            = errors.New("the receiver's queue is full")
-	ErrOverflow        = errors.New("overflow is strict or ring")
+	ErrOverflow        = protocol.ErrOverflow
 	ErrKind            = errors.New("that record does not fit its kind")
 	ErrConfig          = errors.New("a configuration is JSON")
-	ErrTTL             = errors.New("a ttl is a duration, like 30s")
+	ErrTTL             = protocol.ErrTTL
 	ErrWait            = errors.New("a wait is a duration, like 30s")
 	ErrAsk             = errors.New(`an ask is "help", "help-config", "help-secret", "help-json", "image", "mcp" or "status", with an empty body, on a message that is no receipt`)
 	ErrBound           = errors.New("a bound is a positive number of messages")
@@ -638,8 +638,10 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	if r.Full == "" && onBus(r) && r.Kind != protocol.KindPubSub {
 		r.Full = protocol.OverflowStrict
 	}
-	if r.Full != "" && r.Full != protocol.OverflowStrict && r.Full != protocol.OverflowRing {
-		return protocol.Record{}, fmt.Errorf("%w, not %q", ErrOverflow, r.Full)
+	if r.Full != "" {
+		if err := protocol.ValidateQueueOverflow(r.Full); err != nil {
+			return protocol.Record{}, fmt.Errorf("%w, not %q", err, r.Full)
+		}
 	}
 	// A card's optional JSON is stored compact, as a configuration is.
 	if r.Resource != nil {
@@ -701,11 +703,8 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	// The same applies to the live fields: they are what the daemon
 	// observes, attached to an answer on the way out, so a caller stating
 	// them would be claiming a reader it does not have.
-	if r.TTL != "" {
-		d, err := time.ParseDuration(r.TTL)
-		if err != nil || d <= 0 {
-			return protocol.Record{}, fmt.Errorf("%w, not %q", ErrTTL, r.TTL)
-		}
+	if err := protocol.ValidateQueueTTL(r.TTL); err != nil {
+		return protocol.Record{}, fmt.Errorf("%w, not %q", err, r.TTL)
 	}
 	if r.Bound < 0 {
 		return protocol.Record{}, fmt.Errorf("%w, not %d", ErrBound, r.Bound)
