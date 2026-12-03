@@ -170,6 +170,18 @@ class Selection(unittest.TestCase):
         checks = self.plan([], 'slow', 'all')['checks']
         self.assertEqual({checks[n] for n in config['release']}, {'slow'})
 
+    def test_the_install_md_release_check_narrows_no_other_check(self):
+        # J161: install_md runs only in the release run, so its paths could never select it; they would only narrow
+        # its letters' other checks. src/git-install.sh is in no other G check's paths, so G stays broad and the
+        # container image's fast allowlist still runs, as before install_md.
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        self.assertNotIn('paths', config['checks']['install_md'])
+        for mode in ('fast', 'normal'):
+            with self.subTest(mode=mode):
+                p = self.plan(['src/git-install.sh'], mode)
+                self.assertEqual(p['checks']['container_image'], 'fast')
+                self.assertEqual(p['checks']['install_md'], 'skip')
+
     def test_agent_guide_shard_is_selected_with_a_named_reason_for_each_of_its_paths(self):
         # One shard runs every guide example (src/acceptance/agent-guide); each owner of what it exercises selects it.
         cases = {
