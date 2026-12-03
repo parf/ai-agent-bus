@@ -160,8 +160,11 @@ afterAll(() => accountSocket.stop(true));
 
 test("only a daemon address that takes each caller's token is used", async () => {
   expect(daemonAddress(undefined)).toBe(SHARED_SOCKET);
-  expect(daemonAddress("http://127.0.0.1:6767")).toBe("http://127.0.0.1:6767");
-  expect(daemonAddress("https://bus.example:6767")).toBe("https://bus.example:6767");
+  for (const ok of ["http://127.0.0.1:6767", "http://localhost:6767", "http://[::1]:6767", "https://bus.example:6767"]) expect(daemonAddress(ok)).toBe(ok);
+  // The caller's token rides in each request: never in the clear off loopback.
+  for (const addr of ["http://bus.example:6767", "http://10.0.0.5:6767", "http://0.0.0.0:6767", "http://127.0.0.1.example.com:6767"]) {
+    expect(() => daemonAddress(addr), addr).toThrow("in the clear off loopback");
+  }
   for (const addr of ["/run/user/1000/agent-bus/bus.sock", "/var/lib/agent-bus/bus.sock", "bus.sock"]) {
     expect(() => daemonAddress(addr), addr).toThrow("account socket");
   }

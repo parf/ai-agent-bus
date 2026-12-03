@@ -194,14 +194,22 @@ export function makeAdminHandler(daemon: Daemon, bound: { hostname: string; port
 /** The shared socket, which takes each request's own token. */
 export const SHARED_SOCKET = "/run/agent-bus/bus.sock";
 
-/** The daemon address: the shared socket or a daemon listener over HTTP(S),
- *  where a request is its token's caller. An account's own socket answers as
- *  its account whatever token is sent (docs/02-access.md#local-socket), so it
- *  would lend that account's rights to any token: it is never used. */
+/** The daemon address: the shared socket, or a daemon listener where a
+ *  request is its token's caller: over https://, or plain http:// only on
+ *  loopback, since the caller's token rides in every request. An account's
+ *  own socket answers as its account whatever token is sent
+ *  (docs/02-access.md#local-socket), so it would lend that account's rights to
+ *  any token: it is never used. */
 export function daemonAddress(addr: string | undefined): string {
   const a = addr || SHARED_SOCKET;
-  if (a === SHARED_SOCKET || /^https?:\/\//.test(a)) return a;
-  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${SHARED_SOCKET} or a daemon listener's http(s) address, where every request carries its own token; an account socket answers as its account`);
+  if (a === SHARED_SOCKET || a.startsWith("https://")) return a;
+  if (a.startsWith("http://")) {
+    let host: string;
+    try { host = new URL(a).hostname; } catch { host = ""; }
+    if (loopback(host)) return a;
+    throw new Error(`AGENT_BUS_ADDR=${a}: plain http:// would carry each caller's token in the clear off loopback; use https:// there`);
+  }
+  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${SHARED_SOCKET}, an https:// daemon listener, or http:// on loopback, where every request carries its own token; an account socket answers as its account`);
 }
 
 /** Whether the daemon refuses a request with no token, as a token-taking
