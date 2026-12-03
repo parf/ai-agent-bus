@@ -113,16 +113,11 @@ func Line(program, name, key string) (string, error) {
 // command (more fields, a relative or foreign program, a path or option as the name) has no owner. A
 // line written under a program path with whitespace before Line refused one reads as anonymous.
 func Whose(line string) (name, program string) {
-	i := strings.Index(line, `command="`)
-	if i < 0 {
+	command, ok := commandOption(line)
+	if !ok {
 		return "", ""
 	}
-	rest := line[i+len(`command="`):]
-	j := strings.Index(rest, `"`)
-	if j < 0 {
-		return "", ""
-	}
-	fields := strings.Fields(rest[:j])
+	fields := strings.Fields(command)
 	if len(fields) != 2 || !filepath.IsAbs(fields[0]) || !slices.Contains(Programs, filepath.Base(fields[0])) {
 		return "", ""
 	}
@@ -130,6 +125,67 @@ func Whose(line string) (name, program string) {
 		return "", ""
 	}
 	return fields[1], filepath.Base(fields[0])
+}
+
+// commandOption is the value of the line's command="..." option, read only
+// from its options field: text after the key, a comment included, is never
+// an option, so it cannot make a line look like someone's.
+func commandOption(line string) (string, bool) {
+	opts := optionsField(line)
+	for len(opts) > 0 {
+		if len(opts) > len(`command="`) && strings.EqualFold(opts[:len(`command="`)], `command="`) {
+			rest := opts[len(`command="`):]
+			for i := 0; i < len(rest); i++ {
+				switch rest[i] {
+				case '\\':
+					i++
+				case '"':
+					return rest[:i], true
+				}
+			}
+			return "", false
+		}
+		// Skip to the next option: past a comma outside quotes.
+		quoted, next := false, len(opts)
+		for i := 0; i < len(opts); i++ {
+			if c := opts[i]; c == '\\' && quoted {
+				i++
+			} else if c == '"' {
+				quoted = !quoted
+			} else if c == ',' && !quoted {
+				next = i + 1
+				break
+			}
+		}
+		opts = opts[next:]
+	}
+	return "", false
+}
+
+// optionsField is a line's leading options, up to the first space or tab
+// outside double quotes; a line that starts with its key type has none.
+func optionsField(line string) string {
+	line = strings.TrimLeft(line, " \t")
+	quoted := false
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '\\' && quoted:
+			i++
+		case c == '"':
+			quoted = !quoted
+		case (c == ' ' || c == '\t') && !quoted:
+			if field := line[:i]; !keyType(field) {
+				return field
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// keyType is whether a field names an OpenSSH public key type.
+func keyType(field string) bool {
+	return strings.HasPrefix(field, "ssh-") || strings.HasPrefix(field, "ecdsa-") || strings.HasPrefix(field, "sk-")
 }
 
 // Without is lines minus name's.

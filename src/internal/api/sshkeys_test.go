@@ -76,11 +76,33 @@ func TestAUsersKeyIsAddedByWhoeverMayEditThem(t *testing.T) {
 	if lines, _ = authkeys.Read(path); len(lines) != 1 || !strings.HasSuffix(lines[0], key) {
 		t.Fatalf("a refused add changed the file: %q", lines)
 	}
+	// Another entry whose comment spells bob's command is not bob's: it
+	// neither blocks an add nor goes in a replace.
+	stranger := edKey(t) + ` note command="/usr/local/bin/agent-bus-token bob@h"`
+	if err := authkeys.Write(path, append(lines, stranger)); err != nil {
+		t.Fatal(err)
+	}
 	if code, _ := send(s, tok("owner@h"), "POST", "/user/key", `{"name":"bob@h","key":"`+second+`","replace":true}`, ""); code != http.StatusOK {
 		t.Fatal("the daemon Owner could not replace the key")
 	}
-	if lines, _ = authkeys.Read(path); len(lines) != 1 || !strings.HasSuffix(lines[0], second) {
+	if lines, _ = authkeys.Read(path); len(lines) != 2 || lines[0] != stranger || !strings.HasSuffix(lines[1], second) {
 		t.Fatalf("after a second key the file holds %q", lines)
+	}
+	// Nor does one that spells eve's, who has no key: her first key is no
+	// replacement, and the stranger's line stays.
+	other := edKey(t) + ` note command="/usr/local/bin/agent-bus-token eve@h"`
+	if err := authkeys.Write(path, []string{lines[1], other}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := send(s, tok("owner@h"), "POST", "/user/key", keyBody("eve@h", edKey(t)), ""); code != http.StatusOK {
+		t.Fatalf("a stranger's comment made eve's first key a replacement: %d %s", code, body)
+	}
+	if lines, _ = authkeys.Read(path); len(lines) != 3 || lines[1] != other {
+		t.Fatalf("eve's first key left %q", lines)
+	}
+	lines = lines[:1]
+	if err := authkeys.Write(path, lines); err != nil {
+		t.Fatal(err)
 	}
 	for _, c := range []struct {
 		who, name, key string

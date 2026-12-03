@@ -169,6 +169,24 @@ func TestWhoseReadsOnlyTheTwoFieldFormWeWrite(t *testing.T) {
 	if who, _ := Whose(key); who != "" {
 		t.Errorf("a plain key line has the owner %q", who)
 	}
+	// Only the options field is read: a comment or an option's quoted value
+	// that spells our command makes no one the owner.
+	ours := `command="/usr/local/bin/agent-bus-token alice@h"`
+	for name, l := range map[string]string{
+		"in a comment":                  key + " note " + ours,
+		"in a comment, with options":    `restrict ` + key + " " + ours,
+		"inside another option's value": `restrict,from="` + strings.ReplaceAll(ours, `"`, `\"`) + `" ` + key,
+	} {
+		if who, _ := Whose(l); who != "" {
+			t.Errorf("%s: attributed to %q", name, who)
+		}
+		if got := Without([]string{l}, "alice@h"); len(got) != 1 {
+			t.Errorf("%s: revoked as if it were ours", name)
+		}
+	}
+	if who, _ := Whose(`no-pty,from="10.0.0.1,10.0.0.2",` + ours + ` ` + key + ` alice@laptop`); who != "alice@h" {
+		t.Errorf("our command after other options read back as %q", who)
+	}
 }
 
 // Whatever Line writes, Whose reads back: only the allowed programs are written.
