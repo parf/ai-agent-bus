@@ -2,6 +2,7 @@
 // can answer questions and submit proposals through its private runner socket.
 import { once } from "node:events";
 import { createConnection } from "node:net";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -13,9 +14,9 @@ const path = process.env.AGENT_BUS_ASK_AI_BRIDGE;
 if (!path?.startsWith("/")) throw new Error("Ask AI requires its private channel bridge.");
 const bridge = createConnection(path);
 await once(bridge, "connect");
-// The runner keeps the guide in the dedicated profile: the sandbox's own
-// path on Linux, the real one on macOS.
-const guide = (process.env.CLAUDE_CONFIG_DIR || "/home/ask-ai/.claude") + "/agent-bus-guide.md";
+// The guide sits in the session's Claude profile: the person's own, as Claude
+// itself finds it.
+const guide = (process.env.CLAUDE_CONFIG_DIR || homedir() + "/.claude") + "/agent-bus-guide.md";
 
 const server = new Server({ name: "agent-bus", version }, {
   // The SDK negotiates the legacy handshake Claude requires for channels.
