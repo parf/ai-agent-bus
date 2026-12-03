@@ -527,3 +527,14 @@ Code readers: `#ab-qa2` and `#ab-w1c`. Mac scripts read by `#ab-qa2`, `#ab-w2a` 
 | Follow-up | Draft 12 accepts the launcher's auto-mode footer as idle; run 3 stopped falsely there and was accepted by `#ab-lead2` on its screen |
 
 Readers: `#ab-qa2` on every draft; `#ab-qa1` on draft 11. Close-out reader: `#ab-lead2`.
+
+## J143 runner package digests and user-runner deploys
+
+A user-runner reload no longer moves FileScan instances onto newly landed checkout code ([plan](runner.md#j143-package-digests-and-user-runner-deploys), [issue](../issues/done/2026-12/2026-12-02.md#runner)).
+
+| Area | Result |
+|---|---|
+| Parts 1–2 | Digests skip `__pycache__`, `*.pyc` and `*.local*`, and bundled checkout digests fold the shared, client and version inputs once per load; installed agents use their package's own contents. Verified on throwaway runners with mutants under the gate lock |
+| Part 3 | The owner chose installed packages ([№RD193](DECISIONS.md#recorded-decisions)). In the 1.0.62 deploy on 2026-12-03, `#ab-ceo` moved `#filescan/mdhouse` and `#filescan/memex` to the installed package: hash, records and ACLs unchanged, 0 pending, no restart on reload |
+
+Writer of parts 1–2: `#ab-w1c`. Part 3 runbook: `#ab-w1b`. Cutover: `#ab-ceo`. Close-out: `#ab-lead1`.

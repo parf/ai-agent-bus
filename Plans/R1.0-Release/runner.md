@@ -209,7 +209,7 @@ M.14 moved to [R1.2 runner hardening](../R1.2/runner-hardening.md#runner-hardeni
 This belongs in R1 because it corrects the shipped runner's
 reload behavior using its existing package sources and deployment interface.
 
-[J143](../issues/2026-12/2026-12-02.md#runner) exposed a gap between reload
+[J143](../issues/done/2026-12/2026-12-02.md#runner) exposed a gap between reload
 and deployment. A checkout edit can reach every kept instance of a package
 on the next reload or rereading control, even during a deploy hold. Fresh
 per-message processes can read the changed files sooner. A Python import

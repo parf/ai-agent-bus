@@ -276,10 +276,7 @@ configuration written under `runner/` on the host, then a `reload` call.
 
 - ✅ M.8 Deploy over the bus: Implementation `6945c1a2`, landed through final gate/bump commit `e952c374` (0.9.228), with M.8b `20769d8f` (0.9.233) and M.8c `44497ffe` (no bump). [Acceptance and original task detail](done/m8-deploy-close-out.md#acceptance-map); [current contract](../../docs/runner/operations.md#deploying-an-agent).
 
-- ☐ [J143 runner package digests and user-runner deploys](runner.md#j143-package-digests-and-user-runner-deploys)
-  - Parts 1–2 are implemented and verified on throwaway runners. Deployment requires a runner rebuild.
-  - Part 3 remains open. The owner selected installed packages ([№RD193](DECISIONS.md#recorded-decisions)). Coordinate the first FileScan cutover with the wiki, mdhouse and memex owners.
-  - [Acceptance and mutants](runner.md#acceptance) for each part.
+- ✅ J143 Runner package digests and user-runner deploys: parts 1–2 skip generated files and fold shared inputs into checkout digests; part 3 moved the FileScan instances to the installed package in the 1.0.62 deploy. [Result](DONE.md#j143-runner-package-digests-and-user-runner-deploys).
 
 ## Bundled agents
 
