@@ -2,13 +2,12 @@
 // endpoints live on its private loopback. Only the owner-checked bridge
 // carries completed answers, previews and drafts outside the namespace.
 import { once } from "node:events";
-import { createServer, createConnection } from "node:net";
-import { createInterface } from "node:readline";
+import { createServer } from "node:net";
 import { codexAuth } from "../launchers/runtime-auth.ts";
+import { AskAIBridge, Refusal, type Controls } from "./ask-ai-bridge.ts";
 import { codexRelay } from "./ask-ai-codex-relay.ts";
 import { nativeProposalListener } from "./ask-ai-native-proposal.ts";
-import { boundedText, CodexTurns, OpenCodeTurns, record, unknownDelivery, type NativeJob } from "./ask-ai-native-turns.ts";
-import { ProposalForwarder } from "./ask-ai-propose.ts";
+import { CodexTurns, OpenCodeTurns, record } from "./ask-ai-native-turns.ts";
 import { Opencode } from "./opencode.ts";
 
 const home = "/home/ask-ai";
@@ -18,21 +17,11 @@ const privateRun = "/run/ask-ai/runtime";
 const bridgePath = "/run/ask-ai/channel.sock";
 const versions = { codex: "codex-cli 0.173.0", opencode: "2.2.7" } as const;
 type Runtime = keyof typeof versions;
-type Controls = {
-  deliver(job: NativeJob, text: string): Promise<void>;
-  compact(): Promise<void>;
-};
 
 export function qualifiedAskAIRuntime(runtime: Runtime, version: string): boolean {
   const actual = version.trim();
   if (runtime === "opencode") return actual.replace(/^opencode v/, "") === versions.opencode;
   return actual === versions.codex;
-}
-
-class Refusal extends Error {
-  constructor(message: string, readonly login = "") {
-    super(message);
-  }
 }
 
 type RuntimeEnv = Record<string, string | undefined>;
@@ -212,20 +201,13 @@ export async function runNativeAskAI(key: string | undefined) {
   if ((key !== "codex" && key !== "opencode") || process.env.AGENT_BUS_ASK_AI_BRIDGE !== bridgePath) {
     throw new Error("Ask AI needs its confined runtime and channel bridge.");
   }
-  const stop = new AbortController();
+  const bridge = new AskAIBridge(bridgePath);
+  const stop = bridge.stop;
   const cancel = () => stop.abort();
-  const bridge = createConnection(bridgePath);
-  bridge.on("error", cancel);
   process.on("SIGHUP", cancel);
   process.on("SIGTERM", cancel);
   const children = new Children(key, stop.signal);
-  let ready = false;
-  const send = (packet: object): Promise<void> => new Promise((resolve, reject) => {
-    bridge.write(JSON.stringify(packet) + "\n", err => err ? reject(err) : resolve());
-  });
-  const emit = (packet: object) => { void send(packet).catch(cancel); };
-  const proposals = new ProposalForwarder(send);
-  const listener = nativeProposalListener(proposals, () => ready);
+  const listener = nativeProposalListener(bridge.proposals, () => bridge.ready);
   const cleanup = [listener.stop];
   const env: RuntimeEnv = {
     ...process.env,
@@ -238,86 +220,14 @@ export async function runNativeAskAI(key: string | undefined) {
     ASK_AI_PROPOSAL_URL: listener.url,
     ASK_AI_PROPOSAL_AUTH: listener.token,
   };
-  bridge.once("close", cancel);
-  const input = createInterface({ input: bridge, crlfDelay: Infinity });
-  const lines = input[Symbol.asyncIterator]();
-  stop.signal.addEventListener("abort", () => input.close(), { once: true });
+  const label = key === "codex" ? "Codex" : "OpenCode";
   try {
-    await once(bridge, "connect");
-    await approveVersionAndLogin(key, env, stop.signal);
-    const controls = await (key === "codex" ? startCodex : startOpenCode)(children, stop, env, cleanup);
-    await send({ kind: "ready" });
-    ready = true;
-    let pending: string | undefined;
-    for (;;) {
-      const line = await lines.next();
-      if (line.done) break;
-      const packet = record(JSON.parse(line.value));
-      const { id, kind, text } = packet;
-      if (kind === "proposal-result") {
-        proposals.accept(id, text);
-        continue;
-      }
-      if (typeof id !== "string" || !/^[A-Z2-7]{26}$/.test(id)) throw new Error("Invalid Ask AI request identifier.");
-      if (kind === "compact") {
-        const compact = async () => {
-          let text: string | undefined;
-          try { await controls.compact(); }
-          catch { text = "The selected Ask AI session could not compact its current conversation."; }
-          emit({ kind: "compact-result", id, text });
-        };
-        void compact();
-        continue;
-      }
-      if (kind !== "prompt" || typeof text !== "string") throw new Error("Invalid Ask AI request.");
-      if (pending) {
-        emit({ kind: "failed", id, text: "The selected Ask AI session is still processing the previous question." });
-        continue;
-      }
-      pending = id;
-      let latest = "";
-      let delivered = "";
-      let timer: Timer | undefined;
-      const end = (kind: "answer" | "failed", text: string) => {
-        if (pending !== id) return;
-        clearTimeout(timer);
-        pending = undefined;
-        emit({ kind, id, text: boundedText(text) });
-      };
-      void controls.deliver({
-        id,
-        preview(value) {
-          if (pending !== id || !value || value === latest) return;
-          latest = value;
-          if (!delivered) {
-            delivered = latest;
-            emit({ kind: "progress", id, text: latest });
-            return;
-          }
-          timer ??= setTimeout(() => {
-            timer = undefined;
-            if (pending === id && delivered !== latest) {
-              delivered = latest;
-              emit({ kind: "progress", id, text: latest });
-            }
-          }, 120);
-        },
-        answer: text => end("answer", text),
-        fail: text => end("failed", text),
-      }, text).catch(() => end("failed", unknownDelivery));
-    }
-  } catch (err) {
-    if (!ready && !bridge.destroyed) {
-      const label = key === "codex" ? "Codex" : "OpenCode";
-      const text = err instanceof Refusal ? err.message : `${label} could not open its confined Ask AI session.`;
-      const login = err instanceof Refusal && err.login ? err.login : undefined;
-      await send({ kind: "unavailable", text, login }).catch(() => {});
-    }
+    await bridge.serve(async () => {
+      await approveVersionAndLogin(key, env, stop.signal);
+      return (key === "codex" ? startCodex : startOpenCode)(children, stop, env, cleanup);
+    }, `${label} could not open its confined Ask AI session.`);
   } finally {
-    ready = false;
-    stop.abort();
     for (const stop of cleanup.reverse()) stop();
-    bridge.end();
     await children.stop();
     process.off("SIGHUP", cancel);
     process.off("SIGTERM", cancel);
