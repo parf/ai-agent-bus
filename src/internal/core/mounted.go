@@ -68,6 +68,7 @@ const (
 // mountSettings is what a mount's Configuration says of its listing.
 type mountSettings struct {
 	aliases                     map[string]string // canonical remote name → local name
+	reserved                    map[string]bool   // each alias's local name
 	rows, descr, records, bytes int               // bytes: 0 is the upstream's default
 }
 
@@ -90,6 +91,8 @@ func mountLimit(cfg map[string]json.RawMessage, key string, def int) (int, error
 // remote name to a local one under this prefix with the same spelling of
 // kind, and no two may name the same remote or the same local name: an
 // ambiguous set is refused whole, never resolved by whichever comes first.
+// Each alias's local name is reserved for it: no other remote name is ever
+// shown there (mountedName).
 func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error) {
 	set := mountSettings{rows: defaultMaxRows, descr: defaultMaxDescr, records: defaultMaxRecords}
 	if len(raw) == 0 {
@@ -133,12 +136,14 @@ func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error
 		}
 		set.aliases[r.String()], taken[l.String()] = l.String(), true
 	}
+	set.reserved = taken
 	return set, nil
 }
 
 var (
-	errTooLong = errors.New("over the name limit with no alias")
-	errUnread  = errors.New("not a name this mount can show")
+	errTooLong  = errors.New("over the name limit with no alias")
+	errUnread   = errors.New("not a name this mount can show")
+	errReserved = errors.New("its local name is an alias's")
 )
 
 // mountPrefix is the mount a name belongs to, the prefix before ":", or ""
@@ -152,22 +157,48 @@ func mountPrefix(name string) string {
 }
 
 // mountedName is the local name a listed remote record is shown under: its
-// alias, or the prefix and ":" before its own name. The remote's word is
-// checked: a name that does not parse, that is already mounted (no chaining),
-// or whose spelling is not its kind's is not shown.
-func mountedName(prefix string, e ports.Listed, aliases map[string]string) (string, error) {
+// alias, or the prefix and ":" before its own name, unless an alias reserves
+// that name. The remote's word is checked: a name that does not parse, that
+// is already mounted (no chaining), or whose spelling is not its kind's is
+// not shown.
+func mountedName(prefix string, e ports.Listed, set mountSettings) (string, error) {
 	n, err := protocol.ParseName(e.Name)
 	if err != nil || n.Mount != "" || n.Agent != (e.Kind == protocol.KindAgent) {
 		return "", errUnread
 	}
-	if local, aliased := aliases[n.String()]; aliased {
+	if local, aliased := set.aliases[n.String()]; aliased {
 		return local, nil
 	}
 	n.Mount = prefix
-	if local := n.String(); len(local) <= protocol.MaxName {
-		return local, nil
+	local := n.String()
+	switch {
+	case set.reserved[local]:
+		return "", errReserved
+	case len(local) > protocol.MaxName:
+		return "", errTooLong
 	}
-	return "", errTooLong
+	return local, nil
+}
+
+// mountedSource is the remote name a mount's settings show at a local name,
+// or "" for none: mountedName read backwards, so a change of settings that
+// changes it shows another remote record there.
+func mountedSource(prefix, local string, set mountSettings) string {
+	for remote, l := range set.aliases {
+		if l == local {
+			return remote
+		}
+	}
+	n, err := protocol.ParseName(local)
+	if err != nil || n.Mount != prefix {
+		return ""
+	}
+	n.Mount = ""
+	remote := n.String()
+	if _, aliased := set.aliases[remote]; aliased {
+		return ""
+	}
+	return remote
 }
 
 // mountOrigin is the remote a mount points at: its scheme, host and port,
@@ -191,8 +222,8 @@ func mountOrigin(addr string) string {
 // mount's Owner, so a new remote name opens nothing here by itself; and its reader count until the next fetch. This is the one
 // path that creates a mounted name (localName). A listing from a mount no
 // longer held as m, its generation included, is dropped. A listing over the
-// mount's limits, or one its aliases make ambiguous, is refused whole and
-// stages nothing. The journal hears counts, never the remote's words.
+// mount's limits, or one that would show two remote records under one
+// name, is refused whole and stages nothing. The journal hears counts, never the remote's words.
 func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 	b.mu.Lock()
 	defer b.unlock()
@@ -232,16 +263,19 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 	var show []shown
 	twice := map[string]int{}
 	skipped := map[string]int{}
-	hidden, unread := 0, 0
+	hidden, unread, reserved := 0, 0, 0
 	for _, e := range entries {
 		if !mountedKind(e.Kind) {
 			skipped[e.Kind]++
 			continue
 		}
-		local, err := mountedName(m.Prefix, e, set.aliases)
+		local, err := mountedName(m.Prefix, e, set)
 		switch {
 		case errors.Is(err, errTooLong):
 			hidden++
+			continue
+		case errors.Is(err, errReserved):
+			reserved++
 			continue
 		case err != nil:
 			unread++
@@ -257,7 +291,7 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		}
 	}
 	if collide > 0 {
-		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d remote records would share local names; its %s collide", m.Prefix, collide, MountAliasesKey))
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d remote records would share local names", m.Prefix, collide))
 		return
 	}
 	have, fresh := 0, 0
@@ -290,7 +324,7 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		b.listed = map[string]map[string]int{}
 	}
 	b.listed[m.Prefix] = listed
-	b.sayMount(m.Prefix, listingLines(m.Prefix, fresh, skipped, hidden, unread))
+	b.sayMount(m.Prefix, listingLines(m.Prefix, fresh, skipped, hidden, unread, reserved))
 }
 
 // refuseListing drops a mount's listing, so its records show no readers, and
@@ -303,7 +337,7 @@ func (b *Bus) refuseListing(prefix, line string) {
 // listingLines is what a stored listing tells the journal: what it created
 // and what it does not show, one line per reason. A kind is named only if it
 // is one this bus knows.
-func listingLines(prefix string, fresh int, skipped map[string]int, hidden, unread int) []string {
+func listingLines(prefix string, fresh int, skipped map[string]int, hidden, unread, reserved int) []string {
 	var lines []string
 	if fresh > 0 {
 		lines = append(lines, fmt.Sprintf("mount %s created %d mounted records", prefix, fresh))
@@ -328,6 +362,9 @@ func listingLines(prefix string, fresh int, skipped map[string]int, hidden, unre
 	if unread > 0 {
 		lines = append(lines, fmt.Sprintf("mount %s skips %d remote names it cannot show", prefix, unread))
 	}
+	if reserved > 0 {
+		lines = append(lines, fmt.Sprintf("mount %s refuses %d remote names its aliases reserve", prefix, reserved))
+	}
 	return lines
 }
 
@@ -350,8 +387,9 @@ func (b *Bus) sayMount(prefix string, lines []string) {
 // followMounts stages, in the write that changes a mount, what the change
 // means for the records the mount shows, so both commit or neither does
 // (commitTransfer). A mount deleted, created anew or pointed at another
-// remote takes its records and their grants with it; a new Owner takes them
-// over as a transfer would. A new pin or token changes none of them.
+// remote takes its records and their grants with it; an alias change takes
+// each record that would now show another remote record; a new Owner takes
+// them over as a transfer would. A new pin or token changes none of them.
 // It answers the journal lines of what it removed, to say once the write has
 // committed, and an error that refuses the whole write. Caller holds b.mu.
 func (b *Bus) followMounts() ([]string, error) {
@@ -403,6 +441,19 @@ func (b *Bus) followMount(name string, old *protocol.Record) (string, error) {
 		why, wipe = "is created anew", children
 	case mountOrigin(old.Addr) != mountOrigin(cur.Addr):
 		why, wipe = "points at another remote", children
+	case string(old.Config) != string(cur.Config):
+		// Both were written through Configure, which reads them first.
+		was, _ := readMountSettings(prefix, old.Config)
+		now, err := readMountSettings(prefix, cur.Config)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s: %v", ErrConfig, name, err)
+		}
+		for _, local := range children {
+			if mountedSource(prefix, local, was) != mountedSource(prefix, local, now) {
+				wipe = append(wipe, local)
+			}
+		}
+		why = "changed its aliases"
 	}
 	grants := 0
 	for _, local := range wipe {

@@ -175,22 +175,28 @@ func TestAListingJournalsHowManyRecordsItCreated(t *testing.T) {
 	}
 }
 
-// H3(d): an alias that would show two remote records under one local name,
-// beside a native one or beside another alias, is refused, never resolved by
-// whichever comes first.
-func TestAnAmbiguousAliasSetIsRefused(t *testing.T) {
+// H3: an alias's local name is reserved for it. A remote name that would be
+// shown there natively is refused in every listing, whether or not the
+// alias's own source is listed beside it, so the record there only ever
+// shows the alias's source. Two aliases for one name are refused when
+// written, and a listing that names one remote record twice is refused whole.
+func TestAnAliasReservesItsLocalName(t *testing.T) {
 	b, up, _, j := listedBus(t)
 	m := configureMount(t, b, up, map[string]any{MountAliasesKey: map[string]string{"#other@a": "#g:mail@a"}})
-	b.MountListed(m, []ports.Listed{
-		{Name: "#mail@a", Kind: protocol.KindAgent},
-		{Name: "#other@a", Kind: protocol.KindAgent},
-		{Name: "jobs@a", Kind: protocol.KindQueue},
-	})
+	b.MountListed(m, []ports.Listed{{Name: "#mail@a", Kind: protocol.KindAgent}})
 	if got := mounted(b); len(got) != 0 {
-		t.Errorf("an alias beside the native name created %v", got)
+		t.Fatalf("the native name took the alias's local name: %v", got)
 	}
-	if !j.has("mount g's listing is refused: 2 remote records would share local names; its aliases collide") {
-		t.Errorf("the collision is not journalled: %q", j.lines)
+	if !j.has("mount g refuses 1 remote names its aliases reserve") {
+		t.Errorf("the refusal is not journalled: %q", j.lines)
+	}
+	b.MountListed(m, []ports.Listed{{Name: "#other@a", Kind: protocol.KindAgent}})
+	if got := mounted(b); len(got) != 1 || got[0] != "#g:mail@a" {
+		t.Errorf("the alias's source is not shown at #g:mail@a: %v", got)
+	}
+	b.MountListed(m, []ports.Listed{{Name: "#x@a", Kind: protocol.KindAgent}, {Name: "#x@a", Kind: protocol.KindAgent}})
+	if !j.has("mount g's listing is refused: 2 remote records would share local names") {
+		t.Errorf("a name listed twice is not refused: %q", j.lines)
 	}
 	raw, _ := json.Marshal(map[string]any{MountAliasesKey: map[string]string{"#x@a": "#g:cs1", "#y@a": "#g:cs1"}})
 	if _, err := b.Configure("mount/g", "boss", raw); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "ambiguous") {

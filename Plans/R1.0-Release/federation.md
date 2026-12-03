@@ -26,20 +26,20 @@
 - The local name is the prefix, `:`, then the full remote name unchanged: remote `#mail@a` and `#mail@b` become `#g:mail@a` and `#g:mail@b`, so remote realms never collide.
 - The sigil stays first, so every kind maps the same way: `#realmo-prod:mail@a`, `realmo-prod:alice@a`, `@realmo-prod:ops@a`.
 - `:` is refused in every local name today, so no local record can shadow a mounted one and no existing name changes.
-- The 64-character name limit applies to the whole local name. When a remote name would exceed it, the mount record maps that long remote name to a short local name under the same prefix, for example `#realmo-prod:cs1`; an unmapped name that is too long is listed as hidden.
+- The 64-character name limit applies to the whole local name. When a remote name would exceed it, the mount record maps that long remote name to a short local name under the same prefix, for example `#realmo-prod:cs1`; an unmapped name that is too long is listed as hidden. An alias's local name is reserved for it: a remote name that would be shown there natively is not shown, and the journal counts it. Two aliases for one name are refused when written.
 
 ### When a mounted name appears and goes
 
 - A mounted name's local record is created when the remote listing first shows it ([RD202](DECISIONS.md#recorded-decisions)).
 - The mount's current Owner owns it, and it is private until granted, so a new remote name opens nothing on this bus by itself. A transfer of the mount transfers its records as any transfer would; a mounted record's Owner never changes on its own.
-- It follows its mount in the mount's own write. Deleting the mount, or changing its address's scheme, host or port, deletes its records and their grants, never left for a later mount to inherit. The journal says how many. A new pin or token keeps them. If a record cannot follow, the mount's write is refused whole.
+- It follows its mount in the mount's own write. Deleting the mount, or changing its address's scheme, host or port, deletes its records and their grants, never left for a later mount to inherit; an alias change deletes each record that would now show another remote record. The journal says how many. A new pin or token keeps them. If a record cannot follow, the mount's write is refused whole.
 - When the name leaves the remote listing, its record is kept and shown offline until its Owner removes it, so its grants are not lost to a brief remote change.
 
 ### First wave
 
 - **Shown:** remote agents and queues. Remote users and groups are not listed yet, because a user record must be its own User's and a group's name takes no prefix ([FUTURE](FUTURE.md#mounted-users-and-groups)). Services, pub/subs and resources are not mounted. The journal says what a listing creates and what it leaves out, by kind and count.
 - **Offline:** a mounted record shows `readers` 0 whenever its mount cannot vouch for it: the connection is down, the listing no longer names it, or the mount is invalid or gone. The mount record's own state goes to the journal only.
-- **Limits:** the mount's Configuration bounds its listing, each key a positive whole number the daemon Owner may raise: `max_rows` records in one listing (1000), `max_descr` bytes of one description (1024), `max_records` mounted records, departed ones included (1000), and `max_listing_bytes` of one listing (8 MiB). A listing over any of them, one that is not a single JSON array, or one whose aliases would give two remote records one local name, is refused whole and journalled by count; two aliases for one name are refused at the write.
+- **Limits:** the mount's Configuration bounds its listing, each key a positive whole number the daemon Owner may raise: `max_rows` records in one listing (1000), `max_descr` bytes of one description (1024), `max_records` mounted records, departed ones included (1000), and `max_listing_bytes` of one listing (8 MiB). A listing over any of them, one that is not a single JSON array, or one that names a remote record twice, is refused whole and journalled by count.
 - **Host:** a mount's host is written in ASCII, `xn--…` for an internationalized name; any other is refused.
 - **Backups:** a record export leaves mounted records out, and the journal says how many; the mount's listing brings them back, and an import refuses one.
 

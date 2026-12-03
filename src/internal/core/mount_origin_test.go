@@ -122,6 +122,26 @@ func TestARepointThatDoesNotCommitChangesNothing(t *testing.T) {
 	}
 }
 
+// An alias edit takes each record that would now show another remote
+// record, and keeps the rest.
+func TestAnAliasEditTakesTheRecordsItRemaps(t *testing.T) {
+	b, up, m, j := listedBus(t)
+	b.MountListed(m, append(remoteListing, ports.Listed{Name: "#other@a", Kind: protocol.KindAgent}))
+	allow := []string{"ann"}
+	for _, name := range []string{"#g:mail@a", "#g:other@a", "g:jobs@a"} {
+		if _, err := b.Manage("boss", Management{Name: name, Allow: &allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configureMount(t, b, up, map[string]any{MountAliasesKey: map[string]string{"#other@a": "#g:mail@a"}})
+	if got := mounted(b); len(got) != 1 || got[0] != "g:jobs@a" {
+		t.Errorf("after the alias, the mount keeps %v; want g:jobs@a alone", got)
+	}
+	if !j.has("mount g changed its aliases: removed 2 mounted records and 2 grants") {
+		t.Errorf("the wipe is not journalled: %q", j.lines)
+	}
+}
+
 // A mounted queue holds no configuration, so its grant edit is valid and it
 // survives a restart as it was.
 func TestAMountedQueueKeepsItsGrantAcrossARestart(t *testing.T) {
