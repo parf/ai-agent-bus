@@ -473,8 +473,9 @@ class Proxy(unittest.TestCase):
             self.assertEqual(json.loads(self.call(body)[0]), self.MODELS['data'])
         self.assertEqual(json.loads(self.call('models --json free')[0]), self.MODELS['data'][2:4])
 
-    def test_models_prices_are_exact_finite_and_one_unit_and_cells_stay_on_one_line(self):
-        # A price under 0.00005 USD/M is not free, a non-finite price is no price, and per-image never meets per-megapixel.
+    def test_models_keeps_tiny_prices_paid_hides_nonfinite_prices_escapes_cells_and_refuses_image_free_filter(self):
+        # Tiny nonzero prices round to zero in the table but stay out of the free list.
+        # Non-finite prices show as missing, and control characters are escaped.
         rows = {'data': [{'id': 'fixture/tiny', 'pricing': {'prompt': '0.00000000001', 'completion': '0'}},
                          {'id': 'fixture/odd', 'pricing': {'prompt': 'NaN', 'completion': 'inf'}},
                          {'id': 'fixture/line\nbreak', 'context_length': 'a\rb', 'architecture': {'input_modalities': ['te\nxt']}}]}
