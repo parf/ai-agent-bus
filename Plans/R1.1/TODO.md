@@ -80,6 +80,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - AM1a: the list is `src/internal/capabilities/capabilities.json`, checked both ways against the route inventory and the CLI's command table.
   - ☐ AM1b: the runner's verbs become one table, and its leg joins the check.
   - ☐ AM1c: every capability has a Web Face form and an MCP tool, and each `destructive` flag matches that form's danger zone. The runner-file form uses `read` and `write`, which the list leaves unexposed ([no secrets out](admin-mcp.md#acceptance)): that form either stays outside the list or the rule changes.
+  - ☐ AM1c packaging: with the first TypeScript import of the list, `src/build.sh` copies `capabilities.json` beside `VERSION` (`internal/capabilities/`), so a packaged Web Face and admin MCP find it.
   - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
 
 ## Web Face AI chat
