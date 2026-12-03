@@ -209,3 +209,19 @@ func TestALongRemoteNameIsShownOnlyThroughItsAlias(t *testing.T) {
 		t.Errorf("the alias does not show the long name as #g:cs1: %+v", r)
 	}
 }
+
+// A remote queue named mount/x is shown as g:mount/x, a mounted queue and
+// never a mount: it is not held, and no line calls it an unusable mount.
+func TestAMountedQueueNamedLikeAMountIsNoMount(t *testing.T) {
+	b, up, m, j := listedBus(t)
+	b.MountListed(m, []ports.Listed{{Name: "mount/x@a", Kind: protocol.KindQueue}})
+	if r, ok := b.records["g:mount/x@a"]; !ok || r.Kind != protocol.KindQueue {
+		t.Fatalf("g:mount/x@a is not a mounted queue: %+v", r)
+	}
+	if got := up.held(t); len(got) != 1 || got[0].Prefix != "g" {
+		t.Errorf("the mounted queue changed what is held: %+v", got)
+	}
+	if j.has("not used as a mount") {
+		t.Errorf("the mounted queue is called an unusable mount: %q", j.lines)
+	}
+}

@@ -25,10 +25,11 @@ import (
 const mountTemplate = "mount"
 
 // isMount says whether a name is a mount record's: mount/<prefix>, with or
-// without a realm. An Agent's #mount/… is an ordinary agent.
+// without a realm. An Agent's #mount/… is an ordinary agent, and a mounted
+// name such as g:mount/x, a remote queue shown here, is never a mount.
 func isMount(name string) bool {
 	n, err := protocol.ParseName(name)
-	return err == nil && !n.Agent && n.Template == mountTemplate
+	return err == nil && !n.Agent && n.Mount == "" && n.Template == mountTemplate
 }
 
 // mountGate refuses every write to a mount record by anyone but the current
