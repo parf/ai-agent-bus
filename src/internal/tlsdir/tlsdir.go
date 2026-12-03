@@ -171,6 +171,32 @@ func SamePin(pin, fingerprint string) bool {
 	return norm(pin) != "" && norm(pin) == norm(fingerprint)
 }
 
+// ClientConfig is how a client reaches a daemon over TLS. With a pin, it
+// trusts exactly the certificate whose fingerprint that is — a self-signed one
+// included — and no other: the chain and the host name are not checked,
+// because the pin replaces them, and a mismatch never falls back to roots.
+// The check runs in the handshake, so nothing is sent to a certificate it
+// refuses. Without a pin, roots decide (the system's when nil), and a
+// self-signed certificate they do not hold is refused. setBy names where the
+// pin comes from, for the refusal.
+func ClientConfig(pin string, roots *x509.CertPool, setBy string) *tls.Config {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	if pin = strings.TrimSpace(pin); pin != "" {
+		cfg.InsecureSkipVerify = true
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("the daemon presented no certificate")
+			}
+			got := FingerprintDER(cs.PeerCertificates[0].Raw)
+			if !SamePin(pin, got) {
+				return fmt.Errorf("the daemon's certificate is %s, not the pinned %s (%s)", got, pin, setBy)
+			}
+			return nil
+		}
+	}
+	return cfg
+}
+
 // ServerConfig serves cert, over HTTP/2 or HTTP/1.1.
 func ServerConfig(cert tls.Certificate) *tls.Config {
 	return &tls.Config{

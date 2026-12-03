@@ -2,8 +2,6 @@ package api
 
 import (
 	"crypto/tls"
-	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -23,28 +21,11 @@ func IsTCP(addr string) bool {
 	return strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://")
 }
 
-// tlsClient reaches an https:// daemon. With a pin, it trusts exactly the
-// certificate whose fingerprint that is — a self-signed one included — and no
-// other; without one, the system's roots decide. A refusal is an error, never
-// a quiet retry over plain HTTP.
+// tlsClient reaches an https:// daemon by tlsdir.ClientConfig: with a pin,
+// exactly that certificate; without one, the system's roots. A refusal is an
+// error, never a quiet retry over plain HTTP.
 func tlsClient(pin string, h2 bool) *http.Transport {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if pin = strings.TrimSpace(pin); pin != "" {
-		// The chain is not checked because the pin replaces it: the one
-		// certificate that may answer is named, so neither a CA nor a
-		// hostname adds anything.
-		cfg.InsecureSkipVerify = true
-		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 {
-				return errors.New("the daemon presented no certificate")
-			}
-			got := tlsdir.FingerprintDER(cs.PeerCertificates[0].Raw)
-			if !tlsdir.SamePin(pin, got) {
-				return fmt.Errorf("the daemon's certificate is %s, not the pinned %s (%s)", got, pin, PinEnv)
-			}
-			return nil
-		}
-	}
+	cfg := tlsdir.ClientConfig(pin, nil, PinEnv)
 	t := &http.Transport{TLSClientConfig: cfg, ForceAttemptHTTP2: h2, IdleConnTimeout: 90 * time.Second}
 	if !h2 {
 		// A non-nil, empty table is what keeps the transport from offering
