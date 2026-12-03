@@ -336,3 +336,30 @@ func TestAStoredMountThatBreaksTheRulesStillLoads(t *testing.T) {
 		}
 	}
 }
+
+// A pubsub stored at mount/* before the shape rule loads as it is, so its
+// Deliver-To list is reached by Subscribe. Taking a name off it, or asking
+// on, is a write on a mount: an admitted recipient is refused, and the
+// daemon Owner, also a recipient, leaves it.
+func TestARestoredMountPubSubListIsTheDaemonOwnersAlone(t *testing.T) {
+	b := mountBus(t)
+	provision(t, b, nil, protocol.Record{Name: "mount/p", Kind: protocol.KindPubSub, Owner: "boss", Subs: []string{"ann", "boss"}})
+	before, ok := mountRecord(b, "mount/p")
+	if !ok || !reflect.DeepEqual(before.Subs, []string{"ann", "boss"}) {
+		t.Fatalf("the restored pubsub is %+v", before)
+	}
+	for _, on := range []bool{false, true} {
+		if _, err := b.Subscribe("ann", "mount/p", on); !errors.Is(err, ErrNotOwner) || !strings.Contains(err.Error(), "only the daemon Owner changes one") {
+			t.Errorf("recipient ann subscribe %v on mount/p: %v, want the daemon-Owner rule", on, err)
+		}
+	}
+	if after, _ := mountRecord(b, "mount/p"); !reflect.DeepEqual(before, after) {
+		t.Errorf("a refused recipient changed mount/p:\nbefore %+v\nafter  %+v", before, after)
+	}
+	if _, err := b.Subscribe("boss", "mount/p", false); err != nil {
+		t.Fatalf("the daemon Owner leaves mount/p: %v", err)
+	}
+	if after, _ := mountRecord(b, "mount/p"); !reflect.DeepEqual(after.Subs, []string{"ann"}) {
+		t.Errorf("mount/p delivers to %v after the daemon Owner left, want [ann]", after.Subs)
+	}
+}

@@ -1927,6 +1927,12 @@ func (b *Bus) Subscribe(caller, channel string, on bool) (protocol.Record, error
 	if r.Kind != protocol.KindPubSub {
 		return protocol.Record{}, fmt.Errorf("%w: only a pubsub channel has a deliver-to list, and %s is not one", ErrKind, n)
 	}
+	// No write makes a pubsub at mount/*, but one stored before that rule
+	// loads as it is (warnInvalidMounts): its list is still the daemon
+	// Owner's alone, a recipient leaving included.
+	if err := b.mountGate(who, r); err != nil {
+		return protocol.Record{}, err
+	}
 	if on {
 		return protocol.Record{}, fmt.Errorf("%w: %s decides who %s delivers to; ask to be put on its list", ErrNotOwner, r.Owner, n)
 	}
