@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // An Ask AI session started through the bundled launcher (T-78): the person's
@@ -29,9 +30,11 @@ type LauncherOptions struct {
 }
 
 // The pane's command holds no value: a command line is world-readable, so
-// the environment travels as the tmux server's own (launcherEnv).
+// the environment travels as the tmux server's own (launcherEnv). It is
+// always several arguments, which tmux executes directly, never through a
+// shell; /usr/bin/env gets no assignments.
 func launcherCommand(opts LauncherOptions) []string {
-	argv := []string{opts.Launcher}
+	argv := []string{"/usr/bin/env", opts.Launcher}
 	if opts.SessionID != "" {
 		argv = append(argv, "--session-id", opts.SessionID)
 	}
@@ -100,8 +103,15 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	start, stop := context.WithTimeout(ctx, startupWait)
 	defer stop()
 	// A fresh server on the session's own socket, so the launcher's
-	// environment is the server's. Only that socket is ever named.
-	_, _ = connection.run(start, "kill-server")
+	// environment is the server's. A server already there is not this
+	// start's: it is refused, never stopped or reused.
+	if live, err := connection.serverWithin(start, time.Second); err != nil {
+		cancel()
+		return nil, err
+	} else if live {
+		cancel()
+		return nil, ErrSessionRunning
+	}
 	argv := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.TmuxSession, "-c", opts.WorkDir},
 		launcherCommand(opts)...)
 	out, err := connection.runEnv(start, launcherEnv(opts), argv...)
@@ -114,10 +124,65 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 		cancel()
 		return nil, errors.New("tmux did not return a valid Ask AI session ID")
 	}
+	// The first session of a server this start began is $0; any other joined
+	// a server that appeared meanwhile, with an environment not set here.
+	if connection.id != "$0" {
+		_ = connection.close()
+		cancel()
+		return nil, ErrSessionRunning
+	}
 	process := &Process{done: make(chan struct{}), cancel: cancel}
 	go func() {
 		connection.wait(ctx)
-		process.finish(connection.close())
+		process.finish(connection.closeServer())
 	}()
 	return process, nil
+}
+
+// ErrSessionRunning: the Ask AI tmux socket already has a live server.
+var ErrSessionRunning = errors.New("an Ask AI session is already running; Reset ends it")
+
+// serverWithin reports whether a server answers on the socket, waiting up to
+// wait for one that is shutting down to go.
+func (s tmuxSession) serverWithin(ctx context.Context, wait time.Duration) (bool, error) {
+	until := time.Now().Add(wait)
+	for {
+		out, err := s.run(ctx, "list-sessions")
+		// A server that is shutting down answers this until it is gone.
+		leaving := err != nil && strings.Contains(string(out), "server exited unexpectedly")
+		if err != nil && !leaving && !noServer(out) {
+			return false, fmt.Errorf("checking the Ask AI tmux socket: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		if leaving && time.Now().After(until) {
+			return false, errors.New("the Ask AI tmux server on its socket did not finish shutting down")
+		}
+		if err != nil && !leaving || err == nil && time.Now().After(until) {
+			return err == nil, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func noServer(out []byte) bool {
+	text := string(out)
+	return strings.Contains(text, "no server running") || strings.Contains(text, "failed to connect to server") ||
+		strings.Contains(text, "error connecting to")
+}
+
+// closeServer stops the server this start began, and waits until it is gone
+// so the next start finds the socket free.
+func (s tmuxSession) closeServer() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if out, err := s.run(ctx, "kill-server"); err != nil && !noServer(out) {
+		return fmt.Errorf("stopping the Ask AI tmux server: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if live, err := s.serverWithin(ctx, 2*time.Second); err != nil || live {
+		return fmt.Errorf("the Ask AI tmux server did not stop: %v", err)
+	}
+	return nil
 }

@@ -4,6 +4,7 @@ package askaiexec
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -17,11 +18,11 @@ import (
 func TestLauncherCommandCarriesNoValueAndTheEnvironmentCarriesTheBridge(t *testing.T) {
 	opts := LauncherOptions{Launcher: "/opt/agent-bus/launchers/ab-codex", Env: []string{"HOME=/home/pat", "OPENAI_API_KEY=sk-secret"},
 		BridgeSocket: "/run/user/1000/b.sock", BusAddress: "/run/agent-bus/user-pat.sock"}
-	if got := launcherCommand(opts); !slices.Equal(got, []string{opts.Launcher}) {
+	if got := launcherCommand(opts); !slices.Equal(got, []string{"/usr/bin/env", opts.Launcher}) {
 		t.Fatalf("Codex launcher command = %q", got)
 	}
 	opts.Launcher, opts.SessionID = "/opt/agent-bus/launchers/ab-claude", "72300000-0000-4000-8000-000000000005"
-	if got := launcherCommand(opts); !slices.Equal(got, []string{opts.Launcher, "--session-id", opts.SessionID}) {
+	if got := launcherCommand(opts); !slices.Equal(got, []string{"/usr/bin/env", opts.Launcher, "--session-id", opts.SessionID}) {
 		t.Fatalf("Claude launcher command = %q", got)
 	}
 	want := []string{"HOME=/home/pat", "OPENAI_API_KEY=sk-secret", "AGENT_BUS_ASK_AI_BRIDGE=/run/user/1000/b.sock", "AGENT_BUS_ADDR=/run/agent-bus/user-pat.sock"}
@@ -46,7 +47,11 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	launcher, report := filepath.Join(dir, "ab-claude"), filepath.Join(dir, "report")
+	// A path with a space: tmux must run it directly, not through a shell.
+	if err := os.Mkdir(filepath.Join(dir, "the launchers"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	launcher, report := filepath.Join(dir, "the launchers", "ab-claude"), filepath.Join(dir, "report")
 	if err := os.WriteFile(launcher, []byte(fakeLauncher), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +106,48 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 	}
 	if _, err := os.Stat(report); err == nil {
 		t.Fatal("a refused start still ran the launcher")
+	}
+
+	// A server already live on the Ask AI socket, with a client attached, is
+	// not this start's: it is refused, and that server and client stay.
+	if out, err := exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "new-session", "-d", "-s", "theirs", "sleep", "30").CombinedOutput(); err != nil {
+		t.Fatalf("starting the existing server: %v (%s)", err, out)
+	}
+	attachedClients := func() string {
+		out, _ := exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "list-clients", "-t", "theirs", "-F", "x").Output()
+		return strings.TrimSpace(string(out))
+	}
+	// A client on a terminal of its own, as a person's attached terminal is.
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("SKIP the attached-client fixture: python3 is not installed")
+	}
+	client := exec.Command(python, "-c", "import pty, sys; pty.spawn(sys.argv[1:])", tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "attach", "-t", "theirs")
+	client.Env = []string{"PATH=/usr/bin:/bin", "TERM=xterm-256color", "HOME=" + home}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Process.Kill(); client.Wait() })
+	for deadline := time.Now().Add(3 * time.Second); attachedClients() == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
+	clients := attachedClients()
+	if clients == "" {
+		t.Fatal("the fixture's client did not attach")
+	}
+	if process, err := launchLauncher(ctx, opts, os.Geteuid()); err == nil || !errors.Is(err, ErrSessionRunning) {
+		if err == nil {
+			process.Close()
+		}
+		t.Fatalf("a start over a live server it did not begin = %v, want %v", err, ErrSessionRunning)
+	}
+	if !hasOn(opts.TmuxSocket, "theirs") || attachedClients() != clients {
+		t.Fatal("a refused start disturbed the server already on the Ask AI socket")
+	}
+	if _, err := os.Stat(report); err == nil {
+		t.Fatal("a start over a live server ran the launcher in it")
+	}
+	if err := exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "kill-server").Run(); err != nil {
+		t.Fatal(err)
 	}
 
 	process, err := launchLauncher(ctx, opts, os.Geteuid())
