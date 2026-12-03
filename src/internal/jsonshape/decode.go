@@ -98,17 +98,7 @@ func checkMembers(dec *json.Decoder, t reflect.Type) error {
 		match := -1
 		// Only the declared spelling is accepted.
 		for i, f := range fields {
-			if f.PkgPath != "" || (f.Anonymous && strings.Split(f.Tag.Get("json"), ",")[0] == "") {
-				continue
-			}
-			name := strings.Split(f.Tag.Get("json"), ",")[0]
-			if name == "-" {
-				continue
-			}
-			if name == "" {
-				name = strings.ToLower(f.Name)
-			}
-			if key == name {
+			if name, ok := memberName(f); ok && key == name {
 				match = i
 				break
 			}
@@ -126,4 +116,33 @@ func checkMembers(dec *json.Decoder, t reflect.Type) error {
 	}
 	_, err = dec.Token()
 	return err
+}
+
+// memberName is the one spelling Decode accepts for a struct field, and
+// whether the field is a member at all: unexported fields, untagged embedded
+// structs (whose fields are members instead) and "-" are not.
+func memberName(f reflect.StructField) (string, bool) {
+	name := strings.Split(f.Tag.Get("json"), ",")[0]
+	if f.PkgPath != "" || (f.Anonymous && name == "") || name == "-" {
+		return "", false
+	}
+	if name == "" {
+		name = strings.ToLower(f.Name)
+	}
+	return name, true
+}
+
+// Members is every top-level member name Decode accepts for a request of
+// type t, a struct or a pointer to one, in declaration order.
+func Members(t reflect.Type) []string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var out []string
+	for _, f := range reflect.VisibleFields(t) {
+		if name, ok := memberName(f); ok {
+			out = append(out, name)
+		}
+	}
+	return out
 }
