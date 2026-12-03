@@ -14,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -195,6 +196,11 @@ func assertAskAIPeerClosed(t *testing.T, peer *net.UnixConn) {
 }
 
 func TestAskAIUsesOnlyTheDedicatedClaudeLogin(t *testing.T) {
+	// The stand-in Claude creates its state with the inherited umask, and a
+	// group-writable profile entry is refused before the named refusals
+	// below (J169). The installed runner's umask is 022.
+	previous := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(previous) })
 	home := askAITestHome(t)
 	uid := os.Geteuid()
 	t.Setenv("PATH", t.TempDir())
