@@ -13,7 +13,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { aiOffered, capabilities, type Capability } from "../web/capability-list.ts";
-import { callAgent } from "../web/agent-call.ts";
+import { callAgent, isRunner } from "../web/agent-call.ts";
 import { Daemon, Refusal, type CallOptions } from "../web/daemon.ts";
 import { version } from "./version.ts";
 
@@ -65,14 +65,24 @@ async function runTool(bus: Bus, tool: Tool, args: Record<string, unknown>) {
       const path = tool.capability.route.split(" ")[1]!;
       return answer(JSON.stringify(await bus("GET", path, { query: strings, timeoutMs: DAEMON_WAIT_MS }), null, 2));
     }
-    const runner = strings.runner;
-    if (!runner) return failure("argument runner is required: the runner's bus name");
-    const r = await callAgent(bus, runner, tool.capability.verb!, RUNNER_WAIT_MS);
+    const runner = await runnerNamed(bus, strings.runner);
+    if (typeof runner !== "string") return runner;
+    // A state read is the status ask, never a body: a body is work to an agent.
+    const r = await callAgent(bus, runner, "", RUNNER_WAIT_MS, "status");
     if (r.kind === "answer") return answer(r.body);
     return failure(r.kind === "lost" ? r.why : r.kind === "timeout" ? `${runner} did not answer in ${RUNNER_WAIT_MS / 1000} s` : `${runner} answered with no reply`);
   } catch (e) {
     return failure(e instanceof Refusal ? `the daemon refused: ${e.status} ${e.detail}` : "the daemon did not answer");
   }
+}
+
+/** The runner a tool names, looked up as the caller: an error result unless
+ *  it is a runner the caller can see. Nothing is sent to any other agent. */
+async function runnerNamed(bus: Bus, name: string | undefined) {
+  if (!name) return failure("argument runner is required: the runner's bus name");
+  const rec = await bus<{ name: string; kind: string }>("GET", "/lookup", { query: { name }, timeoutMs: DAEMON_WAIT_MS });
+  if (!rec || !isRunner(rec)) return failure(`${name} is not a runner; nothing was sent`);
+  return rec.name;
 }
 
 const answer = (text: string) => ({ content: [{ type: "text" as const, text }] });

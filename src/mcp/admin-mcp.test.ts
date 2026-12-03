@@ -5,12 +5,13 @@
 import { afterAll, expect, test } from "bun:test";
 import { capabilities, aiOffered } from "../web/capability-list.ts";
 import { Daemon } from "../web/daemon.ts";
-import { adminConfig, IDLE_SECONDS, makeAdminHandler, MAX_BODY, PATH, readTools, serveOptions, toolName } from "./admin-mcp.ts";
+import { adminConfig, daemonAddress, demandsToken, IDLE_SECONDS, makeAdminHandler, MAX_BODY, PATH, readTools, serveOptions, SHARED_SOCKET, toolName } from "./admin-mcp.ts";
 
 const PEOPLE: Record<string, string> = { "alice-token": "alice@test", "bob-token": "bob@test" };
 type Seen = { method: string; path: string; token: string | null; query: string };
 const seen: Seen[] = [];
 let consumeAnswer: { from: string; body: string } | undefined;
+const sent: { to: string; body: string; ask?: string }[] = [];
 
 const fake = Bun.serve({
   hostname: "127.0.0.1", port: 0,
@@ -24,11 +25,13 @@ const fake = Bun.serve({
     if (url.pathname === "/ls") return Response.json([{ name: `mine-of-${who}` }]);
     if (url.pathname === "/lookup") {
       if (url.searchParams.get("name") === "private@test" && who !== "alice@test") return Response.json({ error: "private@test is not visible to you" }, { status: 403 });
-      return Response.json({ name: url.searchParams.get("name"), seen_by: who });
+      const name = url.searchParams.get("name")!;
+      return Response.json({ name, kind: name.startsWith("#") ? "agent" : "queue", seen_by: who });
     }
     if (url.pathname === "/send") {
-      const b = await req.json() as { to: string; body: string; tag: string; topic: string };
-      consumeAnswer = { from: b.to, body: `${b.body} answered for ${who}` };
+      const b = await req.json() as { to: string; body: string; ask?: string; tag: string; topic: string };
+      sent.push(b);
+      consumeAnswer = { from: b.to, body: `${b.ask ? `ask ${b.ask}` : b.body} answered for ${who}` };
       return Response.json({ id: "1" });
     }
     if (url.pathname === "/consume") {
@@ -131,12 +134,50 @@ test("the daemon's refusal is the answer, and nothing is retried", async () => {
   expect(toolsAfter(from)).toEqual([{ method: "GET", path: "/lookup", token: "bob-token", query: "?name=private%40test" }]);
 });
 
-test("a runner's status is a call to that runner, as the caller", async () => {
-  const from = seen.length;
+test("a runner's status is the status ask to a runner the caller looked up, never a body", async () => {
+  const from = seen.length, sends = sent.length;
   const r = await result(await call("runner_status", { runner: "#runner/alice@test" }, "alice-token"));
-  expect(r.content[0].text).toBe("status answered for alice@test");
-  expect(toolsAfter(from).map(s => `${s.method} ${s.path} ${s.token}`)).toEqual(["POST /send alice-token", "GET /consume alice-token"]);
+  expect(r.content[0].text).toBe("ask status answered for alice@test");
+  expect(toolsAfter(from).map(s => `${s.method} ${s.path} ${s.token}`)).toEqual(["GET /lookup alice-token", "POST /send alice-token", "GET /consume alice-token"]);
+  expect(sent.slice(sends)).toMatchObject([{ to: "#runner/alice@test", body: "", ask: "status" }]);
   expect((await result(await call("runner_status", {}, "alice-token"))).isError).toBe(true);
+});
+
+test("an agent that is not a runner is sent nothing", async () => {
+  const sends = sent.length;
+  for (const runner of ["#ai@test", "jobs@test", "#runner/x/y@test"]) {
+    const r = await result(await call("runner_status", { runner }, "alice-token"));
+    expect(r.isError, runner).toBe(true);
+    expect(r.content[0].text, runner).toContain("is not a runner; nothing was sent");
+  }
+  expect(sent.slice(sends)).toEqual([]);
+});
+
+// An account's own socket answers as its account, whatever token comes: an
+// unknown token, or none, is still that account (docs/02-access.md#local-socket).
+const accountSocket = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ you: "socket-owner@test" }) });
+afterAll(() => accountSocket.stop(true));
+
+test("only a daemon address that takes each caller's token is used", async () => {
+  expect(daemonAddress(undefined)).toBe(SHARED_SOCKET);
+  expect(daemonAddress("http://127.0.0.1:6767")).toBe("http://127.0.0.1:6767");
+  expect(daemonAddress("https://bus.example:6767")).toBe("https://bus.example:6767");
+  for (const addr of ["/run/user/1000/agent-bus/bus.sock", "/var/lib/agent-bus/bus.sock", "bus.sock"]) {
+    expect(() => daemonAddress(addr), addr).toThrow("account socket");
+  }
+  expect(adminConfig({ XDG_RUNTIME_DIR: "/run/user/1000" }).daemon).toBe(SHARED_SOCKET);
+  // A listener that answers no token at all speaks for an account: refused at start.
+  expect(await demandsToken(new Daemon(`http://127.0.0.1:${fake.port}`))).toBe(true);
+  expect(await demandsToken(new Daemon(`http://127.0.0.1:${accountSocket.port}`))).toBe(false);
+});
+
+test("a status that names no caller is not taken as the token's", async () => {
+  const blank = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({}) });
+  try {
+    const h = makeAdminHandler(new Daemon(`http://127.0.0.1:${blank.port}`), bound);
+    const r = await h(new Request(ORIGIN + PATH, { method: "POST", headers: { host: "127.0.0.1:6782", authorization: "Bearer anything", "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) }));
+    expect(r.status).toBe(502);
+  } finally { blank.stop(true); }
 });
 
 test("a request from another site's page, or to another host name, is refused", async () => {

@@ -15,7 +15,8 @@ import { redirect } from "../http.ts";
 import { number, relative } from "../format.ts";
 
 /** A runner is `#runner/<instance>@<host>` (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
-export const isRunner = (r: { name: string; kind: string }) => r.kind === "agent" && /^#runner\/[^/@]+@[^/@]+$/.test(r.name);
+export { isRunner } from "../agent-call.ts";
+import { isRunner } from "../agent-call.ts";
 
 /** How long each call waits for the runner, in ms; tests shorten them. */
 export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 30_000, file: 10_000 };

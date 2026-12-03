@@ -29,3 +29,7 @@ export async function callAgent(bus: BusCall, to: string, body: string, waitMs: 
   }
   return { kind: "timeout" };
 }
+
+/** Whether a record is a runner: an Agent under #runner/. Only a runner is
+ *  sent a runner verb; any other agent might take the words as work. */
+export const isRunner = (r: { name: string; kind: string }) => r.kind === "agent" && /^#runner\/[^/@]+@[^/@]+$/.test(r.name);
