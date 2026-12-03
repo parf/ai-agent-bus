@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 // Posted-message routes last seven days. An allocated session tag lasts while a route to its session
 // does; a pinned tag stays. All of it is one KV value, kept under half the value limit.
 import { own } from "./own.ts";
+import { UncertainOutcome } from "../../clients/typescript/src/index.js";
 export type Config = { tags?: Record<string, string>; users?: Record<string, string>; route?: string; chats?: Record<string, { route?: string; tags?: boolean; anyone?: boolean; handler?: "drop" }> };
 export type Incoming<Id = number> = { message_id: Id; answer_to?: Id; channel_post?: boolean; from_id?: Id; username?: string; name?: string; text?: string; reply_to?: Id; date: number };
 
@@ -321,9 +322,16 @@ export class Router<Id = number> {
       }
       const route = { to: stored.to, topic: stored.topic, tag: stored.tag, re: stored.re };
       try { await this.dispatchInto(next, route, `[${user} (${this.deps.platform?.label ?? "TG"} button)] ${button.data}`, chat, p.message); }
-      catch {
-        this.deps.log(`reply routing: warning: a button press on ${key} was not delivered to ${stored.to}`);
-        return { notice: "not delivered; press again" };
+      catch (error) {
+        if (!(error instanceof UncertainOutcome)) {
+          // Refused, or never reached the bus: nothing was sent, so the next press is a first press.
+          this.deps.log(`reply routing: warning: a button press on ${key} was not delivered to ${stored.to}`);
+          return { notice: "not delivered; press again" };
+        }
+        // The bus may have it: the press is the choice, so a second press cannot send it twice.
+        this.deps.log(`reply routing: warning: a button press on ${key} may have reached ${stored.to}: outcome unknown; recorded as the choice`);
+        stored.chosen = { id: p.id, data: button.data, who: user };
+        return { chosen: { ...button }, notice: "delivery uncertain; not sent again" };
       }
       stored.chosen = { id: p.id, data: button.data, who: user };
       return { chosen: { ...button } };

@@ -192,7 +192,8 @@ An incoming message goes to the first match:
 - Each post's buttons and choice are stored with its reply link, so they survive restarts and expire or are evicted with it. A tap after that gets “route expired or evicted; use #tag”.
 - Every tap is answered, so Telegram's progress bar stops. A refusal shows only to the person who tapped, never in the chat; “we do not know you” is recorded in `refused` as for a message.
 - A tap whose data matches none of the post's buttons gets “unknown button” and goes nowhere. The data is still the tapper's input: the session treats it as untrusted text.
-- A tap that cannot be sent to the session gets “not delivered; press again”, and no choice is recorded.
+- A tap the bus refuses, or never receives, gets “not delivered; press again”, and no choice is recorded.
+- A tap the bus may have received, when its answer was lost, is the post's choice: the buttons close and the tapper gets “delivery uncertain; not sent again”, so no later tap can send the choice twice. The session's answer to it may not reach the chat.
 - Telegram resending the same tap gets no second send. If the bot stops after sending a tap and before saving its choice, the tap can reach the session twice: an [uncertain outcome](../04-messaging.md#timeouts-and-uncertain-outcomes).
 - If the buttons cannot be replaced by the choice, for example because the post was deleted, that is logged and the choice still holds.
 - The tapper's name in the choice is cut to one line and shortened, and the whole label to 64 characters.
@@ -265,6 +266,7 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 | “already chosen: <label>” after a tap | The post has its choice; ask the session to post again |
 | “unknown button” after a tap | Tap a button the post shows; the session should post again if this repeats |
 | “not delivered; press again” after a tap | Tap again; if it repeats, check that the session exists and allows this agent |
+| “delivery uncertain; not sent again” after a tap | Ask the session whether it has the choice; if not, it posts the question again |
 | Bot sees no group messages | Check membership and BotFather privacy |
 | `read` is empty | Send a new message where the bot can see it; older history is not fetched |
 | Can read a channel but not post | Give it channel-admin posting permission |
