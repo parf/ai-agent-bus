@@ -451,23 +451,13 @@ func send(args []string) error {
 // for this filtered read instead of the push adapter's
 // (docs/04-messaging.md#one-reader-per-inbox).
 func callVerb(args []string) error {
-	pos, flags, err := splitJoined(args, true, "tagged")
-	if err := only(flags, err, "topic", "tag", "tagged", "wait", "help", "mcp", "help-config", "help-secret", "help-json", "status", "body"); err != nil {
-		return err
-	}
-	wait, err := callWait(flags["wait"])
+	parsed, err := parseCall(args)
 	if err != nil {
 		return err
 	}
-	if _, tagged := flags["tagged"]; tagged {
+	pos, flags, wait, ask := parsed.pos, parsed.flags, parsed.wait, parsed.ask
+	if has(flags, "tagged") {
 		return callTagged(pos, flags, wait)
-	}
-	ask, err := askOf(pos, flags)
-	if err != nil {
-		return err
-	}
-	if ask == "" && len(pos) < 2 {
-		return fmt.Errorf("call wants <to> and text")
 	}
 	text := strings.Join(pos[1:], " ")
 	if ask == "" && len(pos) == 2 && pos[1] == "-" {

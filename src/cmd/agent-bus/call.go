@@ -16,6 +16,46 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
+type callArgs struct {
+	pos   []string
+	flags map[string]string
+	wait  time.Duration
+	ask   string
+}
+
+// parseCall validates both call forms before they read stdin or contact the bus.
+func parseCall(args []string) (callArgs, error) {
+	pos, flags, err := splitJoined(args, true, "tagged")
+	if err := only(flags, err, "topic", "tag", "tagged", "wait", "help", "mcp", "help-config", "help-secret", "help-json", "status", "body"); err != nil {
+		return callArgs{}, err
+	}
+	wait, err := callWait(flags["wait"])
+	if err != nil {
+		return callArgs{}, err
+	}
+	parsed := callArgs{pos: pos, flags: flags, wait: wait}
+	if has(flags, "tagged") {
+		if err := only(flags, nil, "tagged", "wait"); err != nil {
+			return callArgs{}, fmt.Errorf("--tagged cannot be combined with other call options: %w", err)
+		}
+		if strings.TrimSpace(flags["tagged"]) == "" {
+			return callArgs{}, fmt.Errorf("--tagged wants a nonempty tag")
+		}
+		if len(pos) != 1 {
+			return callArgs{}, fmt.Errorf("--tagged wants exactly one body and no explicit target; quote a multi-word body")
+		}
+		return parsed, nil
+	}
+	parsed.ask, err = askOf(pos, flags)
+	if err != nil {
+		return callArgs{}, err
+	}
+	if parsed.ask == "" && len(pos) < 2 {
+		return callArgs{}, fmt.Errorf("call wants <to> and text")
+	}
+	return parsed, nil
+}
+
 func callWait(value string) (time.Duration, error) {
 	if value == "" {
 		return 30 * time.Second, nil
@@ -114,15 +154,6 @@ func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, re
 }
 
 func callTagged(pos []string, flags map[string]string, wait time.Duration) error {
-	if err := only(flags, nil, "tagged", "wait"); err != nil {
-		return fmt.Errorf("--tagged cannot be combined with other call options: %w", err)
-	}
-	if strings.TrimSpace(flags["tagged"]) == "" {
-		return fmt.Errorf("--tagged wants a nonempty tag")
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("--tagged wants exactly one body and no explicit target; quote a multi-word body")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	if err := callAddress(ctx); err != nil {
