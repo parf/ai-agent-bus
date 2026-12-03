@@ -61,7 +61,7 @@ Local callers reach remote ones; remote callers never reach local ones ([RD201](
 
 - The proxy is a new module inside the daemon, behind its own [port](../../src/MODULES.md#the-rule), with one outbound connection per mount ([RD205](DECISIONS.md#recorded-decisions)).
 - Every mounted operation is answered within the call it belongs to: key-value, locks, listing and the instant "remote unreachable" answer. There is no second process to start, restart and secure.
-- **Process boundary, plan note:** the daemon gains connections to other buses, only to the addresses its Owner mounts. Today it dials out only to GitHub, for user profiles and GitHub-backed directories. The [process boundary](../../docs/08-processes.md#the-rule) and the [module map](../../src/MODULES.md#modules) say so when the proxy is built, not before.
+- **Process boundary, plan note:** the daemon gains connections to other buses, only to the addresses its Owner mounts. It already makes outbound requests for GitHub-backed directories and profile data, including avatar fetches. The [process boundary](../../docs/08-processes.md#the-rule) and the [module map](../../src/MODULES.md#modules) say so when the proxy is built, not before.
 
 ## Chaining
 
