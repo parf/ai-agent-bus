@@ -20,7 +20,7 @@ let responseAgents: unknown[] | undefined;
 const asked: { runner: string; body: string }[] = [];
 /** The verbs the fake actually carried out: only a managing verb from the runner's Owner. */
 const ran: string[] = [];
-/** The verbs only the runner's Owner and Maintainers may send: agent-bus-runner main.go's managing, kept in step by a test below. */
+/** The verbs only the runner's Owner and Maintainers may send: agent-bus-runner's runnerVerbs table, kept in step by a test below. */
 const MANAGING = ["reload", "start", "stop", "restart", "enable", "disable", "read", "write", "create", "delete", "install", "remove", "backup"];
 /** The host's files the fake runner holds; any other is absent. */
 const files: Record<string, string> = { "agent.d/hello/agent.json": '{"command":"./hello.sh"}', "agent.d/hello/env.dist": "GREETING=hi\nNAME=\n", "runner/hello/env": "NAME=rd105-file-sentinel\nBUS=rd105-bus-sentinel\n" };
@@ -573,11 +573,12 @@ test("runner danger stays open after a refused action", async () => {
 // The fake above copies the real runner's rule; a verb added to one and not the other would let a test pass
 // against a runner that does not exist.
 test("the fake runner's managing verbs are the real runner's", () => {
-  const go = Bun.file(join(import.meta.dir, "../../cmd/agent-bus-runner/main.go"));
+  const go = Bun.file(join(import.meta.dir, "../../cmd/agent-bus-runner/verbs.go"));
   return go.text().then(src => {
-    const block = /var managing = map\[string\]bool\{([^}]*)\}/.exec(src);
+    const block = /^var runnerVerbs = \[\]runnerVerb\{([\s\S]*?)^\}/m.exec(src);
     expect(block).not.toBeNull();
-    const real = [...block![1]!.matchAll(/"([a-z]+)": true/g)].map(m => m[1]!).sort();
+    const real = block![1]!.split("\n").filter(row => /\bmanaging:\s*true\b/.test(row))
+      .map(row => /\bname:\s*"([^"]+)"/.exec(row)?.[1]).sort();
     expect(real.length).toBeGreaterThan(5);
     expect([...MANAGING].sort()).toEqual(real);
   });

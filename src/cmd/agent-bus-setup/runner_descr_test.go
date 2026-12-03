@@ -1,44 +1,86 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// The runner's registered description lists every call the runner answers, so
-// `agent-bus ls` and help discovery name the deploy calls too. The runner's own
-// refusal is the other statement of that list: each call in ours must be in it.
+// The registered description and the runner's refusal both advertise the
+// body commands available to callers. Compare them with the dispatch table.
 func TestRunnerDescriptionNamesEveryCallTheRunnerAnswers(t *testing.T) {
-	source, err := os.ReadFile("../agent-bus-runner/main.go")
+	const path = "../agent-bus-runner/verbs.go"
+	source, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var refusal string
-	for _, line := range strings.Split(string(source), "\n") {
-		if strings.Contains(line, " answers status, reload,") {
-			refusal = line
-		}
+	calls := runnerBodyCalls(t, path, source)
+	if calls != runnerCalls {
+		t.Errorf("the runner dispatches %q but the description says %q", calls, runnerCalls)
 	}
-	if refusal == "" {
+	_, after, ok := strings.Cut(string(source), `"error: %s answers `)
+	refusal, _, end := strings.Cut(after, `, not %q"`)
+	if !ok || !end {
 		t.Fatal("the runner's refusal that lists its calls moved; update this check")
 	}
-	calls := strings.Split(runnerCalls, ", ")
-	for _, call := range calls {
-		if !strings.Contains(refusal, call) {
-			t.Errorf("the description names %q, which the runner's own refusal does not", call)
+	if list := strings.ReplaceAll(refusal, " and ", ", "); list != calls {
+		t.Errorf("the runner dispatches %q but the refusal says %q", calls, list)
+	}
+}
+
+func runnerBodyCalls(t *testing.T, path string, source []byte) string {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table *ast.CompositeLit
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if ok && len(spec.Names) == 1 && spec.Names[0].Name == "runnerVerbs" && len(spec.Values) == 1 {
+			table, _ = spec.Values[0].(*ast.CompositeLit)
 		}
+		return table == nil
+	})
+	if table == nil {
+		t.Fatal("no runnerVerbs table in " + path)
 	}
-	for _, want := range []string{"install", "remove", "backup"} {
-		if !strings.Contains(runnerCalls, want) {
-			t.Errorf("the description lacks %q: %s", want, runnerCalls)
+
+	var calls []string
+	for _, row := range table.Elts {
+		entry, ok := row.(*ast.CompositeLit)
+		if !ok {
+			t.Fatalf("runner verb at %s must be a keyed literal", fset.Position(row.Pos()))
 		}
+		var key string
+		body := false
+		for _, field := range entry.Elts {
+			pair, ok := field.(*ast.KeyValueExpr)
+			if !ok {
+				t.Fatalf("runner verb field at %s must have a key", fset.Position(field.Pos()))
+			}
+			switch pair.Key.(*ast.Ident).Name {
+			case "name":
+				key = string(source[fset.Position(pair.Value.Pos()).Offset:fset.Position(pair.Value.End()).Offset])
+			case "call":
+				body = true
+			}
+		}
+		// Ask-only verbs and the internal Ask AI protocol are absent from
+		// the runner's advertised body commands.
+		if !body || key == "askai.Verb" {
+			continue
+		}
+		name, err := strconv.Unquote(key)
+		if err != nil {
+			t.Fatalf("body command at %s has no literal name: %v", fset.Position(row.Pos()), err)
+		}
+		calls = append(calls, name)
 	}
-	// The refusal's verbs, read back out of it, are all in ours.
-	list := refusal[strings.Index(refusal, " answers ")+len(" answers "):]
-	list = list[:strings.Index(list, ", not")]
-	list = strings.NewReplacer(", remove and backup", ", remove, backup").Replace(list)
-	if list != runnerCalls {
-		t.Errorf("the runner answers %q but the description says %q", list, runnerCalls)
-	}
+	return strings.Join(calls, ", ")
 }
