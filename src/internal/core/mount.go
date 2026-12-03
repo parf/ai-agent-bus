@@ -259,7 +259,10 @@ func (b *Bus) refusedMount(name string, err error) {
 // mountURL is the rule for a mount's address: an https:// URL naming a host,
 // with no user, query or fragment, so the token goes over TLS to that host
 // and nowhere else. The error never repeats the address, whose user part
-// could be a password.
+// could be a password. The host is ASCII: net/http converts an
+// internationalized one before it dials, so the one host:port the upstream
+// allows would never be the one it is asked for; it is written as the
+// transport dials it, xn--… (IDNA).
 func mountURL(addr string) error {
 	u, err := url.Parse(addr)
 	switch {
@@ -273,8 +276,19 @@ func mountURL(addr string) error {
 		return errors.New("carries a user, and a mount's only credential is its token")
 	case strings.ContainsAny(addr, "?#"):
 		return errors.New("carries a query or fragment")
+	case !asciiOnly(u.Hostname()):
+		return errors.New("names a host that is not ASCII: write the host in ASCII (xn--…)")
 	}
 	return nil
+}
+
+func asciiOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // mountUse is what holding a mount takes from its record: every mount rule,

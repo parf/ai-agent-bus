@@ -149,6 +149,9 @@ func TestAMountThatBreaksARuleIsNeverHeld(t *testing.T) {
 		{"mount/q", "https://remote.example:7777/?to=elsewhere", "carries a query or fragment"},
 		{"mount/e", "https://remote.example:7777/?", "carries a query or fragment"},
 		{"mount/f", "https://remote.example:7777/#elsewhere", "carries a query or fragment"},
+		// net/http dials an internationalized host as xn--…, never the host
+		// the upstream would allow: it is refused here, and says how to write it.
+		{"mount/i", "https://bücher.example:7777", "write the host in ASCII (xn--"},
 	} {
 		if _, err := b.Register(protocol.Record{Name: c.name, Owner: "boss", Kind: protocol.KindService, Addr: c.addr, Proto: MountProtocol}); err != nil {
 			t.Fatal(err)
