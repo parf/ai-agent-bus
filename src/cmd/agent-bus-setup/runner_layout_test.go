@@ -204,3 +204,50 @@ link="$TEST_LINK"; unit="$TEST_UNIT"
 		})
 	}
 }
+
+// The account's home cannot change while a process runs as it: both units that
+// run as agent-bus-web stop before usermod.
+func TestWebDevInstallerStopsBothUnitsBeforeMovingTheAccount(t *testing.T) {
+	source, err := os.ReadFile("../../web/install-dev.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(source), "if id agent-bus-web")
+	end := strings.Index(string(source), "# The unit may execute bun")
+	if start < 0 || end < start {
+		t.Fatal("no account step in installer")
+	}
+	prefix := `set -euo pipefail
+here=/new/home
+id(){ :; }
+getent(){ echo "agent-bus-web:x:1:1::/old/home:/usr/sbin/nologin"; }
+systemctl(){ echo "systemctl $*"; }
+usermod(){ echo "usermod $*"; }
+`
+	cmd := exec.Command("bash")
+	cmd.Stdin = strings.NewReader(prefix + string(source)[start:end])
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	stopped := map[string]bool{}
+	for _, l := range lines {
+		if strings.HasPrefix(l, "usermod") {
+			break
+		}
+		for _, f := range strings.Fields(strings.TrimPrefix(l, "systemctl stop")) {
+			if strings.HasPrefix(l, "systemctl stop") {
+				stopped[f] = true
+			}
+		}
+	}
+	for _, unit := range []string{"agent-bus-web.service", "agent-bus-admin-mcp.service"} {
+		if !stopped[unit] {
+			t.Errorf("%s still runs when the account moves:\n%s", unit, out)
+		}
+	}
+	if !strings.Contains(string(out), "usermod --home /new/home agent-bus-web") {
+		t.Fatalf("the account did not move:\n%s", out)
+	}
+}

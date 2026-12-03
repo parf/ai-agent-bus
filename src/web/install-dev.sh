@@ -23,8 +23,9 @@ fi
 # Its home is its code: it owns nothing and writes nowhere.
 if id agent-bus-web >/dev/null 2>&1; then
   if [ "$(getent passwd agent-bus-web | cut -d: -f6)" != "$here" ]; then
-    # An account in use cannot be changed: the unit stops first, and restarts below.
-    systemctl stop agent-bus-web.service 2>/dev/null || true
+    # An account in use cannot be changed: both units that run as it stop
+    # first, and restart below.
+    systemctl stop agent-bus-admin-mcp.service agent-bus-web.service 2>/dev/null || true
     usermod --home "$here" agent-bus-web
   fi
 else
