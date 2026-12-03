@@ -9,6 +9,7 @@
 
 - ✅ **Messages to your phone:** the AI posts an update or asks a question.
 - ✅ **Answers back to the right conversation:** replying to its message, or starting yours with its tag such as `#b`, reaches that session.
+- ✅ **Choices as buttons:** the AI asks with buttons under its message; your tap goes back to that session ([buttons](#buttons)).
 - ✅ **Read a chat:** the recent messages the bot has seen there.
 - ✅ **Forward alerts:** matching group messages go to an AI session.
 - ✅ **Quiet a noisy chat:** tell the bot to ignore a chat and nothing from it reaches the AI.
@@ -42,6 +43,7 @@ agent-bus help '#telegram/ann@node.example'
 |---|---|
 | Get a message on my phone | `agent-bus call '#telegram/ann@node.example' 'post Deploy finished; checks passed.'` |
 | Answer my AI | In Telegram, **Reply** to its message, or send `#b <your answer>` |
+| Ask with buttons (JSON only) | `… '{"method":"post","text":"Save this as?","buttons":[[{"text":"Note","data":"note"},{"text":"Task","data":"task"}]]}'` |
 | See the last five messages in a group | `agent-bus call '#telegram/ann@node.example' 'read #dev 5'` |
 | Forward group errors to a session | `agent-bus call '#telegram/ann@node.example' 'sub add #dev #claude/main@node.example /error/i'` |
 | List or remove forwards | `… 'sub list'`, `… 'sub delete <id>'` |
@@ -175,6 +177,28 @@ An incoming message goes to the first match:
 
 </details>
 
+### Buttons
+
+- A session's `post` can carry rows of buttons. A tap reaches that session like a **Reply** to the post, as one line: `[<who> (TG button)] <data>`.
+- The first tap the session receives is the post's one choice: the buttons become a single “✓ <label> · <who tapped>”, and every later tap gets “already chosen: <label>”.
+- The same people may tap as may Reply: listed `users`, or anyone in an `anyone: true` chat on a session post there.
+
+<details>
+<summary>Technical details: limits, refusals and repeats</summary>
+
+- `buttons` is JSON only: each button has a `text` of 1–64 characters on one line and a `data` of 1–64 bytes, distinct within the post; at most 8 buttons per row and 16 per post. A bad value is refused by name and nothing is sent.
+- A tap is routed only through its post's reply link: no tag, default route or subscription applies, and it is not kept in `read` history.
+- Each post's buttons and choice are stored with its reply link, so they survive restarts and expire or are evicted with it. A tap after that gets “route expired or evicted; use #tag”.
+- Every tap is answered, so Telegram's progress bar stops. A refusal shows only to the person who tapped, never in the chat; “we do not know you” is recorded in `refused` as for a message.
+- A tap whose data matches none of the post's buttons gets “unknown button” and goes nowhere. The data is still the tapper's input: the session treats it as untrusted text.
+- A tap that cannot be sent to the session gets “not delivered; press again”, and no choice is recorded.
+- Telegram resending the same tap gets no second send. If the bot stops after sending a tap and before saving its choice, the tap can reach the session twice: an [uncertain outcome](../04-messaging.md#timeouts-and-uncertain-outcomes).
+- If the buttons cannot be replaced by the choice, for example because the post was deleted, that is logged and the choice still holds.
+- The tapper's name in the choice is cut to one line and shortened, and the whole label to 64 characters.
+- An answer to a routed message is text only; to ask with buttons, a session posts with `buttons` and `reply_to`.
+
+</details>
+
 ### Per-chat routing
 
 - Each chat can have its own AI session, can be opened to everyone for that session only, or can be ignored entirely.
@@ -188,8 +212,8 @@ A `chats` entry, keyed by alias or chat id, overrides the global route for that 
 |---|---|
 | `route` | This chat's session |
 | `tags: false` | Incoming tag words stay text; Replies still work |
-| `anyone: true` | Unlisted people may use only this chat's route, or Reply to a session post in this chat; never other sessions or the global route. Without a local route they get “not understood” |
-| `handler: "drop"` | Discard all incoming messages: no routing, replies, refusal records or seen history; `post` still works. The only handler; cannot combine with `route`, `anyone` or `tags` |
+| `anyone: true` | Unlisted people may use only this chat's route, or Reply to or tap the buttons of a session post in this chat; never other sessions or the global route. Without a local route they get “not understood” |
+| `handler: "drop"` | Discard all incoming messages and button taps: no routing, replies, refusal records or seen history; `post` still works. The only handler; cannot combine with `route`, `anyone` or `tags` |
 
 - Channels: an administrator's posts stay confined to that channel's route and its existing reply links, even when Telegram names no sender.
 - A session may post via the channel alias; its own posts are not sent back to the bus.
@@ -224,6 +248,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 | warning | A receive poll failed and a later one recovered | Nothing; if it repeats, check the network |
 | warning | Telegram has not said who the bot is (`getMe` failing): it serves on, lets the bot's own posts through, and asks again, waiting at most 30 s between asks; a second line says when it is known | Nothing if the second line follows; otherwise check the token and the network |
 | warning | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
+| warning | A button tap went nowhere: its link expired, it matched no button of the post, or the session did not take it | For the last, check that the session exists and allows this agent |
 | warning | A subscription copy was dropped (author refused, target gone) | Restore access or fix the target; the next match stays active |
 
 ## Troubleshooting
@@ -236,6 +261,9 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 | “we do not know you” | Owner runs `refused`, adds the user id to `users` |
 | “not understood” | Reply to a session's post, use a known tag, or set a route |
 | “route expired or evicted; use #tag” | Start a new message with the session's tag |
+| “already chosen: <label>” after a tap | The post has its choice; ask the session to post again |
+| “unknown button” after a tap | Tap a button the post shows; the session should post again if this repeats |
+| “not delivered; press again” after a tap | Tap again; if it repeats, check that the session exists and allows this agent |
 | Bot sees no group messages | Check membership and BotFather privacy |
 | `read` is empty | Send a new message where the bot can see it; older history is not fetched |
 | Can read a channel but not post | Give it channel-admin posting permission |
