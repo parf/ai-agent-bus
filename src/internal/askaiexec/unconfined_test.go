@@ -78,20 +78,34 @@ func TestUnconfinedSessionRunsClaudeWithTheSharedLimits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	for name, change := range map[string]func(*Options){
-		"the home as working directory":      func(o *Options) { o.WorkDir = home },
-		"the profile as working directory":   func(o *Options) { o.WorkDir = profile },
-		"a working directory holding a file": func(o *Options) { o.WorkDir = run },
-		"a native runtime":                   func(o *Options) { o.Runtime = Codex },
-		"a relative tmux":                    func(o *Options) { o.TmuxPath = "tmux" },
-		"a missing bridge":                   func(o *Options) { o.BridgeSocket = filepath.Join(run, "absent.sock") },
-		"a login name that sets a variable":  func(o *Options) { o.User = "pat=x" },
+	// The home here is empty apart from Ask AI's own state, as the check that
+	// keeps a session out of it must not lean on the directory being full.
+	bare := filepath.Join(dir, "bare-home")
+	if err := os.Mkdir(bare, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, refusal := range []struct {
+		name, want string
+		change     func(*Options)
+	}{
+		{"the home as working directory", "apart from the home", func(o *Options) { o.Home, o.WorkDir = bare, bare }},
+		{"a directory above the home", "apart from the home", func(o *Options) { o.Home, o.WorkDir = filepath.Join(bare, "pat"), bare }},
+		{"the profile as working directory", "apart from the home and the Claude profile", func(o *Options) { o.WorkDir = profile }},
+		{"a working directory holding a file", "empty working directory", func(o *Options) { o.WorkDir = run }},
+		{"a native runtime", "Claude Code only", func(o *Options) { o.Runtime = Codex }},
+		{"a relative tmux", "tmux executable requires an absolute", func(o *Options) { o.TmuxPath = "tmux" }},
+		{"a missing bridge", "existing Unix socket", func(o *Options) { o.BridgeSocket = filepath.Join(run, "absent.sock") }},
+		{"a login name that sets a variable", "login name", func(o *Options) { o.User = "pat=x" }},
+		{"a session ID that is not one", "session ID", func(o *Options) { o.ClaudeSessionID = "--dangerously-skip-permissions" }},
 	} {
 		refused := opts
-		change(&refused)
-		if process, err := launchUnconfined(ctx, refused); err == nil {
+		refusal.change(&refused)
+		process, err := launchUnconfined(ctx, refused)
+		if err == nil {
 			process.Close()
-			t.Errorf("an unconfined session started with %s", name)
+		}
+		if err == nil || !strings.Contains(err.Error(), refusal.want) {
+			t.Errorf("an unconfined session with %s was not refused for that reason (%q): %v", refusal.name, refusal.want, err)
 		}
 	}
 	if entries, _ := os.ReadDir(profile); len(entries) != 0 {
