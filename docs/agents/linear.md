@@ -18,7 +18,7 @@ The instance uses the permissions of the configured Linear key. Issue descriptio
 Replace the example agent name and issue identifier with yours.
 
 ```sh
-agent-bus call '#linear@node.example' --status --body
+agent-bus call '#linear@node.example' --status
 agent-bus call '#linear@node.example' '{"method":"teams","limit":10}'
 agent-bus call '#linear@node.example' 'get TEAM-123'
 ```
@@ -85,6 +85,9 @@ For a write-enabled deployment, restrict the key's Linear team access to those t
 | `write_role_required` | Ask the agent's owner for the write grant. |
 | `write_teams_required` or `write_team_forbidden` | Ask the owner to review the deployment's allowed teams. The agent sent no mutation. |
 | `write_team_changed` warning | The write succeeded. Linear's mutation response reported the issue in a team outside `write_teams`. |
+| `not_found` | Linear has no issue with that identifier, or the key cannot see it. A write to it sent no mutation. |
+| `rate_limited` | Linear's request limit is spent and nothing ran. `retry_after_seconds` gives the wait when Linear states it; otherwise retry within the hour. |
+| `linear_refused` | Linear answered and declined. On a write, "Nothing was written" means Linear rejected the input, such as a status from another team. |
 | `response_too_large` | Request a smaller page, or open the issue in Linear. |
 | `outcome_unknown` | The write may have reached Linear. Inspect the issue before resubmitting. Take the same care if a write returns no answer. The agent sends each mutation once. |
 

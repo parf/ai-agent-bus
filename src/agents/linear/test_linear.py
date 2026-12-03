@@ -43,9 +43,13 @@ def detail(**override):
 
 
 class HTTPReply:
-    def __init__(self, data, status=200):
+    def __init__(self, data, status=200, headers=None):
         self.status = status
         self.body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.headers = headers or {}
+
+    def getheader(self, name):
+        return self.headers.get(name)
 
     def read(self, count):
         return self.body[:count]
@@ -56,6 +60,7 @@ class GraphQLFixture:
         self.seen = []
         self.routes = {}
         self.closed = 0
+        self.unreachable = set()
 
     def request(self, method, path, data, headers):
         request = json.loads(data)
@@ -75,10 +80,16 @@ class GraphQLFixture:
     def close(self):
         self.closed += 1
 
-    def connect(self, origin, timeout):
+    def open(self, origin, timeout):
         assert origin.geturl() == 'https://api.linear.app'
         assert timeout > 0
+        self.opened = getattr(self, 'opened', 0) + 1
         return self
+
+    def connect(self):
+        # The workspace check is each call's first connection; a later one is the operation's.
+        if self.opened in self.unreachable:
+            raise OSError('no route to ' + KEY)
 
     def data(self, operation, field, value):
         self.routes[operation] = HTTPReply({'data': {field: value}})
@@ -99,7 +110,7 @@ class LinearAgent(unittest.TestCase):
         self.fixture.data('LinearWorkspace', 'organization', {'urlKey': WORKSPACE})
         self.fixture.data('LinearGet', 'issue', detail())
         self.config = {'workspace': WORKSPACE}
-        patcher = patch.object(linear, 'connect', self.fixture.connect)
+        patcher = patch.object(linear, 'connect', self.fixture.open)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -431,6 +442,79 @@ class LinearAgent(unittest.TestCase):
             self.fixture.routes['LinearCreate'] = response
             self.assertEqual(self.call(command, config=config, roles=['write'])['error'], code)
         self.assertEqual(self.fixture.mutations(), ['LinearCreate'] * 6)
+
+    # Documented by Linear: HTTP 400 with extensions.code RATELIMITED.
+    RATELIMITED = {'errors': [{'message': 'Rate limit exceeded', 'extensions': {'code': 'RATELIMITED'}}]}
+    # ASSUMED shapes, pending the owner's live #linear check.
+    MISSING = {'errors': [{'message': 'Entity not found: Issue', 'extensions': {'type': 'invalid input', 'code': 'INVALID_INPUT'}}],
+               'data': None}
+    REJECTED = {'errors': [{'message': 'stateId is not a state of this team', 'extensions': {'type': 'invalid input'}}],
+                'data': None}
+
+    def test_linears_rate_limit_code_is_a_rate_limit_on_any_status_with_a_retry_hint(self):
+        self.mutation_responses()
+        config = {**self.config, 'write_teams': [TEAM]}
+        self.fixture.routes['LinearGet'] = HTTPReply(self.RATELIMITED, 400, {'X-RateLimit-Requests-Reset': '1000090500'})
+        with patch.object(linear.time, 'time', return_value=1000000.0):
+            got = self.call('get ' + ISSUE)
+        self.assertEqual((got.get('error'), got.get('retry_after_seconds')), ('rate_limited', 91))
+        self.fixture.routes['LinearGet'] = HTTPReply(self.RATELIMITED, 200)
+        got = self.call('get ' + ISSUE)
+        self.assertEqual(got.get('error'), 'rate_limited')
+        self.assertNotIn('retry_after_seconds', got)
+        self.fixture.routes['LinearGet'] = HTTPReply(b'', 429, {'Retry-After': '7'})
+        self.assertEqual(self.call('get ' + ISSUE).get('retry_after_seconds'), 7)
+        # A limited write executed nothing: a definite answer, never outcome_unknown.
+        for status in (400, 200):
+            self.fixture.routes['LinearCreate'] = HTTPReply(self.RATELIMITED, status)
+            got = self.call({'method': 'create', 'title': 'Example', 'team': TEAM}, config=config, roles=['write'])
+            self.assertEqual(got.get('error'), 'rate_limited')
+        # Any other 400 stays what it was.
+        self.fixture.routes['LinearGet'] = HTTPReply({'errors': [{'message': 'bad', 'extensions': {'code': 'OTHER'}}]}, 400)
+        self.assertEqual(self.call('get ' + ISSUE).get('error'), 'linear_refused')
+
+    def test_an_unknown_issue_is_not_found_on_reads_and_before_a_write(self):
+        config = {**self.config, 'write_teams': [TEAM]}
+        self.mutation_responses()
+        for reply in (HTTPReply(self.MISSING), HTTPReply(self.MISSING, 400), HTTPReply({'data': {'issue': None}})):
+            self.fixture.routes['LinearGet'] = reply
+            self.assertEqual(self.call('get ' + ISSUE).get('error'), 'not_found')
+            self.assertEqual(self.call('fetch ' + URL).get('error'), 'not_found')
+            self.fixture.routes['LinearIssueTeam'] = reply
+            for change in ({'method': 'update', 'id': ISSUE, 'title': 'New'}, {'method': 'comment', 'id': ISSUE, 'body': 'Note'}):
+                self.assertEqual(self.call(change, config=config, roles=['write']).get('error'), 'not_found')
+        self.assertEqual(self.fixture.mutations(), [])
+        # Only an issue lookup reads "not found" out of an error; a list does not.
+        self.fixture.routes['LinearList'] = HTTPReply(self.MISSING)
+        self.assertEqual(self.call({'method': 'list'}).get('error'), 'linear_query_failed')
+        # A lookup error that is not "not found", alone or beside one, is still a failed query.
+        mixed = {'errors': self.MISSING['errors'] + [{'message': 'Internal error'}], 'data': None}
+        self.fixture.routes['LinearGet'] = HTTPReply(mixed)
+        self.assertEqual(self.call('get ' + ISSUE).get('error'), 'linear_query_failed')
+
+    def test_only_an_explicit_input_refusal_says_a_write_was_not_made(self):
+        config = {**self.config, 'write_teams': [TEAM]}
+        self.mutation_responses()
+        change = {'method': 'update', 'id': ISSUE, 'status': STATE}
+        self.fixture.routes['LinearUpdate'] = HTTPReply(self.REJECTED)
+        got = self.call(change, config=config, roles=['write'])
+        self.assertEqual(got.get('error'), 'linear_refused')
+        self.assertIn('Nothing was written', got.get('message'))
+        other = {'message': 'Internal error', 'extensions': {'type': 'internal error'}}
+        for errors in ([other], self.REJECTED['errors'] + [other], self.REJECTED['errors'] + ['not an object'],
+                       [{'message': 'no extensions'}]):
+            self.fixture.routes['LinearUpdate'] = HTTPReply({'errors': errors, 'data': None})
+            self.assertEqual(self.call(change, config=config, roles=['write']).get('error'), 'outcome_unknown', errors)
+
+    def test_a_write_that_never_connected_is_unavailable_not_unknown(self):
+        config = {**self.config, 'write_teams': [TEAM]}
+        self.mutation_responses()
+        # Connections per call: 1 workspace check, 2 the mutation.
+        self.fixture.unreachable = {2}
+        got = self.call({'method': 'create', 'title': 'Example', 'team': TEAM}, config=config, roles=['write'])
+        self.assertEqual(got.get('error'), 'linear_unavailable')
+        self.assertEqual(self.fixture.mutations(), [])
+        self.assertNotIn(KEY, json.dumps(got))
 
 
 if __name__ == '__main__':

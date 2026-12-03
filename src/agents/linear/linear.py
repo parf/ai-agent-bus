@@ -3,6 +3,7 @@
 
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -38,12 +39,12 @@ UNKNOWN = 'Inspect the issue in Linear before resubmitting the write.'
 
 
 class Refusal(Exception):
-    def __init__(self, code, message):
-        self.code, self.message = code, message
+    def __init__(self, code, message, **extra):
+        self.code, self.message, self.extra = code, message, extra
         super().__init__(message)
 
     def result(self):
-        return {'error': self.code, 'message': self.message}
+        return {'error': self.code, 'message': self.message, **self.extra}
 
 
 def invalid(message):
@@ -56,6 +57,51 @@ def malformed():
 
 def unknown():
     return Refusal('outcome_unknown', UNKNOWN)
+
+
+def error_list(parsed):
+    errors = parsed.get('errors') if isinstance(parsed, dict) else None
+    return [item for item in errors if isinstance(item, dict)] if isinstance(errors, list) else []
+
+
+def extension(error, name):
+    extensions = error.get('extensions')
+    value = extensions.get(name) if isinstance(extensions, dict) else None
+    return value if isinstance(value, str) else ''
+
+
+def rate_limited(error):
+    # Documented: HTTP 400 with extensions.code RATELIMITED.
+    # https://linear.app/developers/rate-limiting
+    return extension(error, 'code').upper() == 'RATELIMITED'
+
+
+def invalid_input(error):
+    # ASSUMED shape, pending the owner's live #linear check: Linear marks a
+    # rejected input, an unknown entity included, as its "invalid input" error type.
+    return extension(error, 'type').lower() == 'invalid input' or extension(error, 'code').upper() == 'INVALID_INPUT'
+
+
+def entity_missing(error):
+    # ASSUMED shape, pending the owner's live #linear check: an unknown issue
+    # answers with an error whose message starts "Entity not found".
+    message = error.get('message')
+    return isinstance(message, str) and message.lower().startswith('entity not found')
+
+
+def retry_hint(response, now):
+    """Seconds until Linear's limit resets, when its headers say; bounded to its one-hour window."""
+    seconds = None
+    try:
+        after = response.getheader('Retry-After')
+        reset = response.getheader('X-RateLimit-Requests-Reset')
+        if after and after.strip().isdigit():
+            seconds = int(after.strip())
+        elif reset and reset.strip().isdigit():
+            seconds = math.ceil(int(reset.strip()) / 1000 - now)
+    except (AttributeError, ValueError, OverflowError):
+        return None
+    return min(max(seconds, 1), 3600) if seconds is not None else None
 
 
 def wire_json(value):
@@ -262,13 +308,16 @@ class Linear:
         self.key, self.end = key, end
         self.mutation_started = False
 
-    def query(self, document, variables, *, write=False):
+    def query(self, document, variables, *, write=False, missing=False):
         remaining = self.end - time.monotonic()
         if remaining <= 0:
             raise TimeoutError()
         connection = connect(ORIGIN, remaining)
         try:
             payload = wire_json({'query': document, 'variables': variables}).encode()
+            # Connect first: a name or connection failure sent nothing, so a
+            # write that fails here is refused, never reported as unknown.
+            connection.connect()
             if write:
                 self.mutation_started = True
             connection.request('POST', '/graphql', payload, {
@@ -276,22 +325,46 @@ class Linear:
             })
             response = connection.getresponse()
             status = response.status
+            ok = 200 <= status < 300
+            try:
+                raw = response.read(MAX_BYTES + 1)
+            except TimeoutError:
+                raise
+            except (OSError, http.client.HTTPException):
+                if ok:
+                    raise
+                raw = b''
+            parsed = None
+            if len(raw) <= MAX_BYTES:
+                try:
+                    parsed = json.loads(raw)
+                except (ValueError, UnicodeError, RecursionError):
+                    if ok:
+                        raise
+            errors = error_list(parsed)
+            # Linear's own code names a rate limit on any status; it executed nothing.
+            if status == 429 or any(rate_limited(error) for error in errors):
+                hint = retry_hint(response, time.time())
+                extra = {'retry_after_seconds': hint} if hint else {}
+                raise Refusal('rate_limited', 'Linear rate limited the request. Retry after its limit resets, within the hour.', **extra)
             if write and (300 <= status < 400 or status == 408 or status >= 500):
                 raise unknown()
             if status in (401, 403):
                 raise Refusal('linear_forbidden', 'Linear refused this key or operation.')
-            if status == 429:
-                raise Refusal('rate_limited', 'Linear rate limited the request.')
-            if not 200 <= status < 300:
+            if missing and errors and all(entity_missing(error) for error in errors):
+                raise Refusal('not_found', 'Linear did not find that issue.')
+            if not ok:
                 raise Refusal('linear_refused', f'Linear returned HTTP {status}.')
-            raw = response.read(MAX_BYTES + 1)
             if len(raw) > MAX_BYTES:
                 if write:
                     raise unknown()
                 raise Refusal('response_too_large', 'The Linear response exceeds 1 MiB. Request a smaller page.')
-            parsed = object_value(json.loads(raw))
+            parsed = object_value(parsed)
             if parsed.get('errors'):
                 if write:
+                    # Only an explicit input refusal, on every error, means nothing was written.
+                    if errors and len(errors) == len(parsed['errors']) and all(invalid_input(error) for error in errors):
+                        raise Refusal('linear_refused', 'Linear refused the write as invalid input. Nothing was written.')
                     raise unknown()
                 raise Refusal('linear_query_failed', 'Linear did not complete the query.')
             return object_value(parsed.get('data'))
@@ -424,7 +497,7 @@ def write(client, method, variables, workspace, allowed):
         result = client.query(queries.CREATE, variables, write=True)
         field = 'issueCreate'
     else:
-        target = client.query(queries.ISSUE_TEAM, {'id': variables['id']}).get('issue')
+        target = client.query(queries.ISSUE_TEAM, {'id': variables['id']}, missing=True).get('issue')
         if target is None:
             raise Refusal('not_found', 'Linear did not find that issue.')
         target = object_value(target)
@@ -486,7 +559,7 @@ def execute(envelope, config, key, roles, *, status=False):
         if status:
             return {'workspace': workspace, 'verified': True}
         if method in ('get', 'fetch'):
-            result = detail(client.query(queries.GET, variables).get('issue'), workspace, variables)
+            result = detail(client.query(queries.GET, variables, missing=True).get('issue'), workspace, variables)
         elif method in WRITES:
             result = write(client, method, variables, workspace, write_teams)
         else:
