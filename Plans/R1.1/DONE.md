@@ -11,3 +11,9 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
   - Checks: a restore with the Owner's key returns `runner/` exactly; an unrelated key writes nothing; no archive holds `backups/`, `work/`, `.deploy/` or `.merged/`.
   - Mutants, each failing an assertion: plaintext instead of `age`, a wrong recipient, another user's runner answered, a key in the call accepted, `backups/` backed up, no `age` check, a restore over a non-empty target, `backups` not reserved, `backup` open to any caller, a link skipped quietly.
   - Not built: [origin records](FUTURE.md#where-each-package-came-from), [`age` on macOS](FUTURE.md#runner-backups-on-macos-need-age).
+
+## Ask AI
+
+- ✅ T-73.1 S1 added the Ask AI panel, shared CLI session path and Claude channel. Landed at `27bd2945`. Readers `#ab-qa1` and `#ab-qa2`.
+- ✅ T-73.2 S2 confined the Linux runtime and added public egress through the proxy. Landed at `edc66a1e`. Writer `#ab-w2c`. Readers `#ab-qa1` and `#ab-qa2`.
+- ✅ T-73.3 S3 activated the owner-bound Claude session with a dedicated profile and lifecycle controls. Landed at `24506afc`. Readers `#ab-qa1` and `#ab-qa2`.
