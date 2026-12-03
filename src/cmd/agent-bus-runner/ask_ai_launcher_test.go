@@ -78,11 +78,28 @@ func TestAskAILauncherGetsThePersonsEnvironmentWithoutTheRunnersCredential(t *te
 	}
 }
 
-// A short private base: a test's own temporary directory can make the bridge
-// path longer than a Unix socket allows.
+// A short private base in the checkout's tmp/: a test's own temporary
+// directory can make the bridge path longer than a Unix socket allows.
 func shortAskAIBase(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "aai-")
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
+			break
+		}
+		if parent := filepath.Dir(root); parent != root {
+			root = parent
+			continue
+		}
+		t.Fatal("could not find the checkout for the bridge's scratch directory")
+	}
+	if err := os.MkdirAll(filepath.Join(root, "tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(filepath.Join(root, "tmp"), "aai-")
 	if err != nil {
 		t.Fatal(err)
 	}
