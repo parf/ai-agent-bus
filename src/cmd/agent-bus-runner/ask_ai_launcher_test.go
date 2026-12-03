@@ -793,6 +793,20 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 100ms; try again." || slow.Login != "" {
 		t.Errorf("a check that did not answer was refused with %#v", err)
 	}
+	// A check that exits at once but leaves a child holding its output is
+	// as slow, not signed out.
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\nsleep 5 &\necho '{\"loggedIn\":false}'\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	askAISignInWait = 3 * time.Second
+	began = time.Now()
+	err = askAIClaudeSignIn(ctx, env, base, askAIRunAs)
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("a check whose child held its output returned after %s", took)
+	}
+	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 3s; try again." || slow.Login != "" {
+		t.Errorf("a check whose child held its output was refused with %#v", err)
+	}
 	askAISignInWait = wait
 	if got := askAISignInSlow(askAISignInWait); got != "Claude's sign-in check did not answer in 10s; try again." {
 		t.Errorf("the slow check says %q", got)

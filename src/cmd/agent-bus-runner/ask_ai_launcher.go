@@ -408,7 +408,9 @@ func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIR
 	var status struct {
 		LoggedIn bool `json:"loggedIn"`
 	}
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// A check whose child still held its output past the wait delay did not
+	// answer either, even when the check itself exited.
+	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay)) {
 		return &askai.Prerequisite{Hint: askAISignInSlow(askAISignInWait), Runtime: "Claude Code"}
 	}
 	if err != nil || json.Unmarshal(out, &status) != nil || !status.LoggedIn {
