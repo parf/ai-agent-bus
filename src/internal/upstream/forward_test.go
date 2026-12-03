@@ -394,7 +394,7 @@ func TestAForwardSaysWhetherItWasSent(t *testing.T) {
 		"a kind not known here":  {refuse(http.StatusForbidden, `{"error":"remote-words","kind":"elsewhere"}`), ports.ErrOutcomeUnknown},
 		"more than a refusal":    {refuse(http.StatusForbidden, `{"error":"remote-words","kind":"acl","via":"proxy"}`), ports.ErrOutcomeUnknown},
 		"a refusal with no text": {refuse(http.StatusForbidden, `{"kind":"acl"}`), ports.ErrOutcomeUnknown},
-		"a 5xx":                  {func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, ports.ErrOutcomeUnknown},
+		"a 5xx, a refusal body":  {refuse(http.StatusBadGateway, `{"error":"remote-words","kind":"upstream"}`), ports.ErrOutcomeUnknown},
 		"no acceptance":          {func(w http.ResponseWriter) { w.Write([]byte(`{"message_id":""}`)) }, ports.ErrOutcomeUnknown},
 		"a wait running out":     {func(w http.ResponseWriter) { time.Sleep(300 * time.Millisecond) }, ports.ErrOutcomeUnknown},
 	} {
