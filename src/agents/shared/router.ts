@@ -3,6 +3,15 @@ import { randomUUID } from "node:crypto";
 // does; a pinned tag stays. All of it is one KV value, kept under half the value limit.
 import { own } from "./own.ts";
 import { UncertainOutcome } from "../../clients/typescript/src/index.js";
+
+/** The bus may have delivered this send before its answer was lost. Other
+ *  operations, including a route write before sending, keep their own errors. */
+export class SendUncertain extends Error {
+  constructor(cause: UncertainOutcome) {
+    super("the send to the session may have been delivered; its answer was lost", { cause });
+    this.name = "SendUncertain";
+  }
+}
 export type Config = { tags?: Record<string, string>; users?: Record<string, string>; route?: string; chats?: Record<string, { route?: string; tags?: boolean; anyone?: boolean; handler?: "drop" }> };
 export type Incoming<Id = number> = { message_id: Id; answer_to?: Id; channel_post?: boolean; from_id?: Id; username?: string; name?: string; text?: string; reply_to?: Id; date: number };
 
@@ -283,7 +292,13 @@ export class Router<Id = number> {
   // Send to the session and keep the answer's way back to the chat message, inside a change.
   private async dispatchInto(next: State<Id>, route: Omit<Route, "re"> & { re?: string }, text: string, chat: string, message: Id): Promise<void> {
     const reply = { name: this.deps.self, topic: this.deps.platform?.topic ?? "telegram-router", tag: randomUUID() };
-    const id = await this.deps.send(route, text, reply);
+    let id: string;
+    try {
+      id = await this.deps.send(route, text, reply);
+    } catch (error) {
+      if (error instanceof UncertainOutcome) throw new SendUncertain(error);
+      throw error;
+    }
     next.answers ??= {};
     next.answers[id] = { chat, message, sender: route.to, topic: reply.topic, tag: reply.tag, until: Date.now() + lifetime };
   }
@@ -323,7 +338,7 @@ export class Router<Id = number> {
       const route = { to: stored.to, topic: stored.topic, tag: stored.tag, re: stored.re };
       try { await this.dispatchInto(next, route, `[${user} (${this.deps.platform?.label ?? "TG"} button)] ${button.data}`, chat, p.message); }
       catch (error) {
-        if (!(error instanceof UncertainOutcome)) {
+        if (!(error instanceof SendUncertain)) {
           // Refused, or never reached the bus: nothing was sent, so the next press is a first press.
           this.deps.log(`reply routing: warning: a button press on ${key} was not delivered to ${stored.to}`);
           return { notice: "not delivered; press again" };

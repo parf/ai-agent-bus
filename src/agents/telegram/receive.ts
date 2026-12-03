@@ -9,7 +9,7 @@
 // logged and retried on a later flush, while the offset can advance.
 
 import { Seen, type SeenMessage } from "./seen.ts";
-import { UncertainOutcome } from "../../clients/typescript/src/index.js";
+import { SendUncertain } from "./router.ts";
 
 /** Every update kind absorb() handles, asked for on each poll. Without the list Telegram reuses
  *  the bot's last saved filter, so a bot once set to messages only would never see a press
@@ -214,9 +214,10 @@ export class Receiver {
         const attempt = (this.attempts.get(key) ?? 0) + 1;
         const status = (error as { status?: number })?.status;
         const refused = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
-        // An uncertain outcome is a send the bus may have delivered with its answer lost: sending it again could give
-        // the session the same message twice (J163), so it is never retried.
-        const uncertain = error instanceof UncertainOutcome;
+        // The send to the session may have been delivered with its answer lost: sending it again could give the
+        // session the same message twice (J163), so it is never retried. Only that send says so: an uncertain
+        // write before it (the reply routes) sent nothing and is retried like any other failure.
+        const uncertain = error instanceof SendUncertain;
         if (!refused && !uncertain && attempt < 3) { this.attempts.set(key, attempt); throw error; }
         this.log(`message ${key}: ${refused ? "delivery refused" : uncertain ? "delivery uncertain; not sent again" : "handling failed after 3 attempts"}; moving on`);
       }

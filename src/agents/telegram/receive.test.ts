@@ -3,6 +3,7 @@ import { Receiver } from "./receive.ts";
 import { Seen } from "./seen.ts";
 import { telegramWeb } from "./telegramapi.ts";
 import { BusUnreachable, UncertainOutcome } from "../../clients/typescript/src/index.js";
+import { Router } from "./router.ts";
 
 const update = (id: number) => ({ update_id: id, message: { message_id: id, date: 1, text: `message${id}`, from: { id: 42, username: "fixture" }, chat: { id: -100, title: "fixture", type: "supergroup" } } });
 const realSleep = Bun.sleep;
@@ -221,25 +222,46 @@ test("a pre-send failure retries before seen and offset, poison messages stop at
   }
 }));
 
+// The real router between the receiver and the bus: `set` is its reply-routes write, `send` the send to the session.
+function routed(over: { set?: (calls: number) => void; send?: (calls: number) => void; tags?: Record<string, string> }) {
+  const count = { sets: 0, sends: 0, polls: [] as number[], done: false }, logs: string[] = [], durable = new Map<string, unknown>(), seen = new Seen();
+  const router = new Router({ self: "#telegram@t", get: async () => undefined, set: async () => { count.sets++; over.set?.(count.sets); },
+    config: async () => ({ users: { 42: "parf" }, route: "#session@t", ...(over.tags ? { tags: over.tags } : {}) }),
+    send: async () => { count.sends++; over.send?.(count.sends); return `m${count.sends}`; }, tell: async () => 99, fallback: async () => false, log: line => logs.push(line) });
+  const receiver = new Receiver(seen, async (_k, _m, p) => {
+    count.polls.push(Number(p.offset));
+    if (Number(p.offset) > 10 || count.polls.length > 6) { receiver.stop(); count.done = true; return { ok: true, result: [] }; }
+    return { ok: true, result: [update(10)] };
+  }, async () => undefined, async (key, value) => { durable.set(key, value); }, line => logs.push(line));
+  receiver.onMessage = (m, chat, title) => router.incoming(m, chat, title);
+  return { count, logs, durable, seen, receiver, line: () => logs.filter(line => line.includes("message -100:10:")) };
+}
+
 test("a send the bus accepted whose answer was lost is never sent again, while an unreachable bus is still retried", () => fast(async () => {
   for (const lost of [true, false]) {
-    let sends=0, done=false;const polls:number[]=[],logs:string[]=[],durable=new Map<string,unknown>(),seen=new Seen();
-    const receiver=new Receiver(seen,async(_k,_m,p)=>{
-      polls.push(Number(p.offset));
-      if(Number(p.offset)>10||polls.length>6){receiver.stop();done=true;return {ok:true,result:[]};}
-      return {ok:true,result:[update(10)]};
-    },async()=>undefined,async(key,value)=>{durable.set(key,value);},line=>logs.push(line));
-    // The session's inbox takes the message; the answer to the send never arrives, or the bus was never reached.
-    receiver.onMessage=async()=>{sends++;throw lost?new UncertainOutcome("request outcome is unknown"):new BusUnreachable("no daemon");};
+    // The session's inbox takes the message and the answer to the send never arrives; or the bus was never reached.
+    const f = routed({ send: () => { throw lost ? new UncertainOutcome("request outcome is unknown") : new BusUnreachable("no daemon"); } });
     try {
-      await receiver.load();receiver.start();await until(()=>done);
-      expect(sends).toBe(lost?1:3);
-      expect(polls.filter(n=>n===0).length).toBe(lost?1:3);
-      expect(durable.get("offset")).toBe("11");expect(seen.read("-100",200).length).toBe(1);
-      const lines=logs.filter(line=>line.includes("message -100:10:"));
-      expect(lines).toEqual([lost?"message -100:10: delivery uncertain; not sent again; moving on":"message -100:10: handling failed after 3 attempts; moving on"]);
-    }finally{receiver.stop();await realSleep(5);}
+      await f.receiver.load(); f.receiver.start(); await until(() => f.count.done);
+      expect(f.count.sends).toBe(lost ? 1 : 3);
+      expect(f.count.polls.filter(n => n === 0).length).toBe(lost ? 1 : 3);
+      expect(f.durable.get("offset")).toBe("11"); expect(f.seen.read("-100", 200).length).toBe(1);
+      expect(f.line()).toEqual([lost ? "message -100:10: delivery uncertain; not sent again; moving on" : "message -100:10: handling failed after 3 attempts; moving on"]);
+    } finally { f.receiver.stop(); await realSleep(5); }
   }
+}));
+
+test("an uncertain reply-routes write before the send sent nothing, so the message is retried and delivered once", () => fast(async () => {
+  // A newly pinned tag makes the router write its routes before it sends; that write's answer is lost once.
+  const f = routed({ tags: { b: "#session@t" }, set: calls => { if (calls === 1) throw new UncertainOutcome("request outcome is unknown"); } });
+  try {
+    await f.receiver.load(); f.receiver.start(); await until(() => f.count.done);
+    expect(f.count.sends).toBe(1);
+    expect(f.count.polls.filter(n => n === 0).length).toBe(2);
+    expect(f.durable.get("offset")).toBe("11"); expect(f.seen.read("-100", 200).length).toBe(1);
+    expect(f.count.sets).toBe(3); // the lost write, the same write again, then the landed message's route
+    expect(f.line()).toEqual([]);
+  } finally { f.receiver.stop(); await realSleep(5); }
 }));
 
 test("seen history stays below its UTF-8 byte cap",()=>{

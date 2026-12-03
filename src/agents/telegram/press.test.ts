@@ -126,3 +126,21 @@ test("a refused or unreachable send records no choice, so the next press is a fi
     expect(f.sent).toEqual([{ to: "#memex@t", body: "[parf (TG button)] task" }]);
   }
 });
+
+test("a concurrent press cannot resend a choice whose bus send was uncertain", async () => {
+  let attempts = 0;
+  const f = router(() => ++attempts === 1 ? new UncertainOutcome("the bus reply was lost") : undefined);
+  await f.r.posted("100", 7, { to: "#memex@t", re: "m1" }, [{ text: "Task", data: "task" }, { text: "Note", data: "note" }]);
+  const tg = telegram();
+  const deps: PressDeps = { route: (p, chat) => f.r.press(p, chat), call: tg.call, log: tg.log };
+  await Promise.all([handlePress(press("task", "cb-1"), deps), handlePress(press("note", "cb-2"), deps)]);
+
+  expect(attempts).toBe(1);
+  expect(tg.calls.filter(c => c.method === "editMessageReplyMarkup")).toEqual([
+    { method: "editMessageReplyMarkup", params: { chat_id: "100", message_id: 7, reply_markup: { inline_keyboard: [[{ text: "✓ Task · @parf", callback_data: "task" }]] } } },
+  ]);
+  const notices = tg.calls.filter(c => c.method === "answerCallbackQuery").map(c => c.params.text);
+  expect(notices).toHaveLength(2);
+  expect(notices).toContain("delivery uncertain; not sent again");
+  expect(notices).toContain("already chosen: Task");
+});
