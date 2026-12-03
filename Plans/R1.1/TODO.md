@@ -104,7 +104,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-preview contract](streaming.md#ask-ai-job-progress) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
-  - ☐ S5 macOS unconfined Ask AI, CLI only, after S4. See the [session plan](ai-setup.md#s5-macos-session).
+  - S5 macOS unconfined Ask AI, CLI only, is superseded by T-78: slice 5 removed the dedicated-profile start this acceptance targets. The [session plan](ai-setup.md#s5-macos-session) is history.
     - Acceptance on this node: the Darwin cross-build of the runner and CLI succeeds, and the Linux checks are unchanged. With an injected temp directory, the bridge and tmux socket land in the person's private directory. A link there, a directory owned by another login, or one writable by group or others is refused.
     - Acceptance on the owner's Mac, with the person logged in at the desktop:
       - `agent-bus cli` starts one session that runs as the person with the dedicated profile, the updater off and the dedicated working directory.

@@ -125,6 +125,8 @@ runs the CLI itself as the signed-in OS user, with that user's daemon rights.
 
 ### Session confinement
 
+History: T-78 [superseded](QUESTIONS.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
+
 A process running as the user's OS account can read the user's credential
 files or use the mapped account socket. The socket authenticates without a
 token, so switching to a weaker Agent identity or clearing a token alone
@@ -164,6 +166,8 @@ credential reads or local socket access.
   [macOS runner limits](../../docs/platforms/macos.md#client-and-runner)
 
 ### Network egress
+
+History: T-78 [superseded](QUESTIONS.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
 
 Research follows arbitrary URLs, so a host allowlist cannot work. The
 boundary is public addresses only, with no Bus credential inside the
@@ -308,6 +312,8 @@ session uses that profile inside the sandbox, and the user signs in
 separately. A per-session question audit comes with durable jobs.
 
 ## S5 macOS session
+
+History: T-78 [superseded](QUESTIONS.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
 
 S5 ships the CLI under the [macOS confinement decision](#session-confinement).
 The macOS panel is [MACP1](TODO.md#r111-ask-ai-panel-on-macos), the main goal
