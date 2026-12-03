@@ -351,9 +351,19 @@ This is a proposal; the open choices are linked inline.
   Claude. A Claude version that breaks the channel still fails the existing
   15 s channel wait (`ask_ai_runtime_linux.go:285`).
 - **The working directory:** a dedicated empty directory in Ask AI's state,
-  never the person's home. Started in the home, Claude would take
-  `~/.claude/settings.json`, the person's own hooks and servers, as project
-  settings.
+  never the person's home.
+  - With `CLAUDE_CONFIG_DIR` set, Claude keeps its user settings, history
+    and plugins in the dedicated profile instead of `~/.claude`
+    ([settings][cc-settings], [environment variables][cc-env]).
+  - The project's own `.claude/settings.json` and
+    `.claude/settings.local.json` hold its project settings, and they
+    outrank user settings ([settings][cc-settings]). Hooks can sit in any of
+    these files ([hooks][cc-hooks]).
+  - Started in the home, Claude treats the home as the project and
+    `~/.claude` as its project settings folder. The person's own permissions
+    and hooks would then load into Ask AI above the dedicated profile.
+  - A `~/.mcp.json` would also offer its servers as project servers, which
+    need approval before use ([MCP][cc-mcp]).
 - **The trust prompt:** T-71 found that Claude's folder trust dialog lists
   "No, exit" first and focused, so a blind Enter exits. The runner sends no
   key to it ([Q434](QUESTIONS.md#Q434)).
@@ -373,6 +383,10 @@ This is a proposal; the open choices are linked inline.
 
 [cc-auth]: https://docs.anthropic.com/en/docs/claude-code/authentication
 [cc-managed]: https://docs.anthropic.com/en/docs/claude-code/managed-settings
+[cc-settings]: https://code.claude.com/docs/en/settings
+[cc-env]: https://code.claude.com/docs/en/env-vars
+[cc-hooks]: https://code.claude.com/docs/en/hooks
+[cc-mcp]: https://code.claude.com/docs/en/mcp
 
 ## Acceptance
 
