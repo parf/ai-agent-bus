@@ -1,0 +1,36 @@
+// Package askaiexec owns the confined terminal process for an Ask AI session.
+// The caller owns the Bus bridge and provisions the dedicated Claude profile.
+package askaiexec
+
+import "context"
+
+type Options struct {
+	ClaudePath      string
+	ClaudeConfigDir string
+	BridgeSocket    string
+	TmuxSocket      string
+	TmuxSession     string
+	ChannelEntry    string
+}
+
+type Process struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+
+	err error
+}
+
+// Done closes after the session and its resources have been released.
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// Close stops this session and returns any session cleanup error.
+func (p *Process) Close() error {
+	p.cancel()
+	<-p.done
+	return p.err
+}
+
+func (p *Process) finish(err error) {
+	p.err = err
+	close(p.done)
+}

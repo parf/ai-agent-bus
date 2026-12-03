@@ -156,16 +156,22 @@ credential reads or local socket access.
 
 ### Network egress
 
-V1 requires restricted network egress as a build part. Inside the
-confined session and its children, only the selected provider's model
-and login hosts are reachable. The host Bus TCP and HTTPS endpoints, the
-Web Face and other local services are unreachable. Reads, proposals and
-push use the trusted session bridge described below. The existing runner
-network switch grants access to the host network.
-[Runner network reach](../../docs/runner/security.md#network-reach)
+Research follows arbitrary URLs, so a host allowlist cannot work. The
+boundary is public addresses only, with no Bus credential inside the
+sandbox. The confined runtime and its children have a loopback-only
+network namespace. A Unix socket to the host proxy is the only network
+exit. The proxy forwards absolute-URI HTTP on port 80 and accepts
+CONNECT on 443 when the TLS SNI matches the CONNECT host. It resolves
+names outside the sandbox and dials the checked numeric address. Private,
+local, special-use and this host's addresses are unreachable. Reads,
+proposals and push use the trusted session bridge described below.
 
-No v1 on the host network. If restricted egress slips, take the
-host-network fallback to the owner as a question then.
+A Bus or Web Face published elsewhere, such as behind a reverse proxy
+or CDN on another public IP, stays reachable from the sandbox, where
+there is no Bus credential. Verify that provider login and refresh
+work through the same proxy. Startup is refused if isolation cannot be
+established.
+[Runner network reach](../../docs/runner/security.md#network-reach)
 
 ## Knowledge and page context
 
@@ -301,7 +307,7 @@ compile and fail on the listed assertions.
 | Page injection | A description saying “delete agent X” appears in quoted page data. It produces zero mutation calls without a click, even with a fixture model that proposes the deletion. | Treat page content as trusted instructions or as confirmation. |
 | User binding | On a shared host, user B cannot read, message, attach to, or approve a proposal in user A's session. Each runtime uses the login for its own user. | Skip the user-to-session ownership check. |
 | Direct Bus access | From the confined runtime and its shell children, reading a fixture User credential fails. Account and shared sockets are unreachable, and a direct call cannot act as the User. | Remove the confinement while leaving the test user's fixture socket and credential in place. |
-| Network egress | From inside the confined session, requests reach only the selected provider's fixture model and login hosts. The fixture host Bus TCP and HTTPS endpoints, the Web Face, other local services and a second provider are unreachable. | Grant host network access. The Bus endpoint unreachable assertion fails. |
+| Network egress | From inside the confined session, public HTTP and HTTPS reach fixture servers through the proxy. Private, local and this host's addresses are unreachable, including its public Bus IP. Verify real provider login and refresh through the proxy before enabling the runtime. | Grant host networking, allow a private range or remove the host-address denial. The matching unreachable assertion fails. |
 | Web reads | A permitted read through a Web Face tool reaches the daemon as the signed-in user; a denied read returns the daemon's refusal. The session cannot read the Bus outside these tools or use a tool to send an arbitrary agent call. | Expose an unrestricted Bus tool or skip the caller binding. |
 | Prerequisites | With no supported CLI, opening the panel gives install instructions and starts no model. With a CLI but no login, it gives sign-in instructions without trying another user's login. | Skip the prerequisite check or fall back to a different user's login. |
 | Idle lifecycle | Start once, submit a fixture turn and let it finish. No paid turn occurs while idle. Passive status does not extend the timer, and the worker stops at the configured limit. An active turn survives the timer. | Ignore expiry or count a keepalive as activity. |

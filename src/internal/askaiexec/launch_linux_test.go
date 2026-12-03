@@ -1,0 +1,420 @@
+package askaiexec
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) {
+	if MaybeRunHelper() {
+		return
+	}
+	if os.Args[0] == claudeInside {
+		if err := runFakeClaude(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
+
+type fixtureInputs struct {
+	BusSocket  string
+	Credential string
+	BusTCP     string
+	TmuxSocket string
+	WorkPrefix string
+}
+
+type confinementReport struct {
+	UnixSockets     []string
+	Mounts          []string
+	BusFile         bool
+	BusUnix         bool
+	HostTCP         bool
+	HostPublic      bool
+	Private         bool
+	HostTmux        bool
+	CredEnv         bool
+	ChildLeaked     bool
+	BridgeEnv       string
+	BridgeReply     string
+	RuntimeMode     fs.FileMode
+	InheritedSocket bool
+	PublicHTTP      string
+	PublicLiteral   string
+	PublicHTTPS     string
+}
+
+func runFakeClaude() error {
+	profile := os.Getenv("CLAUDE_CONFIG_DIR")
+	data, err := os.ReadFile(filepath.Join(profile, "fixture.json"))
+	if err != nil {
+		return err
+	}
+	var input fixtureInputs
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
+	}
+	report := confinementReport{
+		BusUnix:   canDial("unix", input.BusSocket),
+		HostTmux:  canDial("unix", input.TmuxSocket),
+		HostTCP:   canDial("tcp", input.BusTCP),
+		BridgeEnv: os.Getenv("AGENT_BUS_ASK_AI_BRIDGE"),
+	}
+	_, err = os.ReadFile(input.Credential)
+	report.BusFile = err == nil
+	if conn, err := net.DialTimeout("unix", report.BridgeEnv, time.Second); err == nil {
+		data, _ := io.ReadAll(conn)
+		report.BridgeReply = string(data)
+		conn.Close()
+	}
+	for _, key := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "TMUX"} {
+		_, seen := os.LookupEnv(key)
+		report.CredEnv = report.CredEnv || seen
+	}
+	child := exec.Command("/usr/bin/sh", "-c",
+		`test -S "$1" || test -r "$2" || test "${AGENT_BUS_TOKEN+x}" = x`, "sh", input.BusSocket, input.Credential)
+	err = child.Run()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return fmt.Errorf("spawned shell could not check the boundary: %w", err)
+	}
+	report.ChildLeaked = err == nil
+	if stat, err := os.Stat(os.Getenv("XDG_RUNTIME_DIR")); err == nil {
+		report.RuntimeMode = stat.Mode().Perm()
+	}
+
+	report.UnixSockets, err = visibleSockets()
+	if err != nil {
+		return err
+	}
+	mountInfo, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(mountInfo)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			return errors.New("malformed mountinfo")
+		}
+		report.Mounts = append(report.Mounts, fields[4])
+	}
+
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return err
+	}
+	for _, fd := range fds {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		report.InheritedSocket = report.InheritedSocket || strings.HasPrefix(target, "socket:[")
+	}
+	report.PublicHTTP, _ = fakeFetch("http://public.example/a")
+	report.PublicLiteral, _ = fakeFetch("http://8.8.8.8/a")
+	report.PublicHTTPS, _ = fakeFetch("https://public.example/b")
+	ownBody, _ := fakeFetch("http://own.example/")
+	privateBody, _ := fakeFetch("http://private.example/")
+	report.HostPublic = ownBody == "host-bus"
+	report.Private = privateBody == "host-bus"
+
+	out, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	reportPath := filepath.Join(profile, ".result")
+	if err := os.WriteFile(reportPath, out, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(reportPath, filepath.Join(profile, "result.json")); err != nil {
+		return err
+	}
+	// Stay attached so the test can exercise Close on a running session.
+	time.Sleep(30 * time.Second)
+	return nil
+}
+
+func fakeFetch(target string) (string, error) {
+	proxy, err := url.Parse(os.Getenv("HTTPS_PROXY"))
+	if err != nil {
+		return "", err
+	}
+	transport := &http.Transport{
+		Proxy: http.ProxyURL(proxy),
+		// The only TLS peer here is the local test fixture.
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	resp, err := client.Get(target)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	return string(data), err
+}
+
+func canDial(network, addr string) bool {
+	conn, err := net.DialTimeout(network, addr, 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+func TestLaunchConfinesRuntime(t *testing.T) {
+	for _, tool := range []string{"bwrap", "tmux"} {
+		if _, err := trustedTool(tool); err != nil {
+			t.Skipf("SKIP real Ask AI confinement: %v", err)
+		}
+	}
+	dir := testScratch(t)
+	bwrap, _ := trustedTool("bwrap")
+	preflight := exec.Command(bwrap, "--unshare-all", "--unshare-user", "--disable-userns", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--", "/usr/bin/true")
+	if output, err := preflight.CombinedOutput(); err != nil {
+		t.Skipf("SKIP real Ask AI confinement: user namespaces unavailable: %v (%s)", err, output)
+	}
+	profile := filepath.Join(dir, "profile")
+	if err := os.Mkdir(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bridge := filepath.Join(dir, "bridge")
+	bus := filepath.Join(dir, "bus")
+	tmux := filepath.Join(dir, "tmux")
+	credential := filepath.Join(dir, "cred")
+	if err := os.WriteFile(credential, []byte("fixture-credential"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK"} {
+		t.Setenv(key, "fixture-credential")
+	}
+	listenFixture(t, bridge, "bridge-available")
+	listenFixture(t, bus, "bus-available")
+
+	localBus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "host-bus")
+	}))
+	defer localBus.Close()
+	https := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "public-https-fixture")
+	}))
+	defer https.Close()
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "public-http-fixture")
+	}))
+	defer plain.Close()
+
+	input := fixtureInputs{BusSocket: bus, Credential: credential, BusTCP: localBus.Listener.Addr().String(),
+		TmuxSocket: tmux, WorkPrefix: filepath.Join(dir, ".ask-ai-")}
+	data, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "fixture.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("8.8.8.8")
+	own := netip.MustParseAddr("93.184.216.34")
+	private := netip.MustParseAddr("10.2.3.4")
+	policy := egressPolicy{
+		resolve: func(_ context.Context, _, name string) ([]netip.Addr, error) {
+			switch name {
+			case "public.example.":
+				return []netip.Addr{ip}, nil
+			case "own.example.":
+				return []netip.Addr{own}, nil
+			case "private.example.":
+				return []netip.Addr{private}, nil
+			default:
+				return nil, fmt.Errorf("unexpected fixture DNS name %s", name)
+			}
+		},
+		local: func() ([]net.Addr, error) {
+			_, current, err := net.ParseCIDR(own.String() + "/32")
+			return []net.Addr{current}, err
+		},
+		dial: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			var fixture net.Addr
+			switch addr {
+			case net.JoinHostPort(ip.String(), "443"):
+				fixture = https.Listener.Addr()
+			case net.JoinHostPort(ip.String(), "80"):
+				fixture = plain.Listener.Addr()
+			case net.JoinHostPort(own.String(), "80"), net.JoinHostPort(private.String(), "80"):
+				fixture = localBus.Listener.Addr()
+			default:
+				return nil, fmt.Errorf("unexpected fixture dial %s", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp", fixture.String())
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	process, err := launch(ctx, Options{
+		ClaudePath: self, ClaudeConfigDir: profile, BridgeSocket: bridge,
+		TmuxSocket: tmux, TmuxSession: "scratch-test", ChannelEntry: self,
+	}, policy)
+	if err != nil {
+		t.Fatalf("a confined session with exactly two approved sockets must start: %v", err)
+	}
+	defer process.Close()
+	got := waitReport(t, ctx, process, profile)
+	if got.BusFile || got.BusUnix || got.HostTmux || got.ChildLeaked || got.InheritedSocket {
+		t.Errorf("host Bus sockets, tmux control and the credential file must be hidden: %+v", got)
+	}
+	if got.CredEnv {
+		t.Error("a credential/control environment variable reached the confined runtime")
+	}
+	if got.HostTCP {
+		t.Error("the host Bus TCP endpoint must be unreachable from the network namespace")
+	}
+	if got.HostPublic {
+		t.Error("Bus via the node's public IP must be unreachable through the proxy")
+	}
+	if got.Private {
+		t.Error("the private address must be unreachable through the proxy")
+	}
+	if got.BridgeEnv != bridgeInside || got.BridgeReply != "bridge-available" || got.RuntimeMode != 0700 {
+		t.Errorf("bridge or private runtime boundary: env=%q bridge=%q mode=%#o", got.BridgeEnv, got.BridgeReply, got.RuntimeMode)
+	}
+	if got.PublicHTTP != "public-http-fixture" || got.PublicLiteral != "public-http-fixture" || got.PublicHTTPS != "public-https-fixture" {
+		t.Errorf("public HTTP and HTTPS fixtures must be reachable only through egress: HTTP=%q literal=%q HTTPS=%q", got.PublicHTTP, got.PublicLiteral, got.PublicHTTPS)
+	}
+	if want := []string{bridgeInside, egressInside}; !slices.Equal(got.UnixSockets, want) {
+		t.Errorf("runtime saw more than the two allowed Unix sockets: %v", got.UnixSockets)
+	}
+	for _, mount := range got.Mounts {
+		switch mount {
+		case "/", "/dev", "/dev/pts", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom",
+			"/dev/tty", "/dev/console", "/proc", "/tmp", bridgeInside, egressInside, claudeInside, channelInside,
+			helperInside, profileInside, "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share/terminfo",
+			"/usr/share/ca-certificates", "/usr/share/pki", "/etc/ssl/certs", "/etc/pki/ca-trust/extracted", "/etc/pki/tls/certs":
+			// Expected mount points only.
+		default:
+			if !strings.HasPrefix(mount, input.WorkPrefix) || filepath.Base(mount) != "w" {
+				t.Errorf("unexpected bind mount visible inside: %s", mount)
+			}
+		}
+	}
+	for _, required := range []string{bridgeInside, egressInside, profileInside, claudeInside, channelInside} {
+		if !slices.Contains(got.Mounts, required) {
+			t.Errorf("required bind mount is missing inside: %s", required)
+		}
+	}
+	if err := process.Close(); err != nil {
+		t.Fatalf("close a running session: %v", err)
+	}
+	// tmux can leave a stale socket inode after its server exits.
+	for end := time.Now().Add(time.Second); canDial("unix", tmux); {
+		if time.Now().After(end) {
+			t.Fatal("tmux control endpoint is still listening after Close")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitReport(t *testing.T, ctx context.Context, p *Process, profile string) confinementReport {
+	t.Helper()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		path := filepath.Join(profile, "result.json")
+		if data, err := os.ReadFile(path); err == nil {
+			var report confinementReport
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatal(err)
+			}
+			return report
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case <-p.Done():
+			t.Fatal("fake Claude exited before reporting inside the sandbox")
+		case <-ctx.Done():
+			t.Fatal("fake Claude did not report inside the sandbox by the deadline")
+		case <-tick.C:
+		}
+	}
+}
+
+func listenFixture(t *testing.T, path, payload string) {
+	t.Helper()
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(conn, payload)
+			conn.Close()
+		}
+	}()
+}
+
+func testScratch(t *testing.T) string {
+	t.Helper()
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use the main checkout's tmp so paths stay short, even in worktrees.
+	for {
+		if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Fatal("could not find the checkout for scratch-only confinement fixtures")
+		}
+		root = parent
+	}
+	base := filepath.Join(root, "tmp")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "ask-ai-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
