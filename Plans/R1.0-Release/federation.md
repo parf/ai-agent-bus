@@ -13,7 +13,7 @@
 - Remote access is the remote's existing ACL for that user. Locally, each mounted name is a local record with its own full [ACL](../../docs/02-access.md#acl), under the same rules as every other record; a local caller needs both the local grant and the remote user's access.
 - The proxy queries the remote live with a short cache for listing, help and answers; locally only each mounted record's ACL and alias are stored.
 
-- **The daemon's rules do not change.** To the local daemon a mounted record is a local record: ACL, locks, key-value authority, deadlines and errors follow the same rules as any other record.
+- **The daemon's rules do not change.** To the local daemon a mounted record is a local record: ACL, locks, key-value authority, deadlines and errors follow the same rules as any other record. Only where key-value and lock state lives differs: [checked here, done there](#one-way-first).
 
 ## Names
 
@@ -38,8 +38,8 @@ Local callers reach remote ones; remote callers never reach local ones ([RD201](
 | `help`, `image` and other asks | forwarded, answered by the remote agent |
 | Calls with an answer | forwarded; the local deadline travels with the call |
 | One-way messages | forwarded as plain agent calls with no answer |
-| Key-value store of a remote record | `kv … '#g:x@a' …` acts on remote `#x@a`, under that user's authority there |
-| Shared locks of a remote record | the local daemon applies its ordinary lock rules to the mounted record, so local callers are distinct holders; the remote sees the mount's user as the one holder |
+| Key-value store of a remote record | checked here, done there: local rules decide who may; `kv … '#g:x@a' …` acts on remote `#x@a`'s store, as the mount's user ([RD203](DECISIONS.md#recorded-decisions)) |
+| Shared locks of a remote record | checked here, done there: local rules decide who may, and local callers stay distinct holders here; the mount holds the remote lock as its user while any of them does ([RD203](DECISIONS.md#recorded-decisions)) |
 | Big files | not included |
 
 - **Remote down:** every `#g:*` operation fails at once with an upstream-unreachable error, and the listing shows the mount offline. Nothing waits for a deadline.

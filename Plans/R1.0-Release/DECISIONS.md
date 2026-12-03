@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD203 Key-value and locks on a mounted record: checked here, done there
+  - Date: 2026-12-02
+  - Settled by: owner
+  - Home: [one-way first](federation.md#one-way-first)
+
 - ✅ RD202 A mounted name's local record appears with the remote listing, private until granted, and is kept offline when it leaves (settles Q408)
   - Date: 2026-12-02
   - Settled by: owner
