@@ -123,8 +123,13 @@ export class Ctx {
     return this.once(key, () => this.bus<T>("GET", path, { query }));
   }
 
-  status() { return this.get<Status>(pathOf("node.status")); }
-  ls() { return this.get<Rec[]>(pathOf("record.list")).then(r => r ?? []); }
+  /** With a signal, one fresh call bound to it rather than the page's shared one. */
+  status(signal?: AbortSignal) {
+    return signal ? this.bus<Status>("GET", pathOf("node.status"), { signal }) : this.get<Status>(pathOf("node.status"));
+  }
+  ls(signal?: AbortSignal) {
+    return (signal ? this.bus<Rec[]>("GET", pathOf("record.list"), { signal }) : this.get<Rec[]>(pathOf("record.list"))).then(r => r ?? []);
+  }
   inactive() { return this.get<Rec[]>(pathOf("record.inactive")).then(r => (r ?? []).map(x => ({ ...x, status: "inactive" }))); }
   users() { return this.get<UserRow[]>(pathOf("user.list")).then(r => r ?? []); }
   groups() { return this.get<Record<string, string[] | null>>(pathOf("group.list")).then(r => r ?? {}); }

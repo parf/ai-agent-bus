@@ -34,6 +34,7 @@ const acceptedJob: AskAIJob = {
 let watchFrames: unknown[];
 let history: AskAIJob[];
 let ended: { owner: string; afterSends: number }[];
+let stall: string | undefined;
 
 beforeEach(() => {
   mkdirSync(data, { recursive: true });
@@ -50,6 +51,7 @@ beforeEach(() => {
   watchFrames = [];
   history = [];
   ended = [];
+  stall = undefined;
   records = [
     { name: RUNNER, owner: "alice", kind: "agent" },
     { name: "#runner/alice-user@wrong", owner: "bob", kind: "agent" },
@@ -63,6 +65,7 @@ beforeEach(() => {
       const url = new URL(req.url);
       if (url.pathname === "/identity") return Response.json({ host: "fixture" });
       if (!owner) return new Response("invalid fixture session", { status: 401 });
+      if (url.pathname === stall) await new Promise(resolve => setTimeout(resolve, 10_000));
       switch (url.pathname) {
         case "/status": return Response.json({ you: owner, realm: "here" });
         case "/session":
@@ -472,3 +475,13 @@ test("signing out still ends the sign-in when the person has no runner", async (
   expect(sent).toHaveLength(0);
   expect(ended).toEqual([{ owner: "alice", afterSends: 0 }]);
 });
+
+for (const path of ["/status", "/ls", "/consume"]) {
+  test(`signing out is never held past the stop's 2 s by a stalled ${path}`, async () => {
+    stall = path;
+    const started = Date.now();
+    expect((await request("/signout", ALICE, {})).status).toBe(303);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(ended).toHaveLength(1);
+  }, 15_000);
+}

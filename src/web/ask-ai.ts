@@ -78,7 +78,8 @@ export async function askAI(ctx: Ctx): Promise<Response> {
 // face drops the credential that reaches the runner. It never blocks sign-out
 // for long: an absent or silent runner is left to its lease.
 export async function stopAskAI(ctx: Ctx): Promise<void> {
-  await callRunner(ctx, { action: "stop" }, AbortSignal.timeout(2000));
+  const deadline = AbortSignal.timeout(2000);
+  await callRunner(ctx, { action: "stop" }, deadline, deadline);
 }
 
 // A pull holds at most one current state. The browser can disappear or
@@ -149,18 +150,20 @@ async function finishProposal(ctx: Ctx, confirm: boolean): Promise<Response> {
   }
 }
 
-async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal): Promise<RunnerReply> {
+// discover, when set, bounds finding the runner too; a watch stream instead
+// reuses the page's shared lookups on every pull.
+async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal, discover?: AbortSignal): Promise<RunnerReply> {
   const { action } = request;
   const opening = action !== "prompt";
   const changing = action === "take-proposal" || action === "dismiss-proposal";
   const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Ask AI session.";
   try {
-    const { you } = await ctx.status();
+    const { you } = await ctx.status(discover);
     if (!/^[a-z][a-z0-9_-]{0,21}$/.test(you)) return { state: "disabled", message: disabled };
     // Match the owner and user-runner name as setup does when it keeps an existing
     // record across a change to the bus realm.
     const prefix = `#runner/${you}-user@`;
-    const candidates = (await ctx.ls()).filter(r =>
+    const candidates = (await ctx.ls(discover)).filter(r =>
       r.kind === "agent" && r.owner === you && r.name.startsWith(prefix) &&
       /^[a-z0-9][a-z0-9._-]*$/.test(r.name.slice(prefix.length)));
     if (candidates.length > 1) return failure("More than one user-account runner is registered for this account.");
