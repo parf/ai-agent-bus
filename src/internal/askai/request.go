@@ -17,6 +17,9 @@ import (
 const (
 	Verb            = "ask-ai"
 	Open            = "open"
+	Status          = "status"
+	Reset           = "reset"
+	Compact         = "compact"
 	Ready           = "ready"
 	Starting        = "starting"
 	Disabled        = "disabled"
@@ -44,8 +47,12 @@ type Request struct {
 }
 
 type Result struct {
-	State   string `json:"state"`
-	Message string `json:"message,omitempty"`
+	State     string `json:"state"`
+	Message   string `json:"message,omitempty"`
+	Runtime   string `json:"runtime,omitempty"`
+	Login     string `json:"login,omitempty"`
+	IdleUntil int64  `json:"idle_until,omitempty"`
+	Attached  bool   `json:"attached,omitempty"`
 }
 
 func Off() Result                   { return Result{State: Disabled, Message: DisabledMessage} }
@@ -58,9 +65,9 @@ func Decode(body string) (Request, error) {
 		return req, errors.New("invalid Ask AI request")
 	}
 	switch req.Action {
-	case Open:
+	case Open, Status, Reset, Compact:
 		if req.Prompt != "" || req.Page != nil {
-			return req, errors.New("Ask AI open takes no prompt or page")
+			return req, errors.New("this Ask AI action takes no prompt or page")
 		}
 	case "prompt":
 		if strings.TrimSpace(req.Prompt) == "" || len(req.Prompt) > 16<<10 {
@@ -74,7 +81,7 @@ func Decode(body string) (Request, error) {
 			return req, errors.New("Ask AI page selection is too large")
 		}
 	default:
-		return req, errors.New("Ask AI expects open or prompt")
+		return req, errors.New("Ask AI expects open, status, prompt, reset or compact")
 	}
 	return req, nil
 }
@@ -105,7 +112,7 @@ func RunnerName(person, realm string) string {
 const TmuxSession = "ask-ai"
 
 func TmuxSocket(uid int) string {
-	return filepath.Join("/run/user", strconv.Itoa(uid), "agent-bus", "ask-ai-tmux.sock")
+	return filepath.Join("/run/user", strconv.Itoa(uid), "agent-bus-ask-ai", "tmux.sock")
 }
 
 // FindRunner follows setup's existing-record rule, including a runner that

@@ -144,7 +144,10 @@ Signed-out visitors get a sign-in link. The signed-in panel shows its greeting
 and example questions while the runner reports readiness. The panel accepts a
 question when its Claude session is ready and can include selected page text.
 The panel shows acknowledgement as soon as the question is accepted and
-then shows the whole answer or a plain-language delivery failure. An unavailable runtime says “Ask AI is not enabled yet.”
+then shows the whole answer or a plain-language delivery failure. The panel
+shows the runtime, sign-in state and idle timer. **New conversation** starts a
+fresh session. **Compact** requests that Claude compact the current context.
+The panel shows the install or sign-in hint for a missing prerequisite.
 
 | # | Entry | Path | Mark | Keys |
 |---|---|---|---|---|

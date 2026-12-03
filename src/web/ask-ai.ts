@@ -6,9 +6,10 @@ const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
 const promptStates = new Set(["disabled", "answer", "failed"]);
 
-type Reply = { state: string; message?: string };
+type SessionAction = "open" | "status" | "reset" | "compact";
+export type AskAIReply = { state: string; message?: string; runtime?: string; login?: string; idle_until?: number; attached?: boolean };
 
-function failure(message: string): Reply {
+function failure(message: string): AskAIReply {
   return { state: "failed", message };
 }
 
@@ -21,7 +22,9 @@ function words(detail: string | undefined, fallback: string) {
 export async function askAI(ctx: Ctx): Promise<Response> {
   if (!ctx.signedIn) return json(failure("Sign in to use Ask AI."), 401);
   const action = ctx.f("action");
-  if (action === "open") return json(await callRunner(ctx, "open", ""));
+  if (action === "open" || action === "status" || action === "reset" || action === "compact") {
+    return json(await callRunner(ctx, action, ""));
+  }
   const prompt = ctx.f("prompt").trim();
   if (action !== "prompt" || !prompt || prompt.length > 4000) {
     return json(failure("Enter a question of at most 4000 characters."), 400);
@@ -33,7 +36,7 @@ export async function askAI(ctx: Ctx): Promise<Response> {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const emit = (reply: Reply) => {
+      const emit = (reply: AskAIReply) => {
         if (active) controller.enqueue(encoder.encode(JSON.stringify(reply) + "\n"));
       };
       void callRunner(ctx, "prompt", prompt, () => emit({ state: "accepted" }))
@@ -45,8 +48,8 @@ export async function askAI(ctx: Ctx): Promise<Response> {
   return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8" } });
 }
 
-async function callRunner(ctx: Ctx, action: "open" | "prompt", prompt: string, onSent?: () => void): Promise<Reply> {
-  const opening = action === "open";
+async function callRunner(ctx: Ctx, action: SessionAction | "prompt", prompt: string, onSent?: () => void): Promise<AskAIReply> {
+  const opening = action !== "prompt";
   const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Claude session.";
   try {
     const { you } = await ctx.status();
@@ -69,7 +72,7 @@ async function callRunner(ctx: Ctx, action: "open" | "prompt", prompt: string, o
         "The runner did not confirm delivery. Your question may have reached the Claude session.";
       return failure(words(result.kind === "lost" ? result.why : undefined, noAnswer));
     }
-    let reply: { state?: unknown; message?: unknown };
+    let reply: Partial<Record<keyof AskAIReply, unknown>>;
     try { reply = JSON.parse(result.body); } catch {
       return opening ? { state: "disabled", message: disabled } :
         failure("The runner did not confirm delivery to the Claude session.");
@@ -78,7 +81,14 @@ async function callRunner(ctx: Ctx, action: "open" | "prompt", prompt: string, o
         ((reply.state === "answer" || reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
       return failure("The user-account runner returned an invalid Ask AI response.");
     }
-    return { state: reply.state, message: typeof reply.message === "string" ? reply.message : undefined };
+    return {
+      state: reply.state,
+      message: typeof reply.message === "string" ? reply.message : undefined,
+      runtime: reply.runtime === "Claude Code" ? reply.runtime : undefined,
+      login: typeof reply.login === "string" ? reply.login : undefined,
+      idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
+      attached: reply.attached === true ? true : undefined,
+    };
   } catch (error) {
     if (error instanceof Refusal) {
       return failure(error.status === 401 ? "Sign in to use Ask AI." : words(error.detail, fallback));

@@ -35,6 +35,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/agentmeta"
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
+	"github.com/parf/ai-agent-bus/internal/askaiexec"
 	"github.com/parf/ai-agent-bus/internal/cgroup"
 	"github.com/parf/ai-agent-bus/internal/display"
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -128,6 +129,9 @@ func parseRunnerFlags(fs *flag.FlagSet, args []string) error {
 }
 
 func main() {
+	if askaiexec.MaybeRunHelper() {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "restore" {
 		os.Exit(restoreMain(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -229,7 +233,7 @@ type runner struct {
 	// applyStarted runs in apply once it is past its closing check; nil but in a test (J100).
 	applyStarted func()
 
-	// Real Ask AI startup stays closed until session confinement is available.
+	// Ask AI is available only on its owner-bound Linux user-account runner.
 	askAI *askai.Controller
 
 	events *eventSink // what the runner observed of each agent, written to its own log; nil writes nothing
@@ -242,6 +246,7 @@ func (r *runner) run(ctx context.Context) error {
 	if err := r.become(); err != nil {
 		return err
 	}
+	r.configureAskAI()
 	if r.askAI != nil {
 		defer r.askAI.Close()
 	}

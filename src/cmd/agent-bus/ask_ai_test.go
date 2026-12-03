@@ -18,9 +18,10 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 	old := transport
 	t.Cleanup(func() { transport = old })
 	t.Setenv("AGENT_BUS_TOKEN", "fixture")
-	for _, state := range []string{askai.Ready, askai.Disabled} {
+	for _, state := range []string{askai.Ready, askai.Starting, askai.Disabled} {
 		t.Run(state, func(t *testing.T) {
 			var sent protocol.Envelope
+			var calls int
 			client := &http.Client{Transport: setupTransport(func(r *http.Request) (*http.Response, error) {
 				body := "{}"
 				switch r.URL.Path {
@@ -31,13 +32,22 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "/consume":
-					if sent.To != runner || sent.Body != `ask-ai {"action":"open"}` {
+					action := askai.Open
+					if calls > 0 {
+						action = askai.Status
+					}
+					if sent.To != runner || sent.Body != `ask-ai {"action":"`+action+`"}` {
 						t.Fatalf("CLI did not ask the user runner to open the panel session: %+v", sent)
 					}
 					if r.URL.Query().Get("tag") != sent.Tag || sent.Tag == "" || sent.ReplyTo == nil || sent.ReplyTo.Name != "alice" {
 						t.Fatal("CLI is not waiting on its own runner call")
 					}
-					result, _ := json.Marshal(askai.Result{State: state, Message: askai.DisabledMessage})
+					replyState := state
+					if state == askai.Starting && calls > 0 {
+						replyState = askai.Ready
+					}
+					calls++
+					result, _ := json.Marshal(askai.Result{State: replyState, Message: askai.DisabledMessage})
 					raw, _ := json.Marshal(protocol.Envelope{From: runner, Body: string(result)})
 					body = string(raw)
 				default:
@@ -49,8 +59,11 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			err := openAskAI(ctx, "alice", runner, time.Second)
-			if state == askai.Ready && err != nil || state == askai.Disabled && (err == nil || err.Error() != askai.DisabledMessage) {
+			if state != askai.Disabled && err != nil || state == askai.Disabled && (err == nil || err.Error() != askai.DisabledMessage) {
 				t.Fatalf("CLI open on %s = %v", state, err)
+			}
+			if state == askai.Starting && calls != 2 {
+				t.Fatalf("a starting runtime needs one open and one status call, got %d", calls)
 			}
 		})
 	}

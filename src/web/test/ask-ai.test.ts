@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { AskAIReply } from "../ask-ai.ts";
 import { makeHandler } from "../server.ts";
 
 const ORIGIN = "http://face.test";
@@ -13,7 +14,7 @@ let dir: string;
 let stop: () => void;
 let handle: ReturnType<typeof makeHandler>;
 let sent: { to: string; body: string; topic: string; tag: string; owner: string }[];
-let runnerReply: { state: string; message?: string };
+let runnerReply: AskAIReply;
 let lookupOwner: string | undefined;
 let records: { name: string; owner: string; kind: string }[];
 let decoy: boolean;
@@ -139,4 +140,21 @@ test("the panel gets the daemon refusal in plain words without an acknowledgemen
   expect(JSON.parse(await (await request("/ask-ai", ALICE, form)).text())).toEqual({
     state: "failed", message: "The question could not be delivered to the Claude session.",
   });
+});
+
+test("session health and controls stay bound to the owner's existing runner", async () => {
+  runnerReply = { state: "failed", runtime: "Claude Code", login: "Sign-in required", message: "Use your dedicated profile." };
+  expect(await (await request("/ask-ai", ALICE, { action: "open" })).json()).toEqual(runnerReply);
+
+  runnerReply = { state: "ready", runtime: "Claude Code", login: "Signed in", idle_until: Date.now() + 60_000 };
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual(runnerReply);
+  runnerReply.message = "Compact requested.";
+  expect(await (await request("/ask-ai", ALICE, { action: "compact" })).json()).toEqual(runnerReply);
+  runnerReply = { state: "starting", runtime: "Claude Code" };
+  expect(await (await request("/ask-ai", ALICE, { action: "reset", name: "bob" })).json()).toEqual(runnerReply);
+  expect(await (await request("/ask-ai", BOB, { action: "reset" })).json()).toMatchObject({ state: "disabled" });
+
+  expect(sent.map(call => [call.to, call.owner, JSON.parse(call.body.slice("ask-ai ".length))])).toEqual(
+    ["open", "status", "compact", "reset"].map(action => [RUNNER, "alice", { action }]),
+  );
 });

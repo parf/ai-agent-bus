@@ -85,10 +85,25 @@ Five programs; you use the first one almost always.
 
 ## Ask AI session
 
-`agent-bus cli` opens the same session as **Ask AI** in the Web Face when
-the assistant is enabled on your Linux user-account runner. Run it on that
-runner's host from your own login. If the node reports “Ask AI is not enabled
-yet,” the session cannot start there.
+Run `agent-bus cli` from your own Linux login on your user-account runner's
+host. It attaches to the same Claude Code session as **Ask AI** in the Web
+Face. The runner requires an installed AgentBus package with the compiled
+channel and a Claude Code executable on that host.
+
+The panel gives the install or sign-in instruction if a prerequisite is
+missing. Sign in using the dedicated profile it names. For the default
+profile, run this yourself on the runner host:
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.local/state/agent-bus-ask-ai/claude" claude auth login
+```
+
+The runner installs the approved channel in that dedicated profile. The
+effective [Claude channel policy](../06-launchers.md#claude-channel-plugin)
+must allow it. An attached terminal keeps the session open. Once idle, it
+stops after 15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on
+the user runner. **New conversation** starts a fresh session and
+**Compact** requests Claude's context compaction from the panel.
 
 ## Option spelling
 

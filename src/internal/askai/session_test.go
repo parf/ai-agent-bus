@@ -33,7 +33,7 @@ func TestAskAIDeliveryRequiresTheCurrentReply(t *testing.T) {
 	runner, peer := net.Pipe()
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(time.Second))
-	controller := NewController(func(context.Context) (*Session, error) { return NewSession(runner), nil })
+	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) { return NewSession(runner, Runtime{}), nil })
 	defer controller.Close()
 	if got := controller.Dispatch(ctx, Request{Action: Open}); got.State != Starting {
 		t.Fatalf("session before channel handshake = %+v", got)
@@ -42,7 +42,7 @@ func TestAskAIDeliveryRequiresTheCurrentReply(t *testing.T) {
 	if err := write.Encode(packet{Kind: Ready}); err != nil {
 		t.Fatal(err)
 	}
-	for controller.Dispatch(ctx, Request{Action: Open}).State != Ready {
+	for controller.Dispatch(ctx, Request{Action: Status}).State != Ready {
 		if ctx.Err() != nil {
 			t.Fatal("the session never became ready")
 		}

@@ -14,6 +14,11 @@ export const AskAIPanel = ({ signedIn }: { signedIn: boolean }) => <dialog id="a
   {signedIn ? <>
     <p>I can explain the current page and answer questions about AgentBus setup.</p>
     <ul><li>Explain this page.</li><li>Why is this agent stopped?</li><li>How do I configure Telegram?</li></ul>
+    <p class="ask-ai-status" data-ask-ai-health hidden></p>
+    <div class="ask-ai-controls" data-ask-ai-controls hidden>
+      <button type="button" class="btn btn-ghost" data-ask-ai-control="reset">New conversation</button>
+      <button type="button" class="btn btn-ghost" data-ask-ai-control="compact">Compact</button>
+    </div>
     <p class="ask-ai-status" data-ask-ai-status role="status"></p>
     <div class="ask-ai-messages" data-ask-ai-messages aria-live="polite"></div>
     <form method="post" action="/ask-ai" data-ask-ai-form hidden>

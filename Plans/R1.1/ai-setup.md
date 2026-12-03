@@ -63,8 +63,9 @@ another user's or the node owner's account.
 
 Start on signed-in panel open or `agent-bus cli`. Stop the live session
 after 15 minutes of inactivity by default, tunable by the user. Let a
-running turn finish. Actual user activity resets the timer; status checks
-and the idle panel do not. A later open or attach can resume the same user's
+running panel turn finish. An attached terminal keeps its session open.
+Actual user activity resets the timer; passive status checks and the idle
+panel do not. A later open or attach can resume the same user's
 conversation. Expire any outstanding proposal when the live session ends.
 Idle time generates zero model turns, including greetings, keepalives and
 status polling.
@@ -278,19 +279,23 @@ Source — `#md/cto`, 2026-12-02, and the MDHouse files
 
 | Slice | Behaviour |
 |---|---|
-| S1 | The Web Face and `agent-bus cli` use the same owner-bound Linux user runner session. The panel greets and reports channel readiness without a model turn. It sends quoted page context, optionally with the selected range, acknowledges daemon admission and shows the whole answer or plain-language failure. Fake runtime tests exercise the Claude channel. Real startup reports “Ask AI is not enabled yet” until S2 supplies confinement. |
-| S2 | Confine the runtime away from credentials and the bus, restrict provider egress, and enable the Linux Claude session when the boundary is available. |
+| S1 | The Web Face and `agent-bus cli` use the same owner-bound Linux user runner session. The panel greets and reports channel readiness without a model turn. It sends quoted page context, optionally with the selected range, acknowledges daemon admission and shows the whole answer or plain-language failure. Fake runtime tests exercise the Claude channel. Real startup reports “Ask AI is not enabled yet” until the launcher is wired in S3. |
+| S2 | Confine the runtime away from Bus credentials and sockets, and restrict its network egress. |
 | S2.1 | [Stream Ask AI job progress](streaming.md#ask-ai-job-progress) after S2. Keep recent per-user jobs and their audit on the trusted side, with catch-up on reconnect. |
-| S3 | Add proposals and one-click Web Face confirmation, with the daemon deciding whether the user's request is allowed. |
+| S3 | Connect the Linux owner-bound runner to the confined Claude launcher. Provision its dedicated CLI profile and approved channel. Show install and sign-in hints, session health, idle stop, reset and compact. |
+| S3.1 | Add proposals and one-click Web Face confirmation, with the daemon deciding whether the user's request is allowed. |
 | S4 | Add Codex and OpenCode delivery and detect the installed CLI. |
 
 S1's delivery fixture requires the intended session to receive a unique
 marker through the legacy channel and answer with the matching reply ID.
 Omitting the channel notification must fail the marker assertion. The panel
 shows progress during the current request. The session line names Claude
-and, when ready, explains how to attach with `agent-bus cli`. Login and idle
-status, reset/new conversation and compact follow the confined runtime
-lifecycle. A per-session question audit comes with durable jobs.
+and, when ready, explains how to attach with `agent-bus cli`. S3 asserts
+that the runner login matches the record owner, that the private bridge
+lives under that Linux UID's runtime directory, and that the peer has the
+same UID. The runner checks the dedicated Claude login offline. The
+session uses that profile inside the sandbox, and the user signs in
+separately. A per-session question audit comes with durable jobs.
 
 ## Acceptance
 

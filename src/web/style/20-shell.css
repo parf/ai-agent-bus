@@ -125,3 +125,4 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
   .topbar .search-btn { flex: 0 0 auto; padding: 0 .6rem; }
   .ask-ai { inset: auto 0 0; width: 100%; height: min(82dvh, 40rem); border-left: 0; border-top: 1px solid var(--border); }
 }
+.ask-ai-controls:not([hidden]) { display: flex; flex-wrap: wrap; gap: .5rem; }

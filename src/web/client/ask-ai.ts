@@ -1,4 +1,4 @@
-type Reply = { state: string; message?: string };
+import type { AskAIReply as Reply } from "../ask-ai.ts";
 
 async function request(fields: Record<string, string>, signal?: AbortSignal): Promise<Reply> {
   const response = await fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields), signal });
@@ -51,6 +51,9 @@ export function initAskAI() {
   dialog.querySelector("[data-ask-ai-signin]")?.addEventListener("click", () => dialog.close());
   const form = dialog.querySelector<HTMLFormElement>("[data-ask-ai-form]");
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
+  const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");
+  const controls = dialog.querySelector<HTMLElement>("[data-ask-ai-controls]");
+  const controlButtons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-ask-ai-control]")];
   const messages = dialog.querySelector<HTMLElement>("[data-ask-ai-messages]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
@@ -60,6 +63,44 @@ export function initAskAI() {
   button.addEventListener("pointerdown", () => { selected = pageSelection(); });
 
   let readiness: AbortController | undefined;
+  let current: Reply | undefined;
+  let clock: ReturnType<typeof setInterval> | undefined;
+  let busy = false;
+
+  function setHealth(reply: Reply) {
+    if (!health) return;
+    current = reply;
+    const info = [reply.runtime, reply.login];
+    if (reply.attached) info.push("Terminal attached");
+    else if (reply.idle_until) {
+      const minutes = Math.max(0, Math.ceil((reply.idle_until - Date.now()) / 60_000));
+      info.push(minutes === 0 ? "Idle limit reached" : `Idle stop in ${minutes} min`);
+    }
+    health.textContent = info.filter(Boolean).join(" · ");
+    health.hidden = !health.textContent;
+  }
+
+  function showReady(reply: Reply) {
+    setHealth(reply);
+    const ready = reply.state === "ready";
+    if (form) form.hidden = !ready;
+    if (controls) controls.hidden = !ready;
+    for (const control of controlButtons) control.disabled = busy || !!reply.attached;
+  }
+
+  function observe(action: "open" | "status") {
+    if (!form || !status || busy) return;
+    readiness?.abort();
+    readiness = new AbortController();
+    if (action === "open") {
+      showReady({ state: "starting" });
+      status.textContent = "Checking your Claude session…";
+    }
+    void checkReadiness(action, reply => {
+      showReady(reply);
+      status.textContent = reply.message ?? (reply.state === "ready" ? "Claude is ready." : "Waiting for Claude to start…");
+    }, readiness.signal);
+  }
   button.addEventListener("click", () => {
     selected = pageSelection() ?? selected;
     if (selectionLabel && includeSelection) {
@@ -67,22 +108,61 @@ export function initAskAI() {
       includeSelection.checked = false;
     }
     dialog.showModal();
-    if (form && status && !send?.disabled) {
-      readiness?.abort();
-      readiness = new AbortController();
-      void checkReadiness(form, status, readiness.signal);
-    }
+    observe("open");
+    clock = setInterval(() => {
+      if (!current || busy) return;
+      setHealth(current);
+      if (current.attached || (current.idle_until && current.idle_until <= Date.now())) {
+        current = undefined;
+        observe("status");
+      }
+    }, 15_000);
   });
   dialog.addEventListener("close", () => {
     readiness?.abort();
+    clearInterval(clock);
     selected = undefined;
   });
   if (!form || !status || !messages || !input || !send) return;
+
+  function setBusy(value: boolean) {
+    busy = value;
+    send!.disabled = value;
+    for (const control of controlButtons) control.disabled = value || !!current?.attached;
+  }
+
+  for (const control of controlButtons) {
+    control.addEventListener("click", async () => {
+      const action = control.dataset.askAiControl!;
+      if (busy || current?.state !== "ready") return;
+      setBusy(true);
+      status.textContent = action === "reset" ? "Starting a new conversation…" : "Requesting compaction…";
+      try {
+        const reply = await request({ action });
+        if (reply.state === "failed") {
+          status.textContent = reply.message ?? "The session could not apply the request.";
+          return;
+        }
+        showReady(reply);
+        status.textContent = reply.message ?? "Waiting for Claude to start…";
+        if (action === "reset" && reply.state === "starting") {
+          messages.replaceChildren();
+          setBusy(false);
+          if (dialog.open) observe("status");
+        }
+      } catch {
+        status.textContent = "The user-account runner could not be reached.";
+      } finally {
+        setBusy(false);
+      }
+    });
+  }
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const prompt = input.value.trim();
-    if (!prompt || send.disabled) return;
-    send.disabled = true;
+    if (!prompt || busy || current?.state !== "ready") return;
+    setBusy(true);
     status.textContent = "Sending your question…";
     const page = location.pathname;
     const name = new URLSearchParams(location.search).get("name") ?? "";
@@ -92,7 +172,7 @@ export function initAskAI() {
         () => { status.textContent = "Accepted by the daemon. Waiting for Claude…"; });
       if (reply.state !== "answer" || !reply.message) {
         status.textContent = reply.message ?? "The Claude session did not confirm delivery.";
-        if (reply.state === "disabled") form.hidden = true;
+        if (reply.state === "disabled") showReady(reply);
         return;
       }
       for (const [who, text] of [["You", prompt], ["Claude", reply.message]] as const) {
@@ -108,35 +188,30 @@ export function initAskAI() {
     } catch {
       status.textContent = "The delivery result is unavailable. Your question may have reached the Claude session.";
     } finally {
-      send.disabled = false;
+      setBusy(false);
+      // Refresh the idle deadline without starting or extending the session.
+      if (dialog.open && current?.state === "ready") {
+        void request({ action: "status" }).then(showReady).catch(() => {});
+      }
     }
   });
 }
 
-async function checkReadiness(form: HTMLFormElement, status: HTMLElement, signal: AbortSignal) {
-  form.hidden = true;
-  status.textContent = "Checking your Claude session…";
-  const deadline = Date.now() + 10_000;
+async function checkReadiness(action: "open" | "status", update: (reply: Reply) => void, signal: AbortSignal) {
+  const deadline = Date.now() + 45_000;
   try {
     while (!signal.aborted) {
-      const reply = await request({ action: "open" }, signal);
+      const reply = await request({ action }, signal);
       if (signal.aborted) return;
-      if (reply.state === "ready") {
-        status.textContent = "Claude is ready.";
-        form.hidden = false;
-        return;
-      }
-      if (reply.state !== "starting") {
-        status.textContent = reply.message ?? "The Claude session is unavailable.";
-        return;
-      }
+      update(reply);
+      if (reply.state !== "starting") return;
       if (Date.now() >= deadline) break;
-      status.textContent = "Waiting for Claude to start…";
+      action = "status";
       await new Promise(resolve => setTimeout(resolve, 750));
     }
   } catch {
-    if (!signal.aborted) status.textContent = "The user-account runner could not be reached.";
+    if (!signal.aborted) update({ state: "failed", message: "The user-account runner could not be reached." });
     return;
   }
-  if (!signal.aborted) status.textContent = "Claude did not become ready. Reopen Ask AI to check again.";
+  if (!signal.aborted) update({ state: "failed", message: "Claude did not become ready. Reopen Ask AI to check again." });
 }

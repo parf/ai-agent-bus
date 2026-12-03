@@ -39,9 +39,9 @@ func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 	defer session.Close()
 	_ = session.SetDeadline(time.Now().Add(2 * time.Second))
 	var starts atomic.Int32
-	r.askAI = askai.NewController(func(context.Context) (*askai.Session, error) {
+	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
 		starts.Add(1)
-		return askai.NewSession(bridge), nil
+		return askai.NewSession(bridge, askai.Runtime{}), nil
 	})
 	defer r.askAI.Close()
 	wrongRunner := &runner{name: "#runner/alice@h", person: "alice", realm: "h", askAI: r.askAI}
@@ -75,9 +75,6 @@ func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if starts.Load() != 1 {
-		t.Fatalf("concurrent panel and CLI opens started %d sessions; want one", starts.Load())
-	}
 	if err := json.NewEncoder(session).Encode(map[string]string{"kind": "ready"}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +83,9 @@ func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 			t.Fatal("the CLI never found the panel's ready session")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	if starts.Load() != 1 {
+		t.Fatalf("concurrent panel and CLI opens started %d sessions; want one", starts.Load())
 	}
 }
 

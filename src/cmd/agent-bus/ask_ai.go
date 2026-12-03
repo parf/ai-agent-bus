@@ -36,7 +36,7 @@ func askAICLI(args []string) error {
 		return errors.New("run agent-bus cli on your user-account runner's Linux host, using your local account socket")
 	}
 
-	const wait = 10 * time.Second
+	const wait = 45 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	person, err := whoamiContext(ctx)
@@ -64,35 +64,56 @@ func askAICLI(args []string) error {
 	if err := openAskAI(ctx, person, name, wait); err != nil {
 		return err
 	}
-	cmd := exec.Command("tmux", "-S", askai.TmuxSocket(os.Getuid()), "attach-session", "-t", "="+askai.TmuxSession)
+	cmd := exec.Command("/usr/bin/tmux", "-f", "/dev/null", "-S", askai.TmuxSocket(os.Getuid()), "attach-session", "-t", "="+askai.TmuxSession)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + account.HomeDir, "TERM=" + os.Getenv("TERM"), "LANG=" + os.Getenv("LANG")}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
 func openAskAI(ctx context.Context, person, runner string, wait time.Duration) error {
-	req, _ := json.Marshal(askai.Request{Action: askai.Open})
+	action := askai.Open
+	for {
+		reply, err := askAICall(ctx, person, runner, action, wait)
+		if err != nil {
+			return err
+		}
+		switch reply.State {
+		case askai.Ready:
+			return nil
+		case askai.Starting:
+			action = askai.Status
+		case askai.Disabled, askai.Failed:
+			if reply.Message != "" {
+				return errors.New(reply.Message)
+			}
+			fallthrough
+		default:
+			return errors.New("the user-account runner did not return an Ask AI session state")
+		}
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.New("the Claude session did not become ready before the attach deadline")
+		case <-timer.C:
+		}
+	}
+}
+
+func askAICall(ctx context.Context, person, runner, action string, wait time.Duration) (askai.Result, error) {
+	req, _ := json.Marshal(askai.Request{Action: action})
 	tag := newTag()
 	body, err := callTarget(ctx, protocol.Envelope{
 		To: runner, Topic: askai.Verb, Tag: tag, Body: askai.Verb + " " + string(req),
 		ReplyTo: &protocol.ReplyTo{Name: person, Topic: askai.Verb, Tag: tag},
 	}, wait, os.Stderr)
 	if err != nil {
-		return err
+		return askai.Result{}, err
 	}
 	var reply protocol.Envelope
 	var result askai.Result
 	if json.Unmarshal(body, &reply) != nil || reply.From != runner || json.Unmarshal([]byte(reply.Body), &result) != nil {
-		return errors.New("the user-account runner did not return an Ask AI session state")
+		return askai.Result{}, errors.New("the user-account runner did not return an Ask AI session state")
 	}
-	switch result.State {
-	case askai.Ready, askai.Starting:
-		// The terminal can attach while Claude registers its channel. The
-		// runner's start operation has already selected the single session.
-		return nil
-	case askai.Disabled, askai.Failed:
-		if result.Message != "" {
-			return errors.New(result.Message)
-		}
-	}
-	return errors.New("the user-account runner did not return an Ask AI session state")
+	return result, nil
 }

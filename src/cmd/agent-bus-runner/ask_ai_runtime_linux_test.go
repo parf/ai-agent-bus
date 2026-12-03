@@ -1,0 +1,213 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
+)
+
+func TestAskAIRequiresTheOwnersLinuxUID(t *testing.T) {
+	account := &user.User{Username: "alice", Uid: "1234"}
+	if got, err := askAILoginUID("alice", account, 1234, 1234); got != 1234 || err != nil {
+		t.Fatalf("the matching login was refused: uid=%d error=%v", got, err)
+	}
+	for _, test := range []struct {
+		person          string
+		real, effective int
+	}{
+		{"bob", 1234, 1234},
+		{"alice", 1235, 1234},
+		{"alice", 1234, 1235},
+	} {
+		if _, err := askAILoginUID(test.person, account, test.real, test.effective); err == nil {
+			t.Fatalf("accepted a runner outside the owner's Linux UID: %+v", test)
+		}
+	}
+	root := &user.User{Username: "root", Uid: "0"}
+	if _, err := askAILoginUID("root", root, 0, 0); err == nil {
+		t.Fatal("accepted an Ask AI session for uid 0")
+	}
+}
+
+func TestAskAIBridgeStaysInsideTheOwnersRuntimeDirectory(t *testing.T) {
+	const uid = 1234
+	good := filepath.Join(filepath.Dir(askai.TmuxSocket(uid)), "channel-fixture", "channel.sock")
+	if err := checkAskAIBridgePath(good, uid); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/tmp/channel.sock", "/run/user/12340/channel.sock", "/run/user/1235/channel.sock",
+		"/run/user/1234/../1235/channel.sock", "/run/user/1234", "run/user/1234/channel.sock"} {
+		if err := checkAskAIBridgePath(path, uid); err == nil {
+			t.Fatalf("accepted bridge outside /run/user/%d: %s", uid, path)
+		}
+	}
+}
+
+func TestAskAIBridgeReadsTheUnixPeerUID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bridge")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	peer, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if got, err := askAIPeerUID(peer); got != os.Geteuid() || err != nil {
+		t.Fatalf("Unix peer was uid %d: %v", got, err)
+	}
+}
+
+func askAITestHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func TestAskAIUsesOnlyTheDedicatedClaudeLogin(t *testing.T) {
+	home := askAITestHome(t)
+	uid := os.Geteuid()
+	t.Setenv("PATH", t.TempDir())
+	ctx := context.Background()
+	if session, err := prepareRunnerAskAI(ctx, home, uid); session != nil || err == nil || !strings.Contains(err.Error(), "Install Claude Code") {
+		t.Fatalf("missing runtime did not show the install hint: %v", err)
+	}
+	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
+		t.Skip("Bubblewrap is unavailable for the offline Claude status fixture")
+	}
+	if err := exec.Command("/usr/bin/bwrap", "--unshare-user", "--ro-bind", "/", "/", "/usr/bin/true").Run(); err != nil {
+		t.Skipf("Bubblewrap cannot establish a user namespace: %v", err)
+	}
+
+	ordinary := filepath.Join(home, ".claude", ".credentials.json")
+	writeFile(t, ordinary, "ordinary-profile-sentinel")
+	local := filepath.Join(home, ".local", "bin", "claude")
+	writeFile(t, local, `#!/bin/sh
+set -eu
+test "$*" = "auth status --json"
+test "$HOME" = /home/ask-ai
+test "$CLAUDE_CONFIG_DIR" = /home/ask-ai/.claude
+test ! -e "$CLAUDE_CONFIG_DIR/.credentials.json"
+test ! -e /run/agent-bus
+test -z "${AGENT_BUS_TOKEN:-}"
+printf '%s\n' '{"loggedIn":false}'
+exit 1
+`)
+	if err := os.Chmod(local, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENT_BUS_TOKEN", "fixture-bus-sentinel")
+	session, err := prepareRunnerAskAI(ctx, home, uid)
+	profile := filepath.Join(home, ".local", "state", "agent-bus-ask-ai", "claude")
+	if session != nil || err == nil || !strings.Contains(err.Error(), "Sign in to Claude Code") || !strings.Contains(err.Error(), profile) {
+		t.Fatalf("missing dedicated login did not return the sign-in hint: %v", err)
+	}
+	if data, err := os.ReadFile(ordinary); err != nil || string(data) != "ordinary-profile-sentinel" {
+		t.Fatal("the ordinary Claude profile was changed")
+	}
+}
+
+func TestAskAIProvisionsTheApprovedPluginInThePrivateProfile(t *testing.T) {
+	home := askAITestHome(t)
+	profile, err := askAIProfile(home, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := filepath.Join(profile, ".credentials.json")
+	writeFile(t, credential, "dedicated-login-fixture")
+	if err := provisionAskAIProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"settings.json", "plugins/known_marketplaces.json", "plugins/installed_plugins.json",
+		"plugins/cache/agent-bus-local/agent-bus/1.0.0/.claude-plugin/plugin.json", "agent-bus-guide.md"} {
+		info, err := os.Stat(filepath.Join(profile, file))
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("missing or public Ask AI profile artifact %s: %v", file, err)
+		}
+	}
+	path := filepath.Join(profile, "plugins/cache/agent-bus-local/agent-bus/1.0.0/.claude-plugin/plugin.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plugin struct {
+		MCPServers map[string]struct {
+			Command string
+			Args    []string
+		}
+	}
+	if err := json.Unmarshal(raw, &plugin); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(plugin.MCPServers["agent-bus"]); got != "{/opt/ask-ai/agent-bus-mcp [channel]}" || len(plugin.MCPServers) != 1 {
+		t.Fatalf("unexpected Ask AI channel: %s", got)
+	}
+	if data, err := os.ReadFile(credential); err != nil || string(data) != "dedicated-login-fixture" {
+		t.Fatal("plugin provisioning changed the dedicated login")
+	}
+	if err := checkAskAIProfile(profile, os.Geteuid()); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(profile, "linked")
+	if err := os.Link(credential, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkAskAIProfile(profile, os.Geteuid()); err == nil {
+		t.Fatal("profile admitted a hard link to another file")
+	}
+}
+
+func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "tmux.sock")
+	note := filepath.Join(dir, "command")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	t.Cleanup(func() { _, _ = askAITmux(context.Background(), socket, "kill-server") })
+	script := `IFS= read -r command; printf '%s' "$command" > "$1"; sleep 1`
+	if _, err := askAITmux(ctx, socket, "new-session", "-d", "-s", askai.TmuxSession, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
+		t.Fatalf("starting private tmux fixture: %v", err)
+	}
+	if askAITerminalAttached(ctx, socket) {
+		t.Fatal("the detached Ask AI terminal was reported attached")
+	}
+	if err := compactAskAITerminal(ctx, socket); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		got, err := os.ReadFile(note)
+		if err == nil && string(got) == "/compact" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the Ask AI terminal received %q instead of /compact: %v", got, err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
