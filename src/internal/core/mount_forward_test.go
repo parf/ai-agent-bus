@@ -491,6 +491,51 @@ func TestAnAnswerInFlightAcrossADeleteAndRecreateIsDropped(t *testing.T) {
 	}
 }
 
+// Every other change of the link a call took retires the call too: a new
+// token or pin, another address, or an alias that now shows another remote
+// record at the mounted name. The journal counts it, and no answer through
+// the old link or the new reaches its caller.
+func TestEveryChangeOfTheLinkEndsItsWaitingCalls(t *testing.T) {
+	for name, change := range map[string]func(*Bus) error{
+		"a new token": func(b *Bus) error {
+			_, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-two")
+			return err
+		},
+		"a new pin": func(b *Bus) error {
+			_, err := b.Configure("mount/g", "boss", json.RawMessage(`{"pin":"sha256:`+strings.Repeat("ab", 32)+`"}`))
+			return err
+		},
+		"another address": func(b *Bus) error {
+			addr := "https://other.example:7777"
+			_, err := b.Manage("boss", Management{Name: "mount/g", Addr: &addr})
+			return err
+		},
+		"an alias remap": func(b *Bus) error {
+			_, err := b.Configure("mount/g", "boss", json.RawMessage(`{"aliases":{"#other@a":"#g:mail@a"}}`))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, up, m, j := forwardBus(t)
+			if _, err := b.Send(call("30s")); err != nil {
+				t.Fatal(err)
+			}
+			if err := change(b); err != nil {
+				t.Fatal(err)
+			}
+			if !j.has("mount g dropped 1 calls waiting for an answer: the mount changed, and their callers will time out") {
+				t.Errorf("the journal does not count the call: %v", j.lines)
+			}
+			for _, through := range append([]ports.Mount{m}, up.held(t)...) {
+				b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
+			}
+			if got, ok := taken(b, "ann", "", ""); ok {
+				t.Errorf("ann was handed %+v", got)
+			}
+		})
+	}
+}
+
 // A call the remote takes while its mount is being deleted and created
 // anew is not recorded, and its caller hears the remote may have taken it.
 func TestAnAcceptanceAcrossADeleteAndRecreateIsRefused(t *testing.T) {
