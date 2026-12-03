@@ -57,6 +57,18 @@ func (p *pair) got() []protocol.Envelope {
 	return append([]protocol.Envelope{}, p.heard...)
 }
 
+// answerAsRun answers e as `agent-bus run` does (cmd/agent-bus/run.go): to
+// its reply_to when it has one, else to its sender under its topic and tag,
+// with a body and no re. That is the whole answer contract a mount relies
+// on (docs/04-messaging.md#reply-routing).
+func answerAsRun(b *core.Bus, from string, e protocol.Envelope, body string) {
+	to, topic, tag := e.From, e.Topic, e.Tag
+	if e.ReplyTo != nil {
+		to, topic, tag = e.ReplyTo.Name, e.ReplyTo.Topic, e.ReplyTo.Tag
+	}
+	_, _ = b.Send(protocol.Envelope{From: from, To: to, Topic: topic, Tag: tag, Body: body})
+}
+
 func mountedPair(t *testing.T) *pair {
 	t.Helper()
 	return mountedPairWith(t, nil)
@@ -85,7 +97,7 @@ func mountedPairWith(t *testing.T, wrap func(http.Handler) http.Handler) *pair {
 			p.mu.Lock()
 			p.heard = append(p.heard, e)
 			p.mu.Unlock()
-			_, _ = remote.Send(protocol.Envelope{From: "#mail@r", To: e.From, Topic: e.Topic, Tag: e.Tag, Re: e.ID, Body: "pong:" + e.Body})
+			answerAsRun(remote, "#mail@r", e, "pong:"+e.Body)
 		}
 	}()
 	// A worker takes jobs@r and answers whoever queued the job.
@@ -95,7 +107,7 @@ func mountedPairWith(t *testing.T, wrap func(http.Handler) http.Handler) *pair {
 			if err != nil {
 				return
 			}
-			_, _ = remote.Send(protocol.Envelope{From: "#worker@r", To: e.From, Topic: e.Topic, Tag: e.Tag, Re: e.ID, Body: "worked:" + e.Body})
+			answerAsRun(remote, "#worker@r", e, "worked:"+e.Body)
 		}
 	}()
 	daemon := api.New(remote, remoteTokens, "owner@r")
@@ -165,9 +177,12 @@ func answerOf(t *testing.T, b *core.Bus, inbox, topic, tag string, within time.D
 }
 
 // The call reaches #mail@r from the mount's user alone, under the mount's
-// tag, with the remote deadline before the local one; its answer comes back
-// to ann as the answer to ann's own message. Nothing of the local caller
-// reaches the remote, and no journal line holds the token or the tag.
+// tag, with the remote deadline before the local one, and routes its answer
+// to the mount's user under a reply topic of its own and the mount's tag.
+// #mail@r answers as `agent-bus run` does, a body with no re, and the answer
+// comes back to ann as the answer to ann's own message. Nothing of the local
+// caller reaches the remote, and no journal line holds the token, the tag
+// or the reply topic.
 func TestACallThroughAMountGetsTheRemoteAnswer(t *testing.T) {
 	p := mountedPair(t)
 	sent, err := p.local.Send(annCalls("5s"))
@@ -187,6 +202,9 @@ func TestACallThroughAMountGetsTheRemoteAnswer(t *testing.T) {
 	if h.From != "mnt@r" || h.Tag != tag || h.Topic != "t" || h.Body != "ping" {
 		t.Errorf("#mail@r heard %+v; want ping on t from mnt@r under the mount's tag", h)
 	}
+	if r := h.ReplyTo; r == nil || r.Name != "mnt@r" || r.Tag != tag || len(r.Topic) != 32 || r.Topic == h.Topic {
+		t.Errorf("#mail@r was told to answer to %+v; want mnt@r under a reply topic of its own and the mount's tag", r)
+	}
 	if !h.Deadline.Before(sent.Deadline.Add(-forwardMarginSeen)) {
 		t.Errorf("the remote deadline %s is not before the local %s less the margin", h.Deadline, sent.Deadline)
 	}
@@ -196,8 +214,12 @@ func TestACallThroughAMountGetsTheRemoteAnswer(t *testing.T) {
 			t.Errorf("the remote heard %q: %s", local, raw)
 		}
 	}
-	p.j.noToken(t, p.token, tag)
-	p.cj.noToken(t, p.token, tag)
+	reply := ""
+	if h.ReplyTo != nil {
+		reply = h.ReplyTo.Topic
+	}
+	p.j.noToken(t, p.token, tag, reply)
+	p.cj.noToken(t, p.token, tag, reply)
 }
 
 // forwardMarginSeen is less than core's one-second margin, by what two
@@ -310,6 +332,76 @@ func TestADownRemoteFailsAtOnce(t *testing.T) {
 	}
 	if err := u.Forward(context.Background(), ports.Mount{Prefix: "x"}, ports.Outbound{}, nil); !errors.Is(err, failNotHeld) || !errors.Is(err, ports.ErrNotSent) {
 		t.Errorf("a forward through a mount not held: %v", err)
+	}
+}
+
+// A call's answer is routed on the remote to the mount's user, under the
+// call's reply topic and the mount's tag; the user's remote name is asked of
+// the remote's status once for the link. A message that waits for nothing
+// names no route. A status that cannot be read sends nothing of the call.
+func TestACallNamesItsReplyRoute(t *testing.T) {
+	r := newRemote(t, "tok")
+	var statuses atomic.Int64
+	var mu sync.Mutex
+	var routes []*replyTo
+	r.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+		switch req.URL.Path {
+		case statusPath:
+			statuses.Add(1)
+		case sendPath:
+			var s sent
+			if err := json.NewDecoder(req.Body).Decode(&s); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			routes = append(routes, s.ReplyTo)
+			mu.Unlock()
+			w.Write([]byte(`{"message_id":"ab"}`))
+			return true
+		}
+		return false
+	})
+	u := New(fast(&journal{}, nil))
+	defer u.Close()
+	m := ports.Mount{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "tok", Gen: 1}
+	u.Hold([]ports.Mount{m})
+	eventually(t, "online", func() bool { return u.State("g") == ports.MountOnline })
+	for _, reply := range []string{"r1", "r2", ""} {
+		if err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r", Body: "x", Reply: reply, Wait: time.Second}, func(string) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tag := u.tagOf("g")
+	mu.Lock()
+	got := routes
+	mu.Unlock()
+	if len(got) != 3 || got[0] == nil || *got[0] != (replyTo{"mnt@r", "r1", tag}) || got[1] == nil || *got[1] != (replyTo{"mnt@r", "r2", tag}) || got[2] != nil {
+		t.Errorf("the remote was told to answer to %+v", got)
+	}
+	if n := statuses.Load(); n != 1 {
+		t.Errorf("the remote's status was asked %d times", n)
+	}
+
+	bad := newRemote(t, "tok")
+	var sends atomic.Int64
+	bad.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+		switch req.URL.Path {
+		case statusPath:
+			w.Write([]byte(`{"you":""}`))
+			return true
+		case sendPath:
+			sends.Add(1)
+		}
+		return false
+	})
+	n := New(fast(&journal{}, nil))
+	defer n.Close()
+	bm := ports.Mount{Prefix: "h", Addr: bad.URL, Pin: bad.pin(), Token: "tok", Gen: 1}
+	n.Hold([]ports.Mount{bm})
+	eventually(t, "online", func() bool { return n.State("h") == ports.MountOnline })
+	err := n.Forward(context.Background(), bm, ports.Outbound{To: "#mail@r", Body: "x", Reply: "r1", Wait: time.Second}, func(string) error { t.Error("accepted"); return nil })
+	if !errors.Is(err, ports.ErrNotSent) || sends.Load() != 0 {
+		t.Errorf("a call whose route cannot be named: %v, %d sends", err, sends.Load())
 	}
 }
 

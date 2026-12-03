@@ -197,15 +197,18 @@ type Bus struct {
 	// last gave it its incarnation.
 	heldConfig map[string]string
 	// forwards are the messages each mount carried that wait for an answer,
-	// by prefix and the remote's id for them, and forwarding how many more
-	// are on their way there (forward.go). They live in memory only: after a
-	// restart a late answer answers nothing. mounted counts the incarnations
-	// holdMounts gives the mounts it holds (ports.Mount.Inc). spent are the
-	// remote ids of calls that are over, each until its call's deadline, and
-	// expiry each mount's deadlines of both, earliest first.
+	// by prefix and the reply topic each call's answer comes back under, and
+	// forwarding how many more are on their way there (forward.go). They live
+	// in memory only: after a restart a late answer answers nothing. mounted
+	// counts the incarnations holdMounts gives the mounts it holds
+	// (ports.Mount.Inc). spent are the reply topics of calls that are over,
+	// each until its call's deadline; remotes the remote's id for each call,
+	// waiting or over, to its reply topic, until the same; and expiry each
+	// mount's deadlines of all three, earliest first.
 	forwards   map[string]map[string]*forwarded
 	forwarding map[string]int
 	spent      map[string]map[string]time.Time
+	remotes    map[string]map[string]remoteCall
 	expiry     map[string]*deadlines
 	mounted    uint64
 	// leases are the remote locks each mount's user may hold for a local

@@ -111,20 +111,23 @@ var (
 // Outbound is one message forwarded through a mount: the remote name it goes
 // to, its body or ask, its topic, its ttl as the caller wrote it, and how
 // long the remote has to answer, 0 for a message that waits for nothing.
-// The remote hears the mount's user as its sender, and nothing else of the
-// local caller: no local name, id or tag.
+// Reply is the topic its answer comes back under, to the mount's user with
+// the mount's tag: a nonce core makes for each message that waits for an
+// answer, "" for one that waits for nothing. The remote hears the mount's
+// user as its sender, and nothing else of the local caller: no local name,
+// id or tag.
 type Outbound struct {
-	To, Body, Topic, Ask, TTL string
-	Wait                      time.Duration
+	To, Body, Topic, Ask, TTL, Reply string
+	Wait                             time.Duration
 }
 
 // Answer is one message the mount's user received on the remote under the
-// mount's own tag: the remote id it answers (re), its body, its receipt and
-// whether it carries an ask. Core decides whether it answers anything this
-// bus forwarded; nothing else of it is read.
+// mount's own tag: its topic, the remote id it names (re), its body, its
+// receipt and whether it carries an ask. Core decides whether it answers
+// anything this bus forwarded; nothing else of it is read.
 type Answer struct {
-	Re, Body, Receipt string
-	Ask               bool
+	Topic, Re, Body, Receipt string
+	Ask                      bool
 }
 
 // Mount is one usable mount: its prefix, the remote's https:// address, the

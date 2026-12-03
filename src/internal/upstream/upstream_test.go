@@ -98,6 +98,10 @@ func serve(t *testing.T, token string, set func(*httptest.Server)) *remote {
 		if f, ok := r.answer.Load().(func(http.ResponseWriter, *http.Request) bool); ok && f(w, req) {
 			return
 		}
+		if req.Header.Get(HeaderToken) == token && req.URL.Path == statusPath {
+			w.Write([]byte(`{"you":"mnt@r"}`))
+			return
+		}
 		if req.URL.Path != probePath || req.Header.Get(HeaderToken) != token {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return

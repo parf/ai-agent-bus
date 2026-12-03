@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,12 +171,12 @@ func TestAnUngrantedCallerForwardsNothing(t *testing.T) {
 // An answer goes to its caller alone, on the caller's own route, from the
 // mounted name, as the answer to the caller's own message.
 func TestAnAnswerGoesToItsCallerAlone(t *testing.T) {
-	b, _, m, _ := forwardBus(t)
+	b, up, m, _ := forwardBus(t)
 	e, err := b.Send(call("30s"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	b.MountAnswered(m, up.said("1", "pong"))
 	a, ok := taken(b, "ann", "t", callerTag)
 	if !ok || a.From != "#g:mail@a" || a.To != "ann" || a.Re != e.ID || a.Body != "pong" {
 		t.Fatalf("ann got %+v (%v), want pong from #g:mail@a answering %s", a, ok, e.ID)
@@ -190,7 +191,7 @@ func TestAnAnswerGoesToItsCallerAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "2", Body: "again"})
+	b.MountAnswered(m, up.said("2", "again"))
 	if a, ok := taken(b, "ann", "back", "here"); !ok || a.Re != e.ID || a.Body != "again" {
 		t.Errorf("an answer on ann's own route: %+v (%v)", a, ok)
 	}
@@ -214,31 +215,48 @@ func TestAForwardedCallsAnswerIsHeldForItsCaller(t *testing.T) {
 // ask, or a receipt outside the set, is dropped; the journal says so and
 // never repeats the remote's words; the call's own answer still comes.
 func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
-	for name, a := range map[string]func(m ports.Mount) (ports.Mount, ports.Answer){
-		"uncorrelated": func(m ports.Mount) (ports.Mount, ports.Answer) {
-			return m, ports.Answer{Re: "9", Body: "remote-words"}
+	for name, a := range map[string]func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer){
+		"uncorrelated": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
+			return m, up.said("9", "remote-words")
 		},
-		"tag alone": func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Body: "remote-words"} },
-		"an ask":    func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Re: "1", Ask: true} },
-		"a receipt kind": func(m ports.Mount) (ports.Mount, ports.Answer) {
+		"tag alone": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Body: "remote-words"}
+		},
+		// A body answer is the call's by its reply topic alone: the
+		// remote's id as its re, or the caller's own topic, answers nothing.
+		"re, no topic": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Re: "1", Body: "remote-words"}
+		},
+		"the caller's topic": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Topic: "t", Re: "1", Body: "remote-words"}
+		},
+		// A receipt is the call's by the remote's id it names, whatever
+		// topic it comes under.
+		"a receipt naming another id": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Topic: up.reply("1"), Re: "9", Receipt: protocol.ReceiptDone}
+		},
+		"an ask": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Re: "1", Ask: true}
+		},
+		"a receipt kind": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
 			return m, ports.Answer{Re: "1", Receipt: "remote-words"}
 		},
-		"another generation": func(m ports.Mount) (ports.Mount, ports.Answer) {
+		"another generation": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
 			m.Gen++
-			return m, ports.Answer{Re: "1", Body: "remote-words"}
+			return m, up.said("1", "remote-words")
 		},
-		"another incarnation": func(m ports.Mount) (ports.Mount, ports.Answer) {
+		"another incarnation": func(m ports.Mount, up *fakeUpstream) (ports.Mount, ports.Answer) {
 			m.Inc++
-			return m, ports.Answer{Re: "1", Body: "remote-words"}
+			return m, up.said("1", "remote-words")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, _, m, j := forwardBus(t)
+			b, up, m, j := forwardBus(t)
 			e, err := b.Send(call("30s"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			b.MountAnswered(a(m))
+			b.MountAnswered(a(m, up))
 			handedNothing(t, b)
 			if !j.has("mount g dropped a message in its user's remote inbox: it answers nothing this bus forwarded") {
 				t.Errorf("the journal does not say so: %v", j.lines)
@@ -246,7 +264,7 @@ func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
 			if j.has("remote-words") {
 				t.Error("the journal repeats the remote's words")
 			}
-			b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+			b.MountAnswered(m, up.said("1", "pong"))
 			if got, ok := taken(b, "ann", "t", callerTag); !ok || got.Re != e.ID {
 				t.Errorf("the call's own answer: %+v (%v)", got, ok)
 			}
@@ -256,14 +274,14 @@ func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
 
 // An answer after the caller's deadline answers nothing.
 func TestALateAnswerIsDropped(t *testing.T) {
-	b, _, m, j := forwardBus(t)
+	b, up, m, j := forwardBus(t)
 	if _, err := b.Send(call("30s")); err != nil {
 		t.Fatal(err)
 	}
 	b.mu.Lock()
-	b.forwards["g"]["1"].until = time.Now().Add(-time.Millisecond)
+	b.forwards["g"][up.reply("1")].until = time.Now().Add(-time.Millisecond)
 	b.mu.Unlock()
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "late"})
+	b.MountAnswered(m, up.said("1", "late"))
 	handedNothing(t, b)
 	if !j.has("dropped a message") {
 		t.Error("the journal does not say so")
@@ -287,7 +305,7 @@ func TestAfterARestartAnAnswerAnswersNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	back.Upstream(up)
-	back.MountAnswered(m, ports.Answer{Re: "1", Body: "after"})
+	back.MountAnswered(m, up.said("1", "after"))
 	if got, ok := taken(back, "ann", "", ""); ok {
 		t.Errorf("after a restart ann was handed %+v", got)
 	}
@@ -417,12 +435,12 @@ func meCalls() protocol.Envelope {
 // An answer goes straight into its caller's own inbox, never on through
 // the caller's deliver_to.
 func TestAnAnswerIsNeverRoutedOnFromItsCaller(t *testing.T) {
-	b, _, m, _ := forwardBus(t)
+	b, up, m, _ := forwardBus(t)
 	agentCaller(t, b)
 	if _, err := b.Send(meCalls()); err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	b.MountAnswered(m, up.said("1", "pong"))
 	if n, h := queued(b, "#me"), queued(b, "#helper"); n != 1 || h != 0 {
 		t.Errorf("#me holds %d, #helper %d: want the answer in #me alone", n, h)
 	}
@@ -431,7 +449,7 @@ func TestAnAnswerIsNeverRoutedOnFromItsCaller(t *testing.T) {
 // The answer is bound to the caller's record, not its name: a name
 // registered anew while the call waited is another caller.
 func TestAnAnswerToANameRegisteredAnewIsDropped(t *testing.T) {
-	b, _, m, j := forwardBus(t)
+	b, up, m, j := forwardBus(t)
 	agentCaller(t, b)
 	if _, err := b.Send(meCalls()); err != nil {
 		t.Fatal(err)
@@ -442,7 +460,7 @@ func TestAnAnswerToANameRegisteredAnewIsDropped(t *testing.T) {
 	if _, err := b.Register(protocol.Record{Name: "#me", Owner: "boss"}); err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	b.MountAnswered(m, up.said("1", "pong"))
 	if n := queued(b, "#me"); n != 0 {
 		t.Errorf("the new #me was handed %d answers to the old one's call", n)
 	}
@@ -455,7 +473,7 @@ func TestAnAnswerToANameRegisteredAnewIsDropped(t *testing.T) {
 // record under that name with another ID answers nothing. White box: the
 // mount's own write retires such calls first (retireForwarded).
 func TestAnAnswerFromAMountedRecordMadeAnewIsDropped(t *testing.T) {
-	b, _, m, _ := forwardBus(t)
+	b, up, m, _ := forwardBus(t)
 	if _, err := b.Send(call("30s")); err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +482,7 @@ func TestAnAnswerFromAMountedRecordMadeAnewIsDropped(t *testing.T) {
 	r.ID++
 	b.records["#g:mail@a"] = r
 	b.mu.Unlock()
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	b.MountAnswered(m, up.said("1", "pong"))
 	handedNothing(t, b)
 }
 
@@ -491,7 +509,7 @@ func TestAnAnswerInFlightAcrossADeleteAndRecreateIsDropped(t *testing.T) {
 	again := up.held(t)[0]
 	grantedListing(t, b, again)
 	for _, through := range []ports.Mount{m, again} {
-		b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
+		b.MountAnswered(through, up.said("1", "pong"))
 	}
 	handedNothing(t, b)
 }
@@ -532,7 +550,7 @@ func TestEveryChangeOfTheLinkEndsItsWaitingCalls(t *testing.T) {
 				t.Errorf("the journal does not count the call: %v", j.lines)
 			}
 			for _, through := range append([]ports.Mount{m}, up.held(t)...) {
-				b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
+				b.MountAnswered(through, up.said("1", "pong"))
 			}
 			handedNothing(t, b)
 		})
@@ -570,7 +588,7 @@ func TestAnIDAfterAnAliasRemapAnswersNoNewCaller(t *testing.T) {
 		t.Errorf("a call under the old call's id: %v", err)
 	}
 	for _, through := range []ports.Mount{m, again} {
-		b.MountAnswered(through, ports.Answer{Re: "c1", Body: "pong"})
+		b.MountAnswered(through, up.said("c1", "pong"))
 	}
 	handedNothing(t, b)
 }
@@ -654,7 +672,7 @@ func TestAnAnswerMustComeThroughTheLinkTheCallTook(t *testing.T) {
 		"a link the call left": func(m ports.Mount) (ports.Mount, ports.Mount) { n := m; n.Inc++; return n, n },
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, _, m, _ := forwardBus(t)
+			b, up, m, _ := forwardBus(t)
 			if _, err := b.Send(call("30s")); err != nil {
 				t.Fatal(err)
 			}
@@ -662,7 +680,7 @@ func TestAnAnswerMustComeThroughTheLinkTheCallTook(t *testing.T) {
 			b.mu.Lock()
 			b.held["g"] = held
 			b.mu.Unlock()
-			b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
+			b.MountAnswered(through, up.said("1", "pong"))
 			handedNothing(t, b)
 		})
 	}
@@ -672,15 +690,20 @@ func TestAnAnswerMustComeThroughTheLinkTheCallTook(t *testing.T) {
 // after the end answers nothing and is counted.
 func TestATerminalReplyEndsTheCall(t *testing.T) {
 	for name, steps := range map[string][]ports.Answer{
-		"ack, answer, duplicate": {{Re: "1", Receipt: protocol.ReceiptAck}, {Re: "1", Body: "pong"}, {Re: "1", Body: "again"}},
+		// A receipt names the call by the remote's id, a body answer by the
+		// call's reply topic: Topic "1" stands for that of the call taken as 1.
+		"ack, answer, duplicate": {{Re: "1", Receipt: protocol.ReceiptAck}, {Topic: "1", Body: "pong"}, {Topic: "1", Body: "again"}},
 		"done, duplicate":        {{Re: "1", Receipt: protocol.ReceiptDone}, {Re: "1", Receipt: protocol.ReceiptDone}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b, _, m, j := forwardBus(t)
+			b, up, m, j := forwardBus(t)
 			if _, err := b.Send(call("30s")); err != nil {
 				t.Fatal(err)
 			}
 			for i, a := range steps {
+				if a.Topic != "" {
+					a.Topic = up.reply(a.Topic)
+				}
 				b.MountAnswered(m, a)
 				got, ok := taken(b, "ann", "t", callerTag)
 				if last := i == len(steps)-1; ok == last {
@@ -713,7 +736,7 @@ func TestEndedCallsCountAgainstTheBoundUntilTheirDeadlines(t *testing.T) {
 		if _, err := b.Send(call("1200ms")); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
-		b.MountAnswered(m, ports.Answer{Re: fmt.Sprintf("%x", i), Body: "pong"})
+		b.MountAnswered(m, up.said(fmt.Sprintf("%x", i), "pong"))
 	}
 	if _, err := b.Send(call("1200ms")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 3 calls") {
 		t.Errorf("a call past max_calls: %v", err)
@@ -790,7 +813,7 @@ func TestAMountCountsEachCallOnce(t *testing.T) {
 	if counted {
 		t.Errorf("a count of %d calls on their way is kept", n)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	b.MountAnswered(m, up.said("1", "pong"))
 	b.mu.Lock()
 	spent := len(b.spent["g"])
 	b.mu.Unlock()
@@ -833,7 +856,7 @@ func TestARemoteIDMustBeOneAndUnique(t *testing.T) {
 	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already in use") {
 		t.Errorf("a second call under one id: %v", err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: id, Body: "pong"})
+	b.MountAnswered(m, up.said(id, "pong"))
 	handedNothing(t, b)
 	if !j.has("mount g's remote took two messages under one id: neither is answered") {
 		t.Errorf("the journal: %v", j.lines)
@@ -852,15 +875,128 @@ func TestAnIDUsedAgainAfterItsAnswerIsADuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "b1", Body: "pong"})
+	b.MountAnswered(m, up.said("b1", "pong"))
 	if got, ok := taken(b, "ann", "t", callerTag); !ok || got.Re != first.ID {
 		t.Fatalf("the first answer: %+v (%v)", got, ok)
 	}
 	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already in use") {
 		t.Errorf("a call under a spent id: %v", err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "b1", Body: "pong again"})
+	b.MountAnswered(m, up.said("b1", "pong again"))
 	handedNothing(t, b)
+}
+
+// A7: each call waiting for an answer has a reply topic of its own, 128
+// random bits as 32 hex digits, which the remote is told to answer under;
+// the remote still hears the caller's topic as the message's own. A message
+// that waits for nothing has none. Each answer reaches its own call alone,
+// whichever comes first.
+func TestEachCallHasItsOwnReplyTopic(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	first, err := b.Send(call("30s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := call("30s")
+	other.Topic, other.ReplyTo.Topic = "u", "u"
+	second, err := b.Send(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := call("")
+	none.ReplyTo = nil
+	if _, err := b.Send(none); err != nil {
+		t.Fatal(err)
+	}
+	sent := up.forwarded()
+	if len(sent) != 3 {
+		t.Fatalf("forwarded %d messages", len(sent))
+	}
+	for i, topic := range []string{"t", "u"} {
+		out := sent[i]
+		if _, err := hex.DecodeString(out.Reply); err != nil || len(out.Reply) != 32 || out.Topic != topic {
+			t.Errorf("call %d went as topic %q with reply topic %q: want %q and 32 hex digits", i, out.Topic, out.Reply, topic)
+		}
+	}
+	if sent[0].Reply == sent[1].Reply {
+		t.Error("two calls share one reply topic")
+	}
+	if sent[2].Reply != "" {
+		t.Errorf("a message that waits for nothing has reply topic %q", sent[2].Reply)
+	}
+	b.MountAnswered(m, ports.Answer{Topic: sent[1].Reply, Body: "second"})
+	b.MountAnswered(m, ports.Answer{Topic: sent[0].Reply, Body: "first"})
+	if a, ok := taken(b, "ann", "u", callerTag); !ok || a.Re != second.ID || a.Body != "second" {
+		t.Errorf("the second call got %+v (%v)", a, ok)
+	}
+	if a, ok := taken(b, "ann", "t", callerTag); !ok || a.Re != first.ID || a.Body != "first" {
+		t.Errorf("the first call got %+v (%v)", a, ok)
+	}
+}
+
+// Two calls given one reply topic fail closed, as two under one id do: the
+// waiting one is ended, the new one hears the remote may have taken it, and
+// neither is answered, by topic or by receipt. The topic is 128 random bits,
+// so the clash is planted: the first call is moved to the second's topic
+// before the remote takes the second.
+func TestTwoCallsUnderOneReplyTopicAreNeitherAnswered(t *testing.T) {
+	b, up, m, j := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	up.forward = func(_ context.Context, _ ports.Mount, out ports.Outbound, accepted func(string) error) error {
+		b.mu.Lock()
+		was := up.reply("1")
+		f := b.forwards["g"][was]
+		delete(b.forwards["g"], was)
+		b.forwards["g"][out.Reply] = f
+		b.remotes["g"]["1"] = remoteCall{reply: out.Reply, until: f.until}
+		b.mu.Unlock()
+		return accepted("2")
+	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "its reply topic is already in use") {
+		t.Fatalf("a second call under one reply topic: %v", err)
+	}
+	for _, a := range []ports.Answer{up.said("2", "pong"), {Re: "1", Receipt: protocol.ReceiptDone}, {Re: "2", Receipt: protocol.ReceiptDone}} {
+		b.MountAnswered(m, a)
+	}
+	handedNothing(t, b)
+	if !j.has("mount g gave two calls one reply topic: neither is answered") {
+		t.Errorf("the journal: %v", j.lines)
+	}
+}
+
+// A call's reply topic is never journalled: not when its answer comes, nor
+// when a duplicate of it is dropped, nor when the remote reuses its id, nor
+// when the mount changes under it.
+func TestAReplyTopicIsNeverJournalled(t *testing.T) {
+	b, up, m, j := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, up.said("1", "pong"))
+	b.MountAnswered(m, up.said("1", "again"))
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		return accepted("1")
+	}
+	if _, err := b.Send(call("30s")); err == nil {
+		t.Fatal("a call under a spent id was taken")
+	}
+	up.forward = nil
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-two"); err != nil {
+		t.Fatal(err)
+	}
+	if !j.has("dropped a message") || !j.has("took two messages under one id") || !j.has("dropped 1 calls waiting") {
+		t.Fatalf("not every path was journalled: %v", j.lines)
+	}
+	for _, out := range up.forwarded() {
+		if out.Reply != "" && j.has(out.Reply) {
+			t.Errorf("the journal names reply topic %s: %v", out.Reply, j.lines)
+		}
+	}
 }
 
 // Each call waiting for an answer takes its slot before anything is
@@ -912,7 +1048,7 @@ func TestCallsAtTheBoundTakeOneSlotEach(t *testing.T) {
 // A granted User calling a mounted queue gets its answer: the answer to
 // its own call is its own, whatever the record kind it came from.
 func TestAUserCallingAMountedQueueGetsItsAnswer(t *testing.T) {
-	b, _, m, _ := forwardBus(t)
+	b, up, m, _ := forwardBus(t)
 	ann := []string{"ann"}
 	if _, err := b.Manage("boss", Management{Name: "g:jobs@a", Allow: &ann}); err != nil {
 		t.Fatal(err)
@@ -923,7 +1059,7 @@ func TestAUserCallingAMountedQueueGetsItsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "1", Body: "done-job"})
+	b.MountAnswered(m, up.said("1", "done-job"))
 	if got, ok := taken(b, "ann", "t", callerTag); !ok || got.From != "g:jobs@a" || got.Re != sent.ID {
 		t.Errorf("ann got %+v (%v), want the queue's answer", got, ok)
 	}

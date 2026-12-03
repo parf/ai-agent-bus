@@ -47,6 +47,8 @@ const maxListing = 8 << 20
 const (
 	sendPath    = "/send"
 	consumePath = "/consume"
+	// statusPath is where a mount asks its user's own remote name.
+	statusPath = "/status"
 )
 
 // maxAnswer bounds what one read of an answer, or of a send's acceptance,
@@ -125,9 +127,11 @@ type link struct {
 	rt     *http.Transport
 	online atomic.Bool
 	// conns are the connections this mount dialled and has not closed; a
-	// stopped link dials no more.
+	// stopped link dials no more. you is the mount's user's remote name,
+	// once a call has needed it (Upstream.you).
 	mu      sync.Mutex
 	conns   map[*conn]bool
+	you     string
 	stopped bool
 }
 
@@ -498,16 +502,26 @@ func (u *Upstream) probe(ctx context.Context, l *link) ([]ports.Listed, failure)
 
 // sent is what a forward tells the remote: the remote name, the body or
 // ask, the caller's topic, the mount's own tag, the caller's ttl and the
-// wait the remote has. The remote's daemon sets the sender, the mount's
-// user; nothing names the local caller or its message.
+// wait the remote has, and for a call where its answer goes: to the mount's
+// user, under the call's own reply topic and the mount's tag, as
+// `agent-bus call` names its own inbox. The remote's daemon sets the sender,
+// the mount's user; nothing names the local caller or its message.
 type sent struct {
-	To    string `json:"to"`
-	Body  string `json:"body,omitempty"`
-	Topic string `json:"topic,omitempty"`
+	To      string   `json:"to"`
+	Body    string   `json:"body,omitempty"`
+	Topic   string   `json:"topic,omitempty"`
+	Tag     string   `json:"tag"`
+	Ask     string   `json:"ask,omitempty"`
+	TTL     string   `json:"ttl,omitempty"`
+	Wait    string   `json:"wait,omitempty"`
+	ReplyTo *replyTo `json:"reply_to,omitempty"`
+}
+
+// replyTo is where a call's answer goes on the remote (docs/09-daemon-api.md).
+type replyTo struct {
+	Name  string `json:"name"`
+	Topic string `json:"topic"`
 	Tag   string `json:"tag"`
-	Ask   string `json:"ask,omitempty"`
-	TTL   string `json:"ttl,omitempty"`
-	Wait  string `json:"wait,omitempty"`
 }
 
 // forwardFailure is why a forward failed, in this daemon's words, and which
@@ -534,9 +548,16 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 	if l == nil || l.m != m || l.send == nil {
 		return forwardFailure{failNotHeld, ports.ErrNotSent}
 	}
+	msg := sent{To: out.To, Body: out.Body, Topic: out.Topic, Tag: l.tag, Ask: out.Ask, TTL: out.TTL}
+	if out.Reply != "" {
+		you, err := u.you(ctx, l)
+		if err != nil {
+			return err
+		}
+		msg.ReplyTo = &replyTo{Name: you, Topic: out.Reply, Tag: l.tag}
+	}
 	l.flight.RLock()
 	defer l.flight.RUnlock()
-	msg := sent{To: out.To, Body: out.Body, Topic: out.Topic, Tag: l.tag, Ask: out.Ask, TTL: out.TTL}
 	if out.Wait > 0 {
 		msg.Wait = out.Wait.String()
 	}
@@ -551,6 +572,36 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 		return forwardFailure{failProtocol, ports.ErrOutcomeUnknown}
 	}
 	return accepted(took.ID)
+}
+
+// you is the mount's user's own name on the remote, which a call's answer is
+// routed to: asked of the remote's status the first time a call needs it,
+// and kept for the link. A failure to learn it sends nothing of the call.
+func (u *Upstream) you(ctx context.Context, l *link) (string, error) {
+	l.mu.Lock()
+	name := l.you
+	l.mu.Unlock()
+	if name != "" {
+		return name, nil
+	}
+	raw, err := u.call(ctx, l.m, http.MethodGet, statusPath, nil, nil, maxAnswer)
+	if err != nil {
+		var f forwardFailure
+		if errors.As(err, &f) {
+			return "", forwardFailure{f.why, ports.ErrNotSent}
+		}
+		return "", forwardFailure{failProtocol, ports.ErrNotSent}
+	}
+	var st struct {
+		You string `json:"you"`
+	}
+	if json.Unmarshal(raw, &st) != nil || st.You == "" {
+		return "", forwardFailure{failProtocol, ports.ErrNotSent}
+	}
+	l.mu.Lock()
+	l.you = st.You
+	l.mu.Unlock()
+	return st.You, nil
 }
 
 // call is one round trip to a held mount's remote as its user: a request
@@ -726,16 +777,17 @@ func (u *Upstream) answers(l *link) {
 		//lint:ignore SA2001 the empty section is the barrier: every forward in flight has been accepted
 		l.flight.Unlock()
 		if u.opt.Answered != nil {
-			u.opt.Answered(l.m, ports.Answer{Re: a.Re, Body: a.Body, Receipt: a.Receipt, Ask: a.Ask != ""})
+			u.opt.Answered(l.m, ports.Answer{Topic: a.Topic, Re: a.Re, Body: a.Body, Receipt: a.Receipt, Ask: a.Ask != ""})
 		}
 	}
 }
 
-// answer is what a read takes of a message: its tag, the remote id it
-// answers, its body, its receipt and its ask. Nothing else the remote wrote
+// answer is what a read takes of a message: its tag and topic, the remote id
+// it names, its body, its receipt and its ask. Nothing else the remote wrote
 // is read.
 type answer struct {
 	Tag     string `json:"tag"`
+	Topic   string `json:"topic"`
 	Re      string `json:"re"`
 	Body    string `json:"body"`
 	Receipt string `json:"receipt"`

@@ -30,6 +30,8 @@ type fakeUpstream struct {
 	kv   func(ports.KVOp) (ports.KVReply, error)
 	lock func(context.Context, ports.LockOp) error
 	ops  []any
+	// replies is each call's reply topic, by the id the remote took it as.
+	replies map[string]string
 }
 
 func (f *fakeUpstream) KV(ctx context.Context, m ports.Mount, op ports.KVOp) (ports.KVReply, error) {
@@ -66,10 +68,33 @@ func (f *fakeUpstream) Forward(ctx context.Context, m ports.Mount, out ports.Out
 	f.sent = append(f.sent, out)
 	n, hook := len(f.sent), f.forward
 	f.mu.Unlock()
-	if hook != nil {
-		return hook(ctx, m, out, accepted)
+	took := func(id string) error {
+		f.mu.Lock()
+		if f.replies == nil {
+			f.replies = map[string]string{}
+		}
+		f.replies[id] = out.Reply
+		f.mu.Unlock()
+		return accepted(id)
 	}
-	return accepted(fmt.Sprintf("%x", n))
+	if hook != nil {
+		return hook(ctx, m, out, took)
+	}
+	return took(fmt.Sprintf("%x", n))
+}
+
+// reply is the reply topic of the call the remote took as id.
+func (f *fakeUpstream) reply(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.replies[id]
+}
+
+// said is an answer to the call the remote took as id, as an agent answers
+// (docs/04-messaging.md#reply-routing): body under the call's reply topic,
+// with no re.
+func (f *fakeUpstream) said(id, body string) ports.Answer {
+	return ports.Answer{Topic: f.reply(id), Body: body}
 }
 
 func (f *fakeUpstream) forwarded() []ports.Outbound {

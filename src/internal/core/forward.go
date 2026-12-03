@@ -3,6 +3,8 @@ package core
 import (
 	"container/heap"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -42,21 +44,42 @@ type outbound struct {
 	route    protocol.ReplyTo
 	until    time.Time
 	slot     bool
+	reply    string
 }
 
 // forwarded is one message a mount carried that waits for an answer: the
 // mount as it was held when the remote took it, the local id it answers to,
-// the mounted record and the caller by name and record ID, the caller's own
-// route and deadline.
+// the remote's id for it, the mounted record and the caller by name and
+// record ID, the caller's own route and deadline.
 type forwarded struct {
 	m        ports.Mount
 	id       string
+	remote   string
 	to       string
 	toID     uint32
 	caller   string
 	callerID uint32
 	route    protocol.ReplyTo
 	until    time.Time
+}
+
+// remoteCall is the reply topic of the call the remote took under an id, ""
+// for an id no call may be answered by, kept until the call's deadline.
+type remoteCall struct {
+	reply string
+	until time.Time
+}
+
+// newReply is a call's reply topic: 128 bits from the system's random
+// source, new for each call, never journalled. The remote routes the answer
+// to the mount's user under it and the mount's tag, as an answer is matched
+// by its topic and tag (docs/04-messaging.md#reply-routing).
+func newReply() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("core: no random source: " + err.Error())
+	}
+	return hex.EncodeToString(b[:])
 }
 
 // notSent, refused and unknown are a forward's three failures, in this
@@ -114,6 +137,8 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 		return nil, err
 	}
 	out.slot = true
+	out.reply = newReply()
+	out.msg.Reply = out.reply
 	return out, nil
 }
 
@@ -144,7 +169,7 @@ func (b *Bus) mountRoute(name string) (ports.Mount, mountSettings, string, error
 
 // slot takes one of the mount's max_calls for an operation on its way.
 // max_calls bounds everything the mount holds: its calls waiting for an
-// answer, those ended within their wait, whose ids stay spent, the remote
+// answer, those ended within their wait, whose reply topics stay spent, the remote
 // locks its user may hold, and every call, key-value and lock operation on
 // its way. Past it an operation is refused before anything is sent, and
 // nothing held is forgotten to make room. unslot gives it back. Caller holds
@@ -206,31 +231,44 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 
 // forwardedAs records that the remote took e as id, when e waits for an
 // answer, and holds that answer for the caller's own filtered reader as a
-// local one would be (reserve). It refuses an id that is no remote message
-// id, and a mount no longer held as the message went through it, or whose
-// record now names another: none of these can be told apart from another's
-// answer, so none is recorded, and the caller hears the remote may have
-// taken it. An id already in use, by a call waiting or by one over before
-// its deadline, fails closed: neither call is answered. Caller holds b.mu.
+// local one would be (reserve). The call is kept by its reply topic, which
+// its answer comes back under, and its id for the receipts that name it. It
+// refuses an id that is no remote message id, and a mount no longer held as
+// the message went through it, or whose record now names another: none of
+// these can be told apart from another's answer, so none is recorded, and
+// the caller hears the remote may have taken it. An id already in use, by a
+// call waiting or by one over before its deadline, fails closed, and so does
+// a reply topic already in use: neither call is answered. Caller holds b.mu.
 func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 	if out.until.IsZero() {
 		return nil
 	}
-	prefix := out.m.Prefix
+	prefix, now := out.m.Prefix, time.Now()
 	switch {
 	case !remoteID(id):
 		b.warnRepeated("mount %s's remote took a message under an id that is not one: its answer would answer nothing", prefix)
 		return unknown(prefix, "the remote's id for it is not one")
 	case b.held[prefix] != out.m || b.records[out.to].ID != out.toID:
-		b.spend(prefix, id, out.until)
+		b.spend(prefix, out.reply, out.until)
+		b.spendRemote(prefix, id, "", out.until)
 		return unknown(prefix, "it changed while the message was on its way")
-	case b.forwards[prefix][id] != nil || b.spent[prefix][id].After(time.Now()):
-		if f := b.forwards[prefix][id]; f != nil {
-			b.endForwarded(prefix, id, f)
+	case b.remotes[prefix][id].until.After(now):
+		if f := b.forwards[prefix][b.remotes[prefix][id].reply]; f != nil {
+			b.endForwarded(prefix, b.remotes[prefix][id].reply, f)
 		}
-		b.spend(prefix, id, out.until)
+		b.spend(prefix, out.reply, out.until)
+		b.spendRemote(prefix, id, "", out.until)
 		b.warnRepeated("mount %s's remote took two messages under one id: neither is answered, and their callers time out", prefix)
 		return unknown(prefix, "the remote's id for it is already in use")
+	case b.forwards[prefix][out.reply] != nil || b.spent[prefix][out.reply].After(now):
+		if f := b.forwards[prefix][out.reply]; f != nil {
+			b.endForwarded(prefix, out.reply, f)
+			b.spendRemote(prefix, f.remote, "", f.until)
+		}
+		b.spend(prefix, out.reply, out.until)
+		b.spendRemote(prefix, id, "", out.until)
+		b.warnRepeated("mount %s gave two calls one reply topic: neither is answered, and their callers time out", prefix)
+		return unknown(prefix, "its reply topic is already in use")
 	}
 	if b.forwards == nil {
 		b.forwards = map[string]map[string]*forwarded{}
@@ -238,8 +276,9 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 	if b.forwards[prefix] == nil {
 		b.forwards[prefix] = map[string]*forwarded{}
 	}
-	b.forwards[prefix][id] = &forwarded{m: out.m, id: e.ID, to: out.to, toID: out.toID, caller: out.caller, callerID: out.callerID, route: out.route, until: out.until}
-	b.expire(prefix, id, out.until)
+	b.forwards[prefix][out.reply] = &forwarded{m: out.m, id: e.ID, remote: id, to: out.to, toID: out.toID, caller: out.caller, callerID: out.callerID, route: out.route, until: out.until}
+	b.expire(prefix, out.reply, out.until)
+	b.spendRemote(prefix, id, out.reply, out.until)
 	// From here the call counts as waiting, no longer as on its way: never
 	// both.
 	if out.slot {
@@ -272,37 +311,57 @@ func remoteID(id string) bool {
 	return true
 }
 
-// endForwarded ends a waiting call: its id stays spent until the call's
-// deadline, so the remote using it again within that time is a duplicate,
-// never another call's answer. Caller holds b.mu.
-func (b *Bus) endForwarded(prefix, id string, f *forwarded) {
-	delete(b.forwards[prefix], id)
+// endForwarded ends the waiting call under reply: its reply topic stays
+// spent until the call's deadline, and so does the remote's id for it, so
+// either used again within that time answers nothing. Caller holds b.mu.
+func (b *Bus) endForwarded(prefix, reply string, f *forwarded) {
+	delete(b.forwards[prefix], reply)
 	if len(b.forwards[prefix]) == 0 {
 		delete(b.forwards, prefix)
 	}
-	b.spend(prefix, id, f.until)
+	b.spend(prefix, reply, f.until)
 }
 
-// spend keeps id as used by a call of the mount until at least until.
-// Caller holds b.mu.
-func (b *Bus) spend(prefix, id string, until time.Time) {
+// spend keeps a reply topic as used by a call of the mount until at least
+// until. Caller holds b.mu.
+func (b *Bus) spend(prefix, reply string, until time.Time) {
 	if b.spent == nil {
 		b.spent = map[string]map[string]time.Time{}
 	}
 	if b.spent[prefix] == nil {
 		b.spent[prefix] = map[string]time.Time{}
 	}
-	if until.After(b.spent[prefix][id]) {
-		b.spent[prefix][id] = until
-		b.expire(prefix, id, until)
+	if until.After(b.spent[prefix][reply]) {
+		b.spent[prefix][reply] = until
+		b.expire(prefix, reply, until)
 	}
 }
 
-// deadline is when a mount's call, waiting or ended, is over: its id and
-// its caller's deadline.
+// spendRemote keeps the remote's id as used until at least until, naming
+// the reply topic of the call its receipts may answer, "" for none.
+// Caller holds b.mu.
+func (b *Bus) spendRemote(prefix, id, reply string, until time.Time) {
+	if b.remotes == nil {
+		b.remotes = map[string]map[string]remoteCall{}
+	}
+	if b.remotes[prefix] == nil {
+		b.remotes[prefix] = map[string]remoteCall{}
+	}
+	if was := b.remotes[prefix][id]; until.After(was.until) || reply != was.reply {
+		if was.until.After(until) {
+			until = was.until
+		}
+		b.remotes[prefix][id] = remoteCall{reply: reply, until: until}
+		heapPush(b, prefix, deadline{id: id, until: until, remote: true})
+	}
+}
+
+// deadline is when a mount's call, waiting or ended, is over: its reply
+// topic, or with remote the remote's id for it, and its caller's deadline.
 type deadline struct {
-	id    string
-	until time.Time
+	id     string
+	until  time.Time
+	remote bool
 }
 
 // deadlines is a mount's deadline heap, earliest first (container/heap).
@@ -319,26 +378,37 @@ func (d *deadlines) Pop() any {
 	return x
 }
 
-// expire puts id's deadline on the mount's heap, so pruning finds it
-// without a scan. Caller holds b.mu.
-func (b *Bus) expire(prefix, id string, until time.Time) {
+// expire puts a reply topic's deadline on the mount's heap, so pruning
+// finds it without a scan. Caller holds b.mu.
+func (b *Bus) expire(prefix, reply string, until time.Time) {
+	heapPush(b, prefix, deadline{id: reply, until: until})
+}
+
+func heapPush(b *Bus, prefix string, d deadline) {
 	if b.expiry == nil {
 		b.expiry = map[string]*deadlines{}
 	}
 	if b.expiry[prefix] == nil {
 		b.expiry[prefix] = &deadlines{}
 	}
-	heap.Push(b.expiry[prefix], deadline{id, until})
+	heap.Push(b.expiry[prefix], d)
 }
 
 // pruneForwarded forgets what of a mount's calls is over, earliest first
 // off the mount's deadline heap and each by its key: a waiting call past its
-// caller's deadline, whose answer would now answer nothing, and a spent id
-// whose time is over. Empty tables go too. Caller holds b.mu.
+// caller's deadline, whose answer would now answer nothing, and a spent
+// reply topic or remote id whose time is over. Empty tables go too. Caller
+// holds b.mu.
 func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	h := b.expiry[prefix]
 	for h != nil && h.Len() > 0 && !now.Before((*h)[0].until) {
 		d := heap.Pop(h).(deadline)
+		if d.remote {
+			if r, ok := b.remotes[prefix][d.id]; ok && !now.Before(r.until) {
+				delete(b.remotes[prefix], d.id)
+			}
+			continue
+		}
 		if f := b.forwards[prefix][d.id]; f != nil && !now.Before(f.until) {
 			delete(b.forwards[prefix], d.id)
 		}
@@ -354,6 +424,9 @@ func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	}
 	if len(b.spent[prefix]) == 0 {
 		delete(b.spent, prefix)
+	}
+	if len(b.remotes[prefix]) == 0 {
+		delete(b.remotes, prefix)
 	}
 }
 
@@ -373,8 +446,8 @@ func (b *Bus) retireForwarded() {
 		if b.held[prefix] == through {
 			continue
 		}
-		for id, f := range waiting {
-			b.spend(prefix, id, f.until)
+		for reply, f := range waiting {
+			b.spend(prefix, reply, f.until)
 		}
 		delete(b.forwards, prefix)
 		b.report(ports.Warning, "mount %s dropped %d calls waiting for an answer: the mount changed, and their callers will time out", prefix, len(waiting))
@@ -386,7 +459,10 @@ func (b *Bus) retireForwarded() {
 // answers a message this mount, as it is held now, forwarded and whose
 // caller still waits: straight into that caller's own inbox, from the
 // mounted name, as the answer to the caller's own message, and never on
-// through a route or a copy. The caller and the mounted record must be the
+// through a route or a copy. An answer is the call's by its topic, the
+// call's own reply topic, and by nothing else: never its re, nor the
+// caller's topic, nor the tag alone. A receipt is the call's by the
+// remote's id it names. The caller and the mounted record must be the
 // records the message went between, not others under their names. A body
 // answer or a done ends the call, and a later one answers nothing; an ack
 // keeps it open. Anything else is dropped, and the journal hears that and
@@ -396,18 +472,25 @@ func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 	defer b.unlock()
 	now := time.Now()
 	b.pruneForwarded(m.Prefix, now)
-	f := b.forwards[m.Prefix][a.Re]
-	if f == nil || !now.Before(f.until) || f.m != m || b.held[m.Prefix] != m || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
+	reply := a.Topic
+	if a.Receipt != "" {
+		reply = ""
+		if r := b.remotes[m.Prefix][a.Re]; now.Before(r.until) {
+			reply = r.reply
+		}
+	}
+	f := b.forwards[m.Prefix][reply]
+	if reply == "" || f == nil || !now.Before(f.until) || f.m != m || b.held[m.Prefix] != m || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
 		b.warnRepeated("mount %s dropped a message in its user's remote inbox: it answers nothing this bus forwarded", m.Prefix)
 		return
 	}
 	if a.Receipt != protocol.ReceiptAck {
-		b.endForwarded(m.Prefix, a.Re, f)
+		b.endForwarded(m.Prefix, reply, f)
 	}
 	to, toOK := b.records[f.to]
 	caller, callerOK := b.entity(f.caller)
 	if !toOK || to.ID != f.toID || !callerOK || caller.ID != f.callerID {
-		b.endForwarded(m.Prefix, a.Re, f)
+		b.endForwarded(m.Prefix, reply, f)
 		b.warnRepeated("mount %s dropped an answer: the record it answers is gone, or another now holds its name", m.Prefix)
 		return
 	}
