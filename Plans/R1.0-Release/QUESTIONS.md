@@ -9,6 +9,25 @@ Only unresolved choices live here. Accepted answers and their threads are in
 [decisions](DECISIONS.md#recorded-decisions). Pick an option, or answer the
 suggestion with `✅ 💡` or `🚫 💡`.
 
+## T-76 server install
+
+The fixed-release install on the `agent-bus` server (AlmaLinux 10.3), with the web face and mdhouse.
+
+- ❓ Q444 What realm should the new node use?
+  - ( ) Use `agent-bus`, the server's hostname. The first Owner is `parf@agent-bus`. 🌟
+  - ( ) Use a DNS-qualified realm. Supply its exact name before setup. ⭐
+  > 💡👾 Use `agent-bus` for this fresh, local node. The realm can name the bus while SSH provides access.
+
+- ❓ Q445 How should people reach the Web Face?
+  - ( ) Bind to `127.0.0.1:6780` and use SSH local forwarding. Keep public DNS and TLS changes for a later decision. 🌟
+  - ( ) Publish it over HTTPS. Supply the DNS name, certificate or TLS-termination plan, and allowed client networks before setup. ⭐
+  > 💡👾 Use the authenticated SSH connection for now. The host already listens on TCP 80, and this choice requires no changes to that listener.
+
+- ❓ Q446 Which new ports may this install expose?
+  - ( ) Keep daemon TCP `6767` and web TCP `6780` on IPv4 loopback. Add no inbound firewall openings. For mdhouse, prefer a separate free loopback port after #md/cto confirms its supported port and bind. 🌟
+  - ( ) Open a specific service to a specific network. Name the service, allowed source range and port before any listener or firewall change. ⭐
+  > 💡👾 Open no new inbound ports. TCP 22 and 80 are already listening. The probe found no listeners on 6767 or 6780.
+
 ## Upgrading pre-1.0 data
 
 - ✅ 🔴 Q338 How does a pre-1.0 store reach 1.0.x
