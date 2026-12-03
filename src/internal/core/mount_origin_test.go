@@ -77,6 +77,43 @@ func TestAMountsTransferMovesItsRecordsAsATransferWould(t *testing.T) {
 	}
 }
 
+// A transfer is checked against the cohort it leaves, whatever order the
+// records sort in. Stored records that name mounted ones, which no write or
+// import makes any more but a load keeps, are the case: two Personal
+// records that name each other both follow, and the old Owner's Personal
+// record that named one loses it.
+func TestAMountsTransferChecksTheCohortItLeaves(t *testing.T) {
+	b, _, m, _ := listedBus(t)
+	b.MountListed(m, []ports.Listed{{Name: "#a@a", Kind: protocol.KindAgent}, {Name: "#z@a", Kind: protocol.KindAgent}})
+	if _, err := b.Register(protocol.Record{Name: "#notes", Owner: "boss", Tags: []string{"personal"}}); err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]string{"#g:a@a": "#g:z@a", "#g:z@a": "#g:a@a", "#notes": "#g:a@a"}
+	b.mu.Lock()
+	for name, names := range stored {
+		r := b.records[name]
+		r.Tags, r.Allow = []string{"personal"}, []string{names}
+		b.setRecord(name, r)
+	}
+	if err := b.commit(); err != nil {
+		b.mu.Unlock()
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+	owner := "nxt"
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Owner: &owner}); err != nil {
+		t.Fatalf("records that name each other cannot follow together: %v", err)
+	}
+	for _, name := range []string{"#g:a@a", "#g:z@a"} {
+		if r := b.records[name]; r.Owner != "nxt" || len(r.Allow) != 1 {
+			t.Errorf("%s is %s's with allow %v", name, r.Owner, r.Allow)
+		}
+	}
+	if r := b.records["#notes"]; len(r.Allow) != 0 {
+		t.Errorf("boss's Personal #notes still admits the re-owned #g:a@a: %v", r.Allow)
+	}
+}
+
 // A new address is another remote; the same one written otherwise is not.
 func TestAMountPointedElsewhereLosesItsRecordsAndGrants(t *testing.T) {
 	b, up, m, j := listedBus(t)

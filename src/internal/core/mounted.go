@@ -474,14 +474,8 @@ func (b *Bus) followMount(name string, old *protocol.Record) (string, error) {
 		b.forgetName(local)
 	}
 	if exists && old != nil && old.Owner != cur.Owner {
-		for _, local := range children {
-			r, kept := b.records[local]
-			if !kept {
-				continue
-			}
-			if err := b.reownMounted(local, r, cur.Owner); err != nil {
-				return "", err
-			}
+		if err := b.reownMounted(children, cur.Owner); err != nil {
+			return "", err
 		}
 	}
 	if len(wipe) == 0 {
@@ -490,21 +484,35 @@ func (b *Bus) followMount(name string, old *protocol.Record) (string, error) {
 	return fmt.Sprintf("mount %s %s: removed %d mounted records and %d grants", prefix, why, len(wipe), grants), nil
 }
 
-// reownMounted gives a mounted record to its mount's new Owner as a transfer
-// gives any record: an agent leaves its old Owner's Personal cohort, and the
-// record itself must still be valid under its new Owner, or the mount's
-// write is refused whole. A mounted record has no credential to move (M2).
-// Caller holds b.mu.
-func (b *Bus) reownMounted(name string, r protocol.Record, owner string) error {
-	was := r.Owner
-	r.Owner = owner
-	if err := b.validatePersonal(r); err != nil {
-		return fmt.Errorf("%s cannot follow its mount to %s: %w", name, owner, err)
+// reownMounted gives a mount's records to its new Owner as a transfer gives
+// any record, all of them first and then the checks, so each is checked
+// against the cohort the write leaves and never against one half moved: an
+// agent leaves its old Owner's Personal cohort, and every record must still
+// be valid under its new Owner, or the mount's write is refused whole. A
+// mounted record has no credential to move (M2). Caller holds b.mu.
+func (b *Bus) reownMounted(children []string, owner string) error {
+	was := map[string]string{}
+	for _, name := range children {
+		r, kept := b.records[name]
+		if !kept {
+			continue
+		}
+		was[name], r.Owner = r.Owner, owner
+		b.setRecord(name, r)
 	}
-	if r.Kind == protocol.KindAgent {
-		b.leaveCohort(name, was)
+	for _, name := range children {
+		if prior, moved := was[name]; moved && b.records[name].Kind == protocol.KindAgent {
+			b.leaveCohort(name, prior)
+		}
 	}
-	b.setRecord(name, r)
+	for _, name := range children {
+		if _, moved := was[name]; !moved {
+			continue
+		}
+		if err := b.validatePersonal(b.records[name]); err != nil {
+			return fmt.Errorf("%s cannot follow its mount to %s: %w", name, owner, err)
+		}
+	}
 	return nil
 }
 
