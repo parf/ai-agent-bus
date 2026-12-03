@@ -69,7 +69,7 @@ func (b *Bus) ExportRecords(caller string, selection RecordSelection) (RecordBac
 	}
 	// A mounted record is left out: its mount's listing brings it back, and
 	// an import refuses one (localName). The count goes to the journal.
-	index, mounted := map[string]protocol.Record{}, 0
+	index, mounted, refs := map[string]protocol.Record{}, 0, 0
 	for n, r := range b.records {
 		switch {
 		case strings.Contains(n, ":"):
@@ -119,6 +119,12 @@ func (b *Bus) ExportRecords(caller string, selection RecordSelection) (RecordBac
 			clearLiveRecord(&r)
 			r.ConfigSHA = ""
 			r.SecretSHA = ""
+			// A stored reference to a mounted name, which a load keeps and
+			// an import refuses (notACaller), stays behind.
+			var dropped, droppedMaint int
+			r.Allow, dropped = withoutMounted(r.Allow)
+			r.Maintainers, droppedMaint = withoutMounted(r.Maintainers)
+			refs += dropped + droppedMaint
 			out.Records = append(out.Records, r)
 			ids = append(ids, r.ID)
 			byID[r.ID] = n
@@ -151,10 +157,26 @@ func (b *Bus) ExportRecords(caller string, selection RecordSelection) (RecordBac
 		}
 		return a.Name < c.Name
 	})
-	if mounted > 0 {
-		b.report(ports.Warning, "the record export left out %d mounted records: their mounts' listings bring them back", mounted)
+	if mounted > 0 || refs > 0 {
+		b.report(ports.Warning, "the record export left out %d mounted records and %d references to mounted names: their mounts' listings bring the records back", mounted, refs)
 	}
 	return out, names, nil
+}
+
+// withoutMounted is a list of allow or maintainer terms with every term that
+// names a mounted name, role grants included, left out, and how many were.
+func withoutMounted[L ~[]string](terms L) (L, int) {
+	var out L
+	for _, raw := range terms {
+		if name, _, err := protocol.ParseACLTerm(raw); err == nil && strings.Contains(name, ":") {
+			continue
+		}
+		out = append(out, raw)
+	}
+	if len(out) == len(terms) {
+		return terms, 0
+	}
+	return out, len(terms) - len(out)
 }
 
 // Realm changes apply only to typed identity references. Private content is

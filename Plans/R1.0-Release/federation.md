@@ -42,7 +42,7 @@
 - **Limits:** the mount's Configuration bounds its listing, each key a positive whole number the daemon Owner may raise: `max_rows` records in one listing (1000), `max_descr` bytes of one description (1024), `max_records` mounted records, departed ones included (1000), and `max_listing_bytes` of one listing (8 MiB). A listing over any of them, one that is not a single JSON array, or one that names a remote record twice, is refused whole and journalled by count.
 - **Host:** a mount's host is written in ASCII, `xn--…` for an internationalized name; any other is refused, as is a scoped IPv6 address with a `%zone`.
 - **References:** a mounted name takes no grant, group membership or maintenance: it is a target and never a local caller, so any of them would mean nothing.
-- **Backups:** a record export leaves mounted records out, and the journal says how many; the mount's listing brings them back, and an import refuses one.
+- **Backups:** a record export leaves mounted records out, since the mount's listing brings them back, and drops any stored grant or maintainer that names one; the journal says how many of each, and an import refuses either.
 
 ## One-way first
 

@@ -3,11 +3,13 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
 
 // S4: a held mount's remote listing shows here as #g:*, through core's
@@ -390,5 +392,71 @@ func TestAMountedNameTakesNoGrantMembershipOrMaintenance(t *testing.T) {
 	}
 	if _, err := fresh().ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err == nil {
 		t.Error("an import carrying a grant to a mounted name was accepted")
+	}
+}
+
+// A reference to a mounted name stored before writes refused one survives a
+// restart, since a load never refuses; a full export leaves each out, direct
+// and role grants and maintainers alike, says how many beside the records it
+// leaves out, and imports on a fresh node.
+func TestARecordExportLeavesStoredReferencesToMountedNamesOut(t *testing.T) {
+	b, _, m, _ := listedBus(t)
+	b.MountListed(m, remoteListing)
+	b.mu.Lock()
+	r := b.records["#helper"]
+	r.Allow = []string{"#g:mail@a", "g:jobs@a(reader)", "ann"}
+	r.Maintainers = protocol.MaintainerList{"#g:mail@a", "mia"}
+	b.setRecord("#helper", r)
+	if err := b.commit(); err != nil {
+		b.mu.Unlock()
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
+	st, ok := b.store.(*memory.State)
+	if !ok {
+		t.Fatalf("the store is %T", b.store)
+	}
+	saved, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := New()
+	j := &reports{}
+	back.Journal(j)
+	if err := back.Restore(saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := back.Persistence(st); err != nil {
+		t.Fatal(err)
+	}
+	if r := back.records["#helper"]; len(r.Allow) != 3 || len(r.Maintainers) != 2 {
+		t.Fatalf("the restart did not keep the stored references: allow %v, maintainers %v; ignored %v, journal %q", r.Allow, r.Maintainers, back.ignored, j.lines)
+	}
+	data, _, err := back.ExportRecords("boss", RecordSelection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range data.Records {
+		if r.Name != "#helper" {
+			continue
+		}
+		if !reflect.DeepEqual(r.Allow, []string{"ann"}) || !reflect.DeepEqual(r.Maintainers, protocol.MaintainerList{"mia"}) {
+			t.Errorf("the export carries allow %v, maintainers %v", r.Allow, r.Maintainers)
+		}
+	}
+	if !j.has("the record export left out 2 mounted records and 3 references to mounted names") {
+		t.Errorf("the journal does not count the references: %q", j.lines)
+	}
+	target, _, _ := transferBus(t, "boss")
+	for _, u := range []string{"ann", "mia"} {
+		if _, err := target.SetUser("boss", protocol.User{Name: u, Status: protocol.StatusActive}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := target.ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err != nil {
+		t.Fatalf("the export does not import on a fresh node: %v", err)
+	}
+	if r := target.records["#helper"]; !reflect.DeepEqual(r.Allow, []string{"ann"}) {
+		t.Errorf("#helper imported with allow %v", r.Allow)
 	}
 }
