@@ -337,7 +337,7 @@ user docs.
 | tmux | From `PATH`, then the Homebrew, MacPorts and system directories (`src/internal/askai/tmux.go`) |
 | Channel policy | Claude reads `/Library/Application Support/ClaudeCode/` itself ([managed settings][cc-managed]); a refused channel names that path |
 | Mac check | `src/acceptance/mac-ask-ai.sh` runs the Mac's own parts with a stand-in Claude and lists the owner's desk steps |
-| A person's runner | Pending, S5b: setup refuses it on macOS ([macOS daemon](../../docs/platforms/macos.md#the-daemon)) |
+| A person's runner | S5b: setup installs it in the person's desktop launchd domain ([macOS desktop runner](../../docs/runner/setup.md#macos-desktop-runner)) |
 | Web Face | Pending, [MACP1](TODO.md#r111-ask-ai-panel-on-macos) |
 
 ### How the session starts
