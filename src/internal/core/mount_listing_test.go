@@ -58,6 +58,11 @@ var remoteListing = []ports.Listed{
 func TestAListingCreatesPrivateMountedRecords(t *testing.T) {
 	b, _, m, _ := listedBus(t)
 	b.MountListed(m, remoteListing)
+	for _, name := range []string{"#mail@a", "jobs@a", "g:alice@a", "alice@a", "g:db@a", "db@a", "g:news@a"} {
+		if _, ok := b.records[name]; ok {
+			t.Errorf("the listing created %s", name)
+		}
+	}
 	for name, kind := range map[string]string{"#g:mail@a": protocol.KindAgent, "g:jobs@a": protocol.KindQueue} {
 		r, ok := b.records[name]
 		if !ok {
@@ -65,11 +70,6 @@ func TestAListingCreatesPrivateMountedRecords(t *testing.T) {
 		}
 		if r.Kind != kind || r.Owner != "boss" || len(r.Allow) != 0 {
 			t.Errorf("%s is kind %s, owner %s, allow %v; want %s, boss, private", name, r.Kind, r.Owner, r.Allow, kind)
-		}
-	}
-	for _, name := range []string{"#mail@a", "jobs@a", "g:alice@a", "alice@a", "g:db@a", "db@a", "g:news@a"} {
-		if _, ok := b.records[name]; ok {
-			t.Errorf("the listing created %s", name)
 		}
 	}
 	if n, ok := readers(b, "boss", "#g:mail@a"); !ok || n != 2 {
