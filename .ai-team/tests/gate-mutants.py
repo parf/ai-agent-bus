@@ -41,6 +41,18 @@ MUTANTS = (
         'mixed-docs-selected',
     ),
     (
+        'J121 allow a missing Go test',
+        'if ! grep -q "^--- PASS: $name (" <<<"$output"; then',
+        'if false; then',
+        'docs-go-renamed',
+    ),
+    (
+        'J121 allow an empty agent guide run',
+        "if ! grep -Eq '^passed [1-9][0-9]*, failed 0, skipped [0-9]+$' <<<\"$output\"; then",
+        'if false; then',
+        'docs-guide-empty',
+    ),
+    (
         'LICENSE treated as docs only',
         '$f != LICENSE.md',
         '$f != NOTLICENSE.md',

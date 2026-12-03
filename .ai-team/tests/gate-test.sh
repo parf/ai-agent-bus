@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate landings in throwaway repositories with a stub bus, smoke and Go.
+# Gate landings in throwaway repositories with a stub bus, smoke, Go and guide.
 # Run: bash .ai-team/tests/gate-test.sh [directory holding gate.sh and gate-lock.sh]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -14,7 +14,26 @@ cp "$here/fixtures/agent-bus" "$d/bin/"
 printf '#!/usr/bin/env bash\necho docs-check >>"$CALLS"\nexit "${DOCS_RC:-0}"\n' >"$d/bin/docs-stub"
 printf '#!/usr/bin/env bash\necho docs-tests >>"$CALLS"\nexit "${DOCS_TESTS_RC:-0}"\n' >"$d/bin/tests-stub"
 printf '#!/usr/bin/env bash\necho docs-page-tests >>"$CALLS"\nexit "${DOCS_PAGE_TESTS_RC:-0}"\n' >"$d/bin/page-tests-stub"
-printf '#!/usr/bin/env bash\necho "go $1" >>"$CALLS"\n' >"$d/bin/go"
+cat >"$d/bin/go" <<'STUB'
+#!/usr/bin/env bash
+printf 'go %s\n' "$1" >>"$CALLS"
+[[ " $* " == *' ./internal/api ./internal/display '* ]] || exit 0
+verbose=0
+pattern='.'
+while (($#)); do
+  case $1 in
+    -v) verbose=1 ;;
+    -run) shift; pattern=$1 ;;
+  esac
+  shift
+done
+for name in TestEveryRegisteredRouteHasAContractRow TestEveryStableRoutePathIsInTheClientContract \
+  TestProjectHomepages TestNoOldHomepageLiterals; do
+  if [[ $name == "${DOCS_GO_RENAMED:-}" ]]; then name+=Renamed; fi
+  if ((verbose)) && [[ $name =~ $pattern ]]; then printf '%s\n' "--- PASS: $name (0.00s)"; fi
+done
+printf 'ok\tinternal/api\nok\tinternal/display\n'
+STUB
 chmod +x "$d/bin/"*
 unset AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN GATE_NOLOCK
 # GIT_DIR and related overrides would defeat git -C's fixture isolation.
@@ -47,6 +66,11 @@ case $1 in
 esac
 STUB
   chmod +x "$R/src/smoke.sh"
+  mkdir -p "$R/src/acceptance/agent-guide"
+  cat >"$R/src/acceptance/agent-guide/guide.sh" <<'STUB'
+printf 'guide %s\n' "$1" >>"$CALLS"
+printf '%s\n' "${DOCS_GUIDE_SUMMARY:-passed 20, failed 0, skipped 0}"
+STUB
   [[ -z ${SELECTOR:-} ]] || printf '%s\n' "$SELECTOR" >"$R/src/smoke-select.py"
   git -C "$R" add -A; git -C "$R" commit -qm base
   git -C "$R" checkout -qb b
@@ -108,6 +132,26 @@ DOCS_PAGE_TESTS_RC=3 gate
 [[ $receipt == "gate red:"*"docs-only check rc=3"* ]] || bad "docs-page-tests-red: $receipt"
 [[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "docs-page-tests-red: the docs checks ran out of order"
 landed && bad "docs-page-tests-red: failing docs page tests landed"
+
+# Use the default page-test commands against stubs that can report a successful
+# process exit with a missing Go name or empty guide run.
+unset GATE_DOCS_PAGE_TESTS
+case_repo docs-contracts-present docs/a.md=p
+gate
+[[ $receipt == "gate landed:"*", docs check "* ]] || bad "docs-contracts-present: $receipt"
+[[ $(cat "$CALLS") == $'docs-check\ndocs-tests\ngo test\nguide fast' ]] || bad "docs-contracts-present: the docs checks did not run in order"
+
+case_repo docs-go-renamed docs/a.md=p
+DOCS_GO_RENAMED=TestEveryRegisteredRouteHasAContractRow gate
+[[ $receipt == "gate red:"*"docs page Go test did not report PASS: TestEveryRegisteredRouteHasAContractRow"* ]] || bad "docs-go-renamed: the missing Go test did not refuse landing: $receipt"
+landed && bad "docs-go-renamed: main advanced with a missing test"
+[[ $(cat "$CALLS") == $'docs-check\ndocs-tests\ngo test' ]] || bad "docs-go-renamed: the guide ran after a missing Go test"
+
+case_repo docs-guide-empty docs/a.md=p
+DOCS_GUIDE_SUMMARY='passed 0, failed 0, skipped 3' gate
+[[ $receipt == "gate red:"*"docs page agent guide reported no passing checks"* ]] || bad "docs-guide-empty: the empty guide run did not refuse landing: $receipt"
+landed && bad "docs-guide-empty: main advanced after an empty guide run"
+export GATE_DOCS_PAGE_TESTS="$d/bin/page-tests-stub"
 
 case_repo mixed-docs-plans docs/00-overview.md=p Plans/p.md=p
 gate

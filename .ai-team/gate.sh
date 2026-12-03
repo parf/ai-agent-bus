@@ -15,6 +15,8 @@
 # and so is "-- line" without stable.
 # A Markdown-only branch with regular docs/ pages runs the docs checks (J121)
 # if the selector finds no executable check for the other changed paths.
+# Keep this route small: the fast agent guide builds the CLI and daemon and
+# starts a private daemon without the smoke-gate lock (about 2.4 s warm).
 # Without docs/ pages, Plans/, .claude/ (J130) and root Markdown keep the
 # existing selector rule. Other changes run normal.
 # "stable" is the release landing (Plans/R1.0-Release: the 1.0.0 commit): the
@@ -37,12 +39,6 @@ SMOKE=${GATE_SMOKE:-src/smoke.sh --normal}
 # two docs tests (the generated agents index and page order).
 DOCS_CHECK=${GATE_DOCS_CHECK:-python3 src/check-links.py && python3 src/check-markers.py}
 DOCS_TESTS=${GATE_DOCS_TESTS:-cd src && python3 -B -m unittest discover -s agents -p agent_docs_test.py && python3 -B -m unittest discover -s agents -p docs_order_test.py}
-# User pages are also inputs to the API, URL and agent-guide contracts.
-DOCS_PAGE_TESTS=${GATE_DOCS_PAGE_TESTS:-'
-  cd src &&
-  GOMAXPROCS=6 go test -p 4 -count=1 -run "^(TestEveryRegisteredRouteHasAContractRow|TestEveryStableRoutePathIsInTheClientContract|TestProjectHomepages|TestNoOldHomepageLiterals)$" ./internal/api ./internal/display &&
-  GOMAXPROCS=6 PYTHONDONTWRITEBYTECODE=1 timeout 180 env -u GUIDE_BIN -u GUIDE_SCOPE bash acceptance/agent-guide/guide.sh fast
-'}
 WT=$REPO/tmp/gate
 LOGS=$REPO/tmp/gate-logs
 LOCK_REC=smoke-gate@parf.us
@@ -68,6 +64,40 @@ log=$LOGS/$(date +%Y%m%d-%H%M%S)-${id//\//_}.log
 
 receipt() { echo "gate ${1}: ${id} ${branch} — ${2}"; exit 0; }
 g() { git -C "$WT" "$@"; }
+
+# Go succeeds when a test name matches nothing. Require a pass for each name.
+run_docs_page_tests() {
+  if [[ -n ${GATE_DOCS_PAGE_TESTS:-} ]]; then
+    bash -c "$GATE_DOCS_PAGE_TESTS"
+    return
+  fi
+  cd src || return 1
+  local -a go_tests=(
+    TestEveryRegisteredRouteHasAContractRow
+    TestEveryStableRoutePathIsInTheClientContract
+    TestProjectHomepages
+    TestNoOldHomepageLiterals
+  )
+  local pattern output name status=0
+  pattern=$(IFS='|'; printf '%s' "${go_tests[*]}")
+  output=$(GOMAXPROCS=6 go test -p 4 -count=1 -v -run "^($pattern)$" ./internal/api ./internal/display 2>&1) || status=$?
+  printf '%s\n' "$output"
+  ((status == 0)) || return "$status"
+  for name in "${go_tests[@]}"; do
+    if ! grep -q "^--- PASS: $name (" <<<"$output"; then
+      printf 'docs page Go test did not report PASS: %s\n' "$name" >&2
+      return 1
+    fi
+  done
+
+  output=$(GOMAXPROCS=6 PYTHONDONTWRITEBYTECODE=1 timeout 180 env -u GUIDE_BIN -u GUIDE_SCOPE bash acceptance/agent-guide/guide.sh fast 2>&1) || status=$?
+  printf '%s\n' "$output"
+  ((status == 0)) || return "$status"
+  if ! grep -Eq '^passed [1-9][0-9]*, failed 0, skipped [0-9]+$' <<<"$output"; then
+    echo 'docs page agent guide reported no passing checks' >&2
+    return 1
+  fi
+}
 
 # A regular file may be added or removed. Any existing entry must have a
 # regular-file mode, including the old side of a deletion or type change.
@@ -188,7 +218,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     echo "== docs only: $DOCS_CHECK, then $DOCS_TESTS; no lock and no smoke" >>"$log"
     (
       cd "$WT" && bash -c "$DOCS_CHECK" && bash -c "$DOCS_TESTS" &&
-        { ((!doc_pages)) || bash -c "$DOCS_PAGE_TESTS"; }
+        { ((!doc_pages)) || run_docs_page_tests; }
     ) >>"$log" 2>&1; rc=$?
     local secs=$((SECONDS - t0))
     ((rc == 0)) || receipt red "docs-only check rc=$rc (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
