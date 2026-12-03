@@ -190,6 +190,12 @@ func (b *Bus) normalizeAllowTerms(in []string, r protocol.Record, checkReference
 		if len(roles) > 0 && (r.Kind == protocol.KindGroup || r.Kind == protocol.KindUser) {
 			return nil, fmt.Errorf("%w: role assignments are not group members or user grants", ErrKind)
 		}
+		// Every actor form, a group's included; a load keeps what is stored.
+		if checkReferences {
+			if err := notACaller(a); err != nil {
+				return nil, err
+			}
+		}
 		switch {
 		case r.Kind == protocol.KindGroup && (a == "*" || reservedTerm(a)):
 			// A Group's allow is its membership: actors, never the wildcard
@@ -219,9 +225,6 @@ func (b *Bus) normalizeAllowTerms(in []string, r protocol.Record, checkReference
 				return nil, err
 			}
 			if checkReferences {
-				if err := notACaller(a); err != nil {
-					return nil, err
-				}
 				if err := b.unmarkedAgent(a); err != nil {
 					return nil, err
 				}
@@ -379,6 +382,9 @@ func (b *Bus) normalizeMaintainers(in protocol.MaintainerList, r protocol.Record
 	out := make(protocol.MaintainerList, 0, len(in))
 	seen := map[string]bool{}
 	for _, raw := range in {
+		if err := notACaller(strings.TrimSpace(raw)); err != nil {
+			return nil, err
+		}
 		var term string
 		if strings.HasPrefix(strings.TrimSpace(raw), "@") {
 			term = strings.ToLower(strings.TrimSpace(raw))
@@ -399,9 +405,6 @@ func (b *Bus) normalizeMaintainers(in protocol.MaintainerList, r protocol.Record
 			var err error
 			term, err = canon(raw)
 			if err != nil {
-				return nil, err
-			}
-			if err := notACaller(term); err != nil {
 				return nil, err
 			}
 			_, user := b.users[term]

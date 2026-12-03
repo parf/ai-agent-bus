@@ -347,6 +347,15 @@ func TestAMountedNameTakesNoGrantMembershipOrMaintenance(t *testing.T) {
 	if _, err := b.Manage("boss", Management{Name: "#helper", Maintainers: &maint}); !errors.Is(err, ErrBadName) {
 		t.Errorf("a mounted maintainer: %v", err)
 	}
+	// A mounted group's name is refused as such, before any group lookup.
+	group := []string{"@g:ops@a"}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Allow: &group}); err == nil || !strings.Contains(err.Error(), "never a local caller") {
+		t.Errorf("a grant to a mounted group: %v", err)
+	}
+	groupMaint := protocol.MaintainerList{"@g:ops@a"}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Maintainers: &groupMaint}); err == nil || !strings.Contains(err.Error(), "never a local caller") {
+		t.Errorf("a mounted group as maintainer: %v", err)
+	}
 	if _, err := b.Manage("boss", Management{Name: "#helper", Add: &ListDelta{Maintainers: []string{"g:jobs@a"}}}); !errors.Is(err, ErrBadName) {
 		t.Errorf("a mounted maintainer added: %v", err)
 	}
