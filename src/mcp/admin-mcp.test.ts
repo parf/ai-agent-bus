@@ -191,6 +191,27 @@ test("a status that names no caller is not taken as the token's", async () => {
   } finally { blank.stop(true); }
 });
 
+test("a daemon answer that redirects is refused, and the caller's token goes nowhere else", async () => {
+  const elsewhere: (string | null)[] = [];
+  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => { elsewhere.push(req.headers.get("x-agent-bus-token")); return Response.json({ you: "alice@test" }); } });
+  const redirecting = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => {
+    const url = new URL(req.url);
+    if (url.pathname === "/status" && !req.headers.get("x-agent-bus-token")?.startsWith("moved")) return Response.json({ you: "alice@test" });
+    return new Response("", { status: 302, headers: { location: `http://localhost:${other.port}${url.pathname}` } });
+  } });
+  try {
+    const h = makeAdminHandler(new Daemon(`http://127.0.0.1:${redirecting.port}`), bound);
+    const ask = (token: string, method: string, params: unknown) => h(new Request(ORIGIN + PATH, { method: "POST", headers: { host: "127.0.0.1:6782", authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }));
+    // A tool's call: the redirect is the daemon's refusal.
+    const r = await result(await ask("alice-token", "tools/call", { name: "record_list", arguments: {} }));
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toStartWith("the daemon refused: 302");
+    // The token check itself: a redirect is no caller.
+    expect((await ask("moved-token", "tools/list", {})).status).toBe(502);
+    expect(elsewhere).toEqual([]);
+  } finally { redirecting.stop(true); other.stop(true); }
+});
+
 test("a request from another site's page, or to another host name, is refused", async () => {
   for (const headers of [{ origin: "https://evil.example" }, { host: "evil.example:6782" }, { host: "127.0.0.1:6783" }, { origin: "null" }] as Record<string, string>[]) {
     const from = seen.length;

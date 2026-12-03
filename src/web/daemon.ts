@@ -41,7 +41,9 @@ export class Daemon {
     let res: Response;
     try {
       res = await fetch(url, {
-        method, headers, body,
+        // No daemon route answers a redirect, and following one would carry
+        // the caller's token to wherever it points: a 3xx is the refusal.
+        method, headers, body, redirect: "manual",
         signal: o.signal ? AbortSignal.any([timeout, o.signal]) : timeout,
         ...(socket ? { unix: this.addr } : {}),
       } as RequestInit);
