@@ -48,6 +48,7 @@ agent-bus status
 | ↳ [Schedules](03-records-schedules.md#schedules) | Every agent's, queue's and pub/sub's repeating and one-off messages, fired from `#bus` |
 | [Messaging](04-messaging.md#inbox-queues) | Delivery, receipts, deadlines, TTL, overflow and durability |
 | [Discovery](05-discovery.md#faces) | Catalog, listing, dashboard, administration and what a refusal answers |
+| ↳ [Admin MCP](admin-mcp.md#connect-your-client) | Your AI client administers the bus with your rights: Claude Code, Codex, Cursor and Claude Desktop |
 | [Dedicated runner](06-dedicated-runner.md#script-agents) | `agent-bus run`: one script behind one agent, optionally sandboxed |
 | [AI agent harness](harness.md#harness-components) | Which harness components agent-bus provides around AI sessions and other agents, and where each is documented |
 | [Session launchers](06-launchers.md) | Push adapters and the `ab-*` runtime launchers |

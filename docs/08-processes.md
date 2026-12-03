@@ -29,6 +29,7 @@ Their titles distinguish the supervisor from the request-serving bus process. Cl
 | Supervisor | Listening sockets, socket ownership and child restart | `agent-busd` |
 | Bus | Registry, queues, tokens and browser sessions | Same executable, bus role |
 | Web face | HTTP rendering, no credential store | `agent-bus-web.service`: the compiled `agent-bus-ts`, or bun on a checkout, as the `agent-bus-web` account ([the web face](#the-web-face)) |
+| Admin MCP | MCP tools for each caller, as that caller; no credential store | `agent-bus-admin-mcp.service`: the same runtime and account as the web face, inside the same walls ([admin MCP](admin-mcp.md#settings)) |
 | Dedicated runner | Its agent's inbox reader and script children | User-launched CLI; outside the daemon |
 
 The bus is the supervisor's only child.

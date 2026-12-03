@@ -48,6 +48,8 @@ For a Linux node, check both services:
 systemctl is-active agent-busd agent-bus-web
 ```
 
+Setup also starts `agent-bus-admin-mcp` beside the web face, for [your AI client](admin-mcp.md#connect-your-client).
+
 ### Update or configure
 
 For a manual archive update, unpack the new archive and run its setup with `--upgrade`; after an interrupted upgrade use `--recover` first. [Back up](user/backup.md#which-backup) before replacing node state. macOS setup does not support `--upgrade`.
