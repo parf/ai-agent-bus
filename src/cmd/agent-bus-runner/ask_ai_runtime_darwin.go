@@ -48,7 +48,12 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "The runner could not identify its local macOS login."}
 	}
-	return prepareMacAskAI(ctx, home, account.Username, uid, os.Getenv("AGENT_BUS_ASK_AI_RUNTIME"), askAIMacHost{
+	return prepareMacAskAI(ctx, home, account.Username, uid, os.Getenv("AGENT_BUS_ASK_AI_RUNTIME"), askAIMacParts(home))
+}
+
+// The Mac's own parts of a session start.
+func askAIMacParts(home string) askAIMacHost {
+	return askAIMacHost{
 		tempDir: api.DarwinUserTempDir, tmux: askai.MacTmux, claude: resolveAskAIClaude, entry: askAIChannelEntry,
 		loggedIn: func(ctx context.Context, claude string, env []string, dir string) (bool, error) {
 			return askAILoginState(askAIMacCommand(ctx, claude, env, dir, "auth", "status", "--json"))
@@ -61,5 +66,5 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 			return "Claude Code " + strings.TrimSpace(string(out))
 		},
 		launch: launchRunnerAskAI,
-	})
+	}
 }
