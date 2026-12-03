@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -244,10 +245,9 @@ func TestADownRemoteFailsAtOnce(t *testing.T) {
 				return
 			}
 			held.Add(1)
-			go func() { // accepts and never speaks
+			go func() { // accepts, reads and never speaks
 				defer held.Done()
-				buf := make([]byte, 1)
-				_, _ = c.Read(buf)
+				_, _ = io.Copy(io.Discard, c)
 				c.Close()
 			}()
 		}
