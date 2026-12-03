@@ -40,6 +40,19 @@ func mountedOnly(name string) error {
 	return nil
 }
 
+// notACaller refuses a mounted name where a local caller is named: in an
+// allow list, a group's members or a record's maintainers. A mounted name is
+// a target and never a caller here: it has no local credential (mountedOnly),
+// and a remote caller never reaches this bus
+// (Plans/R1.0-Release/federation.md#one-way-first), so naming one would grant
+// nothing and leave a reference no export could carry.
+func notACaller(term string) error {
+	if strings.Contains(term, ":") {
+		return fmt.Errorf("%w: %s is a mounted name, a target and never a local caller, so it takes no grant, membership or maintenance", ErrBadName, term)
+	}
+	return nil
+}
+
 // A mount shows the remote agents and queues its user may see, each under a
 // local record the first listing that names it creates (MountListed). Remote
 // users and groups are not shown yet: a user record is its own User's, and a

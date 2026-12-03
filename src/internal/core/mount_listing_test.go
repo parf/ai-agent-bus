@@ -320,12 +320,20 @@ func TestARecordExportLeavesMountedRecordsOut(t *testing.T) {
 	}
 }
 
-// A mounted name is no group member and no maintainer: it has no local
-// credential (M2), so either would mean nothing, and no export carries a
-// reference to one. The export imports on a fresh node.
-func TestAMountedNameIsNoGroupMemberOrMaintainer(t *testing.T) {
+// A mounted name takes no grant, membership or maintenance: it is a target
+// and never a local caller, so any of them would mean nothing, and no export
+// carries a reference to one. Its Personal records' grants and all import on
+// a fresh node.
+func TestAMountedNameTakesNoGrantMembershipOrMaintenance(t *testing.T) {
 	b, _, m, _ := listedBus(t)
 	b.MountListed(m, remoteListing)
+	allow := []string{"#g:mail@a"}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Allow: &allow}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a grant to a mounted name: %v", err)
+	}
+	if _, err := b.Register(protocol.Record{Name: "#other", Owner: "boss", Allow: []string{"g:jobs@a(reader)"}}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a record registered with a grant to a mounted name: %v", err)
+	}
 	if err := b.SetGroup("boss", "@crew", []string{"ann", "#g:mail@a"}); !errors.Is(err, ErrBadName) {
 		t.Errorf("a group with a mounted member: %v", err)
 	}
@@ -342,18 +350,36 @@ func TestAMountedNameIsNoGroupMemberOrMaintainer(t *testing.T) {
 	if _, err := b.Manage("boss", Management{Name: "#helper", Add: &ListDelta{Maintainers: []string{"g:jobs@a"}}}); !errors.Is(err, ErrBadName) {
 		t.Errorf("a mounted maintainer added: %v", err)
 	}
+	if _, err := b.Register(protocol.Record{Name: "#notes", Owner: "boss", Tags: []string{"personal"}, Allow: []string{"#helper"}}); err != nil {
+		t.Fatal(err)
+	}
 	data, _, err := b.ExportRecords("boss", RecordSelection{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, _, _ := transferBus(t, "boss")
-	if _, err := target.SetUser("boss", protocol.User{Name: "ann", Status: protocol.StatusActive}, true); err != nil {
-		t.Fatal(err)
+	fresh := func() *Bus {
+		target, _, _ := transferBus(t, "boss")
+		if _, err := target.SetUser("boss", protocol.User{Name: "ann", Status: protocol.StatusActive}, true); err != nil {
+			t.Fatal(err)
+		}
+		return target
 	}
+	target := fresh()
 	if _, err := target.ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err != nil {
 		t.Fatalf("the export does not import on a fresh node: %v", err)
 	}
 	if r := target.records["@crew"]; len(r.Allow) != 1 || r.Allow[0] != "ann" {
 		t.Errorf("@crew imported as %v", r.Allow)
+	}
+	if r := target.records["#notes"]; len(r.Allow) != 1 || r.Allow[0] != "#helper" {
+		t.Errorf("the Personal #notes imported with grants %v", r.Allow)
+	}
+	for i := range data.Records {
+		if data.Records[i].Name == "#notes" {
+			data.Records[i].Allow = []string{"#g:mail@a"}
+		}
+	}
+	if _, err := fresh().ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err == nil {
+		t.Error("an import carrying a grant to a mounted name was accepted")
 	}
 }

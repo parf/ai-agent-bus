@@ -50,15 +50,11 @@ func TestAMountedRecordIsOwnedByItsMountsOwner(t *testing.T) {
 	}
 }
 
-// A mounted agent re-owned leaves its old Owner's Personal cohort as any
-// transferred agent does; a record that could not be valid under the new
-// Owner refuses the mount's transfer whole.
+// A mount's record that could not be valid under the new Owner refuses the
+// mount's transfer whole.
 func TestAMountsTransferMovesItsRecordsAsATransferWould(t *testing.T) {
 	b, _, m, _ := listedBus(t)
 	b.MountListed(m, remoteListing)
-	if _, err := b.Register(protocol.Record{Name: "#notes", Owner: "boss", Tags: []string{"personal"}, Allow: []string{"#g:mail@a"}}); err != nil {
-		t.Fatal(err)
-	}
 	personal, allow := []string{"personal"}, []string{"#helper"}
 	if _, err := b.Manage("boss", Management{Name: "g:jobs@a", Tags: &personal, Allow: &allow}); err != nil {
 		t.Fatal(err)
@@ -78,9 +74,6 @@ func TestAMountsTransferMovesItsRecordsAsATransferWould(t *testing.T) {
 	}
 	if _, err := b.Manage("boss", Management{Name: "mount/g", Owner: &owner}); err != nil {
 		t.Fatal(err)
-	}
-	if r := b.records["#notes"]; len(r.Allow) != 0 {
-		t.Errorf("boss's Personal #notes still admits the re-owned #g:mail@a: %v", r.Allow)
 	}
 }
 

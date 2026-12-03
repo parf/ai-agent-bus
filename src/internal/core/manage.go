@@ -219,6 +219,9 @@ func (b *Bus) normalizeAllowTerms(in []string, r protocol.Record, checkReference
 				return nil, err
 			}
 			if checkReferences {
+				if err := notACaller(a); err != nil {
+					return nil, err
+				}
 				if err := b.unmarkedAgent(a); err != nil {
 					return nil, err
 				}
@@ -398,9 +401,7 @@ func (b *Bus) normalizeMaintainers(in protocol.MaintainerList, r protocol.Record
 			if err != nil {
 				return nil, err
 			}
-			// A mounted name has no local credential (M2), so it could never
-			// act as a maintainer here.
-			if err := mountedOnly(term); err != nil {
+			if err := notACaller(term); err != nil {
 				return nil, err
 			}
 			_, user := b.users[term]
@@ -849,9 +850,7 @@ func (b *Bus) RemoveRecipient(caller, channel, recipient string) (protocol.Recor
 // a grant made to a name before it exists would pass to whoever created it.
 // Caller holds b.mu.
 func (b *Bus) groupMember(term string) error {
-	// A mounted name has no local credential (M2): as a member it would
-	// grant nothing anyone could use, and no export could carry it.
-	if err := mountedOnly(term); err != nil {
+	if err := notACaller(term); err != nil {
 		return err
 	}
 	if groupName(term) {
