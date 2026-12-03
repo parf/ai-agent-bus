@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 // mount's user, and the answer comes back to the one caller who asked
 // (Plans/R1.0-Release/federation.md#one-way-first). Remote callers never
 // reach this bus: only an answer to a message this bus forwarded is
-// delivered here, and only to that message's caller.
+// delivered here, and only into that message's caller's own inbox.
 
 const (
 	// forwardMargin is the part of a caller's wait the mount keeps for the
@@ -26,29 +27,38 @@ const (
 )
 
 // outbound is what sendHere hands send to forward once the lock is let go:
-// the mount and its upstream, the message for the remote, where its answer
-// goes here, and the caller's deadline, zero for a message that waits for
-// nothing.
+// the mount as held and its upstream; the message for
+// the remote; the mounted record and the caller, each with its record ID,
+// and the caller's own route; and the caller's deadline, zero for a message
+// that waits for nothing.
 type outbound struct {
-	up    ports.Upstream
-	m     ports.Mount
-	msg   ports.Outbound
-	route protocol.ReplyTo
-	until time.Time
+	up       ports.Upstream
+	m        ports.Mount
+	msg      ports.Outbound
+	to       string
+	toID     uint32
+	caller   string
+	callerID uint32
+	route    protocol.ReplyTo
+	until    time.Time
 }
 
 // forwarded is one message a mount carried that waits for an answer: the
-// mount generation it went through, the local id it answers to, the mounted
-// name it went to, the caller's own route and deadline.
+// mount as it was held when the remote took it, the local id it answers to,
+// the mounted record and the caller by name and record ID, the caller's own
+// route and deadline.
 type forwarded struct {
-	gen   uint32
-	id    string
-	from  string
-	route protocol.ReplyTo
-	until time.Time
+	m        ports.Mount
+	id       string
+	to       string
+	toID     uint32
+	caller   string
+	callerID uint32
+	route    protocol.ReplyTo
+	until    time.Time
 }
 
-// notSent and unknown are two of a forward's three failures, in this
+// notSent, refused and unknown are a forward's three failures, in this
 // daemon's words: the text names the mount and says which it was.
 func notSent(prefix, why string) error {
 	return fmt.Errorf("%w: mount %s: %s; %w", ErrUpstream, prefix, why, ports.ErrNotSent)
@@ -91,26 +101,32 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 	if remote == "" {
 		return nil, notSent(prefix, "it shows nothing at "+rec.Name)
 	}
+	caller, ok := b.records[e.From]
+	if !ok {
+		return nil, fmt.Errorf("no such sender: %s (%w)", e.From, ErrUnknown)
+	}
+	out := &outbound{
+		up:  b.upstream,
+		m:   m,
+		msg: ports.Outbound{To: remote, Body: e.Body, Topic: e.Topic, Ask: e.Ask, TTL: e.TTL},
+		to:  rec.Name, toID: rec.ID, caller: caller.Name, callerID: caller.ID,
+		route: route,
+		until: e.Deadline,
+	}
 	if !e.Deadline.IsZero() {
 		b.pruneForwarded(prefix, time.Now())
 		if len(b.forwards[prefix]) >= maxForwarded {
 			return nil, fmt.Errorf("%w: mount %s holds %d calls waiting for an answer; nothing was sent", ErrFull, prefix, maxForwarded)
 		}
 	}
-	return &outbound{
-		up:    b.upstream,
-		m:     m,
-		msg:   ports.Outbound{To: remote, Body: e.Body, Topic: e.Topic, Ask: e.Ask, TTL: e.TTL},
-		route: route,
-		until: e.Deadline,
-	}, nil
+	return out, nil
 }
 
 // forward sends what sendHere decided, outside b.mu: a slow or silent
 // remote holds up its own caller and nobody else. The remote has until the
-// caller's deadline less the margin; with no more than the margin left,
-// nothing is sent. A message that waits for an answer is recorded the
-// moment the remote takes it, before any answer to it can be handed on.
+// caller's deadline less the margin. A message that waits for an answer is
+// recorded the moment the remote takes it, before any answer to it can be
+// handed on.
 func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, error) {
 	prefix := out.m.Prefix
 	ctx, cancel := context.Background(), context.CancelFunc(func() {})
@@ -126,10 +142,12 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 	accepted := func(id string) error {
 		b.mu.Lock()
 		defer b.unlock()
-		b.forwardedAs(prefix, id, e, out)
-		return nil
+		return b.forwardedAs(id, e, out)
 	}
 	if err := out.up.Forward(ctx, out.m, out.msg, accepted); err != nil {
+		if errors.Is(err, ErrUpstream) {
+			return protocol.Envelope{}, err
+		}
 		return protocol.Envelope{}, fmt.Errorf("%w: mount %s: %w", ErrUpstream, prefix, err)
 	}
 	b.mu.Lock()
@@ -141,18 +159,20 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 // forwardedAs records that the remote took e as id, when e waits for an
 // answer, and holds that answer for the caller's own filtered reader as a
 // local one would be (reserve). Caller holds b.mu.
-func (b *Bus) forwardedAs(prefix, id string, e protocol.Envelope, out *outbound) {
+func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 	if out.until.IsZero() || id == "" {
-		return
+		return nil
 	}
+	prefix := out.m.Prefix
 	if b.forwards == nil {
 		b.forwards = map[string]map[string]*forwarded{}
 	}
 	if b.forwards[prefix] == nil {
 		b.forwards[prefix] = map[string]*forwarded{}
 	}
-	b.forwards[prefix][id] = &forwarded{gen: out.m.Gen, id: e.ID, from: e.To, route: out.route, until: out.until}
+	b.forwards[prefix][id] = &forwarded{m: out.m, id: e.ID, to: out.to, toID: out.toID, caller: out.caller, callerID: out.callerID, route: out.route, until: out.until}
 	b.reserve(e)
+	return nil
 }
 
 // pruneForwarded forgets the messages of a mount whose caller's deadline has
@@ -167,58 +187,41 @@ func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 
 // MountAnswered takes one message the mount's user received on the remote
 // under the mount's tag (ports.Upstream). It is delivered only when it
-// answers a message this mount generation forwarded and its caller still
-// waits for: to that caller alone, on the caller's own route, from the
-// mounted name, as the answer to the caller's own message. Anything else is
-// dropped, and the journal hears that and how often, never the remote's
-// words.
+// answers a message this mount generation forwarded and whose
+// caller still waits: straight into that caller's own inbox, from the
+// mounted name, as the answer to the caller's own message, and never on
+// through a route or a copy. The caller and the mounted record must be the
+// records the message went between, not others under their names. Anything
+// else is dropped, and the journal hears that and
+// how often, never the remote's words.
 func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 	b.mu.Lock()
 	defer b.unlock()
 	now := time.Now()
 	b.pruneForwarded(m.Prefix, now)
 	f := b.forwards[m.Prefix][a.Re]
-	if f == nil || f.gen != m.Gen || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
+	if f == nil || f.m.Gen != m.Gen || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
 		b.warnRepeated("mount %s dropped a message in its user's remote inbox: it answers nothing this bus forwarded", m.Prefix)
+		return
+	}
+	to, toOK := b.records[f.to]
+	caller, callerOK := b.entity(f.caller)
+	if !toOK || to.ID != f.toID || !callerOK || caller.ID != f.callerID {
+		delete(b.forwards[m.Prefix], a.Re)
+		b.warnRepeated("mount %s dropped an answer: the record it answers is gone, or another now holds its name", m.Prefix)
 		return
 	}
 	e := protocol.Envelope{
 		ID: newID(), At: now,
-		From: f.from, To: f.route.Name, Topic: f.route.Topic, Tag: f.route.Tag,
+		From: f.to, To: f.caller, Topic: f.route.Topic, Tag: f.route.Tag,
 		Re: f.id, Body: a.Body, Receipt: a.Receipt,
 	}
-	// The answer comes from the mounted name, so its caller's rules are asked
-	// of that name: a User takes it while the record still admits the User.
-	rec, err := b.answerFrom(f.from, f.route.Name)
-	if err == nil {
-		if d, lerr := life(rec.TTL, ""); lerr == nil && d > 0 {
-			e.Expires = e.At.Add(d)
-		}
-		b.fanouts = 0
-		err = b.route(rec, e)
+	if d, err := life(caller.TTL, ""); err == nil && d > 0 {
+		e.Expires = e.At.Add(d)
 	}
-	if err != nil {
-		b.warnRepeated("mount %s could not hand an answer from %s to %s: %v", m.Prefix, f.from, f.route.Name, err)
+	if err := b.deliver(caller, b.ensure(caller.Name), e); err != nil {
+		b.warnRepeated("mount %s could not hand an answer from %s to %s: %v", m.Prefix, f.to, f.caller, err)
 		return
 	}
 	b.note(e)
-}
-
-// answerFrom is the target an answer from the mounted name from goes to: a
-// known caller with a queue here, and a User only while from may reach it,
-// as a User takes messages only from agents it may reach. Caller holds b.mu.
-func (b *Bus) answerFrom(from, to string) (protocol.Record, error) {
-	rec, known := b.entity(to)
-	if !known {
-		return protocol.Record{}, fmt.Errorf("no such receiver: %s (%w)", to, ErrUnknown)
-	}
-	if rec.Kind == protocol.KindUser {
-		if err := b.mayDeliverToUser(from, rec); err != nil {
-			return protocol.Record{}, err
-		}
-	}
-	if !onBus(rec) {
-		return protocol.Record{}, fmt.Errorf("%w: %s is external and takes no answer over this bus", ErrKind, to)
-	}
-	return rec, nil
 }

@@ -35,7 +35,7 @@ func (f *fakeUpstream) Forward(ctx context.Context, m ports.Mount, out ports.Out
 	if hook != nil {
 		return hook(ctx, m, out, accepted)
 	}
-	return accepted(fmt.Sprintf("r%d", n))
+	return accepted(fmt.Sprintf("%x", n))
 }
 
 func (f *fakeUpstream) forwarded() []ports.Outbound {

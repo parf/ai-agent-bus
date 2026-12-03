@@ -55,6 +55,8 @@ func mountedPair(t *testing.T) *pair {
 	p.remote = remote
 	must[protocol.User](t)(remote.SetUser("owner@r", protocol.User{Name: "mnt@r", Status: protocol.StatusActive}, true))
 	must[protocol.Record](t)(remote.Register(protocol.Record{Name: "#mail@r", Kind: protocol.KindAgent, Owner: "owner@r", Allow: []string{"mnt@r"}}))
+	must[protocol.Record](t)(remote.Register(protocol.Record{Name: "jobs@r", Kind: protocol.KindQueue, Owner: "owner@r", Allow: []string{"mnt@r"}}))
+	must[protocol.Record](t)(remote.Register(protocol.Record{Name: "#worker@r", Kind: protocol.KindAgent, Owner: "owner@r", Allow: []string{"mnt@r"}}))
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go func() {
@@ -67,6 +69,16 @@ func mountedPair(t *testing.T) *pair {
 			p.heard = append(p.heard, e)
 			p.mu.Unlock()
 			_, _ = remote.Send(protocol.Envelope{From: "#mail@r", To: e.From, Topic: e.Topic, Tag: e.Tag, Re: e.ID, Body: "pong:" + e.Body})
+		}
+	}()
+	// A worker takes jobs@r and answers whoever queued the job.
+	go func() {
+		for {
+			e, err := remote.Consume(ctx, "jobs@r", "", "", false, false)
+			if err != nil {
+				return
+			}
+			_, _ = remote.Send(protocol.Envelope{From: "#worker@r", To: e.From, Topic: e.Topic, Tag: e.Tag, Re: e.ID, Body: "worked:" + e.Body})
 		}
 	}()
 	daemon := api.New(remote, remoteTokens, "owner@r")
@@ -422,5 +434,31 @@ func TestAnAnswerWithoutTheTagIsDropped(t *testing.T) {
 	}
 	if !j.has("mount g dropped 1 messages its answers' read brought without the mount's tag") || j.has("remote-words") {
 		t.Errorf("the journal: %v", j.lines)
+	}
+}
+
+// Across two daemons: a granted User's call to a mounted queue is taken
+// by a remote worker, and the worker's answer comes back to the User.
+func TestAUserCallingAMountedQueueGetsTheWorkersAnswer(t *testing.T) {
+	p := mountedPair(t)
+	eventually(t, "g:jobs@r listed", func() bool {
+		for _, r := range p.local.List("boss", "") {
+			if r.Name == "g:jobs@r" {
+				return true
+			}
+		}
+		return false
+	})
+	ann := []string{"ann"}
+	must[protocol.Record](t)(p.local.Manage("boss", core.Management{Name: "g:jobs@r", Allow: &ann}))
+	e := annCalls("5s")
+	e.To = "g:jobs@r"
+	sent, err := p.local.Send(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := answerOf(t, p.local, "ann", "t", "ann-tag", 3*time.Second)
+	if !ok || a.From != "g:jobs@r" || a.Re != sent.ID || a.Body != "worked:ping" {
+		t.Errorf("ann got %+v (%v), want the worker's answer", a, ok)
 	}
 }

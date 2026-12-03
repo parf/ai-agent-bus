@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -160,7 +161,7 @@ func TestAnAnswerGoesToItsCallerAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "r1", Body: "pong"})
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
 	a, ok := taken(b, "ann", "t", callerTag)
 	if !ok || a.From != "#g:mail@a" || a.To != "ann" || a.Re != e.ID || a.Body != "pong" {
 		t.Fatalf("ann got %+v (%v), want pong from #g:mail@a answering %s", a, ok, e.ID)
@@ -175,7 +176,7 @@ func TestAnAnswerGoesToItsCallerAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "r2", Body: "again"})
+	b.MountAnswered(m, ports.Answer{Re: "2", Body: "again"})
 	if a, ok := taken(b, "ann", "back", "here"); !ok || a.Re != e.ID || a.Body != "again" {
 		t.Errorf("an answer on ann's own route: %+v (%v)", a, ok)
 	}
@@ -201,16 +202,16 @@ func TestAForwardedCallsAnswerIsHeldForItsCaller(t *testing.T) {
 func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
 	for name, a := range map[string]func(m ports.Mount) (ports.Mount, ports.Answer){
 		"uncorrelated": func(m ports.Mount) (ports.Mount, ports.Answer) {
-			return m, ports.Answer{Re: "r9", Body: "remote-words"}
+			return m, ports.Answer{Re: "9", Body: "remote-words"}
 		},
 		"tag alone": func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Body: "remote-words"} },
-		"an ask":    func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Re: "r1", Ask: true} },
+		"an ask":    func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Re: "1", Ask: true} },
 		"a receipt kind": func(m ports.Mount) (ports.Mount, ports.Answer) {
-			return m, ports.Answer{Re: "r1", Receipt: "remote-words"}
+			return m, ports.Answer{Re: "1", Receipt: "remote-words"}
 		},
 		"another generation": func(m ports.Mount) (ports.Mount, ports.Answer) {
 			m.Gen++
-			return m, ports.Answer{Re: "r1", Body: "remote-words"}
+			return m, ports.Answer{Re: "1", Body: "remote-words"}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -229,7 +230,7 @@ func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
 			if j.has("remote-words") {
 				t.Error("the journal repeats the remote's words")
 			}
-			b.MountAnswered(m, ports.Answer{Re: "r1", Body: "pong"})
+			b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
 			if got, ok := taken(b, "ann", "t", callerTag); !ok || got.Re != e.ID {
 				t.Errorf("the call's own answer: %+v (%v)", got, ok)
 			}
@@ -244,9 +245,9 @@ func TestALateAnswerIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.mu.Lock()
-	b.forwards["g"]["r1"].until = time.Now().Add(-time.Millisecond)
+	b.forwards["g"]["1"].until = time.Now().Add(-time.Millisecond)
 	b.mu.Unlock()
-	b.MountAnswered(m, ports.Answer{Re: "r1", Body: "late"})
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "late"})
 	if got, ok := taken(b, "ann", "", ""); ok {
 		t.Errorf("ann was handed a late answer %+v", got)
 	}
@@ -272,7 +273,7 @@ func TestAfterARestartAnAnswerAnswersNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	back.Upstream(up)
-	back.MountAnswered(m, ports.Answer{Re: "r1", Body: "after"})
+	back.MountAnswered(m, ports.Answer{Re: "1", Body: "after"})
 	if got, ok := taken(back, "ann", "", ""); ok {
 		t.Errorf("after a restart ann was handed %+v", got)
 	}
@@ -323,7 +324,7 @@ func TestAMountHoldsABoundedNumberOfCalls(t *testing.T) {
 	b.mu.Lock()
 	b.forwards = map[string]map[string]*forwarded{"g": {}}
 	for i := 0; i < maxForwarded; i++ {
-		b.forwards["g"][string(rune('a'+i%26))+strings.Repeat("x", i/26)] = &forwarded{gen: m.Gen, until: time.Now().Add(time.Hour)}
+		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
 	}
 	b.mu.Unlock()
 	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls waiting for an answer; nothing was sent") {
@@ -347,7 +348,7 @@ func TestARemoteSendNeverHoldsTheBusLock(t *testing.T) {
 	up.forward = func(ctx context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
 		close(entered)
 		<-release
-		return accepted("r1")
+		return accepted("1")
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -374,23 +375,104 @@ func TestARemoteSendNeverHoldsTheBusLock(t *testing.T) {
 	}
 }
 
-// A User takes an answer from a mounted name only while that record still
-// admits the User: a grant withdrawn during the call stops the answer.
-func TestAnAnswerAfterTheGrantIsWithdrawnIsNotDelivered(t *testing.T) {
+// agentCaller registers #me, granted #g:mail@a, whose own deliver_to routes
+// on to #helper, which admits it: a route an answer must never take.
+func agentCaller(t *testing.T, b *Bus) {
+	t.Helper()
+	if _, err := b.Register(protocol.Record{Name: "#me", Owner: "boss"}); err != nil {
+		t.Fatal(err)
+	}
+	me, both := []string{"#me"}, []string{"ann", "#me"}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Allow: &me}); err != nil {
+		t.Fatal(err)
+	}
+	helper := []string{"#helper"}
+	if _, err := b.Manage("boss", Management{Name: "#me", Subs: &helper}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("boss", Management{Name: "#g:mail@a", Allow: &both}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func meCalls() protocol.Envelope {
+	return protocol.Envelope{From: "#me", To: "#g:mail@a", Body: "ping", Topic: "t", Tag: "x", Wait: "30s",
+		ReplyTo: &protocol.ReplyTo{Name: "#me", Topic: "t", Tag: "x"}}
+}
+
+// An answer goes straight into its caller's own inbox, never on through
+// the caller's deliver_to.
+func TestAnAnswerIsNeverRoutedOnFromItsCaller(t *testing.T) {
+	b, _, m, _ := forwardBus(t)
+	agentCaller(t, b)
+	if _, err := b.Send(meCalls()); err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	if n, h := queued(b, "#me"), queued(b, "#helper"); n != 1 || h != 0 {
+		t.Errorf("#me holds %d, #helper %d: want the answer in #me alone", n, h)
+	}
+}
+
+// The answer is bound to the caller's record, not its name: a name
+// registered anew while the call waited is another caller.
+func TestAnAnswerToANameRegisteredAnewIsDropped(t *testing.T) {
 	b, _, m, j := forwardBus(t)
+	agentCaller(t, b)
+	if _, err := b.Send(meCalls()); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Unregister("#me", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Register(protocol.Record{Name: "#me", Owner: "boss"}); err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	if n := queued(b, "#me"); n != 0 {
+		t.Errorf("the new #me was handed %d answers to the old one's call", n)
+	}
+	if !j.has("mount g dropped an answer: the record it answers is gone, or another now holds its name") {
+		t.Errorf("the journal does not say so: %v", j.lines)
+	}
+}
+
+// The mounted record the call went to must be the one that answers: a
+// record under that name with another ID answers nothing. White box: the
+// mount's own write retires such calls first (retireForwarded).
+func TestAnAnswerFromAMountedRecordMadeAnewIsDropped(t *testing.T) {
+	b, _, m, _ := forwardBus(t)
 	if _, err := b.Send(call("30s")); err != nil {
 		t.Fatal(err)
 	}
-	none := []string{}
-	if _, err := b.Manage("boss", Management{Name: "#g:mail@a", Allow: &none}); err != nil {
+	b.mu.Lock()
+	r := b.records["#g:mail@a"]
+	r.ID++
+	b.records["#g:mail@a"] = r
+	b.mu.Unlock()
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	if got, ok := taken(b, "ann", "", ""); ok {
+		t.Errorf("ann was handed %+v", got)
+	}
+}
+
+// A granted User calling a mounted queue gets its answer: the answer to
+// its own call is its own, whatever the record kind it came from.
+func TestAUserCallingAMountedQueueGetsItsAnswer(t *testing.T) {
+	b, _, m, _ := forwardBus(t)
+	ann := []string{"ann"}
+	if _, err := b.Manage("boss", Management{Name: "g:jobs@a", Allow: &ann}); err != nil {
 		t.Fatal(err)
 	}
-	b.MountAnswered(m, ports.Answer{Re: "r1", Body: "pong"})
-	if got, ok := taken(b, "ann", "t", callerTag); ok {
-		t.Errorf("ann, no longer granted, was handed %+v", got)
+	e := call("30s")
+	e.To = "g:jobs@a"
+	sent, err := b.Send(e)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !j.has("mount g could not hand an answer from #g:mail@a to ann") {
-		t.Errorf("the journal does not say so: %v", j.lines)
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "done-job"})
+	if got, ok := taken(b, "ann", "t", callerTag); !ok || got.From != "g:jobs@a" || got.Re != sent.ID {
+		t.Errorf("ann got %+v (%v), want the queue's answer", got, ok)
 	}
 }
 
