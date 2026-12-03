@@ -100,10 +100,12 @@ CLAUDE_CONFIG_DIR="$HOME/.local/state/agent-bus-ask-ai/claude" claude auth login
 
 The runner installs the approved channel in that dedicated profile. The
 effective [Claude channel policy](../06-launchers.md#claude-channel-plugin)
-must allow it. An attached terminal keeps the session open. Once idle, it
-stops after 15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on
-the user runner. **New conversation** starts a fresh session and
-**Compact** requests Claude's context compaction from the panel.
+must allow it.
+
+- An attached terminal keeps the session open. Once idle, it stops after
+  15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on the user runner.
+- **New conversation** starts a fresh session.
+- **Compact** requests Claude's context compaction.
 
 ## Option spelling
 
