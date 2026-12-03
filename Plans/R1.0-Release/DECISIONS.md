@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD200 Federation's first wave starts: the owner's go-ahead under RD181; it stays in R1, not urgent
+  - Date: 2026-12-02
+  - Settled by: owner
+  - Home: [upstream mount](federation.md#upstream-mount)
+
 - ✅ RD193 This node's user runner runs shared-project agents from installed packages, FileScan first
   - Date: 2026-12-02
   - Settled by: owner via #ab-ceo
