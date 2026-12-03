@@ -102,6 +102,34 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	}
 }
 
+// A mount is held while it is live, as every record is served: a suspended
+// Owner closes it, and the Owner's return opens it again.
+func TestAMountIsHeldOnlyWhileItsOwnerIsActive(t *testing.T) {
+	b := mountBus(t)
+	up := &fakeUpstream{}
+	b.Upstream(up)
+	if got := up.held(t); len(got) != 1 || got[0].Prefix != "g" {
+		t.Fatalf("mount/g is not held: %+v", got)
+	}
+	// The daemon Owner stays active, so the mount's Owner, boss, hands the
+	// daemon to nxt, who suspends boss.
+	if _, err := b.TransferDaemonOwner("boss", "nxt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetUserState("nxt", "boss", protocol.StatusInactive); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); len(got) != 0 {
+		t.Fatalf("a mount whose Owner is suspended is held: %+v", got)
+	}
+	if _, err := b.SetUserState("nxt", "boss", protocol.StatusActive); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); len(got) != 1 || got[0].Prefix != "g" {
+		t.Fatalf("mount/g is not held again once its Owner is back: %+v", got)
+	}
+}
+
 // A mount the rules do not allow is never held, whatever its record says, and
 // the journal names it and the rule once; no line repeats its token.
 func TestAMountThatBreaksARuleIsNeverHeld(t *testing.T) {

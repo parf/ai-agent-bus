@@ -222,7 +222,9 @@ func (b *Bus) holdMounts() {
 	held, refused := []ports.Mount{}, map[string]bool{}
 	for _, name := range names {
 		r := b.records[name]
-		if r.Status == protocol.StatusInactive {
+		// Live as every other record is: its own status active and its
+		// Owner an active User (status.go). A suspended Owner's mount closes.
+		if !b.live(r) {
 			continue
 		}
 		m, ok, err := mountUse(r)
