@@ -7,23 +7,25 @@ framing and client contract wait for owner approval.
 
 ## Ask AI job progress
 
-The owner approved the approach on 2026-12-02. Build this in
-[its own slice after T-73 S2](ai-setup.md#build-slices).
-The runner reads the native output of the bound session. Claude comes from
-the transcript, Codex from App Server events, and OpenCode from its event
-stream. Send partial assistant text to the Web Face as numbered progress
-messages for the same job. Deliver the final answer whole.
+Build this in [its own slice after T-73 S2](ai-setup.md#build-slices).
+The runner reads visible assistant text for the bound turn. S2.1 reads
+the Claude Code transcript. S4 adds Codex App Server events and the
+OpenCode event stream. Each coalesced progress message carries the
+whole preview so far. The final answer arrives whole and replaces the
+preview.
 
-Keep the most recent jobs and per-session question audit on the trusted
-side, bound to the authenticated owner. The user can see who asked and
-what they asked. After a restart, a pending job with no surviving worker is
-shown as interrupted. The panel subscribes before fetching the job on open
-or reconnect, then merges the numbered updates with the current job so it
-can show the first event and avoid duplicates.
+Keep recent jobs and the question audit on the trusted runner, visible to
+the authenticated owner. The user can see who asked and what they asked.
+An unfinished job with no surviving worker after restart is interrupted.
 
-Acceptance uses fixture runtimes. Acknowledgement appears before a held
-final answer. A reconnect overlapping the first update and a reload during
-delivery recover the same job and show each part once. A runner restart
-shows an interrupted job to its owner. A second user cannot read or
-subscribe to the job or its audit. The exact message form goes to the
-owner with this slice.
+On first open, subscribe before fetching the owner-only job snapshot. On
+reconnect, the subscription sends the latest job state, including a final
+answer, failure or interruption. Each update names its job and increasing
+sequence. Keep the highest sequence received for each job and discard older
+or duplicate updates. A skipped sequence requires no extra fetch.
+
+Acceptance uses fixture runtimes. Acknowledgement and progress appear while
+the final answer is held. Dropping an update, reconnecting across the first
+update or reloading the page recovers the same job without resubmitting it.
+A restart shows the interrupted job and its last preview to its owner. A
+second user cannot read or subscribe to that job or its audit.

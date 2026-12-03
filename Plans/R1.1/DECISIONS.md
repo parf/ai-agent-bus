@@ -17,6 +17,8 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RBK1 on macOS refuses by name without `age`; no new dependency | [macOS](FUTURE.md#runner-backups-on-macos-need-age) | `#ab-lead1` (interim dir), 2026-12-02 |
 | Scope | [definition](README.md#scope) | D69 |
 | R1.1 narrowed to four items on 2026-12-02 | [R1.2 decisions](../R1.2/DECISIONS.md#recorded-decisions) | Owner, 2026-12-02 |
+| RD194 macOS Ask AI runs as the user's ordinary process (Q424) | [Session confinement](ai-setup.md#session-confinement) | Owner, 2026-12-02 |
+| RD195 Ask AI progress sends whole previews (Q426) | [Ask AI job progress](streaming.md#ask-ai-job-progress) | Owner, 2026-12-02 |
 
 ## Open
 

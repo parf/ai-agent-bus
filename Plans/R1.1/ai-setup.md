@@ -146,13 +146,11 @@ credential reads or local socket access.
   sharing Bus keys, profiles, credential helpers or agent sockets. Prove
   login and refresh for each enabled runtime. Surface missing login or
   unavailable isolation rather than widening the mounts.
-- **macOS.** The shipped runner has neither a person's user-account runner
-  nor the Linux sandbox. Evaluate `sandbox-exec` or an equivalent Mac
-  boundary against the same socket, credential, login and delivery probes
-  before claiming parity. Without that proof, the owner decides in
-  [№Q424](QUESTIONS.md#Q424) whether macOS waits or offers an explicitly
-  advisory mode. Show the loss of confinement before an advisory session
-  can start if the owner chooses it.
+- **macOS.** Ask AI runs as the user's ordinary process, without the Linux
+  sandbox. Before start, the panel and CLI say plainly that the macOS
+  session is unconfined. Prompt injection can act as the signed-in OS user
+  and bypass panel confirmation. The [S5 planning item](TODO.md#web-face-ai-chat)
+  covers how to launch the person's session.
   [macOS runner limits](../../docs/platforms/macos.md#client-and-runner)
 
 ### Network egress
@@ -318,6 +316,5 @@ compile and fail on the listed assertions.
 | Idle lifecycle | Start once, submit a fixture turn and let it finish. No paid turn occurs while idle. Passive status does not extend the timer, and the worker stops at the configured limit. An active turn survives the timer. | Ignore expiry or count a keepalive as activity. |
 | Same session and push | Concurrent first opens through CLI and panel produce one bound tmux session. A second CLI attach reaches it and can name the AgentBus skills. A page-specific answer uses the fixture page, and generic chat reaches the same session. In every runtime, a unique marker crosses the private bridge and appears in the attached session or its answer, with the Bus socket hidden. | Start another session for the panel, or break the adapter delivery bridge. |
 
-Any macOS advisory mode would have separate acceptance under
-[№Q424](QUESTIONS.md#Q424). Its warning must appear before start and explain
-that the session can act as the OS user.
+On macOS, both the panel and CLI show the
+[unconfined-session warning](#session-confinement) before launch.

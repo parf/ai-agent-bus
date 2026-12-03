@@ -36,4 +36,5 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, job progress, confirmation and runtime adapters.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
-  - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary. The macOS choice is [№Q424](QUESTIONS.md#Q424).
+  - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
+  - ☐ S5 macOS unconfined Ask AI, after S4. Follow the [macOS decision](ai-setup.md#session-confinement). The Mac runner has no per-user runner today. The slice must name how a Mac user's session is launched.
