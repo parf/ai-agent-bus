@@ -7,12 +7,15 @@ package upstream
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,9 +57,20 @@ type Upstream struct {
 }
 
 type link struct {
-	m      ports.Mount
-	client *http.Client
+	m ports.Mount
+	// probe is the URL a probe asks, built from the mount's parsed address,
+	// and hostport the one address its connection may reach; probe is nil
+	// for an address that does not parse, which is never dialled.
+	probe    *url.URL
+	hostport string
+	tls      *tls.Config
+	timeout  time.Duration
+	// life ends when the mount is no longer held, and a dial in progress
+	// ends with it.
+	life   context.Context
 	cancel context.CancelFunc
+	rt     *http.Transport
+	client *http.Client
 	online atomic.Bool
 	// conns are the connections this mount dialled and has not closed; a
 	// stopped link dials no more.
@@ -81,27 +95,64 @@ func (l *link) stop() {
 
 var errStopped = errors.New("the mount is no longer held")
 
-// dial reaches the mount's own address, which is the only one its requests
-// name: the transport asks for nothing else.
-func (l *link) dial(d *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := d.DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if l.stopped {
-			c.Close()
-			return nil, errStopped
-		}
-		tc := &conn{Conn: c, l: l}
-		if l.conns == nil {
-			l.conns = map[*conn]bool{}
-		}
-		l.conns[tc] = true
-		return tc, nil
+var (
+	errAddress   = errors.New("the mount's address is not https://host")
+	errElsewhere = errors.New("a mount dials its own address alone")
+	errProtocol  = errors.New("the remote does not speak h2")
+)
+
+// target is the probe URL and the one host:port of a mount's address. Core
+// holds only an address its rule allows (core.mountURL); anything else is
+// refused here too, and never dialled.
+func target(addr string) (*url.URL, string, error) {
+	u, err := url.Parse(addr)
+	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") {
+		return nil, "", errAddress
 	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return u.JoinPath(probePath), net.JoinHostPort(u.Hostname(), port), nil
+}
+
+// dial is the mount's only way out: the one address its record names, a TLS
+// handshake the pin or the roots decide, and h2 alone, refused before a
+// request is written. It runs on the link's life, not the transport's
+// context, which outlives a request: a delete ends a dial in progress.
+func (l *link) dial(_ context.Context, network, addr string) (net.Conn, error) {
+	if !strings.EqualFold(addr, l.hostport) {
+		return nil, errElsewhere
+	}
+	ctx, cancel := context.WithTimeout(l.life, l.timeout)
+	defer cancel()
+	d := net.Dialer{KeepAlive: 30 * time.Second}
+	raw, err := d.DialContext(ctx, network, l.hostport)
+	if err != nil {
+		return nil, err
+	}
+	c := &conn{Conn: raw, l: l}
+	tc := tls.Client(c, l.tls)
+	if err := tc.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	if tc.ConnectionState().NegotiatedProtocol != "h2" {
+		tc.Close()
+		return nil, errProtocol
+	}
+	l.mu.Lock()
+	if l.stopped {
+		l.mu.Unlock()
+		tc.Close()
+		return nil, errStopped
+	}
+	if l.conns == nil {
+		l.conns = map[*conn]bool{}
+	}
+	l.conns[c] = true
+	l.mu.Unlock()
+	return tc, nil
 }
 
 type conn struct {
@@ -183,12 +234,21 @@ func (u *Upstream) Close() {
 }
 
 func (u *Upstream) start(m ports.Mount) *link {
-	l := &link{m: m}
-	t := &http.Transport{
-		DialContext: l.dial(&net.Dialer{Timeout: u.opt.Timeout, KeepAlive: 30 * time.Second}),
-		// The pin, or the roots, decide in the handshake, before a byte of
-		// the request is written (tlsdir.ClientConfig).
-		TLSClientConfig:   tlsdir.ClientConfig(m.Pin, u.opt.Roots, "mount/"+m.Prefix+"'s pin"),
+	l := &link{m: m, timeout: u.opt.Timeout}
+	l.life, l.cancel = context.WithCancel(context.Background())
+	if probe, hostport, err := target(m.Addr); err == nil {
+		l.probe, l.hostport = probe, hostport
+	}
+	// The pin, or the roots, decide in the handshake, before a byte of the
+	// request is written (tlsdir.ClientConfig); h2 is the only protocol
+	// offered.
+	l.tls = tlsdir.ClientConfig(m.Pin, u.opt.Roots, "mount/"+m.Prefix+"'s pin")
+	if l.probe != nil {
+		l.tls.ServerName = l.probe.Hostname()
+	}
+	l.tls.NextProtos = []string{"h2"}
+	l.rt = &http.Transport{
+		DialTLSContext:    l.dial,
 		ForceAttemptHTTP2: true,
 		// One connection per mount. No Proxy: the mount dials its own
 		// address, never one an environment variable names.
@@ -198,17 +258,15 @@ func (u *Upstream) start(m ports.Mount) *link {
 		HTTP2: &http.HTTP2Config{SendPingTimeout: u.opt.Timeout, PingTimeout: u.opt.Timeout},
 	}
 	l.client = &http.Client{
-		Transport: t,
+		Transport: l.rt,
 		// A redirect names another address, and following it would carry
 		// the token there: the answer is taken as it is, and is no success.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	l.cancel = cancel
 	u.done.Add(1)
 	go func() {
 		defer u.done.Done()
-		u.run(ctx, l, t)
+		u.run(l)
 	}()
 	return l
 }
@@ -216,9 +274,15 @@ func (u *Upstream) start(m ports.Mount) *link {
 // run probes a mount until it is stopped: every Every while it answers, and
 // after a failure again with backoff. The journal hears each change between
 // online and offline, with the reason, which never holds the token.
-func (u *Upstream) run(ctx context.Context, l *link, t *http.Transport) {
-	defer t.CloseIdleConnections()
+func (u *Upstream) run(l *link) {
+	defer l.rt.CloseIdleConnections()
 	defer l.online.Store(false)
+	ctx := l.life
+	if l.probe == nil {
+		u.report(ports.Warning, fmt.Sprintf("mount %s is offline: %v", l.m.Prefix, errAddress))
+		<-ctx.Done()
+		return
+	}
 	wait, said := u.opt.MinWait, ""
 	for {
 		err := u.probe(ctx, l)
@@ -228,7 +292,7 @@ func (u *Upstream) run(ctx context.Context, l *link, t *http.Transport) {
 		if err != nil {
 			l.online.Store(false)
 			// The next attempt dials anew rather than reusing what failed.
-			t.CloseIdleConnections()
+			l.rt.CloseIdleConnections()
 			if why := err.Error(); why != said {
 				u.report(ports.Warning, fmt.Sprintf("mount %s is offline: %s", l.m.Prefix, why))
 				said = why
@@ -254,7 +318,7 @@ func (u *Upstream) run(ctx context.Context, l *link, t *http.Transport) {
 func (u *Upstream) probe(ctx context.Context, l *link) error {
 	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.m.Addr+probePath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.probe.String(), nil)
 	if err != nil {
 		return err
 	}

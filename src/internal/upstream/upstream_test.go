@@ -1,12 +1,14 @@
 package upstream
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -75,6 +77,12 @@ type remote struct {
 
 func newRemote(t *testing.T, token string) *remote {
 	t.Helper()
+	return serve(t, token, func(s *httptest.Server) { s.EnableHTTP2 = true })
+}
+
+// serve is newRemote with its server set before it starts.
+func serve(t *testing.T, token string, set func(*httptest.Server)) *remote {
+	t.Helper()
 	pair, leaf := certificate(t)
 	r := &remote{cert: leaf}
 	r.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -105,7 +113,7 @@ func newRemote(t *testing.T, token string) *remote {
 		}
 	}
 	r.Server.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
-	r.Server.EnableHTTP2 = true
+	set(r.Server)
 	r.Server.StartTLS()
 	t.Cleanup(r.Server.Close)
 	return r
@@ -347,5 +355,110 @@ func TestAMountReconnectsWithBackoff(t *testing.T) {
 func TestTheTokenHeaderIsTheDaemons(t *testing.T) {
 	if HeaderToken != api.HeaderToken {
 		t.Fatalf("%q is not the daemon's %q", HeaderToken, api.HeaderToken)
+	}
+}
+
+// A remote that does not speak h2 gets no request: with no ALPN at all, the
+// handshake ends and the protocol is refused; with HTTP/1.1 alone, h2 is all
+// that is offered, and the handshake fails.
+func TestOnlyHTTP2IsSpoken(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		protos []string
+	}{
+		{"no ALPN", []string{}},
+		{"HTTP/1.1", []string{"http/1.1"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := serve(t, "sentinel-a", func(s *httptest.Server) { s.TLS.NextProtos = c.protos })
+			j := &journal{}
+			u := New(fast(j, nil))
+			defer u.Close()
+			u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}})
+			eventually(t, "three attempts", func() bool { return a.ln.accepts.Load() >= 3 || a.requests.Load() > 0 })
+			if n := a.requests.Load(); n != 0 || a.sawToken("sentinel-a") {
+				t.Fatalf("a remote with %s got %d requests", c.name, n)
+			}
+			if u.State("a") != ports.MountOffline || !j.has("mount a is offline: ") {
+				t.Errorf("state %s, journal %q", u.State("a"), j.lines)
+			}
+		})
+	}
+}
+
+// A3: a mount dials the one host:port its address names. An address with a
+// user part is never dialled, and its journal line does not repeat it; the
+// dial refuses any other address it is asked for.
+func TestAMountDialsItsOwnAddressAlone(t *testing.T) {
+	a, elsewhere := newRemote(t, "sentinel-a"), newRemote(t, "sentinel-x")
+	j := &journal{}
+	u := New(fast(j, nil))
+	defer u.Close()
+	user := strings.Replace(elsewhere.URL, "https://", "https://boss:sentinel-pass@", 1)
+	u.Hold([]ports.Mount{
+		{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"},
+		{Prefix: "u", Addr: user, Pin: elsewhere.pin(), Token: "sentinel-u"},
+	})
+	eventually(t, "a online and u refused", func() bool {
+		return u.State("a") == ports.MountOnline && j.has("mount u is offline: ")
+	})
+	u.mu.Lock()
+	l := u.links["a"]
+	u.mu.Unlock()
+	if _, err := l.dial(context.Background(), "tcp", elsewhere.Listener.Addr().String()); err != errElsewhere {
+		t.Errorf("mount a's dial to another address: %v, want %v", err, errElsewhere)
+	}
+	time.Sleep(10 * tick)
+	if n := elsewhere.ln.accepts.Load(); n != 0 {
+		t.Fatalf("another address got %d connections", n)
+	}
+	j.noToken(t, "sentinel-pass", "sentinel-a", "sentinel-u")
+}
+
+// A3: a delete ends a dial in progress. The remote accepts and never answers
+// the handshake; well inside the dial's own timeout, the delete closes it, and
+// nothing dials again.
+func TestADeleteEndsADialInProgress(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	o := fast(&journal{}, nil)
+	o.Timeout = time.Minute
+	u := New(o)
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: "https://" + ln.Addr().String(), Pin: "sha256:00", Token: "sentinel-a"}})
+	var c net.Conn
+	select {
+	case c = <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the mount never dialled")
+	}
+	defer c.Close()
+	// The handshake has begun: its ClientHello is here.
+	if _, err := c.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	u.Hold(nil)
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.Copy(io.Discard, c); err != nil {
+		t.Fatalf("the dial in progress was not ended by the delete: %v", err)
+	}
+	select {
+	case again := <-accepted:
+		again.Close()
+		t.Fatal("a deleted mount dialled again")
+	case <-time.After(20 * tick):
 	}
 }
