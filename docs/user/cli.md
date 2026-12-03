@@ -128,7 +128,7 @@ Claude profile.
 
 - An attached terminal keeps the session open. Once idle, it stops after
   15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on the user runner.
-- **New conversation** starts a fresh session.
+- **New conversation** starts a fresh session. After a failed start it is the only control, and it starts again.
 - **Compact** requests context compaction in the selected CLI.
 - The panel shows when the runner accepts your question, updates the preview
   as the selected CLI produces visible text, and replaces it with the whole answer.

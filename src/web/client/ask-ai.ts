@@ -1,4 +1,5 @@
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
+import { askAIControls } from "./ask-ai-controls.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
@@ -113,7 +114,9 @@ export function initAskAI() {
     const ready = reply.state === "ready";
     showProposal(ready ? reply.proposal : undefined);
     if (form) form.hidden = !ready;
-    if (controls) controls.hidden = !ready;
+    const offered = askAIControls(reply.state);
+    if (controls) controls.hidden = !offered.length;
+    for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
     updateButtons();
   }
 
@@ -218,7 +221,7 @@ export function initAskAI() {
   for (const control of controlButtons) {
     control.addEventListener("click", async () => {
       const action = control.dataset.askAiControl!;
-      if (busy || jobPending() || current?.state !== "ready") return;
+      if (busy || jobPending() || !askAIControls(current?.state).includes(action)) return;
       setBusy(true);
       status.textContent = action === "reset" ? "Starting a new conversation…" : "Requesting compaction…";
       try {
