@@ -122,6 +122,8 @@ test("post's buttons are JSON only, bounded, and refused by name", () => {
   expect(post([row(8), row(8, 8)])).toMatchObject({ method: "post" });
   expect(post([row(8), row(8, 8), row(1, 16)])).toEqual({ method: "help", why: "a post holds at most 16 buttons" });
   expect(post([[{ text: "A", data: "a", url: "https://x" }]])).toEqual({ method: "help", why: 'a button takes no "url"' });
+  expect(post([[{ text: "A", data: "a", "": 1 }]])).toEqual({ method: "help", why: 'a button takes no ""' });
+  expect(parseCall(JSON.stringify({ method: "post", text: "hi", "": 1 }))).toEqual({ method: "help", why: 'post takes no ""' });
   expect(post([])).toEqual({ method: "help", why: "buttons takes a non-empty list of rows" });
   expect(post([[]])).toEqual({ method: "help", why: "each buttons row is a non-empty list" });
   expect(post([["Yes"]])).toEqual({ method: "help", why: "each button is an object with text and data" });

@@ -52,7 +52,7 @@ export function parseButtons(v: unknown): Button[][] | string {
     for (const b of row) {
       if (!b || typeof b !== "object" || Array.isArray(b)) return "each button is an object with text and data";
       const extra = Object.keys(b).find(k => k !== "text" && k !== "data");
-      if (extra) return `a button takes no "${extra}"`;
+      if (extra !== undefined) return `a button takes no "${extra}"`;
       const { text, data } = b as Record<string, unknown>;
       if (typeof text !== "string" || text.trim() === "" || /[\r\n]/.test(text) || [...text].length > buttonLimits.textChars) return `a button's text is 1-${buttonLimits.textChars} characters on one line`;
       if (typeof data !== "string" || data === "" || Buffer.byteLength(data) > buttonLimits.dataBytes) return `a button's data is 1-${buttonLimits.dataBytes} bytes`;
@@ -135,8 +135,9 @@ function fromJSON(body: string): Call {
   // A key the method does not take is refused by name, never ignored: a
   // misspelt "chanel" would otherwise post as if no channel were named.
   const allowed = Object.hasOwn(KEYS, m) ? KEYS[m] : undefined;
-  const extra = allowed && Object.keys(p).find(k => k !== "method" && !allowed.includes(k));
-  if (extra) return { method: "help", why: `${m} takes no "${extra}"` };
+  // By presence, not truthiness: an empty key "" is unknown too.
+  const extra = allowed ? Object.keys(p).find(k => k !== "method" && !allowed.includes(k)) : undefined;
+  if (extra !== undefined) return { method: "help", why: `${m} takes no "${extra}"` };
   switch (m) {
     case "help":
     case "refused":
