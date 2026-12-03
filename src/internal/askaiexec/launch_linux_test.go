@@ -45,6 +45,8 @@ type fixtureInputs struct {
 }
 
 type confinementReport struct {
+	ClaudeArgv      []string
+	MCPNegotiation  string
 	UnixSockets     []string
 	Mounts          []string
 	BusFile         bool
@@ -75,10 +77,12 @@ func runFakeClaude() error {
 		return err
 	}
 	report := confinementReport{
-		BusUnix:   canDial("unix", input.BusSocket),
-		HostTmux:  canDial("unix", input.TmuxSocket),
-		HostTCP:   canDial("tcp", input.BusTCP),
-		BridgeEnv: os.Getenv("AGENT_BUS_ASK_AI_BRIDGE"),
+		ClaudeArgv:     os.Args,
+		MCPNegotiation: os.Getenv("MCP_PROTOCOL_NEGOTIATION"),
+		BusUnix:        canDial("unix", input.BusSocket),
+		HostTmux:       canDial("unix", input.TmuxSocket),
+		HostTCP:        canDial("tcp", input.BusTCP),
+		BridgeEnv:      os.Getenv("AGENT_BUS_ASK_AI_BRIDGE"),
 	}
 	_, err = os.ReadFile(input.Credential)
 	report.BusFile = err == nil
@@ -288,6 +292,17 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	}
 	defer process.Close()
 	got := waitReport(t, ctx, process, profile)
+	wantClaudeArgv := []string{"/opt/ask-ai/claude",
+		"--channels", "plugin:agent-bus@agent-bus-local",
+		"--tools", "WebSearch,WebFetch,Read,Glob,Grep",
+		"--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep,mcp__plugin_agent-bus_agent-bus__reply",
+	}
+	if !slices.Equal(got.ClaudeArgv, wantClaudeArgv) {
+		t.Errorf("confined Claude exec argv = %q, want %q", got.ClaudeArgv, wantClaudeArgv)
+	}
+	if got.MCPNegotiation != "legacy" {
+		t.Errorf("confined Claude MCP negotiation = %q, want legacy", got.MCPNegotiation)
+	}
 	if got.BusFile || got.BusUnix || got.HostTmux || got.ChildLeaked || got.InheritedSocket {
 		t.Errorf("host Bus sockets, tmux control and the credential file must be hidden: %+v", got)
 	}

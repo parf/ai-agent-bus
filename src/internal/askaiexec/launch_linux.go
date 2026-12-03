@@ -315,6 +315,9 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string) ([]string, e
 		"--setenv", "XDG_RUNTIME_DIR", runtimeInside,
 		"--setenv", "CLAUDE_CONFIG_DIR", profileInside,
 		"--setenv", "AGENT_BUS_ASK_AI_BRIDGE", bridgeInside,
+		// T-72 requires the legacy handshake for Claude channels.
+		// https://code.claude.com/docs/en/env-vars#variables
+		"--setenv", "MCP_PROTOCOL_NEGOTIATION", "legacy",
 		"--setenv", "TERM", "xterm-256color",
 		"--setenv", "LANG", "C.UTF-8",
 		// https://code.claude.com/docs/en/env-vars#variables
