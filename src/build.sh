@@ -22,7 +22,7 @@ done <<<"$targets"
 # A self-contained runtime tree; npm publication remains an R1 deliverable.
 if [ "$out" != . ]; then
     install -m 0755 agent-bus-token "$out/agent-bus-token"
-    mkdir -p "$out/mcp" "$out/launchers" "$out/internal/version"
+    mkdir -p "$out/mcp" "$out/launchers" "$out/internal/version" "$out/internal/capabilities"
     # The MCP face, the launcher and the web face as one self-contained
     # binary (ts-main.ts): a release needs no bun or Node. BUN_TARGET picks
     # another platform, e.g. bun-linux-arm64 beside GOARCH=arm64.
@@ -30,6 +30,8 @@ if [ "$out" != . ]; then
         bun build --compile --target="${BUN_TARGET:-bun}" ts-main.ts --outfile "$out/agent-bus-ts" --env 'AGENT_BUS_BUILD_*' >/dev/null
     chmod 0755 -- "$out/agent-bus-ts"
     install -m 0644 internal/version/VERSION "$out/internal/version/VERSION"
+    # The admin capability list: the web face imports it from ../internal, as it reads VERSION.
+    install -m 0644 internal/capabilities/capabilities.json "$out/internal/capabilities/capabilities.json"
     mkdir -p "$out/.claude-plugin" "$out/plugin/.claude-plugin" "$out/plugin/commands"
     install -m 0644 .claude-plugin/marketplace.json "$out/.claude-plugin/"
     # The plugin starts the compiled face by its name on PATH (setup links it).

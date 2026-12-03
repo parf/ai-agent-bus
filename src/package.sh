@@ -43,6 +43,7 @@ required=(
   agent-bus-ts # the compiled MCP face, launcher and web face
   launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-opencode1
   internal/version/VERSION LICENSE.md licenses/NOTICE.md INSTALL.md
+  internal/capabilities/capabilities.json # the admin capability list the web face imports
 )
 (
   cd "$root"

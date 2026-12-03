@@ -29,21 +29,22 @@ func TestCheckoutBuildWritesExecutableModeRegardlessOfUmask(t *testing.T) {
 func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 	src := buildModeFixture(t)
 	for name, content := range map[string]string{
-		"../LICENSE.md":                       "test license\n",
-		"../licenses/NOTICE.md":               "test notices\n",
-		"INSTALL.md":                          "test install\n",
-		".claude-plugin/marketplace.json":     "{}\n",
-		"internal/version/VERSION":            "1.0.0\n",
-		"mcp/tags.ts":                         "export {};\n",
-		"plugin/.claude-plugin/plugin.json":   `{"mcpServers":{"agent-bus":{"command": "bun", "args": ["${CLAUDE_PLUGIN_ROOT}/channel.ts"]}}}`,
-		"plugin/channel.ts":                   "export {};\n",
-		"plugin/commands/ls.md":               "test ls\n",
-		"plugin/commands/send.md":             "test send\n",
-		"ts-main.ts":                          "console.log('fixture');\n",
-		"launchers/review-settings.json.dist": "{}\n",
-		"web/server.ts":                       "export {};\n",
-		"web/pages/page.ts":                   "export {};\n",
-		"web/agent-bus-web.service":           "ExecStart=/usr/bin/bun run @WEB_DIR@/server.ts\nExecPaths=/usr/bin/bun /usr/bin\n",
+		"../LICENSE.md":                           "test license\n",
+		"../licenses/NOTICE.md":                   "test notices\n",
+		"INSTALL.md":                              "test install\n",
+		".claude-plugin/marketplace.json":         "{}\n",
+		"internal/version/VERSION":                "1.0.0\n",
+		"internal/capabilities/capabilities.json": "{}\n",
+		"mcp/tags.ts":                             "export {};\n",
+		"plugin/.claude-plugin/plugin.json":       `{"mcpServers":{"agent-bus":{"command": "bun", "args": ["${CLAUDE_PLUGIN_ROOT}/channel.ts"]}}}`,
+		"plugin/channel.ts":                       "export {};\n",
+		"plugin/commands/ls.md":                   "test ls\n",
+		"plugin/commands/send.md":                 "test send\n",
+		"ts-main.ts":                              "console.log('fixture');\n",
+		"launchers/review-settings.json.dist":     "{}\n",
+		"web/server.ts":                           "export {};\n",
+		"web/pages/page.ts":                       "export {};\n",
+		"web/agent-bus-web.service":               "ExecStart=/usr/bin/bun run @WEB_DIR@/server.ts\nExecPaths=/usr/bin/bun /usr/bin\n",
 	} {
 		writeBuildFixture(t, filepath.Join(src, name), []byte(content), 0600)
 	}
@@ -61,14 +62,14 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 	output := filepath.Join(src, "..", "release")
 	buildUnderPrivateMask(t, src, "./cmd/agent-busd", output)
 
-	for _, name := range []string{".", "agents", "launchers", "mcp", "internal", "internal/version", ".claude-plugin",
+	for _, name := range []string{".", "agents", "launchers", "mcp", "internal", "internal/version", "internal/capabilities", ".claude-plugin",
 		"plugin", "plugin/.claude-plugin", "plugin/commands", "licenses", "web", "web/pages"} {
 		checkBuildMode(t, output, name, 0755)
 	}
 	for _, name := range append([]string{"agent-busd", "agent-bus-ts", "agent-bus-token"}, launchers...) {
 		checkBuildMode(t, output, name, 0755)
 	}
-	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", ".claude-plugin/marketplace.json",
+	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", "internal/capabilities/capabilities.json", ".claude-plugin/marketplace.json",
 		"plugin/.claude-plugin/plugin.json", "mcp/tags.ts", "plugin/channel.ts", "plugin/commands/ls.md",
 		"plugin/commands/send.md", "launchers/review-settings.json.dist", "web/server.ts",
 		"web/pages/page.ts", "web/agent-bus-web.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"} {

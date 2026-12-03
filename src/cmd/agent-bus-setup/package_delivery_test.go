@@ -321,6 +321,7 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 		build += "mkdir -p \"$root/" + filepath.Dir(name) + "\"\nprintf fixture > \"$root/" + name + "\"\nchmod 755 \"$root/" + name + "\"\n"
 	}
 	build += "mkdir -p \"$root/internal/version\"\nprintf '0.0.1\\n' > \"$root/internal/version/VERSION\"\n"
+	build += "mkdir -p \"$root/internal/capabilities\"\nprintf '{}' > \"$root/internal/capabilities/capabilities.json\"\n"
 	if err = os.WriteFile(filepath.Join(src, "build.sh"), []byte(build), 0700); err != nil {
 		t.Fatal(err)
 	}

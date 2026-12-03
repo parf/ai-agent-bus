@@ -20,7 +20,7 @@ var requiredBundleContract = []string{
 	".claude-plugin/marketplace.json", "plugin/.claude-plugin/plugin.json", "plugin/channel.ts", "mcp/tags.ts", "plugin/commands/ls.md", "plugin/commands/send.md",
 	"agent-bus-ts", // the compiled MCP face, launcher and web face (src/ts-main.ts)
 	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1",
-	"internal/version/VERSION", "agents/VERSION", "agents/protocol.json", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
+	"internal/version/VERSION", "internal/capabilities/capabilities.json", "agents/VERSION", "agents/protocol.json", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
 	"agents/slack/agent.json", "agents/slack/agent.webp",
 	"agents/slack/licenses/NOTICE.md",
 	"agents/slack/env.dist",
