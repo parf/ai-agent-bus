@@ -25,3 +25,10 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 
 - ✅ LIN1 bundled [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes. Landed at `5f79ba78`. Readers `#ab-w2a` and `#ab-w1c`.
   - The owner still needs to register the agent with its workspace, set the `LINEAR_API_KEY` Secret, configure `write_teams`, and grant caller ACLs. [Deployment instructions](../../docs/agents/linear.md#installing-it)
+
+## Telegram inline buttons
+
+- ✅ TGB1 added [inline buttons](../../docs/agents/telegram.md#buttons) to Telegram posts. Landed at `791d17ea`. Readers `#ab-w1c` (`6d0bf443f`) and `#ab-qa2` (`7e45459bc`).
+  - Fake Bot API checks covered button limits, routing to the posting session, listed-user and `anyone: true` permissions, stale links, forged callback data, and polling for callback queries.
+  - Repeat, concurrent and redelivered taps sent once per post. Every tap received one answer. An uncertain send closed the keyboard and prevented another send.
+  - Mutant patches and failing assertions were recorded in `tmp/tg-buttons-mutants/`. Tests made no live send.
