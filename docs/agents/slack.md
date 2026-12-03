@@ -224,6 +224,7 @@ Order, tags, seven-day thread links, `anyone` and `drop` follow [Telegram's repl
 - Only DMs, mentions of the bot and mapped session threads enter routing; ordinary channel chatter gets no reply.
 - A reply in a thread whose link expired or was evicted gets “route expired or evicted; use #tag”. Once a large eviction has forgotten that link, a reply there that is not a DM or a mention is ignored, never routed.
 - Subscriptions keep their own filters, independent of `users` and routing.
+- If a session send may have arrived before its answer was lost, routing logs the uncertain delivery and moves on. Other transient routing failures are tried up to three times.
 - `{"handler":"drop"}` on a channel also discards its subscriptions; `post` still works.
 - An unresolved channel name is logged and skipped, then looked up again after a minute; other channels keep working.
 

@@ -1,6 +1,7 @@
 // Slack-specific intake, deduplication, routing and self-echo suppression.
 // Shared subscriptions own filtering, admission and one-shot send accounting.
 import type { ChatSubscriptions } from "../shared/subscription-port.ts";
+import { SendUncertain } from "../shared/router.ts";
 const queueMax = Number(process.env.SLACK_AGENT_QUEUE ?? "1000");
 const dedupMax = 1000;
 const forwardedSubtypes = new Set([undefined, "thread_broadcast", "bot_message"]);
@@ -105,8 +106,10 @@ export class Forwarder {
         catch (error) {
           const status = (error as { status?: number })?.status;
           const refused = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
-          if (refused || attempt === 3) {
-            this.deps.log(`routing: message ${channel}:${event.ts}: ${refused ? "delivery refused" : "handling failed after 3 attempts"}; moving on`);
+          const uncertain = error instanceof SendUncertain;
+          if (uncertain || refused || attempt === 3) {
+            const reason = uncertain ? "delivery uncertain; not sent again" : refused ? "delivery refused" : "handling failed after 3 attempts";
+            this.deps.log(`routing: message ${channel}:${event.ts}: ${reason}; moving on`);
             break;
           }
           await Bun.sleep(attempt * 250);

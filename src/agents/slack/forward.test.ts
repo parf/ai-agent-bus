@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { BusUnreachable, UncertainOutcome } from "../../clients/typescript/src/index.js";
+import { SlackRouter } from "./routing.ts";
 process.env.SLACK_AGENT_QUEUE = "3";
 // A distinct module instance pins this fixture even if J22 imported the default first.
 const { Forwarder, identityGiveMs, identityRetry } = await import("./forward.ts?queue-fixture");
@@ -96,6 +98,36 @@ test("pre-send routing failures retry boundedly without retrying subscription co
   const x = fixture({ route: async () => { attempts++; throw Error("unavailable"); } });
   x.f.admit(event(), "routing"); await x.f.stop(2000); expect(attempts).toBe(3); expect(x.sent).toEqual(["x"]);
 });
+
+for (const { label, where, error, routes, sends, reason } of [
+  { label: "uncertain send", where: "send", error: new UncertainOutcome("the bus reply was lost"),
+    routes: 1, sends: 1, reason: "delivery uncertain; not sent again" },
+  { label: "unreachable send", where: "send", error: new BusUnreachable("no daemon"),
+    routes: 3, sends: 3, reason: "handling failed after 3 attempts" },
+  { label: "uncertain pre-send write", where: "set", error: new UncertainOutcome("the KV reply was lost"),
+    routes: 3, sends: 0, reason: "handling failed after 3 attempts" },
+]) {
+  test(`Slack routes a message with an ${label}`, async () => {
+    let attempts = 0;
+    let sendAttempts = 0;
+    const router = new SlackRouter({
+      self: "#slack@t",
+      config: async () => ({ enabled: true, tags: { pinned: "#session@t" }, users: { U1: "Ada" }, route: "#session@t" }),
+      get: async () => undefined,
+      set: async () => { if (where === "set") throw error; },
+      send: async () => { sendAttempts++; throw error; },
+      tell: async () => "0.0",
+      log: () => {},
+    });
+    const x = fixture({ route: async (message: ReturnType<typeof event>) => { attempts++; return router.event(message); } });
+    x.f.admit(event("hello", { channel_type: "im", ts: "12.34" }), "route-fixture");
+    await x.f.stop(2000);
+    expect(attempts).toBe(routes);
+    expect(sendAttempts).toBe(sends);
+    expect(x.logs).toEqual([`routing: message C1:12.34: ${reason}; moving on`]);
+    expect(x.sent).toEqual(["hello"]);
+  });
+}
 
 test("stop is bounded, closes shared workers and refuses further intake", async () => {
   let closed = 0;
