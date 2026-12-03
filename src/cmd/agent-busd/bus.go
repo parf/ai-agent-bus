@@ -37,6 +37,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/signature/sshkeygen"
 	"github.com/parf/ai-agent-bus/internal/tlsdir"
+	"github.com/parf/ai-agent-bus/internal/upstream"
 )
 
 func runBus(c config) {
@@ -142,6 +143,11 @@ func runBus(c config) {
 	if err := configureDirectories(bus, c.vouch, github.New()); err != nil {
 		fatal("%v", err)
 	}
+	// The daemon's one long-lived outbound connection per usable mount
+	// (Plans/R1.0-Release/federation.md): core says which, the adapter dials
+	// them, and nothing else. Closed at stop, after the listeners.
+	mounts := upstream.New(upstream.Options{Report: logs.Report})
+	bus.Upstream(mounts)
 	face := api.New(bus, tokens, owner)
 	face.RecordBackups(backup.DefaultDirectory)
 	face.Journal(logs)
@@ -285,6 +291,7 @@ func runBus(c config) {
 	// snapshot and the last reply. See docs/04-messaging.md#durability.
 	// The sockets themselves are the supervisor's to remove.
 	// FlushEvents reports one warning with the unsaved ring count on failure.
+	mounts.Close()
 	_ = bus.FlushEvents()
 	save(true)
 	log.Print("bus stopped")

@@ -556,13 +556,13 @@ ok_exit "release-verify.sh fails an unstamped binary, an altered version, a miss
 # empty. See src/MODULES.md#the-rule.
 sec "the layers hold"
 is_empty "core never imports an adapter" \
-  "$(go list -deps ./internal/core ./internal/auth ./internal/ports | grep -E 'internal/(store|dump|directory|signature|journal)')"
+  "$(go list -deps ./internal/core ./internal/auth ./internal/ports | grep -E 'internal/(store|dump|directory|signature|journal|upstream)')"
 is_empty "nor does a face" \
-  "$(go list -deps ./internal/api ./cmd/agent-bus ./cmd/agent-bus-setup ./cmd/agent-bus-admin | grep -E 'internal/(store|dump|directory|signature|journal)')"
+  "$(go list -deps ./internal/api ./cmd/agent-bus ./cmd/agent-bus-setup ./cmd/agent-bus-admin | grep -E 'internal/(store|dump|directory|signature|journal|upstream)')"
 is_empty "and a port names no outside world of its own" \
   "$(go list -f '{{join .Imports "\n"}}' ./internal/ports 2>&1 | grep -E '^(os|net|net/http|os/exec|database/sql)$')"
 has "while the process that assembles them holds the ones that persist" \
-  "$(go list -deps ./cmd/agent-busd | grep -E 'internal/(store|dump|directory|signature|journal)' | tr '\n' ' ')" 'internal/directory/file .*internal/directory/github .*internal/journal .*internal/signature/sshkeygen .*internal/store/sqlite'
+  "$(go list -deps ./cmd/agent-busd | grep -E 'internal/(store|dump|directory|signature|journal|upstream)' | tr '\n' ' ')" 'internal/directory/file .*internal/directory/github .*internal/journal .*internal/signature/sshkeygen .*internal/store/sqlite .*internal/upstream'
 has "and core is what asks for it" \
   "$(go list -f '{{join .Imports "\n"}}' ./internal/auth 2>&1)" 'internal/ports'
 sec "the fixture harness checks"
