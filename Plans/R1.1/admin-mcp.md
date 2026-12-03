@@ -83,6 +83,7 @@ The owner, 2026-12-03: the Web Face and the admin MCP share one capability list 
 - Ask AI's proposal actions also come from the list ([Ask AI uses it](#ask-ai-uses-it)).
 - Every core operation the list does not expose is listed with its reason, for example messaging, which the MCP face serves.
 - Capabilities that share a route and differ in danger are told apart by `marks`, body fields applied in one place both faces call, so a plain save cannot deactivate or transfer.
+- A plain capability `deny`s each lifecycle field its route's handler would act on (`status`, `owner`, `rotate`), even when the destructive capability that owns the field sits on another route, as `user.save` on `/user` and `user.deactivate` on `/user/state` do. Rotating a credential is `credential.rotate`, destructive; `credential.issue` only issues. AM3b replaces deny lists with allow lists, so the next lifecycle field fails closed.
 
 ### How drift is caught
 
@@ -118,8 +119,9 @@ The owner, 2026-12-03: [Ask AI](ai-setup.md#web-face-chat) does admin work throu
 | AM1 | AM1a establishes the shared capability list. Add its drift check, draw the Web Face's admin forms from the list and make the runner's verbs one table |
 | AM2 | The server with read tools: health, records, people, runners and mounts. Every request carries a token. It binds to loopback |
 | AM3 | Change tools. A destructive tool needs a recheck, as the Web Face's danger zone does |
+| AM3b | Allow lists: each plain capability names the body fields it sends, default-deny, checked against the daemon's named request types |
 | AM4 | The five [skills](#skills) |
-| AM5 | The [listener](#shape), setup and the unit, and each client's setup, verified on that client |
+| AM5 | The [listener](#shape), setup and the unit, and each client's setup, verified on that client. AM3b lands first: no MCP unit ships without it |
 | T-73 S3.2 | Team 1, after AM3: [Ask AI uses it](#ask-ai-uses-it) |
 
 ## Acceptance

@@ -81,7 +81,9 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - AM1b: the runner dispatches from one verb table, and both help surfaces are checked against it.
   - AM1c: the Web Face's admin forms and reads take their route or verb from the list, and a test fails on a capability it offers with no form, or a form outside the list. A destructive capability needs its danger zone's `danger=1`. The runner's `read` and `write` are Web-Face-only capabilities; `runner.install`, `credential.issue` and `mount.*` are MCP-only. The packaged tree carries the list beside `VERSION`. The runner leg checks every verb in the runner's verb table both ways, and its refusal is built from that table.
   - AM2: `agent-bus-ts admin-mcp` serves a read tool for every `aiOffered` read capability, each request as its bearer token's caller, on loopback only.
-  - AM3: a change tool for every other `aiOffered` capability, so every one has a tool; a destructive tool needs its target's name in `confirm`; `marks` tell apart a shared route's capabilities in both faces; each change both faces offer is checked for parity.
+  - AM3: a change tool for every other `aiOffered` capability, so every one has a tool; a destructive tool needs its target's name in `confirm`; `marks` tell apart a shared route's capabilities in both faces; each change both faces offer is checked for parity. A plain capability `deny`s the lifecycle fields its handler would act on (`status`, `owner`, `rotate`), even when the owning destructive capability is on another route, so `user.save` cannot deactivate; `credential.rotate` is destructive and `credential.issue` refuses `rotate`.
+  - ☐ AM3b: allow lists (default-deny body fields per non-destructive capability) plus the drift check against named request types; reason: a deny list misses the next lifecycle field.
+  - ☐ AM5: the listener, setup, the unit and each client's setup. Gate: AM3b lands first; no MCP unit ships without it.
   - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
 
 ## Web Face AI chat
