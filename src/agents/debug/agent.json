@@ -1,7 +1,7 @@
 {
   "description": "Find out whether messages arrive and agents can work. Check replies, permissions and runner health with bounded probes. Start with ping; use doctor for a health summary and sandbox for observed restrictions.",
-  "version": "1.0.4",
-  "released": "2026-11-17",
+  "version": "1.0.5",
+  "released": "2026-12-03",
   "command": "./debug.py",
   "form": "args",
   "processes": 1,

@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.3
+
+Stops forwarding retries when the send outcome is uncertain and ships the updated shared reply router.
+
 ## 1.0.2
 
 A new picture in its own vivid colors.

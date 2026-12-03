@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.12 — 2026-12-03
+
+Adds Linear, Telegram inline buttons, Fetch metadata and conditional requests, IMAP sender filtering, and FileScan confirmations and replay fixes. Updates Python metadata and the shared name and routing helpers.
+
 ## 1.0.11 — 2026-11-17
 
 filescan 1.0.5 and rag 0.4.7: wiki RAG fixes J131–J134, J138; dbsync 1.0.5 ships the shared delivery change.

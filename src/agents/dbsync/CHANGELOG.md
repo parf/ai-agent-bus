@@ -1,5 +1,9 @@
 # dbsync changelog
 
+## 1.0.6
+
+Ships the shared FileScan confirmation, settle and name handling updates. Agent help omits an empty version.
+
 ## 1.0.5
 
 Internal only: the delivery code it shares with filescan changed; dbsync behaves as before.

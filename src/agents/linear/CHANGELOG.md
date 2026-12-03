@@ -1,5 +1,9 @@
 # Linear changelog
 
+## 1.0.1
+
+Adds workspace-checked, paginated Linear reads and team-scoped writes. Reports a rate limit, an unknown issue, and an uncertain write outcome explicitly.
+
 ## 1.0.0 — 2026-12-03
 
 - Read and search issues and comments, with paginated teams, statuses, labels, projects and users.

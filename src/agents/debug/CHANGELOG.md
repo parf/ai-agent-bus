@@ -1,5 +1,9 @@
 # debug changelog
 
+## 1.0.5
+
+Refreshes packaging helpers and omits an empty version from agent help.
+
 ## 1.0.4
 
 Its bundled Python client waits at the bus for a reply or the next message instead of polling.

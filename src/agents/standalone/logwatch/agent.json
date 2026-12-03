@@ -1,7 +1,7 @@
 {
   "description": "Find useful events without reading every host log. Review retained lines, search them or forward new matches. Start with sources and tail; marks and retained history are lost on restart.",
-  "version": "1.0.2",
-  "released": "2026-11-12",
+  "version": "1.0.3",
+  "released": "2026-12-03",
   "tags": [
     "ops"
   ],

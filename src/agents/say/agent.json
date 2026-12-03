@@ -1,7 +1,7 @@
 {
   "description": "Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name; devices picks the speaker.",
-  "version": "1.0.1",
-  "released": "2026-11-24",
+  "version": "1.0.2",
+  "released": "2026-12-03",
   "command": "./say.py",
   "form": "json",
   "processes": "0..1",

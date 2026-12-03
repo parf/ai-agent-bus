@@ -1,7 +1,7 @@
 {
   "description": "Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.",
-  "version": "1.0.0",
-  "released": "2026-11-24",
+  "version": "1.0.1",
+  "released": "2026-12-03",
   "command": "./tts.py",
   "form": "json",
   "processes": "0..3",

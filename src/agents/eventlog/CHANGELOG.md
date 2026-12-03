@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.5
+
+Agent help omits an empty version, and shared subscription names accept one mount prefix.
+
 ## 1.0.4
 
 Its bundled Python client waits at the bus for a reply or the next message instead of polling.

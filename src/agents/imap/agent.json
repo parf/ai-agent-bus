@@ -1,7 +1,7 @@
 {
   "description": "Read your mail from a private cache without giving callers the mailbox password. Sync, list, search and read mail, set Seen status, and subscribe an agent to new mail. Start with sync, then list.",
-  "version": "1.0.4",
-  "released": "2026-11-17",
+  "version": "1.0.5",
+  "released": "2026-12-03",
   "command": "./imap.py",
   "form": "args",
   "serves": "itself",

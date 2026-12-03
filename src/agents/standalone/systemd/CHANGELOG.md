@@ -1,5 +1,9 @@
 # systemd changelog
 
+## 1.0.3
+
+Agent help omits an empty version.
+
 ## 1.0.2
 
 A new picture in its own vivid colors.

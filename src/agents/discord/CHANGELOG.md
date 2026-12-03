@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.3
+
+Ships updated shared media, reply routing and mount-prefixed names.
+
 ## 1.0.2
 
 A new picture in its own vivid colors.

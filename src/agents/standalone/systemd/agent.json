@@ -1,7 +1,7 @@
 {
   "description": "Find service failures and control the services this instance permits. Inspect status and logs, then start, stop or reload a selected unit. Start with failed or status; changes stay within the configured scope and require the appropriate role.",
-  "version": "1.0.2",
-  "released": "2026-11-12",
+  "version": "1.0.3",
+  "released": "2026-12-03",
   "tags": [
     "ops",
     "systemd"

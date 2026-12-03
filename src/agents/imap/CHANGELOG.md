@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.5
+
+Folder subscriptions can filter by From address or domain and count rejected mail.
+
 ## 1.0.4
 
 Its bundled Python client waits at the bus for a reply or the next message instead of polling.

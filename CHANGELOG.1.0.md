@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.62 — 2026-12-03
+
+Agent inbox reads are restricted to their agent, Owner and Maintainers. Adds mounted federation calls and listing, macOS socket discovery, CLI inbox controls and safer checkout setup upgrades. Ask AI runner activation follows separately.
+
 ## 1.0.61 — 2026-11-17
 
 FileScan sends a new subscription and a backlog at once and lets a refused file step aside; RAG names the missing field, the fix or the provider reason in its refusals; a scheduled firing carries its creator's current roles; the user runner retries instead of giving up at boot.

@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.6
+
+Adds confirms subscriptions and gives RAG its own delivery waits. Settles ambiguous delivery and continues replay when a large call finishes.
+
 ## 1.0.5
 
 A new subscription and a backlog are delivered at once, and a file the subscriber refuses steps aside instead of holding up the rest.

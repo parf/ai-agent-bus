@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.3
+
+JSON posts accept inline buttons. A tap reaches the posting session as a reply, the first accepted choice replaces the buttons, and uncertain sends are not retried.
+
 ## 1.0.2
 
 A new picture in its own vivid colors.

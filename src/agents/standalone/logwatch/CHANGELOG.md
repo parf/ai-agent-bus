@@ -1,5 +1,9 @@
 # logwatch changelog
 
+## 1.0.3
+
+Ships shared subscription name handling and omits an empty version from agent help.
+
 ## 1.0.2
 
 A new picture in its own vivid colors.

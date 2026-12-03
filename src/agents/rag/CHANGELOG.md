@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.9
+
+Packages the large-document path for inline documents over eight chunks, matching classify to upsert, and omits an empty version from help.
+
 ## 0.4.8
 
 Inline `upsert` uses batched storage when a document needs more than eight chunks. `classify` uses the same chunk limit as `upsert`, up to 256 chunks.

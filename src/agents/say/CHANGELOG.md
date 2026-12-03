@@ -1,5 +1,9 @@
 # say changelog
 
+## 1.0.2
+
+Plays named or supplied sounds on the configured output device and can speak with a named voice.
+
 ## 1.0.1
 
 - `devices` lists the audio outputs; Configuration `device` plays on one of them, through `pw-play --target` or `paplay --device`.
