@@ -14,7 +14,11 @@ var sessionKeys = []string{"AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR"
 // the private file the launcher rewrites on a rename, while the environment it
 // started with keeps the old identity. When the variable is set, the file alone
 // decides: a key it lacks is unset, and a file that cannot be read refuses the
-// call rather than fall back to that stale identity
+// call rather than fall back to that stale identity. The file's token is for
+// the file's bus alone, and a rename never moves the bus: a call naming any
+// other address, by --addr or AGENT_BUS_ADDR, is refused before anything is
+// sent. The comparison is of the strings as given, so another spelling of the
+// same bus is refused too, and the refusal shows both
 // (docs/06-launchers.md#the-sessions-shell-after-a-rename).
 func loadSessionFile() error {
 	path := os.Getenv("AGENT_BUS_SESSION_FILE")
@@ -29,6 +33,14 @@ func loadSessionFile() error {
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s is not a session file: %v", path, err)
 	}
+	bus, _ := env["AGENT_BUS_ADDR"].(string)
+	named, by := cliAddress, "--addr"
+	if named == "" {
+		named, by = os.Getenv("AGENT_BUS_ADDR"), "AGENT_BUS_ADDR"
+	}
+	if named != bus {
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: %s, but %s; nothing was sent. For another bus or identity: env -u AGENT_BUS_SESSION_FILE agent-bus …", path, sessionBus(bus), namedBus(by, named))
+	}
 	for _, key := range sessionKeys {
 		if v, ok := env[key].(string); ok && v != "" {
 			os.Setenv(key, v)
@@ -37,4 +49,20 @@ func loadSessionFile() error {
 		}
 	}
 	return nil
+}
+
+// sessionBus says which bus the session file names, its address as written.
+func sessionBus(addr string) string {
+	if addr == "" {
+		return "the session file names no address (the local socket)"
+	}
+	return fmt.Sprintf("the session's bus is %q", addr)
+}
+
+// namedBus says which bus the call names and by what, its address as given.
+func namedBus(by, addr string) string {
+	if addr == "" {
+		return by + " is unset (the local socket)"
+	}
+	return fmt.Sprintf("%s is %q", by, addr)
 }

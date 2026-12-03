@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -44,7 +45,8 @@ type seenTokens struct {
 }
 
 // sessionFileRun writes file (when given) with $SERVER as the fixture's address,
-// then runs `agent-bus status` with env.
+// then runs `agent-bus status` with env, whose AGENT_BUS_ADDR is $SERVER
+// unless env gives it; an empty value leaves it unset.
 func sessionFileRun(t *testing.T, path string, file map[string]string, env map[string]string) (*seenTokens, string, error) {
 	t.Helper()
 	seen := &seenTokens{}
@@ -71,9 +73,14 @@ func sessionFileRun(t *testing.T, path string, file map[string]string, env map[s
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "AB_SESSION_FILE_FIXTURE=1", "AGENT_BUS_ADDR="+server.URL)
+	cmd.Env = append(cmd.Env, "AB_SESSION_FILE_FIXTURE=1")
+	if _, given := env["AGENT_BUS_ADDR"]; !given {
+		cmd.Env = append(cmd.Env, "AGENT_BUS_ADDR="+server.URL)
+	}
 	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+		if v != "" {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 	out, err := cmd.CombinedOutput()
 	return seen, string(out), err
@@ -117,10 +124,11 @@ func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 	}
 }
 
-// A key the file lacks is the environment's stale value too: never used. With
-// only a token in the file, the CLI finds its bus as if no address were set
-// (here a socket under XDG_RUNTIME_DIR), not at the env's old AGENT_BUS_ADDR.
-func TestASessionFileWithoutAnAddressDropsTheEnvironmentsAddressAndPin(t *testing.T) {
+// A session file without an address is a session on the local socket: with
+// only a token in the file and no address named, the CLI finds its bus as if
+// no address were set (here a socket under XDG_RUNTIME_DIR), and the
+// environment's stale pin and name are never used.
+func TestASessionFileWithoutAnAddressFindsTheLocalSocket(t *testing.T) {
 	// A test's umask is process-wide. Keep it through fixture creation
 	// in this serial test and restore it before starting the child.
 	previous := syscall.Umask(0o002)
@@ -166,17 +174,12 @@ func TestASessionFileWithoutAnAddressDropsTheEnvironmentsAddressAndPin(t *testin
 	local.Start()
 	defer local.Close()
 	file := filepath.Join(t.TempDir(), "bus-env.json")
-	stale, out, err := sessionFileRun(t, file,
+	_, out, err := sessionFileRun(t, file,
 		map[string]string{"AGENT_BUS_TOKEN": "token-after-rename"},
-		map[string]string{"AGENT_BUS_SESSION_FILE": file, "XDG_RUNTIME_DIR": runtime,
+		map[string]string{"AGENT_BUS_SESSION_FILE": file, "XDG_RUNTIME_DIR": runtime, "AGENT_BUS_ADDR": "",
 			"AGENT_BUS_TLS_FINGERPRINT": "sha256:stale", "AGENT_BUS_NAME": "#claude/old@h"})
 	if err != nil {
 		t.Fatalf("the private XDG fixture must be selected under umask 002: %v\n%s", err, out)
-	}
-	stale.Lock()
-	defer stale.Unlock()
-	if len(stale.tokens) != 0 {
-		t.Fatalf("the CLI used the environment's stale AGENT_BUS_ADDR: %q", stale.tokens)
 	}
 	found.Lock()
 	defer found.Unlock()
@@ -186,7 +189,8 @@ func TestASessionFileWithoutAnAddressDropsTheEnvironmentsAddressAndPin(t *testin
 }
 
 // TestASessionFileLeavesNoKeyItLacks: the Unix-socket case above cannot see
-// the pin, which only an https address reads, so assert the environment.
+// the pin, which only an https address reads, so assert the environment. The
+// address is unset on both sides, as in a session on the local socket.
 func TestASessionFileLeavesNoKeyItLacks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bus-env.json")
 	if err := os.WriteFile(path, []byte(`{"AGENT_BUS_TOKEN":"file-token"}`), 0o600); err != nil {
@@ -196,6 +200,7 @@ func TestASessionFileLeavesNoKeyItLacks(t *testing.T) {
 	for _, key := range sessionKeys {
 		t.Setenv(key, "stale-"+key)
 	}
+	os.Unsetenv("AGENT_BUS_ADDR")
 	if err := loadSessionFile(); err != nil {
 		t.Fatal(err)
 	}
@@ -243,4 +248,124 @@ func TestHelpAnswersBeforeAnUnreadableSessionFile(t *testing.T) {
 			t.Errorf("%q: want the session-file refusal, got err=%v\n%s", c.args, err, out)
 		}
 	}
+}
+
+// countingServer answers as a bus and counts every request it is sent, the
+// /identity probe included, by the token each carried.
+func countingServer(t *testing.T) (*httptest.Server, *seenTokens) {
+	t.Helper()
+	seen := &seenTokens{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.Lock()
+		seen.tokens = append(seen.tokens, r.Header.Get("X-Agent-Bus-Token"))
+		seen.Unlock()
+		if r.URL.Path == "/identity" {
+			io.WriteString(w, `{"protocol":1,"protocol_min":1}`)
+			return
+		}
+		w.Write([]byte(`{"you":"whoever"}`))
+	}))
+	t.Cleanup(server.Close)
+	return server, seen
+}
+
+// cliRun runs the real CLI entry with args and env alone: none of this
+// shell's AGENT_BUS_* reaches it.
+func cliRun(t *testing.T, env map[string]string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSessionFileMainFixture$")
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "AGENT_BUS_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "AB_SESSION_FILE_FIXTURE=1", "AB_SESSION_FILE_ARGS="+strings.Join(args, "\x1f"))
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// writeSession writes a launcher's session file with the given keys.
+func writeSession(t *testing.T, keys map[string]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "bus-env.json")
+	data, _ := json.Marshal(keys)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// noneSent fails when any request reached a server: the session's token goes
+// nowhere before the refusal.
+func noneSent(t *testing.T, servers map[string]*seenTokens) {
+	t.Helper()
+	for name, seen := range servers {
+		seen.Lock()
+		if len(seen.tokens) != 0 {
+			t.Errorf("%s was sent %d requests", name, len(seen.tokens))
+		}
+		seen.Unlock()
+	}
+}
+
+// J166: the session file's token is for the session's bus alone. A call that
+// names another, by AGENT_BUS_ADDR or --addr, on any verb, or no address
+// where the file names one, is refused before any request, and says both.
+func TestACallNamingAnotherBusThanTheSessionsIsRefused(t *testing.T) {
+	session, toSession := countingServer(t)
+	other, toOther := countingServer(t)
+	onSocket := writeSession(t, map[string]string{"AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#claude/s@h"})
+	onServer := writeSession(t, map[string]string{"AGENT_BUS_ADDR": session.URL, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#claude/s@h"})
+	busIs := `the session's bus is "` + session.URL + `"`
+	for _, c := range []struct {
+		why, file string
+		env       map[string]string
+		args      []string
+		said      []string
+	}{
+		{"AGENT_BUS_ADDR names another bus", onServer, map[string]string{"AGENT_BUS_ADDR": other.URL, "AGENT_BUS_TOKEN": "other-token"}, []string{"status"},
+			[]string{busIs, `AGENT_BUS_ADDR is "` + other.URL + `"`}},
+		{"--addr names another bus", onServer, map[string]string{"AGENT_BUS_ADDR": session.URL}, []string{"--addr=" + other.URL, "status"},
+			[]string{busIs, `--addr is "` + other.URL + `"`}},
+		{"--addr names another bus for a token", onServer, map[string]string{"AGENT_BUS_ADDR": session.URL}, []string{"--addr", other.URL, "token", "someone@h"},
+			[]string{busIs, `--addr is "` + other.URL + `"`}},
+		{"no address where the file names one", onServer, nil, []string{"send", "#x@h", "hi"},
+			[]string{busIs, "AGENT_BUS_ADDR is unset (the local socket)"}},
+		{"an address where the file names none", onSocket, map[string]string{"AGENT_BUS_ADDR": other.URL}, []string{"status"},
+			[]string{"the session file names no address (the local socket)", `AGENT_BUS_ADDR is "` + other.URL + `"`}},
+	} {
+		env := map[string]string{"AGENT_BUS_SESSION_FILE": c.file}
+		for k, v := range c.env {
+			env[k] = v
+		}
+		out, err := cliRun(t, env, c.args...)
+		if err == nil {
+			t.Errorf("%s: not refused:\n%s", c.why, out)
+			continue
+		}
+		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent", "env -u AGENT_BUS_SESSION_FILE") {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: the refusal does not say %q:\n%s", c.why, want, out)
+			}
+		}
+	}
+	noneSent(t, map[string]*seenTokens{"the session's bus": toSession, "the other bus": toOther})
+}
+
+// The addresses are compared as written: another spelling of the session's
+// own bus is refused on purpose, fail-safe, and the refusal shows both as
+// given, so the difference can be seen.
+func TestAnotherSpellingOfTheSessionsBusIsRefusedToo(t *testing.T) {
+	session, toSession := countingServer(t)
+	file := writeSession(t, map[string]string{"AGENT_BUS_ADDR": session.URL, "AGENT_BUS_TOKEN": "session-token"})
+	for _, spelled := range []string{session.URL + "/", strings.Replace(session.URL, "http://", "HTTP://", 1)} {
+		out, err := cliRun(t, map[string]string{"AGENT_BUS_SESSION_FILE": file, "AGENT_BUS_ADDR": spelled}, "status")
+		if err == nil || !strings.Contains(out, fmt.Sprintf("the session's bus is %q, but AGENT_BUS_ADDR is %q", session.URL, spelled)) {
+			t.Errorf("%q: want a refusal showing both addresses as given, got %v:\n%s", spelled, err, out)
+		}
+	}
+	noneSent(t, map[string]*seenTokens{"the session's bus": toSession})
 }
