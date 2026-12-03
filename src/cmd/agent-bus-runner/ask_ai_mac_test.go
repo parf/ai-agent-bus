@@ -330,7 +330,11 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 			}
 		}},
 		{"a working directory others can read", "could not empty its working directory", func() func() {
-			if err := os.Mkdir(workdir, 0755); err != nil {
+			if err := os.Mkdir(workdir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			// Make the directory readable by others even under a private umask.
+			if err := os.Chmod(workdir, 0755); err != nil {
 				t.Fatal(err)
 			}
 			askAISinkFile(t, filepath.Join(workdir, "theirs"), "kept")
