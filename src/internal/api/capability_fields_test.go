@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -73,6 +74,10 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 			}
 		}
 	}
+	// Everything in the package that reads a request body, directly or
+	// through another: a handler that decodes through any of them, beside
+	// its one s.read, would accept a second shape the check never reads.
+	bodyReaders := readersOf(files)
 	spell := func(e ast.Expr) string {
 		var b strings.Builder
 		printer.Fprint(&b, fset, e)
@@ -115,6 +120,27 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 			out[route] = "handler " + handler + " decodes no body"
 			fn := methods[handler]
 			decls := map[string]ast.Expr{}
+			reads := 0
+			var indirect []string
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CallExpr:
+					if name := callee(x); name == "m:read" || name == "m:readStrict" {
+						reads++
+					} else if bodyReaders[name] {
+						indirect = append(indirect, strings.TrimPrefix(strings.TrimPrefix(name, "m:"), "f:"))
+					}
+				case *ast.SelectorExpr:
+					if x.Sel.Name == "Body" {
+						indirect = append(indirect, "the request's Body")
+					}
+				}
+				return true
+			})
+			if reads > 1 || len(indirect) > 0 {
+				out[route] = fmt.Sprintf("handler %s decodes %d times directly and through %v; it must decode once, with s.read", handler, reads, indirect)
+				return true
+			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if vs, ok := n.(*ast.ValueSpec); ok && vs.Type != nil {
 					for _, name := range vs.Names {
@@ -150,6 +176,64 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 		})
 	}
 	return out
+}
+
+// callee names what a call calls: "m:x" for a method value s.x, "f:x" for
+// a package function x, "" otherwise.
+func callee(c *ast.CallExpr) string {
+	switch f := c.Fun.(type) {
+	case *ast.Ident:
+		return "f:" + f.Name
+	case *ast.SelectorExpr:
+		if id, ok := f.X.(*ast.Ident); ok && id.Name == "s" {
+			return "m:" + f.Sel.Name
+		}
+		if id, ok := f.X.(*ast.Ident); ok && (id.Name == "json" || id.Name == "jsonshape") {
+			return "p:" + id.Name + "." + f.Sel.Name
+		}
+	}
+	return ""
+}
+
+// readersOf is every function and method of the package that reads a
+// request body: it touches a Body, decodes JSON, or calls one that does.
+func readersOf(files []*ast.File) map[string]bool {
+	readers := map[string]bool{"p:json.NewDecoder": true, "p:json.Unmarshal": true, "p:jsonshape.Decode": true}
+	calls := map[string][]string{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			name := "f:" + fn.Name.Name
+			if fn.Recv != nil {
+				name = "m:" + fn.Name.Name
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CallExpr:
+					if c := callee(x); c != "" {
+						calls[name] = append(calls[name], c)
+					}
+				case *ast.SelectorExpr:
+					if x.Sel.Name == "Body" {
+						readers[name] = true
+					}
+				}
+				return true
+			})
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for name, callees := range calls {
+			if !readers[name] && slices.ContainsFunc(callees, func(c string) bool { return readers[c] }) {
+				readers[name], changed = true, true
+			}
+		}
+	}
+	return readers
 }
 
 func isStruct(e ast.Expr) bool { _, ok := e.(*ast.StructType); return ok }
@@ -315,7 +399,24 @@ func (s *Server) anon(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Name string }
 	if s.read(w, r, &in) {}
 }
-func (s *Server) routes(mux *http.ServeMux) { mux.HandleFunc("POST /fixture", g(s.audited("x", s.anon))) }
+type oneRequest struct{ Name string }
+func (s *Server) twice(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {}
+	var again oneRequest
+	if s.read(w, r, &again) {}
+}
+func (s *Server) helped(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {}
+	s.extra(r)
+}
+func (s *Server) extra(r *http.Request) { decodeRequest(r.Body, nil) }
+func (s *Server) routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /fixture", g(s.audited("x", s.anon)))
+	mux.HandleFunc("POST /twice", g(s.twice))
+	mux.HandleFunc("POST /helped", g(s.helped))
+}
 `
 	if err := os.WriteFile(filepath.Join(dir, "fixture.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -323,5 +424,13 @@ func (s *Server) routes(mux *http.ServeMux) { mux.HandleFunc("POST /fixture", g(
 	bodies := routeBodies(t, dir)
 	if got := bodies["POST /fixture"]; got != "handler anon decodes an anonymous struct; name it" {
 		t.Errorf("an anonymous request struct was read as %q", got)
+	}
+	// One decode, with s.read: a second one, or a helper that reads the
+	// body too, would accept a shape the check never reads.
+	if got := bodies["POST /twice"]; got != "handler twice decodes 2 times directly and through []; it must decode once, with s.read" {
+		t.Errorf("a handler decoding twice was read as %q", got)
+	}
+	if got := bodies["POST /helped"]; got != "handler helped decodes 1 times directly and through [extra]; it must decode once, with s.read" {
+		t.Errorf("a handler decoding through a helper was read as %q", got)
 	}
 }
