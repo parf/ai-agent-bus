@@ -6,6 +6,7 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -34,7 +35,8 @@ const HeaderToken = "X-Agent-Bus-Token"
 // the token and brings what the mount shows.
 const probePath = "/ls"
 
-// maxListing bounds what a probe reads of a remote's listing.
+// maxListing bounds what a probe reads of a remote's listing, unless the
+// mount sets its own (ports.Mount.MaxBytes).
 const maxListing = 8 << 20
 
 // Options tunes an Upstream; a zero field takes its default.
@@ -403,11 +405,25 @@ func (u *Upstream) probe(ctx context.Context, l *link) ([]ports.Listed, failure)
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return nil, failure(fmt.Sprintf("http %d", resp.StatusCode))
 	}
-	var recs []listed
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxListing)).Decode(&recs); err != nil {
+	// One JSON array and nothing after it, read whole within the cap: a
+	// listing cut short, over the cap, null or followed by more is refused
+	// whole, never read in part.
+	limit := l.m.MaxBytes
+	if limit <= 0 {
+		limit = maxListing
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil {
 		if timedOut(err) {
 			return nil, failTimeout
 		}
+		return nil, failListing
+	}
+	if len(body) > limit {
+		return nil, failure(fmt.Sprintf("listing over %d bytes", limit))
+	}
+	var recs []listed
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("[")) || json.Unmarshal(body, &recs) != nil {
 		return nil, failListing
 	}
 	out := make([]ports.Listed, len(recs))

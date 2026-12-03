@@ -18,7 +18,7 @@
 ## The mount record
 
 - Only the daemon Owner creates a mount ([RD204](DECISIONS.md#recorded-decisions)). Whoever creates one picks an address the daemon connects to, and a prefix is a name everyone on this bus sees.
-- A mount is a service record named `mount/<prefix>`, with protocol `agent-bus`. Its address is the remote's `https://` address: a host, with no user, query or fragment, and the daemon dials that host alone. Its Configuration holds the remote's certificate pin and the [long-name aliases](#names). Its Secret holds the remote user's token.
+- A mount is a service record named `mount/<prefix>`, with protocol `agent-bus`. Its address is the remote's `https://` address: a host, with no user, query or fragment, and the daemon dials that host alone. Its Configuration holds the remote's certificate pin, the [long-name aliases](#names) and the [listing limits](#first-wave). Its Secret holds the remote user's token.
 - It needs no new record kind: a service record already carries an address, a protocol and a secret ([what a service is](../../docs/03-records-service.md#what-a-service-is)).
 
 ## Names
@@ -38,6 +38,7 @@
 
 - **Shown:** remote agents and queues. Remote users and groups are not listed yet, because a user record must be its own User's and a group's name takes no prefix ([FUTURE](FUTURE.md#mounted-users-and-groups)). Services, pub/subs and resources are not mounted. The journal says what a listing leaves out, by kind and count.
 - **Offline:** a mounted record shows `readers` 0 whenever its mount cannot vouch for it: the connection is down, the listing no longer names it, or the mount is invalid or gone. The mount record's own state goes to the journal only.
+- **Limits:** the mount's Configuration bounds its listing, each key a positive whole number the daemon Owner may raise: `max_rows` records in one listing (1000), `max_descr` bytes of one description (1024), `max_records` mounted records, departed ones included (1000), and `max_listing_bytes` of one listing (8 MiB). A listing over any of them, or one that is not a single JSON array, is refused whole and journalled by count.
 - **Host:** a mount's host is written in ASCII, `xn--…` for an internationalized name; any other is refused.
 - **Backups:** a record export leaves mounted records out, and the journal says how many; the mount's listing brings them back, and an import refuses one.
 

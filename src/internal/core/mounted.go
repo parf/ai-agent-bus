@@ -46,9 +46,87 @@ func mountedKind(kind string) bool {
 	return kind == protocol.KindAgent || kind == protocol.KindQueue
 }
 
-// MountAliasesKey is where a mount's Configuration maps a remote name to the
-// local name it is shown under: {"aliases": {"#long-remote@realm": "#g:cs1"}}.
-const MountAliasesKey = "aliases"
+// A mount's Configuration holds, beside its pin, the aliases a long remote
+// name is shown under, {"#long-remote@realm": "#g:cs1"}, and the limits its
+// listing is held to; each limit has a default the Owner may raise
+// (Plans/R1.0-Release/federation.md#the-mount-record).
+const (
+	MountAliasesKey    = "aliases"
+	MountMaxRowsKey    = "max_rows"          // records in one listing
+	MountMaxDescrKey   = "max_descr"         // bytes of one description
+	MountMaxRecordsKey = "max_records"       // mounted records, departed ones included
+	MountMaxBytesKey   = "max_listing_bytes" // bytes of one listing, read by the upstream
+
+	defaultMaxRows    = 1000
+	defaultMaxDescr   = 1024
+	defaultMaxRecords = 1000
+)
+
+// mountSettings is what a mount's Configuration says of its listing.
+type mountSettings struct {
+	aliases                     map[string]string // canonical remote name → local name
+	rows, descr, records, bytes int               // bytes: 0 is the upstream's default
+}
+
+// mountLimit is one of a mount's limits: its default, or the positive whole
+// number its Configuration states. Anything else is an error, never a
+// default: a limit the Owner set wrongly is not quietly another.
+func mountLimit(cfg map[string]json.RawMessage, key string, def int) (int, error) {
+	raw, ok := cfg[key]
+	if !ok {
+		return def, nil
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil || n <= 0 {
+		return 0, fmt.Errorf("its %s is not a positive whole number", key)
+	}
+	return n, nil
+}
+
+// readMountSettings reads a mount's aliases and limits. An alias must map a
+// remote name to a local one under this prefix with the same spelling of
+// kind.
+func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error) {
+	set := mountSettings{rows: defaultMaxRows, descr: defaultMaxDescr, records: defaultMaxRecords}
+	if len(raw) == 0 {
+		return set, nil
+	}
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return set, errors.New("its configuration is not an object")
+	}
+	var err error
+	if set.rows, err = mountLimit(cfg, MountMaxRowsKey, defaultMaxRows); err != nil {
+		return set, err
+	}
+	if set.descr, err = mountLimit(cfg, MountMaxDescrKey, defaultMaxDescr); err != nil {
+		return set, err
+	}
+	if set.records, err = mountLimit(cfg, MountMaxRecordsKey, defaultMaxRecords); err != nil {
+		return set, err
+	}
+	if set.bytes, err = mountLimit(cfg, MountMaxBytesKey, 0); err != nil {
+		return set, err
+	}
+	aliases, ok := cfg[MountAliasesKey]
+	if !ok {
+		return set, nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(aliases, &m); err != nil {
+		return set, fmt.Errorf("its %s is not an object of names", MountAliasesKey)
+	}
+	set.aliases = make(map[string]string, len(m))
+	for remote, local := range m {
+		r, err := protocol.ParseName(remote)
+		l, lerr := protocol.ParseName(local)
+		if err != nil || lerr != nil || r.Mount != "" || l.Mount != prefix || l.Agent != r.Agent {
+			return set, fmt.Errorf("its %s map a name that is not a remote one to a local one under %s:", MountAliasesKey, prefix)
+		}
+		set.aliases[r.String()] = l.String()
+	}
+	return set, nil
+}
 
 var (
 	errTooLong = errors.New("over the name limit with no alias")
@@ -74,46 +152,23 @@ func mountedName(prefix string, e ports.Listed, aliases map[string]string) (stri
 	if err != nil || n.Mount != "" || n.Agent != (e.Kind == protocol.KindAgent) {
 		return "", errUnread
 	}
-	local, aliased := aliases[n.String()]
-	if !aliased {
-		n.Mount = prefix
-		if local = n.String(); len(local) > protocol.MaxName {
-			return "", errTooLong
-		}
+	if local, aliased := aliases[n.String()]; aliased {
+		return local, nil
 	}
-	l, err := protocol.ParseName(local)
-	if err != nil || l.Mount != prefix || l.Agent != n.Agent {
-		return "", errUnread
+	n.Mount = prefix
+	if local := n.String(); len(local) <= protocol.MaxName {
+		return local, nil
 	}
-	return l.String(), nil
-}
-
-// mountAliases reads a mount's aliases, by canonical remote name. One that
-// does not parse is no alias; mountedName checks what it maps to.
-func mountAliases(mount protocol.Record) map[string]string {
-	var cfg struct {
-		Aliases map[string]string `json:"aliases"`
-	}
-	if len(mount.Config) == 0 || json.Unmarshal(mount.Config, &cfg) != nil {
-		return nil
-	}
-	out := make(map[string]string, len(cfg.Aliases))
-	for remote, local := range cfg.Aliases {
-		if n, err := protocol.ParseName(remote); err == nil {
-			out[n.String()] = local
-		}
-	}
-	return out
+	return "", errTooLong
 }
 
 // MountListed takes one fetch of a held mount's remote listing
 // (ports.Upstream). Each remote agent and queue the mount's user may see gets
-// its local record the first time it is listed, private and owned by the
-// mount's Owner, so a new remote name opens nothing here by itself; and its
-// reader count until the next fetch. This is the one path that creates a
-// mounted name (localName). A listing from a mount no longer held as m is
-// dropped. What is not shown is journalled by kind and count, never by the
-// remote's words.
+// its local record the first time it is listed, private, owned by the
+// mount's Owner, so a new remote name opens nothing here by itself; and its reader count until the next fetch. This is the one
+// path that creates a mounted name (localName). A listing from a mount no
+// longer held as m is dropped. A listing over the
+// mount's limits is refused whole and stages nothing. The journal hears counts, never the remote's words.
 func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 	b.mu.Lock()
 	defer b.unlock()
@@ -124,8 +179,33 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 	if !ok {
 		return
 	}
-	aliases := mountAliases(mount)
-	listed := map[string]int{}
+	set, err := readMountSettings(m.Prefix, mount.Config)
+	if err != nil {
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %v", m.Prefix, err))
+		return
+	}
+	if len(entries) > set.rows {
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d records, over its %s %d", m.Prefix, len(entries), MountMaxRowsKey, set.rows))
+		return
+	}
+	longName, longDescr := 0, 0
+	for _, e := range entries {
+		if len(e.Name) > protocol.MaxName {
+			longName++
+		}
+		if len(e.Descr) > set.descr {
+			longDescr++
+		}
+	}
+	if longName > 0 || longDescr > 0 {
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d names over %d characters, %d descriptions over its %s %d", m.Prefix, longName, protocol.MaxName, longDescr, MountMaxDescrKey, set.descr))
+		return
+	}
+	type shown struct {
+		local string
+		e     ports.Listed
+	}
+	var show []shown
 	skipped := map[string]int{}
 	hidden, unread := 0, 0
 	for _, e := range entries {
@@ -133,18 +213,37 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 			skipped[e.Kind]++
 			continue
 		}
-		local, err := mountedName(m.Prefix, e, aliases)
-		if errors.Is(err, errTooLong) {
+		local, err := mountedName(m.Prefix, e, set.aliases)
+		switch {
+		case errors.Is(err, errTooLong):
 			hidden++
 			continue
-		}
-		if _, twice := listed[local]; err != nil || twice {
+		case err != nil:
 			unread++
 			continue
 		}
-		listed[local] = max(e.Readers, 0)
-		if _, exists := b.records[local]; !exists {
-			b.setRecord(local, protocol.Record{Name: local, Kind: e.Kind, Owner: mount.Owner, Descr: e.Descr, Full: protocol.OverflowStrict, At: time.Now()})
+		show = append(show, shown{local, e})
+	}
+	have, fresh := 0, 0
+	for name := range b.records {
+		if mountPrefix(name) == m.Prefix {
+			have++
+		}
+	}
+	for _, s := range show {
+		if _, exists := b.records[s.local]; !exists {
+			fresh++
+		}
+	}
+	if have+fresh > set.records {
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d mounted records and %d new, over its %s %d", m.Prefix, have, fresh, MountMaxRecordsKey, set.records))
+		return
+	}
+	listed := map[string]int{}
+	for _, s := range show {
+		listed[s.local] = max(s.e.Readers, 0)
+		if _, exists := b.records[s.local]; !exists {
+			b.setRecord(s.local, protocol.Record{Name: s.local, Kind: s.e.Kind, Owner: mount.Owner, Descr: s.e.Descr, Full: protocol.OverflowStrict, At: time.Now()})
 		}
 	}
 	if err := b.commit(); err != nil {
@@ -155,21 +254,29 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		b.listed = map[string]map[string]int{}
 	}
 	b.listed[m.Prefix] = listed
-	b.sayListing(m.Prefix, skipped, hidden, unread)
+	b.sayMount(m.Prefix, listingLines(m.Prefix, skipped, hidden, unread))
 }
 
-// sayListing journals what a mount's listing does not show, one line per
-// reason, each once until its count changes. A kind is named only if it is
-// one this bus knows.
-func (b *Bus) sayListing(prefix string, skipped map[string]int, hidden, unread int) {
+// refuseListing drops a mount's listing, so its records show no readers, and
+// says why once.
+func (b *Bus) refuseListing(prefix, line string) {
+	delete(b.listed, prefix)
+	b.sayMount(prefix, []string{line})
+}
+
+// listingLines is what a stored listing tells the journal: what it does not
+// show, one line per reason. A kind is named only if it
+// is one this bus knows.
+func listingLines(prefix string, skipped map[string]int, hidden, unread int) []string {
 	var lines []string
-	other := 0
+	known := 0
 	for _, kind := range protocol.Kinds {
 		if n := skipped[kind]; n > 0 {
 			lines = append(lines, fmt.Sprintf("mount %s does not show %d remote %s records: a mount shows agents and queues only", prefix, n, kind))
+			known += n
 		}
-		other -= skipped[kind]
 	}
+	other := -known
 	for _, n := range skipped {
 		other += n
 	}
@@ -182,6 +289,12 @@ func (b *Bus) sayListing(prefix string, skipped map[string]int, hidden, unread i
 	if unread > 0 {
 		lines = append(lines, fmt.Sprintf("mount %s skips %d remote names it cannot show", prefix, unread))
 	}
+	return lines
+}
+
+// sayMount journals each of a mount's lines once, until a listing no longer
+// says it.
+func (b *Bus) sayMount(prefix string, lines []string) {
 	if b.mountSaid == nil {
 		b.mountSaid = map[string]map[string]bool{}
 	}

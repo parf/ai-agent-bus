@@ -128,6 +128,9 @@ func mountConfig(name string, cfg json.RawMessage) error {
 	if found {
 		return fmt.Errorf("%w: %s's configuration names %s, which is its secret's alone", ErrConfig, name, MountTokenKey)
 	}
+	if _, err := readMountSettings(strings.TrimPrefix(name, mountTemplate+"/"), cfg); err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrConfig, name, err)
+	}
 	return nil
 }
 
@@ -349,5 +352,9 @@ func mountUse(r protocol.Record) (ports.Mount, bool, error) {
 	if token == "" {
 		return ports.Mount{}, false, nil
 	}
-	return ports.Mount{Prefix: n.Local, Addr: strings.TrimSuffix(r.Addr, "/"), Pin: pin, Token: token}, true, nil
+	set, err := readMountSettings(n.Local, r.Config)
+	if err != nil {
+		return ports.Mount{}, false, fmt.Errorf("%w: %s: %v", ErrConfig, r.Name, err)
+	}
+	return ports.Mount{Prefix: n.Local, Addr: strings.TrimSuffix(r.Addr, "/"), Pin: pin, Token: token, MaxBytes: set.bytes}, true, nil
 }

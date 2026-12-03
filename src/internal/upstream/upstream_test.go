@@ -660,3 +660,32 @@ func TestANonASCIIHostIsRefused(t *testing.T) {
 		t.Errorf("its ASCII form: %q, %v", hostport, err)
 	}
 }
+
+// H1: a listing is one JSON array and nothing after it, read whole within
+// the mount's byte limit; anything else is refused whole, and over the limit
+// it says by how much the mount allows.
+func TestAListingIsOneArrayWithinItsByteLimit(t *testing.T) {
+	a := newRemote(t, "sentinel-a")
+	u := New(fast(&journal{}, nil))
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a", MaxBytes: 64}})
+	at := `[{"name":"#mail@a","kind":"agent"},` + strings.Repeat(" ", 26) + `{}]`
+	if len(at) != 64 {
+		t.Fatalf("the fixture is %d bytes", len(at))
+	}
+	for body, want := range map[string]failure{
+		at:                          "",
+		" \n[]":                     "",
+		at + " ":                    "listing over 64 bytes",
+		"null":                      failListing,
+		`{"name":"#mail@a"}`:        failListing,
+		`[] []`:                     failListing,
+		`[]sentinel`:                failListing,
+		`[{"name":"#mail@a","kind"`: failListing,
+	} {
+		a.listing.Store(body)
+		if got := probeOnce(u, "a"); got != want {
+			t.Errorf("%q: %q, want %q", body, got, want)
+		}
+	}
+}

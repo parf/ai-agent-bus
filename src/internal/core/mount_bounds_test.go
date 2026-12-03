@@ -1,0 +1,138 @@
+package core
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/ports"
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+// H1: a mount's listing is held to its limits, each with a default its Owner
+// may raise in the mount's Configuration. One over any limit is refused
+// whole: nothing is created, its records show no readers, and the journal
+// says so in counts, never in the remote's words.
+
+// configureMount sets mount/g's Configuration and answers the mount held
+// after it.
+func configureMount(t *testing.T, b *Bus, up *fakeUpstream, cfg map[string]any) ports.Mount {
+	t.Helper()
+	raw, _ := json.Marshal(cfg)
+	if _, err := b.Configure("mount/g", "boss", raw); err != nil {
+		t.Fatal(err)
+	}
+	held := up.held(t)
+	if len(held) != 1 {
+		t.Fatalf("mount/g is not held: %+v", held)
+	}
+	return held[0]
+}
+
+// agents is a remote listing of n agents, #r0@a and on.
+func agents(n int) []ports.Listed {
+	l := make([]ports.Listed, n)
+	for i := range l {
+		l[i] = ports.Listed{Name: fmt.Sprintf("#r%d@a", i), Kind: protocol.KindAgent, Readers: 1}
+	}
+	return l
+}
+
+// mounted is every mounted record's name.
+func mounted(b *Bus) []string {
+	b.mu.Lock()
+	defer b.unlock()
+	var names []string
+	for name := range b.records {
+		if strings.Contains(name, ":") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func TestAListingOverItsRowLimitIsRefusedWhole(t *testing.T) {
+	b, up, _, j := listedBus(t)
+	m := configureMount(t, b, up, map[string]any{MountMaxRowsKey: 2})
+	b.MountListed(m, agents(2))
+	if n, _ := readers(b, "boss", "#g:r0@a"); n != 1 {
+		t.Fatalf("two rows under a limit of two: #g:r0@a shows %d readers", n)
+	}
+	b.MountListed(m, agents(3))
+	if got := mounted(b); len(got) != 2 {
+		t.Errorf("three rows over a limit of two created %v", got)
+	}
+	if n, _ := readers(b, "boss", "#g:r0@a"); n != 0 {
+		t.Errorf("a refused listing still shows %d readers", n)
+	}
+	if !j.has("mount g's listing is refused: 3 records, over its max_rows 2") {
+		t.Errorf("the refusal is not journalled: %q", j.lines)
+	}
+}
+
+func TestAListingWithALongNameOrDescriptionIsRefusedWhole(t *testing.T) {
+	b, up, _, j := listedBus(t)
+	m := configureMount(t, b, up, map[string]any{MountMaxDescrKey: 8})
+	long := "#" + strings.Repeat("y", 52) + "@realm.example"
+	for _, tc := range []struct {
+		why   string
+		extra ports.Listed
+		line  string
+	}{
+		{"a name over the name limit", ports.Listed{Name: long, Kind: protocol.KindAgent}, "1 names over 64 characters, 0 descriptions"},
+		{"a description over max_descr", ports.Listed{Name: "#ok@a", Kind: protocol.KindAgent, Descr: "sentinel-long"}, "0 names over 64 characters, 1 descriptions over its max_descr 8"},
+	} {
+		b.MountListed(m, append(agents(1), tc.extra))
+		if got := mounted(b); len(got) != 0 {
+			t.Errorf("%s: the listing created %v", tc.why, got)
+		}
+		if !j.has("mount g's listing is refused: " + tc.line) {
+			t.Errorf("%s: not journalled as %q: %q", tc.why, tc.line, j.lines)
+		}
+	}
+	if j.has("sentinel-long") || j.has("yyyy") {
+		t.Errorf("the journal repeats the remote's words: %q", j.lines)
+	}
+	b.MountListed(m, append(agents(1), ports.Listed{Name: "#ok@a", Kind: protocol.KindAgent, Descr: "8 bytes."}))
+	if got := mounted(b); len(got) != 2 {
+		t.Errorf("a description at max_descr is refused: %v", got)
+	}
+}
+
+// The record limit counts every record the mount has created, departed ones
+// included: a listing that names others each time cannot grow it past it.
+func TestMountedRecordsAreCappedCumulatively(t *testing.T) {
+	b, up, _, j := listedBus(t)
+	m := configureMount(t, b, up, map[string]any{MountMaxRecordsKey: 2})
+	b.MountListed(m, agents(2))
+	b.MountListed(m, []ports.Listed{{Name: "#new@a", Kind: protocol.KindAgent}})
+	if got := mounted(b); len(got) != 2 {
+		t.Errorf("past a limit of two, the mount has %v", got)
+	}
+	if !j.has("mount g's listing is refused: 2 mounted records and 1 new, over its max_records 2") {
+		t.Errorf("the refusal is not journalled: %q", j.lines)
+	}
+	b.MountListed(m, agents(2))
+	if n, _ := readers(b, "boss", "#g:r1@a"); n != 1 {
+		t.Errorf("a listing of what it has is refused: #g:r1@a shows %d readers", n)
+	}
+}
+
+// A limit is a positive whole number, refused at the write otherwise; the
+// byte limit is the upstream's to apply.
+func TestAMountLimitIsAPositiveWholeNumber(t *testing.T) {
+	b, up, _, _ := listedBus(t)
+	for _, key := range []string{MountMaxRowsKey, MountMaxDescrKey, MountMaxRecordsKey, MountMaxBytesKey} {
+		for _, bad := range []any{0, -1, 1.5, "10", nil} {
+			raw, _ := json.Marshal(map[string]any{key: bad})
+			if _, err := b.Configure("mount/g", "boss", raw); !errors.Is(err, ErrConfig) {
+				t.Errorf("%s %v: %v, want refused", key, bad, err)
+			}
+		}
+	}
+	if m := configureMount(t, b, up, map[string]any{MountMaxBytesKey: 4096}); m.MaxBytes != 4096 {
+		t.Errorf("max_listing_bytes 4096 holds %d", m.MaxBytes)
+	}
+}
