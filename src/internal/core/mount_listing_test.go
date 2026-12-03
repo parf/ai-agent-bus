@@ -266,7 +266,9 @@ func TestAMountedNameTakesNoLocalConfigurationSecretOrCredential(t *testing.T) {
 	if r := b.records["#g:mail@a"]; string(r.Config) != string(before.Config) || r.Secret != "" {
 		t.Errorf("the mounted record's private values changed: config %s, secret %q", r.Config, r.Secret)
 	}
-	if err := b.CheckCredential("#g:mail@a", ports.CredentialPair{}); !errors.Is(err, ErrStaleCredential) {
+	// The pair a token for #g:mail@a would carry: its Owner's and its own ID.
+	pair := ports.CredentialPair{UserID: b.users["boss"].ID, AgentID: b.records["#g:mail@a"].ID}
+	if err := b.CheckCredential("#g:mail@a", pair); !errors.Is(err, ErrStaleCredential) {
 		t.Errorf("a credential for a mounted name is not refused: %v", err)
 	}
 }
