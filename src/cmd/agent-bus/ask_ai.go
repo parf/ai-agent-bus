@@ -67,15 +67,11 @@ func askAICLI(args []string) error {
 	if err := openAskAI(ctx, person, name, wait); err != nil {
 		return err
 	}
-	// The server the fixed name records, checked as the runner checks it.
-	socket, err := askai.RecordedSocket(terminal.socket)
+	attach, err := terminal.attach()
 	if err != nil {
 		return err
 	}
-	if socket == "" {
-		return errors.New("the Ask AI session has no tmux server to attach to")
-	}
-	cmd := exec.Command(terminal.tmux, "-f", "/dev/null", "-S", socket, "attach-session", "-t", "="+askai.TmuxSession)
+	cmd := exec.Command(terminal.tmux, attach...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + account.HomeDir, "TERM=" + os.Getenv("TERM"), "LANG=" + os.Getenv("LANG")}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
@@ -85,6 +81,19 @@ func askAICLI(args []string) error {
 // same socket from the same directory, and on macOS finds the same tmux.
 type askAITerminal struct {
 	tmux, socket, host string
+}
+
+// attach is tmux's arguments for the server the fixed name records, checked
+// as the runner checks it.
+func (t askAITerminal) attach() ([]string, error) {
+	socket, err := askai.RecordedSocket(t.socket)
+	if err != nil {
+		return nil, err
+	}
+	if socket == "" {
+		return nil, errors.New("the Ask AI session has no tmux server to attach to")
+	}
+	return []string{"-f", "/dev/null", "-S", socket, "attach-session", "-t", "=" + askai.TmuxSession}, nil
 }
 
 func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
