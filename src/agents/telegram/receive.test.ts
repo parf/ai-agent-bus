@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Receiver } from "./receive.ts";
 import { Seen } from "./seen.ts";
 import { telegramWeb } from "./telegramapi.ts";
+import { BusUnreachable, UncertainOutcome } from "../../clients/typescript/src/index.js";
 
 const update = (id: number) => ({ update_id: id, message: { message_id: id, date: 1, text: `message${id}`, from: { id: 42, username: "fixture" }, chat: { id: -100, title: "fixture", type: "supergroup" } } });
 const realSleep = Bun.sleep;
@@ -216,6 +217,27 @@ test("a pre-send failure retries before seen and offset, poison messages stop at
       expect(attempts).toBe(failures===1?2:failures===403?1:3);expect(delivered).toBe(failures===1?1:0);
       expect(polls.filter(n=>n===0).length).toBe(attempts);
       if(failures!==1)expect(logs.join()).toContain("message -100:10:");
+    }finally{receiver.stop();await realSleep(5);}
+  }
+}));
+
+test("a send the bus accepted whose answer was lost is never sent again, while an unreachable bus is still retried", () => fast(async () => {
+  for (const lost of [true, false]) {
+    let sends=0, done=false;const polls:number[]=[],logs:string[]=[],durable=new Map<string,unknown>(),seen=new Seen();
+    const receiver=new Receiver(seen,async(_k,_m,p)=>{
+      polls.push(Number(p.offset));
+      if(Number(p.offset)>10||polls.length>6){receiver.stop();done=true;return {ok:true,result:[]};}
+      return {ok:true,result:[update(10)]};
+    },async()=>undefined,async(key,value)=>{durable.set(key,value);},line=>logs.push(line));
+    // The session's inbox takes the message; the answer to the send never arrives, or the bus was never reached.
+    receiver.onMessage=async()=>{sends++;throw lost?new UncertainOutcome("request outcome is unknown"):new BusUnreachable("no daemon");};
+    try {
+      await receiver.load();receiver.start();await until(()=>done);
+      expect(sends).toBe(lost?1:3);
+      expect(polls.filter(n=>n===0).length).toBe(lost?1:3);
+      expect(durable.get("offset")).toBe("11");expect(seen.read("-100",200).length).toBe(1);
+      const lines=logs.filter(line=>line.includes("message -100:10:"));
+      expect(lines).toEqual([lost?"message -100:10: delivery uncertain; not sent again; moving on":"message -100:10: handling failed after 3 attempts; moving on"]);
     }finally{receiver.stop();await realSleep(5);}
   }
 }));

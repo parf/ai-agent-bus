@@ -172,7 +172,7 @@ An incoming message goes to the first match:
 - The listed person's name is shown; their bus permissions are never given to the bot or the receiving session.
 - Answers split into at most eight messages of 4096 UTF-16 units; longer ones end with “… (truncated)”. A posting failure is reported to the session.
 - A stored malformed route is logged and skipped; a delivered message stays successful if saving its reply route fails.
-- Handling failures are tried three times, then logged and skipped.
+- Handling failures are tried three times, then logged and skipped. A message the bus may have delivered, when its answer was lost, is not sent again: the log says “delivery uncertain; not sent again”.
 - The “we do not know you” notice is sent at most once per hour.
 
 </details>
