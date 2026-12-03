@@ -300,13 +300,14 @@ test("a plain change cannot carry a destructive sibling's mark, and a state chan
   expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "inactive" }]);
 });
 
-test("no plain change deactivates or transfers by a field its route's handler would act on", async () => {
+test("no plain change deactivates, transfers or rotates by a field its route's handler would act on", async () => {
   // POST /user acts on status (manage.go user), and only /user/state is destructive:
   // user_save and user_create must not deactivate around the repeated name.
   for (const [tool, args] of [
     ["user_save", { name: "bob", status: "inactive" }], ["user_create", { name: "carol", status: "inactive" }],
     ["user_save", { name: "bob", create: true }], ["user_create", { name: "carol", create: false }],
     ["record_reactivate", { name: "q@test", owner: "bob" }], ["group_save", { name: "g@test", status: "inactive" }],
+    ["credential_issue", { name: "#helper@test", rotate: true }], ["credential_issue", { name: "#helper@test", rotate: "yes" }],
   ] as const) {
     const from = seen.length;
     const r = await result(await call(tool, args as unknown as Record<string, string>, "alice-token"));
@@ -315,10 +316,21 @@ test("no plain change deactivates or transfers by a field its route's handler wo
     expect(posts(from)).toEqual([]);
   }
   // A plain save still saves, and a create is a create.
-  const from = seen.length;
+  let from = seen.length;
   await result(await call("user_save", { name: "bob", email: "b@example.com" }, "alice-token"));
   await result(await call("user_create", { name: "carol" }, "alice-token"));
   expect(posts(from, "/user").map(p => p.body)).toEqual([{ name: "bob", email: "b@example.com" }, { name: "carol", create: true }]);
+  // A rotation is its own destructive tool: the name again, then rotate:true.
+  for (const confirm of [undefined, "#other@test"]) {
+    from = seen.length;
+    const r = await result(await call("credential_rotate", { name: "#helper@test", ...(confirm ? { confirm } : {}) }, "alice-token"));
+    expect(r.isError).toBe(true);
+    expect(posts(from)).toEqual([]);
+  }
+  from = seen.length;
+  const rotated = await result(await call("credential_rotate", { name: "#helper@test", confirm: "#helper@test" }, "alice-token"));
+  expect(JSON.parse(rotated.content[0].text)).toEqual({ name: "#helper@test", token: "issued-fixture-token" });
+  expect(posts(from, "/token").map(p => p.body)).toEqual([{ name: "#helper@test", rotate: true }]);
 });
 
 test("a token is issued into the answer, and a Secret goes in but never comes back", async () => {
