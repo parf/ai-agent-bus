@@ -38,6 +38,7 @@
 | `internal/tlsdir` | The TLS directory: certificate, key, chain and the pinned fingerprint |
 | `internal/display`, `internal/dashboard` | Human-facing labels and ages, and the web face's address |
 | `internal/version`, `internal/proctitle` | Shared program version, build stamp and process titles |
+| `internal/capabilities` | The admin capability list the Web Face and the admin MCP read, as `VERSION` is read; drift tests beside each core inventory keep it in step |
 | `internal/baseline` | Performance baseline tests only |
 | `cmd/`, `mcp/`, `web/` | Program entry points and client faces |
 

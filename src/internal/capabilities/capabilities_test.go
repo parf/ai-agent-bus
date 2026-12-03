@@ -1,0 +1,119 @@
+package capabilities
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The route leg reads the route inventory of docs/09-daemon-api.md, which
+// TestEveryRegisteredRouteHasAContractRow (src/internal/api) pins both ways to
+// the routes the daemon registers.
+var routeRow = regexp.MustCompile("(?m)^\\| `([A-Z]+ /[^`]*)` \\| (stable|unstable) \\| (.+) \\|$")
+
+func routeTable(t *testing.T) string {
+	t.Helper()
+	doc, err := os.ReadFile("../../../docs/09-daemon-api.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(doc)
+}
+
+func routesOf(table string) []string {
+	var out []string
+	for _, m := range routeRow.FindAllStringSubmatch(table, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+func load(t *testing.T) List {
+	t.Helper()
+	l, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func TestEveryDaemonRouteIsOfferedOrNotExposed(t *testing.T) {
+	routes := routesOf(routeTable(t))
+	if len(routes) < 50 {
+		t.Fatalf("read only %d routes from the route inventory; the table is no longer read", len(routes))
+	}
+	for _, p := range load(t).Diff(Routes, routes) {
+		t.Error(p)
+	}
+}
+
+// A route the daemon gains fails the check by name, even though every route
+// the list names still exists: the check runs both ways, not as a subset.
+func TestANewRouteFailsTheCheck(t *testing.T) {
+	table := routeTable(t) + "\n| `POST /fixture-route` | unstable | [route groups](#node) |\n"
+	got := strings.Join(load(t).Diff(Routes, routesOf(table)), "\n")
+	if !strings.Contains(got, `route "POST /fixture-route"`) {
+		t.Errorf("an added route row is not named: %q", got)
+	}
+}
+
+// Dropping a capability fails the check naming its route, for every route
+// only one capability offers.
+func TestDroppingACapabilityNamesItsRoute(t *testing.T) {
+	l := load(t)
+	routes := routesOf(routeTable(t))
+	backers := map[string]int{}
+	for _, c := range l.Capabilities {
+		backers[c.Route]++
+	}
+	checked := 0
+	for i, c := range l.Capabilities {
+		if c.Route == "" || backers[c.Route] != 1 {
+			continue
+		}
+		checked++
+		dropped := l
+		dropped.Capabilities = slices.Delete(slices.Clone(l.Capabilities), i, i+1)
+		got := strings.Join(dropped.Diff(Routes, routes), "\n")
+		if !strings.Contains(got, `route "`+c.Route+`"`) {
+			t.Errorf("without %s the check does not name %s: %q", c.ID, c.Route, got)
+		}
+	}
+	if checked < 10 {
+		t.Fatalf("only %d capabilities have a route of their own", checked)
+	}
+}
+
+// A route the list names that the core no longer has, after a rename, is
+// named as stale.
+func TestARenamedRouteIsStale(t *testing.T) {
+	table := strings.Replace(routeTable(t), "| `POST /user/github-refresh` | unstable", "| `POST /user/github-import` | unstable", 1)
+	got := strings.Join(load(t).Diff(Routes, routesOf(table)), "\n")
+	for _, want := range []string{`names route "POST /user/github-refresh", which the core no longer has`, `has route "POST /user/github-import"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a renamed route is not named as %q: %q", want, got)
+		}
+	}
+}
+
+func TestTheListKeepsItsOwnRules(t *testing.T) {
+	for _, tc := range []struct{ why, list, want string }{
+		{"a repeated id", `{"capabilities":[{"id":"a","route":"GET /x"},{"id":"a","route":"GET /y"}],"not_exposed":[]}`, "capability a is listed twice"},
+		{"a route and a verb", `{"capabilities":[{"id":"a","route":"GET /x","verb":"v"}],"not_exposed":[]}`, "neither or both"},
+		{"neither", `{"capabilities":[{"id":"a"}],"not_exposed":[]}`, "neither or both"},
+		{"offered and hidden", `{"capabilities":[{"id":"a","route":"GET /x"}],"not_exposed":[{"reason":"r","routes":["GET /x"]}]}`, `route "GET /x" is both`},
+		{"a command offered and hidden", `{"capabilities":[{"id":"a","route":"GET /x","cli":"ls"}],"not_exposed":[{"reason":"r","cli":["ls"]}]}`, `command "ls" is both`},
+		{"hidden twice", `{"capabilities":[],"not_exposed":[{"reason":"r","verbs":["read"]},{"reason":"s","verbs":["read"]}]}`, `verb "read" is not exposed twice`},
+		{"no reason", `{"capabilities":[],"not_exposed":[{"reason":"","routes":["GET /x"]}]}`, "has no reason"},
+		{"an unknown field", `{"capabilities":[{"id":"a","route":"GET /x","danger":true}],"not_exposed":[]}`, "unknown field"},
+	} {
+		if _, err := Parse([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", tc.why, err, tc.want)
+		}
+	}
+	if _, err := Parse([]byte(`{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`)); err != nil {
+		t.Errorf("one route behind two capabilities is refused: %v", err)
+	}
+}
