@@ -436,20 +436,10 @@ func validateKind(r protocol.Record) error {
 		if err := validEnv(r.Secret); err != nil {
 			return err
 		}
-		if isMount(r.Name) {
-			if err := mountSecret(r.Name, r.Secret); err != nil {
-				return err
-			}
-		}
 	}
 	if len(r.Config) > 0 {
 		if err := configSize(r.Config); err != nil {
 			return err
-		}
-		if isMount(r.Name) {
-			if err := mountConfig(r.Name, r.Config); err != nil {
-				return err
-			}
 		}
 		var compact bytes.Buffer
 		if err := json.Compact(&compact, r.Config); err != nil || !bytes.Equal(compact.Bytes(), r.Config) {
@@ -965,6 +955,11 @@ func (b *Bus) Configure(name, caller string, cfg json.RawMessage) (protocol.Reco
 	} else if !b.mayWritePrivate(who, r) {
 		// Writing is the Owner's and the Maintainers' (see mayWritePrivate).
 		return protocol.Record{}, fmt.Errorf("%w: %s is %s's", ErrNotOwner, n, r.Owner)
+	}
+	if isMount(n) {
+		if err := mountConfig(n, cfg); err != nil {
+			return protocol.Record{}, err
+		}
 	}
 	r.Config = cfg
 	r.At = time.Now()

@@ -3,9 +3,11 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/parf/ai-agent-bus/internal/envfile"
+	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -34,6 +36,25 @@ func (b *Bus) mountGate(caller string, r protocol.Record) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s is a mount, and only the daemon Owner changes one", ErrNotOwner, r.Name)
+}
+
+// The mount rules hold on every write and never at startup: a stored record
+// that breaks one loads as it is, with a warning, and is no valid mount
+// (Bus.Restore). Each write path checks what it writes: configure the
+// Configuration, secret the Secret, an import both (validMount).
+
+// validMount is every mount rule at once, for an import and for the warning
+// a stored record gets at startup.
+func validMount(r protocol.Record) error {
+	if !isMount(r.Name) {
+		return nil
+	}
+	if r.Secret != "" {
+		if err := mountSecret(r.Name, r.Secret); err != nil {
+			return err
+		}
+	}
+	return mountConfig(r.Name, r.Config)
 }
 
 // MountTokenKey is the one key a mount's Secret holds: the remote user's
@@ -92,4 +113,22 @@ func namesToken(v any) bool {
 		}
 	}
 	return false
+}
+
+// warnInvalidMounts names, once each, every stored mount that breaks a mount
+// rule. Startup never refuses one: it loads as it is and is no valid mount,
+// and whatever uses a mount checks it again. Caller holds b.mu.
+func (b *Bus) warnInvalidMounts() {
+	names := make([]string, 0)
+	for name := range b.records {
+		if isMount(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := validMount(b.records[name]); err != nil {
+			b.report(ports.Warning, "stored record %s is not a valid mount: %v", name, err)
+		}
+	}
 }

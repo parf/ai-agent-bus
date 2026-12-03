@@ -224,3 +224,57 @@ func TestAMountTokenIsItsSecretAlone(t *testing.T) {
 		t.Errorf("a pin and aliases: %v", err)
 	}
 }
+
+// M3: startup never refuses a stored mount over a mount rule. It loads as it
+// is, and the journal names it and the rule once, never its token.
+func TestAStoredMountThatBreaksTheRulesStillLoads(t *testing.T) {
+	b := mountBus(t)
+	for _, name := range []string{"mount/k", "mount/m"} {
+		if _, err := b.Register(protocol.Record{Name: name, Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := b.Snapshot()
+	const value = "sentinel-in-store"
+	broken := map[string]string{"mount/g": "OTHER", "mount/k": MountTokenKey}
+	for i, r := range saved.Records {
+		switch r.Name {
+		case "mount/g":
+			saved.Records[i].Secret = "OTHER=" + value
+		case "mount/k":
+			saved.Records[i].Config = json.RawMessage(`{"MOUNT_TOKEN":"` + value + `"}`)
+		}
+	}
+	fresh, j := New(), &reports{}
+	fresh.Journal(j)
+	if err := fresh.Restore(saved); err != nil {
+		t.Fatalf("a snapshot holding mounts that break the rules: %v", err)
+	}
+	for _, r := range saved.Records {
+		if _, ok := broken[r.Name]; !ok {
+			continue
+		}
+		got, ok := mountRecord(fresh, r.Name)
+		if !ok || got.Secret != r.Secret || string(got.Config) != string(r.Config) || got.Proto != r.Proto {
+			t.Errorf("%s did not load as stored: %+v", r.Name, got)
+		}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	warned := map[string]int{}
+	for _, line := range j.lines {
+		if strings.Contains(line, value) {
+			t.Errorf("the journal repeats a stored value: %q", line)
+		}
+		for name, rule := range broken {
+			if strings.HasPrefix(line, "warning: stored record "+name+" is not a valid mount") && strings.Contains(line, rule) {
+				warned[name]++
+			}
+		}
+	}
+	for name := range broken {
+		if warned[name] != 1 {
+			t.Errorf("%s warned %d times naming its rule, want once; journal: %q", name, warned[name], j.lines)
+		}
+	}
+}
