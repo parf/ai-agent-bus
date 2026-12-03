@@ -18,7 +18,7 @@ import (
 // them holds one, the mount's user holds the remote's, and the remote sees
 // that one holder throughout. The face takes and gives back the local hold;
 // this file is the remote side, one operation at a time for each lock
-// (LockTurn).
+// (MountedLock).
 //
 // - A take goes after the local one, with the same ttl, so the remote's
 //   lease always ends after the local one. It never waits on the remote:
@@ -32,8 +32,9 @@ import (
 
 // lease is what the mount's user may hold of one remote lock: until is the
 // latest its remote lease may end, maybe that the last outcome is unknown,
-// and turn lets one operation on the lock reach the remote at a time. refs
-// counts the operations holding or waiting for the turn.
+// and turn lets one operation on the lock reach the remote at a time, taken
+// and given back only in MountedLock. refs counts the operations holding or
+// waiting for the turn.
 type lease struct {
 	until time.Time
 	maybe bool
@@ -42,7 +43,7 @@ type lease struct {
 }
 
 // LockTurn is one operation's turn at the remote side of a mounted record's
-// lock. Done ends it.
+// lock, for the function MountedLock runs with it and only while it runs.
 type LockTurn struct {
 	b    *Bus
 	op   *mountOp
@@ -51,25 +52,44 @@ type LockTurn struct {
 	l    *lease
 }
 
-// MountedLock is the turn at the remote side of record's lock name when
-// record is mounted, and nil for any other record; a mounted name whose
-// record is gone is no such record. It routes the operation as a call is
-// routed, takes a slot of the mount's max_calls, and waits up to ctx for any
-// earlier operation on the same lock to end. Caller holds nothing.
-func (b *Bus) MountedLock(ctx context.Context, record, name string) (*LockTurn, error) {
+// MountedLock runs do with the turn at the remote side of record's lock name
+// when record is mounted, and runs nothing for any other record; a mounted
+// name whose record is gone is no such record. It routes the operation as a
+// call is routed, takes a slot of the mount's max_calls, and waits up to ctx
+// for any earlier operation on the same lock to end. The turn is taken and
+// given back here and nowhere else, each by the one operation that took it,
+// so the next operation always gets it. Caller holds nothing.
+func (b *Bus) MountedLock(ctx context.Context, record, name string, do func(*LockTurn) error) error {
+	t, err := b.lockEntry(record, name)
+	if t == nil {
+		return err
+	}
+	defer t.leave()
+	select {
+	case t.l.turn <- struct{}{}:
+	case <-ctx.Done():
+		return notSent(t.op.prefix, "an earlier operation on the lock did not end in time")
+	}
+	defer func() { <-t.l.turn }()
+	return do(t)
+}
+
+// lockEntry routes one operation on record's lock name, takes its slot and
+// counts it on the lock's lease, made here when the lock has none. A record
+// that is not mounted has none. Caller holds nothing.
+func (b *Bus) lockEntry(record, name string) (*LockTurn, error) {
 	record = LockRecord(record)
 	if mountPrefix(record) == "" {
 		return nil, nil
 	}
 	b.mu.Lock()
+	defer b.unlock()
 	r, live := b.entity(record)
 	if !live {
-		b.unlock()
 		return nil, ErrUnknown
 	}
 	op, err := b.mountedOp(r.Name)
 	if err != nil {
-		b.unlock()
 		return nil, err
 	}
 	key := strconv.FormatUint(uint64(r.ID), 10) + "/" + name
@@ -85,36 +105,24 @@ func (b *Bus) MountedLock(ctx context.Context, record, name string) (*LockTurn, 
 		b.leases[op.prefix][key] = l
 	}
 	l.refs++
-	b.unlock()
-	t := &LockTurn{b: b, op: op, key: key, name: name, l: l}
-	select {
-	case l.turn <- struct{}{}:
-		return t, nil
-	case <-ctx.Done():
-		t.leave()
-		return nil, notSent(op.prefix, "an earlier operation on the lock did not end in time")
-	}
+	return &LockTurn{b: b, op: op, key: key, name: name, l: l}, nil
 }
 
-// Done ends the turn: the next operation on the lock may go, and a lease
-// that holds nothing is forgotten.
-func (t *LockTurn) Done() {
-	<-t.l.turn
-	t.leave()
-}
-
+// leave ends an operation counted by lockEntry: it gives its slot back, and
+// a lease that no operation holds or waits for and that has ended is
+// forgotten.
 func (t *LockTurn) leave() {
 	b := t.b
 	b.mu.Lock()
+	defer b.unlock()
 	t.l.refs--
-	if t.l.refs == 0 && !time.Now().Before(t.l.until) {
+	if t.l.refs == 0 && !time.Now().Before(t.l.until) && b.leases[t.op.prefix][t.key] == t.l {
 		delete(b.leases[t.op.prefix], t.key)
 		if len(b.leases[t.op.prefix]) == 0 {
 			delete(b.leases, t.op.prefix)
 		}
 	}
 	b.unslot(t.op.prefix)
-	b.unlock()
 }
 
 // Busy refuses a local take while an unknown outcome may have left the
@@ -165,22 +173,20 @@ func (t *LockTurn) Extend(ctx context.Context, ttl time.Duration, cut time.Time)
 // journalled and left to the remote's ttl, since the local hold is already
 // given back. Nothing happens for a record that is not mounted.
 func (b *Bus) GiveBack(ctx context.Context, record, name string, holding func() bool) {
-	t, err := b.MountedLock(ctx, record, name)
-	if t == nil {
-		if err != nil && !errors.Is(err, ErrUnknown) {
+	err := b.MountedLock(ctx, record, name, func(t *LockTurn) error {
+		if holding() || !time.Now().Before(t.l.until) {
+			return nil
+		}
+		if err := t.remote(ctx, ports.LockOpRelease, 0); err != nil {
 			b.mu.Lock()
-			b.warnRepeated("mount %s could not give back a lock its user may hold on the remote: %s; the remote's ttl ends it", mountPrefix(LockRecord(record)), err.Error())
+			b.warnRepeated("mount %s could not give back a lock its user may hold on the remote: %s; the remote's ttl ends it", t.op.prefix, t.failed(err).Error())
 			b.unlock()
 		}
-		return
-	}
-	defer t.Done()
-	if holding() || !time.Now().Before(t.l.until) {
-		return
-	}
-	if err := t.remote(ctx, ports.LockOpRelease, 0); err != nil {
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrUnknown) {
 		b.mu.Lock()
-		b.warnRepeated("mount %s could not give back a lock its user may hold on the remote: %s; the remote's ttl ends it", t.op.prefix, t.failed(err).Error())
+		b.warnRepeated("mount %s could not give back a lock its user may hold on the remote: %s; the remote's ttl ends it", mountPrefix(LockRecord(record)), err.Error())
 		b.unlock()
 	}
 }

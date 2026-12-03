@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -248,12 +250,14 @@ func lockOps(up *fakeUpstream) []string {
 // takeTurn takes a turn at #g:mail@a's lock L and takes the remote lock
 // for a local hold of ttl.
 func takeTurn(b *Bus, ttl time.Duration) error {
-	t, err := b.MountedLock(context.Background(), "#g:mail@a", "L")
-	if err != nil {
-		return err
-	}
-	defer t.Done()
-	return t.Take(context.Background(), ttl, time.Now().Add(ttl))
+	return takeLock(context.Background(), b, "L", ttl)
+}
+
+// takeLock is takeTurn of lock name, waiting up to ctx for its turn.
+func takeLock(ctx context.Context, b *Bus, name string, ttl time.Duration) error {
+	return b.MountedLock(ctx, "#g:mail@a", name, func(t *LockTurn) error {
+		return t.Take(ctx, ttl, time.Now().Add(ttl))
+	})
 }
 
 // A take goes to the remote as a take of the remote record's lock, as the
@@ -357,14 +361,9 @@ func TestRemoteLeasesCountAgainstTheMountsBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"L1", "L2"} {
-		turn, err := b.MountedLock(context.Background(), "#g:mail@a", name)
-		if err != nil {
+		if err := takeLock(context.Background(), b, name, 300*time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
-		if err := turn.Take(context.Background(), 300*time.Millisecond, time.Now().Add(300*time.Millisecond)); err != nil {
-			t.Fatal(err)
-		}
-		turn.Done()
 	}
 	if _, err := b.KVGet("boss", "#g:mail@a", ports.KVString, "k"); !errors.Is(err, ErrFull) {
 		t.Errorf("an operation while two leases fill max_calls 2: %v", err)
@@ -384,8 +383,81 @@ func TestRemoteLeasesCountAgainstTheMountsBound(t *testing.T) {
 // no such record, never a record that is not mounted.
 func TestAGoneMountedRecordHasNoLockTurn(t *testing.T) {
 	b, _, _, _ := forwardBus(t)
-	turn, err := b.MountedLock(context.Background(), "#g:gone@a", "L")
-	if turn != nil || !errors.Is(err, ErrUnknown) {
-		t.Errorf("a turn at a gone mounted record's lock: %v, %v", turn, err)
+	ran := false
+	err := b.MountedLock(context.Background(), "#g:gone@a", "L", func(*LockTurn) error {
+		ran = true
+		return nil
+	})
+	if ran || !errors.Is(err, ErrUnknown) {
+		t.Errorf("a turn at a gone mounted record's lock: ran %v, %v", ran, err)
+	}
+}
+
+// Many callers at one lock, taking, extending and giving it back, some of
+// them waiting less than an earlier operation takes, each hold its turn
+// alone, and each turn is given back by the one that took it: every caller
+// finishes, no goroutine is left behind, and nothing stays held.
+func TestEveryTurnAtAMountedLockIsGivenBackOnce(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	var at atomic.Int32
+	var overlapped atomic.Bool
+	up.lock = func(context.Context, ports.LockOp) error {
+		if at.Add(1) > 1 {
+			overlapped.Store(true)
+		}
+		time.Sleep(20 * time.Microsecond)
+		at.Add(-1)
+		return nil
+	}
+	before := runtime.NumGoroutine()
+	var gaveUp atomic.Int32
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 300 {
+				wait := time.Second
+				if i%3 == 0 {
+					wait = time.Nanosecond
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), wait)
+				if err := takeLock(ctx, b, "L", time.Minute); errors.Is(err, ports.ErrNotSent) {
+					gaveUp.Add(1)
+				}
+				_ = b.MountedLock(ctx, "#g:mail@a", "L", func(t *LockTurn) error {
+					_, err := t.Extend(ctx, time.Minute, time.Now().Add(time.Minute))
+					return err
+				})
+				b.GiveBack(ctx, "#g:mail@a", "L", func() bool { return false })
+				cancel()
+			}
+			b.GiveBack(context.Background(), "#g:mail@a", "L", func() bool { return false })
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		stacks := make([]byte, 1<<20)
+		t.Fatalf("callers still waiting after 30s:\n%s", stacks[:runtime.Stack(stacks, true)])
+	}
+	for end := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Errorf("%d goroutines after the callers, %d before", n, before)
+	}
+	if overlapped.Load() {
+		t.Error("two operations on one lock reached the remote at once")
+	}
+	if gaveUp.Load() == 0 {
+		t.Error("no caller gave up waiting for its turn, so that path went untested")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.leases) != 0 || b.forwarding["g"] != 0 {
+		t.Errorf("after the callers, leases %v and %d operations are still held", b.leases, b.forwarding["g"])
 	}
 }

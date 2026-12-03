@@ -121,7 +121,7 @@ func (s *Server) lockTake(w http.ResponseWriter, r *http.Request, caller protoco
 
 // A mounted record's locks are checked here and done there: the local table
 // keeps its holders distinct, and while any of them holds a lock the
-// mount's user holds the remote's (core's LockTurn,
+// mount's user holds the remote's (core's MountedLock,
 // Plans/R1.0-Release/federation.md#one-way-first).
 
 // mountedTake takes a mounted record's remote lock for the local hold just
@@ -139,15 +139,12 @@ func (s *Server) mountedTake(ctx context.Context, record, name, holder string, t
 		}
 		ctx, cancel := context.WithDeadline(ctx, l.Expires)
 		defer cancel()
-		turn, err := s.bus.MountedLock(ctx, record, name)
-		if err != nil {
-			return err
-		}
-		defer turn.Done()
-		if now, ok := s.locks.Held(record, name); !ok || now != l {
-			return fmt.Errorf("%w: the local hold ended before the mount's turn; %w", core.ErrUpstream, ports.ErrNotSent)
-		}
-		return turn.Take(ctx, ttl, l.Expires)
+		return s.bus.MountedLock(ctx, record, name, func(turn *core.LockTurn) error {
+			if now, ok := s.locks.Held(record, name); !ok || now != l {
+				return fmt.Errorf("%w: the local hold ended before the mount's turn; %w", core.ErrUpstream, ports.ErrNotSent)
+			}
+			return turn.Take(ctx, ttl, l.Expires)
+		})
 	}()
 	if err != nil {
 		_ = s.locks.Release(record, name, holder, false)
@@ -170,26 +167,24 @@ func (s *Server) mountedExtend(ctx context.Context, record, name, holder string,
 	}
 	ctx, cancel := context.WithDeadline(ctx, l.Expires)
 	defer cancel()
-	turn, err := s.bus.MountedLock(ctx, record, name)
-	if err != nil {
-		return err
-	}
-	defer turn.Done()
-	if l, ok = s.locks.Held(record, name); !ok || l.Holder != holder {
-		return locks.ErrNotHeld
-	}
-	sent, err := turn.Extend(ctx, ttl, l.Expires)
-	switch {
-	case err == nil:
-		if left := time.Until(sent.Add(ttl)); left > 0 {
-			return s.locks.Extend(record, name, holder, left)
+	return s.bus.MountedLock(ctx, record, name, func(turn *core.LockTurn) error {
+		l, ok := s.locks.Held(record, name)
+		if !ok || l.Holder != holder {
+			return locks.ErrNotHeld
 		}
-		_ = s.locks.Release(record, name, holder, false)
-		return fmt.Errorf("%w: its ttl ran out on the way to the remote; %w", core.ErrUpstream, ports.ErrOutcomeUnknown)
-	case errors.Is(err, ports.ErrRefused):
-		_ = s.locks.Release(record, name, holder, false)
-	}
-	return err
+		sent, err := turn.Extend(ctx, ttl, l.Expires)
+		switch {
+		case err == nil:
+			if left := time.Until(sent.Add(ttl)); left > 0 {
+				return s.locks.Extend(record, name, holder, left)
+			}
+			_ = s.locks.Release(record, name, holder, false)
+			return fmt.Errorf("%w: its ttl ran out on the way to the remote; %w", core.ErrUpstream, ports.ErrOutcomeUnknown)
+		case errors.Is(err, ports.ErrRefused):
+			_ = s.locks.Release(record, name, holder, false)
+		}
+		return err
+	})
 }
 
 // mountedGiveBack gives a mounted record's remote lock back after a local
