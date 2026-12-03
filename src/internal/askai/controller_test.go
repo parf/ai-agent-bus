@@ -399,17 +399,58 @@ func TestAskAIStoppedStartLeavesTheNextStartRunning(t *testing.T) {
 	}, nil)
 	defer controller.Close()
 	defer close(second)
-	controller.Dispatch(ctx, Request{Action: Open})
-	controller.Dispatch(ctx, Request{Action: Stop})
-	controller.Dispatch(ctx, Request{Action: Open})
-	for deadline := time.Now().Add(time.Second); starts.Load() < 2; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the second start never began")
+	begun := func(n int32) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Second); starts.Load() < n; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("start %d never began", n)
+			}
 		}
 	}
+	controller.Dispatch(ctx, Request{Action: Open})
+	begun(1)
+	controller.Dispatch(ctx, Request{Action: Stop})
+	controller.Dispatch(ctx, Request{Action: Open})
+	begun(2)
 	close(first)
 	time.Sleep(50 * time.Millisecond)
-	if got := controller.Dispatch(ctx, Request{Action: Open}); got.State != Starting || starts.Load() != 2 {
+	got := controller.Dispatch(ctx, Request{Action: Open})
+	time.Sleep(50 * time.Millisecond)
+	if got.State != Starting || starts.Load() != 2 {
 		t.Fatalf("open while the second start runs = %+v, starts %d", got, starts.Load())
+	}
+}
+
+// A panel request renews the lease, and a start in progress is never ended
+// by a lapse that predates it.
+func TestAskAIPanelRequestsAndStartsRenewTheLease(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+		<-release
+		return nil, errors.New("fixture start")
+	}, nil)
+	defer controller.Close()
+	controller.mu.Lock()
+	controller.lastActive = time.Now().Add(-2 * testLease)
+	controller.mu.Unlock()
+	controller.Dispatch(ctx, Request{Action: Open})
+	controller.expire()
+	if got := controller.Dispatch(ctx, Request{Action: Status}); got.State != Starting {
+		t.Fatalf("a lapse ended a start in progress: %+v", got)
+	}
+	for _, action := range []string{Compact, Reset} {
+		controller.mu.Lock()
+		controller.lastActive = time.Now().Add(-2 * testLease)
+		controller.mu.Unlock()
+		controller.Dispatch(ctx, Request{Action: action})
+		controller.mu.Lock()
+		renewed := time.Since(controller.lastActive) < time.Minute
+		controller.mu.Unlock()
+		if !renewed {
+			t.Errorf("a %s request did not renew the lease", action)
+		}
 	}
 }

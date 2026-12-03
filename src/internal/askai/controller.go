@@ -146,6 +146,11 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	if c.closed || c.ctx.Err() != nil || ctx.Err() != nil {
 		return Failure("The user-account runner is shutting down.")
 	}
+	// A panel request renews the lease, so a lapse never ends the start it
+	// asks for; a status check only observes it.
+	if req.Action != Status && req.Action != Stop {
+		c.lastActive = time.Now()
+	}
 	switch req.Action {
 	case Open:
 		if !c.starting && !c.active && (c.session == nil || c.session.state() == Failed) {
