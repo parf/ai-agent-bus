@@ -186,6 +186,7 @@ type pending struct {
 	inbox, topic, tag string
 	ctx               context.Context
 	ch                chan delivery
+	selfAck           atomic.Pointer[Envelope]
 }
 type delivery struct {
 	msg *Envelope
@@ -193,8 +194,8 @@ type delivery struct {
 }
 type work struct {
 	delivery
-	release     func()
-	selfRequest bool // accepted request id, not an answer sharing its call tag
+	release  func()
+	selfCall *pending // selected by the accepted request ID
 }
 type serving struct {
 	ctx         context.Context // intake: ending it cancels the waiting read
@@ -684,6 +685,12 @@ func (b *Bus) Call(ctx context.Context, to, body string, opts ...Option) (CallOu
 		return CallOutcome{}, e
 	}
 	out := CallOutcome{}
+	noteAck := func(ack *Envelope) {
+		out.Acked = true
+		if s.onAck != nil {
+			s.onAck(*ack)
+		}
+	}
 	for {
 		select {
 		case <-b.ctx.Done():
@@ -726,7 +733,7 @@ func (b *Bus) Call(ctx context.Context, to, body string, opts ...Option) (CallOu
 				waitingSelf = true
 				select {
 				case self.slots <- struct{}{}:
-					self.ch <- work{delivery: delivery{m, nil}, release: func() { <-self.slots }, selfRequest: true}
+					self.ch <- work{delivery: delivery{m, nil}, release: func() { <-self.slots }, selfCall: p}
 					self.selfWaiting.Add(-1)
 					waitingSelf = false
 				case <-ctx.Done():
@@ -743,16 +750,17 @@ func (b *Bus) Call(ctx context.Context, to, body string, opts ...Option) (CallOu
 			}
 			switch m.Receipt {
 			case "ack":
-				out.Acked = true
-				if s.onAck != nil {
-					s.onAck(*m)
+				noteAck(m)
+			case "done", "":
+				// A local handler's ACK can be in the other read's HTTP
+				// response. Use the accepted receipt once before returning.
+				if !out.Acked && m.Re == sent.ID {
+					if ack := p.selfAck.Load(); ack != nil && ack.Receipt == "ack" && ack.Re == sent.ID {
+						noteAck(ack)
+					}
 				}
-			case "done":
-				out.Done = true
-				out.Message = m
-				return out, nil
-			case "":
-				out.Answered = true
+				out.Done = m.Receipt == "done"
+				out.Answered = m.Receipt == ""
 				out.Message = m
 				return out, nil
 			default:

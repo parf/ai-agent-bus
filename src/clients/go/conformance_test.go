@@ -1,9 +1,12 @@
 package bus
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -138,6 +141,67 @@ func TestSharedConformanceSelfCall(t *testing.T) {
 				t.Fatalf("self request mistaken for answer: %+v", out)
 			}
 		})
+	}
+}
+
+func TestSelfCallReportsAckWhenAnotherReadReturnsReplyFirst(t *testing.T) {
+	row := sharedCases(t, "self-call")[0]
+	addr, tokens := realFixture(t)
+	caller := fixtureBus(t, addr, tokens["#caller@fixture"], "#caller@fixture")
+
+	// Both readers use the real daemon. Hold the consume response carrying
+	// the ACK until Call returns, while the other reader can deliver the reply.
+	ackHeld, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	var reached sync.Once
+	underlying := caller.client.Transport
+	caller.client.Transport = reviewRoundTripper(func(req *http.Request) (*http.Response, error) {
+		resp, err := underlying.RoundTrip(req)
+		if err != nil || req.URL.Path != "/consume" || resp.StatusCode != http.StatusOK {
+			return resp, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		var msg Envelope
+		if err := json.Unmarshal(body, &msg); err != nil {
+			return nil, err
+		}
+		var ready <-chan struct{}
+		switch {
+		case msg.Receipt == "ack":
+			reached.Do(func() { close(ackHeld) })
+			ready = release
+		case msg.Receipt == "" && msg.Re != "":
+			ready = ackHeld
+		}
+		if ready != nil {
+			select {
+			case <-ready:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		return resp, nil
+	})
+
+	sharedServe(t, caller, row.Answer)
+	var observed []Envelope
+	out, err := caller.Call(t.Context(), row.Request.To, row.Request.Body,
+		WithTopic(row.Request.Topic), WithTimeout(2*time.Second),
+		WithAckObserver(func(ack Envelope) { observed = append(observed, ack) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedEnvelope(t, out.Message, row.Expected)
+	if !out.Answered || !out.Acked || out.Message.Re == "" {
+		t.Fatalf("self reply overtook its ACK: answered=%v acked=%v reply_to=%q", out.Answered, out.Acked, out.Message.Re)
+	}
+	if len(observed) != 1 || observed[0].ID == "" || observed[0].Receipt != "ack" || observed[0].Re != out.Message.Re {
+		t.Fatalf("want one daemon-accepted ACK for the self request, got %+v", observed)
 	}
 }
 

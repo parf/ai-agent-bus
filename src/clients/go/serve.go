@@ -156,7 +156,7 @@ func (b *Bus) Serve(ctx context.Context, handler func(context.Context, Envelope)
 			}()
 			return
 		}
-		if m == nil || m.Receipt != "" || m.Re != "" || (strings.HasPrefix(m.Tag, b.prefix) && !w.selfRequest) {
+		if m == nil || m.Receipt != "" || m.Re != "" || (strings.HasPrefix(m.Tag, b.prefix) && w.selfCall == nil) {
 			w.release()
 			return
 		}
@@ -186,8 +186,14 @@ func (b *Bus) Serve(ctx context.Context, handler func(context.Context, Envelope)
 				completed <- err
 			}()
 			handlerCtx := messageCtx
-			if _, err = b.Ack(handlerCtx, m); err != nil {
+			ack, err := b.Ack(handlerCtx, m)
+			if err != nil {
 				return
+			}
+			if w.selfCall != nil {
+				// The daemon accepted this receipt before the handler can
+				// send its terminal reply on a different HTTP connection.
+				w.selfCall.selfAck.Store(ack)
 			}
 			if err = handlerCtx.Err(); err != nil {
 				return
