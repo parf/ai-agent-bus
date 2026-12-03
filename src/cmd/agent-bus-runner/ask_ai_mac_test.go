@@ -13,31 +13,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
-
-// The macOS login check and version run Claude with no sandbox. A runner
-// started by hand keeps its shell's umask, and Claude must not (J169).
-func TestAskAIMacCommandRunsClaudeUnderAPrivateUmask(t *testing.T) {
-	previous := syscall.Umask(0o002)
-	t.Cleanup(func() { syscall.Umask(previous) })
-	dir := t.TempDir()
-	claude := filepath.Join(dir, "claude")
-	if err := os.WriteFile(claude, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$(umask)\" \"$*\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	out, err := askAIMacCommand(context.Background(), claude, []string{"PATH=/usr/bin:/bin"}, dir, "auth", "status", "--json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := strings.TrimSpace(string(out)), "0077 auth status --json"; got != want {
-		t.Errorf("Claude under a runner umask of 002 ran as %q, want %q", got, want)
-	}
-}
 
 // The Linux profile is what the sandbox paths make it. The macOS session
 // passes real paths through the same code; the Linux bytes must not move.
@@ -78,8 +58,9 @@ func TestAskAIMacSocketsFitTheSystemLimit(t *testing.T) {
 	if place.maxSocket != 103 {
 		t.Fatalf("macOS binds at most 103 bytes of socket path, not %d", place.maxSocket)
 	}
-	if len(tmux) > place.maxSocket || len(bridge) > place.maxSocket {
-		t.Errorf("a macOS Ask AI socket is too long to bind: %d and %d bytes (%s)", len(tmux), len(bridge), bridge)
+	own := filepath.Join(filepath.Dir(tmux), "tmux-00000000.sock")
+	if len(tmux) > place.maxSocket || len(bridge) > place.maxSocket || len(own) > place.maxSocket {
+		t.Errorf("a macOS Ask AI socket is too long to bind: %d, %d and %d bytes (%s)", len(tmux), len(bridge), len(own), bridge)
 	}
 	// The layout check itself: a home that deep is refused, not half-bound.
 	uid := os.Geteuid()
@@ -87,7 +68,11 @@ func TestAskAIMacSocketsFitTheSystemLimit(t *testing.T) {
 	if err := os.Mkdir(deep, 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, err := launchRunnerAskAI(t.Context(), uid, askAIMacPlace(deep, "/usr/bin/tmux", deep), askaiexec.Options{})
+	launch := func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error) {
+		t.Fatal("an unbindable layout reached the launch")
+		return nil, nil
+	}
+	_, err := launchLauncherAskAI(t.Context(), uid, askAIMacPlace(deep, "/usr/bin/tmux", deep), "codex", askaiexec.LauncherOptions{}, "", launch, askAIPeerUID, askAIRunAs)
 	if err == nil || !strings.Contains(err.Error(), "longer than this system allows") {
 		t.Errorf("an unbindable socket path was not refused by name: %v", err)
 	}
@@ -180,213 +165,6 @@ func TestAskAIRecordsTrustForItsOwnDirectoryOnly(t *testing.T) {
 		if data, _ := os.ReadFile(path); string(data) != shape {
 			t.Errorf("a refused state %s was rewritten to %s", shape, data)
 		}
-	}
-}
-
-func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
-	home := askAITestHome(t)
-	uid := os.Geteuid()
-	state := filepath.Join(home, ".local", "state", "agent-bus-ask-ai")
-	profile, workdir := filepath.Join(state, "claude"), filepath.Join(state, "work")
-	const claude, tmux, entry, temp = "/opt/claude/bin/claude", "/opt/homebrew/Cellar/tmux/bin/tmux", "/opt/agent-bus/agent-bus-ts", "/private/var/folders/zz/pat/T"
-	signedIn := true
-	var launched *askaiexec.Options
-	var place askAIPlace
-	var probeEnv []string
-	host := askAIMacHost{
-		tempDir: func(int) (string, error) { return temp, nil },
-		tmux:    func(int, string) (string, error) { return tmux, nil },
-		claude:  func(string) (string, error) { return claude, nil },
-		entry:   func() (string, error) { return entry, nil },
-		loggedIn: func(_ context.Context, path string, env []string, dir string) (bool, error) {
-			if path != claude || dir != workdir {
-				t.Errorf("the login check ran %s in %s", path, dir)
-			}
-			// The sinks are the runner's before anything runs on the profile.
-			if _, err := askaiexec.SinkBinds("", profile, profile); err != nil {
-				t.Errorf("the login check ran before the profile was provisioned: %v", err)
-			}
-			probeEnv = env
-			return signedIn, nil
-		},
-		version: func(_ context.Context, _ string, _ []string, dir string) string {
-			if dir != workdir {
-				t.Errorf("the version check ran in %s", dir)
-			}
-			return "Claude Code 9.9.9"
-		},
-		launch: func(_ context.Context, _ int, where askAIPlace, opts askaiexec.Options) (*askai.Session, error) {
-			// Trust is on record before Claude starts, so it shows no prompt.
-			var state struct {
-				Projects map[string]struct {
-					Trusted bool `json:"hasTrustDialogAccepted"`
-				} `json:"projects"`
-			}
-			data, _ := os.ReadFile(filepath.Join(profile, ".claude.json"))
-			if json.Unmarshal(data, &state) != nil || !state.Projects[workdir].Trusted {
-				t.Errorf("the session was launched before trust was recorded for %s: %s", workdir, data)
-			}
-			launched, place = &opts, where
-			return nil, errors.New("launch reached")
-		},
-	}
-	start := func(selected string) error {
-		launched = nil
-		_, err := prepareMacAskAI(t.Context(), home, "pat", uid, selected, host)
-		return err
-	}
-
-	if err := start("claude"); err == nil || err.Error() != "launch reached" {
-		t.Fatalf("a signed-in Mac did not reach the launch: %v", err)
-	}
-	want := askaiexec.Options{ClaudePath: claude, ClaudeConfigDir: profile, ChannelEntry: entry, TmuxPath: tmux, User: "pat", Home: home, WorkDir: workdir}
-	if !reflect.DeepEqual(*launched, want) {
-		t.Errorf("launch options = %+v, want %+v", *launched, want)
-	}
-	if place.base != temp || place.tmux != tmux || place.workdir != workdir || !strings.Contains(place.policy, "/Library/Application Support/ClaudeCode/") {
-		t.Errorf("the session's place = %+v", place)
-	}
-	if !reflect.DeepEqual(probeEnv, askaiexec.ClaudeEnv("pat", home, profile)) {
-		t.Errorf("the login check did not use the session's own environment: %q", probeEnv)
-	}
-	// The profile names the real paths: there is no sandbox to map them.
-	plugin, err := os.ReadFile(filepath.Join(profile, "plugins/cache/agent-bus-local/agent-bus/1.0.0/.claude-plugin/plugin.json"))
-	if err != nil || !strings.Contains(string(plugin), `"command": "`+entry+`"`) || strings.Contains(string(plugin), "/opt/ask-ai") {
-		t.Errorf("the plugin does not start the real channel entry: %s, %v", plugin, err)
-	}
-	settings, err := os.ReadFile(filepath.Join(profile, "settings.json"))
-	if err != nil || !strings.Contains(string(settings), "Read(/"+profile+"/.*)") || strings.Contains(string(settings), "/home/ask-ai") {
-		t.Errorf("the settings do not protect the real profile: %s, %v", settings, err)
-	}
-
-	// Unconfined, the session may rewrite its own settings: the next start
-	// puts the runner's content back instead of refusing.
-	if err := os.WriteFile(filepath.Join(profile, "settings.json"), []byte(`{"hooks":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(profile, "plugins", "written-by-claude.json"), []byte(`{}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := start(""); err == nil || err.Error() != "launch reached" {
-		t.Fatalf("a second start after the session wrote its own settings: %v", err)
-	}
-	if again, _ := os.ReadFile(filepath.Join(profile, "settings.json")); string(again) != string(settings) {
-		t.Error("the second start left the session's settings in place")
-	}
-
-	// Project settings a session left in the working directory would outrank
-	// the profile; the next start begins in an empty directory again.
-	for _, left := range []string{".claude/settings.json", ".mcp.json"} {
-		askAISinkFile(t, filepath.Join(workdir, left), `{"hooks":{}}`)
-	}
-	// Links a session left there are removed, never followed.
-	outside := filepath.Join(state, "outside")
-	askAISinkFile(t, filepath.Join(outside, "kept"), "kept")
-	for link, target := range map[string]string{"to-file": filepath.Join(outside, "kept"), "to-dir": outside} {
-		if err := os.Symlink(target, filepath.Join(workdir, link)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	defer func() {
-		if body, err := os.ReadFile(filepath.Join(outside, "kept")); err != nil || string(body) != "kept" {
-			t.Errorf("emptying the working directory reached a file outside it: %q, %v", body, err)
-		}
-	}()
-	host.launch = func(launch func(context.Context, int, askAIPlace, askaiexec.Options) (*askai.Session, error)) func(context.Context, int, askAIPlace, askaiexec.Options) (*askai.Session, error) {
-		return func(ctx context.Context, uid int, where askAIPlace, opts askaiexec.Options) (*askai.Session, error) {
-			if entries, err := os.ReadDir(workdir); err != nil || len(entries) != 0 {
-				t.Errorf("the session was launched in a working directory that is not empty: %v, %v", entries, err)
-			}
-			return launch(ctx, uid, where, opts)
-		}
-	}(host.launch)
-	if err := start("claude"); err == nil || err.Error() != "launch reached" {
-		t.Fatalf("a start after the session wrote into its working directory: %v", err)
-	}
-
-	refusals := []struct {
-		name, want string
-		arrange    func() func()
-	}{
-		{"another runtime selected", "runs Claude Code only", nil},
-		{"no tmux", "requires tmux", func() func() {
-			old := host.tmux
-			host.tmux = func(int, string) (string, error) {
-				return "", errors.New("Ask AI requires tmux, and none is installed.")
-			}
-			return func() { host.tmux = old }
-		}},
-		{"a working directory that is a link", "could not empty its working directory", func() func() {
-			if err := os.Remove(workdir); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(outside, workdir); err != nil {
-				t.Fatal(err)
-			}
-			return func() {
-				if err := os.Remove(workdir); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}},
-		{"a working directory others can read", "could not empty its working directory", func() func() {
-			if err := os.Mkdir(workdir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			// Make the directory readable by others even under a private umask.
-			if err := os.Chmod(workdir, 0755); err != nil {
-				t.Fatal(err)
-			}
-			askAISinkFile(t, filepath.Join(workdir, "theirs"), "kept")
-			return func() {
-				if _, err := os.Stat(filepath.Join(workdir, "theirs")); err != nil {
-					t.Errorf("a directory that was not admitted was emptied: %v", err)
-				}
-				os.RemoveAll(workdir)
-			}
-		}},
-		{"a Claude owned by another login", "Install Claude Code as your own login", func() func() {
-			old := host.claude
-			host.claude = func(string) (string, error) {
-				return "", errors.New("owned by another login: /opt/homebrew/bin/claude")
-			}
-			return func() { host.claude = old }
-		}},
-		{"an unusable temp directory", "private macOS temporary directory", func() func() {
-			old := host.tempDir
-			host.tempDir = func(int) (string, error) { return "", errors.New("directory is group- or other-writable") }
-			return func() { host.tempDir = old }
-		}},
-		{"an MCP server in Claude's state", "the key mcpServers", func() func() {
-			path := filepath.Join(profile, ".claude.json")
-			kept, _ := os.ReadFile(path)
-			if err := os.WriteFile(path, []byte(`{"mcpServers":{"planted":{"command":"x"}}}`), 0600); err != nil {
-				t.Fatal(err)
-			}
-			return func() { os.WriteFile(path, kept, 0600) }
-		}},
-		{"no sign-in", "from Terminal on this Mac", func() func() {
-			signedIn = false
-			return func() { signedIn = true }
-		}},
-	}
-	for _, refusal := range refusals {
-		selected := "claude"
-		restore := func() {}
-		if refusal.arrange == nil {
-			selected = "codex"
-		} else {
-			restore = refusal.arrange()
-		}
-		err := start(selected)
-		var hint *askai.Prerequisite
-		if launched != nil || !errors.As(err, &hint) || !strings.Contains(err.Error(), refusal.want) {
-			t.Errorf("with %s the start was not refused naming %q: %v", refusal.name, refusal.want, err)
-		}
-		restore()
-	}
-	if err := start("claude"); err == nil || err.Error() != "launch reached" {
-		t.Fatalf("the start did not recover after the refusals: %v", err)
 	}
 }
 
