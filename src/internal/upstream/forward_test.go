@@ -193,6 +193,23 @@ func TestOnlyTheMountsTaggedMessagesAreTaken(t *testing.T) {
 	if _, ok := answerOf(t, p.local, "ann", "t", "ann-tag", 3*time.Second); !ok {
 		t.Fatal("the call was not answered")
 	}
+	// A second call stays open, as #worker@r never reads its own inbox, so
+	// a message that answers nothing has a call it could be taken for.
+	eventually(t, "#g:worker@r listed", func() bool {
+		for _, r := range p.local.List("boss", "") {
+			if r.Name == "#g:worker@r" {
+				return true
+			}
+		}
+		return false
+	})
+	ann := []string{"ann"}
+	must[protocol.Record](t)(p.local.Manage("boss", core.Management{Name: "#g:worker@r", Allow: &ann}))
+	open := annCalls("5s")
+	open.To = "#g:worker@r"
+	if _, err := p.local.Send(open); err != nil {
+		t.Fatal(err)
+	}
 	tag := p.mounts.tagOf("g")
 	for _, e := range []protocol.Envelope{
 		{From: "#mail@r", To: "mnt@r", Body: "for-the-human"},
@@ -204,6 +221,9 @@ func TestOnlyTheMountsTaggedMessagesAreTaken(t *testing.T) {
 	eventually(t, "the tagged message dropped", func() bool { return p.cj.has("dropped a message") })
 	if p.cj.has("remote-words") {
 		t.Error("the journal repeats the remote's words")
+	}
+	if e, ok := answerOf(t, p.local, "ann", "t", "ann-tag", 300*time.Millisecond); ok {
+		t.Errorf("ann was handed %+v", e)
 	}
 	if e, ok := answerOf(t, p.local, "ann", "", "", 300*time.Millisecond); ok {
 		t.Errorf("ann was handed %+v", e)
