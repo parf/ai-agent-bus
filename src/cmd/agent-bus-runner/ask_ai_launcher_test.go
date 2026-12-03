@@ -729,6 +729,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		{"signed out", `{"loggedIn":false,"authMethod":"none"}`, 1},
 		{"signed out with a clean exit", `{"loggedIn":false}`, 0},
 		{"an answer that is not the status", `Welcome`, 0},
+		{"a failed check whatever it printed", `{"loggedIn":true}`, 1},
 	} {
 		write(c.answer, c.code)
 		var prerequisite *askai.Prerequisite
