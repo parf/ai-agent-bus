@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// The registered description and the runner's refusal both advertise the
-// body commands available to callers. Compare them with the dispatch table.
+// The registered description advertises the body commands available to
+// callers. Compare it with the dispatch table, from which the runner builds
+// its own refusal (TestTheRefusalNamesEveryBodyCall).
 func TestRunnerDescriptionNamesEveryCallTheRunnerAnswers(t *testing.T) {
 	const path = "../agent-bus-runner/verbs.go"
 	source, err := os.ReadFile(path)
@@ -21,14 +22,6 @@ func TestRunnerDescriptionNamesEveryCallTheRunnerAnswers(t *testing.T) {
 	calls := runnerBodyCalls(t, path, source)
 	if calls != runnerCalls {
 		t.Errorf("the runner dispatches %q but the description says %q", calls, runnerCalls)
-	}
-	_, after, ok := strings.Cut(string(source), `"error: %s answers `)
-	refusal, _, end := strings.Cut(after, `, not %q"`)
-	if !ok || !end {
-		t.Fatal("the runner's refusal that lists its calls moved; update this check")
-	}
-	if list := strings.ReplaceAll(refusal, " and ", ", "); list != calls {
-		t.Errorf("the runner dispatches %q but the refusal says %q", calls, list)
 	}
 }
 

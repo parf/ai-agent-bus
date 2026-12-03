@@ -87,3 +87,30 @@ func checkHelpVerbs(t *testing.T, want map[string]bool, names []string) {
 		}
 	}
 }
+
+// The refusal of a call the runner does not answer names every body call in
+// the table, once, and nothing a caller cannot send as a body.
+func TestTheRefusalNamesEveryBodyCall(t *testing.T) {
+	var want []string
+	for _, verb := range runnerVerbs {
+		if verb.call != nil && verb.name != askai.Verb {
+			want = append(want, verb.name)
+		}
+	}
+	list := bodyVerbList()
+	last := strings.LastIndex(list, " and ")
+	if last < 0 {
+		t.Fatalf("the refusal's list does not end with \" and \": %q", list)
+	}
+	got := append(strings.Split(list[:last], ", "), list[last+len(" and "):])
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("the refusal names %q, the table's body calls are %q", got, want)
+	}
+	for _, absent := range []string{askai.Verb, "help", "mcp"} {
+		for _, name := range got {
+			if name == absent {
+				t.Errorf("the refusal names %q, which a caller cannot send as a body", absent)
+			}
+		}
+	}
+}

@@ -53,6 +53,21 @@ func findRunnerVerb(name string) runnerVerb {
 	return runnerVerb{}
 }
 
+// bodyVerbList names the body calls a caller may make, in table order:
+// every verb with a body handler except Ask AI's internal protocol.
+func bodyVerbList() string {
+	var names []string
+	for _, verb := range runnerVerbs {
+		if verb.call != nil && verb.name != askai.Verb {
+			names = append(names, verb.name)
+		}
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 // handle answers one call. A receipt is news, not a call, and is not
 // answered.
 func (r *runner) handle(e protocol.Envelope) {
@@ -75,7 +90,7 @@ func (r *runner) handle(e protocol.Envelope) {
 		return
 	}
 	if verb.call == nil || (verb.wholeBody && body != verb.name) {
-		r.answer(e, fmt.Sprintf("error: %s answers status, reload, start, stop, restart, enable, disable, read, write, create, delete, install, remove and backup, not %q", r.name, body))
+		r.answer(e, fmt.Sprintf("error: %s answers %s, not %q", r.name, bodyVerbList(), body))
 		return
 	}
 	verb.call(r, e, body)
