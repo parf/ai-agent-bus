@@ -21,28 +21,24 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
+	"github.com/parf/ai-agent-bus/internal/auth"
 )
+
+// askAILease is the session's lease: the web session's idle life, so Ask AI
+// lapses no later than the sign-in that opened it.
+const askAILease = auth.IdleLife
+
+func newAskAIController(ctx context.Context, start func(context.Context) (*askai.Session, error), jobs *askai.Jobs) *askai.Controller {
+	return askai.NewController(ctx, askAILease, start, jobs)
+}
 
 func (r *runner) configureAskAI() {
 	if r.askAI != nil || askai.RunnerName(r.person, r.realm) != r.name {
 		return
 	}
-	idle := askai.DefaultIdle
-	rawIdle := os.Getenv("AGENT_BUS_ASK_AI_IDLE")
-	var idleErr error
-	if rawIdle != "" {
-		if parsed, err := time.ParseDuration(rawIdle); err != nil || parsed <= 0 {
-			idleErr = &askai.Prerequisite{Hint: "Set AGENT_BUS_ASK_AI_IDLE to a positive duration."}
-		} else {
-			idle = parsed
-		}
-	}
 	jobs, lease, jobsErr := askAIJobLog(r.person)
 	r.askAIJobsLease = lease
-	r.askAI = askai.NewController(r.ctx, idle, func(ctx context.Context) (*askai.Session, error) {
-		if idleErr != nil {
-			return nil, idleErr
-		}
+	r.askAI = newAskAIController(r.ctx, func(ctx context.Context) (*askai.Session, error) {
 		if jobsErr != nil {
 			var prerequisite *askai.Prerequisite
 			if errors.As(jobsErr, &prerequisite) {

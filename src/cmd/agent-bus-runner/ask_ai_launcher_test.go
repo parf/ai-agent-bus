@@ -636,7 +636,7 @@ func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 	defer cancel()
 	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"}, runtime: "/opt/claude/claude"}
 	retire := make(chan askaiexec.LauncherOptions, 2)
-	controller := askai.NewController(ctx, askai.DefaultIdle, func(start context.Context) (*askai.Session, error) {
+	controller := askai.NewController(ctx, askAILease, func(start context.Context) (*askai.Session, error) {
 		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux")
 		return nil, &askai.Prerequisite{Hint: askaiexec.ErrSessionRunning.Error()}
 	}, nil)

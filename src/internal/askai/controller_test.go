@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// testLease stands for the runner's lease, the web session's idle life.
+const testLease = 30 * time.Minute
+
 func awaitAskAIState(t *testing.T, ctx context.Context, controller *Controller, state string) Result {
 	t.Helper()
 	for {
@@ -35,7 +38,7 @@ func TestAskAILifetimeSurvivesOpenAndResetStopsOnlyItsSession(t *testing.T) {
 	peers := make(chan peer, 2)
 	var stopped, compacted atomic.Int32
 	var attached atomic.Bool
-	controller := NewController(ctx, DefaultIdle, func(lifetime context.Context) (*Session, error) {
+	controller := NewController(ctx, testLease, func(lifetime context.Context) (*Session, error) {
 		conn, other := net.Pipe()
 		peers <- peer{other, lifetime}
 		return NewSession(conn, Runtime{
@@ -98,7 +101,7 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	starts := make(chan bool, 4)
-	controller := NewController(ctx, DefaultIdle, func(start context.Context) (*Session, error) {
+	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
 		starts <- Resetting(start)
 		return nil, &Prerequisite{Hint: "an Ask AI session is already running; Reset ends it"}
 	}, nil)
@@ -127,14 +130,16 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 	}
 }
 
-func TestAskAIIdleExpiryWaitsForTheActiveQuestion(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+// A connected watch stream holds the lease; once it ends, a lapse ends the
+// session and reports the question in flight as interrupted, never orphaned.
+func TestAskAILeaseLapseEndsTheQuestionInFlightUnlessAWatchHoldsIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	runner, peer := net.Pipe()
 	defer peer.Close()
-	_ = peer.SetDeadline(time.Now().Add(time.Second))
+	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped atomic.Bool
-	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) {
+	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
 	}, testJobs(t))
 	defer controller.Close()
@@ -152,26 +157,118 @@ func TestAskAIIdleExpiryWaitsForTheActiveQuestion(t *testing.T) {
 	if err := json.NewDecoder(peer).Decode(&msg); err != nil {
 		t.Fatal(err)
 	}
-
-	expire := func() {
+	lapse := func() {
 		controller.mu.Lock()
-		controller.lastActive = time.Now().Add(-DefaultIdle - time.Second)
+		controller.lastActive = time.Now().Add(-testLease - time.Second)
 		controller.mu.Unlock()
 		controller.expire()
 	}
-	expire()
-	if stopped.Load() {
-		t.Fatal("idle expiry stopped an active Ask AI question")
+	// The panel's watch stream is connected: the lease holds.
+	watching, unwatch := context.WithCancel(ctx)
+	watched := make(chan Result, 1)
+	go func() { watched <- controller.Dispatch(watching, Request{Action: Watch, JobID: testJobID, After: 1}) }()
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		controller.mu.Lock()
+		held := controller.watchers
+		controller.mu.Unlock()
+		if held == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the watch never reached the controller")
+		}
 	}
-	if err := write.Encode(packet{Kind: Answer, ID: msg.ID, Text: "fixture result"}); err != nil {
+	lapse()
+	if stopped.Load() {
+		t.Fatal("the lease lapsed while a watch stream held it")
+	}
+	unwatch()
+	<-watched
+	// The stream's end renews the lease; it lapses only a full lease later.
+	controller.expire()
+	if stopped.Load() {
+		t.Fatal("the lease lapsed as the watch stream ended")
+	}
+	lapse()
+	if !stopped.Load() {
+		t.Fatal("a lapsed lease left the session running with a question in flight")
+	}
+	got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: 1}).Job
+	if got == nil || got.State != Interrupted || !strings.Contains(got.Message, "stopped after being idle") {
+		t.Fatalf("the question in flight was not reported as ended: %+v", got)
+	}
+	if status := controller.Dispatch(ctx, Request{Action: Status}); !strings.Contains(status.Message, "stopped after being idle") {
+		t.Fatalf("status after the lapse = %+v", status)
+	}
+}
+
+// Stop ends the session at once, the question in flight included, as the
+// face asks on sign-out.
+func TestAskAIStopEndsTheSessionAndItsQuestion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	runner, peer := net.Pipe()
+	defer peer.Close()
+	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
+	var stopped atomic.Bool
+	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
+	}, testJobs(t))
+	defer controller.Close()
+	controller.Dispatch(ctx, Request{Action: Open})
+	if err := json.NewEncoder(peer).Encode(packet{Kind: Ready}); err != nil {
 		t.Fatal(err)
 	}
-	if got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: 1}).Job; got == nil || got.State != Answer || got.Message != "fixture result" {
-		t.Fatalf("the active turn did not finish: %+v", got)
+	awaitAskAIState(t, ctx, controller, Ready)
+	controller.Dispatch(ctx, Request{Action: "prompt", JobID: testJobID, Prompt: "fixture turn"})
+	var msg packet
+	if err := json.NewDecoder(peer).Decode(&msg); err != nil {
+		t.Fatal(err)
 	}
-	expire()
-	if got := controller.Dispatch(ctx, Request{Action: Status}); !stopped.Load() || !strings.Contains(got.Message, "stopped after being idle") {
-		t.Fatalf("idle expiry did not stop the session: %+v", got)
+	got := controller.Dispatch(ctx, Request{Action: Stop})
+	if !stopped.Load() || got.State != Failed || !strings.Contains(got.Message, "Ask AI stopped") {
+		t.Fatalf("stop = %+v, session stopped %v", got, stopped.Load())
+	}
+	if job := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: 1}).Job; job == nil || job.State != Interrupted {
+		t.Fatalf("the question in flight after stop: %+v", job)
+	}
+	// Stop with nothing running is harmless, and Open starts again.
+	if got := controller.Dispatch(ctx, Request{Action: Stop}); got.State != Failed {
+		t.Fatalf("a second stop = %+v", got)
+	}
+	if got := controller.Dispatch(ctx, Request{Action: Open}); got.State != Starting {
+		t.Fatalf("open after stop = %+v", got)
+	}
+}
+
+// A start in progress is stopped too, and it never comes back as ready.
+func TestAskAIStopCancelsAStartInProgress(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}), make(chan struct{})
+	var stopped atomic.Bool
+	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+		close(started)
+		<-release
+		runner, peer := net.Pipe()
+		t.Cleanup(func() { peer.Close() })
+		go json.NewEncoder(peer).Encode(packet{Kind: Ready})
+		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, Request{Action: Open})
+	<-started
+	if got := controller.Dispatch(ctx, Request{Action: Stop}); got.State != Failed {
+		t.Fatalf("stop during a start = %+v", got)
+	}
+	close(release)
+	for deadline := time.Now().Add(time.Second); !stopped.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the stopped start's session was left running")
+		}
+	}
+	if got := controller.Dispatch(ctx, Request{Action: Status}); got.State != Failed || !strings.Contains(got.Message, "Ask AI stopped") {
+		t.Fatalf("status after a stopped start = %+v", got)
 	}
 }
 
@@ -209,5 +306,48 @@ func TestAskAISessionStopsAfterTheIdleLimitDespiteStatusPolls(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("live session survived its idle limit during passive status polls")
 		}
+	}
+}
+
+// An attached terminal holds the lease with no panel open; the lease runs
+// from the detach, and a detached session then lapses.
+func TestAskAILeaseHeldByAnAttachedTerminalRunsFromTheDetach(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	runner, peer := net.Pipe()
+	defer peer.Close()
+	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
+	var stopped, attached atomic.Bool
+	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }, Attached: func(context.Context) bool { return attached.Load() }}), nil
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, Request{Action: Open})
+	if err := json.NewEncoder(peer).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	awaitAskAIState(t, ctx, controller, Ready)
+	lapse := func() {
+		controller.mu.Lock()
+		controller.lastActive = time.Now().Add(-testLease - time.Second)
+		controller.mu.Unlock()
+		controller.expire()
+	}
+	attached.Store(true)
+	lapse()
+	if stopped.Load() {
+		t.Fatal("the lease lapsed under an attached terminal")
+	}
+	attached.Store(false)
+	controller.expire()
+	if stopped.Load() {
+		t.Fatal("the lease lapsed at the detach instead of a lease later")
+	}
+	if got := controller.Dispatch(ctx, Request{Action: Status}); got.IdleUntil < time.Now().Add(testLease-time.Minute).UnixMilli() {
+		t.Fatalf("after the detach the lease ends at %d, not a lease from now", got.IdleUntil)
+	}
+	lapse()
+	if !stopped.Load() {
+		t.Fatal("a detached session outlived its lease")
 	}
 }

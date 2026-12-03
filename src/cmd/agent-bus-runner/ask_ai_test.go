@@ -39,7 +39,7 @@ func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 	defer session.Close()
 	_ = session.SetDeadline(time.Now().Add(2 * time.Second))
 	var starts atomic.Int32
-	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
+	r.askAI = askai.NewController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		starts.Add(1)
 		return askai.NewSession(bridge, askai.Runtime{}), nil
 	}, nil)
@@ -150,7 +150,7 @@ func TestAskAIJobReadsRequireTheBoundRunnerOwner(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(time.Second))
 	r := &runner{name: "#runner/alice-user@h", person: "alice", realm: "h"}
-	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
+	r.askAI = askai.NewController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		return askai.NewSession(pipe, askai.Runtime{}), nil
 	}, jobs)
 	defer r.askAI.Close()
@@ -188,5 +188,37 @@ func TestAskAIJobReadsRequireTheBoundRunnerOwner(t *testing.T) {
 		if got := r.askAIResult(ctx, foreign); got.State != askai.Failed || got.Job != nil || got.Jobs != nil || !strings.Contains(got.Message, "only") {
 			t.Fatalf("a second user read Alice's Ask AI job or audit: %+v", got)
 		}
+	}
+}
+
+// The runner's Ask AI lease is the web session's idle life, and nothing else.
+func TestAskAILeaseIsTheWebSessionIdleLife(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	t.Setenv("AGENT_BUS_ASK_AI_IDLE", "1s")
+	bridge, session := net.Pipe()
+	defer session.Close()
+	_ = session.SetDeadline(time.Now().Add(time.Second))
+	controller := newAskAIController(ctx, func(context.Context) (*askai.Session, error) {
+		return askai.NewSession(bridge, askai.Runtime{}), nil
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	if err := json.NewEncoder(session).Encode(map[string]string{"kind": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		got := controller.Dispatch(ctx, askai.Request{Action: askai.Status})
+		if got.State == askai.Ready {
+			lease := time.Until(time.UnixMilli(got.IdleUntil))
+			if lease < auth.IdleLife-time.Minute || lease > auth.IdleLife {
+				t.Fatalf("the lease runs %v, want the web session's idle life %v", lease, auth.IdleLife)
+			}
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the session never became ready: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

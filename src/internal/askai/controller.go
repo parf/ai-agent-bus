@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-const DefaultIdle = 15 * time.Minute
-
 // A prerequisite carries a user-facing instruction with no process output or
 // credential. Any unexpected startup error becomes a short generic refusal.
 type Prerequisite struct {
@@ -22,6 +20,11 @@ func (e *Prerequisite) Error() string { return e.Hint }
 
 // Controller starts one runtime for the owner's runner. The runner lifetime,
 // rather than the request that first opened the panel, owns the process.
+//
+// The session lives on a lease of the web session's idle life: a panel
+// request renews it, and a connected watch stream and an attached terminal
+// hold it, each until it ends. A lapse, like a stop, ends the session and
+// reports a question in flight as interrupted.
 type Controller struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -34,6 +37,8 @@ type Controller struct {
 	session     *Session
 	generation  string
 	active      bool
+	activeJob   string
+	watchers    int
 	starting    bool
 	closed      bool
 	startCancel context.CancelFunc
@@ -85,13 +90,14 @@ func (c *Controller) launchWith(parent context.Context) {
 		session, err := c.start(ctx)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		c.starting = false
+		// A cancelled start is no longer the controller's: a later one may be running.
 		if c.closed || ctx.Err() != nil {
 			if session != nil {
 				session.Close()
 			}
 			return
 		}
+		c.starting = false
 		if err != nil {
 			cancel()
 			c.startCancel = nil
@@ -123,6 +129,8 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 		if req.Action == History {
 			return c.jobs.history()
 		}
+		c.hold(1)
+		defer c.hold(-1)
 		return c.jobs.watch(ctx, req.JobID, req.After)
 	}
 	c.mu.Lock()
@@ -153,6 +161,9 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 		return Result{State: "taken", Proposal: p}
 	case Reset, Compact:
 		return c.control(ctx, req.Action)
+	case Stop:
+		c.end("Ask AI stopped. Open Ask AI to start it again.")
+		return c.last
 	case "prompt":
 		return c.submit(req)
 	default:
@@ -183,7 +194,7 @@ func (c *Controller) submit(req Request) Result {
 	if result.Job == nil {
 		return result
 	}
-	c.active = true
+	c.active, c.activeJob = true, req.JobID
 	c.lastActive = time.Now()
 	c.work.Go(func() {
 		wait, cancel := context.WithTimeout(c.ctx, 90*time.Second)
@@ -193,8 +204,11 @@ func (c *Controller) submit(req Request) Result {
 			answer = Result{State: Interrupted, Message: "The runner stopped before this question finished."}
 		}
 		c.mu.Lock()
+		// A job the session's end already reported keeps that report.
 		c.jobs.update(req.JobID, answer.State, answer.Message)
-		c.active = false
+		if c.activeJob == req.JobID {
+			c.active, c.activeJob = false, ""
+		}
 		c.lastActive = time.Now()
 		c.mu.Unlock()
 	})
@@ -220,7 +234,7 @@ func (c *Controller) status(ctx context.Context) Result {
 	}
 	out.Proposal = c.session.currentProposal("", false)
 	out.Attached = c.session.attached(ctx)
-	if !out.Attached && !c.active && !c.session.busy() {
+	if !out.Attached && c.watchers == 0 {
 		out.IdleUntil = c.lastActive.Add(c.idle).UnixMilli()
 	}
 	return out
@@ -270,16 +284,40 @@ func (c *Controller) watchIdle() {
 	}
 }
 
+// expire ends a session whose lease lapsed. A connected watch stream and an
+// attached terminal hold it, and the lease runs again from when they end.
 func (c *Controller) expire() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.session == nil || c.active || c.session.busy() || time.Since(c.lastActive) < c.idle {
+	if c.session == nil && !c.starting {
 		return
 	}
-	if c.session.attached(c.ctx) {
+	if c.watchers > 0 || c.session != nil && c.session.attached(c.ctx) {
 		c.lastActive = time.Now()
 		return
 	}
+	if time.Since(c.lastActive) < c.idle {
+		return
+	}
+	c.end("The Ask AI session stopped after being idle. Open Ask AI to start it again.")
+}
+
+// hold counts a watch stream that holds the lease; its end renews it.
+func (c *Controller) hold(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.watchers += n
+	c.lastActive = time.Now()
+}
+
+// end stops the session, a start in progress included, and reports a
+// question in flight as interrupted with the reason, which stays the status.
+func (c *Controller) end(reason string) {
+	if c.activeJob != "" && c.jobs != nil {
+		c.jobs.update(c.activeJob, Interrupted, reason)
+	}
+	c.active, c.activeJob = false, ""
 	c.stop()
-	c.last = Failure("The Ask AI session stopped after being idle. Open Ask AI to start it again.")
+	c.starting = false
+	c.last = Failure(reason)
 }

@@ -24,6 +24,7 @@ const (
 	Status          = "status"
 	Reset           = "reset"
 	Compact         = "compact"
+	Stop            = "stop"
 	TakeProposal    = "take-proposal"
 	DismissProposal = "dismiss-proposal"
 	Ready           = "ready"
@@ -77,7 +78,7 @@ func Decode(body string) (Request, error) {
 		return req, errors.New("invalid Ask AI request")
 	}
 	switch req.Action {
-	case Open, Status, Reset, Compact, History:
+	case Open, Status, Reset, Compact, Stop, History:
 		if req.Prompt != "" || req.Page != nil || req.ProposalID != "" || req.JobID != "" || req.After != 0 {
 			return req, errors.New("this Ask AI action takes no prompt, page or proposal ID")
 		}

@@ -126,7 +126,7 @@ func TestAskAIProposalUsesCurrentDaemonAuthority(t *testing.T) {
 
 	conn, peer := net.Pipe()
 	defer peer.Close()
-	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
+	r.askAI = askai.NewController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		return askai.NewSession(conn, askai.Runtime{}), nil
 	}, nil)
 	defer r.askAI.Close()

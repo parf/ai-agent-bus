@@ -14,7 +14,7 @@ func TestAskAIProposalLivesInTheBoundSessionAndCanBeTakenOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	peers := make(chan net.Conn, 2)
-	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) {
+	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
 		conn, peer := net.Pipe()
 		peers <- peer
 		return NewSession(conn, Runtime{}), nil
