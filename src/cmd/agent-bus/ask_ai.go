@@ -18,7 +18,11 @@ import (
 )
 
 func askAICLI(args []string) error {
-	if len(args) != 0 {
+	pos, flags, err := split(args)
+	if err := only(flags, err); err != nil {
+		return err
+	}
+	if len(pos) != 0 {
 		return errors.New("cli takes no arguments")
 	}
 	if runtime.GOOS != "linux" {

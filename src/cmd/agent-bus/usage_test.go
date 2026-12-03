@@ -89,7 +89,7 @@ func TestParserFlagsMatchCommandHelp(t *testing.T) {
 	}
 	defer output.Close()
 	probes := map[string]func([]string) error{
-		"register": register, "ls": ls, "send": send, "call": callVerb, "consume": consume, "reply": reply, "run": func(a []string) error { _, e := describe(a); return e },
+		"register": register, "ls": ls, "send": send, "call": callVerb, "cli": askAICLI, "consume": consume, "reply": reply, "run": func(a []string) error { _, e := describe(a); return e },
 		"ack": func(a []string) error { return receipt("ack", a) }, "done": func(a []string) error { return receipt("done", a) }, "publish": publish, "unsubscribe": unsubscribe,
 		"manage": manage, "may-send": maySend, "stop": stopVerb, "logs": logsVerb, "config": agentTemplate, "secret": secret, "group": group, "enrol": enrol,
 		"lock": lockTake(false), "try-lock": lockTake(true), "release": lockRelease, "extend": lockExtend, "holders": lockHolders,
