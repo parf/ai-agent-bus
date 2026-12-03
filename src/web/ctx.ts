@@ -3,6 +3,7 @@
 // are fetched once per request, never cached across requests.
 import { Daemon, Refusal, Unreachable, type CallOptions } from "./daemon.ts";
 import { pathOf } from "./capabilities.ts";
+import { callAgent, type Ask, type CallObserver, type CallResult } from "./agent-call.ts";
 
 export const COOKIE = "agent_bus_session";
 
@@ -49,7 +50,7 @@ export type Rec = {
 };
 
 /** What a call came back with: the answer, a `done` with none, nothing in time, or a wait that failed after the send. */
-export type CallResult = { kind: "answer"; body: string } | { kind: "done" } | { kind: "timeout" } | { kind: "lost"; why: string };
+export type { CallResult } from "./agent-call.ts";
 
 export type UserRow = {
   name: string; kind: string; person_name?: string; email?: string; status?: string;
@@ -157,23 +158,8 @@ export class Ctx {
    *  but `done` says none is coming. A Refusal is the daemon's, on the send;
    *  anything that fails after the send was accepted is "lost": the message
    *  went, and what it did is not known. */
-  async call(to: string, body: string, waitMs: number, ask?: "help" | "help-json" | "status" | "image", observer?: { expectedFrom?: string; onSent?: () => void; signal?: AbortSignal }): Promise<CallResult> {
-    const topic = "web", tag = `web-${crypto.randomUUID()}`;
-    const started = Date.now();
-    await this.bus("POST", "/send", { body: { to, topic, tag, body, ...(ask ? { ask } : {}), wait: `${waitMs}ms` }, signal: observer?.signal, ...(ask ? { timeoutMs: waitMs } : {}) });
-    observer?.onSent?.();
-    const until = (ask ? started : Date.now()) + waitMs;
-    try {
-      for (let left = Math.max(0, until - Date.now()); left > 0; left = until - Date.now()) {
-        const e = await this.bus<{ body?: string; receipt?: string; from?: string } | undefined>("GET", "/consume", { query: { topic, tag, wait: `${left}ms` }, timeoutMs: ask ? left : left + 5000, signal: observer?.signal });
-        if (!e || (observer?.expectedFrom && e.from !== observer.expectedFrom)) continue;
-        if (e.receipt === "done") return { kind: "done" };
-        if (!e.receipt) return { kind: "answer", body: e.body ?? "" };
-      }
-    } catch (err) {
-      return { kind: "lost", why: err instanceof Refusal ? err.detail : "the daemon did not answer" };
-    }
-    return { kind: "timeout" };
+  call(to: string, body: string, waitMs: number, ask?: Ask, observer?: CallObserver): Promise<CallResult> {
+    return callAgent((m, p, o) => this.bus(m, p, o), to, body, waitMs, ask, observer);
   }
 
   forget(path: string) { for (const k of [...this.memo.keys()]) if (k === path || k.startsWith(path + "?")) this.memo.delete(k); }
