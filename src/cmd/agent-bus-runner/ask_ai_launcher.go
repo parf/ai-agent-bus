@@ -395,10 +395,8 @@ func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIR
 	if interpreter != "" {
 		argv = append([]string{interpreter}, argv...)
 	}
+	// A launch that names no Claude runs nothing here, and is refused.
 	refuse := &askai.Prerequisite{Hint: askAISignInRequired, Login: "Sign-in required", Runtime: "Claude Code"}
-	if claude == "" {
-		return refuse
-	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := run(ctx, argv, env, dir)
