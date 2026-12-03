@@ -102,6 +102,10 @@
     {"reason": "removing an installed package: in neither the Web Face nor the starting scope",
      "verbs": ["remove"]},
     {"reason": "the runner's encrypted backup to its owner's keys, taken on the host",
-     "verbs": ["backup"]}
+     "verbs": ["backup"]},
+    {"reason": "a runner's self-description, which every agent answers: the MCP face's ask tools",
+     "verbs": ["help", "help-config", "help-secret", "image", "mcp"]},
+    {"reason": "Ask AI's own session protocol, under its own authorization",
+     "verbs": ["ask-ai"]}
   ]
 }
