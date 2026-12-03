@@ -537,39 +537,63 @@ func TestEveryChangeOfTheLinkEndsItsWaitingCalls(t *testing.T) {
 }
 
 // A call the remote takes while its mount is being deleted and created
-// anew is not recorded, and its caller hears the remote may have taken it.
+// anew, or let go and held again exactly as it was, is not recorded, and its
+// caller hears the remote may have taken it: the link it went through is
+// gone, even when the one held now has the same settings.
 func TestAnAcceptanceAcrossADeleteAndRecreateIsRefused(t *testing.T) {
-	b, up, _, _ := forwardBus(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
-		close(entered)
-		<-release
-		return accepted("1")
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := b.Send(call("30s"))
-		done <- err
-	}()
-	<-entered
-	if err := b.Unregister("mount/g", "boss"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.Register(protocol.Record{Name: "mount/g", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-one"); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	err := <-done
-	if !errors.Is(err, ErrUpstream) || !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "changed while the message was on its way") {
-		t.Errorf("a call taken across a delete: %v", err)
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if n := len(b.forwards["g"]); n != 0 {
-		t.Errorf("%d calls recorded through a retired mount", n)
+	for name, change := range map[string]func(*Bus) error{
+		"a delete and re-create": func(b *Bus) error {
+			if err := b.Unregister("mount/g", "boss"); err != nil {
+				return err
+			}
+			if _, err := b.Register(protocol.Record{Name: "mount/g", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+				return err
+			}
+			_, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-one")
+			return err
+		},
+		"the same mount held again": func(b *Bus) error {
+			if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-two"); err != nil {
+				return err
+			}
+			_, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-one")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, up, m, _ := forwardBus(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+				close(entered)
+				<-release
+				return accepted("1")
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := b.Send(call("30s"))
+				done <- err
+			}()
+			<-entered
+			if err := change(b); err != nil {
+				t.Fatal(err)
+			}
+			if again, was := up.held(t)[0], m; name == "the same mount held again" {
+				again.Inc, was.Inc = 0, 0
+				if again != was {
+					t.Fatalf("held %+v after the change, want the settings of %+v", again, was)
+				}
+			}
+			close(release)
+			err := <-done
+			if !errors.Is(err, ErrUpstream) || !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "changed while the message was on its way") {
+				t.Errorf("a call taken across the change: %v", err)
+			}
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if n := len(b.forwards["g"]); n != 0 {
+				t.Errorf("%d calls recorded through a retired link", n)
+			}
+		})
 	}
 }
 
@@ -685,7 +709,11 @@ func TestCallsAtTheBoundTakeOneSlotEach(t *testing.T) {
 		_, err := b.Send(call("30s"))
 		done <- err
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("the call that should take the last slot, after a failed one gave its slot back: %v", err)
+	}
 	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) {
 		t.Errorf("a second call at the bound while the first is on its way: %v", err)
 	}
