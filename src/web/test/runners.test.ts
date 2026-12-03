@@ -578,7 +578,11 @@ test("the fake runner's managing verbs are the real runner's", () => {
     const block = /^var runnerVerbs = \[\]runnerVerb\{([\s\S]*?)^\}/m.exec(src);
     expect(block).not.toBeNull();
     const real = block![1]!.split("\n").filter(row => /\bmanaging:\s*true\b/.test(row))
-      .map(row => /\bname:\s*"([^"]+)"/.exec(row)?.[1]).sort();
+      .map(row => {
+        const name = /\bname:\s*"([^"]+)"/.exec(row)?.[1];
+        if (!name) throw new Error(`Managing runner verb needs a literal name: ${row.trim()}`);
+        return name;
+      }).sort();
     expect(real.length).toBeGreaterThan(5);
     expect([...MANAGING].sort()).toEqual(real);
   });
