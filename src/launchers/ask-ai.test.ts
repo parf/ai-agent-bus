@@ -394,17 +394,66 @@ if (args[0] === "app-server") {
 }
 `;
 
-async function codexRun(dir: string, bus: string, loggedOut: boolean) {
+// ab-opencode's counterpart: a v2 server whose event stream carries a
+// prompt's inbox and text events as OpenCode's does, and its TUI.
+const opencodeStandIn = (dir: string) => `#!${process.execPath}
+import { existsSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2), dir = ${JSON.stringify(dir)};
+if (args[0] === "auth") { console.log(process.env.TEST_LOGGED_OUT ? "[]" : JSON.stringify([{ connections: [{ type: "credential" }] }])); process.exit(0); }
+if (args[0] === "serve") {
+  const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
+  writeFileSync(dir + "/server.json", JSON.stringify({ askAI: config.mcp?.servers?.["ask-ai"] ?? null,
+    proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null }));
+  const session = { id: "ses_fromopencode", title: null, directory: process.cwd(), location: { directory: process.cwd() } };
+  const streams = new Set(), encoder = new TextEncoder();
+  let seq = 0;
+  const emit = (type, data) => { const line = "data: " + JSON.stringify({ type, data: { sessionID: session.id, ...data }, durable: { seq: ++seq } }) + "\\n\\n"; for (const c of streams) c.enqueue(encoder.encode(line)); };
+  const port = Number(args[args.indexOf("--port") + 1]);
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, async fetch(req) {
+    const url = new URL(req.url), reply = data => Response.json({ data });
+    if (url.pathname === "/api/config") return reply([]);
+    if (url.pathname === "/api/event") return new Response(new ReadableStream({ start: c => { streams.add(c); c.enqueue(encoder.encode(": open\\n\\n")); } }), { headers: { "content-type": "text/event-stream" } });
+    if (url.pathname === "/api/session" && req.method === "GET") return reply([]);
+    if (url.pathname === "/api/session" && req.method === "POST") return reply(session);
+    if (url.pathname === "/api/session/" + session.id) return reply(session);
+    if (url.pathname === "/api/session/" + session.id + "/message") return reply([]);
+    if (url.pathname === "/api/session/" + session.id + "/prompt") {
+      const body = await req.json();
+      const item = { assistantMessageID: "m" + seq, ordinal: 0 };
+      setTimeout(() => {
+        emit("session.inbox.enqueued", { inboxID: "in" + seq, item: { payload: { metadata: body.metadata } } });
+        emit("session.inbox.delivered", { inboxID: "in" + (seq - 1) });
+        emit("session.text.started", item);
+        emit("session.text.ended", { ...item, text: "answer to: " + body.text });
+        emit("session.execution.succeeded", {});
+      }, 10);
+      return reply({ id: "msg_1", sessionID: session.id });
+    }
+    return new Response("not found", { status: 404 });
+  } });
+  console.log("server listening on http://127.0.0.1:" + server.port);
+} else {
+  for (let i = 0; i < 400 && !existsSync(dir + "/done"); i++) await Bun.sleep(50);
+  process.exit(0);
+}
+`;
+
+// One launcher run of a runtime with its stand-in: with a bridge, the runner's
+// end of it; without, an ordinary start that ends at once.
+async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: string, opts: { bridge: boolean; loggedOut?: boolean }) {
   mkdirSync(join(dir, "work"), { recursive: true });
   const bridge = join(dir, "bridge.sock");
-  const listener = createServer().listen(bridge);
-  await once(listener, "listening");
+  const listener = createServer();
+  if (opts.bridge) { listener.listen(bridge); await once(listener, "listening"); }
   const socket = once(listener, "connection").then(([s]) => s as Socket);
-  writeFileSync(join(dir, "codex"), codexStandIn(dir), { mode: 0o700 });
-  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE")) as Record<string, string>;
-  Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CODEX_BIN: join(dir, "codex"), CODEX_HOME: join(dir, "codex-home"),
-    AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, AGENT_BUS_ASK_AI_BRIDGE: bridge, TEST_LOGGED_OUT: loggedOut ? "1" : "" });
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "codex"], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
+  writeFileSync(join(dir, runtime), runtime === "codex" ? codexStandIn(dir) : opencodeStandIn(dir), { mode: 0o700 });
+  // No proxy: the proposal tool's variables are then exactly its own two.
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && !/_proxy$/i.test(k))) as Record<string, string>;
+  Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
+    CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "" });
+  if (opts.bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
+  else writeFileSync(join(dir, "done"), "");
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
   const finish = async () => {
     writeFileSync(join(dir, "done"), "");
     const code = await within(proc.exited, 15_000);
@@ -412,37 +461,52 @@ async function codexRun(dir: string, bus: string, loggedOut: boolean) {
     listener.close();
     return code;
   };
+  const server = async () => Bun.file(join(dir, runtime === "codex" ? "app-server.json" : "server.json")).json();
+  if (!opts.bridge) return { finish, server, next: async () => undefined, write: (_: object) => {} };
   const s = await within(socket, 20_000);
   if (!s) await finish();
   expect(s).toBeDefined(); // the launcher connected to the bridge
   const rows = createInterface({ input: s! })[Symbol.asyncIterator]();
   const next = async () => { const row = await within(rows.next(), 20_000); return row && JSON.parse(row.value!); };
-  const write = (packet: object) => s!.write(JSON.stringify(packet) + "\n");
-  return { next, write, finish };
+  const write = (packet: object) => { s!.write(JSON.stringify(packet) + "\n"); };
+  return { next, write, finish, server };
 }
 
-test("ab-codex's Ask AI start answers a panel question from the person's own thread", async () => {
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "codex-"));
-  const bus = scratchBus();
-  try {
-    const r = await codexRun(join(dir, "in"), bus.addr, false);
+for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_fromopencode"]] as const) {
+  test(`ab-${runtime}'s Ask AI start answers a panel question from the person's own session, and an ordinary start is unchanged`, async () => {
+    mkdirSync(scratch, { recursive: true });
+    const dir = mkdtempSync(join(scratch, runtime + "-"));
+    const bus = scratchBus();
     try {
-      expect(await r.next()).toEqual({ kind: "ready", id: "thread-from-codex" });
-      r.write({ kind: "prompt", id: question, text: "how?" });
-      expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer to: how?" });
-      expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer to: how?" });
-    } finally { expect(await r.finish()).toBe(0); }
-    const server = await Bun.file(join(dir, "in", "app-server.json")).json();
-    // The proposal tool is configured, its credential by environment; the bridge itself stays with the launcher.
-    expect(server.askAI).toHaveLength(1);
-    expect(server.askAI[0]).toContain('env_vars=["ASK_AI_PROPOSAL_URL","ASK_AI_PROPOSAL_AUTH"]');
-    expect(server.proposal).toBe(true);
-    expect(server.bridge).toBeNull();
+      const r = await runtimeRun(runtime, join(dir, "in"), bus.addr, { bridge: true });
+      try {
+        expect(await r.next()).toEqual({ kind: "ready", id });
+        r.write({ kind: "prompt", id: question, text: "how?" });
+        expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer to: how?" });
+        expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer to: how?" });
+      } finally { expect(await r.finish()).toBe(0); }
+      // The proposal tool is configured, its credential by environment; the bridge itself stays with the launcher.
+      const server = await r.server();
+      if (runtime === "codex") {
+        expect(server.askAI).toHaveLength(1);
+        expect(server.askAI[0]).toContain('env_vars=["ASK_AI_PROPOSAL_URL","ASK_AI_PROPOSAL_AUTH"]');
+      } else {
+        expect(server.askAI).toMatchObject({ type: "local", environment: { ASK_AI_PROPOSAL_URL: "{env:ASK_AI_PROPOSAL_URL}", ASK_AI_PROPOSAL_AUTH: "{env:ASK_AI_PROPOSAL_AUTH}" } });
+        expect(server.askAI.command.at(-1)).toBe("ask-ai-proposal");
+      }
+      expect(server.proposal).toBe(true);
+      expect(server.bridge).toBeNull();
 
-    const out = await codexRun(join(dir, "out"), bus.addr, true);
-    try {
-      expect(await out.next()).toMatchObject({ kind: "unavailable", login: "Sign-in required" });
-    } finally { expect(await out.finish()).toBe(0); }
-  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
-}, 90_000);
+      const out = await runtimeRun(runtime, join(dir, "out"), bus.addr, { bridge: true, loggedOut: true });
+      try { expect(await out.next()).toMatchObject({ kind: "unavailable", login: "Sign-in required" }); }
+      finally { expect(await out.finish()).toBe(0); }
+
+      // An ordinary start: no proposal server, no proposal credential.
+      const plain = await runtimeRun(runtime, join(dir, "plain"), bus.addr, { bridge: false });
+      expect(await plain.finish()).toBe(0);
+      const ordinary = await plain.server();
+      expect(runtime === "codex" ? ordinary.askAI : ordinary.askAI).toEqual(runtime === "codex" ? [] : null);
+      expect(ordinary.proposal).toBe(false);
+    } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  }, 90_000);
+}
