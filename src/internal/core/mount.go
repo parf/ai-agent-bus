@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -255,10 +256,32 @@ func (b *Bus) refusedMount(name string, err error) {
 	b.mountRefused[name] = err.Error()
 }
 
+// mountURL is the rule for a mount's address: an https:// URL naming a host,
+// with no user, query or fragment, so the token goes over TLS to that host
+// and nowhere else. The error never repeats the address, whose user part
+// could be a password.
+func mountURL(addr string) error {
+	u, err := url.Parse(addr)
+	switch {
+	case err != nil || u.Opaque != "":
+		return errors.New("is not a URL")
+	case u.Scheme != "https":
+		return errors.New("is not https://, and a mount's token goes over TLS only")
+	case u.Hostname() == "":
+		return errors.New("names no host")
+	case u.User != nil:
+		return errors.New("carries a user, and a mount's only credential is its token")
+	case strings.ContainsAny(addr, "?#"):
+		return errors.New("carries a query or fragment")
+	}
+	return nil
+}
+
 // mountUse is what holding a mount takes from its record: every mount rule,
-// then a name whose instance is a usable prefix with no realm, an https://
-// address, a pin that is a string if there is one, and the token from the
-// Secret alone. A mount with no Secret yet is not held, and is no error.
+// then a name whose instance is a usable prefix with no realm, an address
+// mountURL allows, a pin that is a string if there is one, and the token
+// from the Secret alone. A mount with no Secret yet is not held, and is no
+// error.
 func mountUse(r protocol.Record) (ports.Mount, bool, error) {
 	if err := validMount(r); err != nil {
 		return ports.Mount{}, false, err
@@ -270,8 +293,8 @@ func mountUse(r protocol.Record) (ports.Mount, bool, error) {
 	if p, err := protocol.ParseName(protocol.AgentPrefix + n.Local + ":x"); n.Realm != "" || err != nil || p.Mount != n.Local {
 		return ports.Mount{}, false, fmt.Errorf("%w: %s names no mount prefix; a mount is mount/<prefix>, with no realm", ErrKind, r.Name)
 	}
-	if !strings.HasPrefix(r.Addr, "https://") {
-		return ports.Mount{}, false, fmt.Errorf("%w: %s's address is not https://, and a mount's token goes over TLS only", ErrKind, r.Name)
+	if err := mountURL(r.Addr); err != nil {
+		return ports.Mount{}, false, fmt.Errorf("%w: %s's address %v", ErrKind, r.Name, err)
 	}
 	pin := ""
 	if len(r.Config) > 0 {

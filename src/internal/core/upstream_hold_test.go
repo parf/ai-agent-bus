@@ -142,6 +142,13 @@ func TestAMountThatBreaksARuleIsNeverHeld(t *testing.T) {
 	for _, c := range []struct{ name, addr, rule string }{
 		{"mount/w", "http://remote.example:7777", "not https://"},
 		{"mount/r@elsewhere", mountAddr, "names no mount prefix"},
+		{"mount/n", "https:///status", "names no host"},
+		// The user part is the token itself: the line that refuses it does
+		// not repeat the address.
+		{"mount/u", "https://boss:" + value + "@remote.example:7777", "carries a user"},
+		{"mount/q", "https://remote.example:7777/?to=elsewhere", "carries a query or fragment"},
+		{"mount/e", "https://remote.example:7777/?", "carries a query or fragment"},
+		{"mount/f", "https://remote.example:7777/#elsewhere", "carries a query or fragment"},
 	} {
 		if _, err := b.Register(protocol.Record{Name: c.name, Owner: "boss", Kind: protocol.KindService, Addr: c.addr, Proto: MountProtocol}); err != nil {
 			t.Fatal(err)
