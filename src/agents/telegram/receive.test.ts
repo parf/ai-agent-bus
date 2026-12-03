@@ -151,7 +151,7 @@ test("idle polling supplies a 30s poll and the actual fetch signal has a 40s bud
   }) as typeof fetch;
   const receiver = new Receiver(new Seen(), async (kind, method, params) => {
     try {
-      const answer = await telegramWeb("fixture", "http://fixture.invalid", kind, method, params, Date.now()+60_000);
+      const answer = await telegramWeb("fixture", "http://127.0.0.1", kind, method, params, Date.now()+60_000);
       if (answer.ok && Array.isArray(answer.result) && answer.result.length === 0) emptyAnswers++;
       return answer;
     } finally { receiver.stop(); completed = true; }
