@@ -82,7 +82,7 @@ Bind the approval to that proposal and authenticated user, consume it once,
 and require a new click for an edited or expired proposal. A terminal request
 can create a proposal and direct the user to the panel for confirmation.
 Receiving a prompt, delivering it to the runtime and starting the already
-bound session are conversation lifecycle operations. A configuration change
+bound session are conversation lifecycle operations. Each proposed change
 requires its own click.
 
 The Web Face executes only the approved existing action with that visitor's
@@ -91,15 +91,16 @@ and its result or refusal is what the panel reports. A transport receipt alone
 does not establish success. The Web Face holds no independent credential.
 [Web process boundary](../../docs/08-processes.md#the-web-face)
 
-The runtime's sole path to the bus is a narrow set of Web Face tools.
+The confined runtime's sole path to the bus is a narrow set of Web Face tools.
 They return authorized reads under the signed-in user's identity and let the
 session submit a proposal for review. Revalidate the session binding on each
 tool invocation. The user credential stays on the trusted side. Choose only
-known read operations and omit secret values. Arbitrary agent calls,
-registration and runner writes are outside the tool set. When the terminal
-has no active authenticated Web Face context, the
-session can answer from its knowledge pack and ask the user to open or sign
-in to the panel for live reads and confirmation.
+known read operations and omit secret values. Arbitrary agent calls are
+outside the tool set. Once S3.2 lands, registration and runner writes come
+back as proposals through the [admin MCP](admin-mcp.md#ask-ai-uses-it).
+When the terminal has no active authenticated Web Face context, the session
+can answer from its knowledge pack and ask the user to open or sign in to
+the panel for live reads and confirmation.
 
 R1 issues credentials for an identity and has no read-only or operation-scoped
 token. The proposed R1.2 target-bound Agent credential would still have the
@@ -114,6 +115,13 @@ credential nor general sends to the runtime. Its bus rights cannot substitute
 for the Web Face's narrow tool set.
 [Credential identity and ACLs](../../docs/02-access.md#what-a-call-carries),
 [R1.2 credential proposal](../R1.2/access.md#agent-to-agent)
+
+### Admin MCP and CLI fallback
+
+S3.2 makes the [admin MCP](admin-mcp.md#ask-ai-uses-it) the preferred path
+for admin work. When Ask AI falls back to the CLI, the confined Linux session
+shows the command for the person to run. On macOS the unconfined session
+runs the CLI itself as the signed-in OS user, with that user's daemon rights.
 
 ### Session confinement
 
@@ -149,11 +157,10 @@ credential reads or local socket access.
   in on the host against the same directory, so the entries a host run
   loads as hooks, MCP servers or plugins are runner-owned: read-only in the
   session and checked before each start.
-- **macOS.** Ask AI runs as the user's ordinary process, without the Linux
-  sandbox. Before start, the panel and CLI say plainly that the macOS
-  session is unconfined. Prompt injection can act as the signed-in OS user
-  and bypass panel confirmation. [S5](#s5-macos-session) plans how the
-  person's session starts.
+- **macOS.** Ask AI runs as the user's ordinary process, outside the Linux
+  sandbox. The CLI and any macOS panel omit the unconfined warning. Prompt
+  injection can act as the signed-in OS user and bypass panel confirmation.
+  [S5](#s5-macos-session) plans how the person's session starts.
   [macOS runner limits](../../docs/platforms/macos.md#client-and-runner)
 
 ### Network egress
@@ -271,8 +278,8 @@ Source — `#md/cto`, 2026-12-02, and the MDHouse files
 
 | Risk | Boundary |
 |---|---|
-| Authority escalation | Separate proposing and acting. The user confirms one exact change in the Web Face and the daemon decides the user's authority. |
-| Prompt injection | Quote page and message text as untrusted data. The runtime can draft a proposal, and the panel gate still controls execution. |
+| Authority escalation | Separate proposing and acting on the Web Face path. The user confirms one exact change and the daemon decides the user's authority. |
+| Prompt injection | Quote page and message text as untrusted data. Confinement protects the panel gate on Linux. The macOS session has the authority of the signed-in OS user. |
 | Idle cost | Zero idle turns, a tunable expiry and no substitution of another user's AI login. |
 | Credential files and account socket | Confine the runtime and its children, isolate CLI login material, and test file, socket and inherited-handle access. Keep the Bus reader outside. |
 
@@ -285,8 +292,9 @@ Source — `#md/cto`, 2026-12-02, and the MDHouse files
 | S2.1 | [Stream Ask AI job progress](streaming.md#ask-ai-job-progress) after S2. Keep recent per-user jobs and their audit on the trusted side, with catch-up on reconnect. |
 | S3 | Connect the Linux owner-bound runner to the confined Claude launcher. Provision its dedicated CLI profile and approved channel. Show install and sign-in hints, session health, idle stop, reset and compact. |
 | S3.1 | Add proposals and one-click Web Face confirmation, with the daemon deciding whether the user's request is allowed. |
+| S3.2 | [Use the admin MCP](admin-mcp.md#ask-ai-uses-it) after AM3. |
 | S4 | Add Codex and OpenCode delivery and detect the installed CLI. |
-| S5 | [macOS session](#s5-macos-session): the person's runner, launch and bridge on a Mac, unconfined, with the warning. |
+| S5 | [macOS session](#s5-macos-session): the person's runner, launch, bridge and CLI on a Mac. |
 
 S1's delivery fixture requires the intended session to receive a unique
 marker through the legacy channel and answer with the matching reply ID.
@@ -301,10 +309,9 @@ separately. A per-session question audit comes with durable jobs.
 
 ## S5 macOS session
 
-[RD194](DECISIONS.md#recorded-decisions) settles it: on a Mac, Ask AI runs as
-the person's ordinary process, unconfined, and the panel and CLI warn first
-([confinement](#session-confinement)). This section plans how that session
-starts. [Q432, Q434 and Q435](QUESTIONS.md#ask-ai-on-macos) remain open.
+S5 ships the CLI under the [macOS confinement decision](#session-confinement).
+The macOS panel is [MACP1](TODO.md#r111-ask-ai-panel-on-macos), the main goal
+for [R1.1.1](README.md#r111).
 
 S5 targets a Mac running its own daemon from the reduced setup. That gives a
 launchd daemon as `_agentbusd`, the shared `bus.sock` with a token, and a
@@ -331,21 +338,18 @@ and S5 does not change that.
 
 ### How the session starts
 
-This is a proposal; the open choices are linked inline.
-
 - **The runner:** a person's runner on macOS is a launchd agent in that
   person's desktop login, installed by the same setup verb as on Linux. It
-  runs while the person is logged in to the Mac, without linger. Its token
-  and state stay in the person's home, 0700, as on Linux. While nobody is
-  logged in, the panel and CLI say Ask AI is unavailable
-  ([Q432](QUESTIONS.md#Q432)).
+  runs only while that person has an active desktop login. Its token and
+  state stay in the person's home, 0700, as on Linux. Without the person's
+  desktop login, the CLI reports Ask AI as unavailable for them.
 - **The login:** the dedicated profile sits in the person's home, as on
   Linux. On macOS, Claude keys its Keychain entry to the profile directory.
   The dedicated login is therefore separate from the person's ordinary Claude
   login. Over SSH the Keychain is locked, and Claude then writes the login to
   a file in the profile instead ([authentication][cc-auth]). The person
-  signs in once from Terminal on the Mac. T-71 already planned an owner
-  Terminal start for this case.
+  signs in once from their desktop Terminal to keep the login in the
+  Keychain. T-71 already planned an owner Terminal start for this case.
 - **The process:** it runs as the person, with the dedicated profile and the
   same tool limits, channel and environment switches as on Linux
   (`src/internal/askaiexec/helper_linux.go:115-119`, `launch_linux.go:329-341`).
@@ -367,9 +371,11 @@ This is a proposal; the open choices are linked inline.
     and hooks would then load into Ask AI above the dedicated profile.
   - A `~/.mcp.json` would also offer its servers as project servers, which
     need approval before use ([MCP][cc-mcp]).
-- **The trust prompt:** T-71 found that Claude's folder trust dialog lists
-  "No, exit" first and focused, so a blind Enter exits. The runner sends no
-  key to it ([Q434](QUESTIONS.md#Q434)).
+- **Working-directory trust:** before launch, the runner atomically records
+  trust for the dedicated working directory in the dedicated profile's
+  `.claude.json`, preserving the existing login. It refuses an unknown file
+  shape and names the Claude version. The session starts with the working
+  directory already trusted.
 - **The bridge:** it lives in the person's private temp directory
   (`getconf DARWIN_USER_TEMP_DIR`). That directory is admitted only when it is
   real, owned by the person and not writable by group or others, as T-70
@@ -385,7 +391,6 @@ This is a proposal; the open choices are linked inline.
   sandbox, so the Mac has none.
 - **Channel policy:** allowing the Ask AI channel in the macOS managed
   settings is a root step: on the owner's Mac, an owner step.
-- **The panel:** see [Q435](QUESTIONS.md#Q435).
 
 [cc-auth]: https://docs.anthropic.com/en/docs/claude-code/authentication
 [cc-managed]: https://docs.anthropic.com/en/docs/claude-code/managed-settings
@@ -415,6 +420,3 @@ compile and fail on the listed assertions.
 | Prerequisites | With no supported CLI, opening the panel gives install instructions and starts no model. With a CLI but no login, it gives sign-in instructions without trying another user's login. | Skip the prerequisite check or fall back to a different user's login. |
 | Idle lifecycle | Start once, submit a fixture turn and let it finish. No paid turn occurs while idle. Passive status does not extend the timer, and the worker stops at the configured limit. An active turn survives the timer. | Ignore expiry or count a keepalive as activity. |
 | Same session and push | Concurrent first opens through CLI and panel produce one bound tmux session. A second CLI attach reaches it and can name the AgentBus skills. A page-specific answer uses the fixture page, and generic chat reaches the same session. In every runtime, a unique marker crosses the private bridge and appears in the attached session or its answer, with the Bus socket hidden. | Start another session for the panel, or break the adapter delivery bridge. |
-
-On macOS, both the panel and CLI show the
-[unconfined-session warning](#session-confinement) before launch.

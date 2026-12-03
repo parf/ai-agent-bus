@@ -138,6 +138,7 @@ History only; these rows are never a current contract. See [current decisions](.
 
 | Decision topic | Substance | Why |
 |---|---|---|
+| RD194 macOS Ask AI runs as the user's ordinary process (Q424) | The panel and CLI warn before starting the unconfined session. [Earlier context](../R1.1/resolved.md#Q435) | Owner, 2026-12-02. The owner removed the warning on 2026-12-03 in Q435. See [revised RD194](../R1.1/DECISIONS.md#recorded-decisions). |
 | A web-face edit carries no client IP in MVP; forwarding the visitor's IP is R1.1 work (Q128) | [constitution § logs](../../docs/constitution.md#logs) | 2026-09-30 owner agreement |
 | The web face gets TLS through its own copy of the node's certificate and a setup drop-in (0.8.62) | [setup § TLS](../../docs/administration.md#tls), [the web face](../../docs/08-processes.md#the-web-face) | 2026-09-29; neither account reads the other's key |
 | Every program's help opens with its name and version (0.8.56) | [build information](../../.claude/docs/deployment.md#build-information) | 2026-09-29; the version is visible wherever usage is |

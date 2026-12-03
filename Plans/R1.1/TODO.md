@@ -11,7 +11,8 @@ Proposed work needs scope confirmation and resolution of
 
 ## T-74 Desktop and headless setup
 
-- ⛔ T-74 Check prerequisites and install mdhouse according to the [install guide](../../src/INSTALL.md#from-a-release-archive). Depends on [Q436](QUESTIONS.md#Q436) for choosing a layout.
+- ☐ T-74 Choose the desktop or headless layout, check prerequisites and install mdhouse according to the [install guide](../../src/INSTALL.md#from-a-release-archive).
+  - An active graphical login for the installing account selects desktop. With no such login, setup selects headless. An explicit choice takes precedence in either case.
   - With `tmux` missing, both layouts refuse before installation, name `tmux` and give a platform install hint.
   - With `tmux` present and `kitty` missing, desktop setup refuses before installation, names `kitty` and gives a platform install hint. Headless setup succeeds without `kitty` and leaves `mdhouse` absent on a clean host.
   - With both prerequisites present, desktop setup installs mdhouse alongside agent-bus using the supported npm path. On a clean desktop, `mdhouse --help` succeeds after setup.
@@ -73,10 +74,10 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 ## Admin MCP
 
-- ☐ T-75 [Admin MCP](admin-mcp.md#admin-mcp), owner 2026-12-03. The plan waits for the owner's approval and for [Q437–Q443](QUESTIONS.md#admin-mcp).
+- ☐ T-75 [Admin MCP](admin-mcp.md#admin-mcp), approved by the owner on 2026-12-03.
   - Slices: [AM1–AM5](admin-mcp.md#build-slices). AM1, the shared capability list and its drift check, comes first.
   - Acceptance and mutants: [admin MCP acceptance](admin-mcp.md#acceptance).
-  - Depends: the MCP revision choice ([Q425](../R1.2/QUESTIONS.md#Q425)). T-73 S3.2 follows AM3 ([Ask AI uses it](admin-mcp.md#ask-ai-uses-it)); team 1 adds it under [Web Face AI chat](#web-face-ai-chat).
+  - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
 
 ## Web Face AI chat
 
@@ -87,16 +88,18 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, job progress, confirmation and runtime adapters.
   - S2.1 acceptance exercises the [whole-preview contract](streaming.md#ask-ai-job-progress) with the Claude transcript reader, durable owner-only jobs and reconnect without resubmission.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
+  - ☐ S3.2 After AM3, [Ask AI uses the admin MCP](admin-mcp.md#ask-ai-uses-it). AM1a's shared capability list is the sole source of proposal actions. Use the acceptance and mutants in the [Ask AI (T-73 S3.2) row](admin-mcp.md#acceptance).
   - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-preview contract](streaming.md#ask-ai-job-progress) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
-  - ☐ S5 macOS unconfined Ask AI, after S4: [plan](ai-setup.md#s5-macos-session), following the [macOS decision](ai-setup.md#session-confinement); waits on [Q432, Q434 and Q435](QUESTIONS.md#ask-ai-on-macos).
+  - ☐ S5 macOS unconfined Ask AI, CLI only, after S4. See the [session plan](ai-setup.md#s5-macos-session).
     - Acceptance on this node: the Darwin cross-build of the runner and CLI succeeds, and the Linux checks are unchanged. With an injected temp directory, the bridge and tmux socket land in the person's private directory. A link there, a directory owned by another login, or one writable by group or others is refused.
     - Acceptance on the owner's Mac, with the person logged in at the desktop:
-      - `agent-bus cli` shows the unconfined warning, then starts one session that runs as the person with the dedicated profile, the updater off and the dedicated working directory.
+      - `agent-bus cli` starts one session that runs as the person with the dedicated profile, the updater off and the dedicated working directory.
       - A unique marker crosses the bridge and comes back in the answer.
       - A connection to the bridge from an existing other login, such as `nobody`, is refused.
       - A fixture hook in the person's `~/.claude/settings.json` does not run.
-      - The runner sends no key to a trust prompt.
+      - Before launch, the runner atomically records trust for the dedicated working directory in the dedicated profile. The session starts with no trust prompt. An unknown `.claude.json` shape is refused before launch and the refusal names the Claude version.
       - Without the dedicated login, or without tmux, the CLI names what is missing and starts no model.
-    - Mutants: dropping the directory admission fails the refusal check; skipping the peer check fails the other-login check; starting in the home runs the fixture hook; removing the warning fails the warning check.
+      - Without that person's desktop login, their runner is inactive and Ask AI is unavailable.
+    - Mutants: dropping directory admission fails the refusal check. Skipping the peer check fails the other-login check. Starting in the home runs the fixture hook. Skipping the trust record makes the trust prompt appear or the session fail to start.

@@ -17,7 +17,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RBK1 on macOS refuses by name without `age`; no new dependency | [macOS](FUTURE.md#runner-backups-on-macos-need-age) | `#ab-lead1` (interim dir), 2026-12-02 |
 | Scope | [definition](README.md#scope) | D69 |
 | R1.1 narrowed to four items on 2026-12-02 | [R1.2 decisions](../R1.2/DECISIONS.md#recorded-decisions) | Owner, 2026-12-02 |
-| RD194 macOS Ask AI runs as the user's ordinary process (Q424) | [Session confinement](ai-setup.md#session-confinement) | Owner, 2026-12-02 |
+| RD194 macOS Ask AI confinement and S5 scope (Q424, Q435) | [Session confinement](ai-setup.md#session-confinement), [S5 macOS session](ai-setup.md#s5-macos-session) | Owner, 2026-12-02, revised 2026-12-03. [Earlier row](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
 | RD195 Ask AI progress sends whole previews (Q426) | [Ask AI job progress](streaming.md#ask-ai-job-progress) | Owner, 2026-12-02 |
 | RD197 R1.1 adds Telegram inline buttons | [Buttons](../../docs/agents/telegram.md#buttons) | Owner, 2026-12-02 |
 | RD198 macOS Ask AI requires tmux (Q433) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-02 |
@@ -25,10 +25,21 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD206 R1.1 adds the admin MCP as its eighth item: a separate process bundled with the Web Face, at parity with it | [Admin MCP](admin-mcp.md#scope) | Owner, 2026-12-03 |
 | RD207 The admin MCP takes the bus token in R1.1; OAuth and a public endpoint wait in R2.0 | [Clients and auth](admin-mcp.md#clients-and-auth) | Owner, 2026-12-03 10:15 |
 | RD208 Batch AI operations move to R1.1.1, after the R1.1 release; replaces RD196 | [R1.1.1](README.md#r111) | Owner, 2026-12-03 |
+| RD209 macOS Ask AI runner lifecycle (Q432) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-03 |
+| RD210 macOS Ask AI working-directory trust (Q434) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-03 |
+| RD211 Desktop and headless layout selection (Q436) | [T-74 setup plan](TODO.md#t-74-desktop-and-headless-setup) | Owner, 2026-12-03 |
+| RD212 Admin MCP skill delivery (Q437) | [Skills](admin-mcp.md#skills) | Owner, 2026-12-03 |
+| RD213 Admin MCP authority (Q438) | [Shape](admin-mcp.md#shape) | Owner, 2026-12-03 |
+| RD214 Admin MCP listener (Q439) | [Shape](admin-mcp.md#shape) | Owner, 2026-12-03 |
+| RD215 Admin MCP parity scope (Q440) | [Scope](admin-mcp.md#scope) | Owner, 2026-12-03 |
+| RD216 Admin MCP capability inventories (Q441) | [How drift is caught](admin-mcp.md#how-drift-is-caught) | Owner, 2026-12-03 |
+| RD217 Admin MCP handling of Secrets and issued tokens (Q442) | [Secrets and tokens](admin-mcp.md#secrets-and-tokens) | Owner, 2026-12-03 |
+| RD218 Ask AI CLI fallback (Q443) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
 
 ## Open
 
 Unresolved choices live in [questions](QUESTIONS.md#open-questions).
+The original wording and replies for settled choices are in [resolved questions](resolved.md#resolved-questions).
 
 ## History
 
