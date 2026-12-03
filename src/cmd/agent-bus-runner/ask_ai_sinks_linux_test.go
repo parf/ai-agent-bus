@@ -70,9 +70,14 @@ func TestAskAIRefusesAChangedClaudeSink(t *testing.T) {
 		{filepath.Join(profile, "agents/planted.md"), "planted"},
 	} {
 		askAISinkFile(t, plant.path, plant.body)
+		// The hint tells the owner whether to restore the file or remove it.
+		why := "an unexpected file"
+		if plant.path == settings || strings.HasSuffix(plant.path, "plugin.json") || strings.HasSuffix(plant.path, "installed_plugins.json") {
+			why = "a changed file"
+		}
 		err := checkAskAIClaudeSinks(state, profile)
-		if err == nil || !strings.Contains(err.Error(), plant.path) {
-			t.Errorf("a planted %s did not refuse the next start by name: %v", plant.path, err)
+		if err == nil || !strings.Contains(err.Error(), plant.path) || !strings.Contains(err.Error(), why) {
+			t.Errorf("a planted %s did not refuse the next start by name as %s: %v", plant.path, why, err)
 		}
 		// The owner removes the plant; the runner's own content passes again.
 		if plant.path == settings {
