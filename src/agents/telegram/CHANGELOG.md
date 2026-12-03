@@ -1,9 +1,5 @@
 # telegram changelog
 
-## Unreleased
-
-- `post` takes JSON-only `buttons`: a tap reaches the posting session like a Reply, and the first accepted tap is the post's one choice, shown in place of the buttons.
-
 ## 1.0.2
 
 A new picture in its own vivid colors.
