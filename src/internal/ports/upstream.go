@@ -66,11 +66,15 @@ type Answer struct {
 // pinned fingerprint or "" for the system's roots, and the remote user's
 // token, which goes nowhere but the remote. Gen is the mount record's own
 // ID, never handed out again, so a mount deleted and created anew is another
-// mount and a listing fetched for the old one is not the new one's. MaxBytes
-// caps one listing's body; 0 is the upstream's default.
+// mount and a listing fetched for the old one is not the new one's. Inc is
+// core's count of the mount's incarnations: it changes whenever anything
+// else held for the prefix does, so a connection retired and dialled again
+// is never taken for the one before. MaxBytes caps one listing's body; 0 is
+// the upstream's default.
 type Mount struct {
 	Prefix, Addr, Pin, Token string
 	Gen                      uint32
+	Inc                      uint64
 	MaxBytes                 int
 }
 

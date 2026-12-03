@@ -101,7 +101,9 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	b := mountBus(t)
 	up := &fakeUpstream{}
 	b.Upstream(up)
-	g := ports.Mount{Prefix: "g", Addr: mountAddr, Token: "sentinel-one", Gen: recordID(t, b, "mount/g")}
+	// Each change of what is held for a prefix is a new incarnation; a mount
+	// held as before keeps its own.
+	g := ports.Mount{Prefix: "g", Addr: mountAddr, Token: "sentinel-one", Gen: recordID(t, b, "mount/g"), Inc: 1}
 	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
 		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g})
 	}
@@ -109,7 +111,7 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"pin":"`+pin+`","aliases":{}}`)); err != nil {
 		t.Fatal(err)
 	}
-	g.Pin = pin
+	g.Pin, g.Inc = pin, 2
 	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
 		t.Fatalf("after the pin, held %+v, want %+v", got, []ports.Mount{g})
 	}
@@ -123,7 +125,7 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	if _, err := b.SetSecret("mount/h", "boss", "MOUNT_TOKEN=sentinel-h"); err != nil {
 		t.Fatal(err)
 	}
-	h := ports.Mount{Prefix: "h", Addr: "https://other.example:7777", Token: "sentinel-h", Gen: recordID(t, b, "mount/h")}
+	h := ports.Mount{Prefix: "h", Addr: "https://other.example:7777", Token: "sentinel-h", Gen: recordID(t, b, "mount/h"), Inc: 3}
 	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g, h}) {
 		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g, h})
 	}

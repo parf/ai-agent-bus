@@ -27,7 +27,7 @@ const (
 )
 
 // outbound is what sendHere hands send to forward once the lock is let go:
-// the mount as held and its upstream; the message for
+// the mount as held, incarnation included, and its upstream; the message for
 // the remote; the mounted record and the caller, each with its record ID,
 // and the caller's own route; and the caller's deadline, zero for a message
 // that waits for nothing.
@@ -126,7 +126,7 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 // remote holds up its own caller and nobody else. The remote has until the
 // caller's deadline less the margin. A message that waits for an answer is
 // recorded the moment the remote takes it, before any answer to it can be
-// handed on.
+// handed on, and only while the mount is still held as it was.
 func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, error) {
 	prefix := out.m.Prefix
 	ctx, cancel := context.Background(), context.CancelFunc(func() {})
@@ -158,12 +158,19 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 
 // forwardedAs records that the remote took e as id, when e waits for an
 // answer, and holds that answer for the caller's own filtered reader as a
-// local one would be (reserve). Caller holds b.mu.
+// local one would be (reserve). It refuses a mount no longer held as the
+// message went through it, or whose record now names another: an answer
+// through it could not be told apart from another's, so nothing is recorded,
+// and the caller hears the remote may have taken it. Caller holds b.mu.
 func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 	if out.until.IsZero() || id == "" {
 		return nil
 	}
 	prefix := out.m.Prefix
+	switch {
+	case b.held[prefix] != out.m || b.records[out.to].ID != out.toID:
+		return unknown(prefix, "it changed while the message was on its way")
+	}
 	if b.forwards == nil {
 		b.forwards = map[string]map[string]*forwarded{}
 	}
@@ -185,9 +192,31 @@ func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	}
 }
 
+// retireForwarded forgets every waiting message that went through a mount
+// no longer held as it was, or to a mounted record that is gone or another
+// now, and the journal counts them: their callers time out, since no answer
+// can be told to be theirs. Called by holdMounts, b.mu held.
+func (b *Bus) retireForwarded() {
+	for prefix, waiting := range b.forwards {
+		gone := 0
+		for id, f := range waiting {
+			if b.held[prefix] != f.m || b.records[f.to].ID != f.toID {
+				delete(waiting, id)
+				gone++
+			}
+		}
+		if gone > 0 {
+			b.report(ports.Warning, "mount %s dropped %d calls waiting for an answer: the mount changed, and their callers will time out", prefix, gone)
+		}
+		if len(waiting) == 0 {
+			delete(b.forwards, prefix)
+		}
+	}
+}
+
 // MountAnswered takes one message the mount's user received on the remote
 // under the mount's tag (ports.Upstream). It is delivered only when it
-// answers a message this mount generation forwarded and whose
+// answers a message this mount, as it is held now, forwarded and whose
 // caller still waits: straight into that caller's own inbox, from the
 // mounted name, as the answer to the caller's own message, and never on
 // through a route or a copy. The caller and the mounted record must be the
@@ -200,7 +229,7 @@ func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 	now := time.Now()
 	b.pruneForwarded(m.Prefix, now)
 	f := b.forwards[m.Prefix][a.Re]
-	if f == nil || f.m.Gen != m.Gen || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
+	if f == nil || f.m != m || b.held[m.Prefix] != m || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
 		b.warnRepeated("mount %s dropped a message in its user's remote inbox: it answers nothing this bus forwarded", m.Prefix)
 		return
 	}

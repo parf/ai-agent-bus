@@ -213,6 +213,10 @@ func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
 			m.Gen++
 			return m, ports.Answer{Re: "1", Body: "remote-words"}
 		},
+		"another incarnation": func(m ports.Mount) (ports.Mount, ports.Answer) {
+			m.Inc++
+			return m, ports.Answer{Re: "1", Body: "remote-words"}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, _, m, j := forwardBus(t)
@@ -453,6 +457,98 @@ func TestAnAnswerFromAMountedRecordMadeAnewIsDropped(t *testing.T) {
 	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
 	if got, ok := taken(b, "ann", "", ""); ok {
 		t.Errorf("ann was handed %+v", got)
+	}
+}
+
+// A mount deleted and created anew, or a mounted record removed, ends
+// every call waiting through it: the journal counts them, and an answer in
+// flight, through the old link or the new, reaches nobody.
+func TestAnAnswerInFlightAcrossADeleteAndRecreateIsDropped(t *testing.T) {
+	b, up, m, j := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Unregister("mount/g", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if !j.has("mount g dropped 1 calls waiting for an answer: the mount changed, and their callers will time out") {
+		t.Errorf("the journal does not count the calls: %v", j.lines)
+	}
+	if _, err := b.Register(protocol.Record{Name: "mount/g", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-one"); err != nil {
+		t.Fatal(err)
+	}
+	again := up.held(t)[0]
+	grantedListing(t, b, again)
+	for _, through := range []ports.Mount{m, again} {
+		b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
+	}
+	if got, ok := taken(b, "ann", "", ""); ok {
+		t.Errorf("ann was handed %+v", got)
+	}
+}
+
+// A call the remote takes while its mount is being deleted and created
+// anew is not recorded, and its caller hears the remote may have taken it.
+func TestAnAcceptanceAcrossADeleteAndRecreateIsRefused(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		close(entered)
+		<-release
+		return accepted("1")
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Send(call("30s"))
+		done <- err
+	}()
+	<-entered
+	if err := b.Unregister("mount/g", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Register(protocol.Record{Name: "mount/g", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-one"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	err := <-done
+	if !errors.Is(err, ErrUpstream) || !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "changed while the message was on its way") {
+		t.Errorf("a call taken across a delete: %v", err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n := len(b.forwards["g"]); n != 0 {
+		t.Errorf("%d calls recorded through a retired mount", n)
+	}
+}
+
+// Both sides at the answer, white box (the sweep would come first): the
+// link an answer comes through must be the one held now, and the one the
+// call went through.
+func TestAnAnswerMustComeThroughTheLinkTheCallTook(t *testing.T) {
+	for name, set := range map[string]func(m ports.Mount) (held, through ports.Mount){
+		"a retired link":       func(m ports.Mount) (ports.Mount, ports.Mount) { n := m; n.Inc++; return n, m },
+		"a link the call left": func(m ports.Mount) (ports.Mount, ports.Mount) { n := m; n.Inc++; return n, n },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, m, _ := forwardBus(t)
+			if _, err := b.Send(call("30s")); err != nil {
+				t.Fatal(err)
+			}
+			held, through := set(m)
+			b.mu.Lock()
+			b.held["g"] = held
+			b.mu.Unlock()
+			b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
+			if got, ok := taken(b, "ann", "", ""); ok {
+				t.Errorf("ann was handed %+v", got)
+			}
+		})
 	}
 }
 

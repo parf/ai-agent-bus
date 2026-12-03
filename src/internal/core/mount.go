@@ -290,6 +290,13 @@ func (b *Bus) holdMounts() {
 			continue
 		}
 		if ok {
+			// The same mount as held before keeps its incarnation; anything
+			// else held for the prefix is another one (ports.Mount.Inc).
+			was, before := b.held[m.Prefix]
+			if m.Inc = was.Inc; !before || was != m {
+				b.mounted++
+				m.Inc = b.mounted
+			}
 			held = append(held, m)
 		}
 	}
@@ -311,6 +318,7 @@ func (b *Bus) holdMounts() {
 		}
 	}
 	b.held = now
+	b.retireForwarded()
 	b.upstream.Hold(held)
 }
 
