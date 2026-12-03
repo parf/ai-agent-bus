@@ -9,15 +9,6 @@ Only unresolved choices live here. Accepted answers and their threads are in
 [decisions](DECISIONS.md#recorded-decisions). Pick an option, or answer the
 suggestion with `✅ 💡` or `🚫 💡`.
 
-## Federation
-
-Owner proposal, 2026-11-12: [upstream mount](federation.md#upstream-mount), undecided.
-
-- ❓ Q408 When does a mounted name's local record appear and go
-  - Context: each mounted name is a local record with its own ACL ([RD182](DECISIONS.md#recorded-decisions))
-  - ( ) Created when the remote listing first shows it, owned by the mount's Owner; kept and shown offline when it leaves, until its Owner removes it
-  - ( ) Created only when the mount's Owner adds the name; removed with it
-
 ## Upgrading pre-1.0 data
 
 - ✅ 🔴 Q338 How does a pre-1.0 store reach 1.0.x

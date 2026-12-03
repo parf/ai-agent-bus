@@ -22,6 +22,12 @@
 - `:` is refused in every local name today, so no local record can shadow a mounted one and no existing name changes.
 - The 64-character name limit applies to the whole local name. When a remote name would exceed it, the mount record maps that long remote name to a short local name under the same prefix, for example `#realmo-prod:cs1`; an unmapped name that is too long is listed as hidden.
 
+### When a mounted name appears and goes
+
+- A mounted name's local record is created when the remote listing first shows it ([RD202](DECISIONS.md#recorded-decisions)).
+- The mount's Owner owns it, and it is private until granted, so a new remote name opens nothing on this bus by itself.
+- When the name leaves the remote listing, its record is kept and shown offline until its Owner removes it, so its grants are not lost to a brief remote change.
+
 ## One-way first
 
 Local callers reach remote ones; remote callers never reach local ones ([RD201](DECISIONS.md#recorded-decisions)).

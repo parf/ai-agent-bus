@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD202 A mounted name's local record appears with the remote listing, private until granted, and is kept offline when it leaves (settles Q408)
+  - Date: 2026-12-02
+  - Settled by: owner
+  - Home: [when a mounted name appears and goes](federation.md#when-a-mounted-name-appears-and-goes)
+
 - ✅ RD201 The mount goes one way; the other direction is later, as the same mount set up on the remote (settles Q407)
   - Date: 2026-12-02
   - Settled by: owner
