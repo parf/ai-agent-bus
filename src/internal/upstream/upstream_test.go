@@ -242,7 +242,7 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 	if u.State("a") != ports.MountOffline {
 		t.Error("a mount answered by a redirect is online")
 	}
-	if !j.has("mount a is offline: the remote answered 307") {
+	if !j.has("mount a is offline: http 307") {
 		t.Errorf("the journal does not say why: %q", j.lines)
 	}
 	j.noToken(t, "sentinel-a")
@@ -285,7 +285,7 @@ func TestAPinRefusesAnotherCertificateBeforeTheToken(t *testing.T) {
 	if n := other.requests.Load(); n != 0 || other.sawToken("sentinel-a") {
 		t.Fatalf("a remote with another certificate got %d requests", n)
 	}
-	if u.State("a") != ports.MountOffline || !j.has("not the pinned") {
+	if u.State("a") != ports.MountOffline || !j.has("mount a is offline: pin") {
 		t.Errorf("state %s, journal %q", u.State("a"), j.lines)
 	}
 	j.noToken(t, "sentinel-a")
@@ -333,7 +333,7 @@ func TestAMountReconnectsWithBackoff(t *testing.T) {
 	u := New(fast(j, nil))
 	defer u.Close()
 	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}})
-	eventually(t, "offline said", func() bool { return j.has("mount a is offline: the remote answered 503") })
+	eventually(t, "offline said", func() bool { return j.has("mount a is offline: http 503") })
 	if u.State("a") != ports.MountOffline {
 		t.Fatal("a remote answering 503 is online")
 	}
@@ -344,7 +344,7 @@ func TestAMountReconnectsWithBackoff(t *testing.T) {
 	eventually(t, "a second connection", func() bool { return a.ln.accepts.Load() >= 2 && u.State("a") == ports.MountOnline })
 	// A wrong token is offline, and says so without the token.
 	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-wrong"}})
-	eventually(t, "refused", func() bool { return j.has("refused the mount's token") })
+	eventually(t, "refused", func() bool { return j.has("mount a is offline: http 401") })
 	j.noToken(t, "sentinel-a", "sentinel-wrong")
 	if got := []time.Duration{backoff(time.Second, time.Minute), backoff(40*time.Second, time.Minute)}; got[0] != 2*time.Second || got[1] != time.Minute {
 		t.Errorf("backoff doubles up to its bound: %v", got)
@@ -358,6 +358,99 @@ func TestTheTokenHeaderIsTheDaemons(t *testing.T) {
 	}
 }
 
+// sentinel stands for whatever a remote sends back. None of it reaches the
+// journal, or the failure a probe returns.
+const sentinel = "sentinel-remote-says"
+
+// probeOnce is one probe of a held mount, as run makes it.
+func probeOnce(u *Upstream, prefix string) failure {
+	u.mu.Lock()
+	l := u.links[prefix]
+	u.mu.Unlock()
+	return u.probe(context.Background(), l)
+}
+
+// goaway is a TLS listener that speaks just enough h2 to refuse a request: it
+// reads the preface and frames up to the request's HEADERS, answers with
+// SETTINGS and a GOAWAY that leaves the request in flight, its debug data
+// the sentinel, and closes.
+func goaway(t *testing.T) (string, string, *atomic.Int64) {
+	t.Helper()
+	pair, leaf := certificate(t)
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: []string{"h2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	sent := &atomic.Int64{}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				c.SetDeadline(time.Now().Add(5 * time.Second))
+				if _, err := io.ReadFull(c, make([]byte, 24)); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0}); err != nil {
+					return
+				}
+				for head := make([]byte, 9); ; {
+					if _, err := io.ReadFull(c, head); err != nil {
+						return
+					}
+					if _, err := io.CopyN(io.Discard, c, int64(head[0])<<16|int64(head[1])<<8|int64(head[2])); err != nil {
+						return
+					}
+					if head[3] == 1 {
+						break
+					}
+				}
+				n := 8 + len(sentinel)
+				frame := append([]byte{byte(n >> 16), byte(n >> 8), byte(n), 7, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1}, sentinel...)
+				if _, err := c.Write(frame); err != nil {
+					return
+				}
+				sent.Add(1)
+				c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+				io.Copy(io.Discard, c)
+			}()
+		}
+	}()
+	return "https://" + ln.Addr().String(), tlsdir.FingerprintDER(leaf.Raw), sent
+}
+
+// A1: a failure is journalled as a category this daemon chose, never in the
+// remote's words: neither a Location it sends back nor a GOAWAY's debug data.
+func TestAFailureIsSaidInTheDaemonsOwnWords(t *testing.T) {
+	a := newRemote(t, "sentinel-a")
+	a.answer.Store(func(w http.ResponseWriter, _ *http.Request) bool {
+		w.Header()["Location"] = []string{"http://[" + sentinel}
+		w.WriteHeader(http.StatusFound)
+		return true
+	})
+	addr, pin, sent := goaway(t)
+	j := &journal{}
+	u := New(fast(j, nil))
+	defer u.Close()
+	u.Hold([]ports.Mount{
+		{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"},
+		{Prefix: "g", Addr: addr, Pin: pin, Token: "sentinel-g"},
+	})
+	eventually(t, "both failures said", func() bool {
+		return sent.Load() > 0 && j.has("mount a is offline: http 302") && j.has("mount g is offline: protocol")
+	})
+	for prefix, want := range map[string]failure{"a": "http 302", "g": failProtocol} {
+		if f := probeOnce(u, prefix); f != want {
+			t.Errorf("a probe of %s failed with %q, want %q", prefix, f, want)
+		}
+	}
+	j.noToken(t, sentinel, "sentinel-a", "sentinel-g")
+}
+
 // A remote that does not speak h2 gets no request: with no ALPN at all, the
 // handshake ends and the protocol is refused; with HTTP/1.1 alone, h2 is all
 // that is offered, and the handshake fails.
@@ -365,9 +458,10 @@ func TestOnlyHTTP2IsSpoken(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		protos []string
+		why    string
 	}{
-		{"no ALPN", []string{}},
-		{"HTTP/1.1", []string{"http/1.1"}},
+		{"no ALPN", []string{}, "protocol"},
+		{"HTTP/1.1", []string{"http/1.1"}, "tls"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := serve(t, "sentinel-a", func(s *httptest.Server) { s.TLS.NextProtos = c.protos })
@@ -379,7 +473,7 @@ func TestOnlyHTTP2IsSpoken(t *testing.T) {
 			if n := a.requests.Load(); n != 0 || a.sawToken("sentinel-a") {
 				t.Fatalf("a remote with %s got %d requests", c.name, n)
 			}
-			if u.State("a") != ports.MountOffline || !j.has("mount a is offline: ") {
+			if u.State("a") != ports.MountOffline || !j.has("mount a is offline: "+c.why) {
 				t.Errorf("state %s, journal %q", u.State("a"), j.lines)
 			}
 		})
@@ -400,13 +494,13 @@ func TestAMountDialsItsOwnAddressAlone(t *testing.T) {
 		{Prefix: "u", Addr: user, Pin: elsewhere.pin(), Token: "sentinel-u"},
 	})
 	eventually(t, "a online and u refused", func() bool {
-		return u.State("a") == ports.MountOnline && j.has("mount u is offline: ")
+		return u.State("a") == ports.MountOnline && j.has("mount u is offline: address")
 	})
 	u.mu.Lock()
 	l := u.links["a"]
 	u.mu.Unlock()
-	if _, err := l.dial(context.Background(), "tcp", elsewhere.Listener.Addr().String()); err != errElsewhere {
-		t.Errorf("mount a's dial to another address: %v, want %v", err, errElsewhere)
+	if _, err := l.dial(context.Background(), "tcp", elsewhere.Listener.Addr().String()); err != failAddress {
+		t.Errorf("mount a's dial to another address: %v, want %q", err, failAddress)
 	}
 	time.Sleep(10 * tick)
 	if n := elsewhere.ln.accepts.Load(); n != 0 {

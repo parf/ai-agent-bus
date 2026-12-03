@@ -185,16 +185,27 @@ func ClientConfig(pin string, roots *x509.CertPool, setBy string) *tls.Config {
 		cfg.InsecureSkipVerify = true
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
-				return errors.New("the daemon presented no certificate")
+				return &PinMismatch{Pin: pin, SetBy: setBy}
 			}
 			got := FingerprintDER(cs.PeerCertificates[0].Raw)
 			if !SamePin(pin, got) {
-				return fmt.Errorf("the daemon's certificate is %s, not the pinned %s (%s)", got, pin, setBy)
+				return &PinMismatch{Got: got, Pin: pin, SetBy: setBy}
 			}
 			return nil
 		}
 	}
 	return cfg
+}
+
+// PinMismatch is ClientConfig's refusal of a pinned handshake: the daemon's
+// certificate, "" when it presented none, was not the pinned one.
+type PinMismatch struct{ Got, Pin, SetBy string }
+
+func (e *PinMismatch) Error() string {
+	if e.Got == "" {
+		return "the daemon presented no certificate"
+	}
+	return fmt.Sprintf("the daemon's certificate is %s, not the pinned %s (%s)", e.Got, e.Pin, e.SetBy)
 }
 
 // ServerConfig serves cert, over HTTP/2 or HTTP/1.1.

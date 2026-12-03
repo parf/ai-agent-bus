@@ -70,7 +70,6 @@ type link struct {
 	life   context.Context
 	cancel context.CancelFunc
 	rt     *http.Transport
-	client *http.Client
 	online atomic.Bool
 	// conns are the connections this mount dialled and has not closed; a
 	// stopped link dials no more.
@@ -95,11 +94,40 @@ func (l *link) stop() {
 
 var errStopped = errors.New("the mount is no longer held")
 
-var (
-	errAddress   = errors.New("the mount's address is not https://host")
-	errElsewhere = errors.New("a mount dials its own address alone")
-	errProtocol  = errors.New("the remote does not speak h2")
+// failure is why a probe failed, in this daemon's own words: one of the
+// categories below, or "http <status>". It is all the journal ever hears of a
+// failure; an error's text, which can carry what the remote sent, never
+// reaches it.
+type failure string
+
+func (f failure) Error() string { return string(f) }
+
+const (
+	failAddress  failure = "address"
+	failDial     failure = "dial"
+	failTLS      failure = "tls"
+	failPin      failure = "pin"
+	failProtocol failure = "protocol"
+	failTimeout  failure = "timeout"
 )
+
+// why is the category of a failed round trip: the dial's own, a timeout, or
+// else the protocol.
+func why(err error) failure {
+	var f failure
+	switch {
+	case errors.As(err, &f):
+		return f
+	case timedOut(err):
+		return failTimeout
+	}
+	return failProtocol
+}
+
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
+}
 
 // target is the probe URL and the one host:port of a mount's address. Core
 // holds only an address its rule allows (core.mountURL); anything else is
@@ -107,7 +135,7 @@ var (
 func target(addr string) (*url.URL, string, error) {
 	u, err := url.Parse(addr)
 	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") {
-		return nil, "", errAddress
+		return nil, "", failAddress
 	}
 	port := u.Port()
 	if port == "" {
@@ -122,24 +150,34 @@ func target(addr string) (*url.URL, string, error) {
 // context, which outlives a request: a delete ends a dial in progress.
 func (l *link) dial(_ context.Context, network, addr string) (net.Conn, error) {
 	if !strings.EqualFold(addr, l.hostport) {
-		return nil, errElsewhere
+		return nil, failAddress
 	}
 	ctx, cancel := context.WithTimeout(l.life, l.timeout)
 	defer cancel()
 	d := net.Dialer{KeepAlive: 30 * time.Second}
 	raw, err := d.DialContext(ctx, network, l.hostport)
 	if err != nil {
-		return nil, err
+		if timedOut(err) {
+			return nil, failTimeout
+		}
+		return nil, failDial
 	}
 	c := &conn{Conn: raw, l: l}
 	tc := tls.Client(c, l.tls)
 	if err := tc.HandshakeContext(ctx); err != nil {
 		raw.Close()
-		return nil, err
+		var pin *tlsdir.PinMismatch
+		switch {
+		case errors.As(err, &pin):
+			return nil, failPin
+		case timedOut(err):
+			return nil, failTimeout
+		}
+		return nil, failTLS
 	}
 	if tc.ConnectionState().NegotiatedProtocol != "h2" {
 		tc.Close()
-		return nil, errProtocol
+		return nil, failProtocol
 	}
 	l.mu.Lock()
 	if l.stopped {
@@ -257,12 +295,6 @@ func (u *Upstream) start(m ports.Mount) *link {
 		// goes silent is found by a ping rather than by the OS.
 		HTTP2: &http.HTTP2Config{SendPingTimeout: u.opt.Timeout, PingTimeout: u.opt.Timeout},
 	}
-	l.client = &http.Client{
-		Transport: l.rt,
-		// A redirect names another address, and following it would carry
-		// the token there: the answer is taken as it is, and is no success.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 	u.done.Add(1)
 	go func() {
 		defer u.done.Done()
@@ -273,29 +305,29 @@ func (u *Upstream) start(m ports.Mount) *link {
 
 // run probes a mount until it is stopped: every Every while it answers, and
 // after a failure again with backoff. The journal hears each change between
-// online and offline, with the reason, which never holds the token.
+// online and offline, with the failure's category alone.
 func (u *Upstream) run(l *link) {
 	defer l.rt.CloseIdleConnections()
 	defer l.online.Store(false)
 	ctx := l.life
 	if l.probe == nil {
-		u.report(ports.Warning, fmt.Sprintf("mount %s is offline: %v", l.m.Prefix, errAddress))
+		u.report(ports.Warning, fmt.Sprintf("mount %s is offline: %s", l.m.Prefix, failAddress))
 		<-ctx.Done()
 		return
 	}
-	wait, said := u.opt.MinWait, ""
+	wait, said := u.opt.MinWait, failure("")
 	for {
-		err := u.probe(ctx, l)
+		f := u.probe(ctx, l)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
+		if f != "" {
 			l.online.Store(false)
 			// The next attempt dials anew rather than reusing what failed.
 			l.rt.CloseIdleConnections()
-			if why := err.Error(); why != said {
-				u.report(ports.Warning, fmt.Sprintf("mount %s is offline: %s", l.m.Prefix, why))
-				said = why
+			if f != said {
+				u.report(ports.Warning, fmt.Sprintf("mount %s is offline: %s", l.m.Prefix, f))
+				said = f
 			}
 			if !sleep(ctx, wait) {
 				return
@@ -314,29 +346,27 @@ func (u *Upstream) run(l *link) {
 	}
 }
 
-// probe asks the remote's status as the mount's user. Only a 200 is online.
-func (u *Upstream) probe(ctx context.Context, l *link) error {
+// probe asks the remote's status as the mount's user, and says why it failed,
+// "" when it was answered 200. It is one round trip and no client: a redirect
+// is an answer, never followed, and its Location is never read.
+func (u *Upstream) probe(ctx context.Context, l *link) failure {
 	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.probe.String(), nil)
 	if err != nil {
-		return err
+		return failAddress
 	}
 	req.Header.Set(HeaderToken, l.m.Token)
-	resp, err := l.client.Do(req)
+	resp, err := l.rt.RoundTrip(req)
 	if err != nil {
-		return err
+		return why(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return nil
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("the remote refused the mount's token: %s", resp.Status)
-	default:
-		return fmt.Errorf("the remote answered %s", resp.Status)
+	if resp.StatusCode != http.StatusOK {
+		return failure(fmt.Sprintf("http %d", resp.StatusCode))
 	}
+	return ""
 }
 
 func (u *Upstream) report(sev ports.Severity, line string) {
