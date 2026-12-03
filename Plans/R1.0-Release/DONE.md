@@ -10,10 +10,10 @@ Built 2026-12-02 to 2026-12-03 by `#ab-w2a`, slices FED-S1 to FED-S7, each with 
 | S2 | the mount record: daemon Owner only, `MOUNT_TOKEN` alone in its Secret, its rules on every write | `371ead6d6` |
 | S3 | one pinned HTTP/2 connection per usable mount, probed, online and offline in the journal | `3ac6064b7` |
 | S4 | the listing: private `#g:*` records made, kept offline, following their mount; limits; backups leave them out | `c649e7970` |
-| S5 | sends, calls and asks forwarded with the caller's wait less a margin; `upstream`, `502`, in every client | `e7bd18018` |
+| S5 | sends, calls and asks forwarded with the caller's wait less a margin; `upstream`, `502`, in every client | `b131c6fb4` |
 | S6 | key-value and locks checked here, done there, as the mount's user | `893de4334` |
 | S5b | answers paired by a per-call reply topic, so an agent answers as it always does; a failed dial marks the mount offline at once | `5041435c5` |
-| S7 | the mounts page, the process boundary and module map; a smoke section in `tls_port`: two daemons over TLS, a real `agent-bus run` answer through the mount | FED-S7 branch |
+| S7 | the mounts page, the process boundary and module map; a smoke section in `tls_port`: two daemons over TLS, a real `agent-bus run` answer through the mount | `d95a0ecb7` |
 
 ## RT35 and RT36 schedules in the core
 
