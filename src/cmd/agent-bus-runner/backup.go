@@ -48,16 +48,18 @@ type backupPackage struct {
 	Bundled bool   `json:"bundled,omitempty"`
 }
 
+var homebrewAgeDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
+
 // backup answers the backup call: the archive's public sidecar, then where it
 // was written.
 func (r *runner) backup(ctx context.Context) (string, error) {
-	return r.backupForPlatform(ctx, runtime.GOOS, []string{"/opt/homebrew/bin", "/usr/local/bin"})
+	return r.backupForPlatform(ctx, runtime.GOOS, homebrewAgeDirs)
 }
 
 func (r *runner) backupForPlatform(ctx context.Context, goos string, ageDirs []string) (string, error) {
-	executable, err := backupAge(goos, ageDirs)
+	executable, err := runnerAge(goos, ageDirs)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("backup %w; the runner never writes an unencrypted backup", err)
 	}
 	packages, err := r.backupPackages()
 	if err != nil {
@@ -74,7 +76,7 @@ func (r *runner) backupForPlatform(ctx context.Context, goos string, ageDirs []s
 	return fmt.Sprintf("%s\nwritten runner/%s/%s and its .info", sidecar, backupsDir, filepath.Base(path)), nil
 }
 
-func backupAge(goos string, ageDirs []string) (string, error) {
+func runnerAge(goos string, ageDirs []string) (string, error) {
 	candidates := []string{"age"}
 	hint := "install age (src/INSTALL.md)"
 	if goos == "darwin" {
@@ -95,7 +97,7 @@ func backupAge(goos string, ageDirs []string) (string, error) {
 			return path, nil
 		}
 	}
-	return "", fmt.Errorf("backup needs the age command: %s; the runner never writes an unencrypted backup", hint)
+	return "", fmt.Errorf("needs the age command: %s", hint)
 }
 
 // backupPackages is every installed package, once, by name and directory.

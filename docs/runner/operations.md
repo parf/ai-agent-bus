@@ -212,7 +212,7 @@ agent-bus call '#runner/<you>@<realm>' --wait 2m backup
 - **To whom:** the Owner's keys enrolled on the daemon ([SSH admin](../administration.md#ssh-admin)). The runner asks the daemon for them and never holds a private key; with none enrolled the call is refused by name.
 - **Where:** `runner/backups/runner-<host>-<time>.tar.gz.age` and its public `.info`, both new files, never replaced. **An archive stays on this disk until you copy it off.**
 - **The answer** is the `.info` sidecar: host, time, package names, what is left out and the recipient fingerprints, never a value.
-- **Needs `age` on the host:** without it the call is refused by name. Nothing is ever written unencrypted.
+- **Needs `age` on the host:** without it the call is refused by name. Nothing is ever written unencrypted. On macOS, backup and restore look on PATH first, then in the Apple Silicon and Intel Homebrew bin directories.
 - **A symbolic link or special file under `runner/`** refuses the backup by name.
 
 | In the backup | Left out |

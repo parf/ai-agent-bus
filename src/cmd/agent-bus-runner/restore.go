@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -50,7 +51,7 @@ func restoreMain(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	report, err := restore(ctx, archives[0], *key, *host)
+	report, err := restore(ctx, archives[0], *key, *host, runtime.GOOS, homebrewAgeDirs)
 	if err != nil {
 		fmt.Fprintf(stderr, "agent-bus-runner restore: %v; nothing was written\n", err)
 		return 1
@@ -61,12 +62,16 @@ func restoreMain(args []string, stdout, stderr io.Writer) int {
 
 // restore decrypts and checks archive, then writes its runner/ into host, and
 // answers what the host must still do by hand.
-func restore(ctx context.Context, archive, key, host string) (string, error) {
+func restore(ctx context.Context, archive, key, host, goos string, ageDirs []string) (string, error) {
 	cipher, err := readArchive(archive)
 	if err != nil {
 		return "", err
 	}
-	plain, err := backup.Decrypt(ctx, cipher, key)
+	executable, err := runnerAge(goos, ageDirs)
+	if err != nil {
+		return "", err
+	}
+	plain, err := backup.DecryptWithAge(ctx, executable, cipher, key)
 	if err != nil {
 		return "", fmt.Errorf("%s does not open with %s: %v", archive, key, err)
 	}

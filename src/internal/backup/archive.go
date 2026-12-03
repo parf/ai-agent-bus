@@ -263,10 +263,15 @@ func EncryptWithAge(ctx context.Context, executable string, archive []byte, reci
 	return out, nil
 }
 func Decrypt(ctx context.Context, cipher []byte, key string) ([]byte, error) {
+	return DecryptWithAge(ctx, "age", cipher, key)
+}
+
+// DecryptWithAge runs the caller's resolved age executable.
+func DecryptWithAge(ctx context.Context, executable string, cipher []byte, key string) ([]byte, error) {
 	if key == "" {
 		return nil, errors.New("restore key is required")
 	}
-	return age(ctx, "age", cipher, "--decrypt", "--identity", key)
+	return age(ctx, executable, cipher, "--decrypt", "--identity", key)
 }
 func CheckSidecar(cipher []byte, manifest Manifest, sidecar []byte) error {
 	if len(sidecar) == 0 {
