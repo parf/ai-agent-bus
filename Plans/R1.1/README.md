@@ -9,6 +9,7 @@
 5. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs.
 6. [Telegram inline buttons](../../docs/agents/telegram.md#buttons): a session asks with choices and the tap comes back to it ([TGB1](TODO.md#telegram-buttons)).
 7. [Linear](TODO.md#linear), a bundled agent for issue reads and writes.
+8. The [admin MCP](admin-mcp.md#admin-mcp): a person's AI client administers the bus by URL, with that person's rights (T-75).
 
 ## Planning
 

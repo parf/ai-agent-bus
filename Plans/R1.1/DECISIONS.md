@@ -23,6 +23,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD197 R1.1 adds Telegram inline buttons | [Buttons](../../docs/agents/telegram.md#buttons) | Owner, 2026-12-02 |
 | RD198 macOS Ask AI requires tmux (Q433) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-02 |
 | RD199 R1.1 adds the bundled Linear agent as its seventh item | [Linear](../../docs/agents/linear.md#what-it-does) | Owner, 2026-12-02 |
+| RD206 R1.1 adds the admin MCP as its eighth item: a separate process bundled with the Web Face, at parity with it | [Admin MCP](admin-mcp.md#scope) | Owner, 2026-12-03 |
 
 ## Open
 

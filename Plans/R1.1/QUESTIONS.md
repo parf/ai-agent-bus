@@ -107,3 +107,73 @@ Open choices for [T-73 S5](TODO.md#web-face-ai-chat) and its [plan](ai-setup.md#
   - ( ) Ask for an explicit desktop or headless choice. Use headless when the installer receives no choice 🌟
   - ( ) Use desktop when the installing account has an active graphical login. Use headless otherwise and allow an explicit override ⭐
   > 💡👾 Choose explicitly so the intended layout stays the same when the person installs over SSH or through sudo.
+
+## Admin MCP
+
+Open choices for [T-75](TODO.md#admin-mcp) and its [plan](admin-mcp.md#admin-mcp).
+
+<a id="Q437"></a>
+
+- ❓ Q437 How the admin MCP's skills reach a client
+  - Context: the owner named five skills ([scope](admin-mcp.md#scope)). The `agent-bus` Claude Code plugin already ships skills such as `agent-bus:send`. An MCP server can also offer prompts, which reach any client that shows them, with no plugin installed
+  - Settled by: the owner
+  - ( ) Both, from one `SKILL.md` source each: the plugin ships them as skills and the server offers them as prompts 🌟
+  - ( ) Server prompts only ⭐
+  - ( ) Plugin skills only
+  > 💡👾 Both, from one source: a plugin reaches the clients that load skills, prompts reach the rest, and one source keeps them the same.
+
+<a id="Q438"></a>
+
+- ❓ Q438 Whether the admin MCP adds a right or gate of its own
+  - Context: the Web Face acts with the visitor's session and has no authority of its own ([the web face](../../docs/08-processes.md#the-web-face)). `#ab-ceo` recommends the same here
+  - Settled by: the owner
+  - ( ) Exactly the caller's daemon ACL, with no admin role and no gate of its own 🌟
+  - ( ) The caller's ACL, and only members of a named group may connect ⭐
+  > 💡👾 The caller's ACL alone: a second gate is a second implementation of the access rules, and the daemon already refuses what the caller may not do.
+
+<a id="Q439"></a>
+
+- ❓ Q439 Where the admin MCP listens, and with what TLS
+  - Context: the front on the Web Face's port only tells TLS from plain HTTP and pipes TLS to the face ([the web face](../../docs/08-processes.md#the-web-face)). Routing a path to a second process would need the front to parse HTTP. A client sends the bus token on every request
+  - Settled by: the owner
+  - ( ) Its own port, on loopback by default. Any other address requires TLS with the node's certificate, as the Web Face uses 🌟
+  - ( ) A path on the Web Face's port, behind its TLS front ⭐
+  > 💡👾 Its own port: the front stays a sniffer, each process keeps its own walls, and loopback keeps the token off the network until TLS is on.
+
+<a id="Q440"></a>
+
+- ❓ Q440 How far parity with the Web Face reaches
+  - Context: the owner set parity with the Web Face and a starting scope ([scope](admin-mcp.md#scope)). The Web Face also has key-value, lock, schedule and bigfile pages, and the [MCP face](../../src/mcp/README.md#tools) already gives agent sessions tools for these
+  - Settled by: the owner
+  - ( ) Every Web Face admin action on records, people, runners and mounts, with the reads behind them. Key-value, locks, schedules and bigfiles stay with the MCP face 🌟
+  - ( ) Every Web Face page, those four included ⭐
+  - ( ) The starting scope only, the rest later
+  > 💡👾 Admin actions only: the other four already have tools, and a second copy adds drift without a new use.
+
+<a id="Q441"></a>
+
+- ❓ Q441 What the shared capability list is checked against
+  - Context: the owner asked for one list kept in step with the core API, with a check and a mutant ([drift](admin-mcp.md#how-drift-is-caught)). Tests already pin the daemon's route table and the CLI's command table to code. Runner verbs travel as messages, so the route table does not see them
+  - Settled by: the owner
+  - ( ) All three: the route table, the CLI command table and the runner's verbs 🌟
+  - ( ) The route table alone ⭐
+  - ( ) A list generated from the Go code at build time
+  > 💡👾 All three, checked: two inventories are already under test, runner verbs are admin actions the route table cannot see, and a generator adds a build step to both faces.
+
+<a id="Q442"></a>
+
+- ❓ Q442 Whether a Secret value or a token passes through the admin MCP
+  - Context: every tool argument and answer lands in the AI client's transcript, which the client's provider stores. The Web Face never shows a stored Secret and issues no token; it names `agent-bus token --rotate`. The starting scope has Secret, tokens and mounts, and a mount's token is a Secret
+  - Settled by: the owner
+  - ( ) Neither passes. Tools say whether a Secret is set and remove a credential as the Web Face does. For a new value, the skill names the Web Face page or the CLI command 🌟
+  - ( ) Tools accept a Secret value and issue tokens, with a warning that the value passes through the client's provider ⭐
+  > 💡👾 Neither passes: once a key is in a chat transcript, it cannot be taken back.
+
+<a id="Q443"></a>
+
+- ❓ Q443 What the CLI fallback means in a confined Ask AI session
+  - Context: the owner wants Ask AI to prefer the admin MCP, with the CLI as a fallback ([Ask AI uses it](admin-mcp.md#ask-ai-uses-it)). On Linux the session is confined and holds no bus credential, so a CLI inside it has nothing to call with. On macOS the session runs unconfined (RD194)
+  - Settled by: the owner
+  - ( ) The session shows the CLI command for the person to run and runs none itself 🌟
+  - ( ) Where the session is unconfined, on macOS, it also runs the CLI ⭐
+  > 💡👾 Show the command: then every change, on every platform, passes through the S3.1 click or the person's own hand.

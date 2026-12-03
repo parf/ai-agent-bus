@@ -65,6 +65,13 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - A caller with the write role and a listed team can create, update and comment once, with the issue identifier and URL in each answer. A read-only caller, an empty team list or an unlisted target sends zero mutations. Dropping the write response yields an unknown outcome and a mutation count of one.
   - The package works outside the checkout and matches setup's file contract. Mutants break URL host validation, workspace binding, variables, redaction, count and byte caps, role and team checks, one-attempt writes and inclusion of a required runtime file.
 
+## Admin MCP
+
+- ☐ T-75 [Admin MCP](admin-mcp.md#admin-mcp), owner 2026-12-03. The plan waits for the owner's approval and for [Q437–Q443](QUESTIONS.md#admin-mcp).
+  - Slices: [AM1–AM5](admin-mcp.md#build-slices). AM1, the shared capability list and its drift check, comes first.
+  - Acceptance and mutants: [admin MCP acceptance](admin-mcp.md#acceptance).
+  - Depends: the MCP revision choice ([Q425](../R1.2/QUESTIONS.md#Q425)). T-73 S3.2 follows AM3 ([Ask AI uses it](admin-mcp.md#ask-ai-uses-it)); team 1 adds it under [Web Face AI chat](#web-face-ai-chat).
+
 ## Web Face AI chat
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
