@@ -67,6 +67,7 @@ The same lifecycle verbs, `--for` and `--dry-run` apply. On Linux, `--runner ref
 | `#runner/alice-user@<realm>` | her agent on the bus, allowing `@owner` |
 | linger | enabled, so the runner starts at boot without a login; uninstall leaves it as found |
 
+- Install and enable refuse if the [account map](../administration.md#administering-the-account-map) maps her login to a different bus User or has a change pending a daemon restart. An unmapped Linux login is valid because the runner uses its agent token on the shared socket.
 - Setup creates the files folder privately and refuses a link, file or folder owned by another account. It corrects permissions to 0700, reports a different group without changing it, and leaves contents untouched.
 - Set `AGENT_BUS_BIGFILE_DIR` explicitly to use that folder. Setup creates the shared per-person files directory on Linux.
 - A person with no user-account runner makes the same folders by hand, with the same owner and mode (`users/` stays root's, 0755): `sudo install -d -m 0755 /var/lib/agent-bus/users` then `sudo install -d -m 0700 -o <person> -g <group> /var/lib/agent-bus/users/<person> /var/lib/agent-bus/users/<person>/files`. A later setup run accepts them as they are.

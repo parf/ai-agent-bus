@@ -3,13 +3,73 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestLinuxUserRunnerAccountMap(t *testing.T) {
+	u := userRunner{person: "alice", name: "#runner/alice-user@fixture", uid: 1001, home: t.TempDir()}
+	oldLingerDir, oldRunUser := lingerDir, runUser
+	lingerDir, runUser = t.TempDir(), t.TempDir()
+	t.Cleanup(func() { lingerDir, runUser = oldLingerDir, oldRunUser })
+
+	for _, tc := range []struct {
+		name, mapping, refusal string
+		pending                bool
+	}{
+		{name: "mapped-to-self", mapping: `{"account":"alice","principal":"alice"}`},
+		{name: "unmapped", mapping: `{"account":"bob","principal":"bob"}`},
+		{name: "mapped-to-another", mapping: `{"account":"alice","principal":"bob"}`, refusal: "the login alice is mapped to the bus User bob"},
+		{name: "restart-pending", mapping: `{"account":"alice","principal":"alice"}`, pending: true, refusal: "the login alice may still be another bus User; restart the daemon"},
+	} {
+		for _, verb := range []string{"install", "enable"} {
+			t.Run(tc.name+"/"+verb, func(t *testing.T) {
+				var calls []string
+				bus := &ownerClient{http: http.Client{Transport: setupLookupTransport(func(r *http.Request) (*http.Response, error) {
+					calls = append(calls, r.Method+" "+r.URL.Path)
+					switch r.URL.Path {
+					case "/accounts":
+						return setupReply(200, fmt.Sprintf(`{"mappings":[%s],"restart_required":%t}`, tc.mapping, tc.pending))
+					case "/lookup":
+						if r.URL.Query().Get("name") == u.person {
+							return setupReply(200, `{"name":"alice","kind":"user"}`)
+						}
+						return setupReply(404, "")
+					case "/ls":
+						return setupReply(200, "[]")
+					default:
+						return setupReply(500, "unexpected fixture route")
+					}
+				})}}
+				err := applyUserRunner(verb, u, hostUserOps{bus: bus}, "fixture unit", false, true)
+				wantCalls := []string{"GET /accounts"}
+				if tc.refusal != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+						t.Fatalf("want account-map refusal %q, got %v", tc.refusal, err)
+					}
+				} else {
+					wantCalls = append(wantCalls, "GET /lookup", "GET /lookup", "GET /ls")
+					if verb == "install" && err != nil {
+						t.Fatalf("install refused an eligible login: %v", err)
+					}
+					// Enable reaches the normal provisioning check. The fixture has no installed runner.
+					if verb == "enable" && (err == nil || !strings.Contains(err.Error(), "alice's user-account runner is not installed")) {
+						t.Fatalf("enable did not reach the normal provisioning check: %v", err)
+					}
+				}
+				if !slices.Equal(calls, wantCalls) {
+					t.Fatalf("daemon calls = %v, want %v", calls, wantCalls)
+				}
+			})
+		}
+	}
+}
 
 func TestUserControlReachesTheTargetBusWithNoRootEnvironment(t *testing.T) {
 	dir := t.TempDir()

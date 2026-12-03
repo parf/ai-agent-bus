@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
 // A person's user-account runner (RT31, RD124): `--runner install|uninstall|
@@ -426,11 +428,22 @@ func userRunnerVerb(verb, person string, purge, dry bool) error {
 		return err
 	}
 	defer unlock()
+	return applyUserRunner(verb, u, ops, userTemplate(exe), purge, dry)
+}
+
+func applyUserRunner(verb string, u userRunner, ops hostUserOps, template string, purge, dry bool) error {
+	if verb == "install" || verb == "enable" {
+		// Linux runners use their own token on the shared socket. A login
+		// need not have a socket of its own, but it must not speak for another User.
+		if err := checkUserRunnerAccountMap(ops.bus, u.person, true); err != nil {
+			return err
+		}
+	}
 	st, err := observeUser(u, ops, dry)
 	if err != nil {
 		return err
 	}
-	plan, err := userPlan(verb, u, st, userTemplate(exe), purge, ops)
+	plan, err := userPlan(verb, u, st, template, purge, ops)
 	if err != nil {
 		return err
 	}
@@ -438,6 +451,40 @@ func userRunnerVerb(verb, person string, purge, dry bool) error {
 		fmt.Printf("(a dry run does not look inside %s; its directories and runner.env are checked when applied)\n", u.home)
 	}
 	return apply(u.person+"'s user-account runner", plan, dry)
+}
+
+// A user-account runner binds a login to the bus User of the same name
+// (docs/runner/setup.md#a-persons-user-account-runner). The daemon's account
+// map says which principal the login really is; any other answer would hand
+// the runner to a User the login cannot act as.
+func checkUserRunnerAccountMap(bus *ownerClient, login string, allowUnmapped bool) error {
+	code, out, err := bus.call("GET", "/accounts", nil)
+	if err != nil || code != http.StatusOK {
+		return fmt.Errorf("read the daemon's account map: %d %v", code, err)
+	}
+	var view protocol.AccountMappings
+	if err := json.Unmarshal(out, &view); err != nil {
+		return fmt.Errorf("read the daemon's account map: %w", err)
+	}
+	// The map read here is the saved one. Until a restart the login's socket
+	// still answers as whoever it was mapped to before.
+	if view.RestartRequired {
+		return fmt.Errorf("the daemon's account map has a change that is not applied yet, so the login %s may still be another bus User; restart the daemon, then run this again", login)
+	}
+	fix := fmt.Sprintf("create a bus User named %s if there is none, then run: agent-bus-admin account set %s %s, and restart the daemon", login, login, login)
+	for _, m := range view.Mappings {
+		if m.Account != login {
+			continue
+		}
+		if m.Principal == login {
+			return nil
+		}
+		return fmt.Errorf("the login %s is mapped to the bus User %s; a user-account runner needs it mapped to a User of the same name: %s", login, m.Principal, fix)
+	}
+	if allowUnmapped {
+		return nil
+	}
+	return fmt.Errorf("the login %s is not mapped to a bus User; a user-account runner needs it mapped to a User of the same name: %s", login, fix)
 }
 
 // lockPerson keeps two setup runs for one person from applying at once.
