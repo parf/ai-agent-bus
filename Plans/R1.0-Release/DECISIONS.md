@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD204 Only the daemon Owner creates a mount, a service record `mount/<prefix>`
+  - Date: 2026-12-02
+  - Settled by: owner
+  - Home: [the mount record](federation.md#the-mount-record)
+
 - ✅ RD203 Key-value and locks on a mounted record: checked here, done there
   - Date: 2026-12-02
   - Settled by: owner

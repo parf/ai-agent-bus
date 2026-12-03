@@ -8,12 +8,18 @@
 ## Upstream mount
 
 - On the remote bus, its owner registers a user and gives out its token. The remote needs nothing new: the mount is one more session of that user.
-- On the local bus, a **mount record** owns a prefix, the remote address, and the token as its Secret. The prefix is a local alias the owner chooses, such as `realmo-prod`; one bus can hold many mounts, and the same remote can be mounted twice under different users and aliases. `g` below is an example.
+- On the local bus, a [mount record](#the-mount-record) owns a prefix, the remote address, and the token as its Secret. The prefix is a local alias the daemon Owner chooses, such as `realmo-prod`; one bus can hold many mounts, and the same remote can be mounted twice under different users and aliases. `g` below is an example.
 - A **proxy** keeps one outbound connection to the remote as that user, so a local bus behind a firewall or NAT works.
 - Remote access is the remote's existing ACL for that user. Locally, each mounted name is a local record with its own full [ACL](../../docs/02-access.md#acl), under the same rules as every other record; a local caller needs both the local grant and the remote user's access.
 - The proxy queries the remote live with a short cache for listing, help and answers; locally only each mounted record's ACL and alias are stored.
 
 - **The daemon's rules do not change.** To the local daemon a mounted record is a local record: ACL, locks, key-value authority, deadlines and errors follow the same rules as any other record. Only where key-value and lock state lives differs: [checked here, done there](#one-way-first).
+
+## The mount record
+
+- Only the daemon Owner creates a mount ([RD204](DECISIONS.md#recorded-decisions)). Whoever creates one picks an address the daemon connects to, and a prefix is a name everyone on this bus sees.
+- A mount is a service record named `mount/<prefix>`, with protocol `agent-bus`. Its address is the remote's address. Its Configuration holds the remote's certificate pin and the [long-name aliases](#names). Its Secret holds the remote user's token.
+- It needs no new record kind: a service record already carries an address, a protocol and a secret ([what a service is](../../docs/03-records-service.md#what-a-service-is)).
 
 ## Names
 
