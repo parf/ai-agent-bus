@@ -715,7 +715,7 @@
           "mcp/rpc.test.ts",
           "mcp/ask-ai-channel.test.ts",
           "mcp/ask-ai-bridge.test.ts",
-          "mcp/ask-ai-native.test.ts",
+          "mcp/ask-ai-native-turns.test.ts",
           "launchers/local.test.ts",
           "launchers/held.test.ts",
           "launchers/ask-ai.test.ts",
