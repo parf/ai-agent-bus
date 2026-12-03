@@ -32,7 +32,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/parf/ai-agent-bus/internal/agentmeta"
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
@@ -573,147 +572,6 @@ The calls below are for the runner's Owner and Maintainers only.
 	return help
 }
 
-// handle answers one call. A receipt is news, not a call, and is not
-// answered.
-func (r *runner) handle(e protocol.Envelope) {
-	if e.Receipt != "" {
-		return
-	}
-	if e.Ask != "" {
-		body, _, err := agentmeta.DispatchAsk(e.Ask, map[string]agentmeta.AskHandler{
-			"help":        func() (string, error) { return r.help(r.mayManage(e)), nil },
-			"help-config": func() (string, error) { return "none", nil },
-			"help-secret": func() (string, error) { return "none", nil },
-			"image":       func() (string, error) { return runnerPicture.Base64(), nil },
-			"mcp":         func() (string, error) { return `{"tools":[]}`, nil },
-			"status":      func() (string, error) { return statusLine(r.status()), nil },
-		})
-		if err != nil {
-			body = "error: " + err.Error()
-		}
-		r.answer(e, body)
-		return
-	}
-	var answer string
-	switch body := strings.TrimSpace(e.Body); {
-	case body == "status":
-		answer = string(mustJSON(r.status()))
-	case verbOf(body) == askai.Verb:
-		go r.answerAskAI(e)
-		return
-	case managing[verbOf(body)] && !r.mayManage(e):
-		answer = fmt.Sprintf("error: %s is for the runner's Owner and Maintainers: it reaches the host's files and their secrets", verbOf(body))
-	case body == "reload":
-		r.queueCall(e, controlJob{run: func() {
-			parent := r.ctx
-			if parent == nil {
-				parent = context.Background()
-			}
-			var cancel context.CancelFunc = func() {}
-			if !e.Deadline.IsZero() {
-				parent, cancel = context.WithDeadline(parent, e.Deadline)
-			}
-			// The worker moves on once the reload is applied; the wait for
-			// replacement readers answers this call on its own.
-			applied := make(chan struct{})
-			go func() {
-				defer cancel()
-				r.answer(e, string(mustJSON(r.reloadStatusThen(parent, 15*time.Second, func() { close(applied) }))))
-			}()
-			<-applied
-		}, refuse: func(reason string) { r.answer(e, "error: "+reason) }})
-		return
-	case verbOf(body) == "install":
-		r.install(e, body)
-		return
-	case verbOf(body) == "remove":
-		r.queueCall(e, r.messageJob(e, func() string {
-			args := strings.Fields(body)
-			if len(args) != 2 {
-				return "error: remove takes one package: remove <agent>"
-			}
-			if err := r.removePackage(args[1]); err != nil {
-				return "error: " + err.Error()
-			}
-			r.supersede(args[1], "remove")
-			return string(mustJSON(r.status())) + "\nkept work data, tokens and bus records"
-		}))
-		return
-	case verbOf(body) == "read":
-		if f, err := r.readFile(strings.TrimSpace(strings.TrimPrefix(body, "read"))); err != nil {
-			answer = "error: " + err.Error()
-		} else {
-			answer = string(mustJSON(f))
-		}
-	case verbOf(body) == "write":
-		r.queueCall(e, r.messageJob(e, func() string {
-			// The content is everything after the first line, exactly as sent.
-			first, content, _ := strings.Cut(strings.TrimLeft(e.Body, " \t\r\n"), "\n")
-			if err := r.writeHostFile(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(first), "write")), content); err != nil {
-				return "error: " + err.Error()
-			}
-			return string(mustJSON(r.status()))
-		}))
-		return
-	case verbOf(body) == "backup":
-		r.queueCall(e, r.messageJob(e, func() string {
-			if body != "backup" {
-				return "error: backup takes nothing"
-			}
-			ctx := r.ctx
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
-			out, err := r.backup(ctx)
-			if err != nil {
-				return "error: " + err.Error()
-			}
-			return out
-		}))
-		return
-	case verbOf(body) == "create" || verbOf(body) == "delete":
-		r.queueCall(e, r.messageJob(e, func() string {
-			args := strings.Fields(body)
-			var err error
-			switch {
-			case len(args) != 2:
-				err = fmt.Errorf("%s takes one instance: %s <agent>/<instance>", args[0], args[0])
-			case args[0] == "create":
-				err = r.createInstance(args[1])
-			default:
-				err = r.deleteInstance(args[1])
-			}
-			if err != nil {
-				return "error: " + err.Error()
-			}
-			return string(mustJSON(r.status()))
-		}))
-		return
-	case controls[verbOf(body)]:
-		r.queueCall(e, r.messageJob(e, func() string {
-			args := strings.Fields(body)
-			if len(args) != 2 {
-				return fmt.Sprintf("error: %s takes one agent: %s <agent>", args[0], args[0])
-			}
-			if err := r.control(args[0], args[1]); err != nil {
-				return "error: " + err.Error()
-			}
-			if args[0] == "stop" {
-				if key, err := r.keyOf(args[1]); err == nil {
-					r.supersede(key, "stop")
-				}
-			}
-			return string(mustJSON(r.status()))
-		}))
-		return
-	default:
-		answer = fmt.Sprintf("error: %s answers status, reload, start, stop, restart, enable, disable, read, write, create, delete, install, remove and backup, not %q", r.name, strings.TrimSpace(e.Body))
-	}
-	r.answer(e, answer)
-}
-
 // queueCall hands a call to the control worker, or refuses it at once.
 func (r *runner) queueCall(e protocol.Envelope, j controlJob) {
 	if err := r.enqueue(j); err != nil {
@@ -775,15 +633,6 @@ func (r *runner) answer(e protocol.Envelope, answer string) {
 		fmt.Fprintf(r.say, "%s: could not answer %s: %v\n", r.name, e.ID, err)
 	}
 }
-
-// controls are the calls that take one agent (control.go).
-var controls = map[string]bool{"start": true, "stop": true, "restart": true, "enable": true, "disable": true}
-
-// managing are the calls only the runner's Owner and Maintainers make: they
-// change what runs, or reach the host's files and the secrets in them. status
-// stays with whoever the runner's ACL admits.
-var managing = map[string]bool{"reload": true, "start": true, "stop": true, "restart": true, "enable": true, "disable": true,
-	"read": true, "write": true, "create": true, "delete": true, "install": true, "remove": true, "backup": true}
 
 // mayManage is whether the sender is the runner's Owner or one of its
 // Maintainers, as the daemon worked out at the send (docs/03-records-agent.md):

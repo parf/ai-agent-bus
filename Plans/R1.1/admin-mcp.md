@@ -87,7 +87,7 @@ The drift check covers all three core inventories.
 |---|---|
 | Daemon routes: [every route and its class](../../docs/09-daemon-api.md#every-route-and-its-class) | `TestEveryRegisteredRouteHasAContractRow`, both ways, in `src/internal/api/route_contract_test.go` |
 | CLI commands: the command table in `src/cmd/agent-bus/usage.go` | `TestParserFlagsMatchCommandHelp` |
-| Runner verbs: the dispatch and its `managing` table in `src/cmd/agent-bus-runner/main.go` | Nothing yet. AM1 makes them one table, with the help checked against it |
+| Runner verbs: `runnerVerbs` in `src/cmd/agent-bus-runner/verbs.go` | `TestRunnerHelpListsDispatchVerbs` checks the body commands in program help and in the runner's help replies for managers and other callers |
 
 The check fails when:
 
