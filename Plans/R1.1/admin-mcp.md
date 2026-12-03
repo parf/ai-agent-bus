@@ -86,7 +86,7 @@ The owner, 2026-12-03: the Web Face and the admin MCP share one capability list 
 - Every core operation the list does not expose is listed with its reason, for example messaging, which the MCP face serves.
 - Capabilities that share a route and differ in danger are told apart by `marks`, body fields applied in one place both faces call, so a plain save cannot deactivate or transfer.
 - Each capability with a body names the fields it may send in `allow`; both faces refuse any other field in the same place they apply marks. A lifecycle field (`status`, `owner`, `rotate`) is sent only by the destructive capability that marks it, even across routes, so `user.save` on `/user` cannot deactivate as `user.deactivate` on `/user/state` does. Rotating a credential is `credential.rotate`, destructive; `credential.issue` only issues.
-- Fields a handler decodes that no capability sends are listed in `not_exposed` with a reason. The daemon's drift check reads each capability route's request type from the handler's source and fails on a field in neither place, so a field a handler gains later is refused until someone classifies it.
+- Fields a handler decodes that no capability sends are listed in `not_exposed` with a reason. A member inside a member, such as `add.allow` or `resource.uri`, is classified and enforced by its dotted name. The daemon's drift check reads each capability route's request type from the handler's source, requires the handler to decode its body once, and fails on a field in neither place, so a field a handler gains later is refused until someone classifies it.
 
 ### How drift is caught
 
