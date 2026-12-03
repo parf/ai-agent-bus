@@ -305,6 +305,10 @@ func (r *runner) serve(ctx context.Context) {
 			tok, err := r.claim(*in, name)
 			if err != nil {
 				in.Refused = err.Error()
+				if errors.Is(err, errUnregisteredTemplate) {
+					in.Unconfigured = true
+					continue
+				}
 				fmt.Fprintf(r.say, "%s: %s is refused: %v\n", r.name, in.Key, err)
 				continue
 			}
@@ -642,6 +646,8 @@ func (r *runner) tokenFile(name string) string {
 	return filepath.Join(r.host, "tokens", url.PathEscape(name))
 }
 
+var errUnregisteredTemplate = errors.New("waiting for its Owner to register the agent and hand over its token")
+
 // claim is the agent's token: the one kept since the runner created it, or the
 // one the creating register answers now. A name that exists with no token kept
 // here is an agent the runner was never handed, and is refused by name, never
@@ -670,6 +676,25 @@ func (r *runner) claim(in installed, name string) (string, error) {
 	// An agent that serves itself is never registered by the runner
 	// (№Q151): its Owner registers it, and hands its token over once.
 	if in.Agent.Serves == "itself" {
+		if in.Implicit {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			out, code, err := r.bus.do(ctx, "GET", "/lookup", url.Values{"name": {name}}, nil)
+			switch {
+			case err != nil:
+				return "", fmt.Errorf("look up %s: %w", name, err)
+			case code == http.StatusNotFound:
+				// An unregistered template still has to pass local configuration checks.
+				for _, file := range []string{filepath.Join(r.codeDir(in), "env.dist"), filepath.Join(r.host, in.Dir, "env")} {
+					if _, err := readEnv(file); err != nil {
+						return "", err
+					}
+				}
+				return "", errUnregisteredTemplate
+			case code != http.StatusOK:
+				return "", fmt.Errorf("look up %s (%d): %s", name, code, strings.TrimSpace(string(out)))
+			}
+		}
 		return "", fmt.Errorf("%s serves itself, so the runner does not register it; its Owner registers it and %s", name, strings.TrimPrefix(handOver, "its Owner "))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

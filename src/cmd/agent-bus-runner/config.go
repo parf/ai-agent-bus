@@ -58,6 +58,7 @@ type installed struct {
 	Source       string // directory containing the selected package
 	Path         string // the package's own directory, a symbolic link's target resolved
 	Bundled      bool   // requires an explicit enabled:true
+	Implicit     bool   // no key for this agent in the host inventory
 	Digest       string // installed package files at load
 	Agent        agentFile
 	Host         hostEntry
@@ -66,7 +67,7 @@ type installed struct {
 	Over         []ports.Overlay // the host's merged shipped JSON files, mounted read-only
 	Refused      string
 	LastExit     *exitStatus // latest actual exit observed since load
-	Unconfigured bool        // exit78, cleared only by a fresh load
+	Unconfigured bool        // waiting for initial registration or exited with 78
 	Stopped      bool        // by a stop call, until reload or the runner's restart
 }
 
@@ -263,7 +264,8 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 			sort.Strings(keys)
 			for _, k := range keys {
 				seen[k] = true
-				in := installed{Key: k, Dir: dir, Source: agentDir, Path: path, Bundled: source.bundled, Digest: digest, Agent: a, Host: host[k], Span: sp, Refused: refused}
+				entry, explicit := host[k]
+				in := installed{Key: k, Dir: dir, Source: agentDir, Path: path, Bundled: source.bundled, Implicit: !explicit, Digest: digest, Agent: a, Host: entry, Span: sp, Refused: refused}
 				if refused == "" {
 					if o, osp, ok, err := overridden(runnerDir, dir, k, author); err != nil {
 						in.Refused = err.Error()

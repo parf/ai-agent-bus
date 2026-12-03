@@ -109,6 +109,101 @@ func awaitConfigurationState(t *testing.T, r *runner, state string) agentStatus 
 	}
 }
 
+func TestInstalledSelfServingTemplateWithoutRegistrationIsUnconfigured(t *testing.T) {
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exec sleep 30\n", io.Discard)
+	// Implicit entries use the default sandbox. They must never reach launch;
+	// this preflight fixture does not depend on bubblewrap being installed.
+	r.probe.Do(func() {})
+	for _, name := range []string{"template", "disabled", "requested", "empty", "provisioned", "registered", "private", "broken", "broken-env"} {
+		dir := filepath.Join(r.agents, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := map[string]any{
+			"description": "Test agent", "command": "./run.sh", "serves": "itself", "processes": 1, "deadline": "100ms",
+		}
+		if name == "broken" {
+			manifest["unknown_option"] = true
+		}
+		if err := writeJSON(filepath.Join(dir, "agent.json"), manifest); err != nil {
+			t.Fatal(err)
+		}
+		body := "#!/bin/sh\nprintf '%s' \"$AGENT_BUS_NAME\" > \"$AGENT_BUS_WORK/j167-started\"\nexec sleep 30\n"
+		if err := os.WriteFile(filepath.Join(dir, "run.sh"), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if name == "broken-env" {
+			if err := os.WriteFile(filepath.Join(dir, "env.dist"), []byte("bad assignment\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	yes, no := true, false
+	inventory := map[string]hostEntry{
+		"fixture":          {Sandbox: "off"},
+		"disabled":         {Enabled: &no},
+		"requested/main":   {Enabled: &yes, Sandbox: "off"},
+		"empty":            {},
+		"provisioned/live": {Enabled: &yes, Sandbox: "off"},
+	}
+	if err := writeJSON(filepath.Join(r.host, "agents.json"), inventory); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"#provisioned/live@h", "#registered@h", "#private@h"} {
+		record := protocol.Record{Name: name, Kind: protocol.KindAgent, Owner: r.person}
+		if name == "#registered@h" {
+			record.Allow = []string{"@owner"}
+		}
+		if _, err := b.Register(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tok, err := tokens.Issue("#provisioned/live@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.tokenFile("#provisioned/live@h"), []byte(tok), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	r.reload()
+	await(t, filepath.Join(r.host, "work", "provisioned", "live", "j167-started"), "#provisioned/live@h", 2*time.Second)
+
+	for _, check := range []struct {
+		name string
+		st   statusAnswer
+	}{{"status", r.status()}, {"reload", r.reloadStatus(r.ctx, time.Second)}} {
+		t.Run(check.name, func(t *testing.T) {
+			rows := make(map[string]agentStatus)
+			for _, row := range check.st.Agents {
+				rows[row.Key] = row
+			}
+			for _, want := range []struct{ key, state, reason string }{
+				{"template", "unconfigured", "register"},
+				{"disabled", "disabled", ""},
+				{"requested/main", "refused", "Owner registers it"},
+				{"empty", "refused", "Owner registers it"},
+				{"registered", "refused", "Owner registers it"},
+				{"private", "unconfigured", "register"}, // the daemon hides it from the runner
+				{"broken", "refused", "unknown_option"},
+				{"broken-env", "refused", "env.dist"},
+				{"provisioned/live", "running", ""},
+			} {
+				row := rows[want.key]
+				if row.State != want.state || !strings.Contains(row.Reason, want.reason) {
+					t.Errorf("%s state/reason = %q / %q, want %q / %q", want.key, row.State, row.Reason, want.state, want.reason)
+				}
+			}
+			if line := statusLine(check.st); !strings.Contains(line, ", 2 unconfigured") || strings.Contains(line, "template (") {
+				t.Errorf("health line should count the template only as unconfigured: %s", line)
+			}
+		})
+	}
+	if got := r.summary(); got != "10 installed, 5 refused, 2 unconfigured" {
+		t.Errorf("runner summary = %q, want 10 installed, 5 refused, 2 unconfigured", got)
+	}
+}
+
 func configurationReply(t *testing.T, b *core.Bus) protocol.Envelope {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

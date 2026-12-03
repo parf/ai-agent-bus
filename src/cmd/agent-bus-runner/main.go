@@ -357,7 +357,9 @@ func (r *runner) apply() {
 	}
 	r.serve(r.ctx)
 	for _, in := range r.installed {
-		if in.Refused != "" {
+		if in.Unconfigured {
+			fmt.Fprintf(r.say, "%s: %s is not configured: %s\n", r.name, in.Key, in.Refused)
+		} else if in.Refused != "" {
 			fmt.Fprintf(r.say, "%s: %s is refused: %s\n", r.name, in.Key, in.Refused)
 		}
 	}
@@ -365,13 +367,20 @@ func (r *runner) apply() {
 
 func (r *runner) summary() string {
 	st := r.status()
-	refused := 0
+	refused, unconfigured := 0, 0
 	for _, a := range st.Agents {
-		if a.State == "refused" {
+		switch a.State {
+		case "refused":
 			refused++
+		case "unconfigured":
+			unconfigured++
 		}
 	}
-	return fmt.Sprintf("%d installed, %d refused", len(st.Agents), refused)
+	line := fmt.Sprintf("%d installed, %d refused", len(st.Agents), refused)
+	if unconfigured > 0 {
+		line += fmt.Sprintf(", %d unconfigured", unconfigured)
+	}
+	return line
 }
 
 // The answer to `status`, as approved

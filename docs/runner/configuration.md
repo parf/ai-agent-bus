@@ -63,7 +63,7 @@ The runner reads shared packages first, then bundled packages. The first package
 
 | Source | Default | Starts without an inventory entry? |
 |---|---|---|
-| Shared packages (`--agents`) | `/var/lib/agent-bus/agent.d` | Yes |
+| Shared packages (`--agents`) | `/var/lib/agent-bus/agent.d` | Yes, once any required registration is in place |
 | Bundled packages (`--bundled`) | `/usr/local/lib/agent-bus/current/agents` on a release node; the checkout's `src/agents` when running from git | No: set `enabled:true` in `agents.json` |
 
 `--bundled=` with an empty value is refused.
@@ -72,6 +72,7 @@ The runner reads shared packages first, then bundled packages. The first package
 - Each status row's `agent_dir` names the selected package directory.
 - **Pack agents are checked against the daemon.** A bundled agent, or a package that carries the pack's `support/agents/VERSION`, must carry a `protocol.json` ([the pack's declaration](../agents/README.md#which-daemon-the-helpers-work-with)) that covers the daemon's [protocol range](../09-daemon-api.md#protocol-version). `load` and every `reload` ask the daemon, and a mismatch, a missing or a malformed file refuses that agent as `pack protocol unsupported: …` in `status`. An unreachable daemon (no answer, a 5xx, a 408 or a 429) checks nothing: the agent's own client still refuses at connect; any other 4xx answer refuses. Your own agents are never checked. **After upgrading the runner, redeploy every pack agent with its new package**: one deployed before this check has no `protocol.json` and is refused until it is.
 - A bundled agent without an explicit enable is `available`, with no reader or process. Explicitly disabling it shows `disabled`.
+- A shared package that serves itself appears as `unconfigured` in `status` and `reload` when it has no `agents.json` entry, no handed-over token and no record visible to the runner. The runner leaves it idle until its Owner registers it and hands over its token. An enabled inventory entry without a registration or token is `refused`. Configuration errors still show as refusals.
 
 Deployment calls use only a host-provisioned writable shared directory; read-only roots are refused ([deploying an agent](operations.md#deploying-an-agent)). The host provisions private Git access under `runner/.deploy/`, outside the file-call namespace.
 
