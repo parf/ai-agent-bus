@@ -85,8 +85,9 @@ Five programs; you use the first one almost always.
 
 ## Ask AI session
 
-Run `agent-bus cli` from your own Linux login on your user-account runner's
-host. It attaches to the same confined session as **Ask AI** in the Web Face.
+Run `agent-bus cli` from your own login on your user-account runner's
+host. On Linux it attaches to the same confined session as **Ask AI** in the
+Web Face. [Ask AI on macOS](../platforms/macos.md#ask-ai) differs.
 
 - The runner uses Claude Code when installed. If Claude is absent and exactly
   one supported CLI is installed, the runner uses that CLI.

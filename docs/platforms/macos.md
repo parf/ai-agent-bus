@@ -35,3 +35,15 @@ Setup reuses an existing role user only with its matching group. A missing or mi
 - A hand-started daemon puts `bus.sock` and its login's socket in a private mode-0700 `agent-bus` directory under `getconf DARWIN_USER_TEMP_DIR`. The path is the same from a login shell or SSH, even with `TMPDIR` absent. Discovery skips the temp candidate when the native directory cannot be determined.
 - If the native temp path starts with `/var`, the daemon and discovery use `/private/var` after verifying that `/var` is a root-owned symlink to that exact directory. Discovery checks every component of the resulting path. A refusal for a directory owned by another user names the directory and its owner.
 - Outside Linux the bus child stops itself when its supervisor is gone, where Linux has the kernel's death signal ([how a child is started](../08-processes.md#how-a-child-is-started)).
+
+### Ask AI
+
+`agent-bus cli` opens the Ask AI session in Terminal. The Web Face panel is not available on macOS.
+
+- **Runner:** the session belongs to your [desktop runner](../runner/setup.md#macos-desktop-runner), so run the command at the Mac while you are logged in.
+- **No sandbox:** Claude Code runs as you, in a dedicated profile and an empty working directory of its own. Codex and OpenCode are not offered.
+- **tmux:** install it with Homebrew (`brew install tmux`). It must belong to root, to you or to the owner of the Homebrew directory.
+- **Claude Code:** install it as yourself. A copy owned by another login, such as an administrator's Homebrew copy, is refused.
+- **Sign-in:** once, from Terminal on the Mac, with the Claude command under [Ask AI session](../user/cli.md#ask-ai-session).
+- **Channel policy:** an administrator allows the Ask AI [channel](../06-launchers.md#claude-channel-plugin) in `/Library/Application Support/ClaudeCode/managed-settings.json`.
+- **Settings:** the runner restores the profile's settings, hooks and plugins at each start. A change the session makes to them lasts until then.
