@@ -26,7 +26,6 @@ test("retired channel routes do not redirect or invoke a compatibility handler",
 });
 
 import {makeHandler,webArguments} from "../server.ts";
-import type {Config} from "../config.ts";
 test("the HTTP entry point refuses retired fields before a handler can act", async () => {
   const saved=globalThis.fetch;
   const calls:string[]=[];
@@ -35,7 +34,11 @@ test("the HTTP entry point refuses retired fields before a handler can act", asy
     return new Response(JSON.stringify({owner:"owner",host:"fixture",protocol:1,protocol_min:1}),{headers:{"content-type":"application/json"}});
   }) as typeof fetch;
   try {
-    const handler=makeHandler({daemon:"http://fixture.invalid",dev:false} as Config);
+    const handler = makeHandler({
+      daemon: "http://fixture.invalid",
+      listen: { hostname: "127.0.0.1", port: 0 },
+      dev: false,
+    });
     const query=await handler(new Request("http://localhost/agents?personal=1"));
     expect(query.status).toBe(400);
     const form=await handler(new Request("http://localhost/record",{method:"POST",headers:{host:"localhost",origin:"http://localhost","content-type":"application/x-www-form-urlencoded"},body:"action=create&personal=on"}));
