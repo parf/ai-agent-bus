@@ -84,6 +84,34 @@ func TestAMountsTransferMovesItsRecordsAsATransferWould(t *testing.T) {
 	}
 }
 
+// A new address is another remote; the same one written otherwise is not.
+func TestAMountPointedElsewhereLosesItsRecordsAndGrants(t *testing.T) {
+	b, up, m, j := listedBus(t)
+	grantedListing(t, b, m)
+	// The same remote, written another way, keeps them.
+	same := "https://REMOTE.example:7777/"
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Addr: &same}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mounted(b); len(got) != 2 {
+		t.Fatalf("the same remote written another way wiped them: %v", got)
+	}
+	other := "https://other.example:7777"
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Addr: &other}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mounted(b); len(got) != 0 {
+		t.Errorf("pointed at another remote, the mount keeps %v", got)
+	}
+	if !j.has("mount g points at another remote: removed 2 mounted records and 1 grants") {
+		t.Errorf("the wipe is not journalled: %q", j.lines)
+	}
+	b.MountListed(up.held(t)[0], remoteListing)
+	if r, ok := b.records["#g:mail@a"]; !ok || len(r.Allow) != 0 {
+		t.Errorf("the new remote's #g:mail@a inherits %v (exists %v)", r.Allow, ok)
+	}
+}
+
 // failingStore refuses every commit while fail is set.
 type failingStore struct {
 	ports.Store
