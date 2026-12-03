@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -39,8 +40,6 @@ const (
 	packagesFile = "packages.json"
 )
 
-var errNoAge = errors.New("backup needs the age command, which this host does not have: install age; the runner never writes an unencrypted backup")
-
 // backupPackage is one installed package a restore names to reinstall.
 type backupPackage struct {
 	Name    string `json:"name"`
@@ -52,8 +51,13 @@ type backupPackage struct {
 // backup answers the backup call: the archive's public sidecar, then where it
 // was written.
 func (r *runner) backup(ctx context.Context) (string, error) {
-	if _, err := exec.LookPath("age"); err != nil {
-		return "", errNoAge
+	return r.backupForPlatform(ctx, runtime.GOOS, []string{"/opt/homebrew/bin", "/usr/local/bin"})
+}
+
+func (r *runner) backupForPlatform(ctx context.Context, goos string, ageDirs []string) (string, error) {
+	executable, err := backupAge(goos, ageDirs)
+	if err != nil {
+		return "", err
 	}
 	packages, err := r.backupPackages()
 	if err != nil {
@@ -63,11 +67,35 @@ func (r *runner) backup(ctx context.Context) (string, error) {
 	if err := r.bus.postContext(ctx, "/runner/backup-keys", struct{}{}, &keys); err != nil {
 		return "", fmt.Errorf("no backup keys from the daemon: %v", err)
 	}
-	path, sidecar, err := writeBackup(ctx, r.host, r.name, packages, keys.Recipients, time.Now())
+	path, sidecar, err := writeBackup(ctx, executable, r.host, r.name, packages, keys.Recipients, time.Now())
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%s\nwritten runner/%s/%s and its .info", sidecar, backupsDir, filepath.Base(path)), nil
+}
+
+func backupAge(goos string, ageDirs []string) (string, error) {
+	candidates := []string{"age"}
+	hint := "install age (src/INSTALL.md)"
+	if goos == "darwin" {
+		for _, dir := range ageDirs {
+			candidates = append(candidates, filepath.Join(dir, "age"))
+		}
+		hint = "run brew install age (src/INSTALL.md)"
+	}
+	for _, candidate := range candidates {
+		path, err := exec.LookPath(candidate)
+		if err != nil {
+			continue
+		}
+		if goos != "darwin" {
+			return path, nil
+		}
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("backup needs the age command: %s; the runner never writes an unencrypted backup", hint)
 }
 
 // backupPackages is every installed package, once, by name and directory.
@@ -100,7 +128,7 @@ func (r *runner) backupPackages() ([]backupPackage, error) {
 
 // writeBackup encrypts host's files and packages to recipients, writes the
 // archive and its sidecar exclusively under host/backups, and answers both.
-func writeBackup(ctx context.Context, host, who string, packages []backupPackage, recipients []string, now time.Time) (string, []byte, error) {
+func writeBackup(ctx context.Context, executable, host, who string, packages []backupPackage, recipients []string, now time.Time) (string, []byte, error) {
 	files, err := hostFiles(host)
 	if err != nil {
 		return "", nil, err
@@ -134,7 +162,7 @@ func writeBackup(ctx context.Context, host, who string, packages []backupPackage
 	if err != nil {
 		return "", nil, err
 	}
-	cipher, err := backup.Encrypt(ctx, packed, recipients)
+	cipher, err := backup.EncryptWithAge(ctx, executable, packed, recipients)
 	if err != nil {
 		return "", nil, err
 	}

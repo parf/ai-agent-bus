@@ -1,0 +1,334 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+type setupPrereqFixture struct {
+	t               *testing.T
+	host            setupInstallHost
+	bin, tools, log string
+	warnings        bytes.Buffer
+	commands        [][]string
+}
+
+func newSetupPrereqFixture(t *testing.T) *setupPrereqFixture {
+	t.Helper()
+	root := t.TempDir()
+	f := &setupPrereqFixture{t: t, bin: filepath.Join(root, "bin"), tools: filepath.Join(root, "missing"), log: filepath.Join(root, "commands")}
+	home := filepath.Join(root, "home")
+	for _, dir := range []string{f.bin, f.tools, home, filepath.Join(home, ".local/bin")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("SUDO_USER", "installer")
+	host, err := newSetupInstallHost(0, func(name string) (*user.User, error) {
+		if name != "installer" {
+			return nil, fmt.Errorf("lookup ran for %q, want SUDO_USER installer", name)
+		}
+		return &user.User{Username: name, Uid: "1001", HomeDir: home}, nil
+	}, f.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.path = f.bin
+	host.kittyApp = filepath.Join(root, "kitty.app")
+	host.stdout, host.warnings = &bytes.Buffer{}, &f.warnings
+	host.exec = func(name string, args ...string) ([]byte, error) {
+		f.commands = append(f.commands, append([]string{name}, args...))
+		if len(args) < 6 || name != "/usr/bin/sudo" ||
+			!slices.Equal(args[:6], []string{"-n", "-H", "-u", "installer", "--", "/usr/bin/env"}) {
+			return nil, fmt.Errorf("command did not drop to SUDO_USER installer: %s %v", name, args)
+		}
+		// Simulate sudo after checking its actual argv. Everything after
+		// env -i runs against the fixture PATH in the fixture home.
+		cmd := exec.Command(args[5], args[6:]...)
+		cmd.Dir = home
+		return cmd.CombinedOutput()
+	}
+	f.host = host
+	return f
+}
+
+func (f *setupPrereqFixture) script(dir, name, body string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *setupPrereqFixture) available(names ...string) {
+	f.t.Helper()
+	for _, name := range names {
+		f.script(f.bin, name, "exit 0")
+	}
+}
+
+func (f *setupPrereqFixture) desktopDependencies() {
+	f.t.Helper()
+	f.available("tmux", "tar", "kitty", "dnf")
+	f.script(f.bin, "bun", "printf '1.4.5\\n'")
+	f.script(f.bin, "npm", fmt.Sprintf(`printf 'npm %%s\n' "$*" >> %q
+case "$*" in
+  'prefix --global') printf '%%s\n' "$HOME/.local" ;;
+  'install --global mdhouse') /bin/cp %q "$HOME/.local/bin/mdhouse" ;;
+  *) exit 1 ;;
+esac`, f.log, filepath.Join(f.tools, "mdhouse")))
+	f.script(f.tools, "mdhouse", fmt.Sprintf(`printf 'mdhouse %%s\n' "$*" >> %q
+test "$1" = --help`, f.log))
+}
+
+func (f *setupPrereqFixture) commandLog() string {
+	f.t.Helper()
+	data, err := os.ReadFile(f.log)
+	if err != nil && !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestSetupLayoutFlagIsLinuxOnly(t *testing.T) {
+	linux := flag.NewFlagSet("linux", flag.ContinueOnError)
+	layout := setupLayoutFlag(linux, "linux")
+	if err := linux.Parse([]string{"--layout=desktop"}); err != nil || *layout != "desktop" {
+		t.Fatalf("Linux --layout did not select desktop: %q, %v", *layout, err)
+	}
+	bad := flag.NewFlagSet("bad", flag.ContinueOnError)
+	setupLayoutFlag(bad, "linux")
+	if err := bad.Parse([]string{"--layout=auto"}); err == nil {
+		t.Fatal("Linux accepted an unsupported explicit layout")
+	}
+	darwin := flag.NewFlagSet("darwin", flag.ContinueOnError)
+	setupLayoutFlag(darwin, "darwin")
+	if darwin.Lookup("layout") != nil {
+		t.Fatal("macOS must not offer a layout option")
+	}
+}
+
+func TestLinuxSetupDetectsInstallersGraphicalLoginUnderSudo(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.desktopDependencies()
+	f.script(f.bin, "loginctl", `case "$1" in
+  list-sessions) printf 'x1 1000 visitor seat0 tty1\nx2 1001 installer seat0 tty2\n' ;;
+  show-session)
+    test "$7" = x2
+    printf 'Name=installer\nActive=yes\nType=wayland\n' ;;
+  *) exit 1 ;;
+esac`)
+	if err := f.host.prepare("linux", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.commandLog(); got != "npm prefix --global\nnpm install --global mdhouse\nmdhouse --help\n" {
+		t.Fatalf("desktop install commands under SUDO_USER installer: %q", got)
+	}
+	found := false
+	for _, call := range f.commands {
+		if slices.Contains(call, "npm") && slices.Contains(call, "mdhouse") {
+			found = len(call) > 4 && call[0] == "/usr/bin/sudo" && call[3] == "-u" && call[4] == "installer"
+		}
+	}
+	if !found {
+		t.Fatal("root setup did not dispatch npm install as SUDO_USER installer")
+	}
+}
+
+func TestLinuxSetupHeadlessWithoutKittyOrMDHouse(t *testing.T) {
+	for _, tc := range []struct {
+		name, layout, sessions, wantWarning string
+	}{
+		{"non graphical login", "", `printf 'x2 1001 installer seat0 pts/1\n'`, ""},
+		{"override", "headless", "exit 9", ""},
+		{"logind unavailable", "", "printf 'no logind\n' >&2; exit 1", "couldn't detect a graphical login: loginctl list-sessions: no logind: exit status 1; installing headless; use --layout=desktop to override"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tmux", "tar")
+			f.script(f.bin, "loginctl", "if [ \"$1\" = list-sessions ]; then "+tc.sessions+"; else printf 'Name=installer\\nActive=yes\\nType=tty\\n'; fi")
+			if err := f.host.prepare("linux", tc.layout); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(f.warnings.String()); got != tc.wantWarning {
+				t.Fatalf("headless warning: %q, want %q", got, tc.wantWarning)
+			}
+			if got := f.commandLog(); got != "" {
+				t.Fatalf("headless called desktop installers: %q", got)
+			}
+			if tc.layout != "" {
+				for _, call := range f.commands {
+					if slices.Contains(call, "loginctl") {
+						t.Fatal("explicit layout override still queried logind")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestLinuxSetupNamesMissingPrerequisitesBeforeInstall(t *testing.T) {
+	for _, tc := range []struct{ layout, missing, hint string }{
+		{"headless", "tmux", "sudo dnf install tmux"},
+		{"headless", "tar", "sudo dnf install tar"},
+		{"desktop", "tmux", "sudo dnf install tmux"},
+		{"desktop", "tar", "sudo dnf install tar"},
+		{"desktop", "kitty", "sudo dnf install kitty"},
+		{"desktop", "npm", "sudo dnf install npm"},
+		{"desktop", "bun", "install or update Bun (src/INSTALL.md)"},
+	} {
+		t.Run(tc.layout+"/"+tc.missing, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.desktopDependencies()
+			if err := os.Remove(filepath.Join(f.bin, tc.missing)); err != nil {
+				t.Fatal(err)
+			}
+			err := f.host.prepare("linux", tc.layout)
+			if err == nil || !strings.Contains(err.Error(), tc.hint) {
+				t.Fatalf("missing %s: got %v, want %q", tc.missing, err, tc.hint)
+			}
+			if got := f.commandLog(); got != "" {
+				t.Fatalf("prerequisite refusal ran npm: %q", got)
+			}
+		})
+	}
+}
+
+func TestMacSetupRefusesWithoutHomebrew(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	if err := f.host.prepare("darwin", ""); err == nil || !strings.Contains(err.Error(), "install it from https://brew.sh") {
+		t.Fatalf("missing Homebrew: %v", err)
+	}
+}
+
+func TestMacSetupInstallsOnlyMissingPrerequisites(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%v", existing), func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.desktopDependencies()
+			for _, program := range []string{"tmux", "age", "kitty", "npm", "bun"} {
+				path := filepath.Join(f.bin, program)
+				if program == "age" {
+					f.available(program)
+				}
+				if err := os.Rename(path, filepath.Join(f.tools, program)); err != nil {
+					t.Fatal(err)
+				}
+				if existing && program != "kitty" {
+					data, err := os.ReadFile(filepath.Join(f.tools, program))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, data, 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if existing {
+				if err := os.Mkdir(f.host.kittyApp, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.script(f.bin, "brew", fmt.Sprintf(`printf 'brew %%s\n' "$*" >> %q
+test "$1" = install
+shift
+if [ "$1" = --cask ]; then shift; fi
+for tool do
+  if [ "$tool" = node ]; then tool=npm; fi
+  /bin/cp %q/"$tool" %q/"$tool"
+done`, f.log, f.tools, f.bin))
+			if err := f.host.prepare("darwin", ""); err != nil {
+				t.Fatal(err)
+			}
+			want := "npm prefix --global\nnpm install --global mdhouse\nmdhouse --help\n"
+			if !existing {
+				want = "brew install tmux age\nbrew install --cask kitty\nbrew install node bun\n" + want
+			}
+			if got := f.commandLog(); got != want {
+				t.Fatalf("macOS setup commands: %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestMacSetupKeepsWorkingMDHouseWithoutNPM(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.desktopDependencies()
+	f.available("brew", "age")
+	data, err := os.ReadFile(filepath.Join(f.tools, "mdhouse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.bin, "mdhouse"), data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.bin, "npm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.prepare("darwin", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.commandLog(); got != "mdhouse --help\n" {
+		t.Fatalf("existing mdhouse should be kept: %q", got)
+	}
+}
+
+func TestLinuxDesktopUsesUserPrefixForReadOnlyGlobalNPM(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.desktopDependencies()
+	f.script(f.bin, "npm", fmt.Sprintf(`printf 'npm %%s\n' "$*" >> %q
+case "$*" in
+  'prefix --global') printf '%%s\n' "$HOME/missing-prefix" ;;
+  'install --global mdhouse --prefix='"$HOME/.local") /bin/cp %q "$HOME/.local/bin/mdhouse" ;;
+  *) exit 1 ;;
+esac`, f.log, filepath.Join(f.tools, "mdhouse")))
+	if err := f.host.prepare("linux", desktopLayout); err != nil {
+		t.Fatal(err)
+	}
+	want := "npm prefix --global\nnpm install --global mdhouse --prefix=" + f.host.home + "/.local\nmdhouse --help\n"
+	if got := f.commandLog(); got != want {
+		t.Fatalf("npm commands for unavailable global prefix: %q, want %q", got, want)
+	}
+}
+
+func TestMacAndLinuxDesktopRefuseOldBun(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.desktopDependencies()
+			f.available("brew", "age")
+			f.script(f.bin, "bun", "printf '1.3.9\\n'")
+			if err := f.host.prepare(goos, desktopLayout); err == nil || !strings.Contains(err.Error(), "Bun 1.4 or newer") {
+				t.Fatalf("old Bun: %v", err)
+			}
+			if f.commandLog() != "" {
+				t.Fatal("an old Bun must be refused before installing mdhouse")
+			}
+		})
+	}
+}
+
+func TestDownloaderNamesMissingTarBeforeDownload(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.script(f.bin, "uname", `case "$1" in -s) printf 'Linux\n';; -m) printf 'x86_64\n';; *) exit 1;; esac`)
+	f.available("sort", "sha256sum", "dnf")
+	f.script(f.bin, "curl", fmt.Sprintf("printf 'download\\n' >> %q; exit 1", f.log))
+	cmd := exec.Command("/bin/sh", "../../../install.sh")
+	cmd.Env = []string{"PATH=" + f.bin, "HOME=" + f.host.home}
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(out, []byte("needs tar; run sudo dnf install tar")) {
+		t.Fatalf("tar absence: %v: %s", err, out)
+	}
+	if f.commandLog() != "" {
+		t.Fatal("installer downloaded before checking tar")
+	}
+}

@@ -27,7 +27,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD208 Batch AI operations move to R1.1.1, after the R1.1 release; replaces RD196 | [R1.1.1](README.md#r111) | Owner, 2026-12-03 |
 | RD209 macOS Ask AI runner lifecycle (Q432) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-03 |
 | RD210 macOS Ask AI working-directory trust (Q434) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-03 |
-| RD211 Desktop and headless layout selection (Q436) | [T-74 setup plan](TODO.md#t-74-desktop-and-headless-setup) | Owner, 2026-12-03 |
+| RD211 Desktop and headless layout selection (Q436) | [T-74 setup plan](TODO.md#t-74-desktop-and-headless-setup) | Owner, 2026-12-03. Clarification: layout selection applies to Linux. macOS always uses desktop. |
 | RD212 Admin MCP skill delivery (Q437) | [Skills](admin-mcp.md#skills) | Owner, 2026-12-03 |
 | RD213 Admin MCP authority (Q438) | [Shape](admin-mcp.md#shape) | Owner, 2026-12-03 |
 | RD214 Admin MCP listener (Q439) | [Shape](admin-mcp.md#shape) | Owner, 2026-12-03 |

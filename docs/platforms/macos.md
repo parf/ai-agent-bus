@@ -16,7 +16,9 @@ Downloaded binaries are unsigned and not notarized, so Gatekeeper may warn.
 
 #### The daemon
 
-Use the full Darwin archive to install the daemon with `agent-bus-setup`. It runs under launchd as its own account. The macOS npm package supplies the client, not daemon setup.
+Use the full Darwin archive to install the daemon with `agent-bus-setup`. It runs under launchd as its own account. The macOS npm package supplies the client.
+
+Install Homebrew first. The desktop layout also needs tmux, age and kitty. Setup uses Homebrew as the installing login to add missing tools. Follow the [archive installation prerequisites](../../src/INSTALL.md#from-a-release-archive) for mdhouse and its runtimes.
 
 | Part | macOS |
 |---|---|

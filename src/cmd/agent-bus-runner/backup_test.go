@@ -262,11 +262,61 @@ func TestRestoreRefusesATargetThatHoldsAnything(t *testing.T) {
 func TestBackupWithoutAgeIsRefusedByName(t *testing.T) {
 	r, d, _ := backupFixture(t)
 	t.Setenv("PATH", t.TempDir())
-	if _, err := r.backup(context.Background()); err == nil || !strings.Contains(err.Error(), "needs the age command") {
+	if _, err := r.backupForPlatform(context.Background(), "linux", nil); err == nil || !strings.Contains(err.Error(), "needs the age command") {
 		t.Fatalf("backup without age: %v", err)
 	}
 	if len(d.bodies) != 0 || len(newBackups(t, r)) != 0 {
 		t.Fatalf("a refused backup asked for keys (%d) or wrote %v", len(d.bodies), newBackups(t, r))
+	}
+}
+
+func TestDarwinBackupUsesHomebrewAgeOutsidePath(t *testing.T) {
+	r, _, _ := backupFixture(t)
+	appleSilicon, intel := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(appleSilicon, "age"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	fakeAge := "#!/bin/sh\n/bin/cat >/dev/null\nprintf 'age-encryption.org/v1\\nfixture ciphertext\\n'\n"
+	if err := os.WriteFile(filepath.Join(intel, "age"), []byte(fakeAge), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := r.backupForPlatform(context.Background(), "darwin", []string{appleSilicon, intel}); err != nil {
+		t.Fatalf("backup did not run the Homebrew age executable: %v", err)
+	}
+	if got := newBackups(t, r); len(got) != 1 {
+		t.Fatalf("Homebrew age backup wrote %d archives, want one", len(got))
+	}
+}
+
+func TestBackupAgePrefersPathAndKeepsFallbackDarwinOnly(t *testing.T) {
+	bin, appleSilicon, intel := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, dir := range []string{bin, appleSilicon, intel} {
+		if err := os.WriteFile(filepath.Join(dir, "age"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirs := []string{appleSilicon, intel}
+	t.Setenv("PATH", bin)
+	if got, err := backupAge("darwin", dirs); err != nil || got != filepath.Join(bin, "age") {
+		t.Fatalf("PATH should win: %q, %v", got, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got, err := backupAge("darwin", dirs); err != nil || got != filepath.Join(appleSilicon, "age") {
+		t.Fatalf("Apple Silicon Homebrew should precede Intel Homebrew: %q, %v", got, err)
+	}
+	if _, err := backupAge("linux", dirs); err == nil || !strings.Contains(err.Error(), "install age") {
+		t.Fatalf("Linux must keep PATH-only lookup: %v", err)
+	}
+	if err := os.Chmod(filepath.Join(appleSilicon, "age"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := backupAge("darwin", dirs); err != nil || got != filepath.Join(intel, "age") {
+		t.Fatalf("Darwin should skip a non-executable file: %q, %v", got, err)
+	}
+	if _, err := backupAge("darwin", []string{t.TempDir()}); err == nil ||
+		!strings.Contains(err.Error(), "brew install age") || !strings.Contains(err.Error(), "src/INSTALL.md") {
+		t.Fatalf("missing age on macOS should name Homebrew and INSTALL.md: %v", err)
 	}
 }
 

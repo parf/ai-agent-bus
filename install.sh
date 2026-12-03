@@ -143,9 +143,16 @@ main() {
         aarch64|arm64) arch=aarch64 ;;
         *) die "no release for CPU $(uname -m)" ;;
     esac
-    for tool in tar sort; do
-        command -v "$tool" >/dev/null 2>&1 || die "needs $tool"
-    done
+    if ! command -v tar >/dev/null 2>&1; then
+        case $os in
+            linux)
+                if command -v dnf >/dev/null 2>&1; then die "needs tar; run sudo dnf install tar"; fi
+                if command -v apt >/dev/null 2>&1; then die "needs tar; run sudo apt install tar"; fi
+                die "needs tar; install tar with your distribution's package manager (src/INSTALL.md)" ;;
+            darwin) die "needs tar; restore the system tar command (/usr/bin/tar)" ;;
+        esac
+    fi
+    command -v sort >/dev/null 2>&1 || die "needs sort"
     command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "needs sha256sum or shasum"
     # The runner sandboxes its agents with bubblewrap by default and refuses
     # one it cannot sandbox; the install works without it, so only say so.

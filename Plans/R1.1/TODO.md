@@ -11,11 +11,12 @@ Proposed work needs scope confirmation and resolution of
 
 ## T-74 Desktop and headless setup
 
-- ☐ T-74 Choose the desktop or headless layout, check prerequisites and install mdhouse according to the [install guide](../../src/INSTALL.md#from-a-release-archive).
-  - An active graphical login for the installing account selects desktop. With no such login, setup selects headless. An explicit choice takes precedence in either case.
-  - With `tmux` missing, both layouts refuse before installation, name `tmux` and give a platform install hint.
-  - With `tmux` present and `kitty` missing, desktop setup refuses before installation, names `kitty` and gives a platform install hint. Headless setup succeeds without `kitty` and leaves `mdhouse` absent on a clean host.
-  - With both prerequisites present, desktop setup installs mdhouse alongside agent-bus using the supported npm path. On a clean desktop, `mdhouse --help` succeeds after setup.
+- ☐ T-74 Choose the layout, check prerequisites and install mdhouse according to the [install guide](../../src/INSTALL.md#from-a-release-archive).
+  - Linux selects desktop for an active X11 or Wayland session of the installing login and headless otherwise. Explicit `--layout=desktop` and `--layout=headless` override detection. An unavailable logind reports the reason and the headless fallback.
+  - Linux setup in either layout refuses before install when tmux or tar is missing, naming the missing tool and how to install it. Linux desktop does the same for kitty, npm and Bun 1.4 or newer. Linux headless succeeds without kitty and leaves mdhouse absent on a clean host.
+  - Linux desktop installs mdhouse with npm as the installing login. On a clean desktop, `mdhouse --help` succeeds. A sudo fixture checks that detection and npm run as the installing login.
+  - macOS always uses the desktop layout. Setup refuses a missing Homebrew with an install hint, then uses Homebrew as the installing login for missing tmux, age, kitty and mdhouse's Node/npm and Bun prerequisites. Existing tools are kept. Kitty is present if found on PATH or as `/Applications/kitty.app`. The npm install runs as the installing login and `mdhouse --help` succeeds.
+  - macOS runner backup finds age in PATH, then in Apple Silicon and Intel Homebrew's bin directories. Each fallback must resolve to a regular executable. Missing age names the Homebrew command and install guide before writing a backup. Dropping the fallback fails the focused backup fixture.
 
 ## Backups
 

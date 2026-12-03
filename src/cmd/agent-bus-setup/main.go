@@ -113,6 +113,7 @@ func setup() (err error) {
 	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; the installer by default")
 	purge := fs.Bool("purge", false, "with --runner uninstall, remove private state (shared agent.d is always kept)")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
+	layout := setupLayoutFlag(fs, runtime.GOOS)
 	tlsC := tlsFlags(fs)
 	var users list
 	fs.Var(&users, "user", "a local account and the principal it is: `account=user[@realm]`; repeatable")
@@ -223,6 +224,9 @@ func setup() (err error) {
 		} else {
 			bundle, err := checkBundle(filepath.Dir(self))
 			if err != nil {
+				return err
+			}
+			if err := setupPrerequisites(runtime.GOOS, *layout); err != nil {
 				return err
 			}
 			installed, err := installBundle(bundle)

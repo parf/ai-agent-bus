@@ -222,11 +222,11 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-func age(ctx context.Context, input []byte, args ...string) ([]byte, error) {
+func age(ctx context.Context, executable string, input []byte, args ...string) ([]byte, error) {
 	if int64(len(input)) > MaxBytes {
 		return nil, errors.New("backup exceeds 256 MiB")
 	}
-	cmd := exec.CommandContext(ctx, "age", args...)
+	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Stdin = bytes.NewReader(input)
 	var out boundedBuffer
 	cmd.Stdout = &out
@@ -238,6 +238,11 @@ func age(ctx context.Context, input []byte, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 func Encrypt(ctx context.Context, archive []byte, recipients []string) ([]byte, error) {
+	return EncryptWithAge(ctx, "age", archive, recipients)
+}
+
+// EncryptWithAge runs the caller's resolved age executable.
+func EncryptWithAge(ctx context.Context, executable string, archive []byte, recipients []string) ([]byte, error) {
 	if len(recipients) == 0 {
 		return nil, errors.New("no enrolled Ed25519 backup recipient")
 	}
@@ -248,7 +253,7 @@ func Encrypt(ctx context.Context, archive []byte, recipients []string) ([]byte, 
 		}
 		args = append(args, "--recipient", key)
 	}
-	out, err := age(ctx, archive, args...)
+	out, err := age(ctx, executable, archive, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +266,7 @@ func Decrypt(ctx context.Context, cipher []byte, key string) ([]byte, error) {
 	if key == "" {
 		return nil, errors.New("restore key is required")
 	}
-	return age(ctx, cipher, "--decrypt", "--identity", key)
+	return age(ctx, "age", cipher, "--decrypt", "--identity", key)
 }
 func CheckSidecar(cipher []byte, manifest Manifest, sidecar []byte) error {
 	if len(sidecar) == 0 {
