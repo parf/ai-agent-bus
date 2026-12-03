@@ -1,8 +1,11 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/parf/ai-agent-bus/internal/envfile"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -31,4 +34,62 @@ func (b *Bus) mountGate(caller string, r protocol.Record) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s is a mount, and only the daemon Owner changes one", ErrNotOwner, r.Name)
+}
+
+// MountTokenKey is the one key a mount's Secret holds: the remote user's
+// token, which the mount sends as that user. It is never AGENT_BUS_TOKEN, the
+// bus's own name for a credential, so nothing reads one as the other.
+const MountTokenKey = "MOUNT_TOKEN"
+
+// mountSecret checks a mount's Secret: MOUNT_TOKEN, with a value, and no other
+// key. A key is refused by its name; no value is ever repeated.
+func mountSecret(name, secret string) error {
+	vars, err := envfile.Parse([]byte(secret))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEnv, err)
+	}
+	token := ""
+	for _, v := range vars {
+		if v.Key != MountTokenKey {
+			return fmt.Errorf("%w: %s's secret holds %s alone, and not %s", ErrEnv, name, MountTokenKey, v.Key)
+		}
+		// A later duplicate is the one applied (envfile.Var).
+		token = v.Value
+	}
+	if token == "" {
+		return fmt.Errorf("%w: %s's secret needs %s with a value", ErrEnv, name, MountTokenKey)
+	}
+	return nil
+}
+
+// mountConfig refuses a mount's Configuration that names MOUNT_TOKEN, in any
+// case and at any depth: the token is the Secret's alone, so a copy in the
+// configuration is refused by its name rather than stored.
+func mountConfig(name string, cfg json.RawMessage) error {
+	var v any
+	if len(cfg) == 0 || json.Unmarshal(cfg, &v) != nil {
+		return nil // whether it is JSON at all is the configuration's own check
+	}
+	if namesToken(v) {
+		return fmt.Errorf("%w: %s's configuration names %s, which is its secret's alone", ErrConfig, name, MountTokenKey)
+	}
+	return nil
+}
+
+func namesToken(v any) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, e := range v {
+			if strings.EqualFold(k, MountTokenKey) || namesToken(e) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range v {
+			if namesToken(e) {
+				return true
+			}
+		}
+	}
+	return false
 }

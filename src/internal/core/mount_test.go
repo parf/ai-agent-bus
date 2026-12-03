@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -168,5 +169,58 @@ func TestConfiguringAMissingMountCreatesNothing(t *testing.T) {
 	}
 	if _, err := b.Register(protocol.Record{Name: "mount/x", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
 		t.Errorf("the daemon Owner registers mount/x after the attempts: %v", err)
+	}
+}
+
+// A1 in part: a mount's Secret holds MOUNT_TOKEN, with a value, and nothing
+// else; its Configuration never names the token. Each refusal names the key
+// and never repeats a value, and leaves the mount as it was.
+func TestAMountTokenIsItsSecretAlone(t *testing.T) {
+	b := mountBus(t)
+	const value = "sentinel-never-echoed"
+	before, _ := mountRecord(b, "mount/g")
+	for _, c := range []struct{ secret, names string }{
+		{"MOUNT_TOKEN=", MountTokenKey},
+		{"# a comment, and no key\n", MountTokenKey},
+		{"OTHER=" + value, "OTHER"},
+		{"MOUNT_TOKEN=" + value + "\nAGENT_BUS_TOKEN=" + value, "AGENT_BUS_TOKEN"},
+		{"mount_token=" + value, "mount_token"},
+		{"MOUNT_TOKEN=" + value + "\nMOUNT_TOKEN=", MountTokenKey},
+	} {
+		_, err := b.SetSecret("mount/g", "boss", c.secret)
+		if !errors.Is(err, ErrEnv) || !strings.Contains(err.Error(), c.names) || strings.Contains(err.Error(), value) {
+			t.Errorf("secret %q: %v, want %v naming %s and no value", c.secret, err, ErrEnv, c.names)
+		}
+	}
+	for _, cfg := range []string{
+		`{"MOUNT_TOKEN":"` + value + `"}`,
+		`{"aliases":{"x":{"mount_token":"` + value + `"}}}`,
+		`[{"Mount_Token":1}]`,
+	} {
+		_, err := b.Configure("mount/g", "boss", json.RawMessage(cfg))
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), MountTokenKey) || strings.Contains(err.Error(), value) {
+			t.Errorf("configuration %s: %v, want %v naming %s and no value", cfg, err, ErrConfig, MountTokenKey)
+		}
+	}
+	if after, _ := mountRecord(b, "mount/g"); !reflect.DeepEqual(before, after) {
+		t.Errorf("a refused write changed mount/g:\nbefore %+v\nafter  %+v", before, after)
+	}
+	// The token key is the mount's rule, not every record's: another
+	// service's configuration and secret keep their own keys.
+	if _, err := b.Register(protocol.Record{Name: "mail", Owner: "ann", Kind: protocol.KindService, Addr: "smtp://x", Proto: "smtp"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Configure("mail", "ann", json.RawMessage(`{"MOUNT_TOKEN":"x"}`)); err != nil {
+		t.Errorf("an ordinary service's configuration: %v", err)
+	}
+	if _, err := b.SetSecret("mail", "ann", "OTHER=x"); err != nil {
+		t.Errorf("an ordinary service's secret: %v", err)
+	}
+	// And a good one is stored.
+	if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-three"); err != nil {
+		t.Errorf("the token alone: %v", err)
+	}
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"pin":"sha256/x","aliases":{"long":"g:x"}}`)); err != nil {
+		t.Errorf("a pin and aliases: %v", err)
 	}
 }
