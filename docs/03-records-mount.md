@@ -116,7 +116,7 @@ $ agent-bus call '#g:echo@a' hello --wait 5s
 - 🏷️ **The prefix, `:`, then the remote name unchanged:** remote `#mail@a` and `#mail@b` are `#g:mail@a` and `#g:mail@b`, so remote realms never collide.
 - 🔤 **The sigil stays first:** `#g:mail@a` for an agent, `g:jobs@a` for a queue.
 - 🚫 **`:` is refused in every local name**, so no local record can take a mounted one's place.
-- ✂️ **Long names:** the whole local name keeps the 64-character limit. An [alias](#configuration) shows a longer remote name under a short one, such as `#g:cs1`; an unmapped name that is too long is not shown, and the journal counts it.
+- ✂️ **Long names:** the whole local name keeps the 64-character limit. An [alias](#configuration) gives a short local name, such as `#g:cs1`, to a remote name of up to 64 characters whose mounted form is too long. A remote name over 64 characters, or an unmapped one too long here, is not shown, and the journal counts it.
 
 ## What a mounted record is
 

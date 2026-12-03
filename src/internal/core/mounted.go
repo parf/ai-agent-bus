@@ -177,10 +177,14 @@ func mountPrefix(name string) string {
 
 // mountedName is the local name a listed remote record is shown under: its
 // alias, or the prefix and ":" before its own name, unless an alias reserves
-// that name. The remote's word is checked: a name that does not parse, that
+// that name. An alias covers a remote name within the name limit whose
+// mounted form is over it; a remote name over the limit is always hidden. The remote's word is checked: a name that does not parse, that
 // is already mounted (no chaining), or whose spelling is not its kind's is
 // not shown.
 func mountedName(prefix string, e ports.Listed, set mountSettings) (string, error) {
+	if len(e.Name) > protocol.MaxName {
+		return "", errTooLong
+	}
 	n, err := protocol.ParseName(e.Name)
 	if err != nil || n.Mount != "" || n.Agent != (e.Kind == protocol.KindAgent) {
 		return "", errUnread
@@ -242,7 +246,8 @@ func mountOrigin(addr string) string {
 // path that creates a mounted name (localName). A listing from a mount no
 // longer held as m, its generation included, is dropped. A listing over the
 // mount's limits, or one that would show two remote records under one
-// name, is refused whole and stages nothing. The journal hears counts, never the remote's words.
+// name, is refused whole and stages nothing; a remote name over the name
+// limit is hidden and counted alone. The journal hears counts, never the remote's words.
 func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 	b.mu.Lock()
 	defer b.unlock()
@@ -262,17 +267,14 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d records, over its %s %d", m.Prefix, len(entries), MountMaxRowsKey, set.rows))
 		return
 	}
-	longName, longDescr := 0, 0
+	longDescr := 0
 	for _, e := range entries {
-		if len(e.Name) > protocol.MaxName {
-			longName++
-		}
 		if len(e.Descr) > set.descr {
 			longDescr++
 		}
 	}
-	if longName > 0 || longDescr > 0 {
-		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d names over %d characters, %d descriptions over its %s %d", m.Prefix, longName, protocol.MaxName, longDescr, MountMaxDescrKey, set.descr))
+	if longDescr > 0 {
+		b.refuseListing(m.Prefix, fmt.Sprintf("mount %s's listing is refused: %d descriptions over its %s %d", m.Prefix, longDescr, MountMaxDescrKey, set.descr))
 		return
 	}
 	type shown struct {

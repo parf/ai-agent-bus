@@ -72,27 +72,36 @@ func TestAListingOverItsRowLimitIsRefusedWhole(t *testing.T) {
 	}
 }
 
-func TestAListingWithALongNameOrDescriptionIsRefusedWhole(t *testing.T) {
+// A remote name over the name limit is hidden and counted, and the rest of
+// its listing still shows: one oversize name never blanks the mount. No alias
+// can name it, since an alias names a remote name the limit admits.
+func TestARemoteNameOverTheLimitIsHiddenAlone(t *testing.T) {
+	b, up, _, j := listedBus(t)
+	m := configureMount(t, b, up, map[string]any{})
+	long := "#" + strings.Repeat("y", 55) + "@realm.example" // 70 bytes
+	b.MountListed(m, append(agents(1), ports.Listed{Name: long, Kind: protocol.KindAgent}))
+	if got := mounted(b); len(got) != 1 || got[0] != "#g:r0@a" {
+		t.Errorf("a listing with one name over the limit shows %v, want only #g:r0@a", got)
+	}
+	if !j.has("mount g hides 1 remote names over 64 characters with no alias") {
+		t.Errorf("the hidden name is not counted: %q", j.lines)
+	}
+	if j.has("refused") || j.has("yyyy") {
+		t.Errorf("the journal refuses the listing or repeats the remote's words: %q", j.lines)
+	}
+}
+
+func TestAListingWithALongDescriptionIsRefusedWhole(t *testing.T) {
 	b, up, _, j := listedBus(t)
 	m := configureMount(t, b, up, map[string]any{MountMaxDescrKey: 8})
-	long := "#" + strings.Repeat("y", 52) + "@realm.example"
-	for _, tc := range []struct {
-		why   string
-		extra ports.Listed
-		line  string
-	}{
-		{"a name over the name limit", ports.Listed{Name: long, Kind: protocol.KindAgent}, "1 names over 64 characters, 0 descriptions"},
-		{"a description over max_descr", ports.Listed{Name: "#ok@a", Kind: protocol.KindAgent, Descr: "sentinel-long"}, "0 names over 64 characters, 1 descriptions over its max_descr 8"},
-	} {
-		b.MountListed(m, append(agents(1), tc.extra))
-		if got := mounted(b); len(got) != 0 {
-			t.Errorf("%s: the listing created %v", tc.why, got)
-		}
-		if !j.has("mount g's listing is refused: " + tc.line) {
-			t.Errorf("%s: not journalled as %q: %q", tc.why, tc.line, j.lines)
-		}
+	b.MountListed(m, append(agents(1), ports.Listed{Name: "#ok@a", Kind: protocol.KindAgent, Descr: "sentinel-long"}))
+	if got := mounted(b); len(got) != 0 {
+		t.Errorf("the listing created %v", got)
 	}
-	if j.has("sentinel-long") || j.has("yyyy") {
+	if !j.has("mount g's listing is refused: 1 descriptions over its max_descr 8") {
+		t.Errorf("not journalled: %q", j.lines)
+	}
+	if j.has("sentinel-long") {
 		t.Errorf("the journal repeats the remote's words: %q", j.lines)
 	}
 	b.MountListed(m, append(agents(1), ports.Listed{Name: "#ok@a", Kind: protocol.KindAgent, Descr: "8 bytes."}))
@@ -132,7 +141,7 @@ func TestAMountsLimitsHaveDefaults(t *testing.T) {
 	b.MountListed(m, []ports.Listed{{Name: "#new@a", Kind: protocol.KindAgent}})
 	for _, want := range []string{
 		"mount g's listing is refused: 1001 records, over its max_rows 1000",
-		"mount g's listing is refused: 0 names over 64 characters, 1 descriptions over its max_descr 1024",
+		"mount g's listing is refused: 1 descriptions over its max_descr 1024",
 		"mount g's listing is refused: 1000 mounted records and 1 new, over its max_records 1000",
 	} {
 		if !j.has(want) {
