@@ -149,8 +149,8 @@ credential reads or local socket access.
 - **macOS.** Ask AI runs as the user's ordinary process, without the Linux
   sandbox. Before start, the panel and CLI say plainly that the macOS
   session is unconfined. Prompt injection can act as the signed-in OS user
-  and bypass panel confirmation. The [S5 planning item](TODO.md#web-face-ai-chat)
-  covers how to launch the person's session.
+  and bypass panel confirmation. [S5](#s5-macos-session) plans how the
+  person's session starts.
   [macOS runner limits](../../docs/platforms/macos.md#client-and-runner)
 
 ### Network egress
@@ -283,6 +283,7 @@ Source — `#md/cto`, 2026-12-02, and the MDHouse files
 | S3 | Connect the Linux owner-bound runner to the confined Claude launcher. Provision its dedicated CLI profile and approved channel. Show install and sign-in hints, session health, idle stop, reset and compact. |
 | S3.1 | Add proposals and one-click Web Face confirmation, with the daemon deciding whether the user's request is allowed. |
 | S4 | Add Codex and OpenCode delivery and detect the installed CLI. |
+| S5 | [macOS session](#s5-macos-session): the person's runner, launch and bridge on a Mac, unconfined, with the warning. |
 
 S1's delivery fixture requires the intended session to receive a unique
 marker through the legacy channel and answer with the matching reply ID.
@@ -294,6 +295,84 @@ lives under that Linux UID's runtime directory, and that the peer has the
 same UID. The runner checks the dedicated Claude login offline. The
 session uses that profile inside the sandbox, and the user signs in
 separately. A per-session question audit comes with durable jobs.
+
+## S5 macOS session
+
+[RD194](DECISIONS.md#recorded-decisions) settles it: on a Mac, Ask AI runs as
+the person's ordinary process, unconfined, and the panel and CLI warn first
+([confinement](#session-confinement)). This section plans how that session
+starts. Open choices: [Q432–Q435](QUESTIONS.md#ask-ai-on-macos).
+
+S5 targets a Mac running its own daemon from the reduced setup. That gives a
+launchd daemon as `_agentbusd`, the shared `bus.sock` with a token, and a
+`user-<account>.sock` for each mapped login with a `read,write` ACL
+([macOS daemon](../../docs/platforms/macos.md#the-daemon),
+[T-70](../R1.0-Release/macos.md#t-70-local-sockets-without-configuration)).
+A Mac that only reaches another node's bus, as `#ab-mac` does in
+[T-71](../R1.0-Release/DONE.md#t-71-team-agent-on-the-mac), has no account
+socket. `agent-bus cli` refuses there (`src/cmd/agent-bus/main.go:886-899`),
+and S5 does not change that.
+
+### What stops it today
+
+| Piece | Today |
+|---|---|
+| Runner | Answers "off" on any OS but Linux (`src/cmd/agent-bus-runner/ask_ai.go:19-21`), and sets nothing up there (`ask_ai_runtime_other.go:5`) |
+| Launch | Refused outside Linux (`src/internal/askaiexec/launch_other.go:10-12`). The message still calls Q424 pending, though RD194 settled it |
+| CLI | `agent-bus cli` refuses outside Linux (`src/cmd/agent-bus/ask_ai.go:28-30`) and attaches with `/usr/bin/tmux` (`:67`) |
+| A person's runner | Setup refuses it on macOS ([macOS daemon](../../docs/platforms/macos.md#the-daemon)). On Linux it is a systemd user unit with linger ([user-account runner](../../docs/runner/setup.md#a-persons-user-account-runner)) |
+| Web Face | Setup refuses the web job on macOS (same page) |
+| Bridge | Under `/run/user/<uid>` (`src/internal/askai/request.go:143-145`, `src/cmd/agent-bus-runner/ask_ai_runtime_linux.go:65-77`), which macOS lacks. The peer check reads Linux's `SO_PEERCRED` (`:79-95`) |
+| tmux | Taken only from `/usr/bin` or `/bin` (`src/internal/askaiexec/launch_linux.go:201-210`). macOS ships no tmux |
+| Channel policy | Read from `/etc/claude-code` (`src/internal/askaiexec/managed_linux.go:15`). Claude on macOS reads `/Library/Application Support/ClaudeCode/` ([managed settings][cc-managed]) |
+
+### How the session starts
+
+This is a proposal; the open choices are linked inline.
+
+- **The runner:** a person's runner on macOS is a launchd agent in that
+  person's desktop login, installed by the same setup verb as on Linux. It
+  runs while the person is logged in to the Mac, without linger. Its token
+  and state stay in the person's home, 0700, as on Linux. While nobody is
+  logged in, the panel and CLI say Ask AI is unavailable
+  ([Q432](QUESTIONS.md#Q432)).
+- **The login:** the dedicated profile sits in the person's home, as on
+  Linux. On macOS, Claude keys its Keychain entry to the profile directory.
+  The dedicated login is therefore separate from the person's ordinary Claude
+  login. Over SSH the Keychain is locked, and Claude then writes the login to
+  a file in the profile instead ([authentication][cc-auth]). The person
+  signs in once from Terminal on the Mac. T-71 already planned an owner
+  Terminal start for this case.
+- **The process:** it runs as the person, with the dedicated profile and the
+  same tool limits, channel and environment switches as on Linux
+  (`src/internal/askaiexec/helper_linux.go:115-119`, `launch_linux.go:329-341`).
+  That includes the updater switch. Claude updated itself on the Mac during
+  T-71. With the updater off, an Ask AI session never replaces the person's
+  Claude. A Claude version that breaks the channel still fails the existing
+  15 s channel wait (`ask_ai_runtime_linux.go:285`).
+- **The working directory:** a dedicated empty directory in Ask AI's state,
+  never the person's home. Started in the home, Claude would take
+  `~/.claude/settings.json`, the person's own hooks and servers, as project
+  settings.
+- **The trust prompt:** T-71 found that Claude's folder trust dialog lists
+  "No, exit" first and focused, so a blind Enter exits. The runner sends no
+  key to it ([Q434](QUESTIONS.md#Q434)).
+- **The bridge:** it lives in the person's private temp directory
+  (`getconf DARWIN_USER_TEMP_DIR`). That directory is admitted only when it is
+  real, owned by the person and not writable by group or others, as T-70
+  admits it. The tmux socket sits beside the bridge. Terminal, SSH and launchd
+  all see the same path, so `agent-bus cli` finds the session from any of
+  them. The peer check uses macOS's peer credential. It keeps other logins
+  out; it cannot keep the person's own processes out (RD194).
+- **tmux:** see [Q433](QUESTIONS.md#Q433).
+- **Network:** the person's own. The Linux egress proxy is part of the
+  sandbox, so the Mac has none.
+- **Channel policy:** allowing the Ask AI channel in the macOS managed
+  settings is a root step: on the owner's Mac, an owner step.
+- **The panel:** see [Q435](QUESTIONS.md#Q435).
+
+[cc-auth]: https://docs.anthropic.com/en/docs/claude-code/authentication
+[cc-managed]: https://docs.anthropic.com/en/docs/claude-code/managed-settings
 
 ## Acceptance
 

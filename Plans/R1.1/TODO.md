@@ -50,4 +50,13 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
-  - ☐ S5 macOS unconfined Ask AI, after S4. Follow the [macOS decision](ai-setup.md#session-confinement). The Mac runner has no per-user runner today. The slice must name how a Mac user's session is launched.
+  - ☐ S5 macOS unconfined Ask AI, after S4: [plan](ai-setup.md#s5-macos-session), following the [macOS decision](ai-setup.md#session-confinement); waits on [Q432–Q435](QUESTIONS.md#ask-ai-on-macos).
+    - Acceptance on this node: the Darwin cross-build of the runner and CLI succeeds, and the Linux checks are unchanged. With an injected temp directory, the bridge and tmux socket land in the person's private directory. A link there, a directory owned by another login, or one writable by group or others is refused.
+    - Acceptance on the owner's Mac, with the person logged in at the desktop:
+      - `agent-bus cli` shows the unconfined warning, then starts one session that runs as the person with the dedicated profile, the updater off and the dedicated working directory.
+      - A unique marker crosses the bridge and comes back in the answer.
+      - A connection to the bridge from an existing other login, such as `nobody`, is refused.
+      - A fixture hook in the person's `~/.claude/settings.json` does not run.
+      - The runner sends no key to a trust prompt.
+      - Without the dedicated login, or without tmux, the CLI names what is missing and starts no model.
+    - Mutants: dropping the directory admission fails the refusal check; skipping the peer check fails the other-login check; starting in the home runs the fixture hook; removing the warning fails the warning check.
