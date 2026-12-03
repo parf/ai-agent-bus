@@ -4,7 +4,7 @@
 // comes from the list, never from the page.
 import { LocalProblem, type Ctx } from "./ctx.ts";
 import type { CallOptions } from "./daemon.ts";
-import { capability, offered, type Capability } from "./capability-list.ts";
+import { capability, MarkRefused, offered, withMarks, type Capability } from "./capability-list.ts";
 
 export * from "./capability-list.ts";
 
@@ -35,7 +35,12 @@ export async function perform<T = any>(ctx: Ctx, id: string, o: CallOptions = {}
   admit(ctx, c);
   const [method, path] = (c.route ?? "").split(" ");
   if (!method || !path || method === "GET") throw new Error(`capability ${id} is not a daemon change`);
-  return ctx.bus<T>(method, path, o);
+  let body: unknown;
+  try { body = withMarks(c, o.body); } catch (e) {
+    if (e instanceof MarkRefused) throw new LocalProblem(400, `That change is not this form's: ${e.message}.`);
+    throw e;
+  }
+  return ctx.bus<T>(method, path, o.body === undefined && body === undefined ? o : { ...o, body });
 }
 
 /** The runner call for a verb capability, `<verb> <args>`, once admitted.

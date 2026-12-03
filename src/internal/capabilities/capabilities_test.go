@@ -108,13 +108,21 @@ func TestTheListKeepsItsOwnRules(t *testing.T) {
 		{"hidden twice", `{"capabilities":[],"not_exposed":[{"reason":"r","verbs":["read"]},{"reason":"s","verbs":["read"]}]}`, `verb "read" is not exposed twice`},
 		{"no reason", `{"capabilities":[],"not_exposed":[{"reason":"","routes":["GET /x"]}]}`, "has no reason"},
 		{"an unknown field", `{"capabilities":[{"id":"a","route":"GET /x","danger":true}],"not_exposed":[]}`, "unknown field"},
+		{"a destructive sibling with no mark", `{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`, "capability b is destructive and shares POST /m with a plain one"},
+		{"a verb with marks", `{"capabilities":[{"id":"a","verb":"v","marks":{"x":"y"}}],"not_exposed":[]}`, "marks body fields but names no route"},
 	} {
 		if _, err := Parse([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want %q", tc.why, err, tc.want)
 		}
 	}
-	if _, err := Parse([]byte(`{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`)); err != nil {
-		t.Errorf("one route behind two capabilities is refused: %v", err)
+	for _, ok := range []string{
+		`{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true,"marks":{"status":"off"}}],"not_exposed":[]}`,
+		`{"capabilities":[{"id":"a","route":"POST /m","destructive":true},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`,
+		`{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m"}],"not_exposed":[]}`,
+	} {
+		if _, err := Parse([]byte(ok)); err != nil {
+			t.Errorf("one route behind two capabilities told apart, or alike in danger, is refused: %v", err)
+		}
 	}
 }
 

@@ -8,6 +8,9 @@ export type Face = "web" | "mcp";
 export type Capability = {
   id: string; route?: string; verb?: string; cli?: string;
   destructive?: boolean; faces?: Face[]; reason?: string;
+  /** Body fields that tell apart capabilities sharing a route: a value is
+   *  set by this one, null is a field its caller must send. */
+  marks?: Record<string, string | null>;
 };
 
 export const capabilities: readonly Capability[] = list.capabilities as Capability[];
@@ -35,3 +38,31 @@ export function pathOf(id: string): string {
   return path;
 }
 
+
+/** A body a capability may not send: it carries a sibling's mark, overrides
+ *  its own, or lacks a field it must send. */
+export class MarkRefused extends Error {}
+
+/** The body a capability sends, with its marks applied: the one place both
+ *  faces enforce marks (capabilities.go, Marks). A sibling on the same route
+ *  whose mark the body carries refuses it, so a plain save never deactivates
+ *  or transfers around the danger zone. */
+export function withMarks(c: Capability, body: unknown): unknown {
+  const siblings = capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id && x.marks);
+  if (!c.marks && !siblings.length) return body;
+  const b: Record<string, unknown> = body && typeof body === "object" && !Array.isArray(body) ? { ...(body as Record<string, unknown>) } : {};
+  for (const [field, value] of Object.entries(c.marks ?? {})) {
+    if (value === null) {
+      if (b[field] === undefined || b[field] === "") throw new MarkRefused(`${c.id} needs ${field}`);
+    } else if (b[field] !== undefined && b[field] !== value) {
+      throw new MarkRefused(`${c.id} sets ${field} to ${JSON.stringify(value)}, not ${JSON.stringify(b[field])}`);
+    } else b[field] = value;
+  }
+  for (const sib of siblings) for (const [field, value] of Object.entries(sib.marks!)) {
+    if (c.marks && field in c.marks) continue;
+    if (b[field] !== undefined && (value === null || b[field] === value)) {
+      throw new MarkRefused(`${field} ${value === null ? "" : `${JSON.stringify(value)} `}is ${sib.id}'s, not ${c.id}'s`.replace("  ", " "));
+    }
+  }
+  return b;
+}

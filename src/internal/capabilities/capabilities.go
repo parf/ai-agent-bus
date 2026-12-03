@@ -29,14 +29,25 @@ var raw []byte
 // a capability offered by one face only says why in Reason. A web-only
 // capability is never offered to an AI: AIOffered is the one rule, and Ask
 // AI's proposals, executed by the Web Face, draw from it too.
+//
+// Marks tell apart capabilities that share a route, by fields of the request
+// body. A mark with a value is set by the capability itself, and the caller
+// may not send another; a mark of null is a field the caller must send. A
+// body carrying a field a sibling on the same route marks (that value, or
+// any value for a null mark) is refused, so a plain save cannot deactivate
+// or transfer around the danger zone. Each face applies marks through its one
+// shared helper (src/web/capability-list.ts), never its own copy. Siblings
+// that differ in Destructive must be told apart: each destructive one has a
+// mark.
 type Capability struct {
-	ID          string   `json:"id"`
-	Route       string   `json:"route,omitempty"`
-	Verb        string   `json:"verb,omitempty"`
-	CLI         string   `json:"cli,omitempty"`
-	Destructive bool     `json:"destructive,omitempty"`
-	Faces       []string `json:"faces,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
+	ID          string             `json:"id"`
+	Route       string             `json:"route,omitempty"`
+	Verb        string             `json:"verb,omitempty"`
+	CLI         string             `json:"cli,omitempty"`
+	Destructive bool               `json:"destructive,omitempty"`
+	Faces       []string           `json:"faces,omitempty"`
+	Reason      string             `json:"reason,omitempty"`
+	Marks       map[string]*string `json:"marks,omitempty"`
 }
 
 // The two faces.
@@ -101,7 +112,11 @@ func Parse(data []byte) (List, error) {
 		if (len(c.Faces) == 1) != (c.Reason != "") {
 			problems = append(problems, fmt.Errorf("capability %s needs a reason exactly when one face alone offers it", c.ID))
 		}
+		if len(c.Marks) > 0 && c.Route == "" {
+			problems = append(problems, fmt.Errorf("capability %s marks body fields but names no route", c.ID))
+		}
 	}
+	problems = append(problems, unmarked(l.Capabilities)...)
 	offered := map[string]bool{}
 	for kind, items := range l.Offered() {
 		for _, item := range items {
@@ -127,6 +142,29 @@ func Parse(data []byte) (List, error) {
 		}
 	}
 	return l, errors.Join(problems...)
+}
+
+// unmarked names each destructive capability that shares its route with a
+// plain one and carries no mark to tell them apart.
+func unmarked(list []Capability) []error {
+	byRoute := map[string][]Capability{}
+	for _, c := range list {
+		if c.Route != "" {
+			byRoute[c.Route] = append(byRoute[c.Route], c)
+		}
+	}
+	var problems []error
+	for route, caps := range byRoute {
+		if !slices.ContainsFunc(caps, func(c Capability) bool { return !c.Destructive }) {
+			continue
+		}
+		for _, c := range caps {
+			if c.Destructive && len(c.Marks) == 0 {
+				problems = append(problems, fmt.Errorf("capability %s is destructive and shares %s with a plain one, with no mark to tell them apart", c.ID, route))
+			}
+		}
+	}
+	return problems
 }
 
 // The three core inventories.

@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { capabilities, aiOffered, offered, perform, verbCall, DANGER_FIELD, type Capability } from "../capabilities.ts";
+import { capabilities, aiOffered, offered, perform, verbCall, withMarks, MarkRefused, capability, DANGER_FIELD, type Capability } from "../capabilities.ts";
 import { LocalProblem, type Ctx } from "../ctx.ts";
 import list from "../../internal/capabilities/capabilities.json" with { type: "json" };
 
@@ -133,7 +133,9 @@ test("a destructive change needs its danger zone, and a plain one refuses it; ne
     expect(perform(without.ctx, c.id), c.id).rejects.toBeInstanceOf(LocalProblem);
     expect(without.calls, c.id).toEqual([]);
     const from = fakeCtx({ [DANGER_FIELD]: "1" });
-    await perform(from.ctx, c.id);
+    // A body its marks admit: each field it must send.
+    const body = Object.fromEntries(Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => [k, "someone"]));
+    await perform(from.ctx, c.id, { body });
     expect(from.calls, c.id).toEqual([c.route!]);
   }
   for (const c of plain) {
@@ -144,6 +146,24 @@ test("a destructive change needs its danger zone, and a plain one refuses it; ne
   expect(() => verbCall(fakeCtx({}).ctx, "agent.stop", "hello")).toThrow(LocalProblem);
   expect(verbCall(fakeCtx({ [DANGER_FIELD]: "1" }).ctx, "agent.stop", "hello")).toBe("stop hello");
   expect(() => verbCall(fakeCtx({ [DANGER_FIELD]: "1" }).ctx, "agent.start", "hello")).toThrow(LocalProblem);
+});
+
+test("a plain change cannot carry a destructive sibling's mark, and each change keeps its own", async () => {
+  // A save that would deactivate or transfer is refused before the daemon.
+  for (const body of [{ name: "q@test", status: "inactive" }, { name: "q@test", owner: "bob" }]) {
+    const f = fakeCtx({});
+    expect(perform(f.ctx, "record.save", { body }), JSON.stringify(body)).rejects.toBeInstanceOf(LocalProblem);
+    expect(f.calls).toEqual([]);
+  }
+  // The other state through a state change is refused, not quietly turned around.
+  expect(() => withMarks(capability("user.reactivate"), { name: "bob", status: "inactive" })).toThrow(MarkRefused);
+  expect(() => withMarks(capability("user.deactivate"), { name: "bob", status: "active" })).toThrow(MarkRefused);
+  // A change sets its own mark, and a transfer must name the new owner.
+  expect(withMarks(capability("record.deactivate"), { name: "q@test" })).toEqual({ name: "q@test", status: "inactive" });
+  expect(() => withMarks(capability("record.transfer"), { name: "q@test" })).toThrow(MarkRefused);
+  expect(withMarks(capability("record.transfer"), { name: "q@test", owner: "bob" })).toEqual({ name: "q@test", owner: "bob" });
+  // A save of the record's own fields passes untouched.
+  expect(withMarks(capability("record.save"), { name: "q@test", descr: "d" })).toEqual({ name: "q@test", descr: "d" });
 });
 
 test("the host's files reach the person's browser and never an AI", () => {
