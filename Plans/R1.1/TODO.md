@@ -63,7 +63,9 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
     - An expired, evicted or unknown link, and data matching none of the post's buttons, each send nothing.
     - A second tap, two concurrent taps and a resent callback make exactly one send per post. The accepted tap swaps the keyboard for its choice before the answer.
     - Every path, success, each refusal, `drop` and a failed send, answers the tap exactly once, with a notice of at most 200 characters.
-  - Mutants: 65-byte data accepted fails the limit check; no keyboard edit fails the edit check; routing by the chat default, no listed-or-`anyone` check, ignoring expiry, no data check, no recorded choice and no answer on a refusal each fail their check.
+    - A send whose outcome is uncertain records the choice and closes the keyboard, and no later tap sends again; a refused or unreachable send records nothing.
+    - Every `getUpdates` names `message`, `channel_post` and `callback_query` in `allowed_updates`.
+  - Mutants: 65-byte data accepted fails the limit check; no keyboard edit fails the edit check; routing by the chat default, no listed-or-`anyone` check, ignoring expiry, no data check, no recorded choice, no answer on a refusal, an uncertain send treated as a refusal and no `allowed_updates` each fail their check.
 
 ## Linear
 
