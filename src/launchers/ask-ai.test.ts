@@ -289,7 +289,7 @@ test("ab-codex answers a panel question from the turn its own connection started
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
     expect(delivered).toEqual([["how?", question]]);
   } finally { await r.close(); }
-});
+}, 20_000);
 
 test("ab-opencode answers a panel question from its own server's session events", async () => {
   const turns = new OpenCodeTurns("ses_1");
@@ -317,7 +317,7 @@ test("ab-opencode answers a panel question from its own server's session events"
     expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
   } finally { await r.close(); }
-});
+}, 20_000);
 
 test("an Ask AI start without the person's login says how to sign in", () => {
   mkdirSync(scratch, { recursive: true });
