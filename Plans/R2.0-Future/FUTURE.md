@@ -22,6 +22,15 @@ If a Claude Code plugin named `ab` is shipped, its commands, skills and agents
 use the `ab:` namespace. That namespace is not an MCP tool name. No plugin release
 is committed by reserving the name.
 
+## Admin MCP over OAuth
+
+The owner, 2026-12-03: the [admin MCP](../R1.1/admin-mcp.md#clients-and-auth) takes a bus token in R1.1. OAuth and a public HTTPS endpoint come later, as their own item, so that ChatGPT and the full claude.ai connector can use it.
+
+| It needs | Because |
+|---|---|
+| An OAuth sign-in that ends in one person's bus identity | ChatGPT cannot present a custom key, and claude.ai's header beta shares one token across an organization |
+| A public HTTPS endpoint | Both clients connect from their provider's cloud |
+
 ## Auth dependencies
 
 Moved from R1.1 by the owner on 2026-11-05; these are undecided future

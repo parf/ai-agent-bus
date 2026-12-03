@@ -36,10 +36,29 @@ It ships these skills ([Q437](QUESTIONS.md#Q437)):
 |---|---|
 | Process | Its own `agent-bus-ts` subcommand and unit, installed with the Web Face, under the Web Face's account and walls ([the web face](../../docs/08-processes.md#the-web-face)) |
 | Daemon link | `/run/agent-bus/bus.sock` only, as for the Web Face |
-| Authority | The caller's bus token on every HTTP request. The daemon decides, as for the CLI. The process holds no credential between requests and has no privileged fallback |
+| Authority | The caller's bus token on every HTTP request ([clients and auth](#clients-and-auth)). The daemon decides, as for the CLI. The process holds no credential between requests and has no privileged fallback |
 | Rights | Exactly the caller's daemon ACL ([Q438](QUESTIONS.md#Q438)) |
 | Listen | [Q439](QUESTIONS.md#Q439) |
 | Protocol revision | Whatever the stdio MCP face serves, under one policy ([Q425](../R1.2/QUESTIONS.md#Q425)) |
+
+## Clients and auth
+
+The owner, 2026-12-03: the bus token in R1.1, OAuth later ([RD207](DECISIONS.md#recorded-decisions)).
+
+| Client | In R1.1 |
+|---|---|
+| Claude Code, Codex, Cursor, Claude Desktop | The token goes in an `Authorization` header from the client's MCP configuration ([Claude Code][cc-mcp]). AM5 verifies each client's setting on that client |
+| claude.ai | Only through its header-token beta. An organization Owner enters one header for every member, so the token acts for the whole organization ([request headers][cl-headers]) |
+| ChatGPT | Not reachable. It takes OAuth or no authentication and cannot present a custom API key ([OpenAI auth][oa-auth]) |
+
+- The token travels only in the `Authorization` header. A token in the URL is refused, as claude.ai's [connector authentication][cl-auth] also requires.
+- Later, as its own item: OAuth and a public HTTPS endpoint, for ChatGPT and the full claude.ai connector ([R2.0 follow-up](../R2.0-Future/FUTURE.md#admin-mcp-over-oauth)).
+- The public docs were read on 2026-12-03. No connector was called.
+
+[cc-mcp]: https://code.claude.com/docs/en/mcp
+[cl-headers]: https://claude.com/docs/connectors/custom/add-unlisted#authenticate-with-request-headers
+[cl-auth]: https://claude.com/docs/connectors/building/authentication
+[oa-auth]: https://developers.openai.com/apps-sdk/build/auth
 
 ## One capability list
 
@@ -111,6 +130,7 @@ Use fake principals and runners. No paid provider and no live connector are used
 | Risk | Response |
 |---|---|
 | Token exposure over HTTP | The token travels only in a header, never in the URL, and over TLS off loopback. The access log never records it |
+| claude.ai's shared header | Every member of the organization acts with that one token's rights. Give it a dedicated identity with only the rights the organization should share |
 | A tool answer reaches the model's provider | A Secret value or a newly issued token in an answer is stored in the client's transcript ([Q442](QUESTIONS.md#Q442)) |
 | Prompt injection | Record or page text can steer the client's model into admin calls. Each tool runs with only the person's rights. Destructive tools need the repeated name, and a client that asks before each tool call shows it. In Ask AI, the S3.1 click gates every change |
 | Parity drift | [One capability list](#one-capability-list) and its check, both an acceptance item |
