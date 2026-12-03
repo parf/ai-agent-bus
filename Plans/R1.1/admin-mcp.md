@@ -85,7 +85,8 @@ The owner, 2026-12-03: the Web Face and the admin MCP share one capability list 
 - Ask AI's proposal actions also come from the list ([Ask AI uses it](#ask-ai-uses-it)).
 - Every core operation the list does not expose is listed with its reason, for example messaging, which the MCP face serves.
 - Capabilities that share a route and differ in danger are told apart by `marks`, body fields applied in one place both faces call, so a plain save cannot deactivate or transfer.
-- A plain capability `deny`s each lifecycle field its route's handler would act on (`status`, `owner`, `rotate`), even when the destructive capability that owns the field sits on another route, as `user.save` on `/user` and `user.deactivate` on `/user/state` do. Rotating a credential is `credential.rotate`, destructive; `credential.issue` only issues. AM3b replaces deny lists with allow lists, so the next lifecycle field fails closed.
+- Each capability with a body names the fields it may send in `allow`; both faces refuse any other field in the same place they apply marks. A lifecycle field (`status`, `owner`, `rotate`) is sent only by the destructive capability that marks it, even across routes, so `user.save` on `/user` cannot deactivate as `user.deactivate` on `/user/state` does. Rotating a credential is `credential.rotate`, destructive; `credential.issue` only issues.
+- Fields a handler decodes that no capability sends are listed in `not_exposed` with a reason. The daemon's drift check reads each capability route's request type from the handler's source and fails on a field in neither place, so a field a handler gains later is refused until someone classifies it.
 
 ### How drift is caught
 
