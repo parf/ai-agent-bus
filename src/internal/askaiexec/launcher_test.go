@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -148,13 +150,21 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 		t.Fatal("a start over a live server ran the launcher in it")
 	}
 	// Reset retires the surviving server and starts.
+	pid, err := exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "display-message", "-p", "-t", "theirs", "#{pid}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts.Retire = true
 
 	process, err := launchLauncher(ctx, opts, os.Geteuid())
 	if err != nil {
 		t.Fatalf("Reset's start over the surviving server: %v", err)
 	}
-	if hasOn(opts.TmuxSocket, "theirs") {
+	if hasOn(opts.TmuxSocket, "theirs") || syscall.Kill(theirs, 0) == nil {
 		t.Fatal("Reset left the surviving server running")
 	}
 	opts.Retire = false
