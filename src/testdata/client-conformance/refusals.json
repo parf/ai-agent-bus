@@ -182,6 +182,19 @@
   }
  },
  {
+  "id": "kind-upstream-502",
+  "identity": "current",
+  "daemon": {
+   "status": 502,
+   "body": "{\"error\": \"cause\", \"kind\": \"upstream\"}"
+  },
+  "expect": {
+   "status": 502,
+   "kind": "upstream",
+   "message": "cause"
+  }
+ },
+ {
   "id": "kind-no_route-404",
   "identity": "current",
   "daemon": {

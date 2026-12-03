@@ -88,7 +88,7 @@ async fn a_malformed_protocol_answer_is_fatal_and_names_the_member() {
 
 #[tokio::test]
 async fn a_refusal_carries_the_kind_the_daemon_sent() {
-    for kind in ["acl", "authority", "busy", "credential", "enrolment", "full", "malformed", "name-taken", "second-reader", "suspended", "unavailable", "not_found", "no_route"] {
+    for kind in ["acl", "authority", "busy", "credential", "enrolment", "full", "malformed", "name-taken", "second-reader", "suspended", "unavailable", "upstream", "not_found", "no_route"] {
         let body = format!(r#"{{"error":"no","kind":"{kind}"}}"#);
         let bus = connect(&daemon(r#"{"protocol":1,"protocol_min":1}"#, (403, &body)).await)
             .await

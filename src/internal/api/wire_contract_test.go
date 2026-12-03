@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http/httptest"
 	"slices"
@@ -69,7 +70,7 @@ func TestWireRefusalsCarryTheirReasonButInternalErrorsDoNot(t *testing.T) {
 	if w.Code != 500 || body["error"] != "internal" || len(body) != 1 {
 		t.Fatalf("internal error: %d %s", w.Code, w.Body.String())
 	}
-	want := []string{"acl", "authority", "busy", "credential", "enrolment", "full", "malformed", "name-taken", "not_found", "second-reader", "suspended", "unavailable"}
+	want := []string{"acl", "authority", "busy", "credential", "enrolment", "full", "malformed", "name-taken", "not_found", "second-reader", "suspended", "unavailable", "upstream"}
 	if !slices.Equal(Reasons(), want) {
 		t.Fatalf("Reasons=%v", Reasons())
 	}
@@ -86,5 +87,16 @@ func TestWireUnavailableAndDryRefusalHaveExplicitKinds(t *testing.T) {
 	dryRefusal(w, core.ErrNotAllow)
 	if w.Code != 403 || !strings.Contains(w.Body.String(), `"kind":"acl"`) {
 		t.Fatalf("dry refusal: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A mount that could not carry a message is the remote's failure, not this
+// daemon's: 502 with the kind upstream, and the text that names the mount.
+func TestWireUpstreamIsABadGatewayNamingTheMount(t *testing.T) {
+	s, _ := serverFor(t, core.New(), "owner@h")
+	w := httptest.NewRecorder()
+	s.reply(w, nil, fmt.Errorf("%w: mount g is not connected", core.ErrUpstream))
+	if w.Code != 502 || !strings.Contains(w.Body.String(), `"kind":"upstream"`) || !strings.Contains(w.Body.String(), "mount g is not connected") {
+		t.Fatalf("upstream: %d %s", w.Code, w.Body.String())
 	}
 }

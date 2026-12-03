@@ -1088,6 +1088,9 @@ var codes = []struct {
 	// service being unavailable — and 503 is the service's own answer for
 	// that (Plans/R1.2/records.md#coming-back-in-a-moment-is-not-one-of-them).
 	{core.ErrFull, http.StatusTooManyRequests, "full"},
+	// A mount that could not carry a message: the remote bus behind it, not
+	// this daemon, is what failed (Plans/R1.0-Release/federation.md#one-way-first).
+	{core.ErrUpstream, http.StatusBadGateway, "upstream"},
 	{core.ErrTwoReads, http.StatusConflict, "second-reader"},
 }
 

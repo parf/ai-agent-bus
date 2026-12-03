@@ -24,6 +24,11 @@ import (
 // do not, so a daemon-Owner transfer takes every mount with it.
 const mountTemplate = "mount"
 
+// ErrUpstream is a mount that could not carry a message now: not connected,
+// refused by its remote, or left too little time. Its text names the mount,
+// in this daemon's words alone (Plans/R1.0-Release/federation.md#one-way-first).
+var ErrUpstream = errors.New("the mount could not carry the message")
+
 // isMount says whether a name is a mount record's: mount/<prefix>, with or
 // without a realm. An Agent's #mount/… is an ordinary agent, and a mounted
 // name such as g:mount/x, a remote queue shown here, is never a mount.

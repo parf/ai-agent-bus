@@ -875,7 +875,7 @@ section('protocol rule and refusal kind', function () use ($dir) {
         unfake($pid);
     }
     // The refusal carries the daemon's kind.
-    foreach (['acl', 'authority', 'busy', 'credential', 'enrolment', 'full', 'malformed', 'name-taken', 'second-reader', 'suspended', 'unavailable', 'not_found', 'no_route'] as $kind) {
+    foreach (['acl', 'authority', 'busy', 'credential', 'enrolment', 'full', 'malformed', 'name-taken', 'second-reader', 'suspended', 'unavailable', 'upstream', 'not_found', 'no_route'] as $kind) {
         $pid = $serve('{"protocol":1,"protocol_min":1}', 403, json_encode(['error' => 'no', 'kind' => $kind]));
         $e = thrown(fn() => Bus::connect($sock, 't')->list());
         check("a refusal surfaces kind $kind", $e instanceof Refusal && $e->kind() === $kind && $e->getMessage() === 'no', $e ? get_class($e) . ':' . $e->getMessage() : 'none');
