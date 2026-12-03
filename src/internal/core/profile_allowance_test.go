@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -135,5 +136,62 @@ func TestEnrolmentIsHeldToItsShareSoASignedInRefreshStillFetches(t *testing.T) {
 	busyFor(t, func() error { _, err := b.Challenge("late@github"); return err }())
 	if d.count() != directoryLookupLimit {
 		t.Fatalf("a full allowance still reached the provider: %d fetches, want %d", d.count(), directoryLookupLimit)
+	}
+}
+
+// A new provider is a new source of truth: what the old one said is dropped,
+// whichever call installs it.
+func TestANewProfileProviderIsNotAnsweredFromTheOldOnesCache(t *testing.T) {
+	for _, how := range []string{"ProfileDirectory", "Directories"} {
+		t.Run(how, func(t *testing.T) {
+			b, old, _ := allowanceFixture(t)
+			next := &trackingGithub{profile: ports.DirectoryProfile{Company: "From the new provider", FetchedAt: time.Unix(2000, 0)}}
+			if how == "ProfileDirectory" {
+				b.ProfileDirectory(next)
+			} else {
+				b.Directories(map[string]ports.Directory{"github": next}, nil)
+			}
+			got, err := b.RefreshGithub("owner@h", "alice@h")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.count() != 1 || old.count() != 1 {
+				t.Fatalf("after the swap the new provider was read %d times and the old one %d, want 1 and 1", next.count(), old.count())
+			}
+			if got.GithubCompany != "From the new provider" {
+				t.Fatalf("a refresh after the swap answered from the old provider's cache: %+v", got)
+			}
+		})
+	}
+}
+
+// A read that was already on its way to the old provider when the new one was
+// installed must not put its answer into the new provider's cache.
+func TestAProfileReadInFlightAcrossAProviderSwapIsNotCached(t *testing.T) {
+	b, old, _ := allowanceFixture(t)
+	pastLookupCache(b)
+	old.mu.Lock()
+	old.profile = ports.DirectoryProfile{Company: "From the old provider", FetchedAt: time.Unix(1500, 0)}
+	old.started, old.release = make(chan struct{}, 1), make(chan struct{})
+	started, release := old.started, old.release
+	old.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := b.RefreshGithub("owner@h", "alice@h"); done <- err }()
+	<-started
+	next := &trackingGithub{profile: ports.DirectoryProfile{Company: "From the new provider", FetchedAt: time.Unix(2000, 0)}}
+	b.ProfileDirectory(next)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.RefreshGithub("owner@h", "alice@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.count() != 1 {
+		t.Fatalf("the old provider's late answer was cached: the new provider was read %d times, want 1", next.count())
+	}
+	if got.GithubCompany != "From the new provider" {
+		t.Fatalf("a refresh after the swap answered with the old provider's late read: %+v", got)
 	}
 }
