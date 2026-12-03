@@ -170,12 +170,15 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	}
 	// Record the server under the fixed name, atomically.
 	link := filepath.Join(dir, fmt.Sprintf(".tmux-link-%x", name))
-	if err := os.Symlink(own, link); err == nil {
+	beforeRecord(opts)
+	err = os.Symlink(own, link)
+	if err == nil {
 		err = os.Rename(link, opts.TmuxSocket)
 	}
 	if err != nil {
 		_ = os.Remove(link)
 		_ = connection.closeServer()
+		_ = os.Remove(own)
 		cancel()
 		return nil, fmt.Errorf("recording the Ask AI tmux socket: %w", err)
 	}
@@ -192,6 +195,9 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	}()
 	return process, nil
 }
+
+// beforeRecord lets a test change the directory between the start and its record.
+var beforeRecord = func(LauncherOptions) {}
 
 // ErrSessionRunning: the Ask AI tmux socket already has a live server.
 var ErrSessionRunning = errors.New("an Ask AI session is already running; Reset ends it")

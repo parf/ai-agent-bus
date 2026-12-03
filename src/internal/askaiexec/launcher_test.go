@@ -263,3 +263,58 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 		t.Fatalf("the fixed name records %q (%v), want the next start's %q", target, err, next.Socket())
 	}
 }
+
+// A start whose record cannot be written is no session: its own server stops,
+// its socket goes, and the caller gets the error.
+func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
+	tmux := unconfinedTmux(t)
+	dir := testScratch(t)
+	home, run := filepath.Join(dir, "home"), filepath.Join(dir, "run")
+	for _, path := range []string{home, run} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launcher := filepath.Join(dir, "ab-claude")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bridge := filepath.Join(run, "b.sock")
+	listener, err := net.Listen("unix", bridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	opts := LauncherOptions{Command: []string{launcher, "launcher", "claude"}, Env: []string{"HOME=" + home, "PATH=/usr/bin:/bin"},
+		BusAddress: filepath.Join(run, "user-pat.sock"), BridgeSocket: bridge, TmuxPath: tmux, TmuxSocket: filepath.Join(run, "tmux.sock"),
+		TmuxSession: "launcher-test", WorkDir: home}
+	// The fixed name becomes a directory between the start and its record.
+	t.Cleanup(func() { beforeRecord = func(LauncherOptions) {} })
+	beforeRecord = func(o LauncherOptions) {
+		if err := os.MkdirAll(filepath.Join(o.TmuxSocket, "in-the-way"), 0700); err != nil {
+			t.Error(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	process, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err == nil {
+		process.Close()
+		t.Fatal("a start whose record failed returned a session")
+	}
+	if !strings.Contains(err.Error(), "recording the Ask AI tmux socket") {
+		t.Fatalf("a start whose record failed = %v", err)
+	}
+	sockets, _ := filepath.Glob(filepath.Join(run, "tmux-*.sock"))
+	for _, socket := range sockets {
+		if exec.Command(tmux, "-f", "/dev/null", "-S", socket, "has-session").Run() == nil {
+			t.Errorf("the start's own server on %s still runs", socket)
+		}
+	}
+	if len(sockets) != 0 {
+		t.Errorf("the start left its own socket: %q", sockets)
+	}
+	if links, _ := filepath.Glob(filepath.Join(run, ".tmux-link-*")); len(links) != 0 {
+		t.Errorf("the start left its link: %q", links)
+	}
+}
