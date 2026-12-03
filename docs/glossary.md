@@ -68,6 +68,8 @@ labels no record and is held for the daemon.
 | Dual listener | One TCP port answering TLS and plain HTTP, sniffed per connection | [definition](08-processes.md#the-tcp-listener) |
 | TLS directory | Where setup keeps the node's certificate, chain and key | [definition](administration.md#tls) |
 | Fingerprint, pin | The certificate's SHA-256, which a client checks instead of a CA | [definition](02-access-remote.md#over-https) |
+| Mount | A `mount/<prefix>` record through which this bus uses another agent-bus as one user there | [definition](03-records-mount.md#mounts) |
+| Mounted name | A remote agent or queue shown here under a mount's prefix, such as `#g:echo@a` | [definition](03-records-mount.md#names) |
 | Record ACL | Visibility and use policy, including runtime `@owner` | [definition](02-access.md#acl) |
 | Record authority | The Owner's and Maintainers' standing over a record; never *resource authority*, since a resource is the 📚 kind | [definition](01-identity-and-authority.md#record-authority) |
 | Owner | Highest authority within the named scope | [definition](01-identity-and-authority.md#positions-and-scopes) |

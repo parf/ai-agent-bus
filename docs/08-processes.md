@@ -20,7 +20,8 @@ Their titles distinguish the supervisor from the request-serving bus process. Cl
 The supervisor owns listeners and child lifetime. The bus owns state and
 serves requests. The web face requests the caller's view from the bus.
 Passing a listener is a runtime boundary; the [module rules](../src/MODULES.md#the-rule)
-remain separate.
+remain separate. The bus connects out only to places this node names
+([where the bus connects out](#where-the-bus-connects-out)).
 
 ## The processes
 
@@ -86,6 +87,15 @@ another account can use the intended socket.
 | Fingerprint | logged at start, by the supervisor and again by the bus child for the certificate it serves |
 
 </details>
+
+## Where the bus connects out
+
+The web face connects out to nothing. The bus connects out only to:
+
+| To | When |
+|---|---|
+| GitHub and Gravatar | a key or profile lookup for a GitHub-backed realm ([proving possession](02-access.md#proving-possession)) |
+| Another agent-bus | each [mount](03-records-mount.md#mounts) the daemon Owner registers: one TLS connection, to that mount's address alone; nothing a remote lists is ever dialled |
 
 ## What is shared
 

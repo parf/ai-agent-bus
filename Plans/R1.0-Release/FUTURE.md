@@ -101,12 +101,12 @@ Deferred by the owner on 2026-10-30; use the [manual macOS uninstall steps](mac2
 
 ## Waiting on a mounted lock
 
-- **What:** a take on a mounted record's lock waits on the remote within the caller's wait, as it waits on local holders ([first wave](federation.md#first-wave)).
+- **What:** a take on a mounted record's lock waits on the remote within the caller's wait, as it waits on local holders ([limits](../../docs/03-records-mount.md#limits)).
 - **Deferred:** the first wave takes the remote lock once and answers busy at once. Waiting means trying again within the wait, the local hold re-stamped before each try so the remote lease still outlasts it (lead2, 2026-12-03, FED-S6).
 - **To start it:** a caller needs a mounted lock that a remote holder keeps busy.
 
 ## Mounted users and groups
 
-- **What:** a mount shows the remote users and groups its user may see, as it shows agents and queues ([first wave](federation.md#first-wave)).
+- **What:** a mount shows the remote users and groups its user may see, as it shows agents and queues ([limits](../../docs/03-records-mount.md#limits)).
 - **Deferred:** it needs a core exception. A user record must be its own User's (restore refuses another Owner), and a group's name takes no `<prefix>:` (lead1, 2026-12-03, FED-S4).
 - **To start it:** sends to a remote user or group are wanted, and the exception is designed.

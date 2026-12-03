@@ -31,6 +31,15 @@ Follow each link for the full behavior and limits.
 - [KV](03-records-kv.md#rules) and [locks](01-identity-and-authority.md#shared-locks) belong to records, giving shared state the same management boundary as the work it supports.
 - [Resources](03-records-resource.md#what-a-resource-is) describe data; their sources supply the contents when requested.
 
+### Mounts
+
+- [A mount shows another bus's agents and queues here as one ordinary user there](03-records-mount.md#mounts), so the remote needs nothing new (RD200).
+- [Mounts go one way](03-records-mount.md#limits): local callers reach remote agents, and remote callers never reach this bus (RD201).
+- [A mounted name's record is made when the remote lists it](03-records-mount.md#what-a-mounted-record-is), private to the mount's Owner, and follows its mount (RD202).
+- [Key-value and locks on a mounted record are checked here and done there](03-records-mount.md#what-a-mounted-record-is), as the mount's user (RD203).
+- [Only the daemon Owner creates a mount](03-records-mount.md#configuration), a service record named `mount/<prefix>`, because its address is dialled and its prefix is seen by everyone (RD204).
+- [The bus itself holds the mounts' connections](08-processes.md#where-the-bus-connects-out), behind its own port: there is no second process to start and secure (RD205).
+
 ### Messaging and delivery
 
 - [Taking a message and finishing work](04-messaging.md#receipts) are separate events. Receipts are optional reports from the receiver.

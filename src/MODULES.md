@@ -18,7 +18,7 @@
 | Area | Responsibility |
 |---|---|
 | `internal/protocol` | Names, records, envelopes and JSON representation |
-| `internal/ports` | Durable-state store, activity store, key-value store, token store and credential index, directory, signature, journal and sandbox interfaces |
+| `internal/ports` | Durable-state store, activity store, key-value store, token store and credential index, directory, signature, journal, sandbox and upstream interfaces |
 | `internal/core` | Registry, queues, ownership, ACL, enrolment and counters |
 | `internal/auth` | Tokens and browser sessions |
 | `internal/store/sqlite`, `internal/store/memory` | The SQLite store and the in-memory test store |
@@ -32,6 +32,7 @@
 | `internal/script` | A script agent's command line, roles and inherited environment, shared by both runners |
 | `internal/api` | HTTP routes and the in-process #bus reader; credentials, errors and client dial (unix, HTTP, pinned HTTPS) |
 | `internal/duallisten` | TLS and plain HTTP on one TCP port, sniffed per connection |
+| `internal/upstream` | [Mounts](../docs/03-records-mount.md#mounts) behind the upstream port: one pinned TLS connection to each mount's remote bus, its listing probe, forwarded calls, key-value and lock operations, and the answers read back |
 | `internal/locks` | Shared locks: a record-namespaced in-memory lock table with ttl, wait and force-release |
 | `internal/authkeys` | The daemon account's `authorized_keys`: the one-line ssh-ed25519 parser, the forced-command line, and locked updates shared by the admin program and the daemon |
 | `internal/tlsdir` | The TLS directory: certificate, key, chain and the pinned fingerprint |
@@ -45,17 +46,17 @@
 See that core imports no adapter:
 
 ```sh
-cd src && go list -deps ./internal/core | grep -E 'internal/(store|directory|signature|sandbox|journal)'
+cd src && go list -deps ./internal/core | grep -E 'internal/(store|directory|signature|sandbox|journal|upstream)'
 ```
 
-- No output means core reaches no storage, directory, signature, sandbox or journal code; the daemon's own entry point is where the SQLite store is assembled.
+- No output means core reaches no storage, directory, signature, sandbox, journal or upstream code; the daemon's own entry point is where the SQLite store and the mounts' connections are assembled.
 
 ## Technical details
 
 ### The rule
 
 - Protocol and ports sit inward; core owns registry, queues and access decisions.
-- Storage, directory, signature, journal and sandbox implementations sit behind their ports, and command entry points assemble them.
+- Storage, directory, signature, journal, sandbox and upstream implementations sit behind their ports, and command entry points assemble them.
 - HTTP faces translate requests, and clients may compose operations without deciding registry authority.
 - Core never imports an adapter; external I/O needed by core goes through a port.
 - ACL term syntax and role-name validation live in protocol so the daemon and runner use the same grammar. Authority stays in core.

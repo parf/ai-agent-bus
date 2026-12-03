@@ -42,6 +42,7 @@ agent-bus status
 | ↳ [Agents](03-records-agent.md#what-an-agent-is) | The 👾 kind: name, credential, inbox, fields, agent templates, configuration and how one is started |
 | ↳ [Channels](03-records-channel.md#the-two-channel-kinds) | The 📮 and 📣 kinds: delivery, retention and what publish stamps |
 | ↳ [Services](03-records-service.md#what-a-service-is) | The external 📡 case: address, protocol, secrets and what it has no queue for |
+| ↳ [Mounts](03-records-mount.md#mounts) | Another agent-bus's agents and queues under a local prefix: setting one up, names, calls, limits |
 | ↳ [Resources](03-records-resource.md#what-a-resource-is) | The 📚 kind: the card, its source, listing and reading through MCP |
 | ↳ [Key-value store](03-records-kv.md#key-value-store) | Every record's durable string, int and JSON values: verbs, atomic JSON operations, limits and coordination patterns |
 | ↳ [Schedules](03-records-schedules.md#schedules) | Every agent's, queue's and pub/sub's repeating and one-off messages, fired from `#bus` |

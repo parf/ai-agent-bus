@@ -59,6 +59,7 @@ agent-bus register mysql-prod@srv1 --service-addr host:3306 --protocol mysql
 **Call it directly**, at `addr`, speaking `protocol`. The daemon does not proxy the call. Users, Agents and queues hold inboxes; pubsub fans messages out to recipient inboxes ([records § record kinds](03-records.md#record-kinds)).
 
 - The daemon stores `addr` and `protocol` as supplied; it does not test the endpoint. An MCP face can use a Service with protocol `mcp` as a [resource source](03-records-resource.md#what-a-resource-is).
+- One exception: `mount/<prefix>` with protocol `agent-bus` is a [mount](03-records-mount.md#mounts). Only the daemon Owner writes one, and the daemon itself connects to it.
 
 **`/etc/services` is the suggested vocabulary for `protocol`, and only a suggestion.** Use the name from it where there is one, so two people registering the same kind of thing write the same word.
 - The daemon does not check this vocabulary; names such as `mcp`, `grpc` and application-specific protocols are accepted.
