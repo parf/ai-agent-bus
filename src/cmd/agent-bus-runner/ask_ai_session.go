@@ -263,11 +263,13 @@ func launchRunnerAskAI(ctx context.Context, uid int, place askAIPlace, opts aska
 
 	var stop sync.Once
 	runtime := askai.Runtime{
-		Stop: func() {
+		Stop: func() error {
+			var err error
 			stop.Do(func() {
-				_ = proc.Close()
+				err = proc.Close()
 				_ = os.RemoveAll(job)
 			})
+			return err
 		},
 		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, place.tmux, tmuxSocket) },
 	}

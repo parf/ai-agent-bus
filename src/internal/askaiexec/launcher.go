@@ -177,20 +177,27 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	}
 	if err != nil {
 		_ = os.Remove(link)
-		_ = connection.closeServer()
-		_ = os.Remove(own)
 		cancel()
+		// A server that did not stop keeps its socket, which the error names.
+		if cerr := connection.closeServer(); cerr != nil {
+			return nil, fmt.Errorf("recording the Ask AI tmux socket: %w; its server on %s is still running: %v", err, own, cerr)
+		}
+		_ = os.Remove(own)
 		return nil, fmt.Errorf("recording the Ask AI tmux socket: %w", err)
 	}
 	process := &Process{done: make(chan struct{}), cancel: cancel, socket: own}
 	go func() {
 		connection.wait(ctx)
 		err := connection.closeServer()
-		// Only this start's own socket, and the record only while it names it.
-		if target, rerr := os.Readlink(opts.TmuxSocket); rerr == nil && target == own {
-			_ = os.Remove(opts.TmuxSocket)
+		// A server that did not stop keeps its socket and the record naming
+		// it, so a later start refuses it and Reset retires it. Otherwise only
+		// this start's own socket goes, and the record only while it names it.
+		if err == nil {
+			if target, rerr := os.Readlink(opts.TmuxSocket); rerr == nil && target == own {
+				_ = os.Remove(opts.TmuxSocket)
+			}
+			_ = os.Remove(own)
 		}
-		_ = os.Remove(own)
 		process.finish(err)
 	}()
 	return process, nil

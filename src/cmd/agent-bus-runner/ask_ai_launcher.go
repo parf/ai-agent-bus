@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -478,12 +479,17 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			return conn, nil
 		},
 		Reconnect: askAILauncherConnect,
-		Stop: func() {
+		Stop: func() error {
+			var err error
 			stop.Do(func() {
 				_ = listener.Close()
-				_ = proc.Close()
+				// A server that did not stop keeps its socket and record (askaiexec).
+				if err = proc.Close(); err != nil {
+					log.Printf("Ask AI: stopping the %s session: %v", runtime, err)
+				}
 				_ = os.RemoveAll(job)
 			})
+			return err
 		},
 		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, place.tmux, serverSocket) },
 	}

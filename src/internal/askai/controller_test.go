@@ -3,6 +3,7 @@ package askai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -42,7 +43,7 @@ func TestAskAILifetimeSurvivesOpenAndResetStopsOnlyItsSession(t *testing.T) {
 		conn, other := net.Pipe()
 		peers <- peer{other, lifetime}
 		return NewSession(conn, Runtime{
-			Stop:     func() { stopped.Add(1) },
+			Stop:     func() error { stopped.Add(1); return nil },
 			Attached: func(context.Context) bool { return attached.Load() },
 			Compact:  func(context.Context) error { compacted.Add(1); return nil },
 		}), nil
@@ -140,7 +141,7 @@ func TestAskAILeaseLapseEndsTheQuestionInFlightUnlessAWatchHoldsIt(t *testing.T)
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped atomic.Bool
 	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
-		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
+		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }}), nil
 	}, testJobs(t))
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
@@ -212,7 +213,7 @@ func TestAskAIStopEndsTheSessionAndItsQuestion(t *testing.T) {
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped atomic.Bool
 	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
-		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
+		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }}), nil
 	}, testJobs(t))
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
@@ -253,7 +254,7 @@ func TestAskAIStopCancelsAStartInProgress(t *testing.T) {
 		runner, peer := net.Pipe()
 		t.Cleanup(func() { peer.Close() })
 		go json.NewEncoder(peer).Encode(packet{Kind: Ready})
-		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
+		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }}), nil
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
@@ -280,7 +281,7 @@ func TestAskAISessionStopsAfterTheIdleLimitDespiteStatusPolls(t *testing.T) {
 	_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
 	stopped := make(chan struct{})
 	controller := NewController(ctx, 120*time.Millisecond, func(context.Context) (*Session, error) {
-		return NewSession(runner, Runtime{Stop: func() { close(stopped) }}), nil
+		return NewSession(runner, Runtime{Stop: func() error { close(stopped); return nil }}), nil
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
@@ -319,7 +320,7 @@ func TestAskAILeaseHeldByAnAttachedTerminalRunsFromTheDetach(t *testing.T) {
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped, attached atomic.Bool
 	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
-		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }, Attached: func(context.Context) bool { return attached.Load() }}), nil
+		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }, Attached: func(context.Context) bool { return attached.Load() }}), nil
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
@@ -349,5 +350,34 @@ func TestAskAILeaseHeldByAnAttachedTerminalRunsFromTheDetach(t *testing.T) {
 	lapse()
 	if !stopped.Load() {
 		t.Fatal("a detached session outlived its lease")
+	}
+}
+
+// A stop the runtime could not finish is said, and New conversation, which
+// retires the surviving session, is the way on.
+func TestAskAIStopThatFailsSaysSoAndLeavesResetToRetireIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	starts := make(chan bool, 2)
+	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+		starts <- Resetting(start)
+		runner, peer := net.Pipe()
+		t.Cleanup(func() { peer.Close() })
+		go json.NewEncoder(peer).Encode(packet{Kind: Ready})
+		return NewSession(runner, Runtime{Stop: func() error { return errors.New("kill-server refused") }}), nil
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, Request{Action: Open})
+	<-starts
+	awaitAskAIState(t, ctx, controller, Ready)
+	got := controller.Dispatch(ctx, Request{Action: Stop})
+	if got.State != Failed || !strings.Contains(got.Message, "did not stop cleanly") || strings.Contains(got.Message, "kill-server") {
+		t.Fatalf("a stop that failed = %+v", got)
+	}
+	if got := controller.Dispatch(ctx, Request{Action: Reset}); got.State != Starting {
+		t.Fatalf("reset after a failed stop = %+v", got)
+	}
+	if retire := <-starts; !retire {
+		t.Fatal("reset after a failed stop did not retire the surviving session")
 	}
 }

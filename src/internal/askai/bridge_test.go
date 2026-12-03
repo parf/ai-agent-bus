@@ -73,7 +73,7 @@ func answerOne(t *testing.T, s *Session, channel net.Conn) {
 func TestAskAIBridgeAcceptsAReconnectAfterTheChannelRestarts(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
@@ -94,7 +94,7 @@ func TestAskAIBridgeAcceptsAReconnectAfterTheChannelRestarts(t *testing.T) {
 func TestAskAIBridgeRefusesASecondConnectionWhileOneIsLive(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
@@ -115,7 +115,7 @@ func TestAskAIBridgeRefusesASecondConnectionWhileOneIsLive(t *testing.T) {
 func TestAskAIBridgeSessionEndsWhenTheBridgeCloses(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }})
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestAskAIBridgeSessionEndsWhenTheBridgeCloses(t *testing.T) {
 func TestAskAIBridgeSessionFailsWithTheRuntimesRefusal(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: "unavailable", Text: "Sign in to Codex.", Login: "Sign-in required"}); err != nil {
@@ -144,7 +144,7 @@ func TestAskAIBridgeSessionFailsWithTheRuntimesRefusal(t *testing.T) {
 func TestAskAIBridgeSessionFailsWhenNoChannelReturns(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 50 * time.Millisecond})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }, Reconnect: 50 * time.Millisecond})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
@@ -173,7 +173,7 @@ func (c lateEOF) Read(b []byte) (int, error) {
 func TestAskAIBridgeAcceptsAnImmediateRedialBeforeTheOldEndIsRead(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(lateEOF{first, 300 * time.Millisecond}, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	s := NewSession(lateEOF{first, 300 * time.Millisecond}, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
@@ -192,7 +192,7 @@ func TestAskAIBridgeAcceptsAnImmediateRedialBeforeTheOldEndIsRead(t *testing.T) 
 func TestAskAIBridgeSessionFailsWhenTheReplacementNeverSaysReady(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 100 * time.Millisecond})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }, Reconnect: 100 * time.Millisecond})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
@@ -208,7 +208,7 @@ func TestAskAIBridgeSessionFailsWhenTheReplacementNeverSaysReady(t *testing.T) {
 func TestAskAIBridgeOutageDeadlineSurvivesFailedHandshakes(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 200 * time.Millisecond})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }, Reconnect: 200 * time.Millisecond})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
@@ -245,7 +245,7 @@ func TestAskAIBridgeOutageDeadlineSurvivesFailedHandshakes(t *testing.T) {
 func TestAskAIBridgeOutageEndsWhenTheChannelIsReadyAgain(t *testing.T) {
 	bridge := newTestBridge()
 	first, channel := net.Pipe()
-	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 100 * time.Millisecond})
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() error { close(bridge.closed); return nil }, Reconnect: 100 * time.Millisecond})
 	defer s.Close()
 	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
 	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {

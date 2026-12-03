@@ -57,8 +57,9 @@ type packet struct {
 type Runtime struct {
 	// Name is empty for the original Claude channel, which reads its own
 	// transcript. Native adapters stream events over the same bridge.
-	Name     string
-	Stop     func()
+	Name string
+	// Stop ends the runtime; an error means it may still be running.
+	Stop     func() error
 	Attached func(context.Context) bool
 	Compact  func(context.Context) error
 	Preview  func(string) func(context.Context, func(string))
@@ -144,15 +145,17 @@ func (s *Session) runtimeName() string {
 	return s.runtime.Name
 }
 
-func (s *Session) Close() {
+// Close ends the session and returns the runtime's stop error, if any.
+func (s *Session) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	conn := s.conn
 	s.mu.Unlock()
 	_ = conn.Close()
 	if s.runtime.Stop != nil {
-		s.runtime.Stop()
+		return s.runtime.Stop()
 	}
+	return nil
 }
 
 func (s *Session) busy() bool {

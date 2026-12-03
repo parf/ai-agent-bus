@@ -276,8 +276,10 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 
 // A start whose record cannot be written is no session: its own server stops,
 // its socket goes, and the caller gets the error.
-func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
-	tmux := unconfinedTmux(t)
+// sleepingLauncher is a launcher session's options with a stand-in that
+// only sleeps, in a fresh scratch directory: run holds the sockets.
+func sleepingLauncher(t *testing.T, tmux string) (opts LauncherOptions, run string) {
+	t.Helper()
 	dir := testScratch(t)
 	home, run := filepath.Join(dir, "home"), filepath.Join(dir, "run")
 	for _, path := range []string{home, run} {
@@ -294,10 +296,27 @@ func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	opts := LauncherOptions{Command: []string{launcher, "launcher", "claude"}, Env: []string{"HOME=" + home, "PATH=/usr/bin:/bin"},
+	t.Cleanup(func() { listener.Close() })
+	return LauncherOptions{Command: []string{launcher, "launcher", "claude"}, Env: []string{"HOME=" + home, "PATH=/usr/bin:/bin"},
 		BusAddress: filepath.Join(run, "user-pat.sock"), BridgeSocket: bridge, TmuxPath: tmux, TmuxSocket: filepath.Join(run, "tmux.sock"),
-		TmuxSession: "launcher-test", WorkDir: home}
+		TmuxSession: "launcher-test", WorkDir: home}, run
+}
+
+// refusingTmux is a tmux that refuses kill-server, as one whose server will
+// not stop does, and runs everything else on the real one.
+func refusingTmux(t *testing.T, tmux string) string {
+	t.Helper()
+	path := filepath.Join(testScratch(t), "tmux")
+	script := "#!/bin/sh\nfor a; do [ \"$a\" = kill-server ] && { echo 'kill-server refused' >&2; exit 1; }; done\nexec '" + tmux + "' \"$@\"\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
+	tmux := unconfinedTmux(t)
+	opts, run := sleepingLauncher(t, tmux)
 	// The fixed name becomes a directory between the start and its record.
 	t.Cleanup(func() { beforeRecord = func(LauncherOptions) {} })
 	beforeRecord = func(o LauncherOptions) {
@@ -326,5 +345,60 @@ func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
 	}
 	if links, _ := filepath.Glob(filepath.Join(run, ".tmux-link-*")); len(links) != 0 {
 		t.Errorf("the start left its link: %q", links)
+	}
+}
+
+// A server that will not stop keeps its socket, and its record while it has
+// one, and the stop's error reaches the caller: a later start refuses it, and
+// Reset can retire it.
+func TestLauncherServerThatDoesNotStopKeepsItsSocketAndRecord(t *testing.T) {
+	tmux := unconfinedTmux(t)
+	refusing := refusingTmux(t, tmux)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	alive := func(socket string) bool {
+		return exec.Command(tmux, "-f", "/dev/null", "-S", socket, "has-session").Run() == nil
+	}
+
+	// The record fails and the server will not stop.
+	opts, run := sleepingLauncher(t, refusing)
+	t.Cleanup(func() { beforeRecord = func(LauncherOptions) {} })
+	beforeRecord = func(o LauncherOptions) {
+		if err := os.MkdirAll(filepath.Join(o.TmuxSocket, "in-the-way"), 0700); err != nil {
+			t.Error(err)
+		}
+	}
+	_, err := launchLauncher(ctx, opts, os.Geteuid())
+	beforeRecord = func(LauncherOptions) {}
+	sockets, _ := filepath.Glob(filepath.Join(run, "tmux-*.sock"))
+	for _, socket := range sockets {
+		t.Cleanup(func() { exec.Command(tmux, "-S", socket, "kill-server").Run() })
+	}
+	if err == nil || !strings.Contains(err.Error(), "is still running") || !strings.Contains(err.Error(), "kill-server refused") {
+		t.Fatalf("a start whose record failed and whose server did not stop = %v", err)
+	}
+	if len(sockets) != 1 || !alive(sockets[0]) || !strings.Contains(err.Error(), sockets[0]) {
+		t.Fatalf("the running server's socket %q is gone or unnamed in %v", sockets, err)
+	}
+
+	// The session's end: the server will not stop.
+	opts, _ = sleepingLauncher(t, refusing)
+	process, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := process.Socket()
+	t.Cleanup(func() { exec.Command(tmux, "-S", own, "kill-server").Run() })
+	if err := process.Close(); err == nil || !strings.Contains(err.Error(), "kill-server refused") {
+		t.Fatalf("closing a session whose server did not stop = %v", err)
+	}
+	if target, err := os.Readlink(opts.TmuxSocket); err != nil || target != own || !alive(own) {
+		t.Fatalf("the record %q (%v) of the running server %s is gone", target, err, own)
+	}
+	if again, err := launchLauncher(ctx, opts, os.Geteuid()); !errors.Is(err, ErrSessionRunning) {
+		if err == nil {
+			again.Close()
+		}
+		t.Fatalf("a start beside the server that did not stop = %v, want %v", err, ErrSessionRunning)
 	}
 }

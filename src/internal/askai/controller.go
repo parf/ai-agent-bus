@@ -62,16 +62,24 @@ func (c *Controller) Close() {
 	c.work.Wait()
 }
 
-func (c *Controller) stop() {
+// stop ends the session and returns its stop error: the runtime may still
+// be running, and its own record lets Reset retire it.
+func (c *Controller) stop() error {
 	if c.startCancel != nil {
 		c.startCancel()
 		c.startCancel = nil
 	}
+	var err error
 	if c.session != nil {
-		c.session.Close()
+		err = c.session.Close()
 		c.session = nil
 	}
+	return err
 }
+
+// stopFailed is what a person sees when the runtime did not stop; the
+// runner logs the cause.
+const stopFailed = " The session did not stop cleanly and may still be running: New conversation retires it."
 
 type resetting struct{}
 
@@ -317,7 +325,10 @@ func (c *Controller) end(reason string) {
 		c.jobs.update(c.activeJob, Interrupted, reason)
 	}
 	c.active, c.activeJob = false, ""
-	c.stop()
+	err := c.stop()
 	c.starting = false
+	if err != nil {
+		reason += stopFailed
+	}
 	c.last = Failure(reason)
 }

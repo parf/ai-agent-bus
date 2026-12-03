@@ -470,16 +470,17 @@ func shortAskAIBase(t *testing.T) string {
 }
 
 type fakeLauncherProcess struct {
-	done   chan struct{}
-	once   sync.Once
-	closed atomic.Bool
+	done     chan struct{}
+	once     sync.Once
+	closed   atomic.Bool
+	closeErr error // a server that did not stop
 }
 
 func (p *fakeLauncherProcess) Done() <-chan struct{} { return p.done }
 func (p *fakeLauncherProcess) Socket() string        { return "" }
 func (p *fakeLauncherProcess) Close() error {
 	p.once.Do(func() { p.closed.Store(true); close(p.done) })
-	return nil
+	return p.closeErr
 }
 
 // A channel's end of the bridge: dial, say ready, and report whether the runner kept it.
@@ -655,5 +656,36 @@ func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 			t.Fatalf("%s never started", c.action)
 		}
 		waitAskAIState(t, controller, askai.Failed)
+	}
+}
+
+// The runner's stop passes the launcher's stop error on, so the person is told
+// the session may still be running.
+func TestAskAILauncherStopSaysWhenTheServerDidNotStop(t *testing.T) {
+	base := shortAskAIBase(t)
+	uid := os.Geteuid()
+	place := askAIPlace{base: base, job: "st-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	proc := &fakeLauncherProcess{done: make(chan struct{}), closeErr: errors.New("kill-server refused")}
+	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+		go func() {
+			if conn, err := net.Dial("unix", opts.BridgeSocket); err == nil {
+				_ = json.NewEncoder(conn).Encode(map[string]string{"kind": "ready"})
+				<-proc.done
+				conn.Close()
+			}
+		}()
+		return proc, nil
+	}
+	peer := func(*net.UnixConn) (int, error) { return uid, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, WorkDir: base}, base, launch, peer)
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	waitAskAIState(t, controller, askai.Ready)
+	if got := controller.Dispatch(ctx, askai.Request{Action: askai.Stop}); !proc.closed.Load() || !strings.Contains(got.Message, "did not stop cleanly") {
+		t.Fatalf("stop over a server that did not stop = %+v", got)
 	}
 }
