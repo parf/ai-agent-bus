@@ -64,6 +64,23 @@ log=$LOGS/$(date +%Y%m%d-%H%M%S)-${id//\//_}.log
 receipt() { echo "gate ${1}: ${id} ${branch} — ${2}"; exit 0; }
 g() { git -C "$WT" "$@"; }
 
+# J ids are reserved by commits on local branches, including main. Read
+# their tips once and search Plans and team Markdown for reserved ids.
+next_quarantine_j() {
+  local tips matches rc=0
+  local -a refs
+  tips=$(g for-each-ref --format='%(objectname)' refs/heads/) || return 1
+  [[ -n $tips ]] || return 1
+  mapfile -t refs <<<"$tips"
+  matches=$(g grep --no-color -I -h -o -w -E 'J[0-9]+' "${refs[@]}" -- \
+    ':(glob)Plans/**/*.md' ':(glob).ai-team/**/*.md') || rc=$?
+  case $rc in
+    0|1) ;;
+    *) printf 'git grep for quarantine J ids failed (exit %s)\n' "$rc" >&2; return "$rc" ;;
+  esac
+  printf '%s' "$matches" | python3 -c 'import sys; print(max((int(line[1:]) for line in sys.stdin), default=0) + 1)'
+}
+
 [[ -n ${branch:-} ]] || { echo "gate refused: empty body; send '<branch> [T-n] [stable -- line]'"; exit 0; }
 ((bump)) && receipt refused "bump is retired: #ab-ceo bumps at deploy"
 ((!stable)) && [[ -n $note ]] && receipt refused "'-- line' goes only with stable: the changelog is written at deploy"
@@ -187,9 +204,14 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
 
   local ver="no bump" opened=""
   if ((tries > 1)); then
-    # Re-read main right before the commit: the J numbers follow its highest one.
+    # Re-read main and allocate from the current local branch tips before filing.
     [[ $(git -C "$REPO" rev-parse main) == "$base" ]] || return 2
-    opened=$(cd "$WT" && python3 -B src/smoke-quarantine.py apply "$first" "$branch" 2>>"$log") \
+    local first_j alloc_rc
+    first_j=$(next_quarantine_j 2>>"$log") || {
+      alloc_rc=$?
+      receipt failed "cannot allocate a quarantine J id (exit $alloc_rc; log $log)"
+    }
+    opened=$(cd "$WT" && python3 -B src/smoke-quarantine.py apply "$first" "$branch" "$first_j" 2>>"$log") \
       || receipt failed "quarantine helper failed after a green rerun (log $log, first run $first)"
     g add -- src/smoke-map.json Plans/issues >>"$log" 2>&1
     g commit -q -m "$(head -n 1 <<<"$opened")" -m "The gate's first normal run of $branch failed and its rerun passed (J120); first run: $first" >>"$log" 2>&1 \
