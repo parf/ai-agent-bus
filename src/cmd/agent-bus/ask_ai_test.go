@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -66,5 +67,42 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 				t.Fatalf("a starting runtime needs one open and one status call, got %d", calls)
 			}
 		})
+	}
+}
+
+func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
+	never := func(int, string) (string, error) { t.Error("Linux looked for a macOS tmux"); return "", nil }
+	noTemp := func(int) (string, error) { t.Error("Linux asked for a macOS temp directory"); return "", nil }
+	got, err := askAITerminalFor("linux", 1001, "/opt/bin", never, noTemp)
+	if want := (askAITerminal{"/usr/bin/tmux", "/run/user/1001/agent-bus-ask-ai/tmux.sock", "Linux host"}); err != nil || got != want {
+		t.Errorf("the Linux attach changed: %+v, %v", got, err)
+	}
+	tmux := func(uid int, path string) (string, error) {
+		if uid != 501 || path != "/opt/homebrew/bin:/usr/bin" {
+			t.Errorf("tmux lookup for user %d on %q", uid, path)
+		}
+		return "/opt/homebrew/Cellar/tmux/3.5/bin/tmux", nil
+	}
+	temp := func(int) (string, error) { return "/private/var/folders/zz/pat/T", nil }
+	got, err = askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, temp)
+	if want := (askAITerminal{"/opt/homebrew/Cellar/tmux/3.5/bin/tmux", "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock", "Mac"}); err != nil || got != want {
+		t.Errorf("the macOS attach = %+v, %v", got, err)
+	}
+	// The same socket the runner binds from the same directory.
+	if got.socket != askai.TmuxSocketIn("/private/var/folders/zz/pat/T") {
+		t.Error("the CLI and the runner disagree on the session's socket")
+	}
+	missing := func(int, string) (string, error) {
+		return "", errors.New("Ask AI requires tmux, and none is installed. Install it, for example with `brew install tmux`, then try again.")
+	}
+	if _, err := askAITerminalFor("darwin", 501, "", missing, temp); err == nil || !strings.Contains(err.Error(), "requires tmux") || !strings.Contains(err.Error(), "brew install tmux") {
+		t.Errorf("a Mac with no tmux was not refused by name with the install hint: %v", err)
+	}
+	unsafe := func(int) (string, error) { return "", errors.New("directory is group- or other-writable") }
+	if _, err := askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, unsafe); err == nil || !strings.Contains(err.Error(), "private macOS temporary directory") {
+		t.Errorf("an unusable temp directory was not refused by name: %v", err)
+	}
+	if _, err := askAITerminalFor("windows", 1, "", never, noTemp); err == nil || err.Error() != askai.DisabledMessage {
+		t.Errorf("a system with no Ask AI session did not answer that it is off: %v", err)
 	}
 }

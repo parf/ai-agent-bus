@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -25,15 +26,17 @@ func askAICLI(args []string) error {
 	if len(pos) != 0 {
 		return errors.New("cli takes no arguments")
 	}
-	if runtime.GOOS != "linux" {
-		return errors.New(askai.DisabledMessage)
-	}
 	account, err := user.Current()
 	if err != nil {
 		return fmt.Errorf("look up the local login: %w", err)
 	}
+	// A Mac without tmux is told so before anything is asked of the runner.
+	terminal, err := askAITerminalFor(runtime.GOOS, os.Getuid(), os.Getenv("PATH"), askai.MacTmux, api.DarwinUserTempDir)
+	if err != nil {
+		return err
+	}
 	if err := requireLocalAccount(); err != nil {
-		return errors.New("run agent-bus cli on your user-account runner's Linux host, using your local account socket")
+		return errors.New("run agent-bus cli on your user-account runner's " + terminal.host + ", using your local account socket")
 	}
 
 	const wait = 45 * time.Second
@@ -64,10 +67,34 @@ func askAICLI(args []string) error {
 	if err := openAskAI(ctx, person, name, wait); err != nil {
 		return err
 	}
-	cmd := exec.Command("/usr/bin/tmux", "-f", "/dev/null", "-S", askai.TmuxSocket(os.Getuid()), "attach-session", "-t", "="+askai.TmuxSession)
+	cmd := exec.Command(terminal.tmux, "-f", "/dev/null", "-S", terminal.socket, "attach-session", "-t", "="+askai.TmuxSession)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + account.HomeDir, "TERM=" + os.Getenv("TERM"), "LANG=" + os.Getenv("LANG")}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// Where the person's session waits to be attached. The runner derives the
+// same socket from the same directory, and on macOS finds the same tmux.
+type askAITerminal struct {
+	tmux, socket, host string
+}
+
+func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
+	switch goos {
+	case "linux":
+		return askAITerminal{tmux: "/usr/bin/tmux", socket: askai.TmuxSocket(uid), host: "Linux host"}, nil
+	case "darwin":
+		tmux, err := macTmux(uid, path)
+		if err != nil {
+			return askAITerminal{}, err
+		}
+		base, err := macTemp(uid)
+		if err != nil {
+			return askAITerminal{}, fmt.Errorf("agent-bus cli requires your private macOS temporary directory, and it is not usable: %w", err)
+		}
+		return askAITerminal{tmux: tmux, socket: askai.TmuxSocketIn(base), host: "Mac"}, nil
+	}
+	return askAITerminal{}, errors.New(askai.DisabledMessage)
 }
 
 func openAskAI(ctx context.Context, person, runner string, wait time.Duration) error {
