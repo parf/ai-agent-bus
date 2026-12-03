@@ -11,12 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/api"
 )
 
 // A test run from a launcher session's shell would otherwise hand every CLI it
 // starts that session's identity and bus, whatever address the test set.
 func init() {
+	api.BlockHostSocketsForTests()
 	if os.Getenv("AB_SESSION_FILE_FIXTURE") != "1" {
 		os.Unsetenv("AGENT_BUS_SESSION_FILE")
 	}
@@ -117,7 +121,28 @@ func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 // only a token in the file, the CLI finds its bus as if no address were set
 // (here a socket under XDG_RUNTIME_DIR), not at the env's old AGENT_BUS_ADDR.
 func TestASessionFileWithoutAnAddressDropsTheEnvironmentsAddressAndPin(t *testing.T) {
-	runtime := t.TempDir()
+	// A test's umask is process-wide. Keep it through fixture creation
+	// in this serial test and restore it before starting the child.
+	previous := syscall.Umask(0o002)
+	defer syscall.Umask(previous)
+	// Keep the socket path within BSD's shorter sun_path limit and avoid
+	// symlinked ancestors such as /tmp on macOS.
+	base, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp, err := os.MkdirTemp(base, "ab-session-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(temp) })
+	runtime := filepath.Join(temp, "xdg")
+	if err := os.Mkdir(runtime, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(runtime, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(runtime, "agent-bus"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +150,7 @@ func TestASessionFileWithoutAnAddressDropsTheEnvironmentsAddressAndPin(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	syscall.Umask(previous)
 	found := &seenTokens{}
 	local := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/identity" {
@@ -145,7 +171,7 @@ func TestASessionFileWithoutAnAddressDropsTheEnvironmentsAddressAndPin(t *testin
 		map[string]string{"AGENT_BUS_SESSION_FILE": file, "XDG_RUNTIME_DIR": runtime,
 			"AGENT_BUS_TLS_FINGERPRINT": "sha256:stale", "AGENT_BUS_NAME": "#claude/old@h"})
 	if err != nil {
-		t.Fatalf("status failed: %v\n%s", err, out)
+		t.Fatalf("the private XDG fixture must be selected under umask 002: %v\n%s", err, out)
 	}
 	stale.Lock()
 	defer stale.Unlock()

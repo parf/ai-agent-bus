@@ -329,6 +329,9 @@ func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (s
 const socketProbeTimeout = 200 * time.Millisecond
 
 func probeSocket(path string, uid int, systemAccount string, hasToken bool) error {
+	if err := checkHostTestSocket(path); err != nil {
+		return err
+	}
 	stat := os.Stat
 	if hasToken {
 		stat = os.Lstat // Never follow a shared socket name to another listener.

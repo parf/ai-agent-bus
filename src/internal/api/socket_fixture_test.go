@@ -1,12 +1,68 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func init() { BlockHostSocketsForTests() }
+
+func TestHostSocketGuardBlocksDiscoveryAndExplicitDial(t *testing.T) {
+	for _, path := range []string{linuxRuntimeDir, darwinRuntimeDir, "/var/run/agent-bus"} {
+		if err := checkHostTestSocket(filepath.Join(path, sharedSocket)); !errors.Is(err, errHostTestSocket) {
+			t.Errorf("installed path %s must be blocked, got %v", path, err)
+		}
+	}
+
+	// Exercise both live dial paths with a disposable listener posing as
+	// the original XDG daemon. Installed path checks above never dial.
+	xdg := shortSocketDir(t)
+	dir := filepath.Join(xdg, "agent-bus")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, sharedSocket)
+	listener, err := listenTestUnix(t, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	alias := filepath.Join(xdg, "socket-alias")
+	if err := os.Symlink(socket, alias); err != nil {
+		t.Fatal(err)
+	}
+	blocked := hostSocketTestDirs(xdg)
+	saved := hostTestSocketDirs.Swap(&blocked)
+	t.Cleanup(func() { hostTestSocketDirs.Store(saved) })
+
+	if _, err := discoverSocket([]SocketDir{{Path: dir}}, "", true, os.Getuid()); err == nil || !strings.Contains(err.Error(), errHostTestSocket.Error()) {
+		t.Errorf("discovery must report the guarded XDG socket, got %v", err)
+	}
+	for _, path := range []string{socket, alias} {
+		client, base := Dial(path)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/status", nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		cancel()
+		if !errors.Is(err, errHostTestSocket) {
+			t.Errorf("explicit dial %s must report the protected XDG socket, got %v", path, err)
+		}
+	}
+}
 
 // Socket fixtures cannot inherit TMPDIR: deep checkouts exceed sun_path.
 func shortSocketDir(t *testing.T) string {

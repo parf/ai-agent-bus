@@ -14,6 +14,8 @@ import (
 	"github.com/parf/ai-agent-bus/internal/api"
 )
 
+func init() { api.BlockHostSocketsForTests() }
+
 func TestRotateWithAKeyRotatesAfterTheProof(t *testing.T) {
 	log := daemon(t, `"agent-bus"`)
 	key, _ := keygen(t)

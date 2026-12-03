@@ -51,6 +51,9 @@ func Dial(addr string) (*http.Client, string) {
 	client.Transport = &http.Transport{
 		IdleConnTimeout: 90 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if err := checkHostTestSocket(addr); err != nil {
+				return nil, err
+			}
 			c, err := (&net.Dialer{}).DialContext(ctx, "unix", addr)
 			if err != nil {
 				return nil, fmt.Errorf("no daemon found at %s: %w", addr, err)
