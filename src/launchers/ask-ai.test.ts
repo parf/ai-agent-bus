@@ -12,7 +12,7 @@ const root = resolve(import.meta.dir, "../plugin");
 const session = "11111111-1111-4111-8111-111111111111";
 
 // Within a bounded wait, or undefined: a channel that never connects fails an
-// assertion, not the test's timeout.
+// assertion, not the test's timeout, which each such test sets well above it.
 const within = <T>(work: Promise<T>, ms = 5000) =>
   Promise.race([work, new Promise<undefined>(done => setTimeout(done, ms))]);
 
@@ -67,12 +67,12 @@ test("an Ask AI start's channel connects to the runner's bridge from a checkout"
   const server = manifest.mcpServers["agent-bus"];
   await servesTheBridge([server.command === "bun" ? process.execPath : server.command,
     ...server.args.map((a: string) => a.replaceAll("${CLAUDE_PLUGIN_ROOT}", root))], false);
-});
+}, 20_000);
 
 // A release's plugin runs `agent-bus-mcp channel`, which switches on the variable.
 test("an Ask AI start's channel connects to the runner's bridge from a release", async () => {
   await servesTheBridge([process.execPath, resolve(import.meta.dir, "../ts-main.ts"), "mcp", "channel"], true);
-});
+}, 20_000);
 
 test("an Ask AI start is refused where it cannot be served", () => {
   expect(askAIStart("claude", undefined, undefined)).toBeUndefined();
@@ -102,4 +102,116 @@ test("an Ask AI start without a bus fails instead of starting a plain session", 
     expect(await new Response(proc.stderr).text()).toContain("an Ask AI start needs the bus");
     expect(await Bun.file(calls).exists()).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 30_000);
+
+// The real launcher, end to end: a scratch bus that knows one owner, and a
+// stand-in Claude that starts the plugin's channel from the environment it
+// inherited, as Claude does. What reaches the bridge, and what the session
+// sees, is the launcher's own doing.
+import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
+
+const callerToken = "caller-token-must-not-reach-the-session";
+// The face environment ab-claude hands a session (launcher.ts faceEnv), and nothing else of the bus's.
+const sessionKeys = new Set(["AGENT_BUS_SESSION_ID", "AGENT_BUS_NAME", "AGENT_BUS_TOKEN", "AGENT_BUS_RUNTIME", "AGENT_BUS_DESCR",
+  "AGENT_BUS_CWD", "AGENT_BUS_PUSH", "AGENT_BUS_ADDR", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_MCP_ENTRY", "AGENT_BUS_CONTROL_ADDR",
+  "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_ASK_AI_BRIDGE"]);
+
+function scratchBus() {
+  const records = new Map<string, Record<string, unknown>>();
+  const tokens = new Map<string, string>([[callerToken, "owner@test"]]);
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const url = new URL(req.url), you = tokens.get(req.headers.get("x-agent-bus-token") ?? "");
+    if (url.pathname === "/identity") return Response.json({ protocol: CLIENT_PROTOCOL, protocol_min: CLIENT_PROTOCOL });
+    if (!you) return Response.json({ error: "unknown token" }, { status: 401 });
+    const body: any = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+    switch (url.pathname) {
+      case "/status": return Response.json({ you, realm: "test" });
+      case "/ls": return Response.json([...records.values()]);
+      case "/register": records.set(body.name, { ...records.get(body.name), ...body, owner: "owner@test" }); return Response.json(records.get(body.name));
+      case "/unregister": records.delete(body.name); return Response.json(null);
+      case "/token": { const t = "session-token-" + tokens.size; tokens.set(t, body.name); return Response.json({ token: t }); }
+    }
+    return Response.json({ error: `no ${url.pathname} in the scratch bus` }, { status: 404 });
+  } });
+  return { server, addr: `http://127.0.0.1:${server.port}` };
+}
+
+// Claude as the launcher runs it: the plugin setup it answers, then the
+// session, which records what it was given and, asked to, starts the channel.
+const standIn = (record: string) => `#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "plugin") {
+  const plugins = (process.env.CLAUDE_CONFIG_DIR || process.env.HOME + "/.claude") + "/plugins";
+  mkdirSync(plugins, { recursive: true });
+  if (args[1] === "marketplace") writeFileSync(plugins + "/known_marketplaces.json", JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: args[3] } } }));
+  else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
+  process.exit(0);
+}
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_") || k === "CLAUDE_CONFIG_DIR"));
+writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args, env }));
+if (!process.env.TEST_START_CHANNEL) process.exit(0);
+const root = ${JSON.stringify(root)};
+const server = (await Bun.file(root + "/.claude-plugin/plugin.json").json()).mcpServers["agent-bus"];
+const channel = Bun.spawn([server.command === "bun" ? process.execPath : server.command, ...server.args.map(a => a.replaceAll("\${CLAUDE_PLUGIN_ROOT}", root))],
+  { env: { ...process.env, ...server.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+const send = (m) => { channel.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n"); channel.stdin.flush(); };
+send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "stand-in", version: "1" } } });
+const reader = channel.stdout.getReader();
+let seen = "";
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  seen += new TextDecoder().decode(value);
+  if (seen.includes('"id":1') && !seen.includes('"id":2')) { send({ method: "notifications/initialized" }); send({ id: 2, method: "tools/list" }); seen = seen.replace('"id":1', ""); }
+  if (seen.includes('"id":2')) break;
+}
+channel.kill();
+process.exit(0);
+`;
+
+async function launch(dir: string, bus: string, bridge: string | undefined) {
+  const record = join(dir, "claude.json"), claude = join(dir, "claude"), work = join(dir, "work");
+  mkdirSync(work, { recursive: true });
+  writeFileSync(claude, standIn(record), { mode: 0o700 });
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
+  Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
+    AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
+  if (bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
+  const code = await within(proc.exited, 20_000);
+  if (code !== 0) { proc.kill("SIGKILL"); console.log(await new Response(proc.stderr).text()); }
+  expect(code).toBe(0);
+  return (await Bun.file(record).json()) as { args: string[]; env: Record<string, string> };
+}
+
+test("ab-claude's Ask AI start reaches the runner's bridge through the real launcher, with only the session's own bus environment", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "launch-"));
+  const bus = scratchBus();
+  const bridge = join(dir, "bridge.sock");
+  const listener = createServer().listen(bridge);
+  try {
+    await once(listener, "listening");
+    const rows = once(listener, "connection").then(([s]) => createInterface({ input: s as Socket })[Symbol.asyncIterator]().next());
+    const ran = launch(join(dir, "ask"), bus.addr, bridge);
+    const ready = await within(rows, 20_000);
+    expect(ready && JSON.parse(ready.value!)).toEqual({ kind: "ready" });
+    const { args, env } = await ran;
+    expect(args.slice(args.indexOf("--session-id"), args.indexOf("--session-id") + 2)).toEqual(["--session-id", session]);
+    expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAITools.join(","));
+    expect(env.AGENT_BUS_ASK_AI_BRIDGE).toBe(bridge);
+    expect(env.AGENT_BUS_TOKEN).not.toBe(callerToken);
+    expect(env.AGENT_BUS_SESSION_ID).toBe(session);
+    expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(Object.keys(env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
+
+    // An ordinary start is unchanged: the bus face, the bus tools, no bridge.
+    const plain = await launch(join(dir, "plain"), bus.addr, undefined);
+    expect(plain.env.AGENT_BUS_ASK_AI_BRIDGE).toBeUndefined();
+    expect(plain.env.AGENT_BUS_MCP_ENTRY).toEndWith("/mcp/server.ts");
+    expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
+    expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
+    expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
+  } finally { listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
