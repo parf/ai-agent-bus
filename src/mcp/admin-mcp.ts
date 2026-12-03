@@ -13,7 +13,6 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { aiOffered, capabilities, type Capability } from "../web/capability-list.ts";
-import { defaultSocket } from "../web/config.ts";
 import { callAgent } from "../web/agent-call.ts";
 import { Daemon, Refusal, type CallOptions } from "../web/daemon.ts";
 import { version } from "./version.ts";
@@ -154,8 +153,11 @@ export function makeAdminHandler(daemon: Daemon, bound: { hostname: string; port
     const bus: Bus = (method, path, o = {}) => daemon.call(method, path, { ...o, cred: token });
     try {
       // Every token the daemon does not accept, absent, wrong or revoked,
-      // is refused here, before any MCP message is read.
-      await bus("GET", "/status", { timeoutMs: 5000 });
+      // is refused here, before any MCP message is read. The daemon address
+      // demands a token (daemonAddress, demandsToken), so the caller the
+      // answer names is the token's own.
+      const st = await bus<{ you?: unknown }>("GET", "/status", { timeoutMs: 5000 });
+      if (typeof st?.you !== "string" || !st.you) return refuse(502, "the daemon's status names no caller");
     } catch (e) {
       if (e instanceof Refusal && e.status === 401) return refuse(401, "the daemon does not accept that token", { "WWW-Authenticate": "Bearer" });
       return refuse(502, "the daemon did not answer");
@@ -179,6 +181,26 @@ export function makeAdminHandler(daemon: Daemon, bound: { hostname: string; port
   };
 }
 
+/** The shared socket, which takes each request's own token. */
+export const SHARED_SOCKET = "/run/agent-bus/bus.sock";
+
+/** The daemon address: the shared socket or a daemon listener over HTTP(S),
+ *  where a request is its token's caller. An account's own socket answers as
+ *  its account whatever token is sent (docs/02-access.md#local-socket), so it
+ *  would lend that account's rights to any token: it is never used. */
+export function daemonAddress(addr: string | undefined): string {
+  const a = addr || SHARED_SOCKET;
+  if (a === SHARED_SOCKET || /^https?:\/\//.test(a)) return a;
+  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${SHARED_SOCKET} or a daemon listener's http(s) address, where every request carries its own token; an account socket answers as its account`);
+}
+
+/** Whether the daemon refuses a request with no token, as a token-taking
+ *  listener does; one that answers it speaks for a socket's account. */
+export async function demandsToken(daemon: Daemon): Promise<boolean> {
+  try { await daemon.call("GET", "/status", { timeoutMs: 5000 }); return false; }
+  catch (e) { if (e instanceof Refusal && e.status === 401) return true; throw e; }
+}
+
 /** Where to listen and which daemon to use: loopback unless TLS, which AM5 brings. */
 export function adminConfig(env: NodeJS.ProcessEnv = process.env) {
   const addr = env.AGENT_BUS_ADMIN_MCP_ADDR || "127.0.0.1:6782";
@@ -186,7 +208,7 @@ export function adminConfig(env: NodeJS.ProcessEnv = process.env) {
   if (!m) throw new Error(`AGENT_BUS_ADMIN_MCP_ADDR=${addr}: give host:port`);
   const hostname = m[1]!.replace(/^\[|\]$/g, "");
   if (!loopback(hostname)) throw new Error(`AGENT_BUS_ADMIN_MCP_ADDR=${addr}: the admin MCP listens only on loopback until it serves TLS`);
-  const daemon = env.AGENT_BUS_ADDR || defaultSocket(env);
+  const daemon = daemonAddress(env.AGENT_BUS_ADDR);
   return { hostname, port: Number(m[2]), daemon };
 }
 
@@ -202,6 +224,16 @@ export async function main(): Promise<void> {
     console.error(`agent-bus-admin-mcp: ${(e as Error).message}`);
     process.exit(2);
   }
-  const server = Bun.serve(serveOptions(cfg, new Daemon(cfg.daemon)));
+  const daemon = new Daemon(cfg.daemon);
+  let demanded: boolean;
+  try { demanded = await demandsToken(daemon); } catch {
+    console.error(`agent-bus-admin-mcp: the daemon at ${cfg.daemon} did not answer`);
+    process.exit(1);
+  }
+  if (!demanded) {
+    console.error(`agent-bus-admin-mcp: the daemon at ${cfg.daemon} answers without a token, as an account socket does; it would lend that account's rights to every caller`);
+    process.exit(2);
+  }
+  const server = Bun.serve(serveOptions(cfg, daemon));
   console.log(`agent-bus-admin-mcp ${version} listening on http://${server.hostname}:${server.port}${PATH} (daemon ${cfg.daemon})`);
 }
