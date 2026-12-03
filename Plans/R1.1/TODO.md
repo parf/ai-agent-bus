@@ -34,6 +34,10 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
 - ☐ MAC.3 Sandbox: [proposal](macos.md#mac3-sandbox); deferred, built only if the owner asks.
   - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
 
+## R1.1.1 Ask AI panel on macOS
+
+- ☐ MACP1 The Ask AI Web Face panel on macOS, the main R1.1.1 goal (owner, 2026-12-03). R1.1's S5 ships the CLI only; this adds the web job to the macOS setup so the panel works there. Plan and acceptance follow S5.
+
 ## R1.1.1 Batch AI operations
 
 Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)).

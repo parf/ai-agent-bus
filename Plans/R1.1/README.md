@@ -14,7 +14,8 @@
 
 After the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)):
 
-1. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#r111-batch-ai-operations)).
+1. Main goal: the Ask AI panel on macOS, in the Web Face, after the CLI-only [S5](ai-setup.md#s5-macos-session) of R1.1 (owner, 2026-12-03).
+2. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#r111-batch-ai-operations)).
 
 ## Planning
 
