@@ -58,7 +58,7 @@ func TestActivityIsFilteredAndSummed(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.t = localAt(10, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	closed, open := last(t, b, "alice@h", "#visible@h")
 	if want := (Counts{In: 3, Out: 1, Dropped: 1, Expired: 1, Refused: 1}); closed.Counts != want || !closed.At.Equal(localAt(10, 0)) {
 		t.Fatalf("10:00 of #visible@h: %s %+v, want %+v", closed.At, closed.Counts, want)
@@ -97,7 +97,7 @@ func TestActivitySurvivesARestart(t *testing.T) {
 	b.SetDaemonOwner("admin@h")
 	known(t, b, "alice@h")
 	b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#svc@h", Owner: "alice@h", Allow: []string{"*"}})
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#svc@h", Body: "one"})
 	b.Send(protocol.Envelope{From: "alice@h", To: "#svc@h", Body: "two"})
 	b.Refuse("auth")
@@ -106,7 +106,7 @@ func TestActivitySurvivesARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.t = localAt(12, 0)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.RecordRefusal("#svc@h")
 	b.Refuse("auth")
 	clock.t = localAt(12, 5) // the save is after 12:00; the tick put them there
@@ -246,7 +246,7 @@ func TestActivityGoesWithRemovalAndStaysWithTransfer(t *testing.T) {
 		b.Send(protocol.Envelope{From: "alice@h", To: name, Body: "x"})
 	}
 	clock.t = localAt(9, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	if err := b.FlushQueues(false); err != nil {
 		t.Fatal(err)
 	}

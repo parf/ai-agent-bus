@@ -323,7 +323,7 @@ func everyMinute(done <-chan struct{}, now func() time.Time, after func(time.Dur
 func onMinute(calls *callstats.History, bus *core.Bus) func(time.Time) {
 	return func(at time.Time) {
 		calls.Sample(at)
-		bus.TickActivity(at)
+		bus.Tick(at)
 	}
 }
 

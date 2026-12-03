@@ -48,15 +48,15 @@ func rows(t *testing.T, st *memory.State) map[string][]int {
 func TestABoundaryWritesOnlyTheDaysThatMoved(t *testing.T) {
 	clock := &testClock{dayAt(23, 23, 40)}
 	b, st := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "x"})
 	clock.t = dayAt(23, 23, 45)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	if r := rows(t, st); len(r) != 0 {
 		t.Fatalf("inside a slot the tick wrote %v", r)
 	}
 	clock.t = dayAt(23, 23, 50)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	r := rows(t, st)
 	if len(r["#busy@h"]) != 1 || r["#busy@h"][0] != 260923 {
 		t.Fatalf("after 23:50: %v", r)
@@ -67,7 +67,7 @@ func TestABoundaryWritesOnlyTheDaysThatMoved(t *testing.T) {
 	// The slot that closes at midnight belongs to the day before.
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "y"})
 	clock.t = dayAt(24, 0, 0)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	if r := rows(t, st); len(r["#busy@h"]) != 1 {
 		t.Fatalf("23:50 closing at midnight wrote %v", r)
 	}
@@ -82,15 +82,15 @@ func TestABoundaryWritesOnlyTheDaysThatMoved(t *testing.T) {
 func TestARangeReadsStoredDaysAndTheLiveRing(t *testing.T) {
 	clock := &testClock{dayAt(20, 10, 0)}
 	b, _ := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	for _, to := range []string{"#busy@h", "#private@h"} {
 		b.Send(protocol.Envelope{From: "alice@h", To: to, Body: "old"})
 	}
 	clock.t = dayAt(20, 10, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	// Four days on, the 20th is only in the store.
 	clock.t = dayAt(24, 9, 0)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "now"})
 	days, err := b.ActivityDays("alice@h", "", 260920, 260924)
 	if err != nil || len(days) != 5 {
@@ -127,11 +127,11 @@ func TestARangeReadsStoredDaysAndTheLiveRing(t *testing.T) {
 func TestTodayIsLoadedBackAtStart(t *testing.T) {
 	clock := &testClock{dayAt(24, 9, 0)}
 	b, st := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "x"})
 	b.Refuse("auth")
 	clock.t = dayAt(24, 9, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	saved := stored(t, b, st)
 	clock.t = dayAt(24, 11, 0)
 	back := New()
@@ -159,7 +159,7 @@ func TestOldDaysArePrunedOncePerDay(t *testing.T) {
 	keep := Oldest(260924)
 	old := keep.AddDays(-1)
 	st.SaveActivityDays([]ports.ActivityDay{{Date: int(old), Name: "#busy@h", Slots: []byte{1}}, {Date: int(keep), Name: "#busy@h", Slots: []byte{1}}})
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	r := rows(t, st)["#busy@h"]
 	if len(r) != 1 || r[0] != int(keep) {
 		t.Fatalf("after the day's first tick: %v, want only %d", r, keep)
@@ -179,10 +179,10 @@ func TestOldestKeepsFourHundredDaysTodayIncluded(t *testing.T) {
 func TestStartIgnoresTheDaysOfAnUnknownName(t *testing.T) {
 	clock := &testClock{dayAt(24, 9, 0)}
 	b, st := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "x"})
 	clock.t = dayAt(24, 9, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	saved := stored(t, b, st)
 	// A readable row, so the name is what decides and not the bytes.
 	all, err := st.ActivityDays(0, 999999, []string{"#busy@h"})
@@ -218,7 +218,7 @@ func TestStartIgnoresTheDaysOfAnUnknownName(t *testing.T) {
 func TestTheOwnersRangeRefusedIsNodeWide(t *testing.T) {
 	clock := &testClock{dayAt(24, 9, 0)}
 	b, _ := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Refuse("auth")
 	b.Refuse("auth")
 	refused := func(caller string) (n int) {
@@ -257,15 +257,15 @@ func storedDay(t *testing.T, st *memory.State, name string, d int) activity.DayS
 func TestTheMidnightRowKeepsItsFirstSlot(t *testing.T) {
 	clock := &testClock{dayAt(23, 0, 0)}
 	b, st := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "00:05"})
 	clock.t = dayAt(23, 0, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	clock.t = dayAt(23, 23, 50)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "23:55"})
 	clock.t = dayAt(24, 0, 0)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	s := storedDay(t, st, "#busy@h", 260923)
 	if s[0].In != 1 || s[143].In != 1 {
 		t.Fatalf("the 23rd's row: 00:00 %d, 23:50 %d; want 1 and 1", s[0].In, s[143].In)
@@ -277,18 +277,18 @@ func TestTheMidnightRowKeepsItsFirstSlot(t *testing.T) {
 func TestAStopAfterMidnightKeepsYesterdaysMorning(t *testing.T) {
 	clock := &testClock{dayAt(23, 8, 0)}
 	b, st := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "morning"})
 	clock.t = dayAt(23, 8, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	// Evening traffic the ring still covers at the stop; the morning it does not.
 	clock.t = dayAt(23, 20, 0)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "evening"})
 	clock.t = dayAt(23, 20, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	clock.t = dayAt(24, 12, 0)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	if err := b.FlushActivity(); err != nil {
 		t.Fatal(err)
 	}
@@ -302,13 +302,13 @@ func TestAStopAfterMidnightKeepsYesterdaysMorning(t *testing.T) {
 func TestALongGapNeverDeletesADay(t *testing.T) {
 	clock := &testClock{dayAt(23, 9, 0)}
 	b, st := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "x"})
 	clock.t = dayAt(23, 9, 10)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "y"})
 	clock.t = dayAt(25, 9, 20)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	if s := storedDay(t, st, "#busy@h", 260923); s[54].In != 1 || s[55].In != 1 {
 		t.Fatalf("the 23rd after a two-day gap: 09:00 %d, 09:10 %d", s[54].In, s[55].In)
 	}
@@ -338,7 +338,7 @@ func TestQueueRingDoesNotSeedDurableDays(t *testing.T) {
 func TestTotalsSumEachVisibleRecordOverTheRange(t *testing.T) {
 	clock := &testClock{dayAt(24, 9, 0)}
 	b, _ := daysBus(t, clock)
-	b.TickActivity(clock.t)
+	b.Tick(clock.t)
 	b.Send(protocol.Envelope{From: "alice@h", To: "#busy@h", Body: "x"})
 	b.Send(protocol.Envelope{From: "alice@h", To: "#private@h", Body: "y"})
 	got, err := b.ActivityTotals("bob@h", 260918, 260924)
