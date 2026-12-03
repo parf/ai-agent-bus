@@ -397,6 +397,8 @@ user docs.
   be owned by root or the person, with group and other write permissions off.
   One in a package directory may also belong to that directory's owner: on a
   shared Mac the administrator who installed Homebrew owns its programs.
+  A refusal names the owner it found. This allowance is for tmux only:
+  Claude Code and the channel program must belong to root or the person.
   [RD198](DECISIONS.md#recorded-decisions)
 - **Network:** the person's own. The Linux egress proxy is part of the
   sandbox, so the Mac has none.
