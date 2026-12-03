@@ -28,10 +28,10 @@ test("the pusher authenticates before reading its shared Codex server", async ()
 });
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { codexEndpoint, startCodexServer, startOwnedServer } from "./runtime-listener.ts";
+import { runtimeEndpoint, startRuntimeServer } from "./runtime-listener.ts";
 
 type ServerChild = { proc: ChildProcess };
-// startOwnedServer resolves only after the kernel identifies our listener, or
+// Startup resolves only after the kernel identifies our listener, or
 // rejects after detecting a foreign one. Wait for that signal, not Bun's default
 // five-second test budget, which can expire during /proc inspection under load.
 async function listenerOutcome<T>(pending: Promise<T>): Promise<T> {
@@ -48,74 +48,34 @@ async function listenerOutcome<T>(pending: Promise<T>): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-function runtimeChild(port: number, listen: boolean): ServerChild {
-  return { proc: spawn(process.execPath, ["-e", listen
-    ? `Bun.serve({hostname:"127.0.0.1",port:${port},fetch:()=>new Response("owned")});`
-    : "setInterval(()=>{},1000)"], { stdio: "ignore" }) };
-}
 async function stopRuntime(child: ServerChild) {
   if (child.proc.exitCode !== null || child.proc.signalCode !== null) return;
   await new Promise<void>(resolve => { child.proc.once("exit", () => resolve()); child.proc.kill("SIGKILL"); });
 }
 
-test("foreign listeners never receive credentials, including on the retry", async () => {
-  const foreign: ReturnType<typeof Bun.serve>[] = [];
-  const children: ServerChild[] = [];
-  const headers: (string | null)[] = [];
-  let error = "";
-  try {
-    try {
-      const result = await listenerOutcome(startOwnedServer(port => {
-        foreign.push(Bun.serve({ hostname: "127.0.0.1", port, fetch: request => {
-          headers.push(request.headers.get("authorization")); return new Response("foreign");
-        } }));
-        const child = runtimeChild(port, false); children.push(child); return child;
-      }, stopRuntime));
-      // Exactly what an adapter would do once startup declares the port safe.
-      await fetch(`http://127.0.0.1:${result.port}/config`, { headers: { authorization: "Bearer fixture-secret" } });
-    } catch (e) { error = String(e); }
-    expect(headers).toEqual([]);
-    expect(error).toContain("is held by another process; not sending credentials");
-    expect(foreign).toHaveLength(2);
-  } finally {
-    for (const child of children) await stopRuntime(child);
-    for (const server of foreign) server.stop(true);
-  }
-}, 30_000);
+const forms = [
+  { runtime: "codex", banner: "  listening on:", scheme: "ws" },
+  { runtime: "opencode", banner: "server listening on", scheme: "http" },
+  { runtime: "opencode1", banner: "opencode server listening on", scheme: "http" },
+] as const;
 
-test("a port collision retries once and authenticates only to our runtime", async () => {
-  let foreign: ReturnType<typeof Bun.serve> | undefined;
-  const children: ServerChild[] = [];
-  const headers: (string | null)[] = [];
-  try {
-    const result = await listenerOutcome(startOwnedServer(port => {
-      const collision = children.length === 0;
-      if (collision) foreign = Bun.serve({ hostname: "127.0.0.1", port, fetch: request => {
-        headers.push(request.headers.get("authorization")); return new Response("foreign");
-      } });
-      const child = runtimeChild(port, !collision); children.push(child); return child;
-    }, stopRuntime));
-    const response = await fetch(`http://127.0.0.1:${result.port}/config`, { headers: { authorization: "Bearer fixture-secret" } });
-    expect(await response.text()).toBe("owned");
-    expect(headers).toEqual([]);
-    expect(children).toHaveLength(2);
-  } finally {
-    for (const child of children) await stopRuntime(child);
-    foreign?.stop(true);
+test.each(forms)("$runtime accepts only its complete loopback listener announcement", ({ runtime, banner, scheme }) => {
+  const ipv4 = `${scheme}://127.0.0.1:12345`;
+  const ipv6 = `${scheme}://[::1]:43210`;
+  expect(runtimeEndpoint(runtime, `${banner} ${ipv4}\n`)).toEqual({ url: ipv4, port: 12345 });
+  expect(runtimeEndpoint(runtime, `${banner} ${ipv6}\r\n`)).toEqual({ url: ipv6, port: 43210 });
+  expect(runtimeEndpoint(runtime, `${banner} ${scheme}://127.0.0.1:12`)).toBeUndefined();
+  for (const other of forms) {
+    if (other.runtime !== runtime) expect(runtimeEndpoint(runtime, `${other.banner} ${ipv4}\n`)).toBeUndefined();
   }
-}, 30_000);
-
-test("the Codex banner takes a complete loopback WebSocket address only", () => {
-  expect(codexEndpoint("  listening on: ws://127.0.0.1:12345\n")).toEqual({ url: "ws://127.0.0.1:12345", port: 12345 });
-  expect(codexEndpoint("  listening on: ws://[::1]:43210\r\n")).toEqual({ url: "ws://[::1]:43210", port: 43210 });
-  expect(codexEndpoint("  listening on: ws://127.0.0.1:12")).toBeUndefined();
-  for (const address of ["ws://192.0.2.1:12345", "ws://0.0.0.0:12345", "ws://127.0.0.1:0", "ws://[::1]:65536",
-    "https://127.0.0.1:12345", "ws://127.0.0.1:12345/other", "ws://127.0.0.1:12345?secret=value"]) {
-    expect(() => codexEndpoint(`  listening on: ${address}\n`), address).toThrow("invalid loopback listener");
+  expect(() => runtimeEndpoint(runtime, `${banner} ${ipv4}\n${banner} ${ipv4}\n`)).toThrow("more than one listener");
+  for (const address of [`${scheme}://192.0.2.1:12345`, `${scheme}://0.0.0.0:12345`, `${scheme}://127.0.0.1:0`,
+    `${scheme}://[::1]:65536`, `https://127.0.0.1:12345`, `${ipv4}/other`, `${ipv4}?key=value`]) {
+    expect(() => runtimeEndpoint(runtime, `${banner} ${address}\n`), address).toThrow("invalid loopback listener");
   }
 });
 
-test("Codex asks the kernel for a port when a non-listening socket already holds one", async () => {
+test.each(forms)("$runtime requests port zero with a bound non-listening socket present", async ({ runtime, banner, scheme }) => {
   let child: ServerChild | undefined;
   let output = "", diagnostic = "";
   // Keep a bound but non-listening descriptor across exec. A predetermined
@@ -130,10 +90,10 @@ os.execv(sys.argv[2], [sys.argv[2], "-e", sys.argv[3]])`;
     let failure = "";
     let url: string | undefined;
     try {
-      const result = await listenerOutcome(startCodexServer(port => {
+      const result = await listenerOutcome(startRuntimeServer(runtime, port => {
         const program = `
 const server = Bun.serve({hostname:"127.0.0.1",port:${port},fetch:()=>new Response("owned")});
-console.log("  listening on: ws://127.0.0.1:" + server.port);
+console.log(${JSON.stringify(`${banner} ${scheme}://127.0.0.1:`)} + server.port);
 `;
         const proc = spawn("python3", ["-B", "-c", hold, String(port), process.execPath, program], { stdio: ["ignore", "pipe", "pipe"] });
         proc.stdout.on("data", bytes => { output += bytes.toString(); });
@@ -151,18 +111,18 @@ console.log("  listening on: ws://127.0.0.1:" + server.port);
   } finally { if (child) await stopRuntime(child); }
 }, 30_000);
 
-test("a Codex banner for a foreign listener never reaches the credential hand-off", async () => {
+test.each(forms)("$runtime refuses a foreign listener before handing off credentials", async ({ runtime, banner, scheme }) => {
   const headers: (string | null)[] = [];
   const foreign = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => {
     headers.push(req.headers.get("authorization"));
     return new Response("foreign");
   } });
-  const child = runtimeChild(0, false);
+  const child = { proc: spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" }) };
   try {
     let failure = "";
     try {
-      const result = await listenerOutcome(startCodexServer(() => child, stopRuntime,
-        () => `  listening on: ws://127.0.0.1:${foreign.port}\n`));
+      const result = await listenerOutcome(startRuntimeServer(runtime, () => child, stopRuntime,
+        () => `${banner} ${scheme}://127.0.0.1:${foreign.port}\n`));
       await fetch(result.url.replace("ws:", "http:"), {
         headers: { authorization: "Bearer fixture-secret" }, signal: AbortSignal.timeout(2000),
       });

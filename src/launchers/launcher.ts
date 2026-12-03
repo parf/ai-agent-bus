@@ -25,7 +25,7 @@ import { restartOption, RestartBackoff } from "./restart.ts";
 import { pluginSteps, readPluginState, removal, withPluginLock } from "./plugin-steps.ts";
 import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
-import { ForeignListener, ownedListener, startCodexServer, startOwnedServer } from "./runtime-listener.ts";
+import { ownedListener, startRuntimeServer } from "./runtime-listener.ts";
 
 const runtime = process.argv[2];
 let args = process.argv.slice(3);
@@ -58,13 +58,13 @@ const adapterLog = (s: string, ok?: boolean) => ok ? note(s) : log(s);
 // Each Claude account keeps its own login, plugins and transcripts.
 const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 
-// A helper that dies at startup says why in its own log, and that log lives in
-// the run directory cleanup removes. Its last lines go into the diagnostic.
-function why(file: string): string {
-  let text = "";
-  try { text = readFileSync(file, "utf8"); } catch { return "it wrote nothing"; }
-  const lines = text.replace(/\x1b\[[0-9;]*m/g, "").split("\n").map(l => l.trim()).filter(Boolean);
-  return lines.length ? lines.slice(-4).join(" | ").slice(-600) : "it wrote nothing";
+// Cleanup removes the run directory and its session files. Save only this
+// owner-only log and give the caller its path without relaying its contents.
+function startupError(log: string, error: unknown): Error {
+  const savedLog = `${dirname(log)}-${basename(log)}`;
+  renameSync(log, savedLog);
+  const detail = error instanceof Error ? error.message : "runtime startup failed";
+  return new Error(`${detail}; startup log: ${savedLog}`);
 }
 
 const option = (names: string[]) => {
@@ -290,24 +290,31 @@ ${COPYRIGHT}`);
       mcp: v1 ? { "agent-bus": server } : { servers: { "agent-bus": server } },
     };
     const serverEnv = { ...cleanEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
-    const fd = openSync(join(runDir, "server.log"), "a", 0o600);
+    const startupLog = join(runDir, "server.log");
+    const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startOwnedServer(port => start([binary, "serve", "--port", String(port), "--hostname", "127.0.0.1"], serverEnv, fd), stop);
+      const owned = await startRuntimeServer(runtime, port => start([binary, "serve", "--port", String(port), "--hostname", "127.0.0.1"], serverEnv, fd),
+        stop, () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
-      remote = `http://127.0.0.1:${owned.port}`;
+      remote = owned.url;
+      opencode = v1 ? new Opencode1(cwd, adapterLog, remote, password) : new Opencode(cwd, adapterLog, remote, password);
+      const verifyOwner = () => {
+        const { pid, exitCode, signalCode } = owned.child.proc;
+        if (exitCode !== null || signalCode) throw new Error("the OpenCode server exited during startup");
+        if (!pid || !ownedListener(owned.port, pid)) throw new Error("the OpenCode server no longer owns its listener");
+      };
+      let ready = false;
+      for (let i = 0; i < 200; i++) {
+        verifyOwner();
+        if (await opencode.probe()) { ready = true; break; }
+        await sleep(50);
+      }
+      if (!ready) throw new Error(`the OpenCode server did not become ready${v1 ? "" : " (ab-opencode speaks OpenCode 2; for a 1.x server use ab-opencode1)"}`);
+      verifyOwner();
+      try { await opencode.start(); } catch { throw new Error("the OpenCode server did not complete its HTTP handshake"); }
     } catch (error) {
-      if (error instanceof ForeignListener) throw error;
-      throw new Error(`the opencode server exited during startup: ${why(join(runDir, "server.log"))}; ${error}`);
+      throw startupError(startupLog, error);
     } finally { closeSync(fd); }
-    opencode = v1 ? new Opencode1(cwd, adapterLog, remote, password) : new Opencode(cwd, adapterLog, remote, password);
-    let ready = false;
-    for (let i = 0; i < 200; i++) {
-      if (serverChild.proc.exitCode !== null) throw new Error(`the opencode server exited during startup: ${why(join(runDir, "server.log"))}`);
-      if (await opencode.probe()) { ready = true; break; }
-      await sleep(50);
-    }
-    if (!ready) throw new Error(`the opencode server did not become ready${v1 ? "" : " (ab-opencode speaks opencode 2; for a 1.x server use ab-opencode1)"}: ${why(join(runDir, "server.log"))}`);
-    await opencode.start();
     tuiEnv.OPENCODE_SERVER_PASSWORD = password;
     const listed = await opencode.sessions();
     const sessions: Session[] = listed.map(o => ({ id: o.id, name: o.title }));
@@ -366,7 +373,7 @@ ${COPYRIGHT}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startCodexServer(port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop,
+      const owned = await startRuntimeServer("codex", port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop,
         () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
@@ -383,11 +390,7 @@ ${COPYRIGHT}`);
       codex.onEvent = (method, params) => { const next = codexState.event(method, params); if (next !== undefined) terminal?.setState(next); };
       try { await codex.start(); } catch { throw new Error("App Server did not complete its WebSocket handshake"); }
     } catch (error) {
-      // Cleanup deletes the run directory and its token. Preserve only this
-      // owner-only log, and give the caller its path without relaying content.
-      const savedLog = `${runDir}-app-server.log`;
-      renameSync(startupLog, savedLog);
-      throw new Error(`${error instanceof Error ? error.message : "App Server startup failed"}; startup log: ${savedLog}`);
+      throw startupError(startupLog, error);
     } finally { closeSync(fd); }
     const sessions = await codex.threads();
     const resumeIndex = tuiArgs.indexOf("resume");

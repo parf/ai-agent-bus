@@ -43,7 +43,7 @@ if (args[0] === "serve") {
   const id = process.env.TEST_SESSION_ID || "opencode-session";
   const session = { id, title: savedTitle(), directory: process.cwd(), ...(v2 ? { location: { directory: process.cwd() } } : {}) };
   const expected = process.env.OPENCODE_SERVER_PASSWORD && "Basic " + Buffer.from(`opencode:${process.env.OPENCODE_SERVER_PASSWORD}`).toString("base64");
-  Bun.serve({
+  const listener = Bun.serve({
     hostname: "127.0.0.1", port: Number(value("--port")),
     async fetch(req) {
       const url = new URL(req.url);
@@ -86,6 +86,7 @@ if (args[0] === "serve") {
       return new Response("not found", { status: 404 });
     },
   });
+  console.log(`${v2 ? "server" : "opencode server"} listening on http://127.0.0.1:${listener.port}`);
   event("server-ready");
 } else if (args[0] === "app-server") {
   let config: any;

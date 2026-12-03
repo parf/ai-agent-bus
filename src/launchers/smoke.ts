@@ -167,6 +167,9 @@ try {
       check("Codex rejects an unauthenticated runtime client", rows.some(r => r.kind === "runtime-denied" && r.data === 401));
       check("Codex TUI authenticates to its private server", rows.some(r => r.kind === "tui-authenticated"));
     }
+    if (runtime === "opencode" || runtime === "opencode1") {
+      check(`${runtime} asks the server to choose its port`, allArgs.some(a => a[0] === "serve" && a[a.indexOf("--port") + 1] === "0"));
+    }
     if (runtime === "opencode1") check("opencode1 resolves a relative directory exactly once", allArgs.some(a => a.filter((v: string) => v === "--dir").length === 1 && a[a.indexOf("--dir") + 1] === cwd));
     if (runtime === "opencode") check("opencode resolves its directory once and hands the TUI a server, not a flag", allArgs.some(a => a.includes("--server")) && allArgs.every(a => !a.includes("--dir"))
       && rows.some(r => r.kind === "http" && r.data.method === "GET" && r.data.path === "/api/session" && r.data.query?.includes(encodeURIComponent(cwd))));
@@ -320,15 +323,11 @@ try {
       processes.push(broken);
       const code = await broken.exited;
       const diagnostic = await new Response(broken.stderr).text();
-      if (runtime === "codex") {
-        const log = /startup log: (.*-app-server\.log)$/m.exec(diagnostic)?.[1];
-        check("codex startup failure names a private log without relaying it",
-          code !== 0 && !diagnostic.includes("TEST_FAIL_START") && !!log && existsSync(log) &&
-          (statSync(log).mode & 0o777) === 0o600 && readFileSync(log, "utf8").includes("TEST_FAIL_START"));
-      } else {
-        check(`${runtime} startup failure is reported with the helper's own reason`, code !== 0 &&
-          /exited during startup: .*fixture server refuses to start: TEST_FAIL_START/.test(diagnostic));
-      }
+      const log = /startup log: (.+)$/m.exec(diagnostic)?.[1];
+      const basename = runtime === "codex" ? "app-server.log" : "server.log";
+      check(`${runtime} startup failure names a private log without relaying it`,
+        code !== 0 && !diagnostic.includes("TEST_FAIL_START") && !!log && log.endsWith("-" + basename) && existsSync(log) &&
+        (statSync(log).mode & 0o777) === 0o600 && readFileSync(log, "utf8").includes("TEST_FAIL_START"));
       check(`${runtime} failed startup releases locks`, !readdirSync(state).some(f => f.endsWith(".lock")));
     }
     if (process.env.TEST_MAPPED_SOCKET) {
