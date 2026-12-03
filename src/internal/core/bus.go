@@ -204,7 +204,7 @@ type Bus struct {
 	// (ports.Mount.Inc). spent are the reply topics of calls that are over,
 	// each until its call's deadline; remotes the remote's id for each call,
 	// waiting or over, to its reply topic, until the same; and expiry each
-	// mount's deadlines of all three, earliest first.
+	// mount's deadlines of all three, one per key, earliest first.
 	forwards   map[string]map[string]*forwarded
 	forwarding map[string]int
 	spent      map[string]map[string]time.Time
@@ -213,7 +213,8 @@ type Bus struct {
 	mounted    uint64
 	// leases are the remote locks each mount's user may hold for a local
 	// holder, by prefix and lock (mount_locks.go), and leaseExpiry their
-	// ends, earliest first. They live in memory only, as locks do.
+	// ends, one per lease, earliest first. They live in memory only, as
+	// locks do.
 	leases      map[string]map[string]*lease
 	leaseExpiry map[string]*deadlines
 	listed      map[string]map[string]int

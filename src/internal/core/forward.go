@@ -352,46 +352,88 @@ func (b *Bus) spendRemote(prefix, id, reply string, until time.Time) {
 			until = was.until
 		}
 		b.remotes[prefix][id] = remoteCall{reply: reply, until: until}
-		heapPush(b, prefix, deadline{id: id, until: until, remote: true})
+		timer(&b.expiry, prefix).set(deadlineKey{id: id, remote: true}, until)
 	}
 }
 
-// deadline is when a mount's call, waiting or ended, is over: its reply
-// topic, or with remote the remote's id for it, and its caller's deadline.
-type deadline struct {
+// deadlineKey names what a deadline times: a reply topic, or with remote
+// the remote's id for a call; a lease's key on the lease heap.
+type deadlineKey struct {
 	id     string
-	until  time.Time
 	remote bool
 }
 
-// deadlines is a mount's deadline heap, earliest first (container/heap).
-type deadlines []deadline
+// deadline is when what its key names is over: a mount's call, waiting or
+// ended, by its caller's deadline, or a lease by its end.
+type deadline struct {
+	deadlineKey
+	until time.Time
+}
 
-func (d deadlines) Len() int           { return len(d) }
-func (d deadlines) Less(i, j int) bool { return d[i].until.Before(d[j].until) }
-func (d deadlines) Swap(i, j int)      { d[i], d[j] = d[j], d[i] }
-func (d *deadlines) Push(x any)        { *d = append(*d, x.(deadline)) }
-func (d *deadlines) Pop() any {
-	old := *d
-	x := old[len(old)-1]
-	*d = old[:len(old)-1]
+// deadlines is a mount's deadline heap, earliest first (container/heap),
+// with one node per key: a key timed again moves its node in place, so the
+// heap is never longer than the keys it times.
+type deadlines struct {
+	d  []deadline
+	at map[deadlineKey]int
+}
+
+func (h *deadlines) Len() int           { return len(h.d) }
+func (h *deadlines) Less(i, j int) bool { return h.d[i].until.Before(h.d[j].until) }
+func (h *deadlines) Swap(i, j int) {
+	h.d[i], h.d[j] = h.d[j], h.d[i]
+	h.at[h.d[i].deadlineKey], h.at[h.d[j].deadlineKey] = i, j
+}
+func (h *deadlines) Push(x any) {
+	d := x.(deadline)
+	h.at[d.deadlineKey] = len(h.d)
+	h.d = append(h.d, d)
+}
+func (h *deadlines) Pop() any {
+	x := h.d[len(h.d)-1]
+	h.d = h.d[:len(h.d)-1]
+	delete(h.at, x.deadlineKey)
 	return x
 }
 
-// expire puts a reply topic's deadline on the mount's heap, so pruning
-// finds it without a scan. Caller holds b.mu.
-func (b *Bus) expire(prefix, reply string, until time.Time) {
-	heapPush(b, prefix, deadline{id: reply, until: until})
+// due says whether the earliest deadline is over at now.
+func (h *deadlines) due(now time.Time) bool {
+	return h != nil && len(h.d) > 0 && !now.Before(h.d[0].until)
 }
 
-func heapPush(b *Bus, prefix string, d deadline) {
-	if b.expiry == nil {
-		b.expiry = map[string]*deadlines{}
+// set times k to be over at until: its one node moves there, earlier or
+// later, or one is pushed.
+func (h *deadlines) set(k deadlineKey, until time.Time) {
+	if i, ok := h.at[k]; ok {
+		h.d[i].until = until
+		heap.Fix(h, i)
+		return
 	}
-	if b.expiry[prefix] == nil {
-		b.expiry[prefix] = &deadlines{}
+	if h.at == nil {
+		h.at = map[deadlineKey]int{}
 	}
-	heap.Push(b.expiry[prefix], d)
+	heap.Push(h, deadline{deadlineKey: k, until: until})
+}
+
+// timer is prefix's heap in hs, made when it has none.
+func timer(hs *map[string]*deadlines, prefix string) *deadlines {
+	if *hs == nil {
+		*hs = map[string]*deadlines{}
+	}
+	h := (*hs)[prefix]
+	if h == nil {
+		h = &deadlines{}
+		(*hs)[prefix] = h
+	}
+	return h
+}
+
+// expire times a reply topic on the mount's heap, so pruning finds it
+// without a scan. Each caller gives a key the latest deadline of what it
+// times, as spend and spendRemote keep the latest, so its node is never
+// popped while what it times still runs. Caller holds b.mu.
+func (b *Bus) expire(prefix, reply string, until time.Time) {
+	timer(&b.expiry, prefix).set(deadlineKey{id: reply}, until)
 }
 
 // pruneForwarded forgets what of a mount's calls is over, earliest first
@@ -401,7 +443,7 @@ func heapPush(b *Bus, prefix string, d deadline) {
 // holds b.mu.
 func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	h := b.expiry[prefix]
-	for h != nil && h.Len() > 0 && !now.Before((*h)[0].until) {
+	for h.due(now) {
 		d := heap.Pop(h).(deadline)
 		if d.remote {
 			if r, ok := b.remotes[prefix][d.id]; ok && !now.Before(r.until) {

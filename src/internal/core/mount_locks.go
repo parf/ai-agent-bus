@@ -241,25 +241,17 @@ func (t *LockTurn) failed(err error) error {
 	return mountFailed(t.op.prefix, err)
 }
 
-// leaseEnds records when a lease may end, for pruneLeases. Caller holds
-// b.mu.
+// leaseEnds records when a lease may end, for pruneLeases: the lease's one
+// node moves to its end. Caller holds b.mu.
 func (b *Bus) leaseEnds(prefix, key string, until time.Time) {
-	if b.leaseExpiry == nil {
-		b.leaseExpiry = map[string]*deadlines{}
-	}
-	h := b.leaseExpiry[prefix]
-	if h == nil {
-		h = &deadlines{}
-		b.leaseExpiry[prefix] = h
-	}
-	heap.Push(h, deadline{id: key, until: until})
+	timer(&b.leaseExpiry, prefix).set(deadlineKey{id: key}, until)
 }
 
 // pruneLeases forgets each lease that has ended and that no operation
 // holds, earliest first, without looking at the rest. Caller holds b.mu.
 func (b *Bus) pruneLeases(prefix string, now time.Time) {
 	h := b.leaseExpiry[prefix]
-	for h != nil && h.Len() > 0 && !now.Before((*h)[0].until) {
+	for h.due(now) {
 		d := heap.Pop(h).(deadline)
 		if l := b.leases[prefix][d.id]; l != nil && l.refs == 0 && !now.Before(l.until) {
 			delete(b.leases[prefix], d.id)
