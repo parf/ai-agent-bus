@@ -1,0 +1,50 @@
+package askai
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+func TestRunnerNameTakesTheLoginRuleOfItsSystem(t *testing.T) {
+	const realm = "node.example"
+	longest := "j" + strings.Repeat(".smith", 5) // 31 characters, the most a macOS login takes here
+	for _, tc := range []struct {
+		goos, person, want string
+	}{
+		{"linux", "alice", "#runner/alice-user@" + realm},
+		{"darwin", "alice", "#runner/alice-user@" + realm},
+		{"darwin", "john.smith", "#runner/john.smith-user@" + realm},
+		{"darwin", "j.2", "#runner/j.2-user@" + realm},
+		{"darwin", longest, "#runner/" + longest + "-user@" + realm},
+		{"linux", "john.smith", ""},
+		{"darwin", longest + "x", ""},
+		{"darwin", ".john", ""},
+		{"darwin", "John.Smith", ""},
+		{"darwin", "john smith", ""},
+		{"darwin", "john/smith", ""},
+		{"darwin", "john@smith", ""},
+		{"darwin", "", ""},
+	} {
+		got := RunnerNameOn(tc.goos, tc.person, realm)
+		if got != tc.want {
+			t.Errorf("the %s runner of %q = %q, want %q", tc.goos, tc.person, got, tc.want)
+		}
+		if got == "" {
+			continue
+		}
+		// Every name handed out is one the bus keeps as written.
+		n, err := protocol.ParseName(got)
+		if err != nil || !n.Is(got) || len(got) > 64 || n.Realm != realm {
+			t.Errorf("%q is not a bus name kept as written in %s: %+v, %v", got, realm, n, err)
+		}
+	}
+	if len(longest) != 31 {
+		t.Fatalf("the longest login here has %d characters", len(longest))
+	}
+	// A realm that pushes the name past the bus limit gives no runner, never a cut name.
+	if got := RunnerNameOn("darwin", longest, strings.Repeat("r", 20)); got != "" {
+		t.Errorf("a runner name over the bus limit was handed out: %q (%d)", got, len(got))
+	}
+}

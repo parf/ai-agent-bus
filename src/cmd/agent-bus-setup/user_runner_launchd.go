@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 const (
@@ -61,7 +63,8 @@ func darwinSetupWithRunner(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, k
 }
 
 func darwinUserRunnerFor(person, realm string) (userRunner, error) {
-	if !personName.MatchString(person) {
+	// The rule Ask AI applies to the same login: a macOS short name may hold dots.
+	if !askai.LoginName("darwin", person) {
 		return userRunner{}, fmt.Errorf("--for %q: use the person's plain login name", person)
 	}
 	u, err := darwinLookupUser(person)

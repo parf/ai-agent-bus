@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 func TestDarwinUserRunnerOwnerSocket(t *testing.T) {
@@ -58,6 +59,46 @@ func TestDarwinUserRunnerRequiresOrdinaryNamedLogin(t *testing.T) {
 		if err != nil || u.home != tc.user.HomeDir || u.uid != 501 || u.gid != 20 || u.name != "#runner/alice-user@node.example" {
 			t.Fatalf("runner = %#v, error %v", u, err)
 		}
+	}
+}
+
+func TestDarwinUserRunnerTakesADottedLogin(t *testing.T) {
+	previous := darwinLookupUser
+	t.Cleanup(func() { darwinLookupUser = previous })
+	longest := "j" + strings.Repeat(".smith", 5)
+	for _, person := range []string{"john.smith", longest} {
+		darwinLookupUser = func(string) (*user.User, error) {
+			return &user.User{Username: person, Uid: "502", Gid: "20", HomeDir: "/Users/" + person}, nil
+		}
+		u, err := darwinUserRunnerFor(person, "node.example")
+		if err != nil || u.name != "#runner/"+person+"-user@node.example" || askai.RunnerNameOn("darwin", person, "node.example") != u.name {
+			t.Fatalf("the runner of %s = %#v, %v; Ask AI expects %q", person, u, err, askai.RunnerNameOn("darwin", person, "node.example"))
+		}
+		// What setup derives from the login stays usable: the account socket
+		// under the macOS path limit, the job label free of the login.
+		job := darwinRunnerJob{u: u}
+		if socket := api.UserSocket(darwinInstall.run, person); len(socket) > 103 {
+			t.Errorf("the account socket of %s has %d bytes: %s", person, len(socket), socket)
+		}
+		if job.target() != "gui/502/org.agent-bus.user-runner" || !strings.HasSuffix(job.path(), "/Library/LaunchAgents/org.agent-bus.user-runner.plist") {
+			t.Errorf("the job of %s = %s at %s", person, job.target(), job.path())
+		}
+		if !strings.Contains(job.plist("/usr/local/bin/agent-bus-setup"), "<string>/Users/"+person+"</string>") {
+			t.Errorf("the job of %s does not name its home", person)
+		}
+	}
+	// Each of these exists as a login, so only the name rule can refuse it.
+	darwinLookupUser = func(name string) (*user.User, error) {
+		return &user.User{Username: name, Uid: "502", Gid: "20", HomeDir: "/Users/dotted"}, nil
+	}
+	for _, person := range []string{longest + "x", ".john", "John.Smith", "john smith"} {
+		if u, err := darwinUserRunnerFor(person, "node.example"); err == nil {
+			t.Errorf("admitted %q as %#v", person, u)
+		}
+	}
+	// The Linux rule is unchanged: no dots.
+	if personName.MatchString("john.smith") || askai.LoginName("linux", "john.smith") {
+		t.Error("a dotted login was admitted on Linux")
 	}
 }
 

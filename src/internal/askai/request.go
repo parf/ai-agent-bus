@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -125,9 +126,26 @@ var proposalID = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
 
 var linuxLogin = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,21}$`)
 
+// A macOS short name may also hold dots (john.smith). A dot is legal inside a
+// bus name, so the login passes through unchanged.
+var macLogin = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,30}$`)
+
+// LoginName says whether a system's login can own a user-account runner.
+func LoginName(goos, person string) bool {
+	if goos == "darwin" {
+		return macLogin.MatchString(person)
+	}
+	return linuxLogin.MatchString(person)
+}
+
 // RunnerName uses the same account name and canonical realm as user-runner setup.
 func RunnerName(person, realm string) string {
-	if !linuxLogin.MatchString(person) || realm == "" {
+	return RunnerNameOn(runtime.GOOS, person, realm)
+}
+
+// RunnerNameOn is RunnerName under the login rule of the named system.
+func RunnerNameOn(goos, person, realm string) string {
+	if !LoginName(goos, person) || realm == "" {
 		return ""
 	}
 	runner := "#runner/" + person + "-user@" + realm
