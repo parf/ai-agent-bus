@@ -321,6 +321,13 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 				os.RemoveAll(workdir)
 			}
 		}},
+		{"a Claude owned by another login", "Install Claude Code as your own login", func() func() {
+			old := host.claude
+			host.claude = func(string) (string, error) {
+				return "", errors.New("owned by another login: /opt/homebrew/bin/claude")
+			}
+			return func() { host.claude = old }
+		}},
 		{"an unusable temp directory", "private macOS temporary directory", func() func() {
 			old := host.tempDir
 			host.tempDir = func(int) (string, error) { return "", errors.New("directory is group- or other-writable") }

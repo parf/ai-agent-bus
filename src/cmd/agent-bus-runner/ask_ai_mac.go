@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -39,7 +40,14 @@ func prepareMacAskAI(ctx context.Context, home, user string, uid int, selected s
 	}
 	claude, err := host.claude(home)
 	if err != nil {
-		return nil, err
+		var missing *askai.Prerequisite
+		if errors.As(err, &missing) {
+			return nil, err
+		}
+		// Homebrew installs for the administrator who ran it, so on a shared
+		// Mac the copy on PATH is often another login's.
+		return nil, &askai.Prerequisite{Runtime: "Claude Code", Hint: err.Error() +
+			" Install Claude Code as your own login: a copy owned by another login, such as an administrator's Homebrew copy, is refused."}
 	}
 	tmux, err := host.tmux(uid, os.Getenv("PATH"))
 	if err != nil {
