@@ -27,7 +27,7 @@ echo 'normal, fast, slow, inherited shard modes and removed flags: green'
 mkdir -p ../tmp
 d=$(mktemp -d "$(cd .. && pwd)/tmp/smoke-lock-test.XXXXXX")
 trap 'rm -rf "$d"' EXIT
-mkdir -p "$d/src/clients" "$d/bin"
+mkdir -p "$d/src/clients" "$d/src/agents" "$d/bin"
 cp ./smoke.sh ./smoke-options.sh "$d/src/"
 : >"$d/src/clients/cargo-target.sh"
 printf '%s\n' 'echo reached-port >>"$PROBE_MARKER"; exit 77' >"$d/src/smoke-port.sh"
@@ -41,6 +41,7 @@ case $1 in
   holders)
     [ "${PROBE_HOLDER_ERROR:-0}" = 0 ] || exit 1
     if [ -n "$PROBE_HOLDER" ]; then echo "smoke-gate@parf.us slow $PROBE_HOLDER 14m left"; else echo 'smoke-gate@parf.us holds no locks'; fi ;;
+  token) echo fixture-token ;;
   *) exit 3 ;;
 esac
 STUB
@@ -94,8 +95,8 @@ PROBE_HOLDER='' SMOKE_CHILD_SHARD=agent_db SMOKE_CHILD_PLAN="$d/plan" SMOKE_PLAN
   [ "$SMOKE_DRIVER_CHILD" = 0 ] || { echo 'a second hand run inherited the child exemption'; exit 1; }
 )
 echo 'driver and hand-shard lock refusal, gate identity and marked child inheritance: green'
-# Exercise the driver's launch with a stub selector, build and children.
-# Check the default span and keep the portless shard out of the fixed ranges.
+# Exercise the driver's launch with a stub selector, build and shard checks.
+# Let Linear go through common setup and dispatch to detect a daemon launch.
 : >"$d/src/smoke-gofail.sh"
 : >"$d/src/smoke-bun.sh"
 cat >"$d/src/smoke-port.sh" <<'PORT'
@@ -103,9 +104,12 @@ smoke_port() {
   [ "$1" -le 1000 ] || { echo "smoke: $1 ports do not fit a block of 1000"; return 2; }
   if [ -n "$SHARD" ]; then
     [ "$SMOKE_DRIVER_CHILD" = 1 ] || { echo 'driver child lost its marker'; exit 96; }
-    echo '1 0 0' >"$SMOKE_OUT/$SHARD.result"
     printf '%s\t%s\n' "$SHARD" "$PORT" >>"$PROBE_MARKER"
-    exit 0
+    if [ "$SHARD" != agent_linear ]; then
+      echo '1 0 0' >"$SMOKE_OUT/$SHARD.result"
+      exit 0
+    fi
+    return 0
   fi
   PORT=10000
 }
@@ -117,11 +121,33 @@ source=pathlib.Path('smoke.sh').read_text()
 names=re.search(r'SHARDS=\((.*?)\)',source,re.S)[1].split()
 out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)]))
 SELECT
-printf '%s\n' '#!/bin/bash' 'exit 0' >"$d/src/build.sh"
+cat >"$d/src/build.sh" <<'BUILD'
+#!/bin/bash
+cp ../bin/agent-bus ../bin/agent-busd "$1/"
+BUILD
+cat >"$d/src/agents/smoke.sh" <<'AGENT'
+agent_linear() {
+  sec "portless Linear"
+  ok_exit "dispatch portless Linear fixture" 0
+}
+AGENT
+export PROBE_DAEMON_CALLS="$d/daemon.calls"
+cat >"$d/bin/agent-busd" <<'DAEMON'
+#!/bin/bash
+printf '%s\n' "$*" >>"$PROBE_DAEMON_CALLS"
+DAEMON
+# If a daemon invocation slips through, simulate readiness without a socket.
+cat >"$d/bin/curl" <<'CURL'
+#!/bin/bash
+if [ -s "$PROBE_DAEMON_CALLS" ]; then echo '{}'; fi
+CURL
+chmod +x "$d/bin/agent-busd" "$d/bin/curl"
 : >"$d/src/smoke-quarantine.py"   # an empty quarantine list
 rm -f "$PROBE_MARKER"
 rc=0
 output=$(TMPDIR="$d" PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?
+[ ! -e "$PROBE_DAEMON_CALLS" ] || { echo "agent_linear invoked a fixture daemon: $(cat "$PROBE_DAEMON_CALLS")"; exit 1; }
+[[ $output == *'ok   dispatch portless Linear fixture'* ]] || { echo "agent_linear did not reach its checks: $output"; exit 1; }
 expected=$(printf '%s\n' $'agent_linear\t0' $'agent_speech\t10045' $'go_checks\t10000' $'go_release\t10030' $'go_unit\t10015')
 [ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] && [ "$(LC_ALL=C sort "$PROBE_MARKER")" = "$expected" ] || {
   echo "actual driver did not pass child markers and port ranges: rc $rc: $output"; exit 1;
@@ -130,7 +156,7 @@ times=$(printf '%s\n' "$output" | sed -n '/^Go check shards (ms):$/,/^shards by 
 for name in go_checks go_unit go_release; do
   grep -Eq "^[[:space:]]+[0-9]+ $name$" <<<"$times" || { echo "missing split-shard time for $name: $output"; exit 1; }
 done
-echo 'normal driver fits the default port block, skips Linear in the fixed ranges and times each Go shard: green'
+echo 'normal driver fits the default port block, dispatches Linear without invoking a daemon and times each Go shard: green'
 
 # The CPU cap: a capped driver re-runs itself through systemd-run exactly once (children never wrap again), a scope
 # that cannot start warns and runs uncapped; unset or SMOKE_CPU_PERCENT=0 says off and does not call it. A stub stands

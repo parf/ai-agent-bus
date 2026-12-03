@@ -1,7 +1,7 @@
 #!/bin/bash
 # Acceptance for the built stages. Builds once, then runs the sections as
-# shards in parallel, each against a daemon of its own on loopback and a
-# private socket; exits non-zero on any failure.
+# shards in parallel. Shards that need a daemon get their own on loopback
+# and a private socket; exits non-zero on any failure.
 #
 #   ./smoke.sh            touched fast checks (alias --fast); not a landing gate
 #   ./smoke.sh --normal   changed subsystems normal, others fast (landing gate)
@@ -240,7 +240,7 @@ if [ -z "$SHARD" ]; then
   exit
 fi
 
-# A shard: its own directory, daemon and ports.
+# A shard: its own directory, plus a daemon and ports if needed.
 D_ROOT=$(mktemp -d) || exit 1
 D=$D_ROOT; DPID=""; SUPUNIT=""
 # Wait for it: a daemon flushes on the way out, and a flush written while the
@@ -303,12 +303,6 @@ else
   export BUILD_FINISHED=$(date +%s)
 fi
 
-# The daemon belongs to a principal, which provisions the fixture names
-# before issuing their credentials. Stated rather than taken from the
-# account running the suite, so the checks read the same everywhere.
-OWNER=parf@localhost
-"$D/agent-busd" --addr 127.0.0.1:$PORT --socket "$D/bus.sock" --owner "$OWNER" --db "$D/bus.db" --create --flush-every 0 >"$D/daemon.log" 2>&1 &
-DPID=$!
 # Wait for an answer, not for the socket: the supervisor binds it before the
 # bus that serves it exists, so the file appearing means nothing yet.
 # Any answer at all will do — a refusal is the bus answering. An unserved
@@ -321,14 +315,18 @@ ready() {
   done
   return 1
 }
-ready "$D/bus.sock" || { echo "daemon did not start"; cat "$D/daemon.log"; exit 1; }
-# The owner's credential is in the daemon's database, which the daemon holds
-# exclusively; it is asked for the way the owner would, over the daemon
-# account's own socket (docs/02-access.md#local-socket). Every other name gets
-# one from it on first use.
-ACCOUNT=$(id -un)
 owner_token() { AGENT_BUS_ADDR="$1/user-$ACCOUNT.sock" "$D/agent-bus" token "$OWNER"; }
-TOKEN=$(owner_token "$D")
+if smoke_shard_uses_ports "$SHARD"; then
+  # Use the same fixture principal regardless of the account running smoke.
+  OWNER=parf@localhost
+  "$D/agent-busd" --addr 127.0.0.1:$PORT --socket "$D/bus.sock" --owner "$OWNER" --db "$D/bus.db" --create --flush-every 0 >"$D/daemon.log" 2>&1 &
+  DPID=$!
+  ready "$D/bus.sock" || { echo "daemon did not start"; cat "$D/daemon.log"; exit 1; }
+  # Ask for the owner's credential over the daemon account's own socket
+  # (docs/02-access.md#local-socket). Other names get theirs on first use.
+  ACCOUNT=$(id -un)
+  TOKEN=$(owner_token "$D")
+fi
 tok() {
   local f="$D/tok.$(printf '%s' "$1" | tr '/@.' '___')"
   if [ ! -s "$f" ]; then
