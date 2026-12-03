@@ -69,12 +69,12 @@ def data(directory, ask='help', *, allowed=None, roles=None):
                for name, m in manifest.get('methods', {}).items()
                if (allowed is None or name in allowed or name == 'help') and
                granted(m, roles)}
-    # An agent that declares no version shows none: presence for a bundled agent is the pack check's.
+    # Help shows only the agent's declared nonempty version; the pack check validates manifests.
     picture = {}
     if manifest.get('image'):
         picture = {'image': manifest['image'], 'image_sha256': image_load(directory, manifest['image'])[1]}
     return {**{key: manifest[key] for key in ('description','license','author','homepage','docs') if key in manifest},
-            **({'version': manifest['version']} if 'version' in manifest else {}), **({'released': manifest['released']} if manifest.get('released') else {}),
+            **({'version': manifest['version']} if manifest.get('version') else {}), **({'released': manifest['released']} if manifest.get('released') else {}),
             **picture, 'methods': methods, 'asks': ASKS + (['image'] if picture else [])}
 
 
