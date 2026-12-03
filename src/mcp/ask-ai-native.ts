@@ -3,6 +3,7 @@
 // carries completed answers, previews and drafts outside the namespace.
 import { once } from "node:events";
 import { createServer } from "node:net";
+import { hasOpenCodeAccount } from "../launchers/ask-ai.ts";
 import { codexAuth } from "../launchers/runtime-auth.ts";
 import { AskAIBridge, Refusal, type Controls } from "./ask-ai-bridge.ts";
 import { codexRelay } from "./ask-ai-codex-relay.ts";
@@ -79,18 +80,6 @@ async function approveVersionAndLogin(runtime: Runtime, env: RuntimeEnv, lifetim
   const check = await command(runtime, runtime === "codex" ? ["login", "status"] : ["auth", "list", "--format", "json"], env, lifetime);
   if (runtime === "codex" ? check.code === 0 : check.code === 0 && hasOpenCodeAccount(check.stdout)) return;
   throw new Refusal(`Sign in to ${label} using its dedicated Ask AI profile on your runner host, then reopen Ask AI. See agent-bus cli in the User Guide.`, "Sign-in required");
-}
-
-function hasOpenCodeAccount(stdout: string): boolean {
-  try {
-    const rows: unknown = JSON.parse(stdout);
-    return Array.isArray(rows) && rows.some(row => {
-      const connections = record(row).connections;
-      return Array.isArray(connections) && connections.some(connection => record(connection).type === "credential");
-    });
-  } catch {
-    return false;
-  }
 }
 
 async function waitFor(predicate: () => Promise<boolean>, signal: AbortSignal) {

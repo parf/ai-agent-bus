@@ -154,6 +154,12 @@ export class Codex {
     await this.#request("config/mcpServer/reload");
   }
 
+  /** Compact the bound thread's conversation: an Ask AI compact request. */
+  async compact(): Promise<void> {
+    if (!this.#thread) throw new Error("codex: no session bound yet");
+    await this.#request("thread/compact/start", { threadId: this.#thread });
+  }
+
   async rename(title: string): Promise<void> {
     if (!this.#thread) throw new Error("codex: no session bound yet");
     await this.#request("thread/name/set", { threadId: this.#thread, name: title });

@@ -1,18 +1,23 @@
+import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
+import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 
 // An Ask AI start (Plans/R1.1/TODO.md T-78): the person's runner hands the
 // launcher its private bridge socket and the session id it chose, and the
-// session's channel serves the bridge instead of the bus face. ab-claude only
-// so far.
+// session's channel serves the bridge instead of the bus face. Codex and
+// OpenCode have no channel: there the launcher serves the bridge itself, on
+// its own connection to the runtime's server.
 
 /** The bridge of an Ask AI start, or undefined for an ordinary start; refuses a start it cannot serve. */
 export function askAIStart(runtime: string, bridge: string | undefined, sessionID: string | undefined): string | undefined {
   if (bridge === undefined) return undefined;
   if (!bridge.startsWith("/")) throw new Error("AGENT_BUS_ASK_AI_BRIDGE must be an absolute socket path");
-  if (runtime !== "claude") throw new Error(`an Ask AI start runs ab-claude only; ab-${runtime} does not take AGENT_BUS_ASK_AI_BRIDGE yet`);
-  if (!sessionID) throw new Error("an Ask AI start needs --session-id <uuid>");
+  if (runtime === "opencode1") throw new Error("an Ask AI start runs ab-claude, ab-codex or ab-opencode; ab-opencode1 does not take AGENT_BUS_ASK_AI_BRIDGE");
+  // Claude's session id is the runner's; Codex and OpenCode name their own and say it with ready.
+  if (runtime === "claude" && !sessionID) throw new Error("an Ask AI start needs --session-id <uuid>");
   return bridge;
 }
 
@@ -29,3 +34,62 @@ export function askAIFace(bridge: string, compiled: boolean, launchers: string):
 
 /** The bridge channel's tools: a detached session has nobody to answer a permission prompt. */
 export const askAITools = ["reply", "propose"].map(n => CLAUDE_TOOL_PREFIX + n);
+
+/** The command that serves the proposal tool to Codex or OpenCode, from a release or a checkout. */
+export function askAIProposalCommand(compiled: boolean, executable: string, launchers: string): string[] {
+  return compiled ? [executable, "mcp", "ask-ai-proposal"] : [executable, realpathSync(join(launchers, "../ts-main.ts")), "mcp", "ask-ai-proposal"];
+}
+
+/** The person's own login, checked before ready: without one, the panel says how to sign in. */
+export function askAILogin(runtime: "codex" | "opencode", binary: string, env: NodeJS.ProcessEnv): void {
+  const r = spawnSync(binary, runtime === "codex" ? ["login", "status"] : ["auth", "list", "--format", "json"], { env, encoding: "utf8", timeout: 6000 });
+  if (r.status === 0 && (runtime === "codex" || hasOpenCodeAccount(r.stdout))) return;
+  const login = runtime === "codex" ? "`codex login`" : "`opencode auth login`";
+  throw new Refusal(`Sign in to ${runtime === "codex" ? "Codex" : "OpenCode"} with ${login} once on your runner host, then reopen Ask AI.`, "Sign-in required");
+}
+
+export function hasOpenCodeAccount(stdout: string): boolean {
+  try {
+    const rows: unknown = JSON.parse(stdout);
+    return Array.isArray(rows) && rows.some(row => {
+      const connections = record(row).connections;
+      return Array.isArray(connections) && connections.some(connection => record(connection).type === "credential");
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Ask AI turns on the launcher's Codex connection, in the thread the person's TUI is in. */
+export function codexControls(codex: { deliver(text: string, id: string): Promise<unknown>; compact(): Promise<void> }, turns: CodexTurns): Controls {
+  return {
+    id: turns.thread,
+    async deliver(job, text) {
+      // The adapter marks the turn's user item with the id under its own prefix.
+      turns.begin({ ...job, id: "agent-bus:" + job.id }, turns.active);
+      try { await codex.deliver(text, job.id); }
+      catch { turns.abort(); }
+    },
+    async compact() {
+      if (turns.active) throw new Error("The Codex session is already active.");
+      await codex.compact();
+    },
+  };
+}
+
+/** Ask AI turns on the launcher's OpenCode server, in the session the person's TUI is in. */
+export function opencodeControls(opencode: { deliver(text: string, id: string): Promise<void>; compact(): Promise<void> }, turns: OpenCodeTurns, connected: () => boolean): Controls {
+  return {
+    id: turns.session,
+    async deliver(job, text) {
+      if (!connected()) {
+        job.fail("OpenCode's native event stream is reconnecting. Try again when the session is ready.");
+        return;
+      }
+      turns.begin(job);
+      try { await opencode.deliver(text, job.id); }
+      catch { turns.abort(); }
+    },
+    compact: () => opencode.compact(),
+  };
+}

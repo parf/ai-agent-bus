@@ -79,7 +79,9 @@ test("an Ask AI start is refused where it cannot be served", () => {
   expect(askAIStart("claude", "/run/user/1/ask-ai/bridge.sock", session)).toBe("/run/user/1/ask-ai/bridge.sock");
   expect(() => askAIStart("claude", "bridge.sock", session)).toThrow("absolute");
   expect(() => askAIStart("claude", "/b.sock", undefined)).toThrow("--session-id");
-  for (const runtime of ["codex", "opencode", "opencode1"]) expect(() => askAIStart(runtime, "/b.sock", session)).toThrow("ab-claude only");
+  // Codex and OpenCode name their own session, and say it with ready.
+  for (const runtime of ["codex", "opencode"]) expect(askAIStart(runtime, "/b.sock", undefined)).toBe("/b.sock");
+  expect(() => askAIStart("opencode1", "/b.sock", undefined)).toThrow("ab-opencode1 does not take");
 });
 
 // Without a bus the launcher would start a plain session and drop the bridge.
@@ -215,3 +217,119 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
   } finally { listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+// Slice 3b: Codex and OpenCode serve the bridge from the launcher.
+import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
+import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
+import { askAILogin, askAIProposalCommand, codexControls, opencodeControls } from "./ask-ai.ts";
+import type { Controls } from "../mcp/ask-ai-bridge.ts";
+
+const question = "Q".repeat(26);
+
+// The runner's end of a bridge the launcher serves with `controls`.
+async function bridged(controls: Controls) {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "bridge-"));
+  const path = join(dir, "bridge.sock");
+  const listener = createServer().listen(path);
+  await once(listener, "listening");
+  const connected = once(listener, "connection").then(([s]) => s as Socket);
+  const bridge = new AskAIBridge(path);
+  const served = bridge.serve(async () => controls, "unused");
+  const socket = await connected;
+  const rows = createInterface({ input: socket })[Symbol.asyncIterator]();
+  const next = async () => { const row = await within(rows.next()); return row && JSON.parse(row.value!); };
+  const write = (packet: object) => socket.write(JSON.stringify(packet) + "\n");
+  const close = async () => { socket.destroy(); listener.close(); await served; rmSync(dir, { recursive: true, force: true }); };
+  return { next, write, close };
+}
+
+test("ab-codex answers a panel question from the turn its own connection started in the person's thread", async () => {
+  const turns = new CodexTurns();
+  turns.thread = "thread-7";
+  const emit = (method: string, params: NativeEvent) => turns.observe({ method, params: { threadId: "thread-7", turnId: "turn-1", ...params } });
+  const delivered: [string, string][] = [];
+  // The launcher's Codex adapter: it marks the user item with its own prefix,
+  // and the App Server streams the turn back on the same connection.
+  const codex = {
+    async deliver(text: string, id: string) {
+      delivered.push([text, id]);
+      emit("turn/started", { turn: { id: "turn-1" } });
+      emit("item/started", { item: { type: "userMessage", clientId: "agent-bus:" + id } });
+      emit("item/started", { item: { type: "agentMessage", id: "a" } });
+      emit("item/completed", { item: { type: "agentMessage", id: "a", text: "the answer", phase: "final_answer" } });
+      emit("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+    },
+    async compact() {},
+  };
+  const r = await bridged(codexControls(codex, turns));
+  try {
+    expect(await r.next()).toEqual({ kind: "ready", id: "thread-7" });
+    r.write({ kind: "prompt", id: question, text: "how?" });
+    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
+    expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
+    expect(delivered).toEqual([["how?", question]]);
+  } finally { await r.close(); }
+});
+
+test("ab-opencode answers a panel question from its own server's session events", async () => {
+  const turns = new OpenCodeTurns("ses_1");
+  const emit = (type: string, data: NativeEvent, seq: number) => turns.observe({ type, data: { sessionID: "ses_1", ...data }, durable: { seq } });
+  const opencode = {
+    async deliver(_text: string, id: string) {
+      const item = { assistantMessageID: "m", ordinal: 0 };
+      emit("session.inbox.enqueued", { inboxID: "in", item: { payload: { metadata: { source: "agent-bus", message_id: id } } } }, 1);
+      emit("session.inbox.delivered", { inboxID: "in" }, 2);
+      emit("session.text.started", item, 3);
+      emit("session.text.ended", { ...item, text: "the answer" }, 4);
+      emit("session.execution.succeeded", {}, 5);
+    },
+    async compact() {},
+  };
+  let connected = false;
+  const r = await bridged(opencodeControls(opencode, turns, () => connected));
+  try {
+    expect(await r.next()).toEqual({ kind: "ready", id: "ses_1" });
+    // A lost event stream refuses rather than loses the answer.
+    r.write({ kind: "prompt", id: question, text: "how?" });
+    expect((await r.next()).kind).toBe("failed");
+    connected = true;
+    r.write({ kind: "prompt", id: question, text: "how?" });
+    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
+    expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
+  } finally { await r.close(); }
+});
+
+test("an Ask AI start without the person's login says how to sign in", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "login-"));
+  try {
+    const runtime = join(dir, "runtime");
+    const set = (code: number, out = "") => writeFileSync(runtime, `#!/bin/sh\necho '${out}'\nexit ${code}\n`, { mode: 0o700 });
+    set(0);
+    expect(() => askAILogin("codex", runtime, process.env)).not.toThrow();
+    set(1);
+    expect(() => askAILogin("codex", runtime, process.env)).toThrow("codex login");
+    set(0, '[{"connections":[{"type":"credential"}]}]');
+    expect(() => askAILogin("opencode", runtime, process.env)).not.toThrow();
+    set(0, "[]");
+    expect(() => askAILogin("opencode", runtime, process.env)).toThrow("opencode auth login");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The command Codex and OpenCode are configured with serves the propose tool.
+test("the proposal command an Ask AI start configures serves the propose tool", async () => {
+  const command = askAIProposalCommand(false, process.execPath, import.meta.dir);
+  const proc = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    env: { ...process.env, ASK_AI_PROPOSAL_URL: "http://127.0.0.1:9/propose", ASK_AI_PROPOSAL_AUTH: "Bearer fixture" } });
+  try {
+    const messages = lines(proc.stdout);
+    const send = (method: string, id?: number, params?: unknown) => { proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); return proc.stdin.flush(); };
+    await send("initialize", 1, { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fixture", version: "1" } });
+    await within(messages.next());
+    await send("notifications/initialized");
+    await send("tools/list", 2);
+    const tools = await within(messages.next());
+    expect(tools && JSON.parse(tools.value!).result.tools.map((t: { name: string }) => t.name)).toEqual(["propose"]);
+  } finally { proc.kill("SIGKILL"); }
+});

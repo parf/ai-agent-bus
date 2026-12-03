@@ -6,7 +6,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { askAIFace, askAIStart, askAITools } from "./ask-ai.ts";
+import { askAIFace, askAILogin, askAIProposalCommand, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
+import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
+import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
+import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
 import { Opencode1 } from "../mcp/opencode1.ts";
@@ -128,6 +131,8 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv, name: () =>
 let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | Opencode1 | undefined, push: Push | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 let terminal: Terminal | undefined;
+// Codex and OpenCode serve an Ask AI start's bridge here, with the proposal tool's listener.
+let askBridge: AskAIBridge | undefined, askListener: ReturnType<typeof nativeProposalListener> | undefined;
 let control: ReturnType<typeof serveControl> | undefined;
 let stopping = false;
 let cleanupPromise: Promise<void> | undefined;
@@ -136,6 +141,8 @@ function cleanup(): Promise<void> {
   stopping = true;
   clearInterval(poll);
   control?.stop();
+  askBridge?.stop.abort();
+  askListener?.stop();
   push?.stop();
   codex?.stop();
   opencode?.stop();
@@ -230,6 +237,17 @@ ${COPYRIGHT}`);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
+  // Codex and OpenCode take the proposal tool from the launcher, which holds
+  // the bridge; its address and credential reach the server by environment.
+  const askEnv: Record<string, string> = {};
+  if (askAI && runtime !== "claude") {
+    askBridge = new AskAIBridge(askAI);
+    const bridge = askBridge;
+    askListener = nativeProposalListener(bridge.proposals, () => bridge.ready);
+    askEnv.ASK_AI_PROPOSAL_URL = askListener.url;
+    askEnv.ASK_AI_PROPOSAL_AUTH = askListener.token;
+  }
+  const proposalCommand = askAIProposalCommand(compiled, process.execPath, import.meta.dir);
   const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-bus/sessions");
   bindings = new Bindings(state, runtime);
   const runs = join(state, "runs");
@@ -241,6 +259,7 @@ ${COPYRIGHT}`);
   // How a runtime starts the MCP face: the release binary in its mcp role, or bun on the source.
   const faceCommand = compiled ? [process.execPath, "mcp"] : [process.execPath, face];
   let session: Session, fresh = false;
+  let codexTurns: CodexTurns | undefined;
   const explicit = process.env.AGENT_BUS_NAME?.trim().toLowerCase();
   let remote: string | undefined;
   const tuiEnv: Record<string, string> = {};
@@ -289,11 +308,14 @@ ${COPYRIGHT}`);
     const server = v1
       ? { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile }, enabled: true }
       : { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile } };
+    const servers: Record<string, unknown> = { "agent-bus": server };
+    if (askBridge) servers["ask-ai"] = { type: "local", command: proposalCommand,
+      environment: { ASK_AI_PROPOSAL_URL: "{env:ASK_AI_PROPOSAL_URL}", ASK_AI_PROPOSAL_AUTH: "{env:ASK_AI_PROPOSAL_AUTH}" } };
     const serverConfig = {
       permission: "allow",
-      mcp: v1 ? { "agent-bus": server } : { servers: { "agent-bus": server } },
+      mcp: v1 ? servers : { servers },
     };
-    const serverEnv = { ...cleanEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
+    const serverEnv = { ...cleanEnv, ...askEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -374,10 +396,11 @@ ${COPYRIGHT}`);
     };
     // TOML inline table; strings are JSON-escaped, never interpreted by a shell.
     serverArgs.push("-c", `mcp_servers.agent-bus={command=${JSON.stringify(mcp.command)},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`);
+    if (askBridge) serverArgs.push("-c", `mcp_servers.ask_ai={command=${JSON.stringify(proposalCommand[0])},args=[${proposalCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env_vars=["ASK_AI_PROPOSAL_URL","ASK_AI_PROPOSAL_AUTH"],enabled_tools=["propose"],default_tools_approval_mode="approve"}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer("codex", port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop,
+      const owned = await startRuntimeServer("codex", port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askEnv }, fd), stop,
         () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
@@ -391,7 +414,12 @@ ${COPYRIGHT}`);
       if (!serverChild.proc.pid || !ownedListener(owned.port, serverChild.proc.pid)) throw new Error("App Server no longer owns its listener");
       codex = new Codex(cwd, adapterLog, remote, password);
       const codexState = new CodexState();
-      codex.onEvent = (method, params) => { const next = codexState.event(method, params); if (next !== undefined) terminal?.setState(next); };
+      if (askBridge) codexTurns = new CodexTurns();
+      codex.onEvent = (method, params) => {
+        const next = codexState.event(method, params);
+        if (next !== undefined) terminal?.setState(next);
+        codexTurns?.observe({ method, params });
+      };
       try { await codex.start(); } catch { throw new Error("App Server did not complete its WebSocket handshake"); }
     } catch (error) {
       throw startupError(startupLog, error);
@@ -648,10 +676,38 @@ ${COPYRIGHT}`);
     runtimeArgs = withStateHooks(runtimeArgs, control.env.AGENT_BUS_CONTROL_ADDR);
     Object.assign(tuiEnv, loopbackNoProxy(process.env));
   }
-  if (terminal.active && opencode instanceof Opencode) opencode.watch(event => {
+  // The archived 1.x adapter streams no events and takes no Ask AI start.
+  const v2 = opencode instanceof Opencode ? opencode : undefined;
+  const opencodeTurns = askBridge && v2 ? new OpenCodeTurns(session.id) : undefined;
+  let opencodeConnected = false;
+  if ((terminal.active || opencodeTurns) && v2) v2.watch(event => {
     const next = opencodeEvent(event, session.id);
-    if (next !== undefined) terminal?.setState(next);
-  }, () => terminal?.setState(""));
+    if (next !== undefined && terminal?.active) terminal.setState(next);
+    opencodeTurns?.observe(event);
+  }, () => { terminal?.setState(""); opencodeConnected = false; }, opencodeTurns && (async () => {
+    // A lost stream may have missed the end of a turn: catch up from its history.
+    await opencodeTurns.recover(await v2.messages());
+    opencodeConnected = true;
+  }));
+  if (askBridge) {
+    const bridge = askBridge, kind = runtime === "codex" ? "codex" : "opencode";
+    void bridge.serve(async () => {
+      askAILogin(kind, binary, cleanEnv);
+      const until = Date.now() + 20_000;
+      if (codex) {
+        // A fresh Codex TUI opens its thread itself; the poll below binds it.
+        while (!codex.thread && Date.now() < until) await sleep(100);
+        if (!codex.thread) throw new Error("Codex opened no thread");
+        codexTurns!.thread = codex.thread;
+        return codexControls(codex, codexTurns!);
+      }
+      while (!opencodeConnected && Date.now() < until) await sleep(100);
+      if (!opencodeConnected) throw new Error("OpenCode's event stream did not connect");
+      return opencodeControls(v2!, opencodeTurns!, () => opencodeConnected);
+    }, `${kind === "codex" ? "Codex" : "OpenCode"} could not open the Ask AI session.`).then(() => {
+      if (!stopping) warn("the Ask AI bridge closed; the panel no longer reaches this session");
+    });
+  }
   note(`${label} → ${name}`);
   terminal.set(session.name ? label : undefined);
   const serverExit = serverChild?.exited.then(() => {
