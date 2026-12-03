@@ -7,7 +7,7 @@
 
 ## Upstream mount
 
-- The owner gave the go-ahead on 2026-12-02, not urgent ([RD200](DECISIONS.md#recorded-decisions), under [RD181](DECISIONS.md#recorded-decisions)). The first wave was built in slices FED-S1 to FED-S7.
+- The owner gave the go-ahead on 2026-12-02, not urgent ([RD200](DECISIONS.md#recorded-decisions), under [RD181](DECISIONS.md#recorded-decisions)). The first wave was built in slices FED-S1 to FED-S7 ([DONE](DONE.md#federation-first-wave)).
 - A mount is this bus logged into a remote bus as one ordinary remote user, showing what that user can use under a local prefix: [mounts](../../docs/03-records-mount.md#mounts).
 
 ## The mount record
