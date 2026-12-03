@@ -92,8 +92,8 @@ func TestDarwinUserRunnerTakesADottedLogin(t *testing.T) {
 		return &user.User{Username: name, Uid: "502", Gid: "20", HomeDir: "/Users/dotted"}, nil
 	}
 	for _, person := range []string{longest + "x", ".john", "John.Smith", "john smith"} {
-		if u, err := darwinUserRunnerFor(person, "node.example"); err == nil {
-			t.Errorf("admitted %q as %#v", person, u)
+		if u, err := darwinUserRunnerFor(person, "node.example"); err == nil || !strings.Contains(err.Error(), "at most 31 characters") {
+			t.Errorf("%q was admitted as %#v, or refused without the rule: %v", person, u, err)
 		}
 	}
 	// The Linux rule is unchanged: no dots.

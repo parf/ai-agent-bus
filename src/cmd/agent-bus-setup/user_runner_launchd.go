@@ -65,7 +65,7 @@ func darwinSetupWithRunner(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, k
 func darwinUserRunnerFor(person, realm string) (userRunner, error) {
 	// The rule Ask AI applies to the same login: a macOS short name may hold dots.
 	if !askai.LoginName("darwin", person) {
-		return userRunner{}, fmt.Errorf("--for %q: use the person's plain login name", person)
+		return userRunner{}, fmt.Errorf("--for %q: a user-account runner needs %s", person, askai.LoginRule("darwin"))
 	}
 	u, err := darwinLookupUser(person)
 	if err != nil {

@@ -389,3 +389,21 @@ func askAISinkFile(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestAskAISaysWhyALoginIsLeftOut(t *testing.T) {
+	for _, tc := range []struct{ goos, person, name, want string }{
+		{"darwin", "John.Smith", "#runner/John.Smith-user@h", "at most 31 characters"},
+		{"darwin", strings.Repeat("j", 32), "#runner/" + strings.Repeat("j", 32) + "-user@h", "at most 31 characters"},
+		{"linux", "john.smith", "#runner/john.smith-user@h", "at most 22 characters"},
+		{"darwin", "john.smith", "#runner/john.smith-user@h", ""},
+		// Another runner of the same person only reports Ask AI as off.
+		{"darwin", "John.Smith", "#runner/host@h", ""},
+		{"linux", "alice", "#runner/alice-user@h", ""},
+		{"freebsd", "John.Smith", "#runner/John.Smith-user@h", ""},
+	} {
+		got := askAILoginRefusal(tc.goos, tc.person, "h", tc.name)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || (got != "" && !strings.Contains(got, tc.person)) {
+			t.Errorf("the %s runner %s of %q answers %q, want it to hold %q", tc.goos, tc.name, tc.person, got, tc.want)
+		}
+	}
+}

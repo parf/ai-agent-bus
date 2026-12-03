@@ -16,6 +16,9 @@ func (r *runner) askAIResult(ctx context.Context, e protocol.Envelope) askai.Res
 		(e.ReplyTo != nil && e.ReplyTo.Name != e.From) {
 		return askai.Failure("Ask AI is available only to this user-account runner's owner.")
 	}
+	if why := askAILoginRefusal(runtime.GOOS, r.person, r.realm, r.name); why != "" {
+		return askai.Failure(why)
+	}
 	if !askAISupported(runtime.GOOS) || askai.RunnerName(r.person, r.realm) != r.name {
 		return askai.Off()
 	}
@@ -42,4 +45,13 @@ func (r *runner) answerAskAI(e protocol.Envelope) {
 		e.ReplyTo = nil
 	}
 	r.answer(e, string(mustJSON(result)))
+}
+
+// A person's own runner whose login the name rule leaves out says so, where
+// any other runner only reports Ask AI as off.
+func askAILoginRefusal(goos, person, realm, name string) string {
+	if !askAISupported(goos) || askai.LoginName(goos, person) || name != "#runner/"+person+"-user@"+realm {
+		return ""
+	}
+	return "Ask AI is not available for the login " + person + ": it needs " + askai.LoginRule(goos) + "."
 }

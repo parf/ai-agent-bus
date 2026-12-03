@@ -138,6 +138,14 @@ func LoginName(goos, person string) bool {
 	return linuxLogin.MatchString(person)
 }
 
+// LoginRule words the rule for a refusal.
+func LoginRule(goos string) string {
+	if goos == "darwin" {
+		return "a login name of lowercase letters, digits, '.', '_' and '-', starting with a letter, at most 31 characters"
+	}
+	return "a login name of lowercase letters, digits, '_' and '-', starting with a letter, at most 22 characters"
+}
+
 // RunnerName uses the same account name and canonical realm as user-runner setup.
 func RunnerName(person, realm string) string {
 	return RunnerNameOn(runtime.GOOS, person, realm)
