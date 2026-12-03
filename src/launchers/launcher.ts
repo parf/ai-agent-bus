@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
+import { askAIFace, askAIStart, askAITools } from "./ask-ai.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
 import { Opencode1 } from "../mcp/opencode1.ts";
@@ -193,6 +194,8 @@ ${COPYRIGHT}`);
   terminal = new Terminal(runtime, cwd, account);
   const address = localAddress(process.env);
   if (address) process.env.AGENT_BUS_ADDR = address;
+  // Read before the bus environment is cleared below.
+  const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
   const cleanEnv = { ...process.env };
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
@@ -206,6 +209,7 @@ ${COPYRIGHT}`);
   const configured = !!process.env.AGENT_BUS_TOKEN || !!process.env.AGENT_BUS_ADDR;
   if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : ["-c", "--continue", "-s", "--session"]))))
     throw new Error(configured ? "--fresh starts a new session; it cannot be combined with a resume selector" : "--fresh starts a named session, and the bus is not configured");
+  if (askAI && !configured) throw new Error("an Ask AI start needs the bus: set AGENT_BUS_ADDR or AGENT_BUS_TOKEN");
   if (!configured) {
     warn("bus is not configured; starting a plain runtime session");
     if (runtime === "claude") {
@@ -471,8 +475,10 @@ ${COPYRIGHT}`);
     // the installed face path; neither belongs in persistent plugin metadata.
     faceEnv.AGENT_BUS_SESSION_FILE = envFile;
     faceEnv.AGENT_BUS_MCP_ENTRY = face;
+    if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir));
     ensureClaudePlugin(binary, cleanEnv);
-    runtimeArgs =["--allowedTools", allowedTools(Object.keys(descriptions)).join(","), "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
+    const tools = askAI ? askAITools : allowedTools(Object.keys(descriptions));
+    runtimeArgs =["--allowedTools", tools.join(","), "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
       const forwarded: string[] = [];
       for (let i = 0; i < runtimeArgs.length; i++) {
@@ -573,7 +579,8 @@ ${COPYRIGHT}`);
     if (stopping || waitingToRestart) return; // faces end with the session; that is no loss
     const marks = faceMarks(runDir!);
     const event = faceEvent(!!faceLost, marks);
-    const absent = runtime === "claude" ? absence(faceAbsent, marks.live, Date.now()) : "none";
+    // An Ask AI session runs the bridge channel and no bus face by design.
+    const absent = runtime === "claude" && !askAI ? absence(faceAbsent, marks.live, Date.now()) : "none";
     if (absent === "alarm") {
       terminal?.setDeaf(true);
       if (!faceLost) warn(`NO BUS: the agent-bus MCP server of this session is not running, so ${name} receives no bus messages and has no bus tools; type /mcp and connect agent-bus, or ${resumeHint()}`);
