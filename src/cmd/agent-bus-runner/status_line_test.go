@@ -2,9 +2,10 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/parf/ai-agent-bus/internal/protocol"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
 func TestStatusLineUsesRealAgentStates(t *testing.T) {
@@ -38,6 +39,29 @@ func TestStatusLineUsesRealAgentStates(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestStatusLineCountsUnconfiguredSeparately(t *testing.T) {
+	running := agentStatus{Key: "chat", Enabled: true, State: "running", Processes: &processes{Running: 1, Min: 1}}
+	unconfigured := agentStatus{Key: "new", Enabled: true, State: "unconfigured"}
+	refused := agentStatus{Key: "broken", Enabled: true, State: "refused"}
+	for _, tc := range []struct {
+		name   string
+		agents []agentStatus
+		want   string
+	}{
+		{"running and waiting", []agentStatus{running, unconfigured}, "ok: 1/1 running, 1 unconfigured"},
+		{"waiting only", []agentStatus{unconfigured}, "ok: 0/0 running, 1 unconfigured"},
+		{"partly up", []agentStatus{running, unconfigured, refused}, "degraded: 1/2 running, 1 unconfigured; broken (refused)"},
+		{"none up", []agentStatus{unconfigured, refused}, "failed: 0/1 running, 1 unconfigured; broken (refused)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := statusLine(statusAnswer{Agents: tc.agents}); got != tc.want {
+				t.Fatalf("status line = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestStatusAskIsOneLineAndStatusMethodRemainsJSON(t *testing.T) {
 	r, b, _ := configurationFixture(t, "", "true")
 	r.handle(protocol.Envelope{ID: "ask", From: "owner@h", Ask: "status"})

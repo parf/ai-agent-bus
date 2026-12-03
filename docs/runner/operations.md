@@ -14,7 +14,7 @@
 
 ## What you get
 
-- ✅ **One health line:** running counts, on-demand agents, and any agent that is down.
+- ✅ **One health line:** running counts, on-demand and unconfigured counts, and any agent that is down.
 - ✅ **Full status:** one row per installed agent, with its state, sandbox, limits and last exit.
 - ✅ **Per-agent controls:** `start`, `stop`, `restart`, `enable`, `disable`.
 - ✅ **Settings over the bus:** `read`, `write`, `create`, `delete` on the runner's own settings files.
@@ -46,6 +46,7 @@ Replace the name with the one from your listing. The answer includes each agent'
 - **It answers** `status`, `reload`, the [controls](#controlling-one-agent), [file calls](#the-hosts-files-over-the-bus), [deployment calls](#deploying-an-agent) and [`backup`](#backing-up-the-runner).
 - **`status` is for anyone its ACL admits.** Everything else is for its Owner and Maintainers only, since it can replace your host env files ([who may manage the runner](security.md#who-may-manage-the-runner)).
 - **`--status`** gives the one-line verdict; plain `status` gives the full JSON the runner page and scripts use.
+- An enabled agent awaiting configuration counts separately from running agents and failures. The verdict can read `ok: 3/3 running, 1 unconfigured`.
 
 ## Reading `status`
 

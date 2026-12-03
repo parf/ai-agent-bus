@@ -520,6 +520,7 @@ operations require its Owner or Maintainers.
   Answers JSON: the runner's name and version, and each installed agent with
   whether it is enabled, its state (idle, running, refused with a reason) and
   its processes running against their minimum and maximum.
+  Ask with --status for a health line that counts unconfigured agents separately.
   Example: agent-bus call '` + r.name + `' status
 - reload
   Waits up to 15 seconds for replacement kept readers; unfinished replacements
