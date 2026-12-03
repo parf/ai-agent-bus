@@ -130,17 +130,17 @@ func mountConfig(name string, cfg json.RawMessage) error {
 	}
 	// A key written twice is refused before a decoded object keeps only its
 	// last value: which alias or limit applies is never a matter of order.
-	twice := ""
+	twice, dup := "", false
 	if err := memberNames(cfg, func(path []string, member string, again bool) bool {
 		if again && (len(path) == 1 || len(path) == 2 && path[1] == MountAliasesKey) {
-			twice = member
+			twice, dup = member, true
 			return false
 		}
 		return true
 	}); err != nil {
 		return fmt.Errorf("%w: %s's configuration cannot be read for its keys", ErrConfig, name)
 	}
-	if twice != "" {
+	if dup {
 		return fmt.Errorf("%w: %s's configuration names %q twice", ErrConfig, name, twice)
 	}
 	if _, err := readMountSettings(strings.TrimPrefix(name, mountTemplate+"/"), cfg); err != nil {

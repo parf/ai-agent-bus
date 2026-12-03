@@ -211,6 +211,7 @@ func TestAMountKeyWrittenTwiceIsRefused(t *testing.T) {
 	for _, raw := range []string{
 		`{"aliases":{"#x@a":"#g:x1","#x@a":"#g:x2"}}`,
 		`{"max_rows":5,"max_rows":2000}`,
+		`{"":1,"":2}`,
 	} {
 		if _, err := b.Configure("mount/g", "boss", json.RawMessage(raw)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "twice") {
 			t.Errorf("%s: %v, want refused", raw, err)
