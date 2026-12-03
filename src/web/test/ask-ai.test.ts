@@ -337,3 +337,30 @@ test("a stalled Ask AI subscription fetches no backlog and another viewer still 
     await slow.cancel();
   }
 });
+
+test("a mounted name is never a proposal's subject, and never the user's runner", async () => {
+  // Ask AI changes local records only: a mounted name (prefix ":" remote name)
+  // in a target or a member is not offered for review and changes nothing.
+  records.push(
+    { name: "#g:runner/alice-user@previous", owner: "alice", kind: "agent" },
+    { name: "#runner/alice-user@g:previous", owner: "alice", kind: "agent" },
+  );
+  const form = { action: "confirm-proposal", proposal_id: proposalID };
+  for (const [action, target, value] of [
+    ["agent-description", "#g:subject@here", "mounted"],
+    ["group-members", "@g:ops@here", ["alice"]],
+    ["group-members", "@ops", ["g:alice@here"]],
+    ["group-members", "@ops", ["#g:helper@here"]],
+    ["group-members", "@alice/g:team", ["alice"]],
+    ["group-members", "@g:alice@here/team", ["alice"]],
+    ["user-status", "g:alice@here", "inactive"],
+  ] as const) {
+    pendingProposal = { id: proposalID, action, target, value };
+    const reviewed = await (await request("/ask-ai", ALICE, { action: "status" })).json();
+    expect(reviewed, `${action} ${target}`).not.toHaveProperty("proposal");
+    expect(reviewed.message, `${action} ${target}`).toContain("does not support");
+    expect((await request("/ask-ai", ALICE, form)).status, `${action} ${target}`).toBe(409);
+  }
+  expect(mutations).toHaveLength(0);
+  expect(new Set(sent.map(row => row.to))).toEqual(new Set([RUNNER]));
+});
