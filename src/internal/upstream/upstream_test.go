@@ -1,0 +1,350 @@
+package upstream
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/ports"
+	"github.com/parf/ai-agent-bus/internal/tlsdir"
+)
+
+// Every server here listens on loopback, and every certificate is made here:
+// nothing dials outside the machine.
+
+func certificate(t *testing.T) (tls.Certificate, *x509.Certificate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	tmpl := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "remote"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := x509.ParseCertificate(der)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, leaf
+}
+
+type counting struct {
+	net.Listener
+	accepts atomic.Int64
+}
+
+func (c *counting) Accept() (net.Conn, error) {
+	conn, err := c.Listener.Accept()
+	if err == nil {
+		c.accepts.Add(1)
+	}
+	return conn, err
+}
+
+// remote is a TLS test server that counts its connections and the requests
+// that reached it, and keeps every token it was sent.
+type remote struct {
+	*httptest.Server
+	cert     *x509.Certificate
+	ln       *counting
+	open     atomic.Int64
+	requests atomic.Int64
+	h2       atomic.Int64
+	mu       sync.Mutex
+	tokens   []string
+	answer   atomic.Value // func(http.ResponseWriter, *http.Request) bool: true when it answered
+}
+
+func newRemote(t *testing.T, token string) *remote {
+	t.Helper()
+	pair, leaf := certificate(t)
+	r := &remote{cert: leaf}
+	r.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.requests.Add(1)
+		if req.ProtoMajor == 2 {
+			r.h2.Add(1)
+		}
+		r.mu.Lock()
+		r.tokens = append(r.tokens, req.Header.Get(HeaderToken))
+		r.mu.Unlock()
+		if f, ok := r.answer.Load().(func(http.ResponseWriter, *http.Request) bool); ok && f(w, req) {
+			return
+		}
+		if req.URL.Path != probePath || req.Header.Get(HeaderToken) != token {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"you":"mount-user"}`))
+	}))
+	r.ln = &counting{Listener: r.Server.Listener}
+	r.Server.Listener = r.ln
+	r.Server.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		switch s {
+		case http.StateNew:
+			r.open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			r.open.Add(-1)
+		}
+	}
+	r.Server.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+	r.Server.EnableHTTP2 = true
+	r.Server.StartTLS()
+	t.Cleanup(r.Server.Close)
+	return r
+}
+
+func (r *remote) pin() string { return tlsdir.FingerprintDER(r.cert.Raw) }
+
+func (r *remote) sawToken(token string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, got := range r.tokens {
+		if strings.Contains(got, token) {
+			return true
+		}
+	}
+	return false
+}
+
+type journal struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (j *journal) report(_ ports.Severity, line string) {
+	j.mu.Lock()
+	j.lines = append(j.lines, line)
+	j.mu.Unlock()
+}
+
+func (j *journal) has(sub string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, l := range j.lines {
+		if strings.Contains(l, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// noToken is A1 on this side: no journal line holds a mount's token.
+func (j *journal) noToken(t *testing.T, tokens ...string) {
+	t.Helper()
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, l := range j.lines {
+		for _, token := range tokens {
+			if strings.Contains(l, token) {
+				t.Errorf("the journal holds a mount's token: %q", l)
+			}
+		}
+	}
+}
+
+const tick = 5 * time.Millisecond
+
+func fast(j *journal, roots *x509.CertPool) Options {
+	return Options{Roots: roots, Every: tick, MinWait: tick, MaxWait: 4 * tick, Timeout: time.Second, Report: j.report}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(tick) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("never: %s", what)
+}
+
+// A3: with no mount nothing is dialled; each mount opens one connection, to
+// its own address, and keeps it; a third address is never reached.
+func TestEachMountHoldsOneConnectionToItsOwnAddress(t *testing.T) {
+	a, b, elsewhere := newRemote(t, "sentinel-a"), newRemote(t, "sentinel-b"), newRemote(t, "sentinel-x")
+	j := &journal{}
+	u := New(fast(j, nil))
+	defer u.Close()
+	u.Hold(nil)
+	time.Sleep(20 * tick)
+	if n := a.ln.accepts.Load() + b.ln.accepts.Load() + elsewhere.ln.accepts.Load(); n != 0 {
+		t.Fatalf("with no mount, %d connections were made", n)
+	}
+	u.Hold([]ports.Mount{
+		{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"},
+		{Prefix: "b", Addr: b.URL, Pin: b.pin(), Token: "sentinel-b"},
+	})
+	eventually(t, "both mounts online", func() bool {
+		return u.State("a") == ports.MountOnline && u.State("b") == ports.MountOnline
+	})
+	before := a.requests.Load()
+	eventually(t, "ten more probes", func() bool { return a.requests.Load() >= before+10 })
+	if a.ln.accepts.Load() != 1 || b.ln.accepts.Load() != 1 || elsewhere.ln.accepts.Load() != 0 {
+		t.Fatalf("connections: a %d, b %d, elsewhere %d; want 1, 1, 0", a.ln.accepts.Load(), b.ln.accepts.Load(), elsewhere.ln.accepts.Load())
+	}
+	if a.h2.Load() != a.requests.Load() {
+		t.Errorf("%d of a's %d requests were HTTP/2", a.h2.Load(), a.requests.Load())
+	}
+	if a.sawToken("sentinel-b") || b.sawToken("sentinel-a") {
+		t.Error("a mount's token reached another mount's remote")
+	}
+	if u.State("c") != ports.MountOffline {
+		t.Error("a mount nobody holds is not offline")
+	}
+	j.noToken(t, "sentinel-a", "sentinel-b")
+}
+
+// A3: a remote's redirect is not followed. It names another address, and
+// following it would carry the token there.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	a, elsewhere := newRemote(t, "sentinel-a"), newRemote(t, "sentinel-x")
+	a.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+		http.Redirect(w, req, elsewhere.URL+probePath, http.StatusTemporaryRedirect)
+		return true
+	})
+	j := &journal{}
+	roots := x509.NewCertPool()
+	roots.AddCert(a.cert)
+	roots.AddCert(elsewhere.cert)
+	u := New(fast(j, roots))
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Token: "sentinel-a"}})
+	eventually(t, "five probes", func() bool { return a.requests.Load() >= 5 })
+	if n := elsewhere.ln.accepts.Load(); n != 0 {
+		t.Fatalf("the redirect target got %d connections", n)
+	}
+	if u.State("a") != ports.MountOffline {
+		t.Error("a mount answered by a redirect is online")
+	}
+	if !j.has("mount a is offline: the remote answered 307") {
+		t.Errorf("the journal does not say why: %q", j.lines)
+	}
+	j.noToken(t, "sentinel-a")
+}
+
+// A3: a mount no longer held closes its connection, and nothing dials it
+// again.
+func TestADeletedMountClosesAndStaysClosed(t *testing.T) {
+	a := newRemote(t, "sentinel-a")
+	u := New(fast(&journal{}, nil))
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}})
+	eventually(t, "online", func() bool { return u.State("a") == ports.MountOnline })
+	u.Hold(nil)
+	eventually(t, "the remote sees the connection close", func() bool { return a.open.Load() == 0 })
+	accepts, requests := a.ln.accepts.Load(), a.requests.Load()
+	time.Sleep(40 * tick)
+	if a.ln.accepts.Load() != accepts || a.requests.Load() != requests || a.open.Load() != 0 {
+		t.Fatalf("after the delete: %d more connections, %d more requests, %d open", a.ln.accepts.Load()-accepts, a.requests.Load()-requests, a.open.Load())
+	}
+	if u.State("a") != ports.MountOffline {
+		t.Error("a deleted mount is not offline")
+	}
+}
+
+// A4: with a pin, a remote with another certificate is refused in the
+// handshake, so no request and no token reaches it, and roots that would
+// accept it are not asked.
+func TestAPinRefusesAnotherCertificateBeforeTheToken(t *testing.T) {
+	pinned, other := newRemote(t, "sentinel-a"), newRemote(t, "sentinel-a")
+	j := &journal{}
+	roots := x509.NewCertPool()
+	roots.AddCert(pinned.cert)
+	roots.AddCert(other.cert)
+	u := New(fast(j, roots))
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: other.URL, Pin: pinned.pin(), Token: "sentinel-a"}})
+	eventually(t, "five attempts", func() bool { return other.ln.accepts.Load() >= 5 })
+	if n := other.requests.Load(); n != 0 || other.sawToken("sentinel-a") {
+		t.Fatalf("a remote with another certificate got %d requests", n)
+	}
+	if u.State("a") != ports.MountOffline || !j.has("not the pinned") {
+		t.Errorf("state %s, journal %q", u.State("a"), j.lines)
+	}
+	j.noToken(t, "sentinel-a")
+}
+
+// A4: with no pin, the roots decide: a self-signed remote they do not hold is
+// refused with no token sent, and one they hold is reached.
+func TestWithNoPinTheRootsDecide(t *testing.T) {
+	a := newRemote(t, "sentinel-a")
+	j := &journal{}
+	u := New(fast(j, nil))
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Token: "sentinel-a"}})
+	eventually(t, "five attempts", func() bool { return a.ln.accepts.Load() >= 5 })
+	if n := a.requests.Load(); n != 0 || a.sawToken("sentinel-a") {
+		t.Fatalf("a self-signed remote with no pin got %d requests", n)
+	}
+	if u.State("a") != ports.MountOffline {
+		t.Error("a self-signed remote with no pin is online")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(a.cert)
+	trusted := New(fast(j, roots))
+	defer trusted.Close()
+	trusted.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Token: "sentinel-a"}})
+	eventually(t, "online through the roots", func() bool { return trusted.State("a") == ports.MountOnline })
+	j.noToken(t, "sentinel-a")
+}
+
+// A remote that goes down is offline, dialled again with backoff, and online
+// again once it answers, with no new Hold; the journal says each change and
+// never the token.
+func TestAMountReconnectsWithBackoff(t *testing.T) {
+	a := newRemote(t, "sentinel-a")
+	var down atomic.Bool
+	down.Store(true)
+	a.answer.Store(func(w http.ResponseWriter, _ *http.Request) bool {
+		if down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	})
+	j := &journal{}
+	u := New(fast(j, nil))
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}})
+	eventually(t, "offline said", func() bool { return j.has("mount a is offline: the remote answered 503") })
+	if u.State("a") != ports.MountOffline {
+		t.Fatal("a remote answering 503 is online")
+	}
+	down.Store(false)
+	eventually(t, "online again", func() bool { return u.State("a") == ports.MountOnline })
+	// The connection drops; the next probe dials again.
+	a.CloseClientConnections()
+	eventually(t, "a second connection", func() bool { return a.ln.accepts.Load() >= 2 && u.State("a") == ports.MountOnline })
+	// A wrong token is offline, and says so without the token.
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-wrong"}})
+	eventually(t, "refused", func() bool { return j.has("refused the mount's token") })
+	j.noToken(t, "sentinel-a", "sentinel-wrong")
+	if got := []time.Duration{backoff(time.Second, time.Minute), backoff(40*time.Second, time.Minute)}; got[0] != 2*time.Second || got[1] != time.Minute {
+		t.Errorf("backoff doubles up to its bound: %v", got)
+	}
+}
+
+// The header the token goes in is the one the daemon reads.
+func TestTheTokenHeaderIsTheDaemons(t *testing.T) {
+	if HeaderToken != api.HeaderToken {
+		t.Fatalf("%q is not the daemon's %q", HeaderToken, api.HeaderToken)
+	}
+}
