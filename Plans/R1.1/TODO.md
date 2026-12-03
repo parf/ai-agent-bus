@@ -27,6 +27,18 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
 - ☐ MAC.3 Sandbox: [proposal](macos.md#mac3-sandbox); deferred, built only if the owner asks.
   - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
 
+## Batch AI operations
+
+- ☐ BAT1 Batch AI operations: [plan](batch.md#batch-ai-operations), owner 2026-12-02; waits on [Q427–Q430](QUESTIONS.md#batch-ai-operations).
+  - Acceptance, against a fixture provider with no paid call:
+    - A job over N items gets its name at once and submits exactly one fixture batch. The fixture returns the results shuffled, and the final result still lists every item in the caller's order.
+    - Updates follow [Ask AI job progress](streaming.md#ask-ai-job-progress): each names the job with an increasing sequence and carries the whole state. A reconnect gets the latest state without a second submit. A second user cannot read the job.
+    - Restarting the agent while the fixture batch runs resumes polling it: the fixture still counts one submit.
+    - The fixture expires the batch with part done. The final state lists the done items' results and names the unfinished ones, and nothing is resubmitted.
+    - A job over the configured cap is refused before any provider call: the fixture counts none.
+    - Bulk RAG, when built: a record whose vectors expired keeps its prior record, and `get` with `check:true` still shows the old head.
+  - Mutants: matching by position fails the order check. Dropping the owner check fails the second-user check. Resubmitting on restart or on expiry fails the submit count.
+
 ## Web Face AI chat
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.

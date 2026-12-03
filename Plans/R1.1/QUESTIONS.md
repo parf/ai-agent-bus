@@ -14,3 +14,45 @@ Only unresolved choices, in [agent markup](http://localhost:7777/mdhouse/doc/age
   > 💬 👤parf (in chat, 2026-11-05) no open scope for R1.1 yet, maybe later; so far taking missing parts and fixing bugs/issues
   >
   > 💬👾 Deferred. Until it opens, work is 1.0.x: missing parts and fixes. The owner-approved T-35 (tab titles) and T-36 (`#ai` methods) continue; FileScan and DBSync wait on №Q334.
+
+## Batch AI operations
+
+Open choices for [BAT1](TODO.md#batch-ai-operations) and its [plan](batch.md#batch-ai-operations).
+
+<a id="Q427"></a>
+
+- ❓ Q427 Where batch jobs live
+  - Context: no agent can keep a job across hours today ([how it fits](batch.md#how-it-fits-today)). `#ai` holds the OpenRouter key and `#voyage` the Voyage key; RAG never holds a provider key ([how RAG is built](../../docs/agents/rag.md#how-it-is-built))
+  - Settled by: the owner
+  - ( ) In the agent that holds the key: `#ai` for prompts over OpenRouter's batch API, `#voyage` for RAG embeddings over Voyage's, sharing one job helper 🌟
+  - ( ) One new batch agent that holds its own provider keys and runs every job ⭐
+  > 💡👾 In the key holder: no new place holds a key, and each proxy already masks its provider's errors and reports the cost.
+
+<a id="Q428"></a>
+
+- ❓ Q428 What the first build covers
+  - Context: a prompt over many items needs only `#ai` and OpenRouter. Bulk RAG also changes RAG's upsert from "answered when stored" to "accepted now, stored later", and it saves only on embeddings, since Jev has no batch path ([how it fits](batch.md#how-it-fits-today))
+  - Settled by: the owner
+  - ( ) Prompts over many items first, then bulk RAG on the same job pattern 🌟
+  - ( ) Both in one build ⭐
+  - ( ) Bulk RAG only
+  > 💡👾 Prompts first: they prove the job, progress and expiry handling on one agent before RAG's storage contract changes.
+
+<a id="Q429"></a>
+
+- ❓ Q429 What happens to unfinished items after expiry or cancel
+  - Context: a missing result does not prove the request never ran, and a resend can pay twice ([expiry](batch.md#when-a-batch-expires-or-partly-fails))
+  - Settled by: the owner
+  - ( ) The job ends naming them; the caller starts a new job for them 🌟
+  - ( ) The job resubmits expired items once, by itself ⭐
+  > 💡👾 The caller resubmits: the bus never repeats an uncertain write by itself ([uncertain outcomes](../../docs/04-messaging.md#timeouts-and-uncertain-outcomes)).
+
+<a id="Q430"></a>
+
+- ❓ Q430 Who may start a batch job, and how much it may spend
+  - Context: the spend is committed at submit, and through OpenRouter only OpenAI and Google Vertex batches can be cancelled. At OpenRouter and OpenAI the texts stay at the provider for up to 30 days ([cost and limits](batch.md#cost-and-limits))
+  - Settled by: the owner
+  - ( ) The Owner and Maintainers, with a per-job cap on items and estimated cost in Configuration, checked before submit 🌟
+  - ( ) Anyone `#ai`'s ACL admits, with the same cap ⭐
+  - ( ) The Owner and Maintainers, with no cap
+  > 💡👾 Owner and Maintainers with a cap: `image`, the other paid bulk method, is already theirs only ([images](../../docs/agents/ai.md#images)), and the cap is the only stop that works before the money is spent.
