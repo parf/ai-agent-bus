@@ -300,6 +300,7 @@ A record's store has three kinds, `string`, `int` and `json`; `kind` defaults to
 - **Limits:** [KV limits](03-records-kv.md#rules) apply; exceeding a storage limit is `413 malformed`. Integers travel as exact digits, never rounded; an out-of-range integer or wrong value type is `400 malformed`.
 - **JSON values must be objects.** A top-level `null`, array or scalar is refused; an object may contain `null` members.
 - **Authority:** the record's Owner, Maintainers and own Agent; anyone else is `403 acl`; an unknown record is `404 not_found`. Meaning and the JSON operations: [key-value store](03-records-kv.md#key-value-store).
+- **A mounted name's store** is its remote record's, used as the mount's user: past the mount's bound is `429 full`, and a remote that could not carry it, or refused the mount's user, is `502 upstream` ([refusals](05-discovery.md#refusals)).
 
 ### Schedules
 
@@ -330,6 +331,7 @@ A record's store has three kinds, `string`, `int` and `json`; `kind` defaults to
 | `GET /holders` | query `record` | `{record, locks:{<name>:{holder, expires}}}`; with no `record`, an array of `{record, kind, name, holder, expires}` for every lock the caller may use |
 
 - **Fields:** `ttl` is a Go duration above 0 and at most 24 h; a lock name is 1 to 256 bytes of UTF-8; a `wait` past `60s` or not a duration is `400`. The daemon's `wait` is immediate when omitted; the CLI defaults to `30s`.
+- **A mounted name's lock** is also held on its remote, by the mount's user: a take is `409 busy` at once while the remote holds it for anybody else, and `502 upstream` when the remote could not carry it ([refusals](05-discovery.md#refusals)).
 - **Order:** waiters are granted in arrival order. A lock lives in memory and ends at its `expires`, with its record, or at a restart.
 - **Authority:** a record's management authority, as for key-value. [Shared locks](01-identity-and-authority.md#shared-locks).
 
