@@ -56,12 +56,17 @@ export class MarkRefused extends Error {}
  *  list classifies it. */
 /** Refuses a field of object at prefix that c's allow list does not name.
  *  A field allowed member by member ("add.allow") takes an object, or a list
- *  of them, whose own fields are held to the same list. */
+ *  of them, whose own fields are held to the same list. A key with a dot is
+ *  refused: paths are joined with dots, so a literal "add.tags" key would
+ *  pass as the member add.tags. A list nested in a list, or a null in a
+ *  list, is refused too; the daemon's decoder may take them, and the faces
+ *  are stricter on purpose. */
 function admitted(c: Capability, object: Record<string, unknown>, prefix: string, marked: (field: string) => boolean): void {
   const allow = c.allow ?? [];
   for (const [field, value] of Object.entries(object)) {
     if (value === undefined) continue;
     const path = prefix + field;
+    if (field.includes(".")) throw new MarkRefused(`${c.id} does not send ${JSON.stringify(path)}: a field name has no dot`);
     if (allow.includes(path) || (!prefix && marked(field))) continue;
     if (!allow.some(a => a.startsWith(path + "."))) throw new MarkRefused(`${c.id} does not send ${path}`);
     if (value === null) continue;

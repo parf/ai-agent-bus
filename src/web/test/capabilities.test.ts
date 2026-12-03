@@ -192,7 +192,10 @@ test("a change sends only the fields its allow list and marks name, a written bo
   }
   // A member inside a member is held to the list too, by its dotted name.
   expect(withMarks(capability("record.save"), { name: "q@test", add_to_set: { allow: ["bob"] } })).toEqual({ name: "q@test", add_to_set: { allow: ["bob"] } });
-  for (const body of [{ name: "q@test", add: { owner: "bob" } }, { name: "q@test", add: "allow" }, { name: "q@test", add: [{ allow: ["x"] }, { status: "inactive" }] }]) {
+  // A key is a name, never a path: "add.tags" spelled as one key is refused.
+  // Nested lists and nulls in a list are refused, stricter than the decoder.
+  for (const body of [{ name: "q@test", add: { owner: "bob" } }, { name: "q@test", add: "allow" }, { name: "q@test", add: [{ allow: ["x"] }, { status: "inactive" }] },
+    { name: "q@test", "add.tags": ["x"] }, { name: "q@test", add: [[{ tags: ["x"] }]] }, { name: "q@test", add: [null] }]) {
     expect(() => withMarks(capability("record.save"), body), JSON.stringify(body)).toThrow(MarkRefused);
   }
   expect(withMarks(capability("record.register"), { name: "r@test", kind: "resource", resource: { uri: "file:///x", template: false } })).toBeDefined();
