@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,6 +79,10 @@ type Options struct {
 	// mount's own goroutine, holding no lock of the upstream's; nil drops
 	// them.
 	Answered func(ports.Mount, ports.Answer)
+	// Kinds are the refusal kinds this daemon knows (api.Reasons): a
+	// remote's 4xx is its refusal only under one of them. None leaves every
+	// 4xx's outcome unknown.
+	Kinds []string
 	// Poll is how long one read of a mount's answers waits on the remote:
 	// 25s.
 	Poll time.Duration
@@ -567,12 +572,11 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		f := failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode))
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			return forwardFailure{f, ports.ErrRefused}
+		defer io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		if kind := u.refusal(resp); kind != "" {
+			return forwardFailure{failure(fmt.Sprintf("the remote answered http %d, %s", resp.StatusCode, kind)), ports.ErrRefused}
 		}
-		return forwardFailure{f, ports.ErrOutcomeUnknown}
+		return forwardFailure{failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode)), ports.ErrOutcomeUnknown}
 	}
 	var took struct {
 		ID string `json:"message_id"`
@@ -585,6 +589,34 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 		return forwardFailure{failProtocol, ports.ErrOutcomeUnknown}
 	}
 	return accepted(took.ID)
+}
+
+// maxRefusal bounds the body a remote's refusal is read from.
+const maxRefusal = 64 << 10
+
+// refusal is the kind of a remote's own refusal: a 4xx whose body is an
+// agent-bus refusal, {"error", "kind"} and nothing else, under a kind this
+// daemon knows (Options.Kinds). Anything else, an intermediary's 4xx
+// included, is "": the remote may have taken the message. Only the kind is
+// kept; the remote's words never are.
+func (u *Upstream) refusal(resp *http.Response) string {
+	if resp.StatusCode < 400 || resp.StatusCode > 499 {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRefusal+1))
+	if err != nil || len(body) > maxRefusal {
+		return ""
+	}
+	var r struct {
+		Error *string `json:"error"`
+		Kind  string  `json:"kind"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&r) != nil || r.Error == nil || dec.More() || !slices.Contains(u.opt.Kinds, r.Kind) {
+		return ""
+	}
+	return r.Kind
 }
 
 // answers reads the mount user's remote inbox under the mount's tag while

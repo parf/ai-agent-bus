@@ -148,7 +148,7 @@ func runBus(c config) {
 	// them and nothing else, and hands each remote listing, and each answer
 	// read under a mount's tag, back to core. Closed at stop, after the
 	// listeners.
-	mounts := upstream.New(upstream.Options{Report: logs.Report, Listed: bus.MountListed, Answered: bus.MountAnswered})
+	mounts := upstream.New(upstream.Options{Report: logs.Report, Listed: bus.MountListed, Answered: bus.MountAnswered, Kinds: api.Reasons()})
 	bus.Upstream(mounts)
 	face := api.New(bus, tokens, owner)
 	face.RecordBackups(backup.DefaultDirectory)

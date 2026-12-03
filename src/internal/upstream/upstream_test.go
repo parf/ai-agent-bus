@@ -177,7 +177,7 @@ func (j *journal) noToken(t *testing.T, tokens ...string) {
 const tick = 5 * time.Millisecond
 
 func fast(j *journal, roots *x509.CertPool) Options {
-	return Options{Roots: roots, Every: tick, MinWait: tick, MaxWait: 4 * tick, Timeout: time.Second, Report: j.report}
+	return Options{Roots: roots, Every: tick, MinWait: tick, MaxWait: 4 * tick, Timeout: time.Second, Report: j.report, Kinds: api.Reasons()}
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {

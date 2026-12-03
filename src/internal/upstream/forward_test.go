@@ -343,13 +343,13 @@ func TestAnAnswerNeverOvertakesItsQuestion(t *testing.T) {
 	}
 }
 
-// A remote's refusal is its status alone, in this daemon's words: nothing
-// it wrote reaches the caller or the journal.
+// A remote's refusal is its status and its kind alone, in this daemon's
+// words: nothing it wrote reaches the caller or the journal.
 func TestARemoteRefusalIsItsStatusAlone(t *testing.T) {
 	r := newRemote(t, "tok")
 	r.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
 		if req.URL.Path == sendPath {
-			http.Error(w, `{"error":"remote-words"}`, http.StatusForbidden)
+			refuse(http.StatusForbidden, `{"error":"remote-words","kind":"acl"}`)(w)
 			return true
 		}
 		return false
@@ -362,7 +362,7 @@ func TestARemoteRefusalIsItsStatusAlone(t *testing.T) {
 	eventually(t, "online", func() bool { return u.State("g") == ports.MountOnline })
 	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r"}, func(string) error { t.Error("accepted a refusal"); return nil })
 	var f failure
-	if !errors.As(err, &f) || f != "the remote answered http 403" || !errors.Is(err, ports.ErrRefused) {
+	if !errors.As(err, &f) || f != "the remote answered http 403, acl" || !errors.Is(err, ports.ErrRefused) || strings.Contains(err.Error(), "remote-words") {
 		t.Errorf("a refused forward: %v", err)
 	}
 	if j.has("remote-words") {
@@ -370,18 +370,33 @@ func TestARemoteRefusalIsItsStatusAlone(t *testing.T) {
 	}
 }
 
-// A forward says which failure it was. A remote's 4xx refused it; a 5xx,
-// an answer that is not an acceptance, or a wait that ran out after the
-// request went leave the outcome unknown.
+// refuse answers as a remote refusal would, with body as its JSON.
+func refuse(status int, body string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}
+}
+
+// A forward says which failure it was. The remote's own refusal, a 4xx
+// with a refusal body under a kind this daemon knows, refused it; any other
+// 4xx, an intermediary's included, a 5xx, an answer that is not an
+// acceptance, or a wait that ran out after the request went leave the
+// outcome unknown.
 func TestAForwardSaysWhetherItWasSent(t *testing.T) {
 	for name, c := range map[string]struct {
 		answer func(http.ResponseWriter)
 		class  error
 	}{
-		"a 4xx":              {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, ports.ErrRefused},
-		"a 5xx":              {func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, ports.ErrOutcomeUnknown},
-		"no acceptance":      {func(w http.ResponseWriter) { w.Write([]byte(`{"message_id":""}`)) }, ports.ErrOutcomeUnknown},
-		"a wait running out": {func(w http.ResponseWriter) { time.Sleep(300 * time.Millisecond) }, ports.ErrOutcomeUnknown},
+		"the remote's refusal":   {refuse(http.StatusForbidden, `{"error":"remote-words","kind":"acl"}`), ports.ErrRefused},
+		"an intermediary's 4xx":  {func(w http.ResponseWriter) { http.Error(w, "<html>not found</html>", http.StatusNotFound) }, ports.ErrOutcomeUnknown},
+		"a kind not known here":  {refuse(http.StatusForbidden, `{"error":"remote-words","kind":"elsewhere"}`), ports.ErrOutcomeUnknown},
+		"more than a refusal":    {refuse(http.StatusForbidden, `{"error":"remote-words","kind":"acl","via":"proxy"}`), ports.ErrOutcomeUnknown},
+		"a refusal with no text": {refuse(http.StatusForbidden, `{"kind":"acl"}`), ports.ErrOutcomeUnknown},
+		"a 5xx":                  {func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, ports.ErrOutcomeUnknown},
+		"no acceptance":          {func(w http.ResponseWriter) { w.Write([]byte(`{"message_id":""}`)) }, ports.ErrOutcomeUnknown},
+		"a wait running out":     {func(w http.ResponseWriter) { time.Sleep(300 * time.Millisecond) }, ports.ErrOutcomeUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRemote(t, "tok")
