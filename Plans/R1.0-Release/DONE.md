@@ -15,6 +15,7 @@ Built 2026-12-02 to 2026-12-03 by `#ab-w2a`, slices FED-S1 to FED-S7, each with 
 | S5b | answers paired by a per-call reply topic, so an agent answers as it always does; a failed dial marks the mount offline at once | `5041435c5` |
 | S5c | each key a mount times has one heap node, so its deadlines stay within twice `max_calls`; each minute the bus forgets what is over of every mount, a gone one's included | `bdb4783d5` |
 | S7 | the mounts page, the process boundary and module map; a smoke section in `tls_port`: two daemons over TLS, a real `agent-bus run` answer through the mount | `d95a0ecb7` |
+| S5d | a remote name over 64 bytes is hidden and counted alone, never refusing its whole listing (fresh-eyes review, `#ab-qa1`) | `84bfe0856` |
 
 ## RT35 and RT36 schedules in the core
 
