@@ -9,6 +9,13 @@ Prepare the [scope](README.md#scope). Started: items marked ⏳ are in progress;
 Proposed work needs scope confirmation and resolution of
 [questions](QUESTIONS.md#open-questions). Existing decisions describe targets, not completed code.
 
+## T-74 Desktop and headless setup
+
+- ⛔ T-74 Check prerequisites and install mdhouse according to the [install guide](../../src/INSTALL.md#from-a-release-archive). Depends on [Q436](QUESTIONS.md#Q436) for choosing a layout.
+  - With `tmux` missing, both layouts refuse before installation, name `tmux` and give a platform install hint.
+  - With `tmux` present and `kitty` missing, desktop setup refuses before installation, names `kitty` and gives a platform install hint. Headless setup succeeds without `kitty` and leaves `mdhouse` absent on a clean host.
+  - With both prerequisites present, desktop setup installs mdhouse alongside agent-bus using the supported npm path. On a clean desktop, `mdhouse --help` succeeds after setup.
+
 ## Backups
 
 Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
@@ -50,7 +57,7 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
-  - ☐ S5 macOS unconfined Ask AI, after S4: [plan](ai-setup.md#s5-macos-session), following the [macOS decision](ai-setup.md#session-confinement); waits on [Q432–Q435](QUESTIONS.md#ask-ai-on-macos).
+  - ☐ S5 macOS unconfined Ask AI, after S4: [plan](ai-setup.md#s5-macos-session), following the [macOS decision](ai-setup.md#session-confinement); waits on [Q432, Q434 and Q435](QUESTIONS.md#ask-ai-on-macos).
     - Acceptance on this node: the Darwin cross-build of the runner and CLI succeeds, and the Linux checks are unchanged. With an injected temp directory, the bridge and tmux socket land in the person's private directory. A link there, a directory owned by another login, or one writable by group or others is refused.
     - Acceptance on the owner's Mac, with the person logged in at the desktop:
       - `agent-bus cli` shows the unconfined warning, then starts one session that runs as the person with the dedicated profile, the updater off and the dedicated working directory.

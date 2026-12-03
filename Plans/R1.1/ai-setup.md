@@ -301,7 +301,7 @@ separately. A per-session question audit comes with durable jobs.
 [RD194](DECISIONS.md#recorded-decisions) settles it: on a Mac, Ask AI runs as
 the person's ordinary process, unconfined, and the panel and CLI warn first
 ([confinement](#session-confinement)). This section plans how that session
-starts. Open choices: [Q432–Q435](QUESTIONS.md#ask-ai-on-macos).
+starts. [Q432, Q434 and Q435](QUESTIONS.md#ask-ai-on-macos) remain open.
 
 S5 targets a Mac running its own daemon from the reduced setup. That gives a
 launchd daemon as `_agentbusd`, the shared `bus.sock` with a token, and a
@@ -374,7 +374,10 @@ This is a proposal; the open choices are linked inline.
   all see the same path, so `agent-bus cli` finds the session from any of
   them. The peer check uses macOS's peer credential. It keeps other logins
   out; it cannot keep the person's own processes out (RD194).
-- **tmux:** see [Q433](QUESTIONS.md#Q433).
+- **tmux:** Ask AI requires tmux on macOS. If it is missing, the runner and
+  CLI name it in the refusal and give an install hint. The executable must
+  be owned by root or the person, with group and other write permissions off.
+  [RD198](DECISIONS.md#recorded-decisions)
 - **Network:** the person's own. The Linux egress proxy is part of the
   sandbox, so the Mac has none.
 - **Channel policy:** allowing the Ask AI channel in the macOS managed

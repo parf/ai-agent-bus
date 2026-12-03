@@ -26,7 +26,9 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 - Use a Linux system with systemd, `sudo`, `tar`, `gzip` and `sha256sum`.
 - Run these commands from your ordinary login, not a root shell; only setup uses `sudo`.
 - Put the full Linux archive for your CPU and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Do not mix it with the client archive.
-- Native bundled agents need Python 3; their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The release needs neither Go nor Bun.
+- Native bundled agents need Python 3; their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The agent-bus release needs neither Go nor Bun.
+- Both layouts need `tmux`. A desktop install also needs `kitty`. Install mdhouse alongside agent-bus on a desktop.
+  With Bun 1.4 or later installed, use `npm i -g mdhouse` and check `mdhouse --help`. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
 
 Check and unpack that archive, then install it:
 

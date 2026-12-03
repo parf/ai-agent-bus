@@ -20,6 +20,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD194 macOS Ask AI runs as the user's ordinary process (Q424) | [Session confinement](ai-setup.md#session-confinement) | Owner, 2026-12-02 |
 | RD195 Ask AI progress sends whole previews (Q426) | [Ask AI job progress](streaming.md#ask-ai-job-progress) | Owner, 2026-12-02 |
 | RD196 R1.1 adds batch RAG and AI operations as its fifth item | [Batch operations](batch.md#batch-ai-operations) | Owner, 2026-12-02 |
+| RD198 macOS Ask AI requires tmux (Q433) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-02 |
 
 ## Open
 

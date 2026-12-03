@@ -79,15 +79,6 @@ Open choices for [T-73 S5](TODO.md#web-face-ai-chat) and its [plan](ai-setup.md#
   - ( ) A launchd job running as the person from boot, as linger does on Linux: the dedicated login is a 0600 file in the profile ⭐
   > 💡👾 The desktop login: Ask AI is used at the desk, and the Keychain keeps the login encrypted instead of in a file.
 
-<a id="Q433"></a>
-
-- ❓ Q433 Which terminal the Mac session runs in
-  - Context: the session and `agent-bus cli` use tmux, taken only from `/usr/bin` or `/bin`, and macOS ships none. It ships screen 4.00.03, which T-71 drove: it needs `-p 0` for a session never attached, and a hardcopy keeps one byte per cell
-  - Settled by: the owner
-  - ( ) Require tmux: without it, the runner and CLI refuse by name with an install hint, as a runner backup on macOS refuses without `age`. A tmux not owned by root or the person, or writable by group or others, is refused 🌟
-  - ( ) Use the system's screen: nothing to install, but a second terminal path for attach, compact and the attached check ⭐
-  > 💡👾 Require tmux: one terminal path on both systems, and T-71 showed what screen 4.00.03 costs.
-
 <a id="Q434"></a>
 
 - ❓ Q434 How the Mac session gets past Claude's folder trust prompt
@@ -105,3 +96,14 @@ Open choices for [T-73 S5](TODO.md#web-face-ai-chat) and its [plan](ai-setup.md#
   - ( ) S5 ships `agent-bus cli` with the warning; the panel follows when the web job comes to macOS, as its own item 🌟
   - ( ) S5 also adds the web job to the reduced macOS setup ⭐
   > 💡👾 CLI first: S5 stays about the session. The web job needs its own account and launchd job, which the reduced setup left out until asked.
+
+## Desktop and headless setup
+
+<a id="Q436"></a>
+
+- ❓ Q436 How does setup choose a desktop or headless install?
+  - Context: the installer distinguishes full and client editions and OSes (`install.sh:113–145`). Setup distinguishes Linux and macOS and the runner modes (`src/cmd/agent-bus-setup/main.go:102–149`). Neither defines a desktop layout for [T-74](TODO.md#t-74-desktop-and-headless-setup)
+  - Settled by: the owner
+  - ( ) Ask for an explicit desktop or headless choice. Use headless when the installer receives no choice 🌟
+  - ( ) Use desktop when the installing account has an active graphical login. Use headless otherwise and allow an explicit override ⭐
+  > 💡👾 Choose explicitly so the intended layout stays the same when the person installs over SSH or through sudo.
