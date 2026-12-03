@@ -1,8 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -104,34 +107,61 @@ func mountSecret(name, secret string) error {
 
 // mountConfig refuses a mount's Configuration that names MOUNT_TOKEN, in any
 // case and at any depth: the token is the Secret's alone, so a copy in the
-// configuration is refused by its name rather than stored.
+// configuration is refused by its name rather than stored. One it cannot read
+// is refused too, never passed.
 func mountConfig(name string, cfg json.RawMessage) error {
-	var v any
-	if len(cfg) == 0 || json.Unmarshal(cfg, &v) != nil {
-		return nil // whether it is JSON at all is the configuration's own check
+	if len(cfg) == 0 {
+		return nil
 	}
-	if namesToken(v) {
+	found, err := namesToken(cfg)
+	if err != nil {
+		return fmt.Errorf("%w: %s's configuration cannot be read for %s", ErrConfig, name, MountTokenKey)
+	}
+	if found {
 		return fmt.Errorf("%w: %s's configuration names %s, which is its secret's alone", ErrConfig, name, MountTokenKey)
 	}
 	return nil
 }
 
-func namesToken(v any) bool {
-	switch v := v.(type) {
-	case map[string]any:
-		for k, e := range v {
-			if strings.EqualFold(k, MountTokenKey) || namesToken(e) {
-				return true
-			}
+// namesToken reads the JSON token by token, so it sees every member's name:
+// one a decoded object would collapse into a later duplicate, and one beside
+// a number too large for a float, which UseNumber keeps as text.
+func namesToken(cfg []byte) (bool, error) {
+	d := json.NewDecoder(bytes.NewReader(cfg))
+	d.UseNumber()
+	// One state per open container: 'k' an object whose next token is a
+	// member's name, 'v' one whose next token is its value, 'a' an array.
+	var open []byte
+	for {
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return false, nil
 		}
-	case []any:
-		for _, e := range v {
-			if namesToken(e) {
-				return true
+		if err != nil {
+			return false, err
+		}
+		top := len(open) - 1
+		if t == json.Delim('}') || t == json.Delim(']') {
+			open = open[:top]
+			continue
+		}
+		if top >= 0 && open[top] == 'k' {
+			if name, _ := t.(string); strings.EqualFold(name, MountTokenKey) {
+				return true, nil
 			}
+			open[top] = 'v'
+			continue
+		}
+		if top >= 0 && open[top] == 'v' {
+			open[top] = 'k'
+		}
+		switch t {
+		case json.Delim('{'):
+			open = append(open, 'k')
+		case json.Delim('['):
+			open = append(open, 'a')
 		}
 	}
-	return false
 }
 
 // warnInvalidMounts names, once each, every stored mount that breaks a mount

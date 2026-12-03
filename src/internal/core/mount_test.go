@@ -195,7 +195,12 @@ func TestAMountTokenIsItsSecretAlone(t *testing.T) {
 	for _, cfg := range []string{
 		`{"MOUNT_TOKEN":"` + value + `"}`,
 		`{"aliases":{"x":{"mount_token":"` + value + `"}}}`,
-		`[{"Mount_Token":1}]`,
+		`[{"x":[1,{"y":2}]},{"Mount_Token":1}]`,
+		// A number no float holds, which a decode into any stops at.
+		`{"pin":1e400,"MOUNT_TOKEN":"` + value + `"}`,
+		// A duplicate member that a decoded object collapses: the later
+		// "a" would leave no MOUNT_TOKEN to find.
+		`{"a":{"MOUNT_TOKEN":"` + value + `"},"a":{}}`,
 	} {
 		_, err := b.Configure("mount/g", "boss", json.RawMessage(cfg))
 		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), MountTokenKey) || strings.Contains(err.Error(), value) {
@@ -222,6 +227,10 @@ func TestAMountTokenIsItsSecretAlone(t *testing.T) {
 	}
 	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"pin":"sha256/x","aliases":{"long":"g:x"}}`)); err != nil {
 		t.Errorf("a pin and aliases: %v", err)
+	}
+	// The key is refused, not the word: as a value it names nothing.
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"note":["MOUNT_TOKEN",{"k":"MOUNT_TOKEN"}],"pin":"sha256/x"}`)); err != nil {
+		t.Errorf("MOUNT_TOKEN as a value: %v", err)
 	}
 }
 
