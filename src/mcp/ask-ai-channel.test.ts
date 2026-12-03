@@ -36,6 +36,9 @@ test("the intended Claude session observes the pushed question and answers with 
     const initialized = JSON.parse((await messages.next()).value!);
     expect(initialized.result.protocolVersion).toBe("2025-11-25");
     expect(initialized.result.capabilities.experimental).toEqual({ "claude/channel": {} });
+    // The guide is named where this session's profile holds it, not at the Linux sandbox path.
+    expect(initialized.result.instructions).toContain("guide at " + join(root, "agent-bus-guide.md") + " for");
+    expect(initialized.result.instructions).not.toContain("/home/ask-ai");
     await send("notifications/initialized");
     await send("tools/list", 2);
     expect(JSON.parse((await bridgeRows.next()).value!)).toEqual({ kind: "ready" });
