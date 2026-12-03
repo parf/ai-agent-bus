@@ -20,6 +20,7 @@ export type CallOptions = {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  signal?: AbortSignal;
 };
 
 export class Daemon {
@@ -36,15 +37,16 @@ export class Daemon {
     if (o.bodyJSON !== undefined) { body = o.bodyJSON; headers["Content-Type"] = "application/json"; }
     const socket = !/^https?:\/\//.test(this.addr);
     const url = socket ? `http://unix${path}${qs}` : `${this.addr.replace(/\/$/, "")}${path}${qs}`;
+    const timeout = AbortSignal.timeout(o.timeoutMs ?? 120_000);
     let res: Response;
     try {
       res = await fetch(url, {
         method, headers, body,
-        signal: AbortSignal.timeout(o.timeoutMs ?? 120_000),
+        signal: o.signal ? AbortSignal.any([timeout, o.signal]) : timeout,
         ...(socket ? { unix: this.addr } : {}),
       } as RequestInit);
     } catch (e) {
-      console.error(`daemon ${method} ${path}: ${e}`);
+      if (!o.signal?.aborted) console.error(`daemon ${method} ${path}: ${e}`);
       throw new Unreachable(e);
     }
     const text = await res.text();

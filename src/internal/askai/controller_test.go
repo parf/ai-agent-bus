@@ -43,7 +43,7 @@ func TestAskAILifetimeSurvivesOpenAndResetStopsOnlyItsSession(t *testing.T) {
 			Attached: func(context.Context) bool { return attached.Load() },
 			Compact:  func(context.Context) error { compacted.Add(1); return nil },
 		}), nil
-	})
+	}, nil)
 	defer controller.Close()
 	request, answered := context.WithCancel(ctx)
 	if got := controller.Dispatch(request, Request{Action: Open}); got.State != Starting {
@@ -101,7 +101,7 @@ func TestAskAIIdleExpiryWaitsForTheActiveQuestion(t *testing.T) {
 	var stopped atomic.Bool
 	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() { stopped.Store(true) }}), nil
-	})
+	}, testJobs(t))
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
 	write := json.NewEncoder(peer)
@@ -109,10 +109,10 @@ func TestAskAIIdleExpiryWaitsForTheActiveQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitAskAIState(t, ctx, controller, Ready)
-	result := make(chan Result, 1)
-	go func() {
-		result <- controller.Dispatch(ctx, Request{Action: "prompt", Prompt: "fixture turn"})
-	}()
+	admitted := controller.Dispatch(ctx, Request{Action: "prompt", JobID: testJobID, Prompt: "fixture turn"})
+	if admitted.Job == nil || admitted.Job.State != Accepted {
+		t.Fatalf("question was not durably admitted: %+v", admitted)
+	}
 	var msg packet
 	if err := json.NewDecoder(peer).Decode(&msg); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestAskAIIdleExpiryWaitsForTheActiveQuestion(t *testing.T) {
 	if err := write.Encode(packet{Kind: Answer, ID: msg.ID, Text: "fixture result"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-result; got.State != Answer || got.Message != "fixture result" {
+	if got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: 1}).Job; got == nil || got.State != Answer || got.Message != "fixture result" {
 		t.Fatalf("the active turn did not finish: %+v", got)
 	}
 	expire()
@@ -149,7 +149,7 @@ func TestAskAISessionStopsAfterTheIdleLimitDespiteStatusPolls(t *testing.T) {
 	stopped := make(chan struct{})
 	controller := NewController(ctx, 120*time.Millisecond, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() { close(stopped) }}), nil
-	})
+	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
 	if err := json.NewEncoder(peer).Encode(packet{Kind: Ready}); err != nil {

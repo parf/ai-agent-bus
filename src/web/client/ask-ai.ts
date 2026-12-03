@@ -1,34 +1,12 @@
-import type { AskAIReply as Reply } from "../ask-ai.ts";
+import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
+import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
-async function request(fields: Record<string, string>, signal?: AbortSignal): Promise<Reply> {
-  const response = await fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields), signal });
-  return response.json();
+function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
+  return fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields), signal });
 }
 
-async function question(fields: Record<string, string>, accepted: () => void): Promise<Reply> {
-  const response = await fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields) });
-  if (!response.headers.get("content-type")?.startsWith("application/x-ndjson")) return response.json();
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  let outcome: Reply | undefined;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      buffer += chunk.value;
-      let newline: number;
-      while ((newline = buffer.indexOf("\n")) !== -1) {
-        const packet = JSON.parse(buffer.slice(0, newline)) as Reply;
-        buffer = buffer.slice(newline + 1);
-        if (packet.state === "accepted") accepted();
-        else outcome = packet;
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (!outcome) throw new Error("the delivery outcome was lost");
-  return outcome;
+async function request(fields: Record<string, string>, signal?: AbortSignal): Promise<Reply> {
+  return (await post(fields, signal)).json();
 }
 
 function pageSelection(): { text: string; anchor: string } | undefined {
@@ -58,6 +36,9 @@ export function initAskAI() {
   const proposalRegion = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal]");
   const proposalTemplate = dialog.querySelector<HTMLTemplateElement>("[data-ask-ai-proposal-template]");
   const proposalResult = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal-result]");
+  const audit = dialog.querySelector<HTMLElement>("[data-ask-ai-audit]");
+  const auditPanel = dialog.querySelector<HTMLElement>("[data-ask-ai-audit-panel]");
+  const streamStatus = dialog.querySelector<HTMLElement>("[data-ask-ai-stream-status]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
   const selectionLabel = dialog.querySelector<HTMLElement>("[data-ask-ai-selection]");
@@ -66,6 +47,9 @@ export function initAskAI() {
   button.addEventListener("pointerdown", () => { selected = pageSelection(); });
 
   let readiness: AbortController | undefined;
+  let watching: AbortController | undefined;
+  let jobs: AskAIJob[] = [];
+  let hideThrough = 0;
   let current: Reply | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
@@ -99,14 +83,14 @@ export function initAskAI() {
     effect.textContent = proposal.effect ?? "";
     effect.hidden = !effect.textContent;
     for (const control of card.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]")) {
-      control.disabled = busy;
+      control.disabled = busy || jobPending();
       control.addEventListener("click", () => void finishProposal(control.dataset.askAiProposalAction!, proposal.id));
     }
     proposalRegion.append(card);
   }
 
   async function finishProposal(action: string, id: string) {
-    if (busy || shownProposal !== id || !proposalResult) return;
+    if (busy || jobPending() || shownProposal !== id || !proposalResult) return;
     setBusy(true);
     readiness?.abort();
     proposalResult.hidden = false;
@@ -131,7 +115,7 @@ export function initAskAI() {
     showProposal(ready ? reply.proposal : undefined);
     if (form) form.hidden = !ready;
     if (controls) controls.hidden = !ready;
-    for (const control of controlButtons) control.disabled = busy || !!reply.attached;
+    updateButtons();
   }
 
   function observe(action: "open" | "status", quiet = false) {
@@ -157,29 +141,85 @@ export function initAskAI() {
     }
     dialog.showModal();
     observe("open");
+    if (form) watchJobs();
     clock = setInterval(() => {
       if (current?.state === "ready" && !busy) observe("status", true);
     }, 15_000);
   });
   dialog.addEventListener("close", () => {
     readiness?.abort();
+    watching?.abort();
     showProposal();
     clearInterval(clock);
     selected = undefined;
   });
   if (!form || !status || !messages || !input || !send) return;
 
+  function watchJobs(id = "") {
+    watching?.abort();
+    watching = new AbortController();
+    void followAskAIJobs(post, watching.signal, showJobs, message => {
+      if (streamStatus) {
+        streamStatus.textContent = message;
+        streamStatus.hidden = !message;
+      }
+    }, id);
+  }
+
+  function jobPending() {
+    const latest = jobs.at(-1);
+    return latest?.state === "accepted" || latest?.state === "progress";
+  }
+
+  function updateButtons() {
+    const disabled = busy || jobPending();
+    if (send) send.disabled = disabled;
+    for (const control of controlButtons) control.disabled = disabled || !!current?.attached;
+    for (const control of proposalRegion?.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]") ?? []) control.disabled = disabled;
+  }
+
   function setBusy(value: boolean) {
     busy = value;
-    send!.disabled = value;
-    for (const control of controlButtons) control.disabled = value || !!current?.attached;
-    for (const control of proposalRegion?.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]") ?? []) control.disabled = value;
+    updateButtons();
+  }
+
+  function message(who: string, text: string) {
+    const item = document.createElement("p");
+    const label = document.createElement("strong");
+    label.textContent = who;
+    item.append(label, document.createTextNode("\n" + text));
+    return item;
+  }
+
+  function showJobs(updates: AskAIJob[]) {
+    const hadPending = jobPending();
+    jobs = mergeAskAIJobs(jobs, updates);
+    const chat = document.createDocumentFragment();
+    const recent = document.createDocumentFragment();
+    for (const job of jobs) {
+      const summary = document.createElement("li");
+      summary.textContent = job.owner + " · " + job.question;
+      recent.append(summary);
+      if (job.started <= hideThrough) continue;
+      chat.append(message("You", job.question));
+      const working = job.state === "progress" || job.state === "accepted";
+      const text = working
+        ? [job.preview, "Accepted by the runner. Claude is working…"].filter(Boolean).join("\n\n")
+        : [job.preview, job.message].filter(Boolean).join("\n\n");
+      chat.append(message("Claude", text));
+    }
+    messages?.replaceChildren(chat);
+    if (messages) messages.scrollTop = messages.scrollHeight;
+    audit?.replaceChildren(recent);
+    if (auditPanel) auditPanel.hidden = !jobs.length;
+    updateButtons();
+    if (hadPending && !jobPending() && dialog?.open) observe("status", true);
   }
 
   for (const control of controlButtons) {
     control.addEventListener("click", async () => {
       const action = control.dataset.askAiControl!;
-      if (busy || current?.state !== "ready") return;
+      if (busy || jobPending() || current?.state !== "ready") return;
       setBusy(true);
       status.textContent = action === "reset" ? "Starting a new conversation…" : "Requesting compaction…";
       try {
@@ -191,6 +231,7 @@ export function initAskAI() {
         showReady(reply);
         status.textContent = reply.message ?? "Waiting for Claude to start…";
         if (action === "reset" && reply.state === "starting") {
+          hideThrough = jobs.at(-1)?.started ?? 0;
           messages.replaceChildren();
           setBusy(false);
           if (dialog.open) observe("status");
@@ -206,39 +247,33 @@ export function initAskAI() {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const prompt = input.value.trim();
-    if (!prompt || busy || current?.state !== "ready") return;
+    if (!prompt || busy || jobPending() || current?.state !== "ready") return;
     setBusy(true);
     readiness?.abort();
     status.textContent = "Sending your question…";
+    const id = newAskAIJobID();
+    watchJobs(id);
     const page = location.pathname;
     const name = new URLSearchParams(location.search).get("name") ?? "";
     const snippet = includeSelection?.checked ? selected : undefined;
     try {
-      const reply = await question({ action: "prompt", prompt, page, name, selection: snippet?.text ?? "", anchor: snippet?.anchor ?? "" },
-        () => { status.textContent = "Accepted by the daemon. Waiting for Claude…"; });
-      if (reply.state !== "answer" || !reply.message) {
-        status.textContent = reply.message ?? "The Claude session did not confirm delivery.";
+      const reply = await request({
+        action: "prompt", job_id: id, prompt, page, name,
+        selection: snippet?.text ?? "", anchor: snippet?.anchor ?? "",
+      });
+      if (reply.job) {
+        showJobs([reply.job]);
+        if (input.value.trim() === prompt) input.value = "";
+        status.textContent = "Claude is ready.";
+      } else {
+        status.textContent = reply.message ?? "The runner did not confirm the question. Check recent Ask AI jobs for its result.";
         if (reply.state === "disabled") showReady(reply);
-        return;
       }
-      for (const [who, text] of [["You", prompt], ["Claude", reply.message]] as const) {
-        const item = document.createElement("p");
-        const label = document.createElement("strong");
-        label.textContent = who;
-        item.append(label, document.createTextNode("\n" + text));
-        messages.append(item);
-      }
-      messages.scrollTop = messages.scrollHeight;
-      if (input.value.trim() === prompt) input.value = "";
-      status.textContent = "Claude is ready.";
     } catch {
-      status.textContent = "The delivery result is unavailable. Your question may have reached the Claude session.";
+      status.textContent = "The runner did not confirm the question. Check recent Ask AI jobs for its result.";
     } finally {
       setBusy(false);
-      // Refresh the idle deadline without starting or extending the session.
-      if (dialog.open && current?.state === "ready") {
-        observe("status", true);
-      }
+      if (dialog.open && current?.state === "ready") observe("status", true);
     }
   });
 }

@@ -106,6 +106,11 @@ must allow it.
   15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on the user runner.
 - **New conversation** starts a fresh session.
 - **Compact** requests Claude's context compaction.
+- The panel shows when the runner accepts your question, updates the preview
+  as Claude records visible text, and replaces it with the whole answer.
+  Reopen or reload to resume viewing the job. **Recent questions** shows the
+  questions saved for your account. If the runner restarts mid-answer, the
+  panel shows the saved preview and marks the job interrupted.
 - Ask from the panel or attached terminal for an agent description, group
   membership, or user status change. Review the exact target and effect in
   **Ask AI**, then choose **Confirm change** or **Dismiss**. The daemon checks

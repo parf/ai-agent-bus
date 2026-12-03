@@ -6,15 +6,34 @@ const disabled = "Ask AI is not enabled yet.";
 const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub/channel", "/resource"]);
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
 const proposalStates = new Set(["taken", "dismissed", "disabled", "failed"]);
-const promptStates = new Set(["disabled", "answer", "failed"]);
+const jobStates = new Set(["disabled", "job", "failed"]);
+const historyStates = new Set(["disabled", "jobs", "failed"]);
+const watchStates = new Set([...jobStates, "watching"]);
+const jobID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const publicJobStates = new Set(["accepted", "progress", "answer", "failed", "interrupted"]);
+
+export type AskAIJob = {
+  id: string;
+  session: string;
+  owner: string;
+  question: string;
+  started: number;
+  sequence: number;
+  state: string;
+  preview?: string;
+  message?: string;
+};
 
 type RunnerRequest =
   | { action: "open" | "status" | "reset" | "compact" }
   | { action: "take-proposal" | "dismiss-proposal"; proposal_id: string }
-  | { action: "prompt"; prompt: string };
+  | { action: "jobs" }
+  | { action: "watch-job"; job_id: string; after: number }
+  | { action: "prompt"; prompt: string; job_id: string };
 type SessionReply = { state: string; message?: string; runtime?: string; login?: string; idle_until?: number; attached?: boolean };
-type RunnerReply = SessionReply & { proposal?: unknown };
-export type AskAIReply = SessionReply & { proposal?: AskAIProposal };
+type JobReply = { job?: AskAIJob; jobs?: AskAIJob[] };
+type RunnerReply = SessionReply & JobReply & { proposal?: unknown };
+export type AskAIReply = SessionReply & JobReply & { proposal?: AskAIProposal };
 
 function failure(message: string): AskAIReply {
   return { state: "failed", message };
@@ -38,27 +57,65 @@ export async function askAI(ctx: Ctx): Promise<Response> {
   if (action === "confirm-proposal" || action === "dismiss-proposal") {
     return finishProposal(ctx, action === "confirm-proposal");
   }
-  const prompt = ctx.f("prompt").trim();
-  if (action !== "prompt" || !prompt || prompt.length > 4000) {
-    return json(failure("Enter a question of at most 4000 characters."), 400);
+  if (action === "jobs") return json(await callRunner(ctx, { action }));
+  if (action === "watch-job") {
+    const id = ctx.f("job_id");
+    if (id && !jobID.test(id)) return json(failure("Invalid Ask AI job ID."), 400);
+    return watchJobs(ctx, id);
   }
 
-  // This response carries admission followed by one whole outcome. A dropped
-  // page never retries the question. Job recovery is a separate slice.
-  let active = true;
+  const prompt = ctx.f("prompt").trim();
+  const id = ctx.f("job_id");
+  if (action !== "prompt" || !prompt || prompt.length > 4000 || !jobID.test(id)) {
+    return json(failure("Enter a question of at most 4000 characters with its Ask AI job ID."), 400);
+  }
+  return json(await callRunner(ctx, { action: "prompt", prompt, job_id: id }));
+}
+
+// A pull holds at most one current state. The browser can disappear or
+// backpressure the stream without keeping a queue or stopping the runner.
+function watchJobs(ctx: Ctx, id: string): Response {
+  const controllerAbort = new AbortController();
+  const signal = AbortSignal.any([controllerAbort.signal, ctx.req.signal]);
+  let latest: AskAIJob | undefined;
+  let first = true;
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const emit = (reply: AskAIReply) => {
-        if (active) controller.enqueue(encoder.encode(JSON.stringify(reply) + "\n"));
-      };
-      void callRunner(ctx, { action: "prompt", prompt }, () => emit({ state: "accepted" }))
-        .then(({ proposal: _proposal, ...reply }) => emit(reply))
-        .finally(() => { if (active) controller.close(); });
+    async pull(controller) {
+      if (signal.aborted) return;
+      const reply = await callRunner(ctx, {
+        action: "watch-job", job_id: latest?.id ?? id, after: latest?.sequence ?? (first ? -1 : 0),
+      }, signal);
+      const empty = first && !id && reply.state === "watching";
+      first = false;
+      if (signal.aborted) return;
+      if (reply.job) latest = reply.job;
+      controller.enqueue(encoder.encode(JSON.stringify(reply) + "\n"));
+      // Idle and terminal jobs require no subscription. An unattended
+      // tab must not keep its sign-in alive by polling a finished job.
+      if (empty || (latest && latest.state !== "accepted" && latest.state !== "progress") ||
+          reply.state === "failed" || reply.state === "disabled") controller.close();
     },
-    cancel() { active = false; },
+    cancel() { controllerAbort.abort(); },
   });
   return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8" } });
+}
+
+function decodeJob(value: unknown, owner: string): AskAIJob | undefined {
+  if (!value || typeof value !== "object") return;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || !jobID.test(row.id) || row.owner !== owner ||
+      typeof row.question !== "string" || row.question.length > 4000 ||
+      typeof row.session !== "string" || row.session.length > 64 ||
+      typeof row.state !== "string" || !publicJobStates.has(row.state) ||
+      typeof row.started !== "number" || !Number.isSafeInteger(row.started) || row.started < 1 ||
+      typeof row.sequence !== "number" || !Number.isSafeInteger(row.sequence) || row.sequence < 1) return;
+  if (row.preview !== undefined && (typeof row.preview !== "string" || row.preview.length > 16_000)) return;
+  if (row.message !== undefined && (typeof row.message !== "string" || row.message.length > 16_000)) return;
+  return {
+    id: row.id, owner, session: row.session, question: row.question, state: row.state,
+    started: row.started, sequence: row.sequence, preview: row.preview, message: row.message,
+  };
 }
 
 async function finishProposal(ctx: Ctx, confirm: boolean): Promise<Response> {
@@ -83,7 +140,7 @@ async function finishProposal(ctx: Ctx, confirm: boolean): Promise<Response> {
   }
 }
 
-async function callRunner(ctx: Ctx, request: RunnerRequest, onSent?: () => void): Promise<RunnerReply> {
+async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal): Promise<RunnerReply> {
   const { action } = request;
   const opening = action !== "prompt";
   const changing = action === "take-proposal" || action === "dismiss-proposal";
@@ -101,12 +158,13 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, onSent?: () => void)
     const runner = candidates[0];
     if (!runner) return { state: "disabled", message: disabled + " Your user-account runner is unavailable." };
     const body = request.action === "prompt" ? { ...request, page: await currentPage(ctx) } : request;
-    const result = await ctx.call(runner.name, "ask-ai " + JSON.stringify(body), opening ? 5000 : 95_000, undefined, {
-      expectedFrom: runner.name, onSent,
+    const result = await ctx.call(runner.name, "ask-ai " + JSON.stringify(body), action === "watch-job" ? 12_000 : 5000, undefined, {
+      expectedFrom: runner.name, signal,
     });
     if (result.kind !== "answer") {
-      const noAnswer = changing ? proposalUnavailable : opening ? "The user-account runner did not report readiness." :
-        "The runner did not confirm delivery. Your question may have reached the Claude session.";
+      const noAnswer = changing ? proposalUnavailable : action === "prompt"
+        ? "The runner did not confirm the question. Check recent Ask AI jobs for its result."
+        : "The user-account runner did not answer.";
       return failure(words(result.kind === "lost" ? result.why : undefined, noAnswer));
     }
     let reply: Partial<Record<keyof RunnerReply, unknown>>;
@@ -114,9 +172,25 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, onSent?: () => void)
       return opening ? { state: "disabled", message: disabled } :
         failure("The runner did not confirm delivery to the Claude session.");
     }
-    if (!reply || typeof reply.state !== "string" || !(changing ? proposalStates : opening ? openStates : promptStates).has(reply.state) ||
-        ((reply.state === "answer" || reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
+    const allowed = action === "prompt" ? jobStates : action === "jobs" ? historyStates :
+      action === "watch-job" ? watchStates : changing ? proposalStates : openStates;
+    if (!reply || typeof reply.state !== "string" || !allowed.has(reply.state) ||
+        ((reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
       return failure("The user-account runner returned an invalid Ask AI response.");
+    }
+    if (reply.state === "job") {
+      const job = decodeJob(reply.job, you);
+      if (!job || ((request.action === "prompt" || request.action === "watch-job") &&
+          request.job_id && job.id !== request.job_id)) {
+        return failure("The user-account runner returned an invalid Ask AI job.");
+      }
+      return { state: "job", job };
+    }
+    if (action === "jobs" && reply.state === "jobs") {
+      if (!Array.isArray(reply.jobs) || reply.jobs.length > 6) return failure("The user-account runner returned invalid Ask AI history.");
+      const jobs = reply.jobs.map(row => decodeJob(row, you));
+      if (jobs.some(row => row === undefined)) return failure("The user-account runner returned invalid Ask AI history.");
+      return { state: "jobs", jobs: jobs as AskAIJob[] };
     }
     return {
       state: reply.state,

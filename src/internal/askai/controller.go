@@ -2,6 +2,7 @@ package askai
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"sync"
 	"time"
@@ -25,9 +26,13 @@ type Controller struct {
 	cancel context.CancelFunc
 	idle   time.Duration
 	start  func(context.Context) (*Session, error)
+	jobs   *Jobs
+	work   sync.WaitGroup
 
 	mu          sync.Mutex
 	session     *Session
+	generation  string
+	active      bool
 	starting    bool
 	closed      bool
 	startCancel context.CancelFunc
@@ -35,9 +40,9 @@ type Controller struct {
 	last        Result
 }
 
-func NewController(ctx context.Context, idle time.Duration, start func(context.Context) (*Session, error)) *Controller {
+func NewController(ctx context.Context, idle time.Duration, start func(context.Context) (*Session, error), jobs *Jobs) *Controller {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &Controller{ctx: ctx, cancel: cancel, idle: idle, start: start}
+	c := &Controller{ctx: ctx, cancel: cancel, idle: idle, start: start, jobs: jobs}
 	go c.watchIdle()
 	return c
 }
@@ -45,9 +50,10 @@ func NewController(ctx context.Context, idle time.Duration, start func(context.C
 func (c *Controller) Close() {
 	c.cancel()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
 	c.stop()
+	c.mu.Unlock()
+	c.work.Wait()
 }
 
 func (c *Controller) stop() {
@@ -89,6 +95,7 @@ func (c *Controller) launch() {
 			return
 		}
 		c.session = session
+		c.generation = rand.Text()
 		c.lastActive = time.Now()
 		c.last = Result{}
 	}()
@@ -100,6 +107,15 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	if c == nil {
 		return Off()
 	}
+	if req.Action == History || req.Action == Watch {
+		if c.jobs == nil {
+			return Failure(jobsUnavailable)
+		}
+		if req.Action == History {
+			return c.jobs.history()
+		}
+		return c.jobs.watch(ctx, req.JobID, req.After)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil || ctx.Err() != nil {
@@ -107,7 +123,7 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	}
 	switch req.Action {
 	case Open:
-		if !c.starting && (c.session == nil || c.session.state() == Failed) {
+		if !c.starting && !c.active && (c.session == nil || c.session.state() == Failed) {
 			c.stop()
 			c.launch()
 		}
@@ -129,23 +145,51 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	case Reset, Compact:
 		return c.control(ctx, req.Action)
 	case "prompt":
-		session := c.session
-		if session == nil {
-			return Failure("The question was not delivered. Open Ask AI to start a Claude session.")
-		}
-		c.lastActive = time.Now()
-		c.mu.Unlock()
-		wait, cancel := context.WithTimeout(ctx, 90*time.Second)
-		answer := session.deliver(wait, req)
-		cancel()
-		c.mu.Lock()
-		if c.session == session {
-			c.lastActive = time.Now()
-		}
-		return answer
+		return c.submit(req)
 	default:
 		return Failure("Unknown Ask AI action.")
 	}
+}
+
+// submit runs under the controller lock. Save admission before handing the
+// question to the session, and make the turn independent of the HTTP watcher.
+func (c *Controller) submit(req Request) Result {
+	if c.jobs == nil {
+		return Failure(jobsUnavailable)
+	}
+	if !jobID.MatchString(req.JobID) {
+		return Failure("Ask AI needs a job ID for this question.")
+	}
+	if old := c.jobs.find(req.JobID); old != nil {
+		return Result{State: "job", Job: old}
+	}
+	session := c.session
+	if session == nil || session.state() != Ready {
+		return Failure("The question was not delivered. Open Ask AI to start a Claude session.")
+	}
+	if c.active || session.busy() {
+		return Failure("The question was not delivered. The Claude session is answering another question.")
+	}
+	result := c.jobs.start(req.JobID, c.generation, req.Prompt)
+	if result.Job == nil {
+		return result
+	}
+	c.active = true
+	c.lastActive = time.Now()
+	c.work.Go(func() {
+		wait, cancel := context.WithTimeout(c.ctx, 90*time.Second)
+		answer := session.deliver(wait, req, func(preview string) { c.jobs.update(req.JobID, Progress, preview) })
+		cancel()
+		if c.ctx.Err() != nil && answer.State != Answer {
+			answer = Result{State: Interrupted, Message: "The runner stopped before this question finished."}
+		}
+		c.mu.Lock()
+		c.jobs.update(req.JobID, answer.State, answer.Message)
+		c.active = false
+		c.lastActive = time.Now()
+		c.mu.Unlock()
+	})
+	return result
 }
 
 func (c *Controller) status(ctx context.Context) Result {
@@ -161,7 +205,7 @@ func (c *Controller) status(ctx context.Context) Result {
 	out := Result{State: c.session.state(), Runtime: "Claude Code", Login: "Signed in"}
 	out.Proposal = c.session.currentProposal("", false)
 	out.Attached = c.session.attached(ctx)
-	if !out.Attached && !c.session.busy() {
+	if !out.Attached && !c.active && !c.session.busy() {
 		out.IdleUntil = c.lastActive.Add(c.idle).UnixMilli()
 	}
 	return out
@@ -171,7 +215,7 @@ func (c *Controller) control(ctx context.Context, action string) Result {
 	if c.starting || c.session == nil || c.session.state() != Ready {
 		return Failure("The Claude session is not ready.")
 	}
-	if c.session.busy() || c.session.attached(ctx) {
+	if c.active || c.session.busy() || c.session.attached(ctx) {
 		return Failure("Finish the current question and detach the terminal before changing this conversation.")
 	}
 	if action == Reset {
@@ -207,7 +251,7 @@ func (c *Controller) watchIdle() {
 func (c *Controller) expire() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.session == nil || c.session.busy() || time.Since(c.lastActive) < c.idle {
+	if c.session == nil || c.active || c.session.busy() || time.Since(c.lastActive) < c.idle {
 		return
 	}
 	if c.session.attached(c.ctx) {

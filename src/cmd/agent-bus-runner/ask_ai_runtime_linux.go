@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -36,12 +37,21 @@ func (r *runner) configureAskAI() {
 			idle = parsed
 		}
 	}
+	jobs, lease, jobsErr := askAIJobLog(r.person)
+	r.askAIJobsLease = lease
 	r.askAI = askai.NewController(r.ctx, idle, func(ctx context.Context) (*askai.Session, error) {
 		if idleErr != nil {
 			return nil, idleErr
 		}
+		if jobsErr != nil {
+			var prerequisite *askai.Prerequisite
+			if errors.As(jobsErr, &prerequisite) {
+				return nil, prerequisite
+			}
+			return nil, &askai.Prerequisite{Hint: "The private Ask AI job history is unavailable. Check this runner's Ask AI state directory."}
+		}
 		return startRunnerAskAI(ctx, r.person)
-	})
+	}, jobs)
 }
 
 func askAILoginUID(person string, account *user.User, realUID, effectiveUID int) (int, error) {
@@ -131,12 +141,43 @@ func resolveAskAIExecutable(path string) (string, error) {
 	return resolved, nil
 }
 
-func startRunnerAskAI(ctx context.Context, person string) (*askai.Session, error) {
+func askAIOwner(person string) (*user.User, int, error) {
 	account, err := user.Current()
 	if err != nil {
-		return nil, &askai.Prerequisite{Hint: "The runner could not identify its local Linux login."}
+		return nil, 0, &askai.Prerequisite{Hint: "The runner could not identify its local Linux login."}
 	}
 	uid, err := askAILoginUID(person, account, os.Getuid(), os.Geteuid())
+	return account, uid, err
+}
+
+func askAIJobLog(person string) (*askai.Jobs, *os.File, error) {
+	account, uid, err := askAIOwner(person)
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := askAIStateDir(account.HomeDir, uid)
+	if err != nil {
+		return nil, nil, err
+	}
+	// This sibling of the Claude profile is never mounted in the sandbox.
+	dir := filepath.Join(state, "jobs")
+	if err := makeAskAIDir(dir, uid, 0077); err != nil {
+		return nil, nil, err
+	}
+	lease, err := holdLease(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	jobs, err := askai.OpenJobs(dir, person)
+	if err != nil {
+		lease.Close()
+		return nil, nil, err
+	}
+	return jobs, lease, nil
+}
+
+func startRunnerAskAI(ctx context.Context, person string) (*askai.Session, error) {
+	account, uid, err := askAIOwner(person)
 	if err != nil {
 		return nil, err
 	}
@@ -216,8 +257,14 @@ func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry stri
 		return nil, err
 	}
 
+	var id [16]byte
+	rand.Read(id[:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	sessionID := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	proc, err := askaiexec.Launch(ctx, askaiexec.Options{
-		ClaudePath: claude, ClaudeConfigDir: profile, ChannelEntry: entry,
+		ClaudeSessionID: sessionID,
+		ClaudePath:      claude, ClaudeConfigDir: profile, ChannelEntry: entry,
 		BridgeSocket: path, TmuxSocket: tmuxSocket, TmuxSession: askai.TmuxSession,
 	})
 	if err != nil {
@@ -249,6 +296,7 @@ func launchRunnerAskAI(ctx context.Context, uid int, claude, profile, entry stri
 
 	var stop sync.Once
 	session := askai.NewSession(conn, askai.Runtime{
+		Preview: askai.ClaudePreview(profile, sessionID),
 		Stop: func() {
 			stop.Do(func() {
 				_ = proc.Close()

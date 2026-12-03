@@ -46,8 +46,8 @@ func makeAskAIDir(path string, uid int, forbid fs.FileMode) error {
 	return mustOwnAskAIDir(path, uid, forbid)
 }
 
-// Keep this separate from both the ordinary Claude profile and the bus's state.
-func askAIProfile(home string, uid int) (string, error) {
+// Give Ask AI private state outside the normal Claude profile and Bus state.
+func askAIStateDir(home string, uid int) (string, error) {
 	resolved, err := filepath.EvalSymlinks(home)
 	if err != nil || resolved != home || !filepath.IsAbs(home) || home == "/" {
 		return "", errors.New("Ask AI requires a real absolute home for the runner login.")
@@ -62,13 +62,23 @@ func askAIProfile(home string, uid int) (string, error) {
 			return "", err
 		}
 	}
-	for _, component := range []string{"agent-bus-ask-ai", "claude"} {
-		path = filepath.Join(path, component)
-		if err := makeAskAIDir(path, uid, 0077); err != nil {
-			return "", err
-		}
+	path = filepath.Join(path, "agent-bus-ask-ai")
+	if err := makeAskAIDir(path, uid, 0077); err != nil {
+		return "", err
 	}
 	return path, nil
+}
+
+func askAIProfile(home string, uid int) (string, error) {
+	state, err := askAIStateDir(home, uid)
+	if err != nil {
+		return "", err
+	}
+	profile := filepath.Join(state, "claude")
+	if err := makeAskAIDir(profile, uid, 0077); err != nil {
+		return "", err
+	}
+	return profile, nil
 }
 
 // Never make a socket, device or link to a host file part of the profile mount.

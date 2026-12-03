@@ -40,6 +40,7 @@ type Runtime struct {
 	Stop     func()
 	Attached func(context.Context) bool
 	Compact  func(context.Context) error
+	Preview  func(string) func(context.Context, func(string))
 }
 
 func NewSession(conn net.Conn, runtime Runtime) *Session {
@@ -130,7 +131,7 @@ func (s *Session) write(deadline time.Time, p packet) error {
 
 // deliver waits for the reply from the same channel and prompt. A write to
 // the bridge alone does not establish delivery.
-func (s *Session) deliver(ctx context.Context, req Request) Result {
+func (s *Session) deliver(ctx context.Context, req Request, preview func(string)) Result {
 	if s.state() != Ready {
 		return Failure("The question was not delivered. The Claude session is not ready.")
 	}
@@ -151,9 +152,25 @@ func (s *Session) deliver(ctx context.Context, req Request) Result {
 	if ctx.Err() != nil {
 		return Failure("The question could not be delivered to the Claude session.")
 	}
+	var followPreview func(context.Context, func(string))
+	if s.runtime.Preview != nil {
+		followPreview = s.runtime.Preview(current.id)
+	}
 	if s.write(deadline, packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
 		_ = s.conn.Close()
 		return Failure("The question could not be delivered to the Claude session.")
+	}
+	if followPreview != nil {
+		follow, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			followPreview(follow, preview)
+		}()
+		defer func() {
+			stop()
+			<-done
+		}()
 	}
 	select {
 	case answer := <-current.answer:

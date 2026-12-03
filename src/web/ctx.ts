@@ -156,15 +156,15 @@ export class Ctx {
    *  but `done` says none is coming. A Refusal is the daemon's, on the send;
    *  anything that fails after the send was accepted is "lost": the message
    *  went, and what it did is not known. */
-  async call(to: string, body: string, waitMs: number, ask?: "help" | "help-json" | "status" | "image", observer?: { expectedFrom?: string; onSent?: () => void }): Promise<CallResult> {
+  async call(to: string, body: string, waitMs: number, ask?: "help" | "help-json" | "status" | "image", observer?: { expectedFrom?: string; onSent?: () => void; signal?: AbortSignal }): Promise<CallResult> {
     const topic = "web", tag = `web-${crypto.randomUUID()}`;
     const started = Date.now();
-    await this.bus("POST", "/send", { body: { to, topic, tag, body, ...(ask ? { ask } : {}), wait: `${waitMs}ms` }, ...(ask ? { timeoutMs: waitMs } : {}) });
+    await this.bus("POST", "/send", { body: { to, topic, tag, body, ...(ask ? { ask } : {}), wait: `${waitMs}ms` }, signal: observer?.signal, ...(ask ? { timeoutMs: waitMs } : {}) });
     observer?.onSent?.();
     const until = (ask ? started : Date.now()) + waitMs;
     try {
       for (let left = Math.max(0, until - Date.now()); left > 0; left = until - Date.now()) {
-        const e = await this.bus<{ body?: string; receipt?: string; from?: string } | undefined>("GET", "/consume", { query: { topic, tag, wait: `${left}ms` }, timeoutMs: ask ? left : left + 5000 });
+        const e = await this.bus<{ body?: string; receipt?: string; from?: string } | undefined>("GET", "/consume", { query: { topic, tag, wait: `${left}ms` }, timeoutMs: ask ? left : left + 5000, signal: observer?.signal });
         if (!e || (observer?.expectedFrom && e.from !== observer.expectedFrom)) continue;
         if (e.receipt === "done") return { kind: "done" };
         if (!e.receipt) return { kind: "answer", body: e.body ?? "" };

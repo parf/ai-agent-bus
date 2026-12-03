@@ -44,12 +44,12 @@ func MaybeRunHelper() bool {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	case sandboxHelperArg:
-		if len(os.Args) != 3 {
+		if len(os.Args) != 4 || !claudeSessionID.MatchString(os.Args[3]) {
 			fmt.Fprintln(os.Stderr, "invalid Ask AI sandbox helper arguments")
 			return true
 		}
 		work := os.Args[2]
-		if err := runSandboxHelper(work); err != nil {
+		if err := runSandboxHelper(work, os.Args[3]); err != nil {
 			writeStartup(work, err.Error())
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -95,7 +95,7 @@ func runHostHelper(work string, args []string) error {
 	return nil
 }
 
-func runSandboxHelper(work string) error {
+func runSandboxHelper(work, id string) error {
 	if err := verifyHostSockets(); err != nil {
 		return err
 	}
@@ -113,6 +113,7 @@ func runSandboxHelper(work string) error {
 	go forwardEgress(ctx, listener)
 	proxy := "http://" + listener.Addr().String()
 	cmd := exec.CommandContext(ctx, claudeInside,
+		"--session-id", id,
 		"--channels", claudeChannel,
 		"--tools", claudeBuiltInTools,
 		"--allowedTools", claudeAllowedTools,

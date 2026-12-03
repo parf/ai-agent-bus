@@ -234,7 +234,8 @@ type runner struct {
 	applyStarted func()
 
 	// Ask AI is available only on its owner-bound Linux user-account runner.
-	askAI *askai.Controller
+	askAI          *askai.Controller
+	askAIJobsLease *os.File
 
 	events *eventSink // what the runner observed of each agent, written to its own log; nil writes nothing
 }
@@ -247,6 +248,9 @@ func (r *runner) run(ctx context.Context) error {
 		return err
 	}
 	r.configureAskAI()
+	if r.askAIJobsLease != nil {
+		defer r.askAIJobsLease.Close()
+	}
 	if r.askAI != nil {
 		defer r.askAI.Close()
 	}

@@ -325,8 +325,10 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+	const sessionID = "72300000-0000-4000-8000-000000000001"
 	process, err := launch(ctx, Options{
-		ClaudePath: self, ClaudeConfigDir: profile, BridgeSocket: bridge,
+		ClaudeSessionID: sessionID,
+		ClaudePath:      self, ClaudeConfigDir: profile, BridgeSocket: bridge,
 		TmuxSocket: tmux, TmuxSession: "scratch-test", ChannelEntry: self,
 	}, policy, managed, managedStat)
 	if err != nil {
@@ -335,6 +337,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	defer process.Close()
 	got := waitReport(t, ctx, process, profile)
 	wantClaudeArgv := []string{"/opt/ask-ai/claude",
+		"--session-id", sessionID,
 		"--channels", "plugin:agent-bus@agent-bus-local",
 		"--tools", "WebSearch,WebFetch,Read,Glob,Grep",
 		"--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep,mcp__plugin_agent-bus_agent-bus__reply,mcp__plugin_agent-bus_agent-bus__propose",

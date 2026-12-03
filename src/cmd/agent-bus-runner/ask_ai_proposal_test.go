@@ -128,7 +128,7 @@ func TestAskAIProposalUsesCurrentDaemonAuthority(t *testing.T) {
 	defer peer.Close()
 	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
 		return askai.NewSession(conn, askai.Runtime{}), nil
-	})
+	}, nil)
 	defer r.askAI.Close()
 	start := protocol.Envelope{From: "alice", Roles: []string{"owner"}, Body: `ask-ai {"action":"open"}`}
 	r.askAIResult(ctx, start)

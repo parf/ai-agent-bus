@@ -20,6 +20,11 @@ export const AskAIPanel = ({ signedIn }: { signedIn: boolean }) => <dialog id="a
       <button type="button" class="btn btn-ghost" data-ask-ai-control="compact">Compact</button>
     </div>
     <p class="ask-ai-status" data-ask-ai-status role="status"></p>
+    <p class="ask-ai-status" data-ask-ai-stream-status role="status" hidden></p>
+    <details data-ask-ai-audit-panel hidden>
+      <summary>Recent questions</summary>
+      <ul data-ask-ai-audit></ul>
+    </details>
     <div class="ask-ai-messages" data-ask-ai-messages aria-live="polite"></div>
     <div data-ask-ai-proposal aria-live="polite"></div>
     <p data-ask-ai-proposal-result role="status" hidden></p>

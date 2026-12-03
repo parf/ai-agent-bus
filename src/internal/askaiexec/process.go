@@ -6,6 +6,7 @@ import "context"
 
 type Options struct {
 	ClaudePath      string
+	ClaudeSessionID string
 	ClaudeConfigDir string
 	BridgeSocket    string
 	TmuxSocket      string

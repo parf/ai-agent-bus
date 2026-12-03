@@ -32,6 +32,8 @@ const (
 	startupWait      = 12 * time.Second
 )
 
+var claudeSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
 var sessionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 var tmuxID = regexp.MustCompile(`^\$[0-9]+$`)
 
@@ -208,6 +210,9 @@ func trustedTool(name string) (string, error) {
 }
 
 func checkOptions(opts Options) (Options, error) {
+	if !claudeSessionID.MatchString(opts.ClaudeSessionID) {
+		return Options{}, errors.New("invalid Ask AI Claude session ID")
+	}
 	if !sessionName.MatchString(opts.TmuxSession) {
 		return Options{}, errors.New("invalid Ask AI tmux session name")
 	}
@@ -300,7 +305,7 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string, managed port
 			overlay = append(overlay, ports.Overlay{Src: path, Dst: path})
 		}
 	}
-	child := []string{helperInside, sandboxHelperArg, work}
+	child := []string{helperInside, sandboxHelperArg, work, opts.ClaudeSessionID}
 	args := (sandbox.Bwrap{}).Wrap(ports.Job{
 		Argv: child, Work: work, Over: overlay, Seccomp: true,
 	})

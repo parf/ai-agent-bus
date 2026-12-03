@@ -42,7 +42,7 @@ func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
 		starts.Add(1)
 		return askai.NewSession(bridge, askai.Runtime{}), nil
-	})
+	}, nil)
 	defer r.askAI.Close()
 	wrongRunner := &runner{name: "#runner/alice@h", person: "alice", realm: "h", askAI: r.askAI}
 	if got := wrongRunner.askAIResult(ctx, panel); got != askai.Off() {
@@ -133,5 +133,60 @@ func TestAskAIOnTheRunnerInbox(t *testing.T) {
 	var got askai.Result
 	if err := json.Unmarshal([]byte(reply.Body), &got); err != nil || got != askai.Off() || reply.From != name {
 		t.Fatalf("runner did not report the closed state to its owner: %+v (%v)", reply, err)
+	}
+}
+
+func TestAskAIJobReadsRequireTheBoundRunnerOwner(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Ask AI sessions are Linux only")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	jobs, err := askai.OpenJobs(t.TempDir(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, peer := net.Pipe()
+	defer peer.Close()
+	_ = peer.SetDeadline(time.Now().Add(time.Second))
+	r := &runner{name: "#runner/alice-user@h", person: "alice", realm: "h"}
+	r.askAI = askai.NewController(ctx, askai.DefaultIdle, func(context.Context) (*askai.Session, error) {
+		return askai.NewSession(pipe, askai.Runtime{}), nil
+	}, jobs)
+	defer r.askAI.Close()
+	e := protocol.Envelope{From: "alice", Roles: []string{"owner"}, Body: `ask-ai {"action":"open"}`}
+	r.askAIResult(ctx, e)
+	if err := json.NewEncoder(peer).Encode(map[string]string{"kind": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	e.Body = `ask-ai {"action":"status"}`
+	for r.askAIResult(ctx, e).State != askai.Ready {
+		if ctx.Err() != nil {
+			t.Fatal("the Ask AI job fixture did not become ready")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	const id = "72300000-0000-4000-8000-000000000001"
+	e.Body = `ask-ai {"action":"prompt","job_id":"` + id + `","prompt":"Alice's private question"}`
+	if got := r.askAIResult(ctx, e); got.Job == nil || got.Job.Owner != "alice" || got.Job.State != askai.Accepted {
+		t.Fatalf("Alice's job was not recorded: %+v", got)
+	}
+	var prompt struct{ ID string }
+	if err := json.NewDecoder(peer).Decode(&prompt); err != nil || prompt.ID == "" {
+		t.Fatalf("Alice's job was not delivered: %+v (%v)", prompt, err)
+	}
+
+	e.Body = `ask-ai {"action":"jobs"}`
+	if got := r.askAIResult(ctx, e); got.Jobs == nil || len(*got.Jobs) != 1 || (*got.Jobs)[0].Question != "Alice's private question" {
+		t.Fatalf("Alice's audit did not return her question: %+v", got)
+	}
+	for _, body := range []string{`ask-ai {"action":"jobs"}`, `ask-ai {"action":"watch-job","after":-1}`,
+		`ask-ai {"action":"watch-job","job_id":"` + id + `","after":1}`} {
+		foreign := e
+		foreign.From = "bob"
+		foreign.Body = body
+		if got := r.askAIResult(ctx, foreign); got.State != askai.Failed || got.Job != nil || got.Jobs != nil || !strings.Contains(got.Message, "only") {
+			t.Fatalf("a second user read Alice's Ask AI job or audit: %+v", got)
+		}
 	}
 }

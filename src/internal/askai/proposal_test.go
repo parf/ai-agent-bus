@@ -18,7 +18,7 @@ func TestAskAIProposalLivesInTheBoundSessionAndCanBeTakenOnce(t *testing.T) {
 		conn, peer := net.Pipe()
 		peers <- peer
 		return NewSession(conn, Runtime{}), nil
-	})
+	}, nil)
 	defer controller.Close()
 
 	type runtimePeer struct {
