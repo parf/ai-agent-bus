@@ -25,11 +25,9 @@ func (e *ServeError) Unwrap() error { return e.Cause }
 // ends. Ending the call cancels it; the daemon hands a cancelled read nothing (docs/04-messaging.md#one-reader-per-inbox).
 func (b *Bus) follow(ctx context.Context, p *pending) {
 	for ctx.Err() == nil {
-		wait := longWait
-		if deadline, ok := ctx.Deadline(); ok {
-			wait = min(wait, max(time.Until(deadline), time.Millisecond))
-		}
-		m, e := b.consumeWire(ctx, settings{inbox: p.inbox, topic: p.topic, tag: p.tag, wait: wait})
+		// The call context ends this read. An equally short daemon timeout
+		// can finish first and leave time for a second read near the deadline.
+		m, e := b.consumeWire(ctx, settings{inbox: p.inbox, topic: p.topic, tag: p.tag, wait: longWait})
 		if m == nil && (e == nil || ctx.Err() != nil) {
 			continue
 		}

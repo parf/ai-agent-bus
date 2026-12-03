@@ -103,7 +103,7 @@ func run() error {
 	if reorder {
 		handler = replyFirst(handler, os.Args[2])
 	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: handler, ConnContext: api.ConnContext, ReadHeaderTimeout: 5 * time.Second}
 	defer server.Close()
 	go func() { _ = server.Serve(l) }()
 	var local *http.Server

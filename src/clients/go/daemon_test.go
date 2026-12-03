@@ -365,21 +365,40 @@ func TestRealDaemonCallAndServeHoldOneLongReadInsteadOfPolling(t *testing.T) {
 	defer cancel()
 	t.Run("call", func(t *testing.T) {
 		reads := counting(caller)
+		// Let the real daemon's first read expire slightly ahead of the
+		// advertised wait. A read that ends just before the caller's own
+		// deadline must not provoke a short retry at the deadline boundary.
+		next := reads.next
+		var first sync.Once
+		reads.next = reviewRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/consume" {
+				first.Do(func() {
+					q := r.URL.Query()
+					if wait, err := time.ParseDuration(q.Get("wait")); err == nil {
+						r = r.Clone(r.Context())
+						q.Set("wait", max(wait-250*time.Millisecond, 0).String())
+						r.URL.RawQuery = q.Encode()
+					}
+				})
+			}
+			return next.RoundTrip(r)
+		})
 		_, e := caller.Call(ctx, "#worker@fixture", "nobody serves", WithTimeout(1500*time.Millisecond))
 		var timeout *ErrCallTimeout
 		if !errors.As(e, &timeout) {
 			t.Fatalf("unanswered call: %v", e)
 		}
+		// Drain the request before checking the count even on failure, so
+		// the idle Serve below does not pick up a request from this subtest.
+		if m, e := worker.Consume(ctx, WithWait(time.Second)); e != nil || m == nil || m.Body != "nobody serves" {
+			t.Fatal(m, e)
+		}
 		waits := reads.reads()
 		if len(waits) != 1 {
 			t.Fatalf("pending call read %d times in 1.5 s, want one long read: %v", len(waits), waits)
 		}
-		if w, e := time.ParseDuration(waits[0]); e != nil || w < 800*time.Millisecond {
-			t.Fatalf("pending call read waits %q, want most of its timeout", waits[0])
-		}
-		// The unanswered request is still queued for the worker; take it so it does not reach the serve below.
-		if m, e := worker.Consume(ctx, WithWait(time.Second)); e != nil || m == nil || m.Body != "nobody serves" {
-			t.Fatal(m, e)
+		if waits[0] != longWait.String() {
+			t.Fatalf("pending call read waits %q, want %v", waits[0], longWait)
 		}
 	})
 	t.Run("serve", func(t *testing.T) {
@@ -404,4 +423,77 @@ func TestRealDaemonCallAndServeHoldOneLongReadInsteadOfPolling(t *testing.T) {
 			t.Fatalf("the stopped Serve's read took the next message: %v %v", m, e)
 		}
 	})
+}
+
+func TestRealDaemonCancelledCallReadLeavesTheReply(t *testing.T) {
+	addr, tokens := realFixture(t)
+	caller := fixtureBus(t, addr, tokens["#caller@fixture"], "#caller@fixture")
+	worker := fixtureBus(t, addr, tokens["#worker@fixture"], "#worker@fixture")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	callCtx, stopCall := context.WithCancel(ctx)
+	defer stopCall()
+
+	closed := make(chan struct{}, 1)
+	next := caller.client.Transport
+	caller.client.Transport = reviewRoundTripper(func(r *http.Request) (*http.Response, error) {
+		resp, err := next.RoundTrip(r)
+		if r.URL.Path == "/consume" && errors.Is(err, context.Canceled) {
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		}
+		return resp, err
+	})
+	result := make(chan error, 1)
+	go func() {
+		_, err := caller.Call(callCtx, "#worker@fixture", "cancel while reading", WithTimeout(5*time.Second))
+		result <- err
+	}()
+	request, err := worker.Consume(ctx, WithWait(time.Second))
+	if err != nil || request == nil || request.Body != "cancel while reading" {
+		t.Fatalf("worker did not get the request: %+v, %v", request, err)
+	}
+	// Wait for the daemon to admit the read, rather than guessing from sleep.
+	for {
+		var record struct{ Readers int }
+		raw, err := caller.Record("#caller@fixture").Lookup(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Readers == 1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("daemon never admitted the call read")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	stopCall()
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("the HTTP read did not close after cancellation")
+	}
+	reply, err := worker.Reply(ctx, request, "deliver to the next reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled call: %v", err)
+	}
+	read := func(wait time.Duration) (*Envelope, error) {
+		return caller.Consume(ctx, WithTopic(request.Topic), WithTag(request.Tag), WithWait(wait))
+	}
+	if got, err := read(time.Second); err != nil || got == nil || got.ID != reply.ID || got.Re != request.ID {
+		t.Fatalf("replacement reader lost the correlated reply: %+v, %v", got, err)
+	}
+	if got, err := read(0); err != nil || got != nil {
+		t.Fatalf("replacement reader got the reply twice: %+v, %v", got, err)
+	}
 }
