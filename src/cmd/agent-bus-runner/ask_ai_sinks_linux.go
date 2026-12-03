@@ -91,43 +91,77 @@ func checkAskAIClaudeSinks(state, profile string) error {
 }
 
 // .claude.json has to stay writable for Claude's own state, and it can also
-// declare MCP servers. Refuse the start when it does.
+// declare MCP servers. Refuse the start when it does, or when one of the
+// backups Claude keeps of it does.
 func checkAskAIClaudeState(profile string) error {
-	path := filepath.Join(profile, ".claude.json")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(bytes.TrimSpace(data)) == 0) {
-		return nil
+	paths := []string{filepath.Join(profile, ".claude.json")}
+	backups, err := os.ReadDir(filepath.Join(profile, "backups"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	var state struct {
-		MCPServers map[string]json.RawMessage `json:"mcpServers"`
-		Projects   map[string]struct {
-			MCPServers map[string]json.RawMessage `json:"mcpServers"`
-		} `json:"projects"`
-	}
-	if err == nil {
-		err = json.Unmarshal(data, &state)
-	}
-	if err != nil {
-		return askAISinkRefusal("Claude", path, "state that cannot be read")
-	}
-	key := ""
-	if len(state.MCPServers) != 0 {
-		key = "mcpServers"
-	}
-	projects := make([]string, 0, len(state.Projects))
-	for project := range state.Projects {
-		projects = append(projects, project)
-	}
-	sort.Strings(projects)
-	for _, project := range projects {
-		if key == "" && len(state.Projects[project].MCPServers) != 0 {
-			key = "projects." + project + ".mcpServers"
+	for _, backup := range backups {
+		if !backup.IsDir() {
+			paths = append(paths, filepath.Join(profile, "backups", backup.Name()))
 		}
 	}
-	if key == "" {
-		return nil
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && len(bytes.TrimSpace(data)) == 0) {
+			continue
+		}
+		key := ""
+		if err == nil {
+			key, err = askAIClaudeMCPKey(data)
+		}
+		if err != nil {
+			return askAISinkRefusal("Claude", path, "state that cannot be read")
+		}
+		if key != "" {
+			return askAISinkRefusal("Claude", path, "an MCP server entry under the key "+key)
+		}
 	}
-	return askAISinkRefusal("Claude", path, "an MCP server entry under the key "+key)
+	return nil
+}
+
+// Name the first key that declares an MCP server. Keys match exactly, as
+// Claude reads them: a decode into a struct would let a differently cased
+// twin overwrite the entry it checks.
+func askAIClaudeMCPKey(data []byte) (string, error) {
+	object := func(raw json.RawMessage) (map[string]json.RawMessage, error) {
+		var fields map[string]json.RawMessage
+		if len(raw) == 0 {
+			return nil, nil
+		}
+		return fields, json.Unmarshal(raw, &fields)
+	}
+	top, err := object(data)
+	if err != nil {
+		return "", err
+	}
+	servers, err := object(top["mcpServers"])
+	if err != nil || len(servers) != 0 {
+		return "mcpServers", err
+	}
+	projects, err := object(top["projects"])
+	if err != nil {
+		return "", err
+	}
+	names := make([]string, 0, len(projects))
+	for name := range projects {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		project, err := object(projects[name])
+		if err != nil {
+			return "", err
+		}
+		servers, err := object(project["mcpServers"])
+		if err != nil || len(servers) != 0 {
+			return "projects." + name + ".mcpServers", err
+		}
+	}
+	return "", nil
 }
 
 // Rebuild every Claude sink from the runner's own content and record what
