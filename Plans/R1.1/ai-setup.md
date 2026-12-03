@@ -399,6 +399,8 @@ user docs.
   shared Mac the administrator who installed Homebrew owns its programs.
   A refusal names the owner it found. This allowance is for tmux only:
   Claude Code and the channel program must belong to root or the person.
+  Install Claude Code as the person: an administrator's Homebrew copy is
+  refused.
   [RD198](DECISIONS.md#recorded-decisions)
 - **Network:** the person's own. The Linux egress proxy is part of the
   sandbox, so the Mac has none.

@@ -46,7 +46,8 @@ echo "disk: $(du -sh "$HOME/agent-bus-dev" 2>/dev/null | cut -f1) in ~/agent-bus
 cat <<'DESK'
 
 Not provable over SSH; the owner's steps at the Mac's desk, once a person's
-runner runs there (S5b):
+runner runs there (S5b). Install Claude Code as the person first: one owned
+by another login, such as an administrator's Homebrew copy, is refused.
  1. In Terminal, sign in to the dedicated profile (the Keychain is locked over SSH):
       CLAUDE_CONFIG_DIR="$HOME/.local/state/agent-bus-ask-ai/claude" claude auth login
  2. As an administrator, allow the Ask AI channel in

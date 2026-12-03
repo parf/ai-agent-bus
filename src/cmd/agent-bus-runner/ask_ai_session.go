@@ -134,7 +134,7 @@ func resolveAskAIExecutable(path string) (string, error) {
 	inode, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode().Perm()&0022 != 0 ||
 		(inode.Uid != 0 && int(inode.Uid) != os.Geteuid()) {
-		return "", errors.New("Ask AI needs an executable owned by the runner login or root and protected from other writers.")
+		return "", errors.New("Ask AI needs an executable owned by the runner login or root and protected from other writers: " + resolved + ". Install it as the runner login.")
 	}
 	return resolved, nil
 }
