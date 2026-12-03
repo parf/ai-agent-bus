@@ -217,6 +217,7 @@ that answers who may do anything else.
 - A managed `record-backups.conf` unit drop-in grants the daemon's strict mount namespace write access to that directory.
 - Default filenames are `<full|partial>-<host>-<UTC>.tar.gz.age`; the command prints the archive and adjacent `.info` paths.
 - This directory is separate from root's stopped-daemon backups in `/var/lib/agent-bus/daemon.backup/`.
+- A runner's own files are backed up by the runner, to the same keys ([backing up the runner](runner/operations.md#backing-up-the-runner)).
 
 <details>
 <summary>Selection, sidecars, conflict choices and realm mapping</summary>

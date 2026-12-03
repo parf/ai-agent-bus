@@ -22,6 +22,7 @@
 - ⚠️ **A new agent refuses outsiders** until you widen its ACL, however healthy `status` looks.
 - ⚠️ **Secret values never come back:** reading an env file returns its variable names and digest only.
 - ✅ **Deploy over the bus:** install a bundled package or a repository pinned to a full commit; remove its code and settings while keeping data and names.
+- ✅ **Encrypted backups:** `backup` writes `runner/` encrypted to your enrolled SSH key; `restore` puts it back on a new host.
 
 ## Try this first
 
@@ -42,7 +43,7 @@ Replace the name with the one from your listing. The answer includes each agent'
 | what it and its agents said | `journalctl -u agent-bus-runner@<you>` |
 
 - **Your runner is your agent,** `#runner/<you>@<realm>`.
-- **It answers** `status`, `reload`, the [controls](#controlling-one-agent), [file calls](#the-hosts-files-over-the-bus) and [deployment calls](#deploying-an-agent).
+- **It answers** `status`, `reload`, the [controls](#controlling-one-agent), [file calls](#the-hosts-files-over-the-bus), [deployment calls](#deploying-an-agent) and [`backup`](#backing-up-the-runner).
 - **`status` is for anyone its ACL admits.** Everything else is for its Owner and Maintainers only, since it can replace your host env files ([who may manage the runner](security.md#who-may-manage-the-runner)).
 - **`--status`** gives the one-line verdict; plain `status` gives the full JSON the runner page and scripts use.
 
@@ -154,7 +155,7 @@ Replace the name with the one from your listing. The answer includes each agent'
 - **Example:** `create mail/home` adds an instance; `write runner/mail/home/env` with `IMAP_USER=carol` on the next line sets its variable.
 - **Each `status` row has a `key`,** the `<agent>` or `<agent>/<instance>` its files are named by.
 - **A path through a symbolic link is refused,** except the package directory itself ([linked checkout](#install-a-custom-package)).
-- **`tokens` and `work` under `runner/` are the runner's own,** so an agent of either name has its author's files read and no host files or instances.
+- **`tokens`, `work` and `backups` under `runner/` are the runner's own,** so an agent of any of those names has its author's files read and no host files or instances, and no install takes the name.
 
 ## Installing, changing and removing an agent
 
@@ -197,6 +198,40 @@ What takes effect when:
 - Keep bundled code installed for other instances. Removing an inventory entry alone can re-enable a shared package, whose default is on.
 - To remove custom shared code, disable its entries, reload, then remove that package directory and unwanted settings. A shared directory shadows a bundled package with the same name; deleting it permits fallback on the next reload, so retain `enabled:false` if it must stay stopped.
 - Queued messages and bus records remain until explicitly removed. Keep work directories, tokens and subscriptions when they are needed for recovery.
+
+## Backing up the runner
+
+`backup` encrypts `runner/` with [age](https://github.com/FiloSottile/age#ssh-keys) to your enrolled `ssh-ed25519` keys and writes it to `runner/backups/`:
+
+```sh
+agent-bus call '#runner/<you>@<realm>' --wait 2m backup
+```
+
+- **Who:** the runner's Owner and Maintainers, or a schedule one of them sets.
+- **To whom:** the Owner's keys enrolled on the daemon ([SSH admin](../administration.md#ssh-admin)). The runner asks the daemon for them and never holds a private key; with none enrolled the call is refused by name.
+- **Where:** `runner/backups/runner-<host>-<time>.tar.gz.age` and its public `.info`, both new files, never replaced. **An archive stays on this disk until you copy it off.**
+- **The answer** is the `.info` sidecar: host, time, package names, what is left out and the recipient fingerprints, never a value.
+- **Needs `age` on the host:** without it the call is refused by name. Nothing is ever written unencrypted.
+- **A symbolic link or special file under `runner/`** refuses the backup by name.
+
+| In the backup | Left out |
+|---|---|
+| `runner.env`, `agents.json`, `tokens/`, every env file and override | `work/`: each agent's data, backed up by the agent; `.deploy/`: the host's git access; `.merged/`: rebuilt at `reload`; `backups/` |
+
+## Restoring a backup
+
+Run it on the host, with the private key that matches an enrolled one:
+
+```sh
+agent-bus-runner restore <archive> --key="$HOME/.ssh/id_ed25519" --host=/var/lib/agent-bus/<you>-ab-runner
+```
+
+- **Checks first:** it decrypts, checks every file's hash and the `.info` beside the archive when present. Any other key, or a changed archive, writes nothing.
+- **Empty target only:** a `--host` directory that holds anything is refused. Stop the runner and move its directory aside first.
+- **As root,** the directory must exist and belong to the runner's account; restored files take its owner. Directories are `0700` and files `0600`.
+- **It puts back `runner/` only.** It names each package to reinstall, with the directory it had, and `.deploy/` to re-provision; nothing is fetched.
+
+Then [install each named package](#install-a-custom-package) and start the runner.
 
 ## Why an agent was refused
 
