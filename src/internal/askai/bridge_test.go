@@ -204,3 +204,40 @@ func TestAskAIBridgeSessionFailsWhenTheReplacementNeverSaysReady(t *testing.T) {
 	defer silent.Close()
 	waitState(t, s, Failed)
 }
+
+func TestAskAIBridgeOutageDeadlineSurvivesFailedHandshakes(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 200 * time.Millisecond})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	channel.Close()
+	start := time.Now()
+	// Replacements keep connecting and dropping before ready.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			runner, c := net.Pipe()
+			select {
+			case bridge.conns <- runner:
+			case <-stop:
+				return
+			case <-time.After(time.Second):
+				return
+			}
+			time.Sleep(40 * time.Millisecond)
+			c.Close()
+		}
+	}()
+	for s.state() != Failed {
+		if time.Since(start) > 500*time.Millisecond {
+			t.Fatalf("after %v of failed handshakes the session is %s, want failed within the 200ms outage", time.Since(start), s.state())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

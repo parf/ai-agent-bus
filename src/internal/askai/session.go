@@ -24,7 +24,8 @@ type Session struct {
 	accepting     bool
 	closed        bool
 	refused       bool // the runtime said unavailable: the session ends
-	drops         int  // connections lost; a reconnect deadline belongs to one
+	outage        int  // the open outage's number; 0 once a channel is ready again
+	outages       int
 	end           sync.Once
 	done          chan struct{}
 	turn          *turn
@@ -173,16 +174,19 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 		close(gone)
 		if !s.accepting || s.refused {
 			s.finish()
-		} else if s.runtime.Reconnect > 0 {
-			// A channel that is not back and ready by the deadline fails the
-			// session, so Open starts a new one. The check and the failure hold
-			// the lock adoption takes; a later drop starts its own deadline.
-			s.drops++
-			drop := s.drops
+		} else if s.runtime.Reconnect > 0 && s.outage == 0 {
+			// One outage runs from the drop until a channel is ready again: a
+			// channel that is not back and ready by the deadline fails the
+			// session, so Open starts a new one. A replacement that drops before
+			// ready does not restart it. The check and the failure hold the
+			// lock adoption and ready take.
+			s.outages++
+			s.outage = s.outages
+			outage := s.outage
 			time.AfterFunc(s.runtime.Reconnect, func() {
 				s.mu.Lock()
 				defer s.mu.Unlock()
-				if s.drops == drop && !s.ready.Load() {
+				if s.outage == outage {
 					s.finish()
 				}
 			})
@@ -198,7 +202,12 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 		}
 		switch msg.Kind {
 		case Ready:
-			s.ready.Store(true)
+			s.mu.Lock()
+			if s.state() != Failed {
+				s.ready.Store(true)
+				s.outage = 0
+			}
+			s.mu.Unlock()
 		case Answer, Progress, Failed:
 			if msg.Kind != Answer && s.runtime.Name == "" {
 				return
