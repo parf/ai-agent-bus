@@ -220,8 +220,9 @@ func (b *Bus) retireForwarded() {
 // caller still waits: straight into that caller's own inbox, from the
 // mounted name, as the answer to the caller's own message, and never on
 // through a route or a copy. The caller and the mounted record must be the
-// records the message went between, not others under their names. Anything
-// else is dropped, and the journal hears that and
+// records the message went between, not others under their names. A body
+// answer or a done ends the call, and a later one answers nothing; an ack
+// keeps it open. Anything else is dropped, and the journal hears that and
 // how often, never the remote's words.
 func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 	b.mu.Lock()
@@ -232,6 +233,9 @@ func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 	if f == nil || f.m != m || b.held[m.Prefix] != m || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
 		b.warnRepeated("mount %s dropped a message in its user's remote inbox: it answers nothing this bus forwarded", m.Prefix)
 		return
+	}
+	if a.Receipt != protocol.ReceiptAck {
+		delete(b.forwards[m.Prefix], a.Re)
 	}
 	to, toOK := b.records[f.to]
 	caller, callerOK := b.entity(f.caller)

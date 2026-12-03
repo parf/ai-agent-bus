@@ -552,6 +552,32 @@ func TestAnAnswerMustComeThroughTheLinkTheCallTook(t *testing.T) {
 	}
 }
 
+// A body answer or a done ends the call; an ack keeps it open; anything
+// after the end answers nothing and is counted.
+func TestATerminalReplyEndsTheCall(t *testing.T) {
+	for name, steps := range map[string][]ports.Answer{
+		"ack, answer, duplicate": {{Re: "1", Receipt: protocol.ReceiptAck}, {Re: "1", Body: "pong"}, {Re: "1", Body: "again"}},
+		"done, duplicate":        {{Re: "1", Receipt: protocol.ReceiptDone}, {Re: "1", Receipt: protocol.ReceiptDone}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, m, j := forwardBus(t)
+			if _, err := b.Send(call("30s")); err != nil {
+				t.Fatal(err)
+			}
+			for i, a := range steps {
+				b.MountAnswered(m, a)
+				got, ok := taken(b, "ann", "t", callerTag)
+				if last := i == len(steps)-1; ok == last {
+					t.Errorf("step %d (%+v): handed %v %+v", i, a, ok, got)
+				}
+			}
+			if !j.has("dropped a message in its user's remote inbox") {
+				t.Errorf("the duplicate is not counted: %v", j.lines)
+			}
+		})
+	}
+}
+
 // A granted User calling a mounted queue gets its answer: the answer to
 // its own call is its own, whatever the record kind it came from.
 func TestAUserCallingAMountedQueueGetsItsAnswer(t *testing.T) {
