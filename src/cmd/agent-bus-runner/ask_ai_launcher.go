@@ -371,14 +371,28 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 // askAIRun runs a short check as the person, with the launch's environment.
 type askAIRun func(ctx context.Context, argv, env []string, dir string) ([]byte, error)
 
+// A check that ran out of time is killed; a child it left holding the output
+// open is given askAIRunWaitDelay, not the rest of its life.
 func askAIRunAs(ctx context.Context, argv, env []string, dir string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env, cmd.Dir = env, dir
+	cmd.WaitDelay = askAIRunWaitDelay
 	return cmd.Output()
 }
 
+const askAIRunWaitDelay = 200 * time.Millisecond
+
+// askAISignInWait bounds Claude's sign-in check; tests shorten it.
+var askAISignInWait = 10 * time.Second
+
 // askAISignInRequired is what a signed-out Claude start says.
 const askAISignInRequired = "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI."
+
+// askAISignInSlow is what a start says when the check does not answer in
+// time: the person may well be signed in.
+func askAISignInSlow(wait time.Duration) string {
+	return fmt.Sprintf("Claude's sign-in check did not answer in %s; try again.", wait)
+}
 
 // askAIClaudeSignIn asks the runtime the launch names, as the launch will run
 // it, whether the person is signed in to Claude, and refuses the start if not.
@@ -397,11 +411,14 @@ func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIR
 	}
 	// A launch that names no Claude runs nothing here, and is refused.
 	refuse := &askai.Prerequisite{Hint: askAISignInRequired, Login: "Sign-in required", Runtime: "Claude Code"}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, askAISignInWait)
 	defer cancel()
 	out, err := run(ctx, argv, env, dir)
 	var status struct {
 		LoggedIn bool `json:"loggedIn"`
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &askai.Prerequisite{Hint: askAISignInSlow(askAISignInWait), Runtime: "Claude Code"}
 	}
 	if err != nil || json.Unmarshal(out, &status) != nil || !status.LoggedIn {
 		return refuse

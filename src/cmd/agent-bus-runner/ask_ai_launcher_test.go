@@ -750,6 +750,31 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		t.Fatal("a launch that names no Claude passed the sign-in check")
 	}
 
+	// A check that does not answer in time ends on time, even when a child it
+	// left keeps its output open, and says it was slow, not signed out.
+	wait := askAISignInWait
+	t.Cleanup(func() { askAISignInWait = wait })
+	askAISignInWait = 100 * time.Millisecond
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\nsleep 5 &\nsleep 5\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(claude, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	err := askAIClaudeSignIn(ctx, env, base, askAIRunAs)
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("a check that did not answer returned after %s", took)
+	}
+	var slow *askai.Prerequisite
+	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 100ms; try again." || slow.Login != "" {
+		t.Errorf("a check that did not answer was refused with %#v", err)
+	}
+	askAISignInWait = wait
+	if got := askAISignInSlow(askAISignInWait); got != "Claude's sign-in check did not answer in 10s; try again." {
+		t.Errorf("the slow check says %q", got)
+	}
+
 	// In the start: refused before anything is bound or launched; Codex is not asked.
 	write(`{"loggedIn":false}`, 1)
 	if err := os.Chmod(claude, 0o700); err != nil {
@@ -762,7 +787,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 	}
 	place := askAIPlace{base: base, job: "si-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
 	peer := func(*net.UnixConn) (int, error) { return os.Geteuid(), nil }
-	_, err := launchLauncherAskAI(ctx, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base}, base, launch, peer, askAIRunAs)
+	_, err = launchLauncherAskAI(ctx, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base}, base, launch, peer, askAIRunAs)
 	var prerequisite *askai.Prerequisite
 	if !errors.As(err, &prerequisite) || prerequisite.Hint != askAISignInRequired || launched != 0 {
 		t.Fatalf("a signed-out Claude start = %v, launched %d", err, launched)
