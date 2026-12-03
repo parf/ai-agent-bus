@@ -137,6 +137,35 @@ func TestRecordImportRestoresPrivateKVAndOldCredentialPairs(t *testing.T) {
 		t.Fatal("queued messages were imported")
 	}
 }
+func TestRecordImportQueueOverflow(t *testing.T) {
+	const owner, queue = "owner@source", "jobs@source"
+	for _, tc := range []struct {
+		name, overflow string
+	}{
+		{"omitted", ""},
+		{"strict", protocol.OverflowStrict},
+		{"ring", protocol.OverflowRing},
+		{"invalid", "overwrite"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, _, _ := transferBus(t, owner)
+			data := RecordBackup{Format: 1, Records: []protocol.Record{
+				{Name: queue, Kind: protocol.KindQueue, Owner: owner, Full: tc.overflow},
+			}}
+			report, err := target.ImportRecords(owner, data, ImportChoices{DryRun: true})
+			if tc.name == "invalid" {
+				if err == nil || err.Error() != "invalid overflow: "+queue {
+					t.Fatalf("import must refuse invalid overflow for %s, got %v", queue, err)
+				}
+				return
+			}
+			if err != nil || len(report.Imported) != 1 || report.Imported[0] != queue {
+				t.Fatalf("import preview for overflow %q: imported=%v, err=%v", tc.overflow, report.Imported, err)
+			}
+		})
+	}
+}
+
 func TestRecordImportPreflightDryRunRollbackAndConflicts(t *testing.T) {
 	_, _, data, _, _ := transferSource(t)
 	target, tokens, store := transferBus(t, "owner@source")

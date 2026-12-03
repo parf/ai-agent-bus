@@ -292,7 +292,7 @@ func (b *Bus) ImportRecords(caller string, data RecordBackup, choices ImportChoi
 		if validateKind(r) != nil || validRoles(r) != nil || r.Bound < 0 {
 			return report, fmt.Errorf("invalid record shape: %s", n)
 		}
-		if r.Full != "" && r.Full != protocol.OverflowStrict && r.Full != protocol.OverflowRing {
+		if r.Full != "" && protocol.ValidateQueueOverflow(r.Full) != nil {
 			return report, fmt.Errorf("invalid overflow: %s", n)
 		}
 		if r.TTL != "" {
