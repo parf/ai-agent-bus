@@ -220,7 +220,7 @@ func askAIInterpreter(script string, uid int, head func(string) ([]byte, error),
 	switch {
 	case !found && len(start) == askAIHeadSize:
 		err = fmt.Errorf("%s has a first line too long to name an interpreter", script)
-	case len(fields) == 1 && filepath.IsAbs(fields[0]):
+	case len(fields) == 1 && filepath.IsAbs(fields[0]) && fields[0] != "/usr/bin/env":
 		named = fields[0]
 	case len(fields) == 2 && fields[0] == "/usr/bin/env" && fields[1] != "" && !strings.ContainsAny(fields[1], "-=/"):
 		if named, err = lookPath(fields[1]); err == nil && !filepath.IsAbs(named) {

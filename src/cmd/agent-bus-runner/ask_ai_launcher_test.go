@@ -370,6 +370,9 @@ func TestAskAILaunchRunsAScriptRuntimeUnderItsCheckedInterpreter(t *testing.T) {
 		{"#!/usr/bin/env -S node --no-warnings", "", "runs a script only under #!/absolute/path or #!/usr/bin/env NAME"},
 		{"#!/usr/bin/python3 -u", "", "runs a script only under"},
 		{"#!python3", "", "runs a script only under"},
+		// env with no name would run env itself.
+		{"#!/usr/bin/env", "", "runs a script only under #!/absolute/path or #!/usr/bin/env NAME"},
+		{"#!/usr/bin/env ", "", "runs a script only under"},
 		{"#!/usr/bin/env node", "node", "node is not on an absolute PATH directory"},
 	} {
 		_, err := launch(c.first, c.lookup)
