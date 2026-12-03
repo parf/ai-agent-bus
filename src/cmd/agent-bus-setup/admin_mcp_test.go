@@ -265,7 +265,7 @@ sleep(){ :; }
 // A release switch asks only this host, on a numeric port: a name that looks
 // like loopback, a bad octet or port, or another host's address is not asked.
 func TestReleaseSwitchAsksTheAdminMCPOnlyOnThisHost(t *testing.T) {
-	for _, addr := range []string{"127.example.test:6782", "127.0.0.256:6782", "127.0.0.1:99999", "127.0.0.1:0", "127.0.0.1:x", "192.0.2.1:6782", "node.test:6782"} {
+	for _, addr := range []string{"127.example.test:6782", "127.0.0.256:6782", "127.000.000.008:6782", "127.0.0.01:6782", "127.0.0.1:99999", "127.0.0.1:0", "127.0.0.1:x", "192.0.2.1:6782", "node.test:6782"} {
 		if calls := releaseCheck(t, "AGENT_BUS_ADMIN_MCP_ADDR="+addr); len(calls) != 0 {
 			t.Errorf("%s was asked: %v", addr, calls)
 		}

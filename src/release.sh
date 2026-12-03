@@ -76,11 +76,12 @@ check_admin_mcp() {
         || echo "admin MCP: agent-bus-admin-mcp did not answer at $url; journalctl -u agent-bus-admin-mcp" >&2
 }
 
-# loopback_literal: 127.x.y.z with octets 0-255, or ::1; never a name.
+# loopback_literal: 127.x.y.z with octets 0-255 written without leading zeros, or ::1; never a name.
 loopback_literal() {
     local o
     [ "$1" = ::1 ] && return 0
-    [[ $1 =~ ^127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    # No leading zero: curl reads 127.0.0.01 as a name, not an address.
+    [[ $1 =~ ^127\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || return 1
     for o in "${BASH_REMATCH[@]:1}"; do (( 10#$o <= 255 )) || return 1; done
 }
 
