@@ -345,18 +345,30 @@ class Linear:
                     if ok:
                         raise
             errors = error_list(parsed)
-            # Linear's own code names a rate limit on any status; it executed nothing.
-            if status == 429 or any(rate_limited(error) for error in errors):
+            limited = any(rate_limited(error) for error in errors)
+            # A write is called unmade only when the answer carries no mutation
+            # result at all; errors beside a result leave it unknown.
+            data = parsed.get('data') if isinstance(parsed, dict) else None
+            unwritten = data is None or isinstance(data, dict) and all(item is None for item in data.values())
+            if write:
+                if 300 <= status < 400 or status == 408 or status >= 500:
+                    raise unknown()
+                # Linear's documented rate-limit answers only; its code on any other status proves nothing.
+                limited = status == 429 or status == 400 and limited
+                if limited and not unwritten:
+                    raise unknown()
+            # On a read Linear's own code names a rate limit on any status.
+            if status == 429 or limited:
                 hint = retry_hint(response, time.time())
                 extra = {'retry_after_seconds': hint} if hint else {}
                 raise Refusal('rate_limited', 'Linear rate limited the request. Retry after its limit resets, within the hour.', **extra)
-            if write and (300 <= status < 400 or status == 408 or status >= 500):
-                raise unknown()
             if status in (401, 403):
                 raise Refusal('linear_forbidden', 'Linear refused this key or operation.')
             if missing and errors and all(entity_missing(error) for error in errors):
                 raise Refusal('not_found', 'Linear did not find that issue.')
             if not ok:
+                if write and not unwritten:
+                    raise unknown()
                 raise Refusal('linear_refused', f'Linear returned HTTP {status}.')
             if len(raw) > MAX_BYTES:
                 if write:
@@ -365,8 +377,8 @@ class Linear:
             parsed = object_value(parsed)
             if parsed.get('errors'):
                 if write:
-                    # Only an explicit input refusal, on every error, means nothing was written.
-                    if errors and len(errors) == len(parsed['errors']) and all(invalid_input(error) for error in errors):
+                    # Only an explicit input refusal, on every error and with no result, means nothing was written.
+                    if unwritten and errors and len(errors) == len(parsed['errors']) and all(invalid_input(error) for error in errors):
                         raise Refusal('linear_refused', 'Linear refused the write as invalid input. Nothing was written.')
                     raise unknown()
                 raise Refusal('linear_query_failed', 'Linear did not complete the query.')

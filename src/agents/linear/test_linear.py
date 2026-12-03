@@ -464,11 +464,10 @@ class LinearAgent(unittest.TestCase):
         self.assertNotIn('retry_after_seconds', got)
         self.fixture.routes['LinearGet'] = HTTPReply(b'', 429, {'Retry-After': '7'})
         self.assertEqual(self.call('get ' + ISSUE).get('retry_after_seconds'), 7)
-        # A limited write executed nothing: a definite answer, never outcome_unknown.
-        for status in (400, 200):
-            self.fixture.routes['LinearCreate'] = HTTPReply(self.RATELIMITED, status)
-            got = self.call({'method': 'create', 'title': 'Example', 'team': TEAM}, config=config, roles=['write'])
-            self.assertEqual(got.get('error'), 'rate_limited')
+        # A write Linear limited in its documented way executed nothing: a definite answer.
+        self.fixture.routes['LinearCreate'] = HTTPReply(self.RATELIMITED, 400)
+        got = self.call({'method': 'create', 'title': 'Example', 'team': TEAM}, config=config, roles=['write'])
+        self.assertEqual(got.get('error'), 'rate_limited')
         # Any other 400 stays what it was.
         self.fixture.routes['LinearGet'] = HTTPReply({'errors': [{'message': 'bad', 'extensions': {'code': 'OTHER'}}]}, 400)
         self.assertEqual(self.call('get ' + ISSUE).get('error'), 'linear_refused')
@@ -505,6 +504,29 @@ class LinearAgent(unittest.TestCase):
                        [{'message': 'no extensions'}]):
             self.fixture.routes['LinearUpdate'] = HTTPReply({'errors': errors, 'data': None})
             self.assertEqual(self.call(change, config=config, roles=['write']).get('error'), 'outcome_unknown', errors)
+
+    def test_a_write_that_may_have_happened_is_never_called_unmade(self):
+        config = {**self.config, 'write_teams': [TEAM]}
+        self.mutation_responses()
+        change = {'method': 'update', 'id': ISSUE, 'status': STATE}
+        done = {'issueUpdate': {'success': True, 'issue': {'identifier': ISSUE, 'team': {'id': TEAM}}}}
+        limited, rejected = self.RATELIMITED['errors'], self.REJECTED['errors']
+        for name, reply in (
+                ('a result beside a rate-limit error', HTTPReply({'data': done, 'errors': limited})),
+                ('a rate-limit body on a gateway error', HTTPReply(self.RATELIMITED, 502)),
+                ('a result beside input errors', HTTPReply({'data': done, 'errors': rejected})),
+                ('a rate-limit code on a 200 with no result', HTTPReply(self.RATELIMITED, 200)),
+                ('a result on a 400 rate limit', HTTPReply({'data': done, 'errors': limited}, 400)),
+                ('a result on a 429', HTTPReply({'data': done}, 429)),
+                ('a result on another 400', HTTPReply({'data': done, 'errors': rejected}, 400)),
+                ('data that is not an object', HTTPReply({'data': [1], 'errors': rejected}))):
+            self.fixture.routes['LinearUpdate'] = reply
+            self.assertEqual(self.call(change, config=config, roles=['write']).get('error'), 'outcome_unknown', name)
+        # With no result at all, the same answers are definite.
+        for reply, code in ((HTTPReply({'data': {'issueUpdate': None}, 'errors': rejected}), 'linear_refused'),
+                            (HTTPReply({'data': None, 'errors': limited}, 400), 'rate_limited')):
+            self.fixture.routes['LinearUpdate'] = reply
+            self.assertEqual(self.call(change, config=config, roles=['write']).get('error'), code)
 
     def test_a_write_that_never_connected_is_unavailable_not_unknown(self):
         config = {**self.config, 'write_teams': [TEAM]}
