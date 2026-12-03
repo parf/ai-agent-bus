@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -78,15 +77,15 @@ func (r *runner) backupForPlatform(ctx context.Context, goos string, ageDirs []s
 }
 
 func runnerAge(goos string, ageDirs []string, uid int) (string, error) {
-	if goos != "darwin" {
-		if path, err := exec.LookPath("age"); err == nil {
-			return path, nil
-		}
-		return "", errors.New("needs the age command: install age (src/INSTALL.md)")
+	hint := "install age"
+	if goos == "darwin" {
+		hint = "run brew install age"
+	} else {
+		ageDirs = nil
 	}
 	path, err := execpath.FindTrusted("age", filepath.SplitList(os.Getenv("PATH")), ageDirs, uid)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", errors.New("needs the age command: run brew install age (src/INSTALL.md)")
+		return "", fmt.Errorf("needs the age command: %s (src/INSTALL.md)", hint)
 	}
 	return path, err
 }

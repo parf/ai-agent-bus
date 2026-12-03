@@ -271,6 +271,39 @@ func TestBackupWithoutAgeIsRefusedByName(t *testing.T) {
 	}
 }
 
+func TestLinuxBackupAndRestoreRefuseWritableAge(t *testing.T) {
+	r, d, _ := backupFixture(t)
+	bin := canonicalTestPath(t, t.TempDir())
+	executable := filepath.Join(bin, "age")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 19\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(executable, 0777); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	checkRefusal := func(operation string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), executable) || !strings.Contains(err.Error(), "no write permission for group or others") {
+			t.Errorf("Linux %s did not refuse writable age by path: %v", operation, err)
+		}
+	}
+	_, err := r.backupForPlatform(context.Background(), "linux", nil)
+	checkRefusal("backup", err)
+	if len(d.bodies) != 0 || len(newBackups(t, r)) != 0 {
+		t.Error("backup with unsafe age reached the daemon or wrote a file")
+	}
+	root := t.TempDir()
+	archive := filepath.Join(root, "runner.tar.gz.age")
+	target := filepath.Join(root, "restored")
+	writeFile(t, archive, "age-encryption.org/v1\nfixture ciphertext\n")
+	_, err = restore(context.Background(), archive, filepath.Join(root, "identity"), target, "linux", nil)
+	checkRefusal("restore", err)
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("restore with unsafe age touched the target: %v", err)
+	}
+}
+
 func TestDarwinBackupUsesHomebrewAgeOutsidePath(t *testing.T) {
 	r, _, _ := backupFixture(t)
 	appleSilicon, intel := t.TempDir(), t.TempDir()
