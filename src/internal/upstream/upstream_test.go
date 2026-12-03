@@ -562,3 +562,15 @@ func TestADeleteEndsADialInProgress(t *testing.T) {
 	case <-time.After(20 * tick):
 	}
 }
+
+// net/http dials an internationalized host as xn--…, which the mount's one
+// host:port would never be: such a host is refused before any dial, and one
+// written in ASCII is the host:port the dial allows.
+func TestANonASCIIHostIsRefused(t *testing.T) {
+	if _, _, err := target("https://bücher.example:7777"); err != failAddress {
+		t.Errorf("a non-ASCII host: %v, want %q", err, failAddress)
+	}
+	if _, hostport, err := target("https://xn--bcher-kva.example:7777/bus"); err != nil || hostport != "xn--bcher-kva.example:7777" {
+		t.Errorf("its ASCII form: %q, %v", hostport, err)
+	}
+}

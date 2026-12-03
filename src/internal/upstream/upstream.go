@@ -134,7 +134,7 @@ func timedOut(err error) bool {
 // refused here too, and never dialled.
 func target(addr string) (*url.URL, string, error) {
 	u, err := url.Parse(addr)
-	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") {
+	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") || !ascii(u.Hostname()) {
 		return nil, "", failAddress
 	}
 	port := u.Port()
@@ -142,6 +142,18 @@ func target(addr string) (*url.URL, string, error) {
 		port = "443"
 	}
 	return u.JoinPath(probePath), net.JoinHostPort(u.Hostname(), port), nil
+}
+
+// ascii says whether a host is written as the transport dials it: net/http
+// converts an internationalized one to xn--… first, which would never be the
+// host:port this mount allows.
+func ascii(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // dial is the mount's only way out: the one address its record names, a TLS
