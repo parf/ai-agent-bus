@@ -17,14 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	// Channel selector: https://code.claude.com/docs/en/mcp#push-messages-with-channels
-	claudeChannel = "plugin:agent-bus@agent-bus-local"
-	// Tool selection and permission: https://code.claude.com/docs/en/cli-reference#cli-flags
-	claudeBuiltInTools = "WebSearch,WebFetch,Read,Glob,Grep"
-	claudeAllowedTools = claudeBuiltInTools + ",mcp__plugin_agent-bus_agent-bus__reply,mcp__plugin_agent-bus_agent-bus__propose"
-)
-
 // MaybeRunHelper must be called first in runner main, before initializing
 // any runner connection or reading its configuration. The confined arm
 // forwards loopback HTTP to the outside egress Unix socket and starts Claude.
@@ -126,8 +118,7 @@ func runAskAIHelper(work string, runtime Runtime, id string) error {
 	defer signal.Stop(interrupt)
 	go forwardEgress(ctx, listener)
 	proxy := "http://" + listener.Addr().String()
-	argv := []string{claudeInside, "--session-id", id, "--channels", claudeChannel,
-		"--tools", claudeBuiltInTools, "--allowedTools", claudeAllowedTools}
+	argv := claudeArgv(claudeInside, id)
 	noProxy := ""
 	label := "Claude"
 	if runtime != "" {

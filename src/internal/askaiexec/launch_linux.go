@@ -4,16 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/sandbox"
@@ -29,13 +24,7 @@ const (
 	helperInside     = "/opt/ask-ai/runner"
 	hostHelperArg    = "--agent-bus-ask-ai-host-helper"
 	sandboxHelperArg = "--agent-bus-ask-ai-sandbox-helper"
-	startupWait      = 12 * time.Second
 )
-
-var claudeSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-
-var sessionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-var tmuxID = regexp.MustCompile(`^\$[0-9]+$`)
 
 // Launch starts a detached, confined tmux session. Cancel ctx to stop the
 // session. The supplied tmux socket is reserved for Ask AI, outside Claude.
@@ -137,76 +126,6 @@ func launch(ctx context.Context, opts Options, policy egressPolicy, managedPath 
 	return process, nil
 }
 
-type tmuxSession struct {
-	program string
-	socket  string
-	work    string
-	id      string
-}
-
-// Pass the program and its arguments as separate argv to tmux. tmux uses
-// direct execution for multiple arguments, without evaluating a shell line.
-func (s tmuxSession) run(ctx context.Context, args ...string) ([]byte, error) {
-	argv := append([]string{"-f", "/dev/null", "-S", s.socket}, args...)
-	cmd := exec.CommandContext(ctx, s.program, argv...)
-	cmd.Dir = s.work
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + s.work, "TERM=xterm-256color", "LANG=C.UTF-8"}
-	return cmd.CombinedOutput()
-}
-
-func (s tmuxSession) waitReady(ctx context.Context) error {
-	deadline := time.NewTicker(25 * time.Millisecond)
-	defer deadline.Stop()
-	for {
-		data, err := os.ReadFile(filepath.Join(s.work, "startup"))
-		if err == nil {
-			switch string(data) {
-			case "ready\n":
-				return nil
-			default:
-				return fmt.Errorf("Ask AI sandbox startup refused: %s", strings.TrimSpace(string(data)))
-			}
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("reading Ask AI sandbox readiness: %w", err)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("Ask AI sandbox did not become ready: %w", ctx.Err())
-		case <-deadline.C:
-		}
-	}
-}
-
-func (s tmuxSession) wait(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			check, cancel := context.WithTimeout(ctx, time.Second)
-			_, err := s.run(check, "has-session", "-t", s.id)
-			cancel()
-			if err != nil {
-				return
-			}
-		}
-	}
-}
-
-func (s tmuxSession) close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := s.run(ctx, "kill-session", "-t", s.id)
-	if err == nil || strings.Contains(string(out), "can't find session") ||
-		strings.Contains(string(out), "no server running") || strings.Contains(string(out), "failed to connect to server") {
-		return nil
-	}
-	return fmt.Errorf("stopping Ask AI tmux session %s: %w (%s)", s.id, err, strings.TrimSpace(string(out)))
-}
-
 func trustedTool(name string) (string, error) {
 	// The command search is independent of the runner's session environment.
 	for _, dir := range []string{"/usr/bin", "/bin"} {
@@ -291,22 +210,6 @@ func checkOptions(opts Options) (Options, error) {
 	return opts, nil
 }
 
-func within(dir, path string) bool {
-	return path == dir || strings.HasPrefix(path, strings.TrimRight(dir, "/")+"/")
-}
-
-func userDirectory(label, path string, deny fs.FileMode) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return fmt.Errorf("reading Ask AI %s: %w", label, err)
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode().Perm()&deny != 0 || !ok || int(st.Uid) != os.Geteuid() {
-		return fmt.Errorf("Ask AI %s must be a real private directory owned by the runner user: %s", label, path)
-	}
-	return nil
-}
-
 func sandboxCommand(opts Options, bwrap, self, work, egress string, managed ports.Overlay) ([]string, error) {
 	overlay := []ports.Overlay{
 		{Src: opts.BridgeSocket, Dst: bridgeInside}, {Src: egress, Dst: egressInside},
@@ -363,18 +266,12 @@ func sandboxCommand(opts Options, bwrap, self, work, egress string, managed port
 		"--setenv", "XDG_RUNTIME_DIR", runtimeInside,
 		"--setenv", "CLAUDE_CONFIG_DIR", profileInside,
 		"--setenv", "AGENT_BUS_ASK_AI_BRIDGE", bridgeInside,
-		// T-72 requires the legacy handshake for Claude channels.
-		// https://code.claude.com/docs/en/env-vars#variables
-		"--setenv", "MCP_PROTOCOL_NEGOTIATION", "legacy",
 		"--setenv", "TERM", "xterm-256color",
 		"--setenv", "LANG", "C.UTF-8",
-		// https://code.claude.com/docs/en/env-vars#variables
-		"--setenv", "DISABLE_TELEMETRY", "1",
-		"--setenv", "DISABLE_AUTOUPDATER", "1",
-		"--setenv", "DISABLE_ERROR_REPORTING", "1",
-		"--setenv", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1",
-		"--setenv", "ENABLE_CLAUDEAI_MCP_SERVERS", "false",
 	)
+	for _, variable := range claudeSwitches {
+		env = append(env, "--setenv", variable[0], variable[1])
+	}
 	if opts.Runtime != "" {
 		if env, err = nativeSandboxEnv(opts, work); err != nil {
 			return nil, err

@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package askaiexec
 
@@ -7,9 +7,9 @@ import (
 	"errors"
 )
 
-// Launch requires the Linux isolation described in Plans/R1.1/ai-setup.md.
+// Launch has a Linux arm, confined, and a macOS arm, unconfined (RD194).
 func Launch(context.Context, Options) (*Process, error) {
-	return nil, errors.New("Ask AI isolation requires Linux Bubblewrap; macOS confinement is pending Q424 (Plans/R1.1/QUESTIONS.md#Q424)")
+	return nil, errors.New("Ask AI sessions run on Linux and macOS only")
 }
 
 // MaybeRunHelper is called before argument handling in the runner's main.

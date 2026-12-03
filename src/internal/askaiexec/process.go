@@ -24,6 +24,13 @@ type Options struct {
 	TmuxSocket      string
 	TmuxSession     string
 	ChannelEntry    string
+
+	// The unconfined macOS session: the tmux to run, the person's login and
+	// home, and the empty directory the session starts in.
+	TmuxPath string
+	User     string
+	Home     string
+	WorkDir  string
 }
 
 type Process struct {

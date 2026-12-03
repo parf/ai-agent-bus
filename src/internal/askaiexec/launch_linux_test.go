@@ -27,6 +27,10 @@ func TestMain(m *testing.M) {
 	if MaybeRunHelper() {
 		return
 	}
+	if isUnconfinedFake() {
+		runUnconfinedFake()
+		return
+	}
 	if os.Args[0] == channelInside && len(os.Args) == 3 && os.Args[1] == "ask-ai-native" {
 		if err := runNativeSinkProbe(Runtime(os.Args[2])); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -484,37 +488,4 @@ func listenFixture(t *testing.T, path, payload string) {
 			conn.Close()
 		}
 	}()
-}
-
-func testScratch(t *testing.T) string {
-	t.Helper()
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Use the main checkout's tmp so paths stay short, even in worktrees.
-	for {
-		if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
-			break
-		}
-		parent := filepath.Dir(root)
-		if parent == root {
-			t.Fatal("could not find the checkout for scratch-only confinement fixtures")
-		}
-		root = parent
-	}
-	base := filepath.Join(root, "tmp")
-	if err := os.MkdirAll(base, 0700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "ask-ai-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
-		}
-	})
-	return dir
 }

@@ -1,0 +1,193 @@
+//go:build linux || darwin
+
+package askaiexec
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The test binary stands in for Claude: the unconfined session starts it by
+// the Claude command line, at a path of its own.
+func isUnconfinedFake() bool {
+	return len(os.Args) > 2 && os.Args[1] == "--session-id" && strings.HasSuffix(os.Args[0], ".test")
+}
+
+type unconfinedReport struct {
+	Argv []string
+	Env  []string
+	Cwd  string
+}
+
+func runUnconfinedFake() {
+	cwd, _ := os.Getwd()
+	out, _ := json.Marshal(unconfinedReport{Argv: os.Args, Env: os.Environ(), Cwd: cwd})
+	profile := os.Getenv("CLAUDE_CONFIG_DIR")
+	if os.WriteFile(filepath.Join(profile, ".result"), out, 0600) == nil {
+		os.Rename(filepath.Join(profile, ".result"), filepath.Join(profile, "result.json"))
+	}
+	time.Sleep(30 * time.Second)
+}
+
+func unconfinedTmux(t *testing.T) string {
+	t.Helper()
+	for _, dir := range []string{"/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"} {
+		if path, err := filepath.EvalSymlinks(filepath.Join(dir, "tmux")); err == nil {
+			return path
+		}
+	}
+	t.Skip("SKIP the unconfined Ask AI launch: tmux is not installed")
+	return ""
+}
+
+func TestUnconfinedSessionRunsClaudeWithTheSharedLimits(t *testing.T) {
+	tmux := unconfinedTmux(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := testScratch(t)
+	home, profile, work, run := filepath.Join(dir, "home"), filepath.Join(dir, "home", "state", "claude"), filepath.Join(dir, "home", "state", "work"), filepath.Join(dir, "run")
+	for _, path := range []string{profile, work, run} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bridge := filepath.Join(run, "b.sock")
+	listener, err := net.Listen("unix", bridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	// Nothing of the runner's own environment may reach the session.
+	for _, key := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "HTTPS_PROXY"} {
+		t.Setenv(key, "runner-only")
+	}
+	const session = "72300000-0000-4000-8000-000000000005"
+	opts := Options{ClaudeSessionID: session, ClaudePath: self, ClaudeConfigDir: profile, BridgeSocket: bridge,
+		TmuxSocket: filepath.Join(run, "tmux.sock"), TmuxSession: "unconfined-test", TmuxPath: tmux,
+		User: "pat", Home: home, WorkDir: work}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	for name, change := range map[string]func(*Options){
+		"the home as working directory":      func(o *Options) { o.WorkDir = home },
+		"the profile as working directory":   func(o *Options) { o.WorkDir = profile },
+		"a working directory holding a file": func(o *Options) { o.WorkDir = run },
+		"a native runtime":                   func(o *Options) { o.Runtime = Codex },
+		"a relative tmux":                    func(o *Options) { o.TmuxPath = "tmux" },
+		"a missing bridge":                   func(o *Options) { o.BridgeSocket = filepath.Join(run, "absent.sock") },
+		"a login name that sets a variable":  func(o *Options) { o.User = "pat=x" },
+	} {
+		refused := opts
+		change(&refused)
+		if process, err := launchUnconfined(ctx, refused); err == nil {
+			process.Close()
+			t.Errorf("an unconfined session started with %s", name)
+		}
+	}
+	if entries, _ := os.ReadDir(profile); len(entries) != 0 {
+		t.Fatalf("a refused launch still ran the runtime: %v", entries)
+	}
+
+	has := func() bool {
+		return exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "has-session", "-t", "="+opts.TmuxSession).Run() == nil
+	}
+	// Start, stop and start again: the second start is the acceptance's too.
+	for round := range 2 {
+		process, err := launchUnconfined(ctx, opts)
+		if err != nil {
+			t.Fatalf("start %d of the unconfined session: %v", round+1, err)
+		}
+		var got unconfinedReport
+		result := filepath.Join(profile, "result.json")
+		for {
+			data, err := os.ReadFile(result)
+			if err == nil {
+				if err := json.Unmarshal(data, &got); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+			select {
+			case <-process.Done():
+				t.Fatal("the session ended before its runtime reported")
+			case <-ctx.Done():
+				t.Fatal("the runtime did not report by the deadline")
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		wantArgv := []string{self, "--session-id", session, "--channels", "plugin:agent-bus@agent-bus-local",
+			"--tools", "WebSearch,WebFetch,Read,Glob,Grep",
+			"--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep,mcp__plugin_agent-bus_agent-bus__reply,mcp__plugin_agent-bus_agent-bus__propose"}
+		if !slices.Equal(got.Argv, wantArgv) {
+			t.Errorf("unconfined Claude argv = %q, want %q", got.Argv, wantArgv)
+		}
+		wantEnv := []string{
+			"AGENT_BUS_ASK_AI_BRIDGE=" + bridge, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CONFIG_DIR=" + profile,
+			"DISABLE_AUTOUPDATER=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_TELEMETRY=1", "ENABLE_CLAUDEAI_MCP_SERVERS=false",
+			"HOME=" + home, "LANG=C.UTF-8", "LOGNAME=pat", "MCP_PROTOCOL_NEGOTIATION=legacy",
+			"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "USER=pat",
+		}
+		slices.Sort(got.Env)
+		if !slices.Equal(got.Env, wantEnv) {
+			t.Errorf("unconfined Claude environment = %q, want exactly %q", got.Env, wantEnv)
+		}
+		if cwd, _ := filepath.EvalSymlinks(work); got.Cwd != work && got.Cwd != cwd {
+			t.Errorf("unconfined Claude started in %s, want the dedicated %s", got.Cwd, work)
+		}
+		if !has() {
+			t.Error("the session is not on the Ask AI tmux socket for agent-bus cli to attach")
+		}
+		if err := process.Close(); err != nil {
+			t.Fatalf("stop %d of the unconfined session: %v", round+1, err)
+		}
+		if has() {
+			t.Error("the tmux session outlived its stop")
+		}
+		if err := os.Remove(result); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func testScratch(t *testing.T) string {
+	t.Helper()
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use the main checkout's tmp so paths stay short, even in worktrees.
+	for {
+		if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Fatal("could not find the checkout for scratch-only confinement fixtures")
+		}
+		root = parent
+	}
+	base := filepath.Join(root, "tmp")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "ask-ai-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
