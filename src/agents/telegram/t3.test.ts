@@ -102,6 +102,24 @@ t("the JSON form carries channel and reply_to", async () => {
   expect(sent.at(-1)).toEqual({ chat_id: "555", text: "hi\n\n#c", reply_to_message_id: 7 });
 });
 
+t("the JSON form carries buttons as Telegram's inline keyboard", async () => {
+  await setConfig(defaultConfig);
+  const buttons = [[{ text: "Note", data: "note" }, { text: "Task", data: "task" }], [{ text: "Junk", data: "junk" }]];
+  const answer = JSON.parse(await call(JSON.stringify({ method: "post", channel: "@alice", text: "file this?", buttons })));
+  expect(answer).toEqual({ ok: true, channel: "@alice", chat_id: "555", message_id: 4096 });
+  expect(sent.at(-1)).toEqual({ chat_id: "555", text: "file this?\n\n#c", reply_markup: { inline_keyboard: [
+    [{ text: "Note", callback_data: "note" }, { text: "Task", callback_data: "task" }], [{ text: "Junk", callback_data: "junk" }],
+  ] } });
+});
+
+t("refused buttons send nothing and say why", async () => {
+  await setConfig(defaultConfig);
+  const before = sent.length;
+  const answer = JSON.parse(await call(JSON.stringify({ method: "post", channel: "@alice", text: "hi", buttons: [[{ text: "A", data: "x".repeat(65) }]] })));
+  expect(answer).toMatchObject({ ok: false, error: "a button's data is 1-64 bytes" }); // with the method list, as any refused JSON call
+  expect(sent.length).toBe(before);
+});
+
 t("an unknown alias is refused with no send", async () => {
   await setConfig(defaultConfig);
   const before = sent.length;

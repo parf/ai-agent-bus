@@ -20,6 +20,7 @@ import { DeadlinePassed, telegramWeb } from "./telegramapi.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { Seen } from "./seen.ts";
 import { Receiver } from "./receive.ts";
+import { handlePress } from "./press.ts";
 import { Router } from "./router.ts";
 import { Forwarder } from "./forward.ts";
 import { learnBotId } from "./identity.ts";
@@ -136,10 +137,11 @@ async function post(json: boolean, call: Extract<Call, { method: "post" }>, dead
     chat_id: dest.chat_id,
     text: `${call.text}\n\n#${tag}`,
     ...(call.reply_to !== undefined ? { reply_to_message_id: Number(call.reply_to) } : {}),
+    ...(call.buttons ? { reply_markup: { inline_keyboard: call.buttons.map(row => row.map(b => ({ text: b.text, callback_data: b.data }))) } } : {}),
   }, deadline);
   if (r.ok !== true) return fail(r.description ?? r.error ?? "sendMessage failed");
   const mid = r.result?.message_id;
-  if (mid !== undefined) await router.posted(dest.chat_id, Number(mid), { to: message.from, topic: message.topic, tag: message.tag, re: message.message_id });
+  if (mid !== undefined) await router.posted(dest.chat_id, Number(mid), { to: message.from, topic: message.topic, tag: message.tag, re: message.message_id }, call.buttons?.flat());
   return mid !== undefined
     ? ok(`${dest.named} message ${mid}`, { channel: dest.named, chat_id: dest.chat_id, message_id: mid })
     : fail("sendMessage answered no message id");
@@ -454,6 +456,11 @@ const router = new Router({
   log: line => console.error(`telegram: ${line}`),
 });
 receiver.onMessage = (m, chat, title) => router.incoming(m, chat, title);
+receiver.onPress = q => handlePress(q, {
+  route: (p, chat, title) => router.press(p, chat, title),
+  call: (method, params) => thisCall("write", method, params),
+  log: line => console.error(`telegram: ${line}`),
+});
 await subscriptions.ready();
 try {
   await router.load();

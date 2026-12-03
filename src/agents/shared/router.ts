@@ -6,7 +6,15 @@ export type Config = { tags?: Record<string, string>; users?: Record<string, str
 export type Incoming<Id = number> = { message_id: Id; answer_to?: Id; channel_post?: boolean; from_id?: Id; username?: string; name?: string; text?: string; reply_to?: Id; date: number };
 
 export type Route = { to: string; topic?: string; tag?: string; re: string };
-type StoredRoute = Route & { until: number };
+// A post's buttons live on its route and expire with it; the first accepted press is its choice.
+export type PostButton = { text: string; data: string };
+type Choice = { id: string; data: string; who: string };
+type StoredRoute = Route & { until: number; buttons?: PostButton[]; chosen?: Choice };
+/** A press of one of a post's buttons: its own id, the post it was on, who pressed and the data. */
+export type Press<Id = number> = { id: string; message: Id; from_id?: Id; username?: string; name?: string; data: string };
+/** What the platform does with a press: the presser's notice (none: nothing to say), and the
+ *  chosen button when this press is the post's choice. */
+export type PressOutcome = { notice?: string; chosen?: PostButton };
 type Refused = { id: string; username?: string; name?: string; chat: string; last_seen: string; count: number };
 type AnswerRoute<Id> = { chat: string; message: Id; sender: string; topic: string; tag: string; until: number };
 // gone: chat message keys whose route expired or was evicted, with the time, so a reply to one is
@@ -108,6 +116,14 @@ export class Router<Id = number> {
         continue;
       }
       r.to = name;
+      if (r.buttons !== undefined && !(Array.isArray(r.buttons) && r.buttons.every(b => typeof b?.text === "string" && typeof b?.data === "string"))) {
+        delete r.buttons;
+        this.deps.log(`reply routing: ignored malformed stored buttons of ${key}`);
+      }
+      if (r.chosen !== undefined && !(typeof r.chosen?.id === "string" && typeof r.chosen?.data === "string" && typeof r.chosen?.who === "string")) {
+        delete r.chosen;
+        this.deps.log(`reply routing: ignored a malformed stored choice of ${key}`);
+      }
     }
     if (state.gone !== undefined && (typeof state.gone !== "object" || state.gone === null || Array.isArray(state.gone))) {
       delete state.gone;
@@ -229,9 +245,9 @@ export class Router<Id = number> {
     return this.change(async next => this.assign(next, sender, config));
   }
 
-  async posted(chat: string, message: Id, route: Route): Promise<void> {
+  async posted(chat: string, message: Id, route: Route, buttons?: PostButton[]): Promise<void> {
     await this.change(async next => {
-      next.messages[`${chat}:${message}`] = { ...route, until: Date.now() + lifetime };
+      next.messages[`${chat}:${message}`] = { ...route, until: Date.now() + lifetime, ...(buttons?.length ? { buttons: buttons.map(({ text, data }) => ({ text, data })) } : {}) };
       delete next.gone?.[`${chat}:${message}`];
     }, true);
   }
@@ -245,13 +261,14 @@ export class Router<Id = number> {
 
   refused(): Refused[] { return structuredClone(this.state.refused ?? []); }
 
-  private async refuse(message: Incoming<Id>, chat: string, title?: string): Promise<boolean> {
+  // notice: false records the refusal without touching the hourly chat notice (a press is told in its own answer).
+  private async refuse(message: Incoming<Id>, chat: string, title?: string, notice = true): Promise<boolean> {
     this.deps.log("reply routing: " + JSON.stringify({ user: String(message.from_id ?? "unknown"), username: message.username ? `@${message.username}` : "", name: message.name ?? "", chat, title: title ?? "", message: message.message_id, reason: "not a listed user", text: (message.text ?? "").slice(0, 40) }));
     return this.change(async next => {
       const id = String(message.from_id ?? "unknown");
       const old = next.refused?.find(sender => sender.id === id);
       next.notices ??= {};
-      const notify = !Object.hasOwn(next.notices, id);
+      const notify = notice && !Object.hasOwn(next.notices, id);
       if (notify) next.notices[id] = Date.now() + 3_600_000;
       next.refused = [...(next.refused ?? []).filter(sender => sender.id !== id), { id, username: message.username, name: message.name, chat, last_seen: new Date().toISOString(), count: (old?.count ?? 0) + 1 }].slice(-20);
       return notify;
@@ -259,11 +276,57 @@ export class Router<Id = number> {
   }
 
   private async dispatch(route: Omit<Route, "re"> & { re?: string }, text: string, chat: string, message: Id): Promise<void> {
-    await this.change(async next => {
-      const reply = { name: this.deps.self, topic: this.deps.platform?.topic ?? "telegram-router", tag: randomUUID() };
-      const id = await this.deps.send(route, text, reply);
-      next.answers ??= {};
-      next.answers[id] = { chat, message, sender: route.to, topic: reply.topic, tag: reply.tag, until: Date.now() + lifetime };
+    await this.change(next => this.dispatchInto(next, route, text, chat, message), true);
+  }
+
+  // Send to the session and keep the answer's way back to the chat message, inside a change.
+  private async dispatchInto(next: State<Id>, route: Omit<Route, "re"> & { re?: string }, text: string, chat: string, message: Id): Promise<void> {
+    const reply = { name: this.deps.self, topic: this.deps.platform?.topic ?? "telegram-router", tag: randomUUID() };
+    const id = await this.deps.send(route, text, reply);
+    next.answers ??= {};
+    next.answers[id] = { chat, message, sender: route.to, topic: reply.topic, tag: reply.tag, until: Date.now() + lifetime };
+  }
+
+  /** A press of a post's button, routed as a Reply to that post would be: the same people may
+   *  press, through the same link, to the same session, whose answer replies to the post. The
+   *  first accepted press is the post's one choice, decided on the state chain, so a second press,
+   *  one racing it and a redelivery of it send nothing more. The data must be one of the post's
+   *  own buttons (the Bot API warns it may not be). The platform answers the press with the notice. */
+  async press(p: Press<Id>, chat: string, title?: string, snapshot?: Config): Promise<PressOutcome> {
+    const config = snapshot ?? await this.deps.config();
+    const chatConfig = own(config.chats, chat);
+    if (chatConfig?.handler === "drop") return {};
+    const listed = own(config.users, String(p.from_id));
+    const user = listed ?? (chatConfig?.anyone === true ? `${this.deps.platform?.name ?? "Telegram"} user ${p.from_id ?? "unknown"}` : undefined);
+    if (!user) {
+      await this.refuse({ message_id: p.message, from_id: p.from_id, username: p.username, name: p.name, text: `[button] ${p.data}`, date: 0 }, chat, title, false);
+      return { notice: "we do not know you" };
+    }
+    const key = `${chat}:${p.message}`;
+    return this.change(async next => {
+      const stored = own(next.messages, key);
+      if (!stored || stored.until <= Date.now()) {
+        this.deps.log(`reply routing: warning: ${routeGone}: a button press on ${key}`);
+        return { notice: `${routeGone}; use #tag` };
+      }
+      if (stored.chosen) {
+        if (stored.chosen.id === p.id) return {};
+        const was = stored.buttons?.find(b => b.data === stored.chosen!.data);
+        return { notice: `already chosen: ${was?.text ?? stored.chosen.data}` };
+      }
+      const button = stored.buttons?.find(b => b.data === p.data);
+      if (!button) {
+        this.deps.log(`reply routing: warning: a press on ${key} names no button of that post`);
+        return { notice: "unknown button" };
+      }
+      const route = { to: stored.to, topic: stored.topic, tag: stored.tag, re: stored.re };
+      try { await this.dispatchInto(next, route, `[${user} (${this.deps.platform?.label ?? "TG"} button)] ${button.data}`, chat, p.message); }
+      catch {
+        this.deps.log(`reply routing: warning: a button press on ${key} was not delivered to ${stored.to}`);
+        return { notice: "not delivered; press again" };
+      }
+      stored.chosen = { id: p.id, data: button.data, who: user };
+      return { chosen: { ...button } };
     }, true);
   }
 

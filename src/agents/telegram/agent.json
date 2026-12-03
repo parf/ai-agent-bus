@@ -21,7 +21,7 @@
   "image": "agent.webp",
   "methods": {
     "post": {
-      "help": "Send a message; without a channel it goes to the configured default. The answer is the chat and message ID.",
+      "help": "Send a message, optionally with buttons; without a channel it goes to the configured default. The answer is the chat and message ID.",
       "args": [
         {
           "name": "channel",
@@ -31,6 +31,13 @@
           "name": "reply_to",
           "type": "string",
           "help": "Telegram message ID to reply to (JSON only)",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "buttons",
+          "type": "json",
+          "help": "Rows of buttons under the message, such as [[{\"text\":\"Yes\",\"data\":\"yes\"},{\"text\":\"No\",\"data\":\"no\"}]]: data 1-64 bytes and distinct, text up to 64 characters, at most 8 per row and 16 in all. A press reaches the posting session like a Reply; the first accepted press is the choice (JSON only)",
           "optional": true,
           "json_only": true
         },

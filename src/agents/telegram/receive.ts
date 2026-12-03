@@ -22,6 +22,16 @@ type Update = {
   };
   channel_post?: Update["message"];
   edited_message?: unknown;
+  callback_query?: CallbackQuery;
+};
+
+/** A press of an inline button (https://core.telegram.org/bots/api#callbackquery): the
+ *  message it was on is absent for an inline-mode message. */
+export type CallbackQuery = {
+  id: string;
+  from?: { id: number; username?: string; first_name?: string; last_name?: string };
+  message?: { message_id: number; chat?: { id: number; title?: string; type: string } };
+  data?: string;
 };
 
 export class Receiver {
@@ -34,6 +44,9 @@ export class Receiver {
    *  own posts out. */
   // Returning false discards the message before any seen history is recorded.
   onMessage?: (m: SeenMessage, chatId: string, chatTitle?: string) => void | false | Promise<void | false>;
+  /** Set by the agent: a button press. It answers every press itself and never throws, so a
+   *  press is handled once: a refetched batch would only answer it again. */
+  onPress?: (q: CallbackQuery) => Promise<void>;
   botId?: string;
   private attempts = new Map<string, number>();
 
@@ -168,6 +181,11 @@ export class Receiver {
   }
 
   private async absorb(u: Update): Promise<void> {
+    if (u.callback_query) {
+      try { await this.onPress?.(u.callback_query); }
+      catch (error) { this.log(`button press ${u.callback_query.id}: handling failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`); }
+      return;
+    }
     const m = u.message ?? u.channel_post;
     if (!m || !m.chat) return; // edits (edited_message) and non-message updates are not seen
     const chatId = String(m.chat.id);

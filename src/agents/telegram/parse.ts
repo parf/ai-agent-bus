@@ -13,7 +13,7 @@
 // dropped.
 
 export type Call =
-  | { method: "post"; channel?: string; text: string; reply_to?: string }
+  | { method: "post"; channel?: string; text: string; reply_to?: string; buttons?: Button[][] }
   | { method: "read"; channel?: string; limit: number }
   | { method: "channels"; filter?: string }
   | { method: "channel"; channel: string }
@@ -30,6 +30,42 @@ export type Call =
   | { method: "help"; why?: string };
 
 export const helpCall: Call = { method: "help" };
+
+/** One inline button of a post: its label and the data a press sends back. */
+export type Button = { text: string; data: string };
+
+/** The bounds on `post`'s buttons (docs/agents/telegram.md § buttons): Telegram's own
+ *  1–64 bytes of callback data, distinct within a post so a press names one button; ours
+ *  on the label, the row and the total. */
+export const buttonLimits = { dataBytes: 64, textChars: 64, perRow: 8, total: 16 } as const;
+
+/** The buttons of a JSON post, or why they are refused. */
+export function parseButtons(v: unknown): Button[][] | string {
+  if (!Array.isArray(v) || v.length === 0) return "buttons takes a non-empty list of rows";
+  const seen = new Set<string>();
+  let total = 0;
+  const rows: Button[][] = [];
+  for (const row of v) {
+    if (!Array.isArray(row) || row.length === 0) return "each buttons row is a non-empty list";
+    if (row.length > buttonLimits.perRow) return `a buttons row holds at most ${buttonLimits.perRow} buttons`;
+    const out: Button[] = [];
+    for (const b of row) {
+      if (!b || typeof b !== "object" || Array.isArray(b)) return "each button is an object with text and data";
+      const extra = Object.keys(b).find(k => k !== "text" && k !== "data");
+      if (extra) return `a button takes no "${extra}"`;
+      const { text, data } = b as Record<string, unknown>;
+      if (typeof text !== "string" || text.trim() === "" || /[\r\n]/.test(text) || [...text].length > buttonLimits.textChars) return `a button's text is 1-${buttonLimits.textChars} characters on one line`;
+      if (typeof data !== "string" || data === "" || Buffer.byteLength(data) > buttonLimits.dataBytes) return `a button's data is 1-${buttonLimits.dataBytes} bytes`;
+      if (seen.has(data)) return "each button's data is distinct within the post";
+      seen.add(data);
+      out.push({ text, data });
+    }
+    total += out.length;
+    if (total > buttonLimits.total) return `a post holds at most ${buttonLimits.total} buttons`;
+    rows.push(out);
+  }
+  return rows;
+}
 
 /** The documented bound on `read` (README § methods). */
 export const maxLimit = 200;
@@ -49,7 +85,7 @@ export const methods = ["post", "read", "channels", "channel", "users", "user", 
  *  key the method does not take is refused by name, never ignored). */
 export const KEYS: Record<string, string[]> = {
   help: [], whoami: [], refused: [], "sub.list": [],
-  post: ["channel", "text", "reply_to"],
+  post: ["channel", "text", "reply_to", "buttons"],
   read: ["channel", "limit"],
   "sub.add": ["channel", "target", "filter"],
   "sub.delete": ["id"],
@@ -110,7 +146,9 @@ function fromJSON(body: string): Call {
     case "post": {
       const [c, t, r] = [chat("channel"), text("text"), id("reply_to")];
       if (!need(t) || !fine(c, r)) return helpCall;
-      return { method: m, ...(c !== undefined ? { channel: c as string } : {}), text: t as string, ...(r !== undefined ? { reply_to: r as string } : {}) };
+      const buttons = has("buttons") ? parseButtons(p.buttons) : undefined;
+      if (typeof buttons === "string") return { method: "help", why: buttons };
+      return { method: m, ...(c !== undefined ? { channel: c as string } : {}), text: t as string, ...(r !== undefined ? { reply_to: r as string } : {}), ...(buttons !== undefined ? { buttons } : {}) };
     }
     case "read": {
       const [c, l] = [chat("channel"), limit("limit")];

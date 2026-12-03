@@ -101,3 +101,29 @@ test("unknown subscription methods do not produce operations", () => {
     expect(result.method).toBe("help");
   }
 });
+
+test("post's buttons are JSON only, bounded, and refused by name", () => {
+  const post = (buttons: unknown) => parseCall(JSON.stringify({ method: "post", text: "hi", buttons }));
+  const row = (n: number, at = 0) => Array.from({ length: n }, (_, i) => ({ text: `B${at + i}`, data: `d${at + i}` }));
+  expect(post([[{ text: "Yes", data: "yes" }, { text: "No", data: "no" }]])).toEqual({ method: "post", text: "hi", buttons: [[{ text: "Yes", data: "yes" }, { text: "No", data: "no" }]] });
+  // 64 bytes of data is Telegram's bound, counted in UTF-8 bytes: 32 two-byte characters fit, 33 do not.
+  expect(post([[{ text: "A", data: "x".repeat(64) }]])).toMatchObject({ method: "post" });
+  expect(post([[{ text: "A", data: "é".repeat(32) }]])).toMatchObject({ method: "post" });
+  expect(post([[{ text: "A", data: "é".repeat(33) }]])).toEqual({ method: "help", why: "a button's data is 1-64 bytes" });
+  expect(post([[{ text: "A", data: "" }]])).toEqual({ method: "help", why: "a button's data is 1-64 bytes" });
+  expect(post([[{ text: "A", data: "same" }], [{ text: "B", data: "same" }]])).toEqual({ method: "help", why: "each button's data is distinct within the post" });
+  expect(post([[{ text: "x".repeat(64), data: "a" }]])).toMatchObject({ method: "post" });
+  expect(post([[{ text: "x".repeat(65), data: "a" }]])).toEqual({ method: "help", why: "a button's text is 1-64 characters on one line" });
+  expect(post([[{ text: "two\nlines", data: "a" }]])).toEqual({ method: "help", why: "a button's text is 1-64 characters on one line" });
+  expect(post([[{ text: " ", data: "a" }]])).toEqual({ method: "help", why: "a button's text is 1-64 characters on one line" });
+  expect(post([row(8)])).toMatchObject({ method: "post" });
+  expect(post([row(9)])).toEqual({ method: "help", why: "a buttons row holds at most 8 buttons" });
+  expect(post([row(8), row(8, 8)])).toMatchObject({ method: "post" });
+  expect(post([row(8), row(8, 8), row(1, 16)])).toEqual({ method: "help", why: "a post holds at most 16 buttons" });
+  expect(post([[{ text: "A", data: "a", url: "https://x" }]])).toEqual({ method: "help", why: 'a button takes no "url"' });
+  expect(post([])).toEqual({ method: "help", why: "buttons takes a non-empty list of rows" });
+  expect(post([[]])).toEqual({ method: "help", why: "each buttons row is a non-empty list" });
+  expect(post([["Yes"]])).toEqual({ method: "help", why: "each button is an object with text and data" });
+  // The text form has no buttons: the words are the message.
+  expect(parseCall('post hi [[{"text":"Yes","data":"yes"}]]')).toEqual({ method: "post", text: 'hi [[{"text":"Yes","data":"yes"}]]' });
+});
