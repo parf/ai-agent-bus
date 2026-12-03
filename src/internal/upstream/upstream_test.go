@@ -441,14 +441,17 @@ func TestAFailureIsSaidInTheDaemonsOwnWords(t *testing.T) {
 		{Prefix: "g", Addr: addr, Pin: pin, Token: "sentinel-g"},
 	})
 	eventually(t, "both failures said", func() bool {
-		return sent.Load() > 0 && j.has("mount a is offline: http 302") && j.has("mount g is offline: protocol")
+		return sent.Load() > 0 && j.has("mount a is offline: ") && j.has("mount g is offline: ")
 	})
+	j.noToken(t, sentinel, "sentinel-a", "sentinel-g")
+	if !j.has("mount a is offline: http 302") || !j.has("mount g is offline: protocol") {
+		t.Errorf("the journal does not name each category: %q", j.lines)
+	}
 	for prefix, want := range map[string]failure{"a": "http 302", "g": failProtocol} {
 		if f := probeOnce(u, prefix); f != want {
 			t.Errorf("a probe of %s failed with %q, want %q", prefix, f, want)
 		}
 	}
-	j.noToken(t, sentinel, "sentinel-a", "sentinel-g")
 }
 
 // A remote that does not speak h2 gets no request: with no ALPN at all, the
@@ -493,9 +496,12 @@ func TestAMountDialsItsOwnAddressAlone(t *testing.T) {
 		{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"},
 		{Prefix: "u", Addr: user, Pin: elsewhere.pin(), Token: "sentinel-u"},
 	})
-	eventually(t, "a online and u refused", func() bool {
-		return u.State("a") == ports.MountOnline && j.has("mount u is offline: address")
+	eventually(t, "a online and u offline", func() bool {
+		return u.State("a") == ports.MountOnline && j.has("mount u is offline: ")
 	})
+	if !j.has("mount u is offline: address") {
+		t.Errorf("an address with a user part is not refused as an address: %q", j.lines)
+	}
 	u.mu.Lock()
 	l := u.links["a"]
 	u.mu.Unlock()
