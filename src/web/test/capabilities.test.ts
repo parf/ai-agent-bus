@@ -1,13 +1,15 @@
 // The faces leg of the capability list's drift check
 // (Plans/R1.1/admin-mcp.md#how-drift-is-caught): every capability this face
 // offers has a form, every capability a page names exists and is this face's,
-// no page reaches an admin route or runner verb except through the list, and
-// a destructive change is made only from a danger zone.
+// no page reaches an admin route or runner verb except through the list, every
+// other daemon write is a route the list names as not exposed or an exception
+// named below, and a destructive change is made only from a danger zone.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { capabilities, aiOffered, offered, perform, verbCall, DANGER_FIELD, type Capability } from "../capabilities.ts";
 import { LocalProblem, type Ctx } from "../ctx.ts";
+import list from "../../internal/capabilities/capabilities.json" with { type: "json" };
 
 const web = join(import.meta.dir, "..");
 
@@ -63,6 +65,37 @@ test("no page reaches an admin route or runner verb except through the list", ()
     if (path.startsWith("pages/runners")) for (const m of src.matchAll(runnerBody)) found.push(`${path}: ${m[0]}`);
   }
   expect(found, "admin calls that bypass the capability list").toEqual([]);
+});
+
+/** Daemon writes whose route is not a literal, so neither the list nor its
+ *  not_exposed routes can vouch for them. Each is named with its reason; any
+ *  other variable-route write fails the check below. */
+const VARIABLE_WRITES: Record<string, string> = {
+  "ask-ai.ts: change.path": "an Ask AI proposal the visitor confirmed, from its own action table (ask-ai-proposal.ts); S3.2 moves that table onto the capability list",
+};
+
+test("every other daemon write is a route the list names as not exposed, or a named exception", () => {
+  const capabilityRoutes = new Set(capabilities.filter(c => c.route).map(c => c.route!));
+  const notExposed = new Set((list.not_exposed as { routes?: string[] }[]).flatMap(r => r.routes ?? []));
+  const write = /\b(?:bus|call)(?:<[^()]*>)?\(\s*"(POST|PUT|DELETE)",\s*([^,)]+)/g;
+  const found: string[] = [];
+  const used = new Set<string>();
+  for (const { path, src } of files) for (const m of src.matchAll(write)) {
+    const expr = m[2]!.trim();
+    const literals = [...expr.matchAll(/"(\/[^"?]*)"/g)].map(l => l[1]!);
+    if (!literals.length) {
+      const key = `${path}: ${expr}`;
+      if (key in VARIABLE_WRITES) used.add(key);
+      else found.push(`${key} (a variable route nobody vouches for)`);
+      continue;
+    }
+    for (const route of literals.map(l => `${m[1]} ${l}`)) {
+      // A capability's own route is the bypass test's concern above.
+      if (!capabilityRoutes.has(route) && !notExposed.has(route)) found.push(`${path}: ${route} (in neither the list nor not_exposed)`);
+    }
+  }
+  expect(found, "daemon writes outside the list").toEqual([]);
+  expect(Object.keys(VARIABLE_WRITES).filter(k => !used.has(k)), "named exceptions no page makes any more").toEqual([]);
 });
 
 /** A visitor's request as perform sees it: its form, and every daemon call it would make. */
