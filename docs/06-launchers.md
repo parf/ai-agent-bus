@@ -261,7 +261,9 @@ The internal control listener binds loopback and requires a random credential.
 - The runtime carries `AGENT_BUS_SESSION_FILE`, the private file the launcher rewrites on a rename.
 - When it is set, the CLI takes its token, name, address and TLS pin from that file, never from the environment the runtime started with.
 - A file that cannot be read refuses the call and names the file; the CLI never falls back to the environment's identity.
-- For a one-off call as another identity: `env -u AGENT_BUS_SESSION_FILE agent-bus …`.
+- A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone.
+- The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
+- For a one-off call as another identity or on another bus: `env -u AGENT_BUS_SESSION_FILE agent-bus …`.
 - A script run by `agent-bus run` receives neither the variable nor a token.
 
 ## Running the launchers

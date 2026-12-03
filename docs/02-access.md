@@ -302,7 +302,7 @@ never performs cleanup.
 
 The installed directory is `/run/agent-bus` on Linux and `/usr/local/var/run/agent-bus` on [macOS](platforms/macos.md#the-daemon).
 
-- The CLI chooses global `--addr`, then `AGENT_BUS_ADDR`, then discovery.
+- The CLI chooses global `--addr`, then `AGENT_BUS_ADDR`, then discovery. In a launcher session it reaches the session's own bus alone ([launchers](06-launchers.md#the-sessions-shell-after-a-rename)).
 - Discovery checks `$XDG_RUNTIME_DIR/agent-bus` when set, then the installed directory. macOS also checks `agent-bus` under the native directory from `getconf DARWIN_USER_TEMP_DIR`. It uses this fallback only when you own the `agent-bus` directory and group and other users lack write access.
 - Discovery looks for your account socket when you have no token. With a token, it accepts your own `bus.sock` or the installed shared socket. The installed directory and socket may belong to root or the daemon account.
 - Discovery checks the directory and every ancestor. Ancestors must belong to you or root, or to the daemon account for the installed path. Group and other write access is refused, except on a sticky ancestor whose immediate child belongs to you or root. Symlinks are refused except for the verified macOS system alias described in [macOS daemon setup](platforms/macos.md#the-daemon).
