@@ -50,8 +50,7 @@ async function servesTheBridge(command: string[], compiled: boolean) {
     await c.send("initialize", 1, { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "Claude fixture", version: "1" } });
     const initialized = JSON.parse((await c.messages.next()).value!);
     expect(initialized.result.capabilities.experimental).toEqual({ "claude/channel": {} });
-    // The guide is named in the person's own profile, as Claude finds it.
-    expect(initialized.result.instructions).toContain("guide at " + join(c.dir, ".claude/agent-bus-guide.md") + " for");
+    expect(initialized.result.instructions).not.toContain("guide at");
     await c.send("notifications/initialized");
     await c.send("tools/list", 2);
     const ready = await within(rows.next());
