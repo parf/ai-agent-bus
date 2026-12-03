@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBinary, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -193,7 +193,10 @@ ${COPYRIGHT}`);
   }
   const account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
   // opencode1 is the archived 1.x launcher; it still runs the opencode binary.
-  const binary = runtimeBinary(runtime === "opencode1" ? "opencode" : runtime, process.env);
+  // An Ask AI start runs the runtime the runner named, never one found on PATH.
+  const binary = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined && runtime !== "opencode1"
+    ? askAIBinary(runtime, process.env)
+    : runtimeBinary(runtime === "opencode1" ? "opencode" : runtime, process.env);
   if (!binary) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime === "opencode1" ? "OPENCODE" : runtime.toUpperCase()}_BIN`);
   const dirOption = runtime === "codex" ? option(["-C", "--cd"]) : runtime !== "claude" ? option(["--dir"]) : undefined;
   const cwd = realpathSync(dirOption ? resolve(dirOption) : process.cwd());

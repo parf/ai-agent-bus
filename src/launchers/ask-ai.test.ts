@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { askAIFace, askAIStart, askAITools } from "./ask-ai.ts";
+import { askAIBinary, askAIFace, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -83,6 +83,45 @@ test("an Ask AI start is refused where it cannot be served", () => {
   for (const runtime of ["codex", "opencode"]) expect(askAIStart(runtime, "/b.sock", undefined)).toBe("/b.sock");
   expect(() => askAIStart("opencode1", "/b.sock", undefined)).toThrow("ab-opencode1 does not take");
 });
+
+// The runner names the runtime by its canonical path; nothing is looked up on PATH.
+test("an Ask AI start runs only the runtime named by an absolute <RUNTIME>_BIN", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "bin-"));
+  try {
+    const claude = join(dir, "claude"), plain = join(dir, "plain");
+    writeFileSync(claude, "#!/bin/sh\n", { mode: 0o700 });
+    writeFileSync(plain, "", { mode: 0o600 });
+    expect(askAIBinary("claude", { CLAUDE_BIN: claude })).toBe(claude);
+    expect(() => askAIBinary("claude", {})).toThrow("CLAUDE_BIN as an absolute path");
+    // A name or relative path would be searched for on PATH: refused instead.
+    expect(() => askAIBinary("claude", { CLAUDE_BIN: "claude", PATH: dir })).toThrow("absolute path");
+    expect(() => askAIBinary("codex", { CODEX_BIN: "./codex" })).toThrow("CODEX_BIN as an absolute path");
+    expect(() => askAIBinary("claude", { CLAUDE_BIN: `${dir}/../${dir.split("/").pop()}/claude` })).toThrow("absolute path");
+    expect(() => askAIBinary("claude", { CLAUDE_BIN: plain })).toThrow("not an executable file");
+    expect(() => askAIBinary("opencode", { OPENCODE_BIN: join(dir, "missing") })).toThrow("not an executable file");
+    expect(() => askAIBinary("claude", { CLAUDE_BIN: dir })).toThrow("not an executable file");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an Ask AI start with a runtime name in <RUNTIME>_BIN never runs the one on PATH", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "path-"));
+  try {
+    const bin = join(dir, "bin"), calls = join(dir, "calls");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o700 });
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], {
+      cwd: dir, stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
+        AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), CLAUDE_BIN: "claude", HOME: dir, CLAUDE_CONFIG_DIR: "",
+        XDG_STATE_HOME: join(dir, "state"), PATH: `${bin}:${process.env.PATH}` },
+    });
+    expect(await within(proc.exited, 15_000)).toBe(1);
+    expect(await new Response(proc.stderr).text()).toContain("needs CLAUDE_BIN as an absolute path");
+    expect(await Bun.file(calls).exists()).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 // Without a bus the launcher would start a plain session and drop the bridge.
 test("an Ask AI start without a bus fails instead of starting a plain session", async () => {

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, normalize } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
@@ -35,6 +35,24 @@ export function askAIStart(runtime: string, bridge: string | undefined, sessionI
   // Claude's session id is the runner's; Codex and OpenCode name their own and say it with ready.
   if (runtime === "claude" && !sessionID) throw new Error("an Ask AI start needs --session-id <uuid>");
   return bridge;
+}
+
+/**
+ * The runtime of an Ask AI start: the runner names it by its canonical path in
+ * <RUNTIME>_BIN. It is used as given, never looked up on PATH; a relative,
+ * missing or non-executable value refuses the start.
+ */
+export function askAIBinary(runtime: string, env: NodeJS.ProcessEnv): string {
+  const name = `${runtime.toUpperCase()}_BIN`;
+  const path = env[name];
+  if (!path || !isAbsolute(path) || normalize(path) !== path) throw new Error(`an Ask AI start needs ${name} as an absolute path`);
+  try {
+    if (!statSync(path).isFile()) throw new Error("not a file");
+    accessSync(path, constants.X_OK);
+  } catch {
+    throw new Error(`an Ask AI start's ${name} is not an executable file: ${path}`);
+  }
+  return path;
 }
 
 /**
