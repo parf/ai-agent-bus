@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -141,8 +141,11 @@ function scratchBus() {
 // Claude as the launcher runs it: the plugin setup it answers, then the
 // session, which records what it was given and, asked to, starts the channel.
 const standIn = (record: string) => `#!${process.execPath}
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
+// Every process this session starts, for the test to reap if it hangs.
+const pids = ${JSON.stringify(record)} + ".pids";
+appendFileSync(pids, process.pid + "\\n");
 if (args[0] === "plugin") {
   const plugins = (process.env.CLAUDE_CONFIG_DIR || process.env.HOME + "/.claude") + "/plugins";
   mkdirSync(plugins, { recursive: true });
@@ -157,6 +160,7 @@ const root = ${JSON.stringify(root)};
 const server = (await Bun.file(root + "/.claude-plugin/plugin.json").json()).mcpServers["agent-bus"];
 const channel = Bun.spawn([server.command === "bun" ? process.execPath : server.command, ...server.args.map(a => a.replaceAll("\${CLAUDE_PLUGIN_ROOT}", root))],
   { env: { ...process.env, ...server.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+appendFileSync(pids, channel.pid + "\\n");
 const send = (m) => { channel.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n"); channel.stdin.flush(); };
 send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "stand-in", version: "1" } } });
 const reader = channel.stdout.getReader();
@@ -172,6 +176,13 @@ channel.kill();
 process.exit(0);
 `;
 
+function reap(pids: string) {
+  if (!existsSync(pids)) return;
+  for (const pid of readFileSync(pids, "utf8").split("\n").filter(Boolean)) {
+    try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
+  }
+}
+
 async function launch(dir: string, bus: string, bridge: string | undefined) {
   const record = join(dir, "claude.json"), claude = join(dir, "claude"), work = join(dir, "work");
   mkdirSync(work, { recursive: true });
@@ -182,7 +193,12 @@ async function launch(dir: string, bus: string, bridge: string | undefined) {
   if (bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
-  if (code !== 0) { proc.kill("SIGKILL"); console.log(await new Response(proc.stderr).text()); }
+  if (code !== 0) {
+    // A hung handshake leaves the launcher, the stand-in and its channel: reap them all.
+    proc.kill("SIGKILL");
+    reap(record + ".pids");
+    console.log(await within(new Response(proc.stderr).text(), 1000));
+  }
   expect(code).toBe(0);
   return (await Bun.file(record).json()) as { args: string[]; env: Record<string, string> };
 }
@@ -215,7 +231,10 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
     expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
     expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
-  } finally { listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    for (const run of ["ask", "plain"]) reap(join(dir, run, "claude.json.pids"));
+    listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
+  }
 }, 60_000);
 
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
