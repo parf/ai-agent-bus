@@ -209,6 +209,17 @@ agent_voyage() {
   else skipped=$((skipped+1)); fi
 }
 
+
+agent_linear() {
+  if normal; then
+    sec "Linear workspace verification, reads and writes against GraphQL fixtures"
+    local out rc
+    out=$(python3 -B -m unittest discover -s agents/linear -p 'test_*.py' -v 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "Linear routing, pagination, write authority and key secrecy" "$rc"
+  else skipped=$((skipped+1)); fi
+}
+
 agent_speech() {
   if normal; then
     sec "Speech: TTS and Transcribe through Deepgram, Say on the host with stub players and engines"

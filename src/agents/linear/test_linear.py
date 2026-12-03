@@ -1,0 +1,392 @@
+import contextlib
+import http.client
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import linear
+import queries
+
+KEY = 'lin_api_fixture_secret_do_not_echo'
+TEAM = '11111111-1111-4111-8111-111111111111'
+OTHER = '22222222-2222-4222-8222-222222222222'
+STATE = '33333333-3333-4333-8333-333333333333'
+ISSUE_ID = '44444444-4444-4444-8444-444444444444'
+COMMENT_ID = '55555555-5555-4555-8555-555555555555'
+USER = '66666666-6666-4666-8666-666666666666'
+WORKSPACE = 'example-workspace'
+ISSUE = 'EXAMPLE-123'
+URL = f'https://linear.app/{WORKSPACE}/issue/{ISSUE}'
+
+
+def page(items, cursor=None):
+    return {'nodes': items, 'pageInfo': {'hasNextPage': cursor is not None, 'endCursor': cursor}}
+
+
+def detail(**override):
+    return {'id': ISSUE_ID, 'identifier': ISSUE, 'title': 'Example issue',
+            'description': '# Markdown\n\nA **detail**.', 'createdAt': '2026-01-01T00:00:00.000Z',
+            'updatedAt': '2026-02-01T00:00:00.000Z', 'completedAt': None,
+            'state': {'id': STATE, 'name': 'Example open', 'type': 'started'},
+            'team': {'id': TEAM, 'key': 'EXAMPLE', 'name': 'Example team'},
+            'project': None, 'assignee': {'id': USER, 'name': 'Example user'},
+            'labels': page([{'id': '77777777-7777-4777-8777-777777777777', 'name': 'Example'}]),
+            'comments': page([{'id': COMMENT_ID, 'body': '**Comment**', 'createdAt': '2026-03-01T00:00:00.000Z',
+                               'updatedAt': '2026-03-01T00:00:00.000Z', 'user': {'id': USER, 'name': 'Example user'}}],
+                             'comments-cursor'),
+            **override}
+
+
+class HTTPReply:
+    def __init__(self, data, status=200):
+        self.status = status
+        self.body = data if isinstance(data, bytes) else json.dumps(data).encode()
+
+    def read(self, count):
+        return self.body[:count]
+
+
+class GraphQLFixture:
+    def __init__(self):
+        self.seen = []
+        self.routes = {}
+        self.closed = 0
+
+    def request(self, method, path, data, headers):
+        request = json.loads(data)
+        document = request['query']
+        kind, name = document.strip().split()[:2]
+        name = name.split('(')[0]
+        self.seen.append((kind, name, path, headers, request))
+        assert method == 'POST'
+        handler = self.routes[name]
+        self.response = handler(request['variables']) if callable(handler) else handler
+
+    def getresponse(self):
+        if isinstance(self.response, BaseException):
+            raise self.response
+        return self.response
+
+    def close(self):
+        self.closed += 1
+
+    def connect(self, origin, timeout):
+        assert origin.geturl() == 'https://api.linear.app'
+        assert timeout > 0
+        return self
+
+    def data(self, operation, field, value):
+        self.routes[operation] = HTTPReply({'data': {field: value}})
+
+    def requests(self, operation):
+        return [request for _, name, _, _, request in self.seen if name == operation]
+
+    def operations(self):
+        return [name for _, name, *_ in self.seen]
+
+    def mutations(self):
+        return [name for kind, name, *_ in self.seen if kind == 'mutation']
+
+
+class LinearAgent(unittest.TestCase):
+    def setUp(self):
+        self.fixture = GraphQLFixture()
+        self.fixture.data('LinearWorkspace', 'organization', {'urlKey': WORKSPACE})
+        self.fixture.data('LinearGet', 'issue', detail())
+        self.config = {'workspace': WORKSPACE}
+        patcher = patch.object(linear, 'connect', self.fixture.connect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def call(self, body, *, config=None, roles=(), key=KEY, status=False):
+        envelope = {'body': body if isinstance(body, str) else json.dumps(body)}
+        out = linear.answer(envelope, self.config if config is None else config, key, set(roles), status=status)
+        return json.loads(out)
+
+    def mutation_responses(self, *, team=TEAM):
+        self.fixture.data('LinearIssueTeam', 'issue', {'id': ISSUE_ID, 'identifier': ISSUE, 'team': {'id': team}})
+        self.fixture.data('LinearCreate', 'issueCreate', {'success': True, 'issue': {'identifier': ISSUE}})
+        self.fixture.data('LinearUpdate', 'issueUpdate', {'success': True, 'issue': {'identifier': ISSUE}})
+        self.fixture.data('LinearComment', 'commentCreate', {'success': True, 'comment': {'id': COMMENT_ID}})
+
+    def test_issue_and_fetch_project_the_same_markdown_detail_and_comments(self):
+        expected = self.call('get example-123')
+        got = self.call(f'fetch {URL}/a-short-slug?test=ok#comment')
+        self.assertEqual(got, expected)
+        self.assertEqual(got['identifier'], ISSUE)
+        self.assertEqual(got['url'], URL)
+        self.assertEqual(got['description'], '# Markdown\n\nA **detail**.')
+        self.assertEqual(got['comments']['items'][0]['body'], '**Comment**')
+        self.assertEqual(got['comments']['cursor'], 'comments-cursor')
+        self.assertEqual(got['state']['id'], STATE)
+        self.assertEqual(got['labels'][0]['name'], 'Example')
+        self.assertEqual(got['assignee']['id'], USER)
+        self.assertIsNone(got['project'])
+        self.assertIsNone(got['completedAt'])
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace', 'LinearGet'] * 2)
+        self.assertEqual(self.fixture.closed, 4)
+
+    def test_a_fetch_refuses_wrong_hosts_and_invalid_paths_before_any_query(self):
+        for url in (f'https://linear.app.evil.invalid/{WORKSPACE}/issue/{ISSUE}',
+                    f'https://user@linear.app/{WORKSPACE}/issue/{ISSUE}',
+                    f'https://linear.app:443/{WORKSPACE}/issue/{ISSUE}',
+                    f'http://linear.app/{WORKSPACE}/issue/{ISSUE}',
+                    f'https://linear.app/{WORKSPACE}/issue/{ISSUE}%2fother',
+                    f'https://linear.app/{WORKSPACE}/project/{ISSUE}',
+                    'https://linear.app/other-workspace/issue/' + ISSUE):
+            with self.subTest(url=url):
+                code = self.call({'method': 'fetch', 'url': url}).get('error')
+                self.assertIn(code, ('invalid_request', 'workspace_mismatch'))
+        self.assertEqual(self.fixture.seen, [])
+
+    def test_missing_or_invalid_workspace_or_key_and_mismatch_are_named(self):
+        for config, key, code in (({}, KEY, 'workspace_required'),
+                                  ({'workspace': 'https://linear.app'}, KEY, 'workspace_required'),
+                                  (self.config, '', 'secret_required'),
+                                  (self.config, 'bad\nheader', 'invalid_secret')):
+            self.assertEqual(self.call('get ' + ISSUE, config=config, key=key)['error'], code)
+        self.assertEqual(self.fixture.seen, [])
+        self.fixture.data('LinearWorkspace', 'organization', {'urlKey': 'other-workspace'})
+        got = self.call('get ' + ISSUE)
+        self.assertEqual(got.get('error'), 'workspace_mismatch')
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace'])
+        status = self.call('', status=True)
+        self.assertEqual((status['workspace'], status['verified'], status['error']),
+                         (WORKSPACE, False, 'workspace_mismatch'))
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace', 'LinearWorkspace'])
+
+    def test_status_without_key_or_workspace_answers_offline(self):
+        no_key = self.call('', key='', status=True)
+        self.assertEqual(no_key, {'workspace': WORKSPACE, 'verified': False,
+                                  'error': 'secret_required', 'message': 'Set the agent Secret LINEAR_API_KEY.'})
+        no_workspace = self.call('', config={}, key='', status=True)
+        self.assertEqual((no_workspace['workspace'], no_workspace['verified'], no_workspace['error']),
+                         (None, False, 'workspace_required'))
+        self.assertEqual(self.fixture.seen, [])
+
+    def test_status_success_and_help_diagnostics_use_actual_configuration(self):
+        self.assertEqual(self.call('', status=True), {'workspace': WORKSPACE, 'verified': True})
+        env = {'AGENT_BUS_CONFIG': json.dumps(self.config)}
+        for ask in ('help', 'help-json', 'help-config', 'help-secret', 'status'):
+            with self.subTest(ask=ask):
+                proc = subprocess.run([sys.executable, '-B', linear.__file__], input='{}',
+                                      capture_output=True, text=True,
+                                      env={**env, 'AGENT_BUS_ASK': ask, 'LINEAR_API_KEY': KEY if ask != 'status' else ''},
+                                      timeout=5, check=True)
+                self.assertEqual(proc.stderr, '')
+                if ask == 'help-json':
+                    value = json.loads(proc.stdout)
+                    self.assertEqual(value['workspace'], WORKSPACE)
+                    self.assertNotIn('create', value['methods'])
+                    self.assertIn('write_teams', value['config'])
+                elif ask == 'help':
+                    self.assertIn(f'Workspace: {WORKSPACE}', proc.stdout)
+                elif ask == 'status':
+                    self.assertFalse(json.loads(proc.stdout)['verified'])
+                self.assertNotIn(KEY, proc.stdout)
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace'])
+
+    def test_packaged_help_and_status_work_outside_the_checkout_without_a_key(self):
+        repo = Path(linear.__file__).resolve().parents[3]
+        scratch = repo / 'tmp'
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='linear-package-', dir=scratch) as temp:
+            root = Path(temp)
+            package = root / 'agent'
+            env = {'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1'}
+            pack = subprocess.run([str(Path(linear.__file__).with_name('package.sh')), str(package)],
+                                  cwd=root, env=env, capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(pack.stderr, '')
+            for relative in ('agent.json', 'env.dist', 'linear.py', 'queries.py',
+                             'LICENSE.md', 'licenses/NOTICE.md', 'support/agents/protocol.json',
+                             'support/agents/shared/metadata.py', 'support/agents/shared/provider_http.py'):
+                self.assertTrue((package / relative).is_file(), relative)
+            self.assertFalse((package / 'test_linear.py').exists())
+            config = {'AGENT_BUS_CONFIG': json.dumps(self.config)}
+            for ask in ('help-json', 'status'):
+                proc = subprocess.run([sys.executable, '-B', str(package / 'linear.py')], cwd=root,
+                                      input='{}', env={**env, **config, 'AGENT_BUS_ASK': ask},
+                                      capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(proc.stderr, '')
+                self.assertEqual(json.loads(proc.stdout)['workspace'], WORKSPACE)
+
+    def test_search_uses_the_same_document_and_passes_all_text_as_variables(self):
+        self.fixture.data('LinearSearch', 'searchIssues', page([]))
+        plain, quoted = 'ordinary terms', 'test "\\query" } mutation { fake }'
+        for text in (plain, quoted):
+            self.assertEqual(self.call({'method': 'search', 'text': text, 'team': TEAM}), {'items': [], 'cursor': None})
+        first, second = self.fixture.requests('LinearSearch')
+        self.assertEqual(first['query'], second['query'])
+        self.assertEqual(first['query'], queries.SEARCH)
+        self.assertNotIn(quoted, second['query'])
+        self.assertEqual(second['variables'], {'first': 20, 'after': None, 'term': quoted, 'team': TEAM})
+
+    def test_pagination_retains_cursor_filters_and_excludes_unrequested_issue_data(self):
+        def listing(variables):
+            if variables['after'] is None:
+                return HTTPReply({'data': {'issues': page([detail()], 'next-cursor')}})
+            return HTTPReply({'data': {'issues': page([detail(identifier='EXAMPLE-124')])}})
+        self.fixture.routes['LinearList'] = listing
+        config = {**self.config, 'default_team': TEAM, 'max_items': 1}
+        args = {'method': 'list', 'status': STATE}
+        first = self.call(args, config=config)
+        self.assertEqual(first['items'][0]['identifier'], ISSUE)
+        self.assertNotIn('description', first['items'][0])
+        self.assertNotIn('comments', first['items'][0])
+        self.assertEqual(first['cursor'], 'next-cursor')
+        second = self.call({**args, 'cursor': first['cursor']}, config=config)
+        self.assertEqual(second['items'][0]['identifier'], 'EXAMPLE-124')
+        self.assertIsNone(second['cursor'])
+        run = self.fixture.requests('LinearList')
+        self.assertEqual(run[0]['variables'], {'first': 1, 'after': None,
+                                              'filter': {'team': {'id': {'eq': TEAM}}, 'state': {'id': {'eq': STATE}}}})
+        self.assertEqual(run[1]['variables'], {**run[0]['variables'], 'after': 'next-cursor'})
+
+    def test_metadata_collections_each_request_their_resource_and_page(self):
+        for name, operation, field in (('teams', 'LinearTeams', 'teams'),
+                                       ('statuses', 'LinearStatuses', 'workflowStates'),
+                                       ('labels', 'LinearLabels', 'issueLabels'),
+                                       ('projects', 'LinearProjects', 'projects'),
+                                       ('users', 'LinearUsers', 'users')):
+            with self.subTest(name=name):
+                self.fixture.data(operation, field, page([{'id': TEAM, 'name': 'Example', 'key': 'EXAMPLE'}], 'next'))
+                args = {'method': name, 'limit': 1, 'cursor': 'opaque'}
+                if name in ('statuses', 'labels'):
+                    args['team'] = TEAM
+                got = self.call(args)
+                self.assertEqual((got['items'][0]['id'], got['cursor']), (TEAM, 'next'))
+                variables = self.fixture.requests(operation)[0]['variables']
+                self.assertEqual((variables['first'], variables['after']), (1, 'opaque'))
+                if name in ('statuses', 'labels'):
+                    self.assertEqual(variables['filter'], {'team': {'id': {'eq': TEAM}}})
+
+    def test_configured_count_and_utf8_byte_caps_bound_complete_json_answers(self):
+        self.fixture.data('LinearList', 'issues', page([detail(), detail(identifier='EXAMPLE-124')]))
+        result = self.call({'method': 'list'}, config={**self.config, 'max_items': 1})
+        self.assertEqual(result.get('error'), 'response_too_large')
+        self.assertEqual(self.fixture.requests('LinearList')[0]['variables']['first'], 1)
+        result = self.call({'method': 'list', 'limit': 2}, config={**self.config, 'max_items': 1})
+        self.assertEqual(result.get('error'), 'invalid_request')
+        self.assertEqual(len(self.fixture.requests('LinearList')), 1)
+
+        body = {'body': 'get ' + ISSUE}
+        self.fixture.data('LinearGet', 'issue', detail(description=''))
+        baseline = linear.answer(body, self.config, KEY, set())
+        needed = 4096 - len(baseline.encode())
+        content = 'a' * (needed - 2) + 'é'
+        config = {**self.config, 'max_answer_bytes': 4096}
+        self.fixture.data('LinearGet', 'issue', detail(description=content))
+        self.assertEqual(len(linear.answer(body, config, KEY, set()).encode()), 4096)
+        self.fixture.data('LinearGet', 'issue', detail(description=content + 'x'))
+        self.assertEqual(self.call('get ' + ISSUE, config=config).get('error'), 'response_too_large')
+
+    def test_upstream_size_and_errors_are_bounded_and_sanitized(self):
+        self.fixture.routes['LinearGet'] = HTTPReply(b' ' * (linear.MAX_BYTES + 1))
+        self.assertEqual(self.call('get ' + ISSUE)['error'], 'response_too_large')
+        self.fixture.routes['LinearGet'] = HTTPReply({'errors': [{'message': KEY}], 'data': {'issue': detail(title=KEY)}})
+        got = self.call('get ' + ISSUE)
+        self.assertEqual(got.get('error'), 'linear_query_failed')
+        self.assertNotIn(KEY, json.dumps(got))
+
+    def test_key_is_used_only_for_authorization_and_scrubbed_from_success(self):
+        self.fixture.data('LinearGet', 'issue', detail(title='echo ' + KEY, description=KEY))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            got = self.call('get ' + ISSUE)
+        self.assertEqual(got['title'], 'echo ***')
+        self.assertEqual(got['description'], '***')
+        self.assertNotIn(KEY, json.dumps(got) + stdout.getvalue() + stderr.getvalue())
+        for _, _, path, headers, payload in self.fixture.seen:
+            self.assertEqual(path, '/graphql')
+            self.assertEqual(headers['Authorization'], KEY)
+            self.assertNotIn(KEY, json.dumps(payload))
+        self.assertEqual(len(self.fixture.seen), 2)
+
+    def test_argument_errors_never_query_linear(self):
+        for args in ('get 123', {'method': 'search', 'text': 'a' * 1025},
+                     {'method': 'list', 'limit': True}, {'method': 'list', 'cursor': ''},
+                     {'method': 'get', 'id': ISSUE, 'key': KEY},
+                     {'method': 'update', 'id': ISSUE}, {'method': 'users', 'team': TEAM}):
+            self.assertEqual(self.call(args)['error'], 'invalid_request')
+        self.assertEqual(self.fixture.seen, [])
+
+    def test_only_write_roles_with_an_allowed_team_send_mutations(self):
+        self.mutation_responses()
+        config = {**self.config, 'default_team': TEAM, 'write_teams': [TEAM]}
+        create = {'method': 'create', 'title': 'Example', 'description': '# Heading', 'labels': []}
+        update = {'method': 'update', 'id': ISSUE, 'status': STATE, 'assignee': None}
+        comment = {'method': 'comment', 'id': ISSUE, 'body': '**Note**'}
+        for args in (create, update, comment):
+            self.assertEqual(self.call(args, config=config).get('error'), 'write_role_required')
+        self.assertEqual(self.fixture.seen, [])
+        for args, role in ((create, 'write'), (update, 'owner'), (comment, 'maintainer')):
+            expected = {'identifier': ISSUE, 'url': URL}
+            if args == comment:
+                expected['comment_id'] = COMMENT_ID
+            self.assertEqual(self.call(args, config=config, roles=[role]), expected)
+        self.assertEqual(self.fixture.mutations(), ['LinearCreate', 'LinearUpdate', 'LinearComment'])
+        self.assertEqual(self.fixture.requests('LinearCreate')[0]['variables'],
+                         {'input': {'teamId': TEAM, 'title': 'Example', 'description': '# Heading', 'labelIds': []}})
+        self.assertEqual(self.fixture.requests('LinearUpdate')[0]['variables'],
+                         {'id': ISSUE_ID, 'input': {'stateId': STATE, 'assigneeId': None}})
+        self.assertEqual(self.fixture.requests('LinearComment')[0]['variables'],
+                         {'input': {'issueId': ISSUE_ID, 'body': '**Note**'}})
+
+    def test_empty_and_unlisted_write_teams_send_zero_mutations(self):
+        self.mutation_responses(team=OTHER)
+        create = {'method': 'create', 'title': 'Example', 'team': OTHER}
+        update = {'method': 'update', 'id': ISSUE, 'status': STATE}
+        comment = {'method': 'comment', 'id': ISSUE, 'body': 'Example'}
+        for args in (create, update, comment):
+            self.assertEqual(self.call(args, roles=['write'])['error'], 'write_teams_required')
+        self.assertEqual(self.fixture.seen, [])
+        config = {**self.config, 'write_teams': [TEAM]}
+        for args in (create, update, comment):
+            self.assertEqual(self.call(args, config=config, roles=['write']).get('error'), 'write_team_forbidden')
+        self.assertEqual(self.fixture.mutations(), [])
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace', 'LinearIssueTeam'] * 2)
+
+    def test_workspace_mismatch_prevents_even_an_authorized_write(self):
+        self.mutation_responses()
+        self.fixture.data('LinearWorkspace', 'organization', {'urlKey': 'other-workspace'})
+        got = self.call({'method': 'create', 'title': 'Example', 'team': TEAM},
+                        config={**self.config, 'write_teams': [TEAM]}, roles=['write'])
+        self.assertEqual(got.get('error'), 'workspace_mismatch')
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace'])
+
+    def test_lost_mutation_reply_is_unknown_with_no_retry(self):
+        self.mutation_responses()
+        success = self.fixture.routes['LinearCreate']
+
+        def lost_first_reply(_):
+            self.fixture.routes['LinearCreate'] = success
+            return http.client.RemoteDisconnected(KEY)
+
+        self.fixture.routes['LinearCreate'] = lost_first_reply
+        got = self.call({'method': 'create', 'title': 'Example', 'team': TEAM},
+                        config={**self.config, 'write_teams': [TEAM]}, roles=['write'])
+        self.assertEqual(self.fixture.mutations(), ['LinearCreate'])
+        self.assertEqual(got.get('error'), 'outcome_unknown')
+        self.assertNotIn(KEY, json.dumps(got))
+
+    def test_mutation_reports_definite_refusal_and_uncertain_response_differently(self):
+        config = {**self.config, 'write_teams': [TEAM]}
+        command = {'method': 'create', 'title': 'Example', 'team': TEAM}
+        for response, code in ((HTTPReply(b'', 403), 'linear_forbidden'),
+                               (HTTPReply(b'', 429), 'rate_limited'),
+                               (HTTPReply(b'', 303), 'outcome_unknown'),
+                               (HTTPReply(b'', 500), 'outcome_unknown'),
+                               (HTTPReply({'data': {'issueCreate': {'success': True}}}), 'outcome_unknown'),
+                               (HTTPReply({'data': {'issueCreate': {'success': False}}}), 'linear_refused')):
+            self.fixture.routes['LinearCreate'] = response
+            self.assertEqual(self.call(command, config=config, roles=['write'])['error'], code)
+        self.assertEqual(self.fixture.mutations(), ['LinearCreate'] * 6)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -159,6 +159,18 @@ def check(root):
     output, _ = run(['python3', str(voyage / 'voyage.py')], root, {'AGENT_BUS_ASK':'help-json'})
     assert_manifest_methods('voyage', voyage, json.loads(output))
     print('voyage: packaged helper and metadata loaded without credentials')
+
+    linear = root / 'agents/linear'
+    settings = {'LINEAR_API_KEY': '', 'AGENT_BUS_CONFIG': '{"workspace":"example-workspace"}'}
+    output, _ = run(['python3', str(linear / 'linear.py')], root, {**settings, 'AGENT_BUS_ASK': 'help-json'})
+    rendered = json.loads(output)
+    assert_manifest_methods('linear', linear, rendered)
+    assert rendered['workspace'] == 'example-workspace', 'Linear help reports the configured workspace'
+    assert rendered['config']['write_teams']['default'] == [], 'Linear write teams default to empty'
+    output, _ = run(['python3', str(linear / 'linear.py')], root, {**settings, 'AGENT_BUS_ASK': 'status'})
+    status = json.loads(output)
+    assert (status['workspace'], status['verified'], status['error']) == ('example-workspace', False, 'secret_required')
+    print('linear: packaged helper reports workspace and missing credential without a provider call')
     fetch = root / 'agents/fetch'
     output, _ = run(['python3', str(fetch / 'fetch.py')], root, {'AGENT_BUS_ASK':'help-json', 'AGENT_BUS_CONFIG':'invalid'})
     metadata = json.loads(output)

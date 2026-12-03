@@ -1,0 +1,446 @@
+{
+  "text": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.\nget <id>: Read one issue and its comments. Use JSON for comment paging.; returns: Issue JSON with Markdown description, bounded labels, and a page of comments.\n  id (string): Full issue identifier or issue UUID\nfetch <url>: Read the issue named by an HTTPS linear.app issue URL.; returns: Issue JSON with Markdown description, bounded labels, and a page of comments.\n  url (string): Issue URL in this workspace\nlist (JSON only): List visible issues, newest updated first.; returns: JSON with items and the next cursor or null.\nsearch (JSON only): Search visible issues in relevance order.; returns: JSON with items and the next cursor or null.\nteams (JSON only): List accessible Linear teams.; returns: JSON with items and the next cursor or null.\nstatuses (JSON only): List accessible issue workflow statuses.; returns: JSON with items and the next cursor or null.\nlabels (JSON only): List accessible issue labels.; returns: JSON with items and the next cursor or null.\nprojects (JSON only): List accessible Linear projects.; returns: JSON with items and the next cursor or null.\nusers (JSON only): List active visible Linear users.; returns: JSON with items and the next cursor or null.\n[destructive] create (JSON only): Create one issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] update (JSON only): Update supplied fields on one issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] comment (JSON only): Add one Markdown comment to an issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL, and the new comment ID; role: write\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/linear.md\nMore: agent-bus help <name> config | secret | json",
+  "json": {
+    "description": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.",
+    "license": "LicenseRef-PolyForm-Strict-1.0.0",
+    "author": "Sergey Porfiriev",
+    "homepage": "https://parf.dev/agent-bus/",
+    "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/linear.md",
+    "version": "<version>",
+    "released": "<released>",
+    "methods": {
+      "get": {
+        "type": "string",
+        "help": "Read one issue and its comments. Use JSON for comment paging.",
+        "args": [
+          {
+            "type": "string",
+            "name": "id",
+            "help": "Full issue identifier or issue UUID"
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "Issue JSON with Markdown description, bounded labels, and a page of comments."
+      },
+      "fetch": {
+        "type": "string",
+        "help": "Read the issue named by an HTTPS linear.app issue URL.",
+        "args": [
+          {
+            "type": "string",
+            "name": "url",
+            "help": "Issue URL in this workspace"
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "Issue JSON with Markdown description, bounded labels, and a page of comments."
+      },
+      "list": {
+        "type": "string",
+        "help": "List visible issues, newest updated first.",
+        "args": [
+          {
+            "type": "string",
+            "name": "team",
+            "help": "Linear team UUID from teams",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "status",
+            "help": "Linear workflow status UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "list (JSON only)"
+      },
+      "search": {
+        "type": "string",
+        "help": "Search visible issues in relevance order.",
+        "args": [
+          {
+            "type": "string",
+            "name": "text",
+            "help": "Search term",
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "team",
+            "help": "Linear team UUID from teams",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "search (JSON only)"
+      },
+      "teams": {
+        "type": "string",
+        "help": "List accessible Linear teams.",
+        "args": [
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "teams (JSON only)"
+      },
+      "statuses": {
+        "type": "string",
+        "help": "List accessible issue workflow statuses.",
+        "args": [
+          {
+            "type": "string",
+            "name": "team",
+            "help": "Linear team UUID from teams",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "statuses (JSON only)"
+      },
+      "labels": {
+        "type": "string",
+        "help": "List accessible issue labels.",
+        "args": [
+          {
+            "type": "string",
+            "name": "team",
+            "help": "Linear team UUID from teams",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "labels (JSON only)"
+      },
+      "projects": {
+        "type": "string",
+        "help": "List accessible Linear projects.",
+        "args": [
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "projects (JSON only)"
+      },
+      "users": {
+        "type": "string",
+        "help": "List active visible Linear users.",
+        "args": [
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Page size up to max_items",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "cursor",
+            "help": "Continue the same query using its previous cursor",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with items and the next cursor or null.",
+        "text": "users (JSON only)"
+      },
+      "create": {
+        "type": "string",
+        "help": "Create one issue in a team allowed by write_teams.",
+        "args": [
+          {
+            "type": "string",
+            "name": "team",
+            "help": "Linear team UUID from teams",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "title",
+            "help": "Issue title",
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "description",
+            "help": "Issue description as Markdown",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "status",
+            "help": "Linear workflow status UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "assignee",
+            "help": "Linear user UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "project",
+            "help": "Linear project UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "list",
+            "name": "labels",
+            "help": "List of Linear label UUIDs",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with the issue identifier and URL",
+        "role": "write",
+        "destructive": true,
+        "text": "create (JSON only)"
+      },
+      "update": {
+        "type": "string",
+        "help": "Update supplied fields on one issue in a team allowed by write_teams.",
+        "args": [
+          {
+            "type": "string",
+            "name": "id",
+            "help": "Full issue identifier or issue UUID",
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "title",
+            "help": "Issue title",
+            "json_only": true,
+            "optional": true
+          },
+          {
+            "type": "string",
+            "name": "description",
+            "help": "Issue description as Markdown",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "status",
+            "help": "Linear workflow status UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "assignee",
+            "help": "Linear user UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "project",
+            "help": "Linear project UUID",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "list",
+            "name": "labels",
+            "help": "List of Linear label UUIDs",
+            "optional": true,
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with the issue identifier and URL",
+        "role": "write",
+        "destructive": true,
+        "text": "update (JSON only)"
+      },
+      "comment": {
+        "type": "string",
+        "help": "Add one Markdown comment to an issue in a team allowed by write_teams.",
+        "args": [
+          {
+            "type": "string",
+            "name": "id",
+            "help": "Full issue identifier or issue UUID",
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "body",
+            "help": "Markdown comment",
+            "json_only": true
+          }
+        ],
+        "returns": "JSON with the issue identifier and URL, and the new comment ID",
+        "text": "comment (JSON only)",
+        "role": "write",
+        "destructive": true
+      }
+    },
+    "asks": [
+      "help",
+      "help-config",
+      "help-secret",
+      "help-json"
+    ],
+    "config": {
+      "workspace": {
+        "type": "string",
+        "help": "Required Linear workspace URL key. Must match the key's organization."
+      },
+      "default_team": {
+        "type": "string",
+        "help": "Optional default team UUID from teams. Unset means workspace-wide reads and an explicit team for creates."
+      },
+      "max_items": {
+        "type": "int",
+        "help": "Maximum items per page, from 1 to 100.",
+        "default": 20
+      },
+      "max_answer_bytes": {
+        "type": "int",
+        "help": "Maximum JSON answer bytes, from 4096 to 262144.",
+        "default": 65536
+      },
+      "write_teams": {
+        "type": "list",
+        "help": "Team UUIDs that may receive writes. An empty list refuses all writes.",
+        "default": []
+      }
+    },
+    "secrets": [
+      {
+        "name": "LINEAR_API_KEY",
+        "help": "Personal Linear API key. Use the agent's Secret. Help and status work without it.",
+        "required": false,
+        "has_default": false
+      }
+    ],
+    "body_formats": [
+      "text",
+      "json"
+    ],
+    "hidden_methods": {
+      "count": 0,
+      "roles": []
+    }
+  }
+}

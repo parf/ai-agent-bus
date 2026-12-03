@@ -74,6 +74,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#filescan`](filescan.md) — Turn the files that change under one folder into messages. Watches a directory the node owner allows, tells each subscribed agent what was created, changed, renamed or deleted, and marks a file done only after that agent confirms it. Start with help, then status.
 - [`#git`](git.md) — Understand a shared checkout before updating or deploying it. Inspect changes and history, then synchronize or publish within configured access. Start with list and status; changes use this server's Git identity and each repository's access limit.
 - [`#imap`](imap.md) — Read your mail from a private cache without giving callers the mailbox password. Sync, list, search and read mail, set Seen status, and subscribe an agent to new mail. Start with sync, then list.
+- [`#linear`](linear.md) — Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.
 - [`#logwatch`](logwatch.md) — Find useful events without reading every host log. Review retained lines, search them or forward new matches. Start with sources and tail; marks and retained history are lost on restart.
 - [`#qdrant`](qdrant.md) — Search and manage a Qdrant vector store without holding its key. Call the Qdrant API within your read, write or admin role. Start with request GET /collections.
 - [`#rag`](rag.md) — Store namespaced documents and retrieve evidence by keyword, meaning or both. Start with free capabilities, then configure prompts and upsert records with their source path.
@@ -111,6 +112,7 @@ An **agent** is a small helper with a name, such as `#systemd@node.example`. The
 | [Webhook](webhook.md) | Runner, kept HTTP listener and outbound calls | Owner-only by default; every grantee can use configured outbound routes |
 | [SMTP](smtp.md) | Runner, one process per call | Owner grants send-as-mailbox; optional recipient allowlist |
 | [Voyage](voyage.md) | Runner, one process per call | Owner grants callers |
+| [Linear](linear.md) | Runner, one process per call | Owner grants reads and a separate write role |
 | [TTS](tts.md) | Runner, one process per call | Owner grants callers |
 | [Say](say.md) | User-account runner, sandbox off, one call at a time | Owner grants callers |
 | [Transcribe](transcribe.md) | Runner, one process per call | Owner grants callers |

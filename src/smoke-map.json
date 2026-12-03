@@ -300,6 +300,14 @@
         "src/agents/shared/provider_http.py"
       ]
     },
+    "agent_linear": {
+      "tags": "L",
+      "paths": [
+        "src/agents/linear/",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/provider_http.py"
+      ]
+    },
     "agent_speech": {
       "tags": "L",
       "paths": [
@@ -479,6 +487,7 @@
         "src/agents/telegram/package.sh",
         "src/agents/transcribe/package.sh",
         "src/agents/voyage/package.sh",
+        "src/agents/linear/package.sh",
         "src/agents/webhook/package.sh"
       ]
     }
@@ -965,6 +974,22 @@
           "agents/voyage",
           "-p",
           "test_voyage.py",
+          "-v"
+        ]
+      }
+    ],
+    "agent_linear": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/linear",
+          "-p",
+          "test_linear.py",
           "-v"
         ]
       }
