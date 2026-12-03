@@ -17,11 +17,11 @@ Only unresolved choices, in [agent markup](http://localhost:7777/mdhouse/doc/age
 
 ## Batch AI operations
 
-Open choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.md#batch-ai-operations).
+Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)). These choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.md#batch-ai-operations) wait until then.
 
 <a id="Q427"></a>
 
-- ❓ Q427 Where batch jobs live
+- ⏸️ Q427 Where batch jobs live
   - Context: no agent can keep a job across hours today ([how it fits](batch.md#how-it-fits-today)). `#ai` holds the OpenRouter key and `#voyage` the Voyage key; RAG never holds a provider key ([how RAG is built](../../docs/agents/rag.md#how-it-is-built))
   - Settled by: the owner
   - ( ) In the agent that holds the key: `#ai` for prompts over OpenRouter's batch API, `#voyage` for RAG embeddings over Voyage's, sharing one job helper 🌟
@@ -30,7 +30,7 @@ Open choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.m
 
 <a id="Q428"></a>
 
-- ❓ Q428 What the first build covers
+- ⏸️ Q428 What the first build covers
   - Context: a prompt over many items needs only `#ai` and OpenRouter. Bulk RAG also changes RAG's upsert from "answered when stored" to "accepted now, stored later", and it saves only on embeddings, since Jev has no batch path ([how it fits](batch.md#how-it-fits-today))
   - Settled by: the owner
   - ( ) Prompts over many items first, then bulk RAG on the same job pattern 🌟
@@ -40,7 +40,7 @@ Open choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.m
 
 <a id="Q429"></a>
 
-- ❓ Q429 What happens to unfinished items after expiry or cancel
+- ⏸️ Q429 What happens to unfinished items after expiry or cancel
   - Context: a missing result does not prove the request never ran, and a resend can pay twice ([expiry](batch.md#when-a-batch-expires-or-partly-fails))
   - Settled by: the owner
   - ( ) The job ends naming them; the caller starts a new job for them 🌟
@@ -49,7 +49,7 @@ Open choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.m
 
 <a id="Q430"></a>
 
-- ❓ Q430 Who may start a batch job, and how much it may spend
+- ⏸️ Q430 Who may start a batch job, and how much it may spend
   - Context: the spend is committed at submit, and through OpenRouter only OpenAI and Google Vertex batches can be cancelled. At OpenRouter and OpenAI the texts stay at the provider for up to 30 days ([cost and limits](batch.md#cost-and-limits))
   - Settled by: the owner
   - ( ) The Owner and Maintainers, with a per-job cap on items and estimated cost in Configuration, checked before submit 🌟
@@ -59,7 +59,7 @@ Open choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.m
 
 <a id="Q431"></a>
 
-- ❓ Q431 Whether batch runs before the owner accepts its data retention
+- ⏸️ Q431 Whether batch runs before the owner accepts its data retention
   - Context: an OpenRouter batch keeps the requests and results for 30 days, cannot run where privacy settings require Zero Data Retention, and runs on US infrastructure; OpenAI keeps batch files 30 days by default ([what providers offer](batch.md#what-providers-offer)). OpenRouter's guide sends Zero Data Retention use to its sync API, which `#ai` uses today
   - Settled by: the owner
   - ( ) Off until the owner turns it on in `#ai`'s Configuration; the setting names the 30-day retention 🌟
