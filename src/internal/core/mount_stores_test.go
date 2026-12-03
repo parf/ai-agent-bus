@@ -113,6 +113,15 @@ func TestAMountedStoreIsNeverKeptHere(t *testing.T) {
 			t.Errorf("an operation went to %q, not the remote #mail@a", kv.Record)
 		}
 	}
+	// A value this daemon's store holds for a mounted record from before,
+	// never written by a mount, is not listed either.
+	store := b.store.(ports.KVStore)
+	err := store.KVEdit(ports.KVString, b.records["#g:mail@a"].ID, "stale", func(ports.KVValue, bool, int) (ports.KVEdit, error) {
+		return ports.KVEdit{Write: true, Value: ports.KVValue{Bytes: []byte("x")}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if rows, err := b.KVStores("boss"); err != nil || len(rows) != 0 {
 		t.Errorf("the listing of every store shows %v, %v", rows, err)
 	}
