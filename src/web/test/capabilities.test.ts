@@ -74,6 +74,25 @@ const VARIABLE_WRITES: Record<string, string> = {
   "ask-ai.ts: change.path": "an Ask AI proposal the visitor confirmed, from its own action table (ask-ai-proposal.ts); S3.2 moves that table onto the capability list",
 };
 
+/** The routes a route expression can be: one literal, or a condition whose
+ *  every alternative is a literal. Anything else, even with a literal in it,
+ *  is a variable route (undefined). */
+function routeLiterals(expr: string): string[] | undefined {
+  const lit = String.raw`"(\/[^"?\\]*)"`;
+  const one = new RegExp(`^${lit}$`).exec(expr);
+  if (one) return [one[1]!];
+  const either = new RegExp(String.raw`^[\w.!()\s=<>&|]+\?\s*${lit}\s*:\s*${lit}$`).exec(expr);
+  return either ? [either[1]!, either[2]!] : undefined;
+}
+
+test("a route expression counts only when every route it can be is a literal", () => {
+  expect(routeLiterals('"/kv/set"')).toEqual(["/kv/set"]);
+  expect(routeLiterals('force ? "/release-force" : "/release"')).toEqual(["/release-force", "/release"]);
+  for (const expr of ['on ? "/schedule/enable" : path', 'path ?? "/kv/set"', '"/kv/" + op', "`/schedule/${op}`", "change.path"]) {
+    expect(routeLiterals(expr), expr).toBeUndefined();
+  }
+});
+
 test("every other daemon write is a route the list names as not exposed, or a named exception", () => {
   const capabilityRoutes = new Set(capabilities.filter(c => c.route).map(c => c.route!));
   const notExposed = new Set((list.not_exposed as { routes?: string[] }[]).flatMap(r => r.routes ?? []));
@@ -82,16 +101,16 @@ test("every other daemon write is a route the list names as not exposed, or a na
   const used = new Set<string>();
   for (const { path, src } of files) for (const m of src.matchAll(write)) {
     const expr = m[2]!.trim();
-    const literals = [...expr.matchAll(/"(\/[^"?]*)"/g)].map(l => l[1]!);
-    if (!literals.length) {
+    const literals = routeLiterals(expr);
+    if (!literals) {
       const key = `${path}: ${expr}`;
       if (key in VARIABLE_WRITES) used.add(key);
       else found.push(`${key} (a variable route nobody vouches for)`);
       continue;
     }
     for (const route of literals.map(l => `${m[1]} ${l}`)) {
-      // A capability's own route is the bypass test's concern above.
-      if (!capabilityRoutes.has(route) && !notExposed.has(route)) found.push(`${path}: ${route} (in neither the list nor not_exposed)`);
+      if (capabilityRoutes.has(route)) found.push(`${path}: ${route} (a capability's route, not taken through the list)`);
+      else if (!notExposed.has(route)) found.push(`${path}: ${route} (in neither the list nor not_exposed)`);
     }
   }
   expect(found, "daemon writes outside the list").toEqual([]);
