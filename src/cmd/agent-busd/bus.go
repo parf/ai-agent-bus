@@ -317,9 +317,9 @@ func everyMinute(done <-chan struct{}, now func() time.Time, after func(time.Dur
 
 // onMinute is what the bus does at each minute of the clock: one reading of
 // the call counter, so "Calls, minute" is a minute and 61 readings an hour
-// (docs/05-discovery.md#what-a-node-says-about-itself), and the activity
-// tick, which closes a slot at :00, :10 … :50 local time
-// (docs/05-discovery.md#activity-history).
+// (docs/05-discovery.md#what-a-node-says-about-itself), and the bus's own
+// tick: the mounts forget what is over, and a slot of activity closes at
+// :00, :10 … :50 local time (docs/05-discovery.md#activity-history).
 func onMinute(calls *callstats.History, bus *core.Bus) func(time.Time) {
 	return func(at time.Time) {
 		calls.Sample(at)

@@ -472,6 +472,19 @@ func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	}
 }
 
+// pruneMounts forgets what is over of every mount that keeps anything, a
+// gone one's included, which no call reaches again to prune it. It runs once
+// a minute (Tick), never per call, and pops only what is due. Caller holds
+// b.mu.
+func (b *Bus) pruneMounts(now time.Time) {
+	for prefix := range b.expiry {
+		b.pruneForwarded(prefix, now)
+	}
+	for prefix := range b.leaseExpiry {
+		b.pruneLeases(prefix, now)
+	}
+}
+
 // retireForwarded ends every waiting call that went through a mount no
 // longer held as it was: its id stays spent until the call's deadline, the
 // journal counts them, and their callers time out, since no answer can be

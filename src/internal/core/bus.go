@@ -204,7 +204,8 @@ type Bus struct {
 	// (ports.Mount.Inc). spent are the reply topics of calls that are over,
 	// each until its call's deadline; remotes the remote's id for each call,
 	// waiting or over, to its reply topic, until the same; and expiry each
-	// mount's deadlines of all three, one per key, earliest first.
+	// mount's deadlines of all three, one per key, earliest first. Tick
+	// forgets what is over each minute, a gone mount's included.
 	forwards   map[string]map[string]*forwarded
 	forwarding map[string]int
 	spent      map[string]map[string]time.Time

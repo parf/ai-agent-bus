@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,4 +130,57 @@ func TestALeaseIsTimedOnce(t *testing.T) {
 			t.Errorf("the lease is timed to %s, want its end %s", h.d[0].until, l.until)
 		}
 	}
+}
+
+// kept names what the bus still keeps for prefix's mount, "" for nothing.
+func kept(b *Bus, prefix string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var what []string
+	for name, ok := range map[string]bool{
+		"waiting calls":      b.forwards[prefix] != nil,
+		"calls on their way": b.forwarding[prefix] != 0,
+		"spent reply topics": b.spent[prefix] != nil,
+		"remote ids":         b.remotes[prefix] != nil,
+		"call deadlines":     b.expiry[prefix] != nil,
+		"leases":             b.leases[prefix] != nil,
+		"lease deadlines":    b.leaseExpiry[prefix] != nil,
+		"a held mount":       b.held[prefix] != (ports.Mount{}),
+		"a listing":          b.listed[prefix] != nil || b.mountSaid[prefix] != nil,
+	} {
+		if ok {
+			what = append(what, name)
+		}
+	}
+	sort.Strings(what)
+	return strings.Join(what, ", ")
+}
+
+// A gone mount's ids stay spent and its lease stays, each until its
+// deadline, though no call through it comes again to prune them; the
+// bus's minute forgets them then, and nothing of the mount is left.
+func TestAGoneMountKeepsNothingPastItsDeadlines(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, up.said("1", "pong"))
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	if err := takeTurn(b, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Unregister("mount/g", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	b.Tick(time.Now())
+	if k := kept(b, "g"); !strings.Contains(k, "spent reply topics") || !strings.Contains(k, "leases") {
+		t.Fatalf("before their deadlines a gone mount keeps %q, want its spent reply topics and its lease", k)
+	}
+	b.Tick(time.Now().Add(2 * time.Minute))
+	if k := kept(b, "g"); k != "" {
+		t.Errorf("past every deadline a gone mount keeps %s", k)
+	}
+	timed(t, b, "g")
 }

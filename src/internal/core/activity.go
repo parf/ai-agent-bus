@@ -38,12 +38,15 @@ func (b *Bus) Clock(now func() time.Time) {
 	b.clock = now
 }
 
-// Tick is driven by the bus process at every minute of the clock;
-// each ring closes its slot at :00, :10 … :50 and ignores the rest. The
-// boundary that closes a slot which counted anything writes that day's row,
-// after the bus is released (activity_days.go).
+// Tick is driven by the bus process at every minute of the clock. Every
+// mount forgets what of its calls and leases is over, a gone mount's
+// included (forward.go). Each activity ring closes its slot at :00, :10 …
+// :50 and ignores the rest; the boundary that closes a slot which counted
+// anything writes that day's row, after the bus is released
+// (activity_days.go).
 func (b *Bus) Tick(now time.Time) {
 	b.mu.Lock()
+	b.pruneMounts(now)
 	rows := b.closing(now)
 	as := b.activityStore()
 	today := activity.DateOf(now)
