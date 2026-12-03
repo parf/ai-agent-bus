@@ -271,6 +271,19 @@ class Selection(unittest.TestCase):
             selected = self.plan(paths)['checks']
             self.assertEqual([selected[n] for n in ('go_checks', 'go_unit', 'go_release')], ['normal', 'normal', 'skip'])
 
+    def test_web_changes_select_the_runner_ask_ai_authority_contract(self):
+        for path in ('src/web/ask-ai.ts', 'src/web/ui/ask-ai.tsx', 'src/web/server.ts'):
+            with self.subTest(path=path):
+                plan = self.plan([path])
+                self.assertEqual(plan['checks'].get('runner_web'), 'normal')
+                self.assertEqual(plan['checks']['web_ts'], 'normal')
+                self.assertEqual(plan['checks']['go_unit'], 'fast')
+        smoke = (ROOT/'src/smoke.sh').read_text()
+        shard = re.search(r'^runner_web\(\) \{\n(.*?)^\}', smoke, re.M | re.S)
+        self.assertIsNotNone(shard)
+        self.assertIn('./cmd/agent-bus-runner', shard.group(1))
+        self.assertIn('TestAskAIProposalUsesCurrentDaemonAuthority', shard.group(1))
+
     def test_daemon_api_doc_selects_the_go_route_contract(self):
         # api/route_contract_test.go reads docs/09-daemon-api.md; an edit there ran no Go test (J111).
         p = self.plan(['docs/09-daemon-api.md'])

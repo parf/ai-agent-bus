@@ -88,7 +88,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 SHARDS=(core go_checks go_unit go_release agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md agent_eventlog)
 if [ -n "$SHARD" ]; then
@@ -99,8 +99,9 @@ if [ -n "$SHARD" ]; then
 fi
 
 # Each shard that uses fixed ports gets a disjoint range of fifteen from
-# PORT. Linear mocks GraphQL in-process and starts no listener.
-smoke_shard_uses_ports() { [ "$1" != agent_linear ]; }
+# PORT. Linear mocks GraphQL in-process; the runner's Web Face contract uses
+# its own Unix socket. Neither needs fixed ports or the common daemon.
+smoke_shard_uses_ports() { [ "$1" != agent_linear ] && [ "$1" != runner_web ]; }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
 source ./smoke-port.sh
@@ -4198,6 +4199,20 @@ web_ts() {
   [ "$p" -gt 40 ] || { echo "  FAIL only $p web tests ran"; fail=$((fail + 1)); }
   echo "  ok   $p web tests"
 }
+# A Web Face-only change selects this runner test without selecting all of Go.
+runner_web() {
+  sec "the runner's Ask AI contract with the Web Face"
+  local test=TestAskAIProposalUsesCurrentDaemonAuthority out rc
+  out=$(go test -race -count=1 -timeout 60s -v ./cmd/agent-bus-runner -run "^${test}$" 2>&1); rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$out" | go_failure_text
+    ok_exit "$test" "$rc"
+  else
+    # A missing or skipped test must not turn a web-only run green.
+    has "$test" "$out" "^--- PASS: $test ("
+  fi
+}
+
 core_10() {
 sec "the run stops what it started"
 # $DPID is what the exit trap kills, and this file spawns dozens of

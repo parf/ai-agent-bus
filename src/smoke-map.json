@@ -138,6 +138,12 @@
     "web_ts": {
       "tags": "I"
     },
+    "runner_web": {
+      "tags": "FI",
+      "paths": [
+        "src/web/"
+      ]
+    },
     "samples": {
       "tags": "AG"
     },
