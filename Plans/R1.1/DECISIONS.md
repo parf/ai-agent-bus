@@ -10,6 +10,11 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | T-34 Web Face AI setup chat moves from R1; T-33 Markdown workflow stays in R1 | [Chat scope](ai-setup.md#web-face-chat) | Owner, 2026-11-03 |
 | R1 cut scope: RT23, M.7, M.6b, RT11 RW10–RW17, RT19, MAC.3 and B.15 moved to R1.1 (Q299), retaining IDs | [Runner extensions](../R1.2/TODO.md#runner-extensions), [web additions](../R1.2/TODO.md#runner-web-additions), [capabilities](../R1.2/TODO.md#agent-capabilities), [cleanup](../R1.2/TODO.md#node-cleanup), [macOS](TODO.md#macos-sandbox) | Owner, 2026-11-01; [decision](../R1.0-Release/DECISIONS.md#recorded-decisions) |
 | Runner backups (RT13 and RBK1) moved from R1 to R1.1; encrypted record export (RT29) stays in R1 | [backups](backups.md#scope), [acceptance](TODO.md#backups) | 2026-10-30 owner instruction |
+| RBK1 restore names each package to reinstall; no origin record | [backing it up](backups.md#backing-it-up), [origins](FUTURE.md#where-each-package-came-from) | `#ab-lead1` (interim dir), 2026-12-02 |
+| RBK1 encrypts only to the runner Owner's enrolled keys, served by a daemon route only that runner may call; no key in the call | [backup keys route](../../docs/09-daemon-api.md#people-groups-and-accounts), [backing up the runner](../../docs/runner/operations.md#backing-up-the-runner) | `#ab-lead1` (interim dir), 2026-12-02 |
+| RBK1 archives `runner/` without agents' `work/` data | [backing up the runner](../../docs/runner/operations.md#backing-up-the-runner) | `#ab-lead1` (interim dir), 2026-12-02 |
+| RBK1 writes the archive on the host and answers with its sidecar; restore is a local `agent-bus-runner restore` | [backing up the runner](../../docs/runner/operations.md#backing-up-the-runner), [restoring a backup](../../docs/runner/operations.md#restoring-a-backup) | `#ab-lead1` (interim dir), 2026-12-02 |
+| RBK1 on macOS refuses by name without `age`; no new dependency | [macOS](FUTURE.md#runner-backups-on-macos-need-age) | `#ab-lead1` (interim dir), 2026-12-02 |
 | Scope | [definition](README.md#scope) | D69 |
 | R1.1 narrowed to four items on 2026-12-02 | [R1.2 decisions](../R1.2/DECISIONS.md#recorded-decisions) | Owner, 2026-12-02 |
 
