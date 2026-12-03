@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
 import { waits, currentRunnerAnswer } from "../pages/runners.tsx";
+import { fixtureEnv } from "./fixture-env.ts";
 
 const ORIGIN = "http://127.0.0.1:6782";
 const A = "#runner/alpha@test", B = "#runner/beta@test", C = "#runner/gamma@test", D = "#runner/delta@test";
@@ -73,10 +74,10 @@ beforeAll(async () => {
   // SSH key storage needs a valid program path; this fixture never executes it.
   const sshToken = join(dir, "agent-bus-token");
   writeFileSync(sshToken, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-  daemon = Bun.spawn([join(bin, "agent-busd"), "--addr", "127.0.0.1:0", "--socket", join(dir, "bus.sock"), "--owner", "owner@test", "--db", join(dir, "bus.db"), "--create", "--flush-every", "0", "--dashboard", "", "--ssh-keys", join(dir, "ssh", "authorized_keys"), "--ssh-token", sshToken], { stdout: "ignore", stderr: "ignore" });
+  daemon = Bun.spawn([join(bin, "agent-busd"), "--addr", "127.0.0.1:0", "--socket", join(dir, "bus.sock"), "--owner", "owner@test", "--db", join(dir, "bus.db"), "--create", "--flush-every", "0", "--dashboard", "", "--ssh-keys", join(dir, "ssh", "authorized_keys"), "--ssh-token", sshToken], { env: fixtureEnv(), stdout: "ignore", stderr: "ignore" });
   const user = join(dir, `user-${userInfo().username}.sock`);
   for (let i = 0; i < 100 && !existsSync(user); i++) await Bun.sleep(50);
-  owner = Bun.spawnSync([join(bin, "agent-bus"), "token", "owner@test"], { env: { ...process.env, AGENT_BUS_ADDR: user } }).stdout.toString().trim();
+  owner = Bun.spawnSync([join(bin, "agent-bus"), "token", "owner@test"], { env: { ...fixtureEnv(), AGENT_BUS_ADDR: user } }).stdout.toString().trim();
   const current = (await api("/identity", undefined, owner, "GET")).version.split(".").map(Number);
   newerVersion = `${current[0]}.${current[1]}.${current[2] + 1}`;
   for (const u of ["bob", "carol"]) await api("/user", { name: u, person_name: u, create: true });

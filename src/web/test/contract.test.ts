@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
 import { addDays } from "../ui/range.tsx";
+import { fixtureEnv } from "./fixture-env.ts";
 
 const ORIGIN = "http://127.0.0.1:6781";
 let dir = "", bin = "", daemon: ReturnType<typeof Bun.spawn> | undefined;
@@ -32,10 +33,10 @@ beforeAll(async () => {
   // SSH key storage needs a valid program path; this fixture never executes it.
   sshToken = join(dir, "agent-bus-token");
   writeFileSync(sshToken, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-  daemon = Bun.spawn([join(bin, "agent-busd"), "--addr", "127.0.0.1:0", "--socket", join(dir, "bus.sock"), "--owner", "owner@test", "--db", join(dir, "bus.db"), "--create", "--flush-every", "0", "--dashboard", "", "--ssh-keys", join(dir, "ssh", "authorized_keys"), "--ssh-token", sshToken], { stdout: "ignore", stderr: "ignore" });
+  daemon = Bun.spawn([join(bin, "agent-busd"), "--addr", "127.0.0.1:0", "--socket", join(dir, "bus.sock"), "--owner", "owner@test", "--db", join(dir, "bus.db"), "--create", "--flush-every", "0", "--dashboard", "", "--ssh-keys", join(dir, "ssh", "authorized_keys"), "--ssh-token", sshToken], { env: fixtureEnv(), stdout: "ignore", stderr: "ignore" });
   const user = join(dir, `user-${userInfo().username}.sock`);
   for (let i = 0; i < 100 && !existsSync(user); i++) await Bun.sleep(50);
-  owner = Bun.spawnSync([join(bin, "agent-bus"), "token", "owner@test"], { env: { ...process.env, AGENT_BUS_ADDR: user } }).stdout.toString().trim();
+  owner = Bun.spawnSync([join(bin, "agent-bus"), "token", "owner@test"], { env: { ...fixtureEnv(), AGENT_BUS_ADDR: user } }).stdout.toString().trim();
   await api("/user", { name: "bob", person_name: "Bob", create: true });
   bob = (await api("/token", { name: "bob" })).token;
   await api("/register", { name: "#helper@test", kind: "agent", descr: "Helper", allow: ["@owner"] });
@@ -912,7 +913,7 @@ describe("pages as the daemon owner", () => {
     const name = "#rt16@test";
     await api("/register", {name, kind:"agent", allow:["*"], maintainers:["bob"]});
     const cli = Bun.spawnSync([join(bin, "agent-bus"), "config", name, '{"channel":"RT16-CONFIG","nested":{"n":2}}'], {
-      env: {...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_"))), AGENT_BUS_ADDR:join(dir,"bus.sock"), AGENT_BUS_TOKEN:owner},
+      env: {...fixtureEnv(), AGENT_BUS_ADDR:join(dir,"bus.sock"), AGENT_BUS_TOKEN:owner},
       stdout:"pipe", stderr:"pipe",
     });
     expect(cli.exitCode).toBe(0);
