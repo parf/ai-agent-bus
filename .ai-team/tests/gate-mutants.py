@@ -18,15 +18,27 @@ AGENT_ANSWER = "grep -qx '  agent pack only: checks that own no changed path are
 MUTANTS = (
     (
         'J130 .claude Markdown excluded',
-        r'^(Plans|docs|\.claude)/.+\.md$',
-        r'^(Plans|docs)/.+\.md$',
+        r'^(Plans|\.claude)/.+\.md$',
+        r'^Plans/.+\.md$',
         'claude-docs',
     ),
     (
-        'J121 docs page loses fast',
-        '[[ $f != docs/* ]] || docs_fast=1',
-        '[[ $f != docs/* ]] || :',
-        'docs-fast',
+        'J121 source treated as docs pages',
+        r'^docs/.+\.md$',
+        r'^(docs/.+\.md|src/.+)$',
+        'code-only',
+    ),
+    (
+        'J121 rename hides the source path',
+        'g diff --name-only --no-renames main HEAD --',
+        'g diff --name-only main HEAD --',
+        'docs-rename',
+    ),
+    (
+        'J121 skip selector for mixed docs',
+        'if ((docs_only && (!doc_pages || ${#non_docs[@]}))); then',
+        'if ((docs_only && !doc_pages)); then',
+        'mixed-docs-selected',
     ),
     (
         'LICENSE treated as docs only',

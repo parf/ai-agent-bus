@@ -13,11 +13,10 @@
 # A landing never bumps (TD6, Plans/Team.v2/DECISIONS.md): #ab-ceo raises PATCH
 # once per deploy with .ai-team/deploy-bump.sh, so a body with "bump" is refused,
 # and so is "-- line" without stable.
-# A Markdown-only branch containing docs/ pages runs DOCS_CHECK plus smoke --fast,
-# with no lock or normal gate (J121). Plans/, .claude/ (J130) and root-only
-# Markdown keep the docs path below when fast selection names no executable
-# check. LICENSE.md and non-Markdown changes always run normal; the selector
-# owns doc-reading checks.
+# A Markdown-only branch with regular docs/ pages runs the docs checks (J121)
+# if the selector finds no executable check for the other changed paths.
+# Without docs/ pages, Plans/, .claude/ (J130) and root Markdown keep the
+# existing selector rule. Other changes run normal.
 # "stable" is the release landing (Plans/R1.0-Release: the 1.0.0 commit): the
 # branch itself carries VERSION X.Y.0 above main's and its changelog; the gate
 # raises nothing. It refuses unless the branch is exactly one commit with such a
@@ -34,10 +33,16 @@ set -uo pipefail
 
 REPO=${GATE_REPO:-/usr/local/src/ai-agent-bus}
 SMOKE=${GATE_SMOKE:-src/smoke.sh --normal}
-# The docs-only check: links and conflict markers (J29), then the two tests that
-# read docs/ (the generated agents index, the page order).
+# The docs-only route checks links and conflict markers (J29), followed by the
+# two docs tests (the generated agents index and page order).
 DOCS_CHECK=${GATE_DOCS_CHECK:-python3 src/check-links.py && python3 src/check-markers.py}
 DOCS_TESTS=${GATE_DOCS_TESTS:-cd src && python3 -B -m unittest discover -s agents -p agent_docs_test.py && python3 -B -m unittest discover -s agents -p docs_order_test.py}
+# User pages are also inputs to the API, URL and agent-guide contracts.
+DOCS_PAGE_TESTS=${GATE_DOCS_PAGE_TESTS:-'
+  cd src &&
+  GOMAXPROCS=6 go test -p 4 -count=1 -run "^(TestEveryRegisteredRouteHasAContractRow|TestEveryStableRoutePathIsInTheClientContract|TestProjectHomepages|TestNoOldHomepageLiterals)$" ./internal/api ./internal/display &&
+  GOMAXPROCS=6 PYTHONDONTWRITEBYTECODE=1 timeout 180 env -u GUIDE_BIN -u GUIDE_SCOPE bash acceptance/agent-guide/guide.sh fast
+'}
 WT=$REPO/tmp/gate
 LOGS=$REPO/tmp/gate-logs
 LOCK_REC=smoke-gate@parf.us
@@ -63,6 +68,32 @@ log=$LOGS/$(date +%Y%m%d-%H%M%S)-${id//\//_}.log
 
 receipt() { echo "gate ${1}: ${id} ${branch} — ${2}"; exit 0; }
 g() { git -C "$WT" "$@"; }
+
+# A regular file may be added or removed. Any existing entry must have a
+# regular-file mode, including the old side of a deletion or type change.
+regular_docs_path() {
+  local path=$1 base=$2 ref mode
+  for ref in "$base" HEAD; do
+    mode=$(g ls-tree --format='%(objectmode)' "$ref" -- ":(literal)$path") || return 1
+    case $mode in
+      ''|100644|100755) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+# The selector owns the cheap fallback decision. Ask it about the non-docs/
+# paths, since the docs-page contracts are checked separately below.
+select_non_docs() {
+  python3 -B - "$@" <<'PY'
+import runpy
+import sys
+
+selector = runpy.run_path('src/smoke-select.py')
+selection = selector['plan'](selector['ROOT'], 'fast', paths=sys.argv[1:])
+print(f"  fallback: {selection['fallback']}")
+PY
+}
 
 # J ids are reserved by commits on local branches, including main. Read
 # their tips once and search Plans and team Markdown for reserved ids.
@@ -128,33 +159,37 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     grep -qE "^## ${bv//./\\.}( |\$)" "$WT/$cl" 2>/dev/null || receipt refused "stable: $cl has no '## $bv' heading in the branch"
   fi
 
-  # All changed paths, old and new names, must be Markdown under Plans/, docs/,
-  # .claude/ (J130) or at the root, excluding the shipped LICENSE.md. A docs/
-  # page needs the selected doc-reading checks, at fast only. Plans/, .claude/
-  # and root-only Markdown keep the existing selector fallback rule; any other
-  # answer runs normal.
-  local docs_only=1 docs_fast=0 f sel
+  # Include both names of a rename so moving code into docs/ still runs normal.
+  local docs_only=1 doc_pages=0 changed f sel
+  local -a non_docs=()
+  changed=$(g diff --name-only --no-renames main HEAD -- 2>>"$log") || receipt failed "cannot list changed paths (log $log)"
   while IFS= read -r f; do
-    [[ $f =~ ^(Plans|docs|\.claude)/.+\.md$ || ( $f =~ ^[^/]+\.md$ && $f != LICENSE.md ) ]] || { docs_only=0; break; }
-    [[ $f != docs/* ]] || docs_fast=1
-  done < <(g diff --name-only --no-renames main HEAD)
-  if ((docs_only && !docs_fast)); then
-    sel=$(cd "$WT" && python3 src/smoke-select.py --mode fast --out "$log.select" 2>&1) || docs_only=0
-    rm -f "$log.select"
+    if [[ $f =~ ^docs/.+\.md$ ]]; then
+      regular_docs_path "$f" "$base" 2>>"$log" || { docs_only=0; break; }
+      doc_pages=1
+    else
+      [[ $f =~ ^(Plans|\.claude)/.+\.md$ || ( $f =~ ^[^/]+\.md$ && $f != LICENSE.md ) ]] || { docs_only=0; break; }
+      non_docs+=("$f")
+    fi
+  done <<<"$changed"
+  if ((docs_only && (!doc_pages || ${#non_docs[@]}))); then
+    if ((doc_pages)); then
+      sel=$(cd "$WT" && select_non_docs "${non_docs[@]}" 2>&1) || docs_only=0
+    else
+      sel=$(cd "$WT" && python3 -B src/smoke-select.py --mode fast --out "$log.select" 2>&1) || docs_only=0
+      rm -f "$log.select"
+    fi
     printf '== selection\n%s\n' "$sel" >>"$log"
     grep -qx '  fallback: no executable checks for changed paths: all fast' <<<"$sel" || docs_only=0
   fi
   local t0=$SECONDS rc tries=1 check first=""
   if ((docs_only)); then
-    if ((docs_fast)); then
-      check="docs check + fast"
-      echo "== docs only: $DOCS_CHECK, then src/smoke.sh --fast; no lock and no normal gate" >>"$log"
-      (cd "$WT" && bash -c "$DOCS_CHECK" && src/smoke.sh --fast) >>"$log" 2>&1; rc=$?
-    else
-      check="docs check"
-      echo "== docs only: $DOCS_CHECK, then $DOCS_TESTS; no lock and no normal gate" >>"$log"
-      (cd "$WT" && bash -c "$DOCS_CHECK" && bash -c "$DOCS_TESTS") >>"$log" 2>&1; rc=$?
-    fi
+    check="docs check"
+    echo "== docs only: $DOCS_CHECK, then $DOCS_TESTS; no lock and no smoke" >>"$log"
+    (
+      cd "$WT" && bash -c "$DOCS_CHECK" && bash -c "$DOCS_TESTS" &&
+        { ((!doc_pages)) || bash -c "$DOCS_PAGE_TESTS"; }
+    ) >>"$log" 2>&1; rc=$?
     local secs=$((SECONDS - t0))
     ((rc == 0)) || receipt red "docs-only check rc=$rc (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
   else

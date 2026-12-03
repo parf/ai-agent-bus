@@ -12,7 +12,8 @@ mkdir -p "$d/bin" "$d/gate"
 cp "$scripts/gate.sh" "$scripts/gate-lock.sh" "$d/gate/"
 cp "$here/fixtures/agent-bus" "$d/bin/"
 printf '#!/usr/bin/env bash\necho docs-check >>"$CALLS"\nexit "${DOCS_RC:-0}"\n' >"$d/bin/docs-stub"
-printf '#!/usr/bin/env bash\necho docs-tests >>"$CALLS"\n' >"$d/bin/tests-stub"
+printf '#!/usr/bin/env bash\necho docs-tests >>"$CALLS"\nexit "${DOCS_TESTS_RC:-0}"\n' >"$d/bin/tests-stub"
+printf '#!/usr/bin/env bash\necho docs-page-tests >>"$CALLS"\nexit "${DOCS_PAGE_TESTS_RC:-0}"\n' >"$d/bin/page-tests-stub"
 printf '#!/usr/bin/env bash\necho "go $1" >>"$CALLS"\n' >"$d/bin/go"
 chmod +x "$d/bin/"*
 unset AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN GATE_NOLOCK
@@ -20,17 +21,19 @@ unset AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN GATE_NOLOCK
 while IFS= read -r var; do unset "$var"; done < <(git rev-parse --local-env-vars)
 export PATH="$d/bin:$PATH" GATE_SMOKE='src/smoke.sh --normal'
 export GATE_DOCS_CHECK="$d/bin/docs-stub" GATE_DOCS_TESTS="$d/bin/tests-stub"
+export GATE_DOCS_PAGE_TESTS="$d/bin/page-tests-stub"
 export GATE_LOCK_BOUND=5 GATE_LOCK_PAUSE=1
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 [[ $(command -v agent-bus) == "$d/bin/agent-bus" ]] || { echo "agent-bus stub is missing from PATH" >&2; exit 2; }
 fail=0
 bad() { echo "FAIL $1"; fail=1; }
-case_repo() { # label, then the branch's changes as path=content pairs; SELECTOR= replaces smoke-select.py on main
+case_repo() { # label, then path=content pairs; SELECTOR replaces the selector; PREPARE edits the staged changes
   local label=$1; shift
   R=$d/$label; mkdir -p "$R/src/internal/version" "$R/docs"
   git -C "$R" init -q --template= -b main; git -C "$R" config user.email t@t; git -C "$R" config user.name t
   echo 1.0.40 >"$R/src/internal/version/VERSION"; printf '# c\n\n## 1.0.40 — x\n\nold\n' >"$R/CHANGELOG.1.0.md"
   echo a >"$R/docs/a.md"; echo 'package x' >"$R/src/x.go"; mkdir -p "$R/Plans" "$R/src/agents"
+  echo 'value = 1' >"$R/src/x.py"
   local s
   for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-quarantine.py src/check-links.py src/check-markers.py; do
     cp "$tree/$s" "$R/$s"
@@ -48,7 +51,9 @@ STUB
   git -C "$R" add -A; git -C "$R" commit -qm base
   git -C "$R" checkout -qb b
   local kv; for kv in "$@"; do mkdir -p "$R/$(dirname "${kv%%=*}")"; echo "${kv#*=}" >"$R/${kv%%=*}"; done
-  git -C "$R" add -A; git -C "$R" commit -qm change; git -C "$R" checkout -q main
+  git -C "$R" add -A
+  if [[ -n ${PREPARE:-} ]]; then "$PREPARE"; fi
+  git -C "$R" commit -qm change; git -C "$R" checkout -q main
   CALLS=$d/$label.calls PLAN=$d/$label.plan; : >"$CALLS"; echo grant >"$PLAN"; export CALLS PLAN
 }
 gate() {
@@ -75,13 +80,63 @@ for path in .claude/docs/x.md .claude/skills/example/SKILL.md; do
   landed || bad "claude-docs: $path did not land"
 done
 
-# User docs take the fast path even when the selector would defer to normal.
+# User docs use the link and marker check and the docs tests.
+docs_page_calls=$'docs-check\ndocs-tests\ndocs-page-tests'
 for path in docs/a.md docs/00-overview.md docs/09-daemon-api.md; do
   case_repo "${path##*/}" "$path=prose"
   gate
-  [[ $receipt == "gate landed:"*", docs check + fast "* ]] || bad "docs-fast: $path: $receipt"
-  [[ $(cat "$CALLS") == $'docs-check\nsmoke --fast' ]] || bad "docs-fast: $path did not run the docs check then fast"
-  landed || bad "docs-fast: $path did not land"
+  [[ $receipt == "gate landed:"*", docs check "* ]] || bad "docs-pages: $path: $receipt"
+  [[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "docs-pages: $path did not run the docs checks in order; got $(tr '\n' ' ' <"$CALLS")"
+  landed || bad "docs-pages: $path did not land"
+done
+
+case_repo docs-link-red 'docs/a.md=[missing](missing.md)'
+GATE_DOCS_CHECK='python3 -B src/check-links.py && python3 -B src/check-markers.py' gate
+[[ $receipt == "gate red:"*"docs-only check rc=1"* ]] || bad "docs-link-red: $receipt"
+grep -rqs '1 broken link(s)' "$R/tmp/gate-logs" || bad "docs-link-red: check-links did not report the broken link"
+landed && bad "docs-link-red: a broken link landed"
+[[ ! -s $CALLS ]] || bad "docs-link-red: extra checks or lock calls ran"
+
+case_repo docs-tests-red docs/a.md=prose
+DOCS_TESTS_RC=2 gate
+[[ $receipt == "gate red:"*"docs-only check rc=2"* ]] || bad "docs-tests-red: $receipt"
+[[ $(cat "$CALLS") == $'docs-check\ndocs-tests' ]] || bad "docs-tests-red: both docs checks must run in order"
+landed && bad "docs-tests-red: failing docs tests landed"
+
+case_repo docs-page-tests-red docs/a.md=prose
+DOCS_PAGE_TESTS_RC=3 gate
+[[ $receipt == "gate red:"*"docs-only check rc=3"* ]] || bad "docs-page-tests-red: $receipt"
+[[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "docs-page-tests-red: the docs checks ran out of order"
+landed && bad "docs-page-tests-red: failing docs page tests landed"
+
+case_repo mixed-docs-plans docs/00-overview.md=p Plans/p.md=p
+gate
+[[ $receipt == "gate landed:"*", docs check "* ]] || bad "mixed-docs-plans: $receipt"
+[[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "mixed-docs-plans: the mixed prose branch did not use the docs checks"
+
+move_code_into_docs() {
+  git -C "$R" config diff.renames true
+  git -C "$R" mv -- "$MOVE_FROM" "$MOVE_TO"
+  [[ $(git -C "$R" diff --cached --name-only HEAD --) == "$MOVE_TO" ]] || bad "${R##*/}: rename detection did not hide $MOVE_FROM"
+}
+add_docs_symlink() {
+  ln -s a.md "$R/docs/link.md"
+  git -C "$R" add -- docs/link.md
+}
+add_docs_gitlink() {
+  git -C "$R" update-index --add --cacheinfo "160000,$(git -C "$R" rev-parse HEAD),docs/project.md"
+}
+remove_docs_page() { git -C "$R" rm -q -- docs/a.md; }
+make_docs_page_executable() {
+  chmod +x "$R/docs/a.md"
+  git -C "$R" update-index --chmod=+x -- docs/a.md
+}
+
+for prepare in remove_docs_page make_docs_page_executable; do
+  PREPARE=$prepare case_repo "$prepare"
+  gate
+  [[ $receipt == "gate landed:"*", docs check "* ]] || bad "$prepare: $receipt"
+  [[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "$prepare: changed a regular doc outside the docs route"
 done
 
 # Shared selector inputs and files outside the docs-only class take normal.
@@ -95,6 +150,61 @@ for c in "code src/x.go=y" "table Plans/subsystems.md=t" "readme README.md=r" \
   grep -qx 'smoke --normal' "$CALLS" || bad "$label: $kv did not force the normal gate"
   grep -qx docs-check "$CALLS" && bad "$label: the docs check stood in for normal"
   grep -q '^release ' "$CALLS" || bad "$label: the gate did not release its own lock"
+done
+
+expect_normal_route() {
+  local label=$1
+  [[ $receipt == "gate landed:"*", normal "* ]] || bad "$label: $receipt"
+  grep -qx 'smoke --normal' "$CALLS" || bad "$label: the normal gate did not run"
+  if grep -qx docs-check "$CALLS"; then bad "$label: the docs check stood in for normal"; fi
+}
+
+for c in 'code-only src/x.go=y' 'mixed-docs-code docs/a.md=p src/x.go=y' \
+  'docs-non-markdown docs/settings.json={}' 'mixed-docs-subsystems docs/a.md=p Plans/subsystems.md=t' \
+  'mixed-docs-readme docs/a.md=p README.md=r'; do
+  read -ra args <<<"$c"
+  case_repo "${args[@]}"
+  gate
+  expect_normal_route "${args[0]}"
+done
+
+SELECTOR='raise SystemExit(3)' case_repo mixed-docs-selerr docs/a.md=p Plans/p.md=p
+gate
+expect_normal_route mixed-docs-selerr
+
+# Give the same mixed diff to both selector stubs. They reject a docs/ path
+# in the query and leave CALLS to the gate's actual test commands.
+mixed_selector_stub() {
+  cat <<PY
+from pathlib import Path
+
+ROOT = Path.cwd()
+
+def plan(root, mode, *, paths):
+    assert mode == 'fast' and paths == ['Plans/subsystems.md'], (mode, paths)
+    return {'fallback': '$1', 'checks': {'go_unit': 'fast'}}
+PY
+}
+SELECTOR=$(mixed_selector_stub '') case_repo mixed-docs-selected docs/a.md=p Plans/subsystems.md=t
+gate
+expect_normal_route mixed-docs-selected
+SELECTOR=$(mixed_selector_stub 'no executable checks for changed paths: all fast') case_repo mixed-docs-fallback docs/a.md=p Plans/subsystems.md=t
+gate
+[[ $receipt == "gate landed:"*", docs check "* ]] || bad "mixed-docs-fallback: $receipt"
+[[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "mixed-docs-fallback: the selector fallback did not allow the docs route"
+
+for c in 'docs-rename src/x.go docs/x.md' 'docs-rename-python src/x.py docs/renamed.md'; do
+  read -r label from to <<<"$c"
+  MOVE_FROM=$from MOVE_TO=$to PREPARE=move_code_into_docs case_repo "$label"
+  gate
+  expect_normal_route "$label"
+done
+
+for c in 'docs-symlink add_docs_symlink' 'docs-gitlink add_docs_gitlink'; do
+  read -r label prepare <<<"$c"
+  PREPARE=$prepare case_repo "$label"
+  gate
+  expect_normal_route "$label"
 done
 
 case_repo mixed-claude .claude/docs/x.md=p 'src/x.go=package y'
@@ -134,10 +244,11 @@ for kv in LICENSE.md=l src/agents/README.md=r x/notes.md=n; do
 done
 SELECTOR="print('  fallback: no executable checks for changed paths: all fast')" case_repo selyes-page docs/a.md=p
 gate
-[[ $(cat "$CALLS") == $'docs-check\nsmoke --fast' ]] || bad "docs-fast: a docs/ page lost fast when the selector said docs-only"
+[[ $(cat "$CALLS") == "$docs_page_calls" ]] || bad "docs-pages: the docs checks changed when the selector said docs-only"
 SELECTOR="print('  fallback: no executable checks for changed paths: all fast')" case_repo selyesok Plans/p.md=p
 gate
 [[ $receipt == "gate landed:"*", docs check "* ]] || bad "selyesok: the stub selector did not reach the docs path: $receipt"
+[[ $(cat "$CALLS") == $'docs-check\ndocs-tests' ]] || bad "selyesok: Plans-only did not keep both docs checks"
 
 # The real docs check (check-links and check-markers): a plan line that is a conflict
 # marker (J29) is refused; the same branch without it lands.
