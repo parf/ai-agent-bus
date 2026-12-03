@@ -12,18 +12,22 @@ import (
 // User's whole name, and the rest is the group's own name with any realm
 // (docs/constitution.md#-group).
 func TestAPrefixedGroupNameIsItsOwnersWholeName(t *testing.T) {
-	for _, ok := range []string{"@alice/friends", "@alice@srv1/friends", "@alice@srv1/friends@batch1", "@a.b-c@srv1/x_y@r"} {
+	for _, ok := range []string{"@alice/friends", "@alice@srv1/friends", "@alice@srv1/friends@batch1", "@a.b-c@srv1/x_y@r", "@g:alice@srv1/friends@batch1"} {
 		if !groupName(ok) {
 			t.Errorf("%s was refused as a group name", ok)
 		}
 	}
-	for _, bad := range []string{"@/friends", "@alice/", "@alice@srv1/", "@#a/friends", "@alice/#friends", "@alice/x/y", "@alice@/x"} {
+	for _, bad := range []string{"@/friends", "@alice/", "@alice@srv1/", "@#a/friends", "@alice/#friends", "@alice/x/y", "@alice@/x",
+		"@alice@srv1/g:friends@batch1", "@g:alice@srv1/h:friends@batch1", "@alice/g:x", "@g:h:alice/x"} {
 		if groupName(bad) {
 			t.Errorf("%s was accepted as a group name", bad)
 		}
 	}
 	if owner, ok := groupOwner("@alice@srv1/friends@batch1"); !ok || owner != "alice@srv1" {
 		t.Errorf("groupOwner = %q, %v; want alice@srv1", owner, ok)
+	}
+	if owner, ok := groupOwner("@g:alice@srv1/friends"); !ok || owner != "g:alice@srv1" {
+		t.Errorf("groupOwner = %q, %v; want the mounted owner g:alice@srv1", owner, ok)
 	}
 	if _, ok := groupOwner("@ops@h"); ok {
 		t.Error("an unprefixed group was given an owner by its name")

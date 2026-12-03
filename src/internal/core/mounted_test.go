@@ -89,7 +89,7 @@ func TestEveryLocalCreatePathRefusesAMountedName(t *testing.T) {
 			t.Fatalf("the local group %s was refused: %v", group, err)
 		}
 	}
-	for _, group := range []string{"@g:ops@h", "@owner@h/g:ops"} {
+	for _, group := range []string{"@g:ops@h", "@g:owner@h/ops", "@owner@h/g:ops"} {
 		if err := b.SetGroup(owner, group, nil); !errors.Is(err, ErrBadName) {
 			t.Fatalf("the group %s was created: %v", group, err)
 		}

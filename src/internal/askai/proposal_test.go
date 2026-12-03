@@ -145,3 +145,16 @@ func TestAskAIProposalLivesInTheBoundSessionAndCanBeTakenOnce(t *testing.T) {
 		t.Fatalf("confirmation took a proposal after the runtime disconnected: %+v", got)
 	}
 }
+
+// A proposal's group reads as core reads a group: one mount prefix at most,
+// and only on the owner of a prefixed group.
+func TestAProposalGroupTakesOneMountPrefixOnItsOwner(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"@ops@h": true, "@alice@h/team": true, "@g:ops@h": true, "@g:alice@h/team": true,
+		"@alice@h/g:team": false, "@g:alice@h/h:team": false, "@g:h:ops@h": false, "@:ops": false,
+	} {
+		if canonicalGroup(name) != ok {
+			t.Errorf("canonicalGroup(%q) = %v, want %v", name, !ok, ok)
+		}
+	}
+}

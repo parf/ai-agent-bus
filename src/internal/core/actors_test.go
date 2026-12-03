@@ -95,12 +95,12 @@ func TestAgentTermResolvesToTheRecordsOwnAgent(t *testing.T) {
 // parser decides, and a term it refuses is refused as a group too.
 // See docs/01-identity-and-authority.md#names.
 func TestAGroupNameFollowsTheNameGrammar(t *testing.T) {
-	for _, ok := range []string{"@ops", "@ops@h", "@1crew", "@team.a_b-c@srv1"} {
+	for _, ok := range []string{"@ops", "@ops@h", "@1crew", "@team.a_b-c@srv1", "@g:ops@h"} {
 		if !groupName(ok) {
 			t.Errorf("%s was refused as a group name", ok)
 		}
 	}
-	for _, bad := range []string{"@", "@#ops", "@Ops@h ", "@-ops", "@ops@", "@a b", "@pärf"} {
+	for _, bad := range []string{"@", "@#ops", "@Ops@h ", "@-ops", "@ops@", "@a b", "@pärf", "@:ops", "@g:", "@g:h:ops@h", "@G:ops"} {
 		if groupName(bad) {
 			t.Errorf("%s was accepted as a group name", bad)
 		}

@@ -339,9 +339,10 @@ func groupName(n string) bool {
 	// A prefixed group is its owner's: everything before the first "/" is a
 	// User's whole name, realm and all, and the rest is the group's own name
 	// with a realm of its choosing — "@alice@srv1/friends@batch1"
-	// (docs/constitution.md#-group).
+	// (docs/constitution.md#-group). A mounted group's one mount prefix
+	// comes first, on its owner: @g:alice@a/ops@a, never on the rest.
 	if owner, rest, cut := strings.Cut(n[1:], "/"); cut {
-		return plainName(owner) && plainName(rest)
+		return plainName(owner) && plainName(rest) && !strings.Contains(rest, ":")
 	}
 	return plainName(n[1:])
 }

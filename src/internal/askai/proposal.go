@@ -35,8 +35,9 @@ func canonicalGroup(name string) bool {
 	if len(name) > protocol.MaxName || !strings.HasPrefix(name, "@") {
 		return false
 	}
+	// As core reads a group: one mount prefix at most, on the owner.
 	owner, group, personal := strings.Cut(name[1:], "/")
-	return canonicalPlainName(owner) && (!personal || canonicalPlainName(group))
+	return canonicalPlainName(owner) && (!personal || canonicalPlainName(group) && !strings.Contains(group, ":"))
 }
 
 func decodeDraft(raw json.RawMessage) (draft, error) {
