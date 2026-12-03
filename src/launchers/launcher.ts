@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBinary, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIRuntime, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -194,10 +194,12 @@ ${COPYRIGHT}`);
   const account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
   // opencode1 is the archived 1.x launcher; it still runs the opencode binary.
   // An Ask AI start runs the runtime the runner named, never one found on PATH.
-  const binary = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined && runtime !== "opencode1"
-    ? askAIBinary(runtime, process.env)
+  // The runtime's command: its executable, or an Ask AI start's checked interpreter and script.
+  const found = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined && runtime !== "opencode1"
+    ? askAIRuntime(runtime, process.env)
     : runtimeBinary(runtime === "opencode1" ? "opencode" : runtime, process.env);
-  if (!binary) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime === "opencode1" ? "OPENCODE" : runtime.toUpperCase()}_BIN`);
+  if (!found) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime === "opencode1" ? "OPENCODE" : runtime.toUpperCase()}_BIN`);
+  const binary = typeof found === "string" ? [found] : found;
   const dirOption = runtime === "codex" ? option(["-C", "--cd"]) : runtime !== "claude" ? option(["--dir"]) : undefined;
   const cwd = realpathSync(dirOption ? resolve(dirOption) : process.cwd());
   process.chdir(cwd);
@@ -228,7 +230,7 @@ ${COPYRIGHT}`);
     if (runtime === "claude") {
       // Each start, a restart too, continues the directory's newest transcript
       // once one exists: the first session may have written it since.
-      const plain = async () => [binary, ...claudeArgs(args), "--enable-auto-mode", ...((await claudeSessions(claudeHome(), cwd)).length ? ["--continue"] : [])];
+      const plain = async () => [...binary, ...claudeArgs(args), "--enable-auto-mode", ...((await claudeSessions(claudeHome(), cwd)).length ? ["--continue"] : [])];
       const sessions = await claudeSessions(claudeHome(), cwd);
       terminal.set(option(["-n", "--name"]) || sessions[0]?.name || undefined);
       return await foreground(await plain(), cleanEnv, () => runtime, plain);
@@ -237,9 +239,9 @@ ${COPYRIGHT}`);
       // The launcher already resolved the directory and moved there; --dir is
       // the launcher's own override and never reaches the runtime twice.
       const plain = args.filter((a, i) => a !== "--dir" && !a.startsWith("--dir=") && args[i - 1] !== "--dir");
-      return await foreground([binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain], cleanEnv, () => runtime);
+      return await foreground([...binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain], cleanEnv, () => runtime);
     }
-    return await foreground([binary, "resume", "--last", ...args, ...titleArgs, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
+    return await foreground([...binary, "resume", "--last", ...args, ...titleArgs, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
@@ -327,7 +329,7 @@ ${COPYRIGHT}`);
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer(runtime, port => start([binary, "serve", "--port", String(port), "--hostname", "127.0.0.1"], serverEnv, fd),
+      const owned = await startRuntimeServer(runtime, port => start([...binary, "serve", "--port", String(port), "--hostname", "127.0.0.1"], serverEnv, fd),
         stop, () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
@@ -408,7 +410,7 @@ ${COPYRIGHT}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer("codex", port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askEnv }, fd), stop,
+      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askEnv }, fd), stop,
         () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
@@ -719,7 +721,7 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv }, () => name, async () => {
+  return await foreground([...binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv }, () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {
@@ -729,14 +731,14 @@ ${COPYRIGHT}`);
     const record = (await owner.ls()).find(r => r.name === name);
     if (!record || (record.readers || 0) > (push?.running() ? 1 : 0)) throw new Error(`${name} is already live or no longer reserved`);
     if ((await bus.status()).you !== name) throw new Error(`${name} no longer authenticates as this session`);
-    return [binary, ...resumedArgs(), ...titleArgs];
+    return [...binary, ...resumedArgs(), ...titleArgs];
   }, serverExit);
 }
 
 // The channel plugin is installed per Claude home, so a fresh account (-2, -3,
 // -4 or a new CLAUDE_CONFIG_DIR) gets it here; without it the session starts
 // with a dead channel and every pushed message is lost.
-function ensureClaudePlugin(binary: string, env: NodeJS.ProcessEnv): void {
+function ensureClaudePlugin(binary: string[], env: NodeJS.ProcessEnv): void {
   const plugin = "agent-bus@agent-bus-local";
   const dir = join(claudeHome(), "plugins");
   const state = () => pluginSteps({
@@ -749,7 +751,7 @@ function ensureClaudePlugin(binary: string, env: NodeJS.ProcessEnv): void {
   withPluginLock(dir, () => {
     const steps = state();
     for (const step of steps) {
-      const r = spawnSync(binary, ["plugin", ...step], { env, encoding: "utf8", timeout: 120_000 });
+      const r = spawnSync(binary[0]!, [...binary.slice(1), "plugin", ...step], { env, encoding: "utf8", timeout: 120_000 });
       if (r.status !== 0 && !removal(step)) throw new Error(`claude plugin ${step.join(" ")} failed: ${(r.stderr || r.stdout || r.error?.message || "").trim().slice(-300)}`);
     }
     if (steps.length) note(`installed the ${plugin} channel plugin in ${claudeHome()}`);

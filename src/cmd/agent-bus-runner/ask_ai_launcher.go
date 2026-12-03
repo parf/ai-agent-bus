@@ -3,10 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -147,11 +149,65 @@ func askAIFirst(candidates []string, lookPath func(string) (string, error)) stri
 // its compiled agent-bus-ts; a checkout runs launcher.ts with bun. The ab-*
 // scripts stay the person's own terminal entry; a launch never runs them.
 type askAILaunch struct {
-	command []string
-	runtime string // the runtime's canonical path
+	command     []string
+	runtime     string // the runtime's canonical path
+	interpreter string // for a script, its interpreter's canonical path
 }
 
-func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (string, error), resolve func(string) (string, error), stat askAIDirStat) (askAILaunch, error) {
+const askAIHeadSize = 256
+
+// askAIHead reads the start of a runtime file, where a script names its interpreter.
+func askAIHead(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	head := make([]byte, askAIHeadSize)
+	n, err := f.Read(head)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return head[:n], nil
+}
+
+// askAIInterpreter is the interpreter a runtime script names on its first
+// line, as "#!/absolute/path" or "#!/usr/bin/env NAME": the runner finds NAME
+// on its own PATH, then resolves and checks it as it does the runtime, so the
+// launch runs it by canonical path under its fixed PATH. A native program has
+// none; any other first line is refused.
+func askAIInterpreter(script string, uid int, head func(string) ([]byte, error), lookPath func(string) (string, error),
+	resolve func(string) (string, error), stat askAIDirStat) (string, error) {
+	start, err := head(script)
+	if err != nil {
+		return "", fmt.Errorf("%s cannot be read: %v", script, err)
+	}
+	if !bytes.HasPrefix(start, []byte("#!")) {
+		return "", nil
+	}
+	line, _, found := bytes.Cut(start[2:], []byte("\n"))
+	fields := strings.Fields(string(line))
+	var named string
+	switch {
+	case !found && len(start) == askAIHeadSize:
+		err = fmt.Errorf("%s has a first line too long to name an interpreter", script)
+	case len(fields) == 1 && filepath.IsAbs(fields[0]):
+		named = fields[0]
+	case len(fields) == 2 && fields[0] == "/usr/bin/env" && fields[1] != "" && !strings.ContainsAny(fields[1], "-=/"):
+		if named, err = lookPath(fields[1]); err == nil && !filepath.IsAbs(named) {
+			err = fmt.Errorf("%s is not on an absolute PATH directory", fields[1])
+		}
+	default:
+		err = fmt.Errorf("%s starts with %q: Ask AI runs a script only under #!/absolute/path or #!/usr/bin/env NAME", script, "#!"+string(line))
+	}
+	if err != nil {
+		return "", err
+	}
+	return askAIProgram(named, uid, true, resolve, stat)
+}
+
+func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (string, error), resolve func(string) (string, error), stat askAIDirStat,
+	head func(string) ([]byte, error)) (askAILaunch, error) {
 	refuse := func(what string, err error) (askAILaunch, error) {
 		return askAILaunch{}, &askai.Prerequisite{Hint: "Ask AI refuses " + what + ": " + err.Error()}
 	}
@@ -187,6 +243,9 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 	if launch.runtime, err = askAIProgram(found, uid, true, resolve, stat); err != nil {
 		return refuse(name, err)
 	}
+	if launch.interpreter, err = askAIInterpreter(launch.runtime, uid, head, lookPath, resolve, stat); err != nil {
+		return refuse(name+"'s interpreter", err)
+	}
 	return launch, nil
 }
 
@@ -216,7 +275,7 @@ func askAILauncherEnv(environ []string, home, login, goos string) []string {
 	var env []string
 	for _, kv := range environ {
 		key, _, ok := strings.Cut(kv, "=")
-		if !ok || strings.HasPrefix(key, "AGENT_BUS_") || strings.HasPrefix(key, "ASK_AI_") || strings.HasSuffix(key, "_BIN") ||
+		if !ok || strings.HasPrefix(key, "AGENT_BUS_") || strings.HasPrefix(key, "ASK_AI_") || strings.HasSuffix(key, "_BIN") || strings.HasSuffix(key, "_INTERPRETER") ||
 			slices.Contains(askAIRunnerOnlyEnv, key) || slices.Contains(askAIStylingEnv, key) ||
 			key == "HOME" || key == "USER" || key == "LOGNAME" || key == "PATH" || strings.ContainsRune(kv, 0) {
 			continue
@@ -249,7 +308,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, err
 	}
-	launch, err := askAILaunchFor(exe, runtime, home, uid, exec.LookPath, filepath.EvalSymlinks, askAIStatDir)
+	launch, err := askAILaunchFor(exe, runtime, home, uid, exec.LookPath, filepath.EvalSymlinks, askAIStatDir, askAIHead)
 	if err != nil {
 		return nil, err
 	}
@@ -283,6 +342,9 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 // given (launchers/ask-ai.ts), and only Reset's start retires a surviving server.
 func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux string) askaiexec.LauncherOptions {
 	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime)
+	if launch.interpreter != "" {
+		env = append(env, strings.ToUpper(runtime)+"_INTERPRETER="+launch.interpreter)
+	}
 	return askaiexec.LauncherOptions{Command: launch.command, Env: env, BusAddress: bus, WorkDir: home, TmuxPath: tmux, Retire: askai.Resetting(ctx)}
 }
 

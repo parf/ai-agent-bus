@@ -226,7 +226,7 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 		{"/home/alice/src/ab/src/agent-bus-runner", "codex", []string{"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", "codex"},
 			"/usr/lib/node_modules/codex/bin/codex.js"},
 	} {
-		got, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, look, resolve, files.stat)
+		got, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, look, resolve, files.stat, nativeHead)
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.exe, c.runtime, err)
 		}
@@ -267,11 +267,87 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 				return askAILookPath(tree, links)(name)
 			}
 		}
-		_, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, lookAt, tree.resolver(links), tree.stat)
+		_, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, lookAt, tree.resolver(links), tree.stat, nativeHead)
 		var prerequisite *askai.Prerequisite
 		if !errors.As(err, &prerequisite) || !strings.Contains(prerequisite.Hint, c.want) {
 			t.Errorf("%s: %v, want a prerequisite naming %q", c.name, err, c.want)
 		}
+	}
+}
+
+// Every runtime in the tree is a native program unless a test says otherwise.
+func nativeHead(string) ([]byte, error) { return []byte("\x7fELF\x02\x01"), nil }
+
+func TestAskAILaunchRunsAScriptRuntimeUnderItsCheckedInterpreter(t *testing.T) {
+	const me = 1000
+	files, links := askAILaunchTree(me)
+	maps.Copy(files, fakeDirs{
+		"/usr/bin/node-22":  {0, 0o755},
+		"/usr/bin/python3":  {0, 0o755},
+		"/srv/bob/node":     {1001, 0o755},
+		"/srv/open":         {0, fs.ModeDir | 0o777},
+		"/srv/open/python3": {0, 0o755},
+	})
+	links = maps.Clone(links)
+	links["/usr/bin/node"] = "/usr/bin/node-22"
+	firsts := map[string]string{}
+	head := func(path string) ([]byte, error) {
+		if line, ok := firsts[path]; ok {
+			return []byte(line + "\nrest of the script\n"), nil
+		}
+		return nativeHead(path)
+	}
+	launch := func(first, lookup string) (askAILaunch, error) {
+		firsts["/usr/lib/node_modules/codex/bin/codex.js"] = first
+		look := askAILookPath(files, links)
+		if lookup != "" {
+			look = func(name string) (string, error) {
+				if name == "node" {
+					return lookup, nil
+				}
+				return askAILookPath(files, links)(name)
+			}
+		}
+		return askAILaunchFor("/opt/agent-bus/bin/agent-bus-runner", "codex", "/home/alice", me, look, files.resolver(links), files.stat, head)
+	}
+	for first, want := range map[string]string{
+		"#!/usr/bin/env node": "/usr/bin/node-22",
+		"#! /usr/bin/python3": "/usr/bin/python3",
+	} {
+		got, err := launch(first, "")
+		if err != nil || got.interpreter != want || got.runtime != "/usr/lib/node_modules/codex/bin/codex.js" {
+			t.Errorf("%s: %+v, %v; want interpreter %s", first, got, err, want)
+		}
+	}
+	for _, c := range []struct{ first, lookup, want string }{
+		{"#!/usr/bin/env node", "/srv/bob/node", "/srv/bob/node is owned by uid 1001"},
+		{"#!/srv/open/python3", "", "/srv/open is writable by group or others"},
+		{"#!/usr/bin/env -S node --no-warnings", "", "runs a script only under #!/absolute/path or #!/usr/bin/env NAME"},
+		{"#!/usr/bin/python3 -u", "", "runs a script only under"},
+		{"#!python3", "", "runs a script only under"},
+		{"#!/usr/bin/env node", "node", "node is not on an absolute PATH directory"},
+	} {
+		_, err := launch(c.first, c.lookup)
+		var prerequisite *askai.Prerequisite
+		if !errors.As(err, &prerequisite) || !strings.Contains(prerequisite.Hint, "Ask AI refuses Codex's interpreter") ||
+			!strings.Contains(prerequisite.Hint, c.want) {
+			t.Errorf("%s: %v, want a refusal naming %q", c.first, err, c.want)
+		}
+	}
+	firsts["/usr/lib/node_modules/codex/bin/codex.js"] = "#!/usr/bin/" + strings.Repeat("x", askAIHeadSize)
+	if _, err := askAILaunchFor("/opt/agent-bus/bin/agent-bus-runner", "codex", "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat,
+		func(path string) ([]byte, error) { b, _ := head(path); return b[:askAIHeadSize], nil }); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("an endless first line = %v", err)
+	}
+	// The launch names the interpreter beside the runtime; an inherited one never reaches it.
+	got, err := launch("#!/usr/bin/env node", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := askAILauncherOptions(t.Context(), got, "codex", []string{"CODEX_INTERPRETER=/srv/bob/node"}, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux")
+	if !slices.Contains(opts.Env, "CODEX_INTERPRETER=/usr/bin/node-22") || !slices.Contains(opts.Env, "CODEX_BIN=/usr/lib/node_modules/codex/bin/codex.js") ||
+		slices.Contains(opts.Env, "CODEX_INTERPRETER=/srv/bob/node") {
+		t.Fatalf("launch environment %q", opts.Env)
 	}
 }
 

@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { askAIBinary, askAIFace, askAIStart, askAITools } from "./ask-ai.ts";
+import { askAIFace, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -85,22 +85,26 @@ test("an Ask AI start is refused where it cannot be served", () => {
 });
 
 // The runner names the runtime by its canonical path; nothing is looked up on PATH.
-test("an Ask AI start runs only the runtime named by an absolute <RUNTIME>_BIN", () => {
+test("an Ask AI start runs only the runtime named by an absolute <RUNTIME>_BIN and <RUNTIME>_INTERPRETER", () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "bin-"));
   try {
     const claude = join(dir, "claude"), plain = join(dir, "plain");
     writeFileSync(claude, "#!/bin/sh\n", { mode: 0o700 });
     writeFileSync(plain, "", { mode: 0o600 });
-    expect(askAIBinary("claude", { CLAUDE_BIN: claude })).toBe(claude);
-    expect(() => askAIBinary("claude", {})).toThrow("CLAUDE_BIN as an absolute path");
+    expect(askAIRuntime("claude", { CLAUDE_BIN: claude })).toEqual([claude]);
+    // A script runs under the interpreter the runner checked, named the same way.
+    expect(askAIRuntime("codex", { CODEX_BIN: claude, CODEX_INTERPRETER: claude })).toEqual([claude, claude]);
+    expect(() => askAIRuntime("codex", { CODEX_BIN: claude, CODEX_INTERPRETER: "node" })).toThrow("CODEX_INTERPRETER as an absolute path");
+    expect(() => askAIRuntime("codex", { CODEX_BIN: claude, CODEX_INTERPRETER: plain })).toThrow("CODEX_INTERPRETER is not an executable file");
+    expect(() => askAIRuntime("claude", {})).toThrow("CLAUDE_BIN as an absolute path");
     // A name or relative path would be searched for on PATH: refused instead.
-    expect(() => askAIBinary("claude", { CLAUDE_BIN: "claude", PATH: dir })).toThrow("absolute path");
-    expect(() => askAIBinary("codex", { CODEX_BIN: "./codex" })).toThrow("CODEX_BIN as an absolute path");
-    expect(() => askAIBinary("claude", { CLAUDE_BIN: `${dir}/../${dir.split("/").pop()}/claude` })).toThrow("absolute path");
-    expect(() => askAIBinary("claude", { CLAUDE_BIN: plain })).toThrow("not an executable file");
-    expect(() => askAIBinary("opencode", { OPENCODE_BIN: join(dir, "missing") })).toThrow("not an executable file");
-    expect(() => askAIBinary("claude", { CLAUDE_BIN: dir })).toThrow("not an executable file");
+    expect(() => askAIRuntime("claude", { CLAUDE_BIN: "claude", PATH: dir })).toThrow("absolute path");
+    expect(() => askAIRuntime("codex", { CODEX_BIN: "./codex" })).toThrow("CODEX_BIN as an absolute path");
+    expect(() => askAIRuntime("claude", { CLAUDE_BIN: `${dir}/../${dir.split("/").pop()}/claude` })).toThrow("absolute path");
+    expect(() => askAIRuntime("claude", { CLAUDE_BIN: plain })).toThrow("not an executable file");
+    expect(() => askAIRuntime("opencode", { OPENCODE_BIN: join(dir, "missing") })).toThrow("not an executable file");
+    expect(() => askAIRuntime("claude", { CLAUDE_BIN: dir })).toThrow("not an executable file");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -365,13 +369,13 @@ test("an Ask AI start without the person's login says how to sign in", () => {
     const runtime = join(dir, "runtime");
     const set = (code: number, out = "") => writeFileSync(runtime, `#!/bin/sh\necho '${out}'\nexit ${code}\n`, { mode: 0o700 });
     set(0);
-    expect(() => askAILogin("codex", runtime, process.env)).not.toThrow();
+    expect(() => askAILogin("codex", [runtime], process.env)).not.toThrow();
     set(1);
-    expect(() => askAILogin("codex", runtime, process.env)).toThrow("codex login");
+    expect(() => askAILogin("codex", [runtime], process.env)).toThrow("codex login");
     set(0, '[{"connections":[{"type":"credential"}]}]');
-    expect(() => askAILogin("opencode", runtime, process.env)).not.toThrow();
+    expect(() => askAILogin("opencode", [runtime], process.env)).not.toThrow();
     set(0, "[]");
-    expect(() => askAILogin("opencode", runtime, process.env)).toThrow("opencode auth login");
+    expect(() => askAILogin("opencode", [runtime], process.env)).toThrow("opencode auth login");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

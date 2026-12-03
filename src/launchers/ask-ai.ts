@@ -38,12 +38,18 @@ export function askAIStart(runtime: string, bridge: string | undefined, sessionI
 }
 
 /**
- * The runtime of an Ask AI start: the runner names it by its canonical path in
- * <RUNTIME>_BIN. It is used as given, never looked up on PATH; a relative,
- * missing or non-executable value refuses the start.
+ * The runtime of an Ask AI start, as the runner names it by canonical paths:
+ * <RUNTIME>_BIN, and for a script <RUNTIME>_INTERPRETER, which runs it. They
+ * are used as given, never looked up on PATH; a relative, missing or
+ * non-executable value refuses the start.
  */
-export function askAIBinary(runtime: string, env: NodeJS.ProcessEnv): string {
-  const name = `${runtime.toUpperCase()}_BIN`;
+export function askAIRuntime(runtime: string, env: NodeJS.ProcessEnv): string[] {
+  const name = runtime.toUpperCase();
+  const script = askAIPath(`${name}_BIN`, env);
+  return env[`${name}_INTERPRETER`] === undefined ? [script] : [askAIPath(`${name}_INTERPRETER`, env), script];
+}
+
+function askAIPath(name: string, env: NodeJS.ProcessEnv): string {
   const path = env[name];
   if (!path || !isAbsolute(path) || normalize(path) !== path) throw new Error(`an Ask AI start needs ${name} as an absolute path`);
   try {
@@ -75,8 +81,8 @@ export function askAIProposalCommand(compiled: boolean, executable: string, laun
 }
 
 /** The person's own login, checked before ready: without one, the panel says how to sign in. */
-export function askAILogin(runtime: "codex" | "opencode", binary: string, env: NodeJS.ProcessEnv): void {
-  const r = spawnSync(binary, runtime === "codex" ? ["login", "status"] : ["auth", "list", "--format", "json"], { env, encoding: "utf8", timeout: 6000 });
+export function askAILogin(runtime: "codex" | "opencode", binary: string[], env: NodeJS.ProcessEnv): void {
+  const r = spawnSync(binary[0]!, [...binary.slice(1), ...(runtime === "codex" ? ["login", "status"] : ["auth", "list", "--format", "json"])], { env, encoding: "utf8", timeout: 6000 });
   if (r.status === 0 && (runtime === "codex" || hasOpenCodeAccount(r.stdout))) return;
   const login = runtime === "codex" ? "`codex login`" : "`opencode auth login`";
   throw new Refusal(`Sign in to ${runtime === "codex" ? "Codex" : "OpenCode"} with ${login} once on your runner host, then reopen Ask AI.`, "Sign-in required");
