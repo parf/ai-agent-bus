@@ -323,18 +323,22 @@ A Mac that only reaches another node's bus, as `#ab-mac` does in
 socket. `agent-bus cli` refuses there (`src/cmd/agent-bus/main.go:886-899`),
 and S5 does not change that.
 
-### What stops it today
+### What is built
 
-| Piece | Today |
+S5a built the session. S5b adds the person's runner to macOS setup and the
+user docs.
+
+| Piece | State |
 |---|---|
-| Runner | Answers "off" on any OS but Linux (`src/cmd/agent-bus-runner/ask_ai.go:19-21`), and sets nothing up there (`ask_ai_runtime_other.go:5`) |
-| Launch | Refused outside Linux (`src/internal/askaiexec/launch_other.go:10-12`). The message still calls Q424 pending, though RD194 settled it |
-| CLI | `agent-bus cli` refuses outside Linux (`src/cmd/agent-bus/ask_ai.go:28-30`) and attaches with `/usr/bin/tmux` (`:67`) |
-| A person's runner | Setup refuses it on macOS ([macOS daemon](../../docs/platforms/macos.md#the-daemon)). On Linux it is a systemd user unit with linger ([user-account runner](../../docs/runner/setup.md#a-persons-user-account-runner)) |
-| Web Face | Setup refuses the web job on macOS (same page) |
-| Bridge | Under `/run/user/<uid>` (`src/internal/askai/request.go:143-145`, `src/cmd/agent-bus-runner/ask_ai_runtime_linux.go:65-77`), which macOS lacks. The peer check reads Linux's `SO_PEERCRED` (`:79-95`) |
-| tmux | Taken only from `/usr/bin` or `/bin` (`src/internal/askaiexec/launch_linux.go:201-210`). macOS ships no tmux |
-| Channel policy | Read from `/etc/claude-code` (`src/internal/askaiexec/managed_linux.go:15`). Claude on macOS reads `/Library/Application Support/ClaudeCode/` ([managed settings][cc-managed]) |
+| Runner | Starts the session on macOS with the Linux profile, bridge and job code. Only the paths and the launch differ (`src/cmd/agent-bus-runner/ask_ai_mac.go`, `ask_ai_runtime_darwin.go`) |
+| Launch | Claude under tmux as the person, with the command line and switches shared with Linux (`src/internal/askaiexec/unconfined.go`, `claude.go`) |
+| CLI | `agent-bus cli` attaches on macOS with the runner's tmux and socket (`src/cmd/agent-bus/ask_ai.go`) |
+| Bridge | In the admitted private temp directory, with short names that fit the 103-byte socket path. The peer check reads `LOCAL_PEERCRED` |
+| tmux | From `PATH`, then the Homebrew, MacPorts and system directories (`src/internal/askai/tmux.go`) |
+| Channel policy | Claude reads `/Library/Application Support/ClaudeCode/` itself ([managed settings][cc-managed]); a refused channel names that path |
+| Mac check | `src/acceptance/mac-ask-ai.sh` runs the Mac's own parts with a stand-in Claude and lists the owner's desk steps |
+| A person's runner | Pending, S5b: setup refuses it on macOS ([macOS daemon](../../docs/platforms/macos.md#the-daemon)) |
+| Web Face | Pending, [MACP1](TODO.md#r111-ask-ai-panel-on-macos) |
 
 ### How the session starts
 
@@ -352,11 +356,15 @@ and S5 does not change that.
   Keychain. T-71 already planned an owner Terminal start for this case.
 - **The process:** it runs as the person, with the dedicated profile and the
   same tool limits, channel and environment switches as on Linux
-  (`src/internal/askaiexec/helper_linux.go:115-119`, `launch_linux.go:329-341`).
+  (`src/internal/askaiexec/claude.go`).
   That includes the updater switch. Claude updated itself on the Mac during
   T-71. With the updater off, an Ask AI session never replaces the person's
   Claude. A Claude version that breaks the channel still fails the existing
-  15 s channel wait (`ask_ai_runtime_linux.go:285`).
+  15 s channel wait.
+- **The profile's settings and plugins:** the runner rewrites them at every
+  start. On macOS they are not a boundary: the unconfined session can change
+  them, and what it writes lasts until the next start. Linux binds them
+  read-only and refuses a changed one.
 - **The working directory:** a dedicated empty directory in Ask AI's state,
   never the person's home.
   - With `CLAUDE_CONFIG_DIR` set, Claude keeps its user settings, history
@@ -386,6 +394,8 @@ and S5 does not change that.
 - **tmux:** Ask AI requires tmux on macOS. If it is missing, the runner and
   CLI name it in the refusal and give an install hint. The executable must
   be owned by root or the person, with group and other write permissions off.
+  One in a package directory may also belong to that directory's owner: on a
+  shared Mac the administrator who installed Homebrew owns its programs.
   [RD198](DECISIONS.md#recorded-decisions)
 - **Network:** the person's own. The Linux egress proxy is part of the
   sandbox, so the Mac has none.

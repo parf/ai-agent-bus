@@ -21,6 +21,7 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-73.5 S2.1 added Claude job previews, owner-only history and reconnect recovery. Landed at `c406d066`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73.6 S4 added confined Codex and OpenCode sessions, CLI detection and native job previews. Landed at `f98f952e`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73 hardening made the profile entries a host sign-in loads runner-owned: read-only in the session and checked before each start. Readers `#ab-qa2` and `#ab-w2a`.
+- ✅ T-73.7 S5a built the macOS Ask AI session: Claude under tmux as the person, sockets in the private temp directory, trust recorded for its own working directory, and `agent-bus cli`. The person's runner in macOS setup is S5b. Readers `#ab-qa2` and a Claude reader.
 
 ## Linear
 
