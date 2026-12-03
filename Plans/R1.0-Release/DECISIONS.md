@@ -2,12 +2,12 @@
 
 ## Recorded decisions
 
-- ✅ RD205 The federation proxy is a module inside the daemon, behind its own port, with one outbound connection per mount
+- ✅ RD205 Where the federation proxy runs
   - Date: 2026-12-02
   - Settled by: owner
   - Home: [the proxy](federation.md#the-proxy)
 
-- ✅ RD204 Only the daemon Owner creates a mount, a service record `mount/<prefix>`
+- ✅ RD204 Who creates a mount, and what record it is
   - Date: 2026-12-02
   - Settled by: owner
   - Home: [the mount record](federation.md#the-mount-record)
@@ -17,17 +17,17 @@
   - Settled by: owner
   - Home: [one-way first](federation.md#one-way-first)
 
-- ✅ RD202 A mounted name's local record appears with the remote listing, private until granted, and is kept offline when it leaves (settles Q408)
+- ✅ RD202 When a mounted name's local record appears and goes (settles Q408)
   - Date: 2026-12-02
   - Settled by: owner
   - Home: [when a mounted name appears and goes](federation.md#when-a-mounted-name-appears-and-goes)
 
-- ✅ RD201 The mount goes one way; the other direction is later, as the same mount set up on the remote (settles Q407)
+- ✅ RD201 The mount's direction (settles Q407)
   - Date: 2026-12-02
   - Settled by: owner
   - Home: [two-way proxy](federation.md#two-way-proxy)
 
-- ✅ RD200 Federation's first wave starts: the owner's go-ahead under RD181; it stays in R1, not urgent
+- ✅ RD200 The owner's go-ahead for federation under RD181
   - Date: 2026-12-02
   - Settled by: owner
   - Home: [upstream mount](federation.md#upstream-mount)
