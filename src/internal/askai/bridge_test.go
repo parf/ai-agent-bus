@@ -1,0 +1,126 @@
+package askai
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"testing"
+	"time"
+)
+
+// A bridge that hands the session the connections a test dials, and fails
+// once closed, as the runner's listener does.
+type testBridge struct {
+	conns  chan net.Conn
+	closed chan struct{}
+}
+
+func newTestBridge() *testBridge {
+	return &testBridge{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+func (b *testBridge) accept() (net.Conn, error) {
+	select {
+	case c := <-b.conns:
+		return c, nil
+	case <-b.closed:
+		return nil, errors.New("bridge closed")
+	}
+}
+
+// dial gives the session a new connection and returns the channel's end.
+func (b *testBridge) dial(t *testing.T) net.Conn {
+	t.Helper()
+	runner, channel := net.Pipe()
+	select {
+	case b.conns <- runner:
+	case <-time.After(time.Second):
+		t.Fatal("the bridge took no connection")
+	}
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	return channel
+}
+
+func waitState(t *testing.T, s *Session, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); s.state() != want; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("session state = %s, want %s", s.state(), want)
+		}
+	}
+}
+
+func answerOne(t *testing.T, s *Session, channel net.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	result := make(chan Result, 1)
+	go func() { result <- s.deliver(ctx, Request{Prompt: "q"}, nil) }()
+	var req packet
+	if err := json.NewDecoder(channel).Decode(&req); err != nil || req.Kind != "prompt" {
+		t.Fatalf("the channel got no prompt: %+v, %v", req, err)
+	}
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Answer, ID: req.ID, Text: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-result; got.State != Answer || got.Message != "a" {
+		t.Fatalf("answer = %+v", got)
+	}
+}
+
+func TestAskAIBridgeAcceptsAReconnectAfterTheChannelRestarts(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	// The channel process restarts: its connection ends, the session waits for the next.
+	channel.Close()
+	waitState(t, s, Starting)
+	again := bridge.dial(t)
+	if err := json.NewEncoder(again).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	answerOne(t, s, again)
+}
+
+func TestAskAIBridgeRefusesASecondConnectionWhileOneIsLive(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	second := bridge.dial(t)
+	// The session closes a refused connection; one it kept would only time out.
+	var timeout net.Error
+	if _, err := bufio.NewReader(second).ReadByte(); err == nil || errors.As(err, &timeout) && timeout.Timeout() {
+		t.Fatalf("a second connection was served while the first is live: %v", err)
+	}
+	// The first connection still carries the session.
+	waitState(t, s, Ready)
+	answerOne(t, s, channel)
+}
+
+func TestAskAIBridgeSessionEndsWhenTheBridgeCloses(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	s.Close()
+	waitState(t, s, Failed)
+}

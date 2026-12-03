@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -13,9 +14,16 @@ import (
 )
 
 // Session carries readiness, questions, answers and proposals over its private
-// connection to the channel shim. It owns the connection for its lifetime.
+// connection to the channel shim. With Runtime.Accept, the bridge outlives a
+// connection: a restarted channel reconnects, one live connection at a time,
+// and the session ends when the bridge does.
 type Session struct {
 	conn          net.Conn
+	gone          chan struct{} // closes when conn's reader ends
+	live          bool
+	accepting     bool
+	closed        bool
+	end           sync.Once
 	done          chan struct{}
 	turn          *turn
 	ready         atomic.Bool
@@ -51,12 +59,61 @@ type Runtime struct {
 	Attached func(context.Context) bool
 	Compact  func(context.Context) error
 	Preview  func(string) func(context.Context, func(string))
+	// Accept returns the bridge's next connection, already checked as the
+	// person's own, and fails once the bridge is closed. Nil: one connection.
+	Accept func() (net.Conn, error)
 }
 
 func NewSession(conn net.Conn, runtime Runtime) *Session {
-	s := &Session{conn: conn, done: make(chan struct{}), runtime: runtime}
-	go s.read()
+	s := &Session{done: make(chan struct{}), runtime: runtime, accepting: runtime.Accept != nil}
+	s.mu.Lock()
+	s.install(conn)
+	s.mu.Unlock()
+	if s.accepting {
+		go s.acceptMore()
+	}
 	return s
+}
+
+// install runs under mu.
+func (s *Session) install(conn net.Conn) {
+	s.conn, s.gone, s.live = conn, make(chan struct{}), true
+	go s.read(conn, s.gone)
+}
+
+// acceptMore takes a reconnect while no connection is live and refuses a
+// second one while one is.
+func (s *Session) acceptMore() {
+	for {
+		conn, err := s.runtime.Accept()
+		s.mu.Lock()
+		if err != nil {
+			s.accepting = false
+			ended := !s.live
+			s.mu.Unlock()
+			if ended {
+				s.finish()
+			}
+			return
+		}
+		if s.live || s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			log.Printf("Ask AI bridge refused a second connection while one is live")
+			continue
+		}
+		s.install(conn)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Session) finish() { s.end.Do(func() { close(s.done) }) }
+
+// current is the live connection and the channel that closes when it ends.
+func (s *Session) current() (net.Conn, chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn, s.gone
 }
 
 func (s *Session) runtimeName() string {
@@ -67,7 +124,11 @@ func (s *Session) runtimeName() string {
 }
 
 func (s *Session) Close() {
-	_ = s.conn.Close()
+	s.mu.Lock()
+	s.closed = true
+	conn := s.conn
+	s.mu.Unlock()
+	_ = conn.Close()
 	if s.runtime.Stop != nil {
 		s.runtime.Stop()
 	}
@@ -83,10 +144,20 @@ func (s *Session) attached(ctx context.Context) bool {
 	return s.runtime.Attached != nil && s.runtime.Attached(ctx)
 }
 
-func (s *Session) read() {
-	defer close(s.done)
-	defer s.conn.Close()
-	input := bufio.NewScanner(s.conn)
+func (s *Session) read(conn net.Conn, gone chan struct{}) {
+	defer func() {
+		_ = conn.Close()
+		s.mu.Lock()
+		s.live = false
+		s.ready.Store(false)
+		close(gone)
+		ended := !s.accepting
+		s.mu.Unlock()
+		if ended {
+			s.finish()
+		}
+	}()
+	input := bufio.NewScanner(conn)
 	input.Buffer(nil, 128<<10)
 	for input.Scan() {
 		var msg packet
@@ -146,7 +217,7 @@ func (s *Session) read() {
 				s.proposal = &Proposal{ID: rand.Text(), draft: d, expires: time.Now().Add(proposalLifetime)}
 				s.mu.Unlock()
 			}
-			if s.write(time.Now().Add(5*time.Second), result) != nil {
+			if s.writeTo(conn, time.Now().Add(5*time.Second), result) != nil {
 				return
 			}
 		default:
@@ -167,11 +238,11 @@ func (s *Session) state() string {
 	}
 }
 
-func (s *Session) write(deadline time.Time, p packet) error {
+func (s *Session) writeTo(conn net.Conn, deadline time.Time, p packet) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_ = s.conn.SetWriteDeadline(deadline)
-	return json.NewEncoder(s.conn).Encode(p)
+	_ = conn.SetWriteDeadline(deadline)
+	return json.NewEncoder(conn).Encode(p)
 }
 
 // deliver waits for the reply from the same channel and prompt. A write to
@@ -201,8 +272,9 @@ func (s *Session) deliver(ctx context.Context, req Request, preview func(string)
 	if s.runtime.Preview != nil {
 		followPreview = s.runtime.Preview(current.id)
 	}
-	if s.write(deadline, packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
-		_ = s.conn.Close()
+	conn, gone := s.current()
+	if s.writeTo(conn, deadline, packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
+		_ = conn.Close()
 		return Failure("The question could not be delivered to the Ask AI session.")
 	}
 	if followPreview != nil {
@@ -220,7 +292,7 @@ func (s *Session) deliver(ctx context.Context, req Request, preview func(string)
 	select {
 	case answer := <-current.answer:
 		return answer
-	case <-s.done:
+	case <-gone:
 		select {
 		case answer := <-current.answer:
 			return answer
@@ -252,7 +324,8 @@ func (s *Session) compact(ctx context.Context) error {
 		s.mu.Unlock()
 	}()
 	deadline, _ := ctx.Deadline()
-	if s.write(deadline, packet{Kind: Compact, ID: id}) != nil {
+	conn, gone := s.current()
+	if s.writeTo(conn, deadline, packet{Kind: Compact, ID: id}) != nil {
 		return errors.New("The Ask AI session did not receive the compact request.")
 	}
 	select {
@@ -261,7 +334,7 @@ func (s *Session) compact(ctx context.Context) error {
 			return errors.New(reply)
 		}
 		return nil
-	case <-s.done:
+	case <-gone:
 	case <-ctx.Done():
 	}
 	return errors.New("The Ask AI session did not confirm the compact request.")
