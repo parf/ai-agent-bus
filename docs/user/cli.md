@@ -86,46 +86,15 @@ Five programs; you use the first one almost always.
 ## Ask AI session
 
 Run `agent-bus cli` from your own login on your user-account runner's
-host. On Linux it attaches to the same confined session as **Ask AI** in the
-Web Face. [Ask AI on macOS](../platforms/macos.md#ask-ai) differs.
+host. It attaches to the same session as **Ask AI** in the Web Face.
+[Ask AI on macOS](../platforms/macos.md#ask-ai) differs.
 
 Ask AI in the Web Face starts only when the face serves TLS or listens on loopback. For remote access to a plain-HTTP face, bind it to loopback and connect through `ssh -L`.
 
-- The runner uses Claude Code when installed. If Claude is absent and exactly
-  one supported CLI is installed, the runner uses that CLI.
-- To choose, set `AGENT_BUS_ASK_AI_RUNTIME` to `claude`, `codex`, or
-  `opencode` on your user-account runner.
-- Codex 0.173.0 and OpenCode 2.2.7 are the qualified native versions.
-  Ask AI reports the reason if it cannot start the selected CLI.
-
-The panel names any missing prerequisite. Run the applicable sign-in
-command yourself on the runner host after Ask AI creates its dedicated
-profile. These commands keep the AI login separate from your usual CLI
-profile.
-
-```sh
-CLAUDE_CONFIG_DIR="$HOME/.local/state/agent-bus-ask-ai/claude" claude auth login
-
-CODEX_HOME="$HOME/.local/state/agent-bus-ask-ai/codex" codex login
-
-ask_ai_opencode="$HOME/.local/state/agent-bus-ask-ai/opencode"
-XDG_DATA_HOME="$ask_ai_opencode" XDG_CONFIG_HOME="$ask_ai_opencode/config" \
-  XDG_STATE_HOME="$ask_ai_opencode/state" XDG_CACHE_HOME="$ask_ai_opencode/cache" \
-  opencode auth login
-```
-
-Signing in again later is safe:
-
-- The runner owns the settings, hook, MCP and plugin entries of each
-  dedicated profile. The session cannot change them.
-- Ask AI refuses to start when one of them has changed.
-- This holds for these sign-in commands only. Never start an interactive
-  CLI session on a dedicated profile.
-
-Claude also requires the effective [channel policy](../06-launchers.md#claude-channel-plugin)
-to allow the approved plugin. The runner installs it in the dedicated
-Claude profile.
-
+- The runner starts your own [launcher](../06-launchers.md#smart-launchers) in tmux, as you, with your own sign-in and access.
+- It runs `ab-claude` unless `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner names `codex` or `opencode`.
+- Sign in by running that launcher once yourself in a terminal on the runner host. A signed-out Claude start says so.
+- `ab-claude` loads its [channel plugin](../06-launchers.md#claude-channel-plugin), so the same channel policy applies.
 - The session lives on a lease as long as a web sign-in's idle timeout
   ([signing in](../05-discovery.md#signing-in)).
   - Opening the panel, asking, and the session controls renew it. Checking status or recent questions does not.
