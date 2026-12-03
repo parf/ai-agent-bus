@@ -142,12 +142,36 @@ func TestAMountThatBreaksARuleIsNeverHeld(t *testing.T) {
 			t.Errorf("an unusable mount was held: %+v", m)
 		}
 	}
+	// A held mount, its token set, that a settings edit makes unusable is
+	// dropped, and the line that says why is written with the Secret there
+	// to repeat: it does not.
+	if _, err := b.Register(protocol.Record{Name: "mount/v", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: MountProtocol}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetSecret("mount/v", "boss", "MOUNT_TOKEN="+value+"-v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); len(got) != 2 || got[1].Prefix != "v" {
+		t.Fatalf("mount/v is not held beside mount/g: %+v", got)
+	}
+	plain := "http://remote.example:7777"
+	if _, err := b.Manage("boss", Management{Name: "mount/v", Addr: &plain}); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); len(got) != 1 || got[0].Prefix != "g" {
+		t.Fatalf("mount/v is still held over http://: %+v", got)
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	said := false
 	for _, line := range j.lines {
 		if strings.Contains(line, value) {
 			t.Errorf("the journal repeats a mount's token: %q", line)
 		}
+		said = said || strings.Contains(line, "mount/v is not used as a mount")
+	}
+	if !said {
+		t.Errorf("the journal does not say mount/v is not used: %q", j.lines)
 	}
 }
 
