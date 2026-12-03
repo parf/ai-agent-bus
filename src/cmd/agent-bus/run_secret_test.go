@@ -25,13 +25,7 @@ func runTestBus(t *testing.T, handler http.Handler) {
 		t.Fatal(err)
 	}
 	const name = "user-run.sock"
-	addr := filepath.Join(dir, name)
-	if len(addr) > 103 {
-		// Use a relative socket name inside the private directory when the
-		// absolute test path would exceed the BSD/macOS sun_path limit.
-		t.Chdir(dir)
-		addr = name
-	}
+	addr := filepath.Join(fixtureSocketDir(t, dir, name), name)
 	listener, err := net.Listen("unix", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +43,19 @@ func runTestBus(t *testing.T, handler http.Handler) {
 	t.Setenv("AGENT_BUS_ADDR", addr)
 	t.Setenv("AGENT_BUS_TOKEN", "")
 	transport = sync.OnceValues(connect)
+}
+
+// fixtureSocketDir lets the test and its child processes use relative socket
+// names when an absolute name would exceed the BSD/macOS sun_path limit.
+func fixtureSocketDir(t *testing.T, dir string, names ...string) string {
+	t.Helper()
+	for _, name := range names {
+		if len(filepath.Join(dir, name)) > 103 {
+			t.Chdir(dir)
+			return "."
+		}
+	}
+	return dir
 }
 
 // secretBus serves /config and /secret for one agent; the secret is read from

@@ -62,6 +62,9 @@ func TestRunKeepsItsNameAndSerialReaderAfterDaemonRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const socketName = "bus.sock"
+	accountSocketName := api.UserSocket(".", account.Username)
+	socketDir := fixtureSocketDir(t, dir, socketName, accountSocketName)
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	env := []string{}
@@ -76,7 +79,7 @@ func TestRunKeepsItsNameAndSerialReaderAfterDaemonRestart(t *testing.T) {
 	if err := os.WriteFile(sshToken, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(dir, "bus.sock")
+	socket := filepath.Join(socketDir, socketName)
 	client, base := api.Dial(socket)
 	client.Timeout = 1500 * time.Millisecond
 	defer client.CloseIdleConnections()
@@ -159,7 +162,7 @@ func TestRunKeepsItsNameAndSerialReaderAfterDaemonRestart(t *testing.T) {
 	cli := func(args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestFlagCLIHelper$", "--"}, args...)...)
 		cmd.Env = append(append([]string{}, env...), "AB_CLI_FLAG_HELPER=1", "GORACE=atexit_sleep_ms=0",
-			"AGENT_BUS_ADDR="+api.UserSocket(dir, account.Username), "XDG_STATE_HOME="+dir,
+			"AGENT_BUS_ADDR="+filepath.Join(socketDir, accountSocketName), "XDG_STATE_HOME="+dir,
 			"XDG_CACHE_HOME="+dir)
 		return cmd
 	}
