@@ -103,7 +103,10 @@ type link struct {
 	// may reach; probe is nil for an address that does not parse, which is
 	// never dialled.
 	probe, send, consume *url.URL
-	hostport             string
+	// base is the remote's address, which every key-value route is joined
+	// to.
+	base     *url.URL
+	hostport string
 	// tag marks every message this mount forwards, and is the one tag its
 	// answers are read under, so the mount user's other messages stay on the
 	// remote. It is 128 random bits, new for each mount held, and goes
@@ -343,7 +346,7 @@ func (u *Upstream) start(m ports.Mount) *link {
 	l := &link{m: m, timeout: u.opt.Timeout, tag: newTag()}
 	l.life, l.cancel = context.WithCancel(context.Background())
 	if base, hostport, err := target(m.Addr); err == nil {
-		l.probe, l.send, l.consume = base.JoinPath(probePath), base.JoinPath(sendPath), base.JoinPath(consumePath)
+		l.probe, l.send, l.consume, l.base = base.JoinPath(probePath), base.JoinPath(sendPath), base.JoinPath(consumePath), base
 		l.hostport = hostport
 	}
 	// The pin, or the roots, decide in the handshake, before a byte of the
@@ -531,63 +534,97 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 	if l == nil || l.m != m || l.send == nil {
 		return forwardFailure{failNotHeld, ports.ErrNotSent}
 	}
-	if !l.online.Load() {
-		return forwardFailure{failOffline, ports.ErrNotSent}
-	}
 	l.flight.RLock()
 	defer l.flight.RUnlock()
-	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout)
-	defer cancel()
 	msg := sent{To: out.To, Body: out.Body, Topic: out.Topic, Tag: l.tag, Ask: out.Ask, TTL: out.TTL}
 	if out.Wait > 0 {
 		msg.Wait = out.Wait.String()
 	}
-	raw, err := json.Marshal(msg)
+	body, err := u.call(ctx, m, http.MethodPost, sendPath, nil, msg, maxAnswer)
 	if err != nil {
-		return forwardFailure{failProtocol, ports.ErrNotSent}
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.send.String(), bytes.NewReader(raw))
+	var took struct {
+		ID string `json:"message_id"`
+	}
+	if json.Unmarshal(body, &took) != nil || took.ID == "" {
+		return forwardFailure{failProtocol, ports.ErrOutcomeUnknown}
+	}
+	return accepted(took.ID)
+}
+
+// call is one round trip to a held mount's remote as its user: a request
+// to path, with query, and with in as its JSON body unless in is nil. A
+// mount that is not held as m, or whose connection is down, fails at once,
+// and nothing is dialled for it. It is bounded by ctx and the probe timeout,
+// and never sent again. A failure before the request is written sent
+// nothing; a 4xx that is the remote's own refusal is a ports.Refusal;
+// anything else after the request went out, a 5xx, an intermediary's 4xx or
+// an answer over limit bytes included, leaves the outcome unknown. It
+// answers a 200's body.
+func (u *Upstream) call(ctx context.Context, m ports.Mount, method, path string, query url.Values, in any, limit int) ([]byte, error) {
+	u.mu.Lock()
+	l := u.links[m.Prefix]
+	u.mu.Unlock()
+	if l == nil || l.m != m || l.base == nil {
+		return nil, forwardFailure{failNotHeld, ports.ErrNotSent}
+	}
+	if !l.online.Load() {
+		return nil, forwardFailure{failOffline, ports.ErrNotSent}
+	}
+	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout)
+	defer cancel()
+	var body io.Reader = http.NoBody
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return nil, forwardFailure{failProtocol, ports.ErrNotSent}
+		}
+		body = bytes.NewReader(raw)
+	}
+	target := l.base.JoinPath(path)
+	target.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
-		return forwardFailure{failAddress, ports.ErrNotSent}
+		return nil, forwardFailure{failAddress, ports.ErrNotSent}
 	}
 	// Never replayed: without GetBody the transport sends the request again
 	// only while none of it was written, so a stream that fails after the
 	// remote may have read it ends here, as unknown.
 	req.GetBody = nil
 	req.Header.Set(HeaderToken, l.m.Token)
-	req.Header.Set("Content-Type", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := l.rt.RoundTrip(req)
 	if err != nil {
 		// A dial that failed wrote nothing; a request that went out and
 		// lost its answer may have been taken.
 		switch f := why(err); {
 		case errors.Is(err, errStopped):
-			return forwardFailure{failNotHeld, ports.ErrNotSent}
+			return nil, forwardFailure{failNotHeld, ports.ErrNotSent}
 		case f == failAddress || f == failDial || f == failTLS || f == failPin:
-			return forwardFailure{f, ports.ErrNotSent}
+			return nil, forwardFailure{f, ports.ErrNotSent}
 		default:
-			return forwardFailure{f, ports.ErrOutcomeUnknown}
+			return nil, forwardFailure{f, ports.ErrOutcomeUnknown}
 		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		defer io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		if kind := u.refusal(resp); kind != "" {
-			return forwardFailure{failure(fmt.Sprintf("the remote answered http %d, %s", resp.StatusCode, kind)), ports.ErrRefused}
+			return nil, forwardFailure{failure(fmt.Sprintf("the remote answered http %d, %s", resp.StatusCode, kind)), ports.Refusal{Status: resp.StatusCode, Kind: kind}}
 		}
-		return forwardFailure{failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode)), ports.ErrOutcomeUnknown}
+		return nil, forwardFailure{failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode)), ports.ErrOutcomeUnknown}
 	}
-	var took struct {
-		ID string `json:"message_id"`
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
-		return forwardFailure{why(err), ports.ErrOutcomeUnknown}
+		return nil, forwardFailure{why(err), ports.ErrOutcomeUnknown}
 	}
-	if json.Unmarshal(body, &took) != nil || took.ID == "" {
-		return forwardFailure{failProtocol, ports.ErrOutcomeUnknown}
+	if len(raw) > limit {
+		return nil, forwardFailure{failure("the remote's answer is over its bound"), ports.ErrOutcomeUnknown}
 	}
-	return accepted(took.ID)
+	return raw, nil
 }
 
 // maxRefusal bounds the body a remote's refusal is read from.

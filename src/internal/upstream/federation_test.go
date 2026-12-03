@@ -19,6 +19,14 @@ import (
 // the token store that issues its credentials.
 func daemonBus(t *testing.T, owner string) (*core.Bus, *auth.Tokens) {
 	t.Helper()
+	b, tokens, _ := daemonStore(t, owner)
+	return b, tokens
+}
+
+// daemonStore is daemonBus with the state it keeps, its key-value store
+// included.
+func daemonStore(t *testing.T, owner string) (*core.Bus, *auth.Tokens, *memory.State) {
+	t.Helper()
 	s := memory.NewState()
 	b := core.New()
 	if err := b.Persistence(s); err != nil {
@@ -32,7 +40,7 @@ func daemonBus(t *testing.T, owner string) (*core.Bus, *auth.Tokens) {
 		t.Fatal(err)
 	}
 	b.BindCredentials(tokens)
-	return b, tokens
+	return b, tokens, s
 }
 
 func must[T any](t *testing.T) func(T, error) T {

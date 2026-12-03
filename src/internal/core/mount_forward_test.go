@@ -341,7 +341,7 @@ func TestAMountHoldsABoundedNumberOfCalls(t *testing.T) {
 		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
 	}
 	b.mu.Unlock()
-	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls, waiting for an answer or ended within their wait; nothing was sent") {
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls, waiting for an answer, ended within their wait or on their way; nothing was sent") {
 		t.Errorf("a call past the bound: %v", err)
 	}
 	if n := len(up.forwarded()); n != 0 {

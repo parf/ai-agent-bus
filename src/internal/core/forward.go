@@ -88,21 +88,9 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 		}
 		route = *e.ReplyTo
 	}
-	m, held := b.held[prefix]
-	if !held || b.upstream == nil {
-		return nil, notSent(prefix, "it is not connected")
-	}
-	mount, ok := b.records[mountTemplate+"/"+prefix]
-	if !ok {
-		return nil, notSent(prefix, "it is not connected")
-	}
-	set, err := readMountSettings(prefix, mount.Config)
+	m, set, remote, err := b.mountRoute(rec.Name)
 	if err != nil {
-		return nil, notSent(prefix, "its settings are not usable")
-	}
-	remote := mountedSource(prefix, rec.Name, set)
-	if remote == "" {
-		return nil, notSent(prefix, "it shows nothing at "+rec.Name)
+		return nil, err
 	}
 	caller, ok := b.records[e.From]
 	if !ok {
@@ -122,19 +110,55 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 	if time.Until(e.Deadline) <= forwardMargin {
 		return nil, notSent(prefix, fmt.Sprintf("too little time left: it keeps %s of a wait for the way back", forwardMargin))
 	}
-	// The mount's max_calls bounds its calls waiting for an answer, those
-	// on their way and those ended within their wait included, whose ids
-	// stay spent: past it a call is refused, and nothing is forgotten.
-	b.pruneForwarded(prefix, time.Now())
+	if err := b.slot(prefix, set); err != nil {
+		return nil, err
+	}
+	out.slot = true
+	return out, nil
+}
+
+// mountRoute is where an operation on the mounted record name goes: its
+// mount as held, that mount's settings, and the remote name it shows there.
+// A mount not held, unusable, or no longer showing name sends nothing.
+// Caller holds b.mu.
+func (b *Bus) mountRoute(name string) (ports.Mount, mountSettings, string, error) {
+	prefix := mountPrefix(name)
+	m, held := b.held[prefix]
+	if !held || b.upstream == nil {
+		return ports.Mount{}, mountSettings{}, "", notSent(prefix, "it is not connected")
+	}
+	mount, ok := b.records[mountTemplate+"/"+prefix]
+	if !ok {
+		return ports.Mount{}, mountSettings{}, "", notSent(prefix, "it is not connected")
+	}
+	set, err := readMountSettings(prefix, mount.Config)
+	if err != nil {
+		return ports.Mount{}, mountSettings{}, "", notSent(prefix, "its settings are not usable")
+	}
+	remote := mountedSource(prefix, name, set)
+	if remote == "" {
+		return ports.Mount{}, mountSettings{}, "", notSent(prefix, "it shows nothing at "+name)
+	}
+	return m, set, remote, nil
+}
+
+// slot takes one of the mount's max_calls for an operation on its way.
+// max_calls bounds everything the mount holds: its calls waiting for an
+// answer, those ended within their wait, whose ids stay spent, and every
+// call and key-value operation on its way. Past it an operation is refused before anything is sent, and
+// nothing held is forgotten to make room. unslot gives it back. Caller holds
+// b.mu.
+func (b *Bus) slot(prefix string, set mountSettings) error {
+	now := time.Now()
+	b.pruneForwarded(prefix, now)
 	if len(b.forwards[prefix])+len(b.spent[prefix])+b.forwarding[prefix] >= set.calls {
-		return nil, fmt.Errorf("%w: mount %s holds %d calls, waiting for an answer or ended within their wait; nothing was sent", ErrFull, prefix, set.calls)
+		return fmt.Errorf("%w: mount %s holds %d calls, waiting for an answer, ended within their wait or on their way; nothing was sent", ErrFull, prefix, set.calls)
 	}
 	if b.forwarding == nil {
 		b.forwarding = map[string]int{}
 	}
 	b.forwarding[prefix]++
-	out.slot = true
-	return out, nil
+	return nil
 }
 
 // forward sends what sendHere decided, outside b.mu: a slow or silent

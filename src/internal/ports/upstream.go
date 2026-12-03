@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -32,7 +33,55 @@ type Upstream interface {
 	// ErrRefused or ErrOutcomeUnknown, in this daemon's words, never the
 	// remote's. Never called holding core's lock.
 	Forward(ctx context.Context, m Mount, out Outbound, accepted func(id string) error) error
+	// KV does one key-value operation on a held mount's remote record as
+	// the mount's user, through the remote's own client routes: one round trip each, bounded by ctx and the probe
+	// timeout, never sent again. They fail as Forward does: at once, sending
+	// nothing, for a mount not held or down, and otherwise with ErrNotSent,
+	// a Refusal or ErrOutcomeUnknown. Never called holding core's lock.
+	KV(ctx context.Context, m Mount, op KVOp) (KVReply, error)
 }
+
+// KVOp is one key-value operation on a remote record, as the remote's
+// key-value routes take it: Op is one of the KVOp constants, Record the
+// remote name, and the rest the operation's own arguments (Ops the JSON
+// operations, as written).
+type KVOp struct {
+	Op, Record, Name, How string
+	Kind                  KVKind
+	Value                 KVValue
+	N                     int64
+	Ops                   json.RawMessage
+}
+
+// The key-value operations a mount carries.
+const (
+	KVOpGet    = "get"
+	KVOpSet    = "set"
+	KVOpDelete = "delete"
+	KVOpInc    = "inc"
+	KVOpJSON   = "json"
+	KVOpList   = "list"
+)
+
+// KVReply is what the remote answered a key-value operation: the value a
+// get or an inc read, whether a delete found its name, a JSON operation's
+// results as written, and a listing's names by kind.
+type KVReply struct {
+	Value   KVValue
+	Deleted bool
+	Results json.RawMessage
+	List    map[KVKind][]KVEntry
+}
+
+// Refusal is a remote's own refusal of an operation a mount carried: its
+// status and kind, and never its words. It is ErrRefused.
+type Refusal struct {
+	Status int
+	Kind   string
+}
+
+func (Refusal) Error() string { return ErrRefused.Error() }
+func (Refusal) Unwrap() error { return ErrRefused }
 
 // A forward that fails says which of three it was, so a caller knows whether
 // to send again: nothing left this daemon, the remote refused it, or the

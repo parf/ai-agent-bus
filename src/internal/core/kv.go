@@ -59,26 +59,38 @@ type KVResult struct {
 }
 
 // kvStore finds the store and the record's ID, asking the registry whether
-// caller may use it. Caller holds nothing.
-func (b *Bus) kvStore(caller, record, name string) (ports.KVStore, uint32, error) {
+// caller may use it. A mounted record's store is its remote's: for one, the
+// answer is the operation on its way there instead, holding a slot of its
+// mount until kvRemote, and this daemon's store is never handed out. Caller
+// holds nothing.
+func (b *Bus) kvStore(caller, record, name string) (ports.KVStore, uint32, *mountOp, error) {
 	if name == "" || len(name) > KVMaxName || !utf8.ValidString(name) {
-		return nil, 0, fmt.Errorf("%w: a name is 1 to %d bytes of UTF-8", ErrKVValue, KVMaxName)
+		return nil, 0, nil, fmt.Errorf("%w: a name is 1 to %d bytes of UTF-8", ErrKVValue, KVMaxName)
 	}
 	record = LockRecord(record)
 	b.mu.Lock()
 	r, live := b.entity(record)
 	may := live && b.resourceManages(caller, r)
+	var op *mountOp
+	var routed error
+	if may && mountPrefix(r.Name) != "" {
+		op, routed = b.mountedOp(r.Name)
+	}
 	store, _ := b.store.(ports.KVStore)
 	b.unlock()
 	switch {
 	case !live:
-		return nil, 0, ErrUnknown
+		return nil, 0, nil, ErrUnknown
 	case !may:
-		return nil, 0, ErrNotOwner
+		return nil, 0, nil, ErrNotOwner
+	case routed != nil:
+		return nil, 0, nil, routed
+	case op != nil:
+		return nil, r.ID, op, nil
 	case store == nil:
-		return nil, 0, ErrKVNoStore
+		return nil, 0, nil, ErrKVNoStore
 	}
-	return store, r.ID, nil
+	return store, r.ID, nil, nil
 }
 
 // ReportKVOrphans reports values whose record is not stored, found at start.
@@ -110,9 +122,16 @@ func kvErr(err error) error {
 
 // KVGet reads one value.
 func (b *Bus) KVGet(caller, record string, kind ports.KVKind, name string) (ports.KVValue, error) {
-	store, id, err := b.kvStore(caller, record, name)
+	store, id, op, err := b.kvStore(caller, record, name)
 	if err != nil {
 		return ports.KVValue{}, err
+	}
+	if op != nil {
+		got, err := b.kvRemote(op, ports.KVOp{Op: ports.KVOpGet, Kind: kind, Name: name})
+		if err != nil {
+			return ports.KVValue{}, err
+		}
+		return kvRemoteValue(op.prefix, kind, got.Value)
 	}
 	v, found, err := store.KVGet(kind, id, name)
 	if err != nil {
@@ -145,8 +164,12 @@ func (b *Bus) KVSet(caller, record string, kind ports.KVKind, name string, v por
 	if len(v.Bytes) > KVMaxValue {
 		return fmt.Errorf("%w: a value is at most %d bytes", ErrKVLimit, KVMaxValue)
 	}
-	store, id, err := b.kvStore(caller, record, name)
+	store, id, op, err := b.kvStore(caller, record, name)
 	if err != nil {
+		return err
+	}
+	if op != nil {
+		_, err := b.kvRemote(op, ports.KVOp{Op: ports.KVOpSet, Kind: kind, Name: name, Value: v, How: how})
 		return err
 	}
 	return kvErr(store.KVEdit(kind, id, name, func(_ ports.KVValue, found bool, names int) (ports.KVEdit, error) {
@@ -164,9 +187,13 @@ func (b *Bus) KVSet(caller, record string, kind ports.KVKind, name string, v por
 
 // KVDelete removes one name, saying whether it was there.
 func (b *Bus) KVDelete(caller, record string, kind ports.KVKind, name string) (bool, error) {
-	store, id, err := b.kvStore(caller, record, name)
+	store, id, op, err := b.kvStore(caller, record, name)
 	if err != nil {
 		return false, err
+	}
+	if op != nil {
+		got, err := b.kvRemote(op, ports.KVOp{Op: ports.KVOpDelete, Kind: kind, Name: name})
+		return got.Deleted, err
 	}
 	var was bool
 	err = store.KVEdit(kind, id, name, func(_ ports.KVValue, found bool, _ int) (ports.KVEdit, error) {
@@ -179,9 +206,13 @@ func (b *Bus) KVDelete(caller, record string, kind ports.KVKind, name string) (b
 // KVIntInc adds n to an int, an absent one counting from zero, and answers
 // what it is now.
 func (b *Bus) KVIntInc(caller, record, name string, n int64) (int64, error) {
-	store, id, err := b.kvStore(caller, record, name)
+	store, id, op, err := b.kvStore(caller, record, name)
 	if err != nil {
 		return 0, err
+	}
+	if op != nil {
+		got, err := b.kvRemote(op, ports.KVOp{Op: ports.KVOpInc, Name: name, N: n})
+		return got.Value.Int, err
 	}
 	var now int64
 	err = store.KVEdit(ports.KVInt, id, name, func(old ports.KVValue, found bool, names int) (ports.KVEdit, error) {
@@ -211,9 +242,21 @@ func (b *Bus) KVJSON(caller, record, name string, ops []KVOp) ([]KVResult, error
 	if len(ops) == 0 || len(ops) > KVMaxOps {
 		return nil, fmt.Errorf("%w: a list holds 1 to %d operations", ErrKVValue, KVMaxOps)
 	}
-	store, id, err := b.kvStore(caller, record, name)
+	store, id, op, err := b.kvStore(caller, record, name)
 	if err != nil {
 		return nil, err
+	}
+	if op != nil {
+		raw, err := json.Marshal(ops)
+		if err != nil {
+			b.endOp(op)
+			return nil, fmt.Errorf("%w: %w", ErrKVValue, err)
+		}
+		got, err := b.kvRemote(op, ports.KVOp{Op: ports.KVOpJSON, Name: name, Ops: raw})
+		if err != nil {
+			return nil, err
+		}
+		return kvRemoteResults(op.prefix, got.Results, len(ops))
 	}
 	var results []KVResult
 	err = store.KVEdit(ports.KVJSON, id, name, func(old ports.KVValue, found bool, names int) (ports.KVEdit, error) {
@@ -470,7 +513,7 @@ type KVListing struct {
 
 // KVList is record's store, for whoever may use it.
 func (b *Bus) KVList(caller, record string) (KVListing, error) {
-	store, id, err := b.kvStore(caller, record, "-")
+	store, id, op, err := b.kvStore(caller, record, "-")
 	if err != nil {
 		return KVListing{}, err
 	}
@@ -478,6 +521,19 @@ func (b *Bus) KVList(caller, record string) (KVListing, error) {
 	name, kind := b.recordByID[id], b.records[b.recordByID[id]].Kind
 	b.unlock()
 	l := KVListing{Record: name, Kind: kind, Values: map[ports.KVKind][]ports.KVEntry{}}
+	if op != nil {
+		got, err := b.kvRemote(op, ports.KVOp{Op: ports.KVOpList})
+		if err != nil {
+			return KVListing{}, err
+		}
+		for _, k := range []ports.KVKind{ports.KVString, ports.KVInt, ports.KVJSON} {
+			l.Values[k] = got.List[k]
+			if l.Values[k] == nil {
+				l.Values[k] = []ports.KVEntry{}
+			}
+		}
+		return l, nil
+	}
 	for _, k := range []ports.KVKind{ports.KVString, ports.KVInt, ports.KVJSON} {
 		entries, err := store.KVList(k, id)
 		if err != nil {
@@ -498,7 +554,8 @@ type KVStoreRow struct {
 }
 
 // KVStores is every non-empty store on a live record the caller may use,
-// sorted by record.
+// sorted by record. A mounted record's store is its remote's, so none is
+// listed here, whatever this daemon's store may hold under its ID.
 func (b *Bus) KVStores(caller string) ([]KVStoreRow, error) {
 	store, _ := b.store.(ports.KVStore)
 	if store == nil {
@@ -517,7 +574,7 @@ func (b *Bus) KVStores(caller string) ([]KVStoreRow, error) {
 			continue
 		}
 		r, live := b.entity(name)
-		if !live || !b.resourceManages(caller, r) {
+		if !live || !b.resourceManages(caller, r) || mountPrefix(name) != "" {
 			continue
 		}
 		out = append(out, KVStoreRow{Record: name, Kind: r.Kind, String: c.String, Int: c.Int, JSON: c.JSON})

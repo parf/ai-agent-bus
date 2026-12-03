@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/auth"
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/store/memory"
 	"github.com/parf/ai-agent-bus/internal/tlsdir"
 )
 
@@ -40,6 +42,13 @@ type pair struct {
 	token         string
 	mu            sync.Mutex
 	heard         []protocol.Envelope // what #mail@r was sent
+	// remoteURL and remoteTokens reach the remote daemon as any client
+	// would; localTokens and localState are this bus's.
+	remoteURL    string
+	remoteAPI    http.Handler
+	remoteTokens *auth.Tokens
+	localTokens  *auth.Tokens
+	localState   *memory.State
 }
 
 func (p *pair) got() []protocol.Envelope {
@@ -50,8 +59,16 @@ func (p *pair) got() []protocol.Envelope {
 
 func mountedPair(t *testing.T) *pair {
 	t.Helper()
+	return mountedPairWith(t, nil)
+}
+
+// mountedPairWith is mountedPair with the remote daemon's handler wrapped,
+// when wrap is set, so a test sees or answers what reaches the remote.
+func mountedPairWith(t *testing.T, wrap func(http.Handler) http.Handler) *pair {
+	t.Helper()
 	p := &pair{j: &journal{}, cj: &journal{}}
-	remote, remoteTokens := daemonBus(t, "owner@r")
+	remote, remoteTokens, _ := daemonStore(t, "owner@r")
+	p.remoteTokens = remoteTokens
 	p.remote = remote
 	must[protocol.User](t)(remote.SetUser("owner@r", protocol.User{Name: "mnt@r", Status: protocol.StatusActive}, true))
 	must[protocol.Record](t)(remote.Register(protocol.Record{Name: "#mail@r", Kind: protocol.KindAgent, Owner: "owner@r", Allow: []string{"mnt@r"}}))
@@ -83,14 +100,20 @@ func mountedPair(t *testing.T) *pair {
 	}()
 	daemon := api.New(remote, remoteTokens, "owner@r")
 	t.Cleanup(daemon.Close)
-	srv := httptest.NewUnstartedServer(daemon.Handler())
+	handler := daemon.Handler()
+	p.remoteAPI = handler
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+	srv := httptest.NewUnstartedServer(handler)
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	p.token = must[string](t)(remoteTokens.Issue("mnt@r"))
+	p.remoteURL = srv.URL
 
-	local, _ := daemonBus(t, "boss")
-	p.local = local
+	local, localTokens, localState := daemonStore(t, "boss")
+	p.local, p.localTokens, p.localState = local, localTokens, localState
 	local.Journal(coreJournal{j: p.cj})
 	must[protocol.User](t)(local.SetUser("boss", protocol.User{Name: "ann", Status: protocol.StatusActive}, true))
 	must[protocol.Record](t)(local.Register(protocol.Record{Name: "mount/g", Owner: "boss", Kind: protocol.KindService, Addr: srv.URL, Proto: "agent-bus"}))
