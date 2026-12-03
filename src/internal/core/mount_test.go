@@ -204,7 +204,8 @@ func TestAMountTokenIsItsSecretAlone(t *testing.T) {
 		`{"MOUNT_TOKEN":"` + value + `"}`,
 		`{"aliases":{"x":{"mount_token":"` + value + `"}}}`,
 		`[{"x":[1,{"y":2}]},{"Mount_Token":1}]`,
-		// A number no float holds, which a decode into any stops at.
+		// A number no float holds: a decode into any reports an error,
+		// which passed the configuration unread.
 		`{"pin":1e400,"MOUNT_TOKEN":"` + value + `"}`,
 		// A duplicate member that a decoded object collapses: the later
 		// "a" would leave no MOUNT_TOKEN to find.
