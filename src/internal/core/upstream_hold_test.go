@@ -24,10 +24,10 @@ type fakeUpstream struct {
 	// sent is every message forwarded, and forward, when set, answers a
 	// forward in place of accepting it as r<n>.
 	sent    []ports.Outbound
-	forward func(context.Context, ports.Mount, ports.Outbound, func(string)) error
+	forward func(context.Context, ports.Mount, ports.Outbound, func(string) error) error
 }
 
-func (f *fakeUpstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(string)) error {
+func (f *fakeUpstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(string) error) error {
 	f.mu.Lock()
 	f.sent = append(f.sent, out)
 	n, hook := len(f.sent), f.forward
@@ -35,8 +35,7 @@ func (f *fakeUpstream) Forward(ctx context.Context, m ports.Mount, out ports.Out
 	if hook != nil {
 		return hook(ctx, m, out, accepted)
 	}
-	accepted(fmt.Sprintf("r%d", n))
-	return nil
+	return accepted(fmt.Sprintf("r%d", n))
 }
 
 func (f *fakeUpstream) forwarded() []ports.Outbound {

@@ -266,7 +266,7 @@ Common to every route below:
 | `wait` | the caller | how long the caller will wait for an answer, a duration; travels as `deadline`; invalid is `400` |
 | `message_id`, `from`, `at`, `roles`, `original_to`, `forwards`, `expires`, `deadline` | the daemon | `from` is the authenticated caller and replaces any value sent; `roles` are what the caller holds toward `to` and a caller stating any is refused; the rest are set at accept |
 
-- **Refusals:** `400 malformed` (bad name, `ttl`, `wait`, `receipt` or `ask`), `401 credential`, `403 acl` or `suspended`, `404 not_found`, `429 full` when the receiver's queue is at its bound, `502 upstream` when a mounted name's remote bus does not take the message.
+- **Refusals:** `400 malformed` (bad name, `ttl`, `wait`, `receipt` or `ask`), `401 credential`, `403 acl` or `suspended`, `404 not_found`, `429 full` when the receiver's queue is at its bound, `502 upstream` when a mounted name's remote bus could not carry the message; its text says whether a retry is safe ([refusals](05-discovery.md#refusals)).
 - **No other message routes:** an ack, a done and a reply are sends; there is no `/ack`, `/receipt` or `/call`.
 - **Dry run:** `GET /may-send?name=<target>` (and `who=<name>` for another sender) answers `{"may_send": true|false}` by send's own target rule and queues nothing; its cases and refusals are [checking permission to send](#checking-permission-to-send).
 

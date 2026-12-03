@@ -266,11 +266,11 @@ func TestADownRemoteFailsAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	start := time.Now()
-	err = u.Forward(ctx, m, ports.Outbound{To: "#mail@r", Body: "x"}, func(string) { t.Error("accepted by a silent remote") })
-	if took := time.Since(start); err != failOffline || took > 500*time.Millisecond {
+	err = u.Forward(ctx, m, ports.Outbound{To: "#mail@r", Body: "x"}, func(string) error { t.Error("accepted by a silent remote"); return nil })
+	if took := time.Since(start); !errors.Is(err, failOffline) || !errors.Is(err, ports.ErrNotSent) || took > 500*time.Millisecond {
 		t.Errorf("a forward to a silent remote: %v after %s, want offline at once", err, took)
 	}
-	if err := u.Forward(ctx, ports.Mount{Prefix: "x"}, ports.Outbound{}, nil); err != failNotHeld {
+	if err := u.Forward(ctx, ports.Mount{Prefix: "x"}, ports.Outbound{}, nil); !errors.Is(err, failNotHeld) {
 		t.Errorf("a forward through a mount not held: %v", err)
 	}
 }
@@ -312,10 +312,11 @@ func TestAnAnswerNeverOvertakesItsQuestion(t *testing.T) {
 	m := ports.Mount{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "tok", Gen: 1}
 	u.Hold([]ports.Mount{m})
 	eventually(t, "online", func() bool { return u.State("g") == ports.MountOnline })
-	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r", Body: "x", Wait: time.Second}, func(id string) {
+	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r", Body: "x", Wait: time.Second}, func(id string) error {
 		mu.Lock()
 		order = append(order, "accepted "+id)
 		mu.Unlock()
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -347,13 +348,52 @@ func TestARemoteRefusalIsItsStatusAlone(t *testing.T) {
 	m := ports.Mount{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "tok", Gen: 1}
 	u.Hold([]ports.Mount{m})
 	eventually(t, "online", func() bool { return u.State("g") == ports.MountOnline })
-	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r"}, func(string) { t.Error("accepted a refusal") })
+	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r"}, func(string) error { t.Error("accepted a refusal"); return nil })
 	var f failure
-	if !errors.As(err, &f) || f != "the remote answered http 403" {
+	if !errors.As(err, &f) || f != "the remote answered http 403" || !errors.Is(err, ports.ErrRefused) {
 		t.Errorf("a refused forward: %v", err)
 	}
 	if j.has("remote-words") {
 		t.Error("the journal repeats the remote's words")
+	}
+}
+
+// A forward says which failure it was. A remote's 4xx refused it; a 5xx,
+// an answer that is not an acceptance, or a wait that ran out after the
+// request went leave the outcome unknown.
+func TestAForwardSaysWhetherItWasSent(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer func(http.ResponseWriter)
+		class  error
+	}{
+		"a 4xx":              {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, ports.ErrRefused},
+		"a 5xx":              {func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, ports.ErrOutcomeUnknown},
+		"no acceptance":      {func(w http.ResponseWriter) { w.Write([]byte(`{"message_id":""}`)) }, ports.ErrOutcomeUnknown},
+		"a wait running out": {func(w http.ResponseWriter) { time.Sleep(300 * time.Millisecond) }, ports.ErrOutcomeUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRemote(t, "tok")
+			r.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+				if req.URL.Path == sendPath {
+					c.answer(w)
+					return true
+				}
+				return false
+			})
+			u := New(fast(&journal{}, nil))
+			defer u.Close()
+			m := ports.Mount{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "tok", Gen: 1}
+			u.Hold([]ports.Mount{m})
+			eventually(t, "online", func() bool { return u.State("g") == ports.MountOnline })
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			err := u.Forward(ctx, m, ports.Outbound{To: "#mail@r"}, func(string) error { t.Error("accepted"); return nil })
+			for _, class := range []error{ports.ErrNotSent, ports.ErrRefused, ports.ErrOutcomeUnknown} {
+				if errors.Is(err, class) != (class == c.class) {
+					t.Errorf("%v: want only %v", err, c.class)
+				}
+			}
+		})
 	}
 }
 

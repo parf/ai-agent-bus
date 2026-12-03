@@ -48,6 +48,16 @@ type forwarded struct {
 	until time.Time
 }
 
+// notSent and unknown are two of a forward's three failures, in this
+// daemon's words: the text names the mount and says which it was.
+func notSent(prefix, why string) error {
+	return fmt.Errorf("%w: mount %s: %s; %w", ErrUpstream, prefix, why, ports.ErrNotSent)
+}
+
+func unknown(prefix, why string) error {
+	return fmt.Errorf("%w: mount %s: %s; %w", ErrUpstream, prefix, why, ports.ErrOutcomeUnknown)
+}
+
 // outbound decides, with b.mu held, what a send to the mounted record rec
 // forwards. The remote hears the remote name, the body or ask, the topic and
 // the ttl; never the caller's name, its message id or its tag. An answer
@@ -67,24 +77,24 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 	}
 	m, held := b.held[prefix]
 	if !held || b.upstream == nil {
-		return nil, fmt.Errorf("%w: mount %s is not connected", ErrUpstream, prefix)
+		return nil, notSent(prefix, "it is not connected")
 	}
 	mount, ok := b.records[mountTemplate+"/"+prefix]
 	if !ok {
-		return nil, fmt.Errorf("%w: mount %s is not connected", ErrUpstream, prefix)
+		return nil, notSent(prefix, "it is not connected")
 	}
 	set, err := readMountSettings(prefix, mount.Config)
 	if err != nil {
-		return nil, fmt.Errorf("%w: mount %s's settings are not usable", ErrUpstream, prefix)
+		return nil, notSent(prefix, "its settings are not usable")
 	}
 	remote := mountedSource(prefix, rec.Name, set)
 	if remote == "" {
-		return nil, fmt.Errorf("%w: mount %s shows nothing at %s", ErrUpstream, prefix, rec.Name)
+		return nil, notSent(prefix, "it shows nothing at "+rec.Name)
 	}
 	if !e.Deadline.IsZero() {
 		b.pruneForwarded(prefix, time.Now())
 		if len(b.forwards[prefix]) >= maxForwarded {
-			return nil, fmt.Errorf("%w: mount %s holds %d calls waiting for an answer", ErrFull, prefix, maxForwarded)
+			return nil, fmt.Errorf("%w: mount %s holds %d calls waiting for an answer; nothing was sent", ErrFull, prefix, maxForwarded)
 		}
 	}
 	return &outbound{
@@ -107,19 +117,20 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 	if !out.until.IsZero() {
 		wait := time.Until(out.until) - forwardMargin
 		if wait <= 0 {
-			return protocol.Envelope{}, fmt.Errorf("%w: too little time left for mount %s, which keeps %s of a wait for the way back", ErrUpstream, prefix, forwardMargin)
+			return protocol.Envelope{}, notSent(prefix, fmt.Sprintf("too little time left: it keeps %s of a wait for the way back", forwardMargin))
 		}
 		out.msg.Wait = wait
 		ctx, cancel = context.WithDeadline(ctx, out.until.Add(-forwardMargin))
 	}
 	defer cancel()
-	accepted := func(id string) {
+	accepted := func(id string) error {
 		b.mu.Lock()
 		defer b.unlock()
 		b.forwardedAs(prefix, id, e, out)
+		return nil
 	}
 	if err := out.up.Forward(ctx, out.m, out.msg, accepted); err != nil {
-		return protocol.Envelope{}, fmt.Errorf("%w: mount %s: %v", ErrUpstream, prefix, err)
+		return protocol.Envelope{}, fmt.Errorf("%w: mount %s: %w", ErrUpstream, prefix, err)
 	}
 	b.mu.Lock()
 	defer b.unlock()

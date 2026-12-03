@@ -108,7 +108,7 @@ func TestTooLittleTimeLeftSendsNothing(t *testing.T) {
 	b, up, _, _ := forwardBus(t)
 	for _, wait := range []string{"900ms", "1s"} {
 		_, err := b.Send(call(wait))
-		if !errors.Is(err, ErrUpstream) || !strings.Contains(err.Error(), "too little time left for mount g") {
+		if !errors.Is(err, ErrUpstream) || !errors.Is(err, ports.ErrNotSent) || !strings.Contains(err.Error(), "mount g: too little time left") {
 			t.Errorf("a %s wait: %v", wait, err)
 		}
 	}
@@ -121,7 +121,7 @@ func TestTooLittleTimeLeftSendsNothing(t *testing.T) {
 // refuses; the text names the mount, in this daemon's words.
 func TestAMountThatCannotCarryFailsAsUpstream(t *testing.T) {
 	b, up, _, _ := forwardBus(t)
-	up.forward = func(context.Context, ports.Mount, ports.Outbound, func(string)) error {
+	up.forward = func(context.Context, ports.Mount, ports.Outbound, func(string) error) error {
 		return errors.New("offline")
 	}
 	if _, err := b.Send(call("30s")); !errors.Is(err, ErrUpstream) || !strings.Contains(err.Error(), "mount g: offline") {
@@ -131,7 +131,7 @@ func TestAMountThatCannotCarryFailsAsUpstream(t *testing.T) {
 	delete(b.held, "g")
 	b.mu.Unlock()
 	before := len(up.forwarded())
-	if _, err := b.Send(call("30s")); !errors.Is(err, ErrUpstream) || !strings.Contains(err.Error(), "mount g is not connected") {
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrUpstream) || !errors.Is(err, ports.ErrNotSent) || !strings.Contains(err.Error(), "mount g: it is not connected; nothing was sent") {
 		t.Errorf("a mount not held: %v", err)
 	}
 	if n := len(up.forwarded()); n != before {
@@ -326,7 +326,7 @@ func TestAMountHoldsABoundedNumberOfCalls(t *testing.T) {
 		b.forwards["g"][string(rune('a'+i%26))+strings.Repeat("x", i/26)] = &forwarded{gen: m.Gen, until: time.Now().Add(time.Hour)}
 	}
 	b.mu.Unlock()
-	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls waiting for an answer") {
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls waiting for an answer; nothing was sent") {
 		t.Errorf("a call past the bound: %v", err)
 	}
 	if n := len(up.forwarded()); n != 0 {
@@ -344,11 +344,10 @@ func TestAMountHoldsABoundedNumberOfCalls(t *testing.T) {
 func TestARemoteSendNeverHoldsTheBusLock(t *testing.T) {
 	b, up, _, _ := forwardBus(t)
 	entered, release := make(chan struct{}), make(chan struct{})
-	up.forward = func(ctx context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string)) error {
+	up.forward = func(ctx context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
 		close(entered)
 		<-release
-		accepted("r1")
-		return nil
+		return accepted("r1")
 	}
 	done := make(chan error, 1)
 	go func() {

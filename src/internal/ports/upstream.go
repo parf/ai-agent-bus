@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -26,11 +27,21 @@ type Upstream interface {
 	// ended. A mount that is not held, or whose connection is down, fails at
 	// once and sends nothing. accepted is called with the remote's id for
 	// the message before any answer to it is handed on (Options.Answered of
-	// the adapter), so an answer never arrives ahead of its question. The
-	// error is in this daemon's words, never the remote's. Never called
-	// holding core's lock.
-	Forward(ctx context.Context, m Mount, out Outbound, accepted func(id string)) error
+	// the adapter), so an answer never arrives ahead of its question; an
+	// error from accepted is Forward's. Any other error wraps ErrNotSent,
+	// ErrRefused or ErrOutcomeUnknown, in this daemon's words, never the
+	// remote's. Never called holding core's lock.
+	Forward(ctx context.Context, m Mount, out Outbound, accepted func(id string) error) error
 }
+
+// A forward that fails says which of three it was, so a caller knows whether
+// to send again: nothing left this daemon, the remote refused it, or the
+// remote may have taken it.
+var (
+	ErrNotSent        = errors.New("nothing was sent")
+	ErrRefused        = errors.New("the remote refused it")
+	ErrOutcomeUnknown = errors.New("the outcome is unknown: the remote may have taken it")
+)
 
 // Outbound is one message forwarded through a mount: the remote name it goes
 // to, its body or ask, its topic, its ttl as the caller wrote it, and how

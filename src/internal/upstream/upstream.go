@@ -503,20 +503,32 @@ type sent struct {
 	Wait  string `json:"wait,omitempty"`
 }
 
+// forwardFailure is why a forward failed, in this daemon's words, and which
+// of the three failures it was (ports.ErrNotSent, ErrRefused or
+// ErrOutcomeUnknown).
+type forwardFailure struct {
+	why   failure
+	class error
+}
+
+func (f forwardFailure) Error() string   { return string(f.why) + "; " + f.class.Error() }
+func (f forwardFailure) Unwrap() []error { return []error{f.why, f.class} }
+
 // Forward sends one message to a held mount's remote as its user
 // (ports.Upstream). A mount that is not held as m, or whose connection is
 // down, fails at once, and nothing is dialled for it. It is one round trip,
-// bounded by ctx and the probe timeout; a refusal is the remote's status
-// alone, in this daemon's words.
-func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(id string)) error {
+// bounded by ctx and the probe timeout. A failure before the request is
+// written sent nothing; a 4xx is the remote refusing it; anything after the
+// request went out, a 5xx included, leaves the outcome unknown.
+func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(id string) error) error {
 	u.mu.Lock()
 	l := u.links[m.Prefix]
 	u.mu.Unlock()
 	if l == nil || l.m != m || l.send == nil {
-		return failNotHeld
+		return forwardFailure{failNotHeld, ports.ErrNotSent}
 	}
 	if !l.online.Load() {
-		return failOffline
+		return forwardFailure{failOffline, ports.ErrNotSent}
 	}
 	l.flight.RLock()
 	defer l.flight.RUnlock()
@@ -528,35 +540,47 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 	}
 	raw, err := json.Marshal(msg)
 	if err != nil {
-		return failProtocol
+		return forwardFailure{failProtocol, ports.ErrNotSent}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.send.String(), bytes.NewReader(raw))
 	if err != nil {
-		return failAddress
+		return forwardFailure{failAddress, ports.ErrNotSent}
 	}
 	req.Header.Set(HeaderToken, l.m.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := l.rt.RoundTrip(req)
 	if err != nil {
-		return why(err)
+		// A dial that failed wrote nothing; a request that went out and
+		// lost its answer may have been taken.
+		switch f := why(err); {
+		case errors.Is(err, errStopped):
+			return forwardFailure{failNotHeld, ports.ErrNotSent}
+		case f == failAddress || f == failDial || f == failTLS || f == failPin:
+			return forwardFailure{f, ports.ErrNotSent}
+		default:
+			return forwardFailure{f, ports.ErrOutcomeUnknown}
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode))
+		f := failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode))
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			return forwardFailure{f, ports.ErrRefused}
+		}
+		return forwardFailure{f, ports.ErrOutcomeUnknown}
 	}
 	var took struct {
 		ID string `json:"message_id"`
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
-		return why(err)
+		return forwardFailure{why(err), ports.ErrOutcomeUnknown}
 	}
 	if json.Unmarshal(body, &took) != nil || took.ID == "" {
-		return failProtocol
+		return forwardFailure{failProtocol, ports.ErrOutcomeUnknown}
 	}
-	accepted(took.ID)
-	return nil
+	return accepted(took.ID)
 }
 
 // answers reads the mount user's remote inbox under the mount's tag while
