@@ -185,6 +185,10 @@ type Bus struct {
 	// journal is where conceptual errors and warnings are reported
 	// (docs/constitution.md#errors-and-alerts).
 	journal ports.Journal
+	// upstream holds the usable mounts' connections (holdMounts), and
+	// mountRefused the reason each unusable one was last journalled for.
+	upstream     ports.Upstream
+	mountRefused map[string]string
 	// staging is the undo log of the management write in progress (commit.go).
 	staging *staged
 	// creds is the face's credential index, bound at start (credentials.go).

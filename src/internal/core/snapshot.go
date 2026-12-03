@@ -261,6 +261,7 @@ func (b *Bus) Restore(s ports.Snapshot) error {
 		b.records[name] = r
 	}
 	b.warnInvalidMounts()
+	b.holdMounts()
 	for _, q := range s.Queues {
 		in := b.ensure(q.Name)
 		in.in, in.out = q.In, q.Out

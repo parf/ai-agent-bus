@@ -1,0 +1,196 @@
+package core
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/ports"
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+// S3: core tells the upstream exactly which mounts to hold, after checking
+// every mount rule again; the upstream connects to those and nothing else
+// (Plans/R1.0-Release/federation.md, A1 and A3).
+
+type fakeUpstream struct {
+	mu    sync.Mutex
+	holds [][]ports.Mount
+}
+
+func (f *fakeUpstream) Hold(ms []ports.Mount) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holds = append(f.holds, append([]ports.Mount{}, ms...))
+}
+
+func (f *fakeUpstream) State(string) ports.MountState { return ports.MountOffline }
+
+func (f *fakeUpstream) held(t *testing.T) []ports.Mount {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.holds) == 0 {
+		t.Fatal("the upstream was never told what to hold")
+	}
+	return f.holds[len(f.holds)-1]
+}
+
+func (f *fakeUpstream) every() []ports.Mount {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var all []ports.Mount
+	for _, h := range f.holds {
+		all = append(all, h...)
+	}
+	return all
+}
+
+func TestNoMountHoldsNothing(t *testing.T) {
+	b, _, _ := transferBus(t, "boss")
+	up := &fakeUpstream{}
+	b.Upstream(up)
+	if got := up.held(t); len(got) != 0 {
+		t.Fatalf("a bus with no mount holds %+v", got)
+	}
+}
+
+func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
+	b := mountBus(t)
+	up := &fakeUpstream{}
+	b.Upstream(up)
+	g := ports.Mount{Prefix: "g", Addr: mountAddr, Token: "sentinel-one"}
+	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
+		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g})
+	}
+	const pin = "sha256:" + "ab"
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"pin":"`+pin+`","aliases":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	g.Pin = pin
+	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
+		t.Fatalf("after the pin, held %+v, want %+v", got, []ports.Mount{g})
+	}
+	// A mount with no token yet is not held, and is no error.
+	if _, err := b.Register(protocol.Record{Name: "mount/h", Owner: "boss", Kind: protocol.KindService, Addr: "https://other.example:7777/", Proto: MountProtocol}); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
+		t.Fatalf("a mount with no token is held: %+v", got)
+	}
+	if _, err := b.SetSecret("mount/h", "boss", "MOUNT_TOKEN=sentinel-h"); err != nil {
+		t.Fatal(err)
+	}
+	h := ports.Mount{Prefix: "h", Addr: "https://other.example:7777", Token: "sentinel-h"}
+	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g, h}) {
+		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g, h})
+	}
+	inactive := protocol.StatusInactive
+	if _, err := b.Manage("boss", Management{Name: "mount/h", Status: &inactive}); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g}) {
+		t.Fatalf("an inactive mount is held: %+v", got)
+	}
+	if err := b.Unregister("mount/g", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if got := up.held(t); len(got) != 0 {
+		t.Fatalf("after its unregister, held %+v", got)
+	}
+}
+
+// A mount the rules do not allow is never held, whatever its record says, and
+// the journal names it and the rule once; no line repeats its token.
+func TestAMountThatBreaksARuleIsNeverHeld(t *testing.T) {
+	b := mountBus(t)
+	j := &reports{}
+	b.Journal(j)
+	up := &fakeUpstream{}
+	b.Upstream(up)
+	const value = "sentinel-unusable"
+	for _, c := range []struct{ name, addr, rule string }{
+		{"mount/w", "http://remote.example:7777", "not https://"},
+		{"mount/r@elsewhere", mountAddr, "names no mount prefix"},
+	} {
+		if _, err := b.Register(protocol.Record{Name: c.name, Owner: "boss", Kind: protocol.KindService, Addr: c.addr, Proto: MountProtocol}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.SetSecret(c.name, "boss", "MOUNT_TOKEN="+value); err != nil {
+			t.Fatal(err)
+		}
+		// Another change to a mount syncs again, and says nothing new.
+		if _, err := b.Configure(c.name, "boss", json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		j.mu.Lock()
+		for _, line := range j.lines {
+			if strings.Contains(line, c.name+" is not used as a mount") && strings.Contains(line, c.rule) {
+				n++
+			}
+		}
+		j.mu.Unlock()
+		if n != 1 {
+			t.Errorf("%s journalled %d times for %q, want once: %q", c.name, n, c.rule, j.lines)
+		}
+	}
+	for _, m := range up.every() {
+		if m.Token == value {
+			t.Errorf("an unusable mount was held: %+v", m)
+		}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, line := range j.lines {
+		if strings.Contains(line, value) {
+			t.Errorf("the journal repeats a mount's token: %q", line)
+		}
+	}
+}
+
+// A stored mount that breaks a rule loads (TestAStoredMountThatBreaksTheRulesStillLoads)
+// and is never held: a token in its Configuration goes nowhere, and the
+// startup warning is not said twice.
+func TestAStoredMountThatBreaksARuleIsNeverHeld(t *testing.T) {
+	b := mountBus(t)
+	for _, name := range []string{"mount/k", "mount/m"} {
+		if _, err := b.Register(protocol.Record{Name: name, Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: MountProtocol}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := b.Snapshot()
+	const value = "sentinel-in-store"
+	for i, r := range saved.Records {
+		switch r.Name {
+		case "mount/g":
+			saved.Records[i].Secret = "MOUNT_TOKEN=" + value + "\nOTHER=x"
+		case "mount/k":
+			saved.Records[i].Config = json.RawMessage(`{"MOUNT_TOKEN":"` + value + `"}`)
+		case "mount/m":
+			saved.Records[i].Secret = "MOUNT_TOKEN=" + value
+			saved.Records[i].Proto = "https"
+		}
+	}
+	fresh, j, up := New(), &reports{}, &fakeUpstream{}
+	fresh.Journal(j)
+	if err := fresh.Restore(saved); err != nil {
+		t.Fatal(err)
+	}
+	fresh.Upstream(up)
+	if got := up.held(t); len(got) != 0 {
+		t.Fatalf("stored mounts that break a rule are held: %+v", got)
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, line := range j.lines {
+		if strings.Contains(line, value) {
+			t.Errorf("the journal repeats a stored token: %q", line)
+		}
+		if strings.Contains(line, "is not used as a mount") {
+			t.Errorf("the startup warning is said again: %q", line)
+		}
+	}
+}

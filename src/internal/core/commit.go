@@ -278,6 +278,13 @@ func (b *Bus) commitTransfer(values map[string]ports.Credential, kv map[uint32][
 	if values == nil {
 		b.publishCredentials(s.creds)
 	}
+	// A committed change to a mount is what the upstream holds from now.
+	for name := range s.records {
+		if isMount(name) {
+			b.holdMounts()
+			break
+		}
+	}
 	return nil
 }
 

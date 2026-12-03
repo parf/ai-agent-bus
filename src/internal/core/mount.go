@@ -184,6 +184,117 @@ func (b *Bus) warnInvalidMounts() {
 	for _, name := range names {
 		if err := validMount(b.records[name]); err != nil {
 			b.report(ports.Warning, "stored record %s is not a valid mount: %v", name, err)
+			b.refusedMount(name, err)
 		}
 	}
+}
+
+// MountPinKey is where a mount's Configuration holds the remote's pinned
+// certificate fingerprint, sha256:<hex> as `agent-bus token --fingerprint`
+// prints it. Without one, the system's roots decide.
+const MountPinKey = "pin"
+
+// Upstream binds where the daemon's mounts are held, and holds the usable
+// ones at once.
+func (b *Bus) Upstream(u ports.Upstream) {
+	b.mu.Lock()
+	defer b.unlock()
+	b.upstream = u
+	b.holdMounts()
+}
+
+// holdMounts tells the upstream which mounts to hold: every usable one, in
+// name order, and nothing else. A mount is checked against every rule again
+// here, because a stored one may predate a rule: one that breaks any is never
+// held, and the journal names it and the rule once for each new reason.
+// Caller holds b.mu; the upstream never calls back.
+func (b *Bus) holdMounts() {
+	if b.upstream == nil {
+		return
+	}
+	var names []string
+	for name := range b.records {
+		if isMount(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	held, refused := []ports.Mount{}, map[string]bool{}
+	for _, name := range names {
+		r := b.records[name]
+		if r.Status == protocol.StatusInactive {
+			continue
+		}
+		m, ok, err := mountUse(r)
+		if err != nil {
+			refused[name] = true
+			if b.mountRefused[name] != err.Error() {
+				b.report(ports.Warning, "%s is not used as a mount: %v", name, err)
+				b.refusedMount(name, err)
+			}
+			continue
+		}
+		if ok {
+			held = append(held, m)
+		}
+	}
+	for name := range b.mountRefused {
+		if !refused[name] {
+			delete(b.mountRefused, name)
+		}
+	}
+	b.upstream.Hold(held)
+}
+
+func (b *Bus) refusedMount(name string, err error) {
+	if b.mountRefused == nil {
+		b.mountRefused = map[string]string{}
+	}
+	b.mountRefused[name] = err.Error()
+}
+
+// mountUse is what holding a mount takes from its record: every mount rule,
+// then a name whose instance is a usable prefix with no realm, an https://
+// address, a pin that is a string if there is one, and the token from the
+// Secret alone. A mount with no Secret yet is not held, and is no error.
+func mountUse(r protocol.Record) (ports.Mount, bool, error) {
+	if err := validMount(r); err != nil {
+		return ports.Mount{}, false, err
+	}
+	n, err := protocol.ParseName(r.Name)
+	if err != nil {
+		return ports.Mount{}, false, err
+	}
+	if p, err := protocol.ParseName(protocol.AgentPrefix + n.Local + ":x"); n.Realm != "" || err != nil || p.Mount != n.Local {
+		return ports.Mount{}, false, fmt.Errorf("%w: %s names no mount prefix; a mount is mount/<prefix>, with no realm", ErrKind, r.Name)
+	}
+	if !strings.HasPrefix(r.Addr, "https://") {
+		return ports.Mount{}, false, fmt.Errorf("%w: %s's address is not https://, and a mount's token goes over TLS only", ErrKind, r.Name)
+	}
+	pin := ""
+	if len(r.Config) > 0 {
+		var cfg map[string]json.RawMessage
+		if err := json.Unmarshal(r.Config, &cfg); err != nil {
+			return ports.Mount{}, false, fmt.Errorf("%w: %s's configuration is not an object", ErrConfig, r.Name)
+		}
+		if raw, ok := cfg[MountPinKey]; ok {
+			if err := json.Unmarshal(raw, &pin); err != nil {
+				return ports.Mount{}, false, fmt.Errorf("%w: %s's %s is not a string", ErrConfig, r.Name, MountPinKey)
+			}
+		}
+	}
+	token := ""
+	if r.Secret != "" {
+		vars, err := envfile.Parse([]byte(r.Secret))
+		if err != nil {
+			return ports.Mount{}, false, fmt.Errorf("%w: %w", ErrEnv, err)
+		}
+		for _, v := range vars {
+			token = v.Value // validMount: MOUNT_TOKEN is the only key; the last one applies
+		}
+	}
+	if token == "" {
+		return ports.Mount{}, false, nil
+	}
+	return ports.Mount{Prefix: n.Local, Addr: strings.TrimSuffix(r.Addr, "/"), Pin: pin, Token: token}, true, nil
 }
