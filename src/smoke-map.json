@@ -694,6 +694,7 @@
           "launchers/restart.test.ts",
           "launchers/sessions.test.ts",
           "mcp/rpc.test.ts",
+          "mcp/ask-ai-channel.test.ts",
           "launchers/local.test.ts",
           "launchers/held.test.ts",
           "launchers/review-settings.test.ts",

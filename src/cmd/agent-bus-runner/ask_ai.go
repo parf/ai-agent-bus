@@ -23,7 +23,7 @@ func (r *runner) askAIResult(ctx context.Context, e protocol.Envelope) askai.Res
 	if err != nil {
 		return askai.Failure(err.Error())
 	}
-	return r.askAI.Handle(ctx, req)
+	return r.askAI.Dispatch(ctx, req)
 }
 
 func (r *runner) answerAskAI(e protocol.Envelope) {

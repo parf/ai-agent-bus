@@ -502,7 +502,11 @@ test("a visitor who may see the runner but not manage it is told so once, and of
   for (const page of [`/runner-settings?name=${encodeURIComponent(A)}&key=hello`, `/runner-settings?name=${encodeURIComponent(A)}`]) {
     const t = await (await req(page, s)).text();
     expect(t).toContain('<p class="warn" role="alert" data-denied>Access denied: only the runner&#39;s Owner and Maintainers manage it.</p>');
-    for (const offered of ['action="/runner-control"', 'action="/runner-reload"', 'action="/runner-file"', 'action="/runner-instance"', "data-danger-zone", "<textarea"]) expect(t).not.toContain(offered);
+    for (const offered of ['action="/runner-control"', 'action="/runner-reload"', 'action="/runner-file"', 'action="/runner-instance"', "data-danger-zone"]) expect(t).not.toContain(offered);
+    // The shared Ask AI dialog has a textarea outside the runner settings.
+    const main = /<main\b[^>]*>[\s\S]*?<\/main>/.exec(t)?.[0];
+    expect(main).toContain("data-denied");
+    expect(main).not.toContain("<textarea");
     expect(t).not.toContain("rd105-file-sentinel");
     expect(t).not.toContain("rd105-bus-sentinel"); // the host's env stays the runner's
   }

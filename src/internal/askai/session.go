@@ -145,7 +145,7 @@ func (c *Controller) Close() {
 	}
 }
 
-func (c *Controller) Handle(ctx context.Context, req Request) Result {
+func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	if c == nil {
 		return Off()
 	}
