@@ -1,0 +1,172 @@
+package core
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+// A2 (Plans/R1.0-Release/federation.md#the-mount-record, RD204): every write
+// to mount/* needs the current daemon Owner. The record's own Owner, its
+// Maintainers, an ordinary User and an Agent never decide.
+
+const mountAddr = "https://remote.example:7777"
+
+// mountBus is a bus whose daemon Owner boss holds mount/g, with users ann
+// (ordinary), mia (a Maintainer of the mount) and nxt, and boss's agent
+// #helper, which maintains the mount through @owner. Without the gate, mia
+// and #helper would each manage it and write its private values.
+func mountBus(t *testing.T) *Bus {
+	t.Helper()
+	b, _, _ := transferBus(t, "boss")
+	for _, u := range []string{"ann", "mia", "nxt"} {
+		if _, err := b.SetUser("boss", protocol.User{Name: u, Status: protocol.StatusActive}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Register(protocol.Record{Name: "#helper", Owner: "boss"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Register(protocol.Record{Name: "mount/g", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+		t.Fatal(err)
+	}
+	maint := protocol.MaintainerList{"mia", "@owner"}
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Maintainers: &maint}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetSecret("mount/g", "boss", "MOUNT_TOKEN=sentinel-one"); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// mountWrites is every write a caller can attempt on an existing mount, by
+// name: register (a refresh), configure, secret, allow, maintainers, transfer
+// (to nxt) and unregister, in that order.
+func mountWrites(b *Bus, caller, name string) []struct {
+	verb string
+	err  error
+} {
+	maint := protocol.MaintainerList{caller}
+	allow := []string{"*"}
+	owner := "nxt"
+	writes := []struct {
+		verb string
+		do   func() error
+	}{
+		{"register", func() error {
+			_, err := b.Register(protocol.Record{Name: name, Owner: caller, Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"})
+			return err
+		}},
+		{"configure", func() error {
+			_, err := b.Configure(name, caller, json.RawMessage(`{"pin":"sha256/x"}`))
+			return err
+		}},
+		{"secret", func() error { _, err := b.SetSecret(name, caller, "MOUNT_TOKEN=sentinel-two"); return err }},
+		{"allow", func() error { _, err := b.Manage(caller, Management{Name: name, Allow: &allow}); return err }},
+		{"maintainers", func() error { _, err := b.Manage(caller, Management{Name: name, Maintainers: &maint}); return err }},
+		{"transfer", func() error { _, err := b.Manage(caller, Management{Name: name, Owner: &owner}); return err }},
+		{"unregister", func() error { return b.Unregister(name, caller) }},
+	}
+	out := make([]struct {
+		verb string
+		err  error
+	}, len(writes))
+	for i, w := range writes {
+		out[i].verb, out[i].err = w.verb, w.do()
+	}
+	return out
+}
+
+func mountRecord(b *Bus, name string) (protocol.Record, bool) {
+	b.mu.Lock()
+	defer b.unlock()
+	return b.record(name)
+}
+
+// refusedEverywhere asserts each write by caller is refused for want of
+// authority and leaves the mount exactly as it was.
+func refusedEverywhere(t *testing.T, b *Bus, caller, name string) {
+	t.Helper()
+	before, _ := mountRecord(b, name)
+	for _, w := range mountWrites(b, caller, name) {
+		if !errors.Is(w.err, ErrNotOwner) && !errors.Is(w.err, ErrUnknown) {
+			t.Errorf("%s %s %s: %v, want a refusal for want of authority", caller, w.verb, name, w.err)
+		}
+	}
+	if after, ok := mountRecord(b, name); !ok || !reflect.DeepEqual(before, after) {
+		t.Errorf("%s changed %s:\nbefore %+v\nafter  %+v", caller, name, before, after)
+	}
+}
+
+func TestOnlyTheDaemonOwnerChangesAMount(t *testing.T) {
+	b := mountBus(t)
+	for _, caller := range []string{"ann", "mia", "#helper"} {
+		refusedEverywhere(t, b, caller, "mount/g")
+		// Nor does any of them create one.
+		if _, err := b.Register(protocol.Record{Name: "mount/h", Owner: caller, Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); !errors.Is(err, ErrNotOwner) {
+			t.Errorf("%s registers mount/h: %v, want %v", caller, err, ErrNotOwner)
+		}
+		if _, ok := mountRecord(b, "mount/h"); ok {
+			t.Fatalf("%s created mount/h", caller)
+		}
+	}
+	// The daemon Owner does every one of them.
+	for _, w := range mountWrites(b, "boss", "mount/g") {
+		if w.err != nil {
+			t.Errorf("boss %s mount/g: %v", w.verb, w.err)
+		}
+	}
+	if _, ok := mountRecord(b, "mount/g"); ok {
+		t.Fatal("mount/g is still there after the daemon Owner unregistered it")
+	}
+}
+
+// After a daemon-Owner transfer the former Owner, still the record's Owner,
+// can no longer change a mount or read its token, and the new one can.
+func TestAMountFollowsTheDaemonOwnerNotTheRecordOwner(t *testing.T) {
+	b := mountBus(t)
+	if _, err := b.TransferDaemonOwner("boss", "nxt"); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := mountRecord(b, "mount/g"); r.Owner != "boss" {
+		t.Fatalf("mount/g's Owner is %q; the case needs the former daemon Owner to still own it", r.Owner)
+	}
+	refusedEverywhere(t, b, "boss", "mount/g")
+	if _, err := b.Secret("mount/g", "boss"); err == nil {
+		t.Error("the former daemon Owner still reads the mount's token")
+	}
+	if got, err := b.Secret("mount/g", "nxt"); err != nil || got != "MOUNT_TOKEN=sentinel-one" {
+		t.Errorf("the daemon Owner reads the mount's secret: %v", err)
+	}
+	if r, ok := b.Lookup("boss", "mount/g"); !ok {
+		t.Error("the former daemon Owner, still the record's Owner, no longer sees mount/g")
+	} else if r.CanManage || r.CanTransfer {
+		t.Errorf("mount/g tells its former daemon Owner it may manage %v or transfer %v", r.CanManage, r.CanTransfer)
+	}
+	for _, w := range mountWrites(b, "nxt", "mount/g") {
+		if w.err != nil {
+			t.Errorf("nxt %s mount/g: %v", w.verb, w.err)
+		}
+	}
+}
+
+// Configuring a missing mount creates nothing, for anybody, the daemon Owner
+// included: a mount is registered, and the name stays free to register.
+func TestConfiguringAMissingMountCreatesNothing(t *testing.T) {
+	b := mountBus(t)
+	for _, caller := range []string{"ann", "mia", "#helper", "boss"} {
+		if _, err := b.Configure("mount/x", caller, json.RawMessage(`{"pin":"sha256/x"}`)); !errors.Is(err, ErrUnknown) {
+			t.Errorf("%s configures a missing mount/x: %v, want %v", caller, err, ErrUnknown)
+		}
+		if r, ok := mountRecord(b, "mount/x"); ok {
+			t.Fatalf("%s's configure created %+v", caller, r)
+		}
+	}
+	if _, err := b.Register(protocol.Record{Name: "mount/x", Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+		t.Errorf("the daemon Owner registers mount/x after the attempts: %v", err)
+	}
+}

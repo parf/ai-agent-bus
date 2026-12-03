@@ -243,8 +243,12 @@ func (b *Bus) normalizeAllowTerms(in []string, r protocol.Record, checkReference
 
 // manages includes the daemon Owner's accepted node-wide management override.
 // It is deliberately separate from resourceManages: root management does not
-// turn an empty ACL into message access.
+// turn an empty ACL into message access. A mount is managed by the daemon
+// Owner alone (mountGate).
 func (b *Bus) manages(caller string, r protocol.Record) bool {
+	if isMount(r.Name) {
+		return b.mountGate(caller, r) == nil
+	}
 	return r.Name != DaemonAgent && ((caller == b.admin) || b.resourceManages(caller, r))
 }
 
@@ -780,7 +784,7 @@ func (b *Bus) visible(caller string, r protocol.Record) protocol.Record {
 		r.RouteAllowed = &allowed
 	}
 	r.CanManage = b.manages(caller, r)
-	r.CanTransfer = caller == r.Owner || caller == b.admin
+	r.CanTransfer = (caller == r.Owner || caller == b.admin) && b.mountGate(caller, r) == nil
 	return r
 }
 

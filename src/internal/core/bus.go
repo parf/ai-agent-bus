@@ -554,9 +554,14 @@ func (b *Bus) answer(caller string, r protocol.Record) protocol.Record {
 }
 
 // mayWritePrivate is who sets them: the record's Owner and Maintainers, and
-// nobody else — not the Agent itself, not the daemon Owner by office.
+// nobody else — not the Agent itself, not the daemon Owner by office. A mount
+// is the one record whose private values are the office's.
 // Caller holds b.mu.
 func (b *Bus) mayWritePrivate(caller string, r protocol.Record) bool {
+	// A mount's are the daemon Owner's, and nobody else's (mountGate).
+	if isMount(r.Name) {
+		return b.mountGate(caller, r) == nil
+	}
 	return r.Name != DaemonAgent && (caller == r.Owner || b.maintains(caller, r))
 }
 
@@ -679,6 +684,9 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 			return protocol.Record{}, err
 		}
 		r.Owner = owner
+	}
+	if err := b.mountGate(caller, r); err != nil {
+		return protocol.Record{}, err
 	}
 	_, existed := b.records[name]
 	if createOnly && existed {
@@ -915,6 +923,11 @@ func (b *Bus) Configure(name, caller string, cfg json.RawMessage) (protocol.Reco
 	// reserved, so this is no way to create over it either.
 	if known && !b.live(r) {
 		return protocol.Record{}, fmt.Errorf("%w: %s", ErrUnknown, n)
+	}
+	if !known && isMount(n) {
+		// Creating a mount is registering it, which is the daemon Owner's:
+		// configuring a missing one creates nothing, for anybody.
+		return protocol.Record{}, fmt.Errorf("%w: %s; a mount is registered by the daemon Owner, never created by configuring it", ErrUnknown, n)
 	}
 	if !known {
 		// Creating here obeys what creating anywhere else obeys. This is a
