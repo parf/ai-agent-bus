@@ -289,6 +289,15 @@ func DiscoverClientSocket(hasToken bool) (string, error) {
 	return discoverSocket(SocketDirs(runtime.GOOS, os.Getenv, uid), account, hasToken, uid)
 }
 
+// AccountSocket is the account's own socket among dirs, found as a client
+// without a token finds it: the first admitted, listening user-<account>.sock.
+func AccountSocket(dirs []SocketDir, account string, uid int) (string, error) {
+	if account == "" {
+		return "", errors.New("no account name")
+	}
+	return discoverSocket(dirs, account, false, uid)
+}
+
 // ClientSocket retains the path-only form for callers inspecting a path.
 // Callers sending credentials must use discovery's error-returning form.
 func ClientSocket() string { return ClientSocketFor(os.Getenv("AGENT_BUS_TOKEN") != "") }

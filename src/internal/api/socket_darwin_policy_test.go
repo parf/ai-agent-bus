@@ -246,3 +246,35 @@ func TestDarwinUserTempDirIsAdmittedBeforeUse(t *testing.T) {
 		t.Error("a missing getconf answer was admitted")
 	}
 }
+
+// Ask AI's launcher finds the person's own socket as a tokenless client on a
+// Mac: the installed directory, then the private temporary one; never the
+// shared bus.sock.
+func TestAccountSocketFindsTheMacLayoutWithoutAToken(t *testing.T) {
+	base := shortSocketDir(t)
+	dir := filepath.Join(base, "agent-bus")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := listenTestUnix(t, filepath.Join(dir, "bus.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { shared.Close() })
+	dirs := socketDirs("darwin", func(string) string { return "" }, os.Getuid(), func() (string, error) { return base, nil })
+	if len(dirs) != 2 || dirs[0].Path != darwinRuntimeDir || dirs[1].Path != dir {
+		t.Fatalf("Mac socket directories = %+v", dirs)
+	}
+	dirs[0].Path = filepath.Join(base, "absent-installation")
+	if got, err := AccountSocket(dirs, "tester", os.Getuid()); err == nil {
+		t.Fatalf("without the account's own socket, discovery chose %q", got)
+	}
+	own, err := listenTestUnix(t, filepath.Join(dir, "user-tester.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { own.Close() })
+	if got, err := AccountSocket(dirs, "tester", os.Getuid()); got != filepath.Join(dir, "user-tester.sock") || err != nil {
+		t.Fatalf("account socket = %q, %v", got, err)
+	}
+}
