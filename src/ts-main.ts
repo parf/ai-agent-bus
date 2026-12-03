@@ -13,6 +13,7 @@ if (process.argv.length === 3 && process.argv[2] === "--version") {
 const parts: Record<string, () => Promise<unknown>> = {
   "agent-bus-mcp": () => import("./mcp/server.ts"),
   "agent-bus-web": async () => (await import("./web/server.ts")).main(),
+  "agent-bus-admin-mcp": async () => (await import("./mcp/admin-mcp.ts")).main(),
   "agent-bus-launcher": () => import("./launchers/launcher.ts"),
 };
 

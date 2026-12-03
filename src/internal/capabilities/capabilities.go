@@ -183,5 +183,6 @@ func (l List) Diff(kind string, core []string) []string {
 
 // The faces leg: the Web Face's own test (src/web/test/capabilities.test.ts)
 // checks that every capability it offers has a form, and that each form's
-// danger zone matches Destructive. TODO(AM2): every AI-offered capability has
-// an MCP tool (Plans/R1.1/TODO.md#admin-mcp).
+// danger zone matches Destructive. The admin MCP's (src/mcp/admin-mcp.test.ts)
+// checks that every AI-offered read capability is a tool; TODO(AM3): every
+// AI-offered capability has a tool (Plans/R1.1/TODO.md#admin-mcp).
