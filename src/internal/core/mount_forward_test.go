@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -575,6 +576,77 @@ func TestATerminalReplyEndsTheCall(t *testing.T) {
 				t.Errorf("the duplicate is not counted: %v", j.lines)
 			}
 		})
+	}
+}
+
+// The remote's id must be one, at most 64 bytes of lower-case hex, and
+// not one already waiting; otherwise nothing is recorded or overwritten,
+// and the caller hears the remote may have taken it.
+func TestARemoteIDMustBeOneAndUnique(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	id := "NOT-HEX"
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		return accepted(id)
+	}
+	for _, bad := range []string{"NOT-HEX", strings.Repeat("a", 65), ""} {
+		id = bad
+		if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "the remote's id for it is not one") {
+			t.Errorf("id %q: %v", bad, err)
+		}
+	}
+	id = strings.Repeat("a", 64)
+	first, err := b.Send(call("30s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already waiting") {
+		t.Errorf("a second call under one id: %v", err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: id, Body: "pong"})
+	if got, ok := taken(b, "ann", "t", callerTag); !ok || got.Re != first.ID {
+		t.Errorf("the answer under the id: %+v (%v), want the first call's", got, ok)
+	}
+}
+
+// Each call waiting for an answer takes its slot before anything is
+// sent, so two at the bound do not both pass; a failed one gives it back.
+func TestCallsAtTheBoundTakeOneSlotEach(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	b.mu.Lock()
+	b.forwards = map[string]map[string]*forwarded{"g": {}}
+	for i := 0; i < maxForwarded-1; i++ {
+		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
+	}
+	b.mu.Unlock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		switch n := calls.Add(1); n {
+		case 1:
+			return errors.New("offline")
+		case 2:
+			close(entered)
+			<-release
+			return accepted("1")
+		default:
+			return accepted(fmt.Sprintf("%x", 100+n))
+		}
+	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrUpstream) {
+		t.Fatalf("the failing call: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Send(call("30s"))
+		done <- err
+	}()
+	<-entered
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) {
+		t.Errorf("a second call at the bound while the first is on its way: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Errorf("the call that took the last slot: %v", err)
 	}
 }
 

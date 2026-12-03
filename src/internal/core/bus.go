@@ -194,14 +194,15 @@ type Bus struct {
 	mountRefused map[string]string
 	held         map[string]ports.Mount
 	// forwards are the messages each mount carried that wait for an answer,
-	// by prefix and the remote's id for them (forward.go). They live in
-	// memory only: after a restart a late answer answers nothing. mounted
-	// counts the incarnations holdMounts gives the mounts it holds
-	// (ports.Mount.Inc).
-	forwards  map[string]map[string]*forwarded
-	mounted   uint64
-	listed    map[string]map[string]int
-	mountSaid map[string]map[string]bool
+	// by prefix and the remote's id for them, and forwarding how many more
+	// are on their way there (forward.go). They live in memory only: after a
+	// restart a late answer answers nothing. mounted counts the incarnations
+	// holdMounts gives the mounts it holds (ports.Mount.Inc).
+	forwards   map[string]map[string]*forwarded
+	forwarding map[string]int
+	mounted    uint64
+	listed     map[string]map[string]int
+	mountSaid  map[string]map[string]bool
 	// staging is the undo log of the management write in progress (commit.go).
 	staging *staged
 	// creds is the face's credential index, bound at start (credentials.go).

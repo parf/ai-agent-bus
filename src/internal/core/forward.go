@@ -21,16 +21,19 @@ const (
 	// way back: the remote's deadline is the local one less this, so the
 	// remote's last answer still reaches the caller in time.
 	forwardMargin = time.Second
-	// maxForwarded bounds the messages one mount holds open for an answer;
-	// past it a call is refused, never forgotten.
+	// maxForwarded bounds the messages one mount holds open for an answer,
+	// those on their way included; past it a call is refused, never
+	// forgotten.
 	maxForwarded = 1000
+	// maxRemoteID is the longest remote message id a forward is recorded by.
+	maxRemoteID = 64
 )
 
 // outbound is what sendHere hands send to forward once the lock is let go:
 // the mount as held, incarnation included, and its upstream; the message for
 // the remote; the mounted record and the caller, each with its record ID,
-// and the caller's own route; and the caller's deadline, zero for a message
-// that waits for nothing.
+// and the caller's own route; the caller's deadline, zero for a message that
+// waits for nothing; and whether a slot was taken for its answer.
 type outbound struct {
 	up       ports.Upstream
 	m        ports.Mount
@@ -41,6 +44,7 @@ type outbound struct {
 	callerID uint32
 	route    protocol.ReplyTo
 	until    time.Time
+	slot     bool
 }
 
 // forwarded is one message a mount carried that waits for an answer: the
@@ -72,7 +76,9 @@ func unknown(prefix, why string) error {
 // forwards. The remote hears the remote name, the body or ask, the topic and
 // the ttl; never the caller's name, its message id or its tag. An answer
 // comes back only to the caller, so a reply_to naming anyone else is refused,
-// and so are a receipt and a re, which would name this bus's messages.
+// and so are a receipt and a re, which would name this bus's messages. A
+// message that waits for an answer takes its slot now, before anything is
+// sent; forward gives it back.
 func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, error) {
 	prefix := mountPrefix(rec.Name)
 	if e.Receipt != "" || e.Re != "" {
@@ -113,12 +119,21 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 		route: route,
 		until: e.Deadline,
 	}
-	if !e.Deadline.IsZero() {
-		b.pruneForwarded(prefix, time.Now())
-		if len(b.forwards[prefix]) >= maxForwarded {
-			return nil, fmt.Errorf("%w: mount %s holds %d calls waiting for an answer; nothing was sent", ErrFull, prefix, maxForwarded)
-		}
+	if e.Deadline.IsZero() {
+		return out, nil
 	}
+	if time.Until(e.Deadline) <= forwardMargin {
+		return nil, notSent(prefix, fmt.Sprintf("too little time left: it keeps %s of a wait for the way back", forwardMargin))
+	}
+	b.pruneForwarded(prefix, time.Now())
+	if len(b.forwards[prefix])+b.forwarding[prefix] >= maxForwarded {
+		return nil, fmt.Errorf("%w: mount %s holds %d calls waiting for an answer; nothing was sent", ErrFull, prefix, maxForwarded)
+	}
+	if b.forwarding == nil {
+		b.forwarding = map[string]int{}
+	}
+	b.forwarding[prefix]++
+	out.slot = true
 	return out, nil
 }
 
@@ -129,6 +144,13 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 // handed on, and only while the mount is still held as it was.
 func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, error) {
 	prefix := out.m.Prefix
+	defer func() {
+		if out.slot {
+			b.mu.Lock()
+			b.forwarding[prefix]--
+			b.unlock()
+		}
+	}()
 	ctx, cancel := context.Background(), context.CancelFunc(func() {})
 	if !out.until.IsZero() {
 		wait := time.Until(out.until) - forwardMargin
@@ -158,18 +180,25 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 
 // forwardedAs records that the remote took e as id, when e waits for an
 // answer, and holds that answer for the caller's own filtered reader as a
-// local one would be (reserve). It refuses a mount no longer held as the
-// message went through it, or whose record now names another: an answer
-// through it could not be told apart from another's, so nothing is recorded,
-// and the caller hears the remote may have taken it. Caller holds b.mu.
+// local one would be (reserve). It refuses an id that is no remote message
+// id, or one already waiting, and a mount no longer held as the message
+// went through it, or whose record now names another: none of these can be
+// told apart from another's answer, so none is recorded, and the caller hears
+// the remote may have taken it. Caller holds b.mu.
 func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
-	if out.until.IsZero() || id == "" {
+	if out.until.IsZero() {
 		return nil
 	}
 	prefix := out.m.Prefix
 	switch {
+	case !remoteID(id):
+		b.warnRepeated("mount %s's remote took a message under an id that is not one: its answer would answer nothing", prefix)
+		return unknown(prefix, "the remote's id for it is not one")
 	case b.held[prefix] != out.m || b.records[out.to].ID != out.toID:
 		return unknown(prefix, "it changed while the message was on its way")
+	case b.forwards[prefix][id] != nil:
+		b.warnRepeated("mount %s's remote took two messages under one id: the second answer would answer the first", prefix)
+		return unknown(prefix, "the remote's id for it is already waiting")
 	}
 	if b.forwards == nil {
 		b.forwards = map[string]map[string]*forwarded{}
@@ -180,6 +209,20 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 	b.forwards[prefix][id] = &forwarded{m: out.m, id: e.ID, to: out.to, toID: out.toID, caller: out.caller, callerID: out.callerID, route: out.route, until: out.until}
 	b.reserve(e)
 	return nil
+}
+
+// remoteID says whether id is a message id as this protocol writes one:
+// lower-case hex, no longer than maxRemoteID.
+func remoteID(id string) bool {
+	if id == "" || len(id) > maxRemoteID {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // pruneForwarded forgets the messages of a mount whose caller's deadline has
