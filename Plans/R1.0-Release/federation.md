@@ -40,7 +40,7 @@
 - **Shown:** remote agents and queues. Remote users and groups are not listed yet, because a user record must be its own User's and a group's name takes no prefix ([FUTURE](FUTURE.md#mounted-users-and-groups)). Services, pub/subs and resources are not mounted. The journal says what a listing creates and what it leaves out, by kind and count.
 - **Offline:** a mounted record shows `readers` 0 whenever its mount cannot vouch for it: the connection is down, the listing no longer names it, or the mount is invalid or gone. The mount record's own state goes to the journal only.
 - **Limits:** the mount's Configuration bounds its listing, each key a positive whole number the daemon Owner may raise: `max_rows` records in one listing (1000), `max_descr` bytes of one description (1024), `max_records` mounted records, departed ones included (1000), and `max_listing_bytes` of one listing (8 MiB). A listing over any of them, one that is not a single JSON array, or one that names a remote record twice, is refused whole and journalled by count.
-- **Host:** a mount's host is written in ASCII, `xn--…` for an internationalized name; any other is refused.
+- **Host:** a mount's host is written in ASCII, `xn--…` for an internationalized name; any other is refused, as is a scoped IPv6 address with a `%zone`.
 - **References:** a mounted name takes no grant, group membership or maintenance: it is a target and never a local caller, so any of them would mean nothing.
 - **Backups:** a record export leaves mounted records out, and the journal says how many; the mount's listing brings them back, and an import refuses one.
 

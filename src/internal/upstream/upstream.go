@@ -147,7 +147,7 @@ func timedOut(err error) bool {
 // refused here too, and never dialled.
 func target(addr string) (*url.URL, string, error) {
 	u, err := url.Parse(addr)
-	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") || !ascii(u.Hostname()) {
+	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") || !ascii(u.Hostname()) || strings.Contains(u.Hostname(), "%") {
 		return nil, "", failAddress
 	}
 	port := u.Port()

@@ -656,6 +656,9 @@ func TestANonASCIIHostIsRefused(t *testing.T) {
 	if _, _, err := target("https://bücher.example:7777"); err != failAddress {
 		t.Errorf("a non-ASCII host: %v, want %q", err, failAddress)
 	}
+	if _, _, err := target("https://[fe80::1%25eth0]:7777"); err != failAddress {
+		t.Errorf("a scoped IPv6 host: %v, want %q", err, failAddress)
+	}
 	if _, hostport, err := target("https://xn--bcher-kva.example:7777/bus"); err != nil || hostport != "xn--bcher-kva.example:7777" {
 		t.Errorf("its ASCII form: %q, %v", hostport, err)
 	}

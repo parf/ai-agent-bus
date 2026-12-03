@@ -169,6 +169,8 @@ func TestAMountThatBreaksARuleIsNeverHeld(t *testing.T) {
 		// net/http dials an internationalized host as xn--…, never the host
 		// the upstream would allow: it is refused here, and says how to write it.
 		{"mount/i", "https://bücher.example:7777", "write the host in ASCII (xn--"},
+		// A zone names an interface of this host, not a remote one.
+		{"mount/z", "https://[fe80::1%25eth0]:7777", "names a scoped IPv6 address: write it without its %zone"},
 	} {
 		if _, err := b.Register(protocol.Record{Name: c.name, Owner: "boss", Kind: protocol.KindService, Addr: c.addr, Proto: MountProtocol}); err != nil {
 			t.Fatal(err)

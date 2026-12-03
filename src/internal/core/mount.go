@@ -295,6 +295,8 @@ func mountURL(addr string) error {
 		return errors.New("carries a query or fragment")
 	case !asciiOnly(u.Hostname()):
 		return errors.New("names a host that is not ASCII: write the host in ASCII (xn--…)")
+	case strings.Contains(u.Hostname(), "%"):
+		return errors.New("names a scoped IPv6 address: write it without its %zone")
 	}
 	return nil
 }
