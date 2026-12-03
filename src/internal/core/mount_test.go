@@ -97,6 +97,11 @@ func refusedEverywhere(t *testing.T, b *Bus, caller, name string) {
 		if !errors.Is(w.err, ErrNotOwner) && !errors.Is(w.err, ErrUnknown) {
 			t.Errorf("%s %s %s: %v, want a refusal for want of authority", caller, w.verb, name, w.err)
 		}
+		// A refusal that says why names the rule that decides, not the
+		// record's Owner, who does not.
+		if errors.Is(w.err, ErrNotOwner) && !strings.Contains(w.err.Error(), "only the daemon Owner changes one") {
+			t.Errorf("%s %s %s is told %q, want the daemon-Owner rule", caller, w.verb, name, w.err)
+		}
 	}
 	if after, ok := mountRecord(b, name); !ok || !reflect.DeepEqual(before, after) {
 		t.Errorf("%s changed %s:\nbefore %+v\nafter  %+v", caller, name, before, after)
@@ -137,8 +142,11 @@ func TestAMountFollowsTheDaemonOwnerNotTheRecordOwner(t *testing.T) {
 		t.Fatalf("mount/g's Owner is %q; the case needs the former daemon Owner to still own it", r.Owner)
 	}
 	refusedEverywhere(t, b, "boss", "mount/g")
-	if _, err := b.Secret("mount/g", "boss"); err == nil {
-		t.Error("the former daemon Owner still reads the mount's token")
+	if _, err := b.Secret("mount/g", "boss"); !errors.Is(err, ErrPrivate) || !strings.Contains(err.Error(), "only the daemon Owner reads its secret") {
+		t.Errorf("the former daemon Owner reads the mount's token: %v, want the daemon-Owner rule", err)
+	}
+	if _, err := b.Config("mount/g", "boss"); !errors.Is(err, ErrPrivate) || !strings.Contains(err.Error(), "only the daemon Owner reads its configuration") {
+		t.Errorf("the former daemon Owner reads the mount's configuration: %v, want the daemon-Owner rule", err)
 	}
 	if got, err := b.Secret("mount/g", "nxt"); err != nil || got != "MOUNT_TOKEN=sentinel-one" {
 		t.Errorf("the daemon Owner reads the mount's secret: %v", err)

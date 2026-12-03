@@ -28,6 +28,9 @@ func (b *Bus) Unregister(name, caller string) error {
 		return fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
 	if !b.manages(who, r) {
+		if err := b.mountGate(who, r); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w: %s", ErrNotOwner, n)
 	}
 	// A Group is retired by emptying it, never removed: its name is what

@@ -607,6 +607,9 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		if !b.canSee(who, r) {
 			return protocol.Record{}, ErrUnknown
 		}
+		if err := b.mountGate(who, r); err != nil {
+			return protocol.Record{}, err
+		}
 		return protocol.Record{}, ErrNotOwner
 	}
 	// Deltas are resolved here, against the record as the write finds it,

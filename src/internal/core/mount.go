@@ -41,6 +41,12 @@ func (b *Bus) mountGate(caller string, r protocol.Record) error {
 	return fmt.Errorf("%w: %s is a mount, and only the daemon Owner changes one", ErrNotOwner, r.Name)
 }
 
+// mountReadRefusal is what a caller who may not read a mount's private values
+// is told: the daemon-Owner rule, never the record's Owner or Maintainers.
+func mountReadRefusal(name, what string) error {
+	return fmt.Errorf("%w: %s is a mount, and only the daemon Owner reads its %s", ErrPrivate, name, what)
+}
+
 // MountProtocol is a mount record's protocol: the remote is another bus.
 const MountProtocol = "agent-bus"
 

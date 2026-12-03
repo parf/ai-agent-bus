@@ -956,7 +956,11 @@ func (b *Bus) Configure(name, caller string, cfg json.RawMessage) (protocol.Reco
 			return protocol.Record{}, err
 		}
 	} else if !b.mayWritePrivate(who, r) {
-		// Writing is the Owner's and the Maintainers' (see mayWritePrivate).
+		// Writing is the Owner's and the Maintainers' (see mayWritePrivate),
+		// and a mount's the daemon Owner's, which is what its refusal says.
+		if err := b.mountGate(who, r); err != nil {
+			return protocol.Record{}, err
+		}
 		return protocol.Record{}, fmt.Errorf("%w: %s is %s's", ErrNotOwner, n, r.Owner)
 	}
 	if isMount(n) {
@@ -1004,6 +1008,9 @@ func (b *Bus) Config(name, caller string) (json.RawMessage, error) {
 	}
 	// The bus setup is the daemon Owner's to read, as to write (configureBus).
 	if !b.mayReadPrivate(who, r) && !(n == DaemonAgent && who == b.admin) {
+		if isMount(n) {
+			return nil, mountReadRefusal(n, "configuration")
+		}
 		return nil, fmt.Errorf("%w: only %s may read it", ErrPrivate, n)
 	}
 	return r.Config, nil
@@ -1044,6 +1051,9 @@ func (b *Bus) SetSecret(name, caller, secret string) (protocol.Record, error) {
 	// Writing is the Owner's and the Maintainers', exactly as a configuration
 	// is: a credential is not something any caller may overwrite.
 	if !b.mayWritePrivate(who, r) {
+		if err := b.mountGate(who, r); err != nil {
+			return protocol.Record{}, err
+		}
 		return protocol.Record{}, fmt.Errorf("%w: %s is %s's", ErrNotOwner, n, r.Owner)
 	}
 	if isMount(n) {
@@ -1087,6 +1097,9 @@ func (b *Bus) Secret(name, caller string) (string, error) {
 		return "", fmt.Errorf("%w: %s is %s", ErrSecret, n, r.Kind)
 	}
 	if !b.mayReadPrivate(who, r) {
+		if isMount(n) {
+			return "", mountReadRefusal(n, "secret")
+		}
 		return "", fmt.Errorf("%w: only its Owner and Maintainers may read %s's secret", ErrPrivate, n)
 	}
 	if r.Secret == "" {
