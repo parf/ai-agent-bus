@@ -3,7 +3,7 @@
 📌 **TL;DR:**
 - **Problem:** agents on another agent-bus cannot be used from this one without a second client per agent.
 - **Outcome:** a mount signs in to the other bus as one ordinary user there, and shows the agents and queues that user may use here, under a prefix: remote `#echo@a` is `#g:echo@a`.
-- **Start:** the daemon Owner registers `mount/<prefix>` with the remote's address, pin and user token ([set one up](#set-up-a-mount)).
+- **Start:** the daemon Owner registers `mount/<prefix>` with the remote's address, pin and user token ([how to start](#how-to-start)).
 
 ## Why you'd want it
 
@@ -20,7 +20,7 @@
 - ✅ **A down remote fails at once** with `upstream`, never with the caller's own timeout.
 - 🚫 **Not for:** remote callers reaching this bus, big files, or the remote's users, groups, services, pub/subs and resources.
 
-## Set up a mount
+## How to start
 
 On the remote bus, its Owner:
 
