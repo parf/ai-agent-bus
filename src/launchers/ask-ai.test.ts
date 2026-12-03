@@ -363,7 +363,8 @@ if (args[0] === "login") process.exit(process.env.TEST_LOGGED_OUT ? 1 : 0);
 if (args[0] === "app-server") {
   const config = args.filter((a, i) => args[i - 1] === "-c");
   writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
-    proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null }));
+    proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null,
+    noProxy: [process.env.NO_PROXY ?? null, process.env.no_proxy ?? null] }));
   const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
   const clients = new Set();
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
@@ -403,7 +404,8 @@ if (args[0] === "auth") { console.log(process.env.TEST_LOGGED_OUT ? "[]" : JSON.
 if (args[0] === "serve") {
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
   writeFileSync(dir + "/server.json", JSON.stringify({ askAI: config.mcp?.servers?.["ask-ai"] ?? null,
-    proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null }));
+    proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null,
+    noProxy: [process.env.NO_PROXY ?? null, process.env.no_proxy ?? null] }));
   const session = { id: "ses_fromopencode", title: null, directory: process.cwd(), location: { directory: process.cwd() } };
   const streams = new Set(), encoder = new TextEncoder();
   let seq = 0;
@@ -440,7 +442,7 @@ if (args[0] === "serve") {
 
 // One launcher run of a runtime with its stand-in: with a bridge, the runner's
 // end of it; without, an ordinary start that ends at once.
-async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: string, opts: { bridge: boolean; loggedOut?: boolean }) {
+async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: string, opts: { bridge: boolean; loggedOut?: boolean; proxy?: boolean }) {
   mkdirSync(join(dir, "work"), { recursive: true });
   const bridge = join(dir, "bridge.sock");
   const listener = createServer();
@@ -451,6 +453,8 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && !/_proxy$/i.test(k))) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "" });
+  // A person behind a proxy, with loopback not among their own exceptions.
+  if (opts.proxy) Object.assign(env, { HTTPS_PROXY: "http://proxy.invalid:3128", NO_PROXY: "corp.example,.internal" });
   if (opts.bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
   else writeFileSync(join(dir, "done"), "");
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
@@ -496,6 +500,8 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       }
       expect(server.proposal).toBe(true);
       expect(server.bridge).toBeNull();
+      // With no proxy set, the launcher adds no proxy exception of its own.
+      expect(server.noProxy).toEqual([null, null]);
 
       const out = await runtimeRun(runtime, join(dir, "out"), bus.addr, { bridge: true, loggedOut: true });
       try { expect(await out.next()).toMatchObject({ kind: "unavailable", login: "Sign-in required" }); }
@@ -509,4 +515,21 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       expect(ordinary.proposal).toBe(false);
     } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
   }, 90_000);
+}
+
+for (const runtime of ["codex", "opencode"] as const) {
+  test(`ab-${runtime}'s proposal tool reaches the launcher past the person's proxy, keeping their own exceptions`, async () => {
+    mkdirSync(scratch, { recursive: true });
+    const dir = mkdtempSync(join(scratch, runtime + "-proxy-"));
+    const bus = scratchBus();
+    try {
+      const r = await runtimeRun(runtime, dir, bus.addr, { bridge: true, proxy: true });
+      try { expect(await r.next()).toMatchObject({ kind: "ready" }); }
+      finally { expect(await r.finish()).toBe(0); }
+      const server = await r.server();
+      const merged = "corp.example,.internal,127.0.0.1,localhost";
+      expect(server.noProxy).toEqual([merged, merged]);
+      if (runtime === "codex") expect(server.askAI[0]).toContain('env_vars=["ASK_AI_PROPOSAL_URL","ASK_AI_PROPOSAL_AUTH","NO_PROXY","no_proxy"]');
+    } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  }, 60_000);
 }
