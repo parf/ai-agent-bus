@@ -126,6 +126,8 @@ type link struct {
 	cancel context.CancelFunc
 	rt     *http.Transport
 	online atomic.Bool
+	// wake asks the probe to run now rather than at its next turn (down).
+	wake chan struct{}
 	// conns are the connections this mount dialled and has not closed; a
 	// stopped link dials no more. you is the mount's user's remote name,
 	// once a call has needed it (Upstream.you).
@@ -146,6 +148,17 @@ func (l *link) stop() {
 	l.mu.Unlock()
 	for c := range conns {
 		c.Conn.Close()
+	}
+}
+
+// down marks the link offline at once and wakes its probe, which then says
+// whether it is: once a call could not reach the remote, the next ones fail
+// at once rather than until the next probe.
+func (l *link) down() {
+	l.online.Store(false)
+	select {
+	case l.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -347,7 +360,7 @@ func (u *Upstream) Close() {
 }
 
 func (u *Upstream) start(m ports.Mount) *link {
-	l := &link{m: m, timeout: u.opt.Timeout, tag: newTag()}
+	l := &link{m: m, timeout: u.opt.Timeout, tag: newTag(), wake: make(chan struct{}, 1)}
 	l.life, l.cancel = context.WithCancel(context.Background())
 	if base, hostport, err := target(m.Addr); err == nil {
 		l.probe, l.send, l.consume, l.base = base.JoinPath(probePath), base.JoinPath(sendPath), base.JoinPath(consumePath), base
@@ -394,8 +407,10 @@ func newTag() string {
 
 // run probes a mount until it is stopped: every Every while it answers, and
 // after a failure again with backoff. The journal hears each change between
-// online and offline, with the failure's category alone.
-// Its connections are stop's to close, a dial in progress included (dial).
+// online and offline, with the failure's category alone; a call that marked
+// the link down (down) wakes it, and the journal hears only what the probe
+// then finds. Its connections are stop's to close, a dial in progress
+// included (dial).
 func (u *Upstream) run(l *link) {
 	defer l.online.Store(false)
 	ctx := l.life
@@ -404,7 +419,7 @@ func (u *Upstream) run(l *link) {
 		<-ctx.Done()
 		return
 	}
-	wait, said := u.opt.MinWait, failure("")
+	wait, said, shown := u.opt.MinWait, failure(""), false
 	for {
 		listing, f := u.probe(ctx, l)
 		if ctx.Err() != nil {
@@ -412,6 +427,7 @@ func (u *Upstream) run(l *link) {
 		}
 		if f != "" {
 			l.online.Store(false)
+			shown = false
 			// The next attempt dials anew rather than reusing what failed.
 			l.rt.CloseIdleConnections()
 			if f != said {
@@ -424,15 +440,16 @@ func (u *Upstream) run(l *link) {
 			wait = backoff(wait, u.opt.MaxWait)
 			continue
 		}
-		if !l.online.Swap(true) {
+		l.online.Store(true)
+		if !shown {
 			u.report(ports.Warning, fmt.Sprintf("mount %s is online", l.m.Prefix))
-			said = ""
+			said, shown = "", true
 		}
 		if u.opt.Listed != nil {
 			u.opt.Listed(l.m, listing)
 		}
 		wait = u.opt.MinWait
-		if !sleep(ctx, u.opt.Every) {
+		if !l.sleep(ctx, u.opt.Every) {
 			return
 		}
 	}
@@ -649,6 +666,13 @@ func (u *Upstream) call(ctx context.Context, m ports.Mount, method, path string,
 	}
 	resp, err := l.rt.RoundTrip(req)
 	if err != nil {
+		// The remote could not be reached, or its connection failed: the
+		// link is down until the probe it wakes finds otherwise. A call's
+		// own wait running out says nothing of the remote, and an answer,
+		// any refusal or error status included, is no failure of the link.
+		if !errors.Is(err, errStopped) && ctx.Err() == nil {
+			l.down()
+		}
 		// A dial that failed wrote nothing; a request that went out and
 		// lost its answer may have been taken.
 		switch f := why(err); {
@@ -838,6 +862,21 @@ func (u *Upstream) report(sev ports.Severity, line string) {
 // backoff doubles a wait, up to most.
 func backoff(wait, most time.Duration) time.Duration {
 	return min(2*wait, most)
+}
+
+// sleep is the probe's wait while online: d, or less when a call marks the
+// link down (down). It says whether ctx is still live.
+func (l *link) sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-l.wake:
+		return true
+	case <-t.C:
+		return true
+	}
 }
 
 // sleep waits d, or until ctx ends; it says whether d passed.

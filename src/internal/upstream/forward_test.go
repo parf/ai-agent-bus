@@ -405,6 +405,79 @@ func TestACallNamesItsReplyRoute(t *testing.T) {
 	}
 }
 
+// A call that cannot reach its remote marks the mount offline at once and
+// wakes its probe, which journals it: the next call fails at once, long
+// before the next probe would have run. Only a dial or transport failure
+// does that: a remote's refusal, an error status or the call's own wait
+// running out leaves the mount online and its probe asleep. A broken stream
+// the woken probe then finds answered journals nothing.
+func TestACallThatCannotReachTheRemoteMarksItOffline(t *testing.T) {
+	r := newRemote(t, "tok")
+	var probes atomic.Int64
+	var mode atomic.Value
+	mode.Store("")
+	r.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+		switch req.URL.Path {
+		case probePath:
+			probes.Add(1)
+		case sendPath:
+			switch mode.Load() {
+			case "refusal":
+				refuse(http.StatusForbidden, `{"error":"no","kind":"acl"}`)(w)
+			case "error status":
+				http.Error(w, "no", http.StatusBadGateway)
+			case "its own wait":
+				time.Sleep(300 * time.Millisecond)
+			case "broken":
+				panic(http.ErrAbortHandler)
+			}
+			return true
+		}
+		return false
+	})
+	j := &journal{}
+	o := fast(j, nil)
+	o.Every = time.Hour
+	u := New(o)
+	defer u.Close()
+	m := ports.Mount{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "tok", Gen: 1}
+	u.Hold([]ports.Mount{m})
+	eventually(t, "online", func() bool { return u.State("g") == ports.MountOnline })
+	before := probes.Load()
+	for _, c := range []string{"refusal", "error status", "its own wait"} {
+		mode.Store(c)
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		err := u.Forward(ctx, m, ports.Outbound{To: "#mail@r"}, func(string) error { t.Error("accepted"); return nil })
+		cancel()
+		if err == nil || u.State("g") != ports.MountOnline {
+			t.Errorf("after %s (%v) the mount is %v", c, err, u.State("g"))
+		}
+	}
+	time.Sleep(10 * tick)
+	if n := probes.Load(); n != before || j.has("offline") {
+		t.Errorf("%d probes ran after a call was answered: %v", n-before, j.lines)
+	}
+	mode.Store("broken")
+	if err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r"}, func(string) error { t.Error("accepted"); return nil }); err == nil {
+		t.Error("a broken stream was taken")
+	}
+	eventually(t, "the probe woken", func() bool { return probes.Load() > before })
+	eventually(t, "online again", func() bool { return u.State("g") == ports.MountOnline })
+	if n := j.count("is online"); n != 1 || j.has("offline") {
+		t.Errorf("a broken stream the probe found answered: %v", j.lines)
+	}
+	r.CloseClientConnections()
+	r.Close()
+	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r"}, func(string) error { t.Error("accepted"); return nil })
+	if err == nil || u.State("g") != ports.MountOffline {
+		t.Errorf("a call to a closed remote (%v) left the mount %v", err, u.State("g"))
+	}
+	eventually(t, "the probe woken", func() bool { return j.has("mount g is offline: dial") })
+	if err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r"}, nil); !errors.Is(err, failOffline) {
+		t.Errorf("the next call: %v", err)
+	}
+}
+
 // An answer is handed on only after the acceptance of its question: a
 // remote that answers before its send's reply is read still has the answer
 // correlated.

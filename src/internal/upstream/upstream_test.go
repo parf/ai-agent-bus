@@ -164,6 +164,19 @@ func (j *journal) has(sub string) bool {
 	return false
 }
 
+// count is how many journal lines hold sub.
+func (j *journal) count(sub string) int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	n := 0
+	for _, l := range j.lines {
+		if strings.Contains(l, sub) {
+			n++
+		}
+	}
+	return n
+}
+
 // noToken is A1 on this side: no journal line holds a mount's token.
 func (j *journal) noToken(t *testing.T, tokens ...string) {
 	t.Helper()
