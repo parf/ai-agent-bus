@@ -8,57 +8,122 @@ import (
 )
 
 func TestCheckoutBuildWritesExecutableModeRegardlessOfUmask(t *testing.T) {
-	src := t.TempDir()
-	build, err := os.ReadFile("../../build.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string][]byte{
-		"build.sh":                   build,
-		"go.mod":                     []byte("module buildmode.test\n"),
-		"cmd/fixture-cli/main.go":    []byte("package main\nfunc main() {}\n"),
-		"cmd/fixture-daemon/main.go": []byte("package main\nfunc main() {}\n"),
-	} {
-		path := filepath.Join(src, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, content, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	buildWithMask := func(t *testing.T, programs string) {
-		t.Helper()
-		cmd := exec.Command("bash", "-c", `umask 077; exec bash "$1"`, "build-mode", filepath.Join(src, "build.sh"))
-		cmd.Env = append(os.Environ(), "PROGRAMS="+programs, "GOWORK=off", "GOFLAGS=", "CGO_ENABLED=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build.sh under umask 077: %v\n%s", err, out)
-		}
-	}
-	checkMode := func(t *testing.T, name string, want os.FileMode) {
-		t.Helper()
-		info, err := os.Stat(filepath.Join(src, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode().Perm(); got != want {
-			t.Errorf("%s after build.sh with umask 077 has mode %04o, want %04o", name, got, want)
-		}
-	}
+	src := buildModeFixture(t)
 	t.Run("fresh", func(t *testing.T) {
-		buildWithMask(t, "")
-		checkMode(t, "fixture-daemon", 0755)
-		checkMode(t, "fixture-cli", 0755)
+		buildUnderPrivateMask(t, src, "", "")
+		checkBuildMode(t, src, "agent-busd", 0755)
+		checkBuildMode(t, src, "agent-bus", 0755)
 	})
 	t.Run("selective rebuild", func(t *testing.T) {
-		for _, name := range []string{"fixture-daemon", "fixture-cli"} {
+		for _, name := range []string{"agent-busd", "agent-bus"} {
 			if err := os.Chmod(filepath.Join(src, name), 0700); err != nil {
 				t.Fatal(err)
 			}
 		}
-		buildWithMask(t, "./cmd/fixture-daemon")
-		checkMode(t, "fixture-daemon", 0755)
-		checkMode(t, "fixture-cli", 0700)
+		buildUnderPrivateMask(t, src, "./cmd/agent-busd", "")
+		checkBuildMode(t, src, "agent-busd", 0755)
+		checkBuildMode(t, src, "agent-bus", 0700)
 	})
+}
+
+func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
+	src := buildModeFixture(t)
+	for name, content := range map[string]string{
+		"../LICENSE.md":                       "test license\n",
+		"../licenses/NOTICE.md":               "test notices\n",
+		"INSTALL.md":                          "test install\n",
+		".claude-plugin/marketplace.json":     "{}\n",
+		"internal/version/VERSION":            "1.0.0\n",
+		"mcp/tags.ts":                         "export {};\n",
+		"plugin/.claude-plugin/plugin.json":   `{"mcpServers":{"agent-bus":{"command": "bun", "args": ["${CLAUDE_PLUGIN_ROOT}/channel.ts"]}}}`,
+		"plugin/channel.ts":                   "export {};\n",
+		"plugin/commands/ls.md":               "test ls\n",
+		"plugin/commands/send.md":             "test send\n",
+		"ts-main.ts":                          "console.log('fixture');\n",
+		"launchers/review-settings.json.dist": "{}\n",
+		"web/server.ts":                       "export {};\n",
+		"web/pages/page.ts":                   "export {};\n",
+		"web/agent-bus-web.service":           "ExecStart=/usr/bin/bun run @WEB_DIR@/server.ts\nExecPaths=/usr/bin/bun /usr/bin\n",
+	} {
+		writeBuildFixture(t, filepath.Join(src, name), []byte(content), 0600)
+	}
+	launchers := []string{"ab-claude", "ab-codex", "ab-opencode", "ab-opencode1"}
+	for _, name := range launchers {
+		writeBuildFixture(t, filepath.Join(src, "launchers", name), []byte("#!/bin/sh\nexit 0\n"), 0700)
+	}
+	writeBuildFixture(t, filepath.Join(src, "agent-bus-token"), []byte("#!/bin/sh\nexit 0\n"), 0700)
+	writeBuildFixture(t, filepath.Join(src, "agents/package.sh"), []byte(`#!/bin/sh
+set -eu
+mkdir -p "$1/agents"
+printf '1.0.0\n' > "$1/agents/VERSION"
+`), 0700)
+
+	output := filepath.Join(src, "..", "release")
+	buildUnderPrivateMask(t, src, "./cmd/agent-busd", output)
+
+	for _, name := range []string{".", "agents", "launchers", "mcp", "internal", "internal/version", ".claude-plugin",
+		"plugin", "plugin/.claude-plugin", "plugin/commands", "licenses", "web", "web/pages"} {
+		checkBuildMode(t, output, name, 0755)
+	}
+	for _, name := range append([]string{"agent-busd", "agent-bus-ts", "agent-bus-token"}, launchers...) {
+		checkBuildMode(t, output, name, 0755)
+	}
+	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", ".claude-plugin/marketplace.json",
+		"plugin/.claude-plugin/plugin.json", "mcp/tags.ts", "plugin/channel.ts", "plugin/commands/ls.md",
+		"plugin/commands/send.md", "launchers/review-settings.json.dist", "web/server.ts",
+		"web/pages/page.ts", "web/agent-bus-web.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"} {
+		checkBuildMode(t, output, name, 0644)
+	}
+}
+
+func buildModeFixture(t *testing.T) string {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "src")
+	build, err := os.ReadFile("../../build.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBuildFixture(t, filepath.Join(src, "build.sh"), build, 0600)
+	writeBuildFixture(t, filepath.Join(src, "go.mod"), []byte("module buildmode.test\n"), 0600)
+	for _, name := range []string{"agent-bus", "agent-busd"} {
+		writeBuildFixture(t, filepath.Join(src, "cmd", name, "main.go"), []byte("package main\nfunc main() {}\n"), 0600)
+	}
+	// Keep the exact same link stamp so a selective rebuild can reuse the binary.
+	writeBuildFixture(t, filepath.Join(src, "tools/date"), []byte("#!/bin/sh\nprintf '2026-12-03 12:00:00\\n'\n"), 0700)
+	return src
+}
+
+func writeBuildFixture(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func buildUnderPrivateMask(t *testing.T, src, programs, output string) {
+	t.Helper()
+	args := []string{"-c", `umask 077; exec bash "$@"`, "build-mode", filepath.Join(src, "build.sh")}
+	if output != "" {
+		args = append(args, output)
+	}
+	cmd := exec.Command("bash", args...)
+	cmd.Env = append(os.Environ(), "PROGRAMS="+programs, "GOWORK=off", "GOFLAGS=", "CGO_ENABLED=0", "BUN_TARGET=bun",
+		"PATH="+filepath.Join(src, "tools")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build.sh under umask 077: %v\n%s", err, out)
+	}
+}
+
+func checkBuildMode(t *testing.T, root, name string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(filepath.Join(root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("%s after build.sh with umask 077 has mode %04o, want %04o", name, got, want)
+	}
 }
