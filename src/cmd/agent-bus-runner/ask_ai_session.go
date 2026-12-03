@@ -4,9 +4,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"os"
@@ -15,12 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
-	"github.com/parf/ai-agent-bus/internal/askaiexec"
 	"github.com/parf/ai-agent-bus/internal/auth"
 )
 
@@ -88,53 +83,6 @@ func acceptAskAIBridge(listener *net.UnixListener, uid int, peerUID func(*net.Un
 	}
 }
 
-func resolveAskAIClaude(home string) (string, error) {
-	local := filepath.Join(home, ".local", "bin", "claude")
-	path, err := exec.LookPath(local)
-	if err != nil {
-		path, err = exec.LookPath("claude")
-	}
-	if err == nil && filepath.IsAbs(path) {
-		return resolveAskAIExecutable(path)
-	}
-	return "", &askai.Prerequisite{Hint: "Install Claude Code (claude) on your user-account runner to use Ask AI.", Login: "Claude Code is not installed"}
-}
-
-func askAIChannelEntry() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	exe, err = filepath.EvalSymlinks(exe)
-	if err != nil {
-		return "", err
-	}
-	path, err := resolveAskAIExecutable(filepath.Join(filepath.Dir(exe), "agent-bus-ts"))
-	if err != nil {
-		return "", &askai.Prerequisite{Hint: "Install the compiled AgentBus package alongside this user-account runner to enable Ask AI."}
-	}
-	return path, nil
-}
-
-// Files loaded into the sandbox must be trusted by the runner's login. In
-// particular, a group-writable binary is not a valid channel or runtime.
-func resolveAskAIExecutable(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", err
-	}
-	inode, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode().Perm()&0022 != 0 ||
-		(inode.Uid != 0 && int(inode.Uid) != os.Geteuid()) {
-		return "", errors.New("Ask AI needs an executable owned by the runner login or root and protected from other writers: " + resolved)
-	}
-	return resolved, nil
-}
-
 func askAIOwner(person string) (*user.User, int, error) {
 	account, err := user.Current()
 	if err != nil {
@@ -153,7 +101,6 @@ func askAIJobLog(person string) (*askai.Jobs, *os.File, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	// This sibling of the Claude profile is never mounted in the sandbox.
 	dir := filepath.Join(state, "jobs")
 	if err := makeAskAIDir(dir, uid, 0077); err != nil {
 		return nil, nil, err
@@ -186,98 +133,7 @@ type askAIPlace struct {
 	bridge    string // name of the bridge socket in it
 	maxSocket int    // longest socket path the OS binds; 0 for no check
 	tmux      string
-	workdir   string // the directory Claude takes as its project
-	policy    string // where the person looks when the channel is refused
-}
-
-func launchRunnerAskAI(ctx context.Context, uid int, place askAIPlace, opts askaiexec.Options) (*askai.Session, error) {
-	tmuxSocket := askai.TmuxSocketIn(place.base)
-	parent := filepath.Dir(tmuxSocket)
-	if err := makeAskAIDir(parent, uid, 0077); err != nil {
-		return nil, err
-	}
-	job, err := os.MkdirTemp(parent, place.job)
-	if err != nil {
-		return nil, err
-	}
-	handedOff := false
-	defer func() {
-		if !handedOff {
-			_ = os.RemoveAll(job)
-		}
-	}()
-	path := filepath.Join(job, place.bridge)
-	if err := checkAskAIBridgePath(path, place.base); err != nil {
-		return nil, err
-	}
-	if place.maxSocket > 0 && max(len(path), len(tmuxSocket)) > place.maxSocket {
-		return nil, &askai.Prerequisite{Hint: "Ask AI cannot bind its sockets: the path " + path + " is longer than this system allows."}
-	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	// Keep the bound socket linked until session teardown.
-	listener.SetUnlinkOnClose(false)
-	defer listener.Close()
-	if err := os.Chmod(path, 0600); err != nil {
-		return nil, err
-	}
-
-	var id [16]byte
-	rand.Read(id[:])
-	id[6] = id[6]&0x0f | 0x40
-	id[8] = id[8]&0x3f | 0x80
-	sessionID := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
-	opts.ClaudeSessionID = sessionID
-	opts.BridgeSocket, opts.TmuxSocket, opts.TmuxSession = path, tmuxSocket, askai.TmuxSession
-	proc, err := askaiexec.Launch(ctx, opts)
-	if err != nil {
-		return nil, &askai.Prerequisite{Hint: "Ask AI could not start the session in the Linux sandbox: " + err.Error()}
-	}
-	defer func() {
-		if !handedOff {
-			_ = proc.Close()
-		}
-	}()
-	// Both process exit and runner shutdown short-circuit the startup wait.
-	stopListen := context.AfterFunc(ctx, func() { _ = listener.Close() })
-	defer stopListen()
-	go func() {
-		<-proc.Done()
-		_ = listener.Close()
-	}()
-	if err := listener.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return nil, err
-	}
-	conn, err := acceptAskAIBridge(listener, uid, askAIPeerUID)
-	if err != nil {
-		if opts.Runtime != "" {
-			return nil, &askai.Prerequisite{Hint: "The selected CLI did not open its confined Ask AI channel.", Runtime: askAIRuntimeName(opts.Runtime)}
-		}
-		return nil, &askai.Prerequisite{Hint: "Claude did not open the approved Ask AI channel. Check the dedicated sign-in and managed Claude channel policy" + place.policy + ".", Login: "Channel unavailable", Runtime: "Claude Code"}
-	}
-
-	var stop sync.Once
-	runtime := askai.Runtime{
-		Stop: func() error {
-			var err error
-			stop.Do(func() {
-				err = proc.Close()
-				_ = os.RemoveAll(job)
-			})
-			return err
-		},
-		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, place.tmux, tmuxSocket) },
-	}
-	if opts.Runtime == "" {
-		runtime.Preview = askai.ClaudePreview(opts.ClaudeConfigDir, place.workdir, sessionID)
-		runtime.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, place.tmux, tmuxSocket) }
-	} else {
-		runtime.Name = askAIRuntimeName(opts.Runtime)
-	}
-	handedOff = true
-	return askai.NewSession(conn, runtime), nil
+	workdir   string // where the runtime starts
 }
 
 const askAITmuxPane = askai.TmuxSession + ":0.0"

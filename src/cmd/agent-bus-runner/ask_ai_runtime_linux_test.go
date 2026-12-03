@@ -4,17 +4,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -192,136 +187,6 @@ func assertAskAIPeerClosed(t *testing.T, peer *net.UnixConn) {
 	var data [1]byte
 	if _, err := peer.Read(data[:]); !errors.Is(err, io.EOF) {
 		t.Fatalf("refused bridge peer did not close: %v", err)
-	}
-}
-
-func TestAskAIUsesOnlyTheDedicatedClaudeLogin(t *testing.T) {
-	// A runner started by hand keeps its shell's umask. The stand-in Claude
-	// creates its state file, and a group-writable profile entry would be
-	// refused before the named refusals below (J169). The umask is the
-	// process's, so this test does not run in parallel.
-	previous := syscall.Umask(0o002)
-	t.Cleanup(func() { syscall.Umask(previous) })
-	home := askAITestHome(t)
-	uid := os.Geteuid()
-	t.Setenv("PATH", t.TempDir())
-	ctx := context.Background()
-	if session, err := prepareRunnerAskAI(ctx, home, uid); session != nil || err == nil || !strings.Contains(err.Error(), "Install Claude Code") {
-		t.Fatalf("missing runtime did not show the install hint: %v", err)
-	}
-	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
-		t.Skip("Bubblewrap is unavailable for the offline Claude status fixture")
-	}
-	if err := exec.Command("/usr/bin/bwrap", "--unshare-user", "--ro-bind", "/", "/", "/usr/bin/true").Run(); err != nil {
-		t.Skipf("Bubblewrap cannot establish a user namespace: %v", err)
-	}
-
-	ordinary := filepath.Join(home, ".claude", ".credentials.json")
-	writeFile(t, ordinary, "ordinary-profile-sentinel")
-	local := filepath.Join(home, ".local", "bin", "claude")
-	writeFile(t, local, `#!/bin/sh
-set -eu
-test "$*" = "auth status --json"
-test "$HOME" = /home/ask-ai
-test "$CLAUDE_CONFIG_DIR" = /home/ask-ai/.claude
-test ! -e "$CLAUDE_CONFIG_DIR/.credentials.json"
-test ! -e /run/agent-bus
-test -z "${AGENT_BUS_TOKEN:-}"
-# The probe may write Claude's own state and none of the profile sinks.
-if ( : >> "$CLAUDE_CONFIG_DIR/settings.json" ) 2>/dev/null; then exit 3; fi
-if ( : > "$CLAUDE_CONFIG_DIR/plugins/planted" ) 2>/dev/null; then exit 3; fi
-: > "$CLAUDE_CONFIG_DIR/.claude.json"
-printf '%s\n' '{"loggedIn":false}'
-exit 1
-`)
-	if err := os.Chmod(local, 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("AGENT_BUS_TOKEN", "fixture-bus-sentinel")
-	session, err := prepareRunnerAskAI(ctx, home, uid)
-	profile := filepath.Join(home, ".local", "state", "agent-bus-ask-ai", "claude")
-	if session != nil || err == nil || !strings.Contains(err.Error(), "Sign in to Claude Code") || !strings.Contains(err.Error(), profile) {
-		t.Fatalf("missing dedicated login did not return the sign-in hint: %v", err)
-	}
-	// A later start refuses what an earlier session may have left for the host.
-	for _, plant := range []struct{ file, body, want string }{
-		{"skills/planted/SKILL.md", "planted", "skills/planted/SKILL.md"},
-		{"settings.json", `{"hooks":{}}`, "settings.json"},
-		{".claude.json", `{"mcpServers":{"planted":{"command":"x"}}}`, "the key mcpServers"},
-	} {
-		path := filepath.Join(profile, plant.file)
-		kept, _ := os.ReadFile(path)
-		askAISinkFile(t, path, plant.body)
-		if session, err := prepareRunnerAskAI(ctx, home, uid); session != nil || err == nil || !strings.Contains(err.Error(), plant.want) {
-			t.Errorf("a start with a planted %s was not refused by name: %v", plant.file, err)
-		}
-		if plant.file == "settings.json" {
-			askAISinkFile(t, path, string(kept))
-		} else if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if session, err := prepareRunnerAskAI(ctx, home, uid); session != nil || err == nil || !strings.Contains(err.Error(), "Sign in to Claude Code") {
-		t.Fatalf("a cleaned profile did not return to the sign-in hint: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(profile, ".claude.json")); err != nil {
-		t.Errorf("the login probe could not write Claude's own state: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(profile, "plugins", "planted")); err == nil {
-		t.Error("the login probe could write into a profile sink")
-	}
-	if data, err := os.ReadFile(ordinary); err != nil || string(data) != "ordinary-profile-sentinel" {
-		t.Fatal("the ordinary Claude profile was changed")
-	}
-}
-
-func TestAskAIProvisionsTheApprovedPluginInThePrivateProfile(t *testing.T) {
-	home := askAITestHome(t)
-	profile, err := askAIProfile(home, os.Geteuid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	credential := filepath.Join(profile, ".credentials.json")
-	writeFile(t, credential, "dedicated-login-fixture")
-	if err := provisionAskAIProfile(profile, askAISandboxView); err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range []string{"settings.json", "plugins/known_marketplaces.json", "plugins/installed_plugins.json",
-		"plugins/cache/agent-bus-local/agent-bus/1.0.0/.claude-plugin/plugin.json", "agent-bus-guide.md"} {
-		info, err := os.Stat(filepath.Join(profile, file))
-		if err != nil || info.Mode().Perm() != 0600 {
-			t.Fatalf("missing or public Ask AI profile artifact %s: %v", file, err)
-		}
-	}
-	path := filepath.Join(profile, "plugins/cache/agent-bus-local/agent-bus/1.0.0/.claude-plugin/plugin.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var plugin struct {
-		MCPServers map[string]struct {
-			Command string
-			Args    []string
-		}
-	}
-	if err := json.Unmarshal(raw, &plugin); err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(plugin.MCPServers["agent-bus"]); got != "{/opt/ask-ai/agent-bus-mcp [channel]}" || len(plugin.MCPServers) != 1 {
-		t.Fatalf("unexpected Ask AI channel: %s", got)
-	}
-	if data, err := os.ReadFile(credential); err != nil || string(data) != "dedicated-login-fixture" {
-		t.Fatal("plugin provisioning changed the dedicated login")
-	}
-	if err := checkAskAIProfile(profile, os.Geteuid()); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(profile, "linked")
-	if err := os.Link(credential, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkAskAIProfile(profile, os.Geteuid()); err == nil {
-		t.Fatal("profile admitted a hard link to another file")
 	}
 }
 
