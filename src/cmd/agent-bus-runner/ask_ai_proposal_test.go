@@ -160,7 +160,7 @@ func TestAskAIProposalUsesCurrentDaemonAuthority(t *testing.T) {
 		cmd := exec.CommandContext(ctx, bun, "-e", `
 import { makeHandler } from "./server.ts";
 const { TEST_BUS_SOCKET, TEST_VISITOR_SESSION, TEST_ACTION, TEST_PROPOSAL_ID } = process.env;
-const handle = makeHandler({ daemon: TEST_BUS_SOCKET, dev: false });
+const handle = makeHandler({ daemon: TEST_BUS_SOCKET, dev: false, listen: { hostname: "127.0.0.1", port: 0 } });
 const response = await handle(new Request("http://ask-ai.test/ask-ai", {
   method: "POST",
   headers: { host: "ask-ai.test", origin: "http://ask-ai.test", cookie: "agent_bus_session=" + TEST_VISITOR_SESSION },
