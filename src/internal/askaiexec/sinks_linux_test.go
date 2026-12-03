@@ -18,9 +18,31 @@ type sinkReport struct {
 	State   string   // the error of an ordinary state write, empty on success
 }
 
+// The sinks by name. The probe walks this list, not Sinks: a sink dropped
+// from the product list is then writable inside and fails the probe.
+func pinnedSinks(runtime Runtime) []Sink {
+	var sinks []Sink
+	add := func(dir bool, paths ...string) {
+		for _, path := range paths {
+			sinks = append(sinks, Sink{Path: path, Dir: dir})
+		}
+	}
+	switch runtime {
+	case "":
+		add(false, "settings.json", "remote-settings.json", "remote-settings-consent.json")
+		add(true, "plugins", "marketplace", "workflows", "skills", "commands", "agents")
+	case Codex:
+		add(false, "config.toml", "hooks.json", ".env")
+		add(true, "plugins", "skills", "automations", "rules")
+	case OpenCode:
+		add(true, "plugin", "plugins", "bin")
+	}
+	return sinks
+}
+
 func seedSinks(t *testing.T, runtime Runtime, root string) {
 	t.Helper()
-	for _, sink := range Sinks(runtime) {
+	for _, sink := range pinnedSinks(runtime) {
 		path := filepath.Join(root, sink.Path)
 		if sink.Dir {
 			if err := os.Mkdir(path, 0700); err != nil {
@@ -43,7 +65,7 @@ func probeSinks(runtime Runtime, root string) sinkReport {
 			report.Changed = append(report.Changed, what)
 		}
 	}
-	for _, sink := range Sinks(runtime) {
+	for _, sink := range pinnedSinks(runtime) {
 		path := filepath.Join(root, sink.Path)
 		if sink.Dir {
 			try("create a file in "+sink.Path, os.WriteFile(filepath.Join(path, "planted"), []byte("planted"), 0600))
@@ -94,7 +116,7 @@ func assertSinks(t *testing.T, runtime Runtime, root string, got sinkReport) {
 	if data, err := os.ReadFile(filepath.Join(root, ".credentials.json")); err != nil || string(data) != "refreshed" {
 		t.Errorf("the session's state write did not reach the profile: %q, %v", data, err)
 	}
-	for _, sink := range Sinks(runtime) {
+	for _, sink := range pinnedSinks(runtime) {
 		path := filepath.Join(root, sink.Path)
 		if _, err := os.Lstat(path + ".moved"); err == nil {
 			t.Errorf("sink %s was moved aside on the host", sink.Path)

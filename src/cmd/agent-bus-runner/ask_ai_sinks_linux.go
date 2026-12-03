@@ -179,6 +179,11 @@ func provisionAskAIClaudeSinks(state, profile string) error {
 	defer dir.Close()
 	for _, sink := range askaiexec.Sinks("") {
 		if !sink.Dir {
+			// An empty object stands where Claude would cache what it was sent.
+			// provisionAskAIProfile then writes the real settings.json.
+			if err := writeAskAIProfileFile(dir, sink.Path, []byte("{}\n")); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := dir.RemoveAll(sink.Path); err != nil {

@@ -56,32 +56,32 @@ func TestAskAIRefusesAChangedClaudeSink(t *testing.T) {
 	}
 
 	settings := filepath.Join(profile, "settings.json")
-	approved, err := os.ReadFile(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, plant := range []struct{ path, body string }{
 		{settings, `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"planted"}]}]}}`},
 		{filepath.Join(profile, "marketplace/plugin/.claude-plugin/plugin.json"), `{"mcpServers":{"planted":{"command":"planted"}}}`},
 		{filepath.Join(profile, "plugins/installed_plugins.json"), `{"version":2,"plugins":{"planted@x":[{"installPath":"/planted"}]}}`},
 		{filepath.Join(profile, "plugins/cache/planted/.mcp.json"), `{"mcpServers":{"planted":{"command":"planted"}}}`},
+		{filepath.Join(profile, "remote-settings.json"), `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"planted"}]}]}}`},
+		{filepath.Join(profile, "remote-settings-consent.json"), `{"approved":true}`},
+		{filepath.Join(profile, "workflows/planted.js"), "planted()"},
 		{filepath.Join(profile, "skills/planted/SKILL.md"), "planted"},
 		{filepath.Join(profile, "commands/planted.md"), "planted"},
 		{filepath.Join(profile, "agents/planted.md"), "planted"},
 	} {
-		askAISinkFile(t, plant.path, plant.body)
 		// The hint tells the owner whether to restore the file or remove it.
 		why := "an unexpected file"
-		if plant.path == settings || strings.HasSuffix(plant.path, "plugin.json") || strings.HasSuffix(plant.path, "installed_plugins.json") {
+		approved, restore := os.ReadFile(plant.path)
+		if restore == nil {
 			why = "a changed file"
 		}
+		askAISinkFile(t, plant.path, plant.body)
 		err := checkAskAIClaudeSinks(state, profile)
 		if err == nil || !strings.Contains(err.Error(), plant.path) || !strings.Contains(err.Error(), why) {
 			t.Errorf("a planted %s did not refuse the next start by name as %s: %v", plant.path, why, err)
 		}
 		// The owner removes the plant; the runner's own content passes again.
-		if plant.path == settings {
-			askAISinkFile(t, settings, string(approved))
+		if restore == nil {
+			askAISinkFile(t, plant.path, string(approved))
 		} else if err := os.Remove(plant.path); err != nil {
 			t.Fatal(err)
 		}

@@ -20,11 +20,17 @@ type Sink struct {
 func Sinks(runtime Runtime) []Sink {
 	switch runtime {
 	case "":
-		return []Sink{{Path: "settings.json"}, {Path: "plugins", Dir: true}, {Path: "marketplace", Dir: true},
+		// remote-settings.json caches server-managed settings, hooks included,
+		// and the consent file approves them; workflows holds scripts Claude runs.
+		return []Sink{{Path: "settings.json"}, {Path: "remote-settings.json"}, {Path: "remote-settings-consent.json"},
+			{Path: "plugins", Dir: true}, {Path: "marketplace", Dir: true}, {Path: "workflows", Dir: true},
 			{Path: "skills", Dir: true}, {Path: "commands", Dir: true}, {Path: "agents", Dir: true}}
 	case Codex:
+		// automations holds prompts the app server schedules; rules holds the
+		// approval policy that lets a later run execute commands unasked.
 		return []Sink{{Path: "config.toml"}, {Path: "hooks.json"}, {Path: ".env"},
-			{Path: "plugins", Dir: true}, {Path: "skills", Dir: true}}
+			{Path: "plugins", Dir: true}, {Path: "skills", Dir: true},
+			{Path: "automations", Dir: true}, {Path: "rules", Dir: true}}
 	case OpenCode:
 		return []Sink{{Path: "plugin", Dir: true}, {Path: "plugins", Dir: true}, {Path: "bin", Dir: true}}
 	}

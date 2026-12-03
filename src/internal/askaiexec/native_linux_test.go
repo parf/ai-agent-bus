@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -87,6 +88,10 @@ func testNativeAskAI(t *testing.T, runtime Runtime, executable, adapter string) 
 		}
 	}
 
+	// A config.toml that named a profile would make <profile>.config.toml a sink.
+	if runtime == Codex && regexp.MustCompile(`(?m)^\s*profile\s*=`).Match(codexPolicy) {
+		t.Fatal("the Codex policy names a profile; its config file is then a sink the session can write")
+	}
 	// The runner's placeholders: the real CLI must run with every sink read-only.
 	for _, sink := range Sinks(runtime) {
 		path := filepath.Join(SessionRoot(runtime, profile), sink.Path)
