@@ -241,3 +241,27 @@ func TestAskAIBridgeOutageDeadlineSurvivesFailedHandshakes(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestAskAIBridgeOutageEndsWhenTheChannelIsReadyAgain(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 100 * time.Millisecond})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	channel.Close()
+	again := bridge.dial(t)
+	if err := json.NewEncoder(again).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	// Past the outage's deadline, the ready channel still carries the session.
+	time.Sleep(250 * time.Millisecond)
+	if got := s.state(); got != Ready {
+		t.Fatalf("a channel that was ready again was failed by the old outage: %s", got)
+	}
+	answerOne(t, s, again)
+}
