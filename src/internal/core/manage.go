@@ -759,6 +759,9 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 	if err := validateKind(r); err != nil {
 		return protocol.Record{}, err
 	}
+	if err := mountShape(r); err != nil {
+		return protocol.Record{}, err
+	}
 	if err := b.validatePersonal(r); err != nil {
 		return protocol.Record{}, err
 	}

@@ -225,24 +225,64 @@ func TestAMountTokenIsItsSecretAlone(t *testing.T) {
 	}
 }
 
+// M2: a mount is a service with protocol agent-bus, whoever writes it and
+// however: no pubsub or queue sits at mount/*, so no other kind's path, such
+// as a subscriber leaving a pubsub, reaches one.
+func TestAMountIsAnAgentBusService(t *testing.T) {
+	b := mountBus(t)
+	for _, r := range []protocol.Record{
+		{Name: "mount/p", Kind: protocol.KindPubSub},
+		{Name: "mount/q", Kind: protocol.KindQueue},
+		{Name: "mount/s", Kind: protocol.KindService, Addr: mountAddr, Proto: "https"},
+	} {
+		r.Owner = "boss"
+		if _, err := b.Register(r); !errors.Is(err, ErrKind) {
+			t.Errorf("the daemon Owner registers %s as a %s over %q: %v, want %v", r.Name, r.Kind, r.Proto, err, ErrKind)
+		}
+		if got, ok := mountRecord(b, r.Name); ok {
+			t.Errorf("%s is stored as %+v", r.Name, got)
+		}
+	}
+	before, _ := mountRecord(b, "mount/g")
+	https := "https"
+	if _, err := b.Manage("boss", Management{Name: "mount/g", Proto: &https}); !errors.Is(err, ErrKind) {
+		t.Errorf("the daemon Owner sets mount/g's protocol to https: %v, want %v", err, ErrKind)
+	}
+	if after, _ := mountRecord(b, "mount/g"); !reflect.DeepEqual(before, after) {
+		t.Errorf("a refused settings edit changed mount/g:\nbefore %+v\nafter  %+v", before, after)
+	}
+	// An import is a write too, held to every mount rule.
+	for _, r := range []protocol.Record{
+		{Name: "mount/p", Kind: protocol.KindPubSub, Owner: "boss"},
+		{Name: "mount/t", Kind: protocol.KindService, Owner: "boss", Addr: mountAddr, Proto: MountProtocol, Secret: "OTHER=x"},
+		{Name: "mount/u", Kind: protocol.KindService, Owner: "boss", Addr: mountAddr, Proto: MountProtocol, Config: json.RawMessage(`{"MOUNT_TOKEN":"x"}`)},
+	} {
+		if _, err := b.ImportRecords("boss", RecordBackup{Format: 1, Records: []protocol.Record{r}}, ImportChoices{DryRun: true}); err == nil || !strings.Contains(err.Error(), r.Name) {
+			t.Errorf("import of %s: %v, want a refusal naming it", r.Name, err)
+		}
+	}
+}
+
 // M3: startup never refuses a stored mount over a mount rule. It loads as it
 // is, and the journal names it and the rule once, never its token.
 func TestAStoredMountThatBreaksTheRulesStillLoads(t *testing.T) {
 	b := mountBus(t)
 	for _, name := range []string{"mount/k", "mount/m"} {
-		if _, err := b.Register(protocol.Record{Name: name, Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: "agent-bus"}); err != nil {
+		if _, err := b.Register(protocol.Record{Name: name, Owner: "boss", Kind: protocol.KindService, Addr: mountAddr, Proto: MountProtocol}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	saved := b.Snapshot()
 	const value = "sentinel-in-store"
-	broken := map[string]string{"mount/g": "OTHER", "mount/k": MountTokenKey}
+	broken := map[string]string{"mount/g": "OTHER", "mount/k": MountTokenKey, "mount/m": MountProtocol}
 	for i, r := range saved.Records {
 		switch r.Name {
 		case "mount/g":
 			saved.Records[i].Secret = "OTHER=" + value
 		case "mount/k":
 			saved.Records[i].Config = json.RawMessage(`{"MOUNT_TOKEN":"` + value + `"}`)
+		case "mount/m":
+			saved.Records[i].Proto = "https"
 		}
 	}
 	fresh, j := New(), &reports{}

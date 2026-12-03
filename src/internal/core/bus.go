@@ -667,6 +667,9 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	if err := validateKind(shape); err != nil {
 		return protocol.Record{}, err
 	}
+	if err := mountShape(shape); err != nil {
+		return protocol.Record{}, err
+	}
 	b.mu.Lock()
 	defer b.unlock()
 	// Enrolment is the one caller that legitimately registers a name the

@@ -38,16 +38,35 @@ func (b *Bus) mountGate(caller string, r protocol.Record) error {
 	return fmt.Errorf("%w: %s is a mount, and only the daemon Owner changes one", ErrNotOwner, r.Name)
 }
 
+// MountProtocol is a mount record's protocol: the remote is another bus.
+const MountProtocol = "agent-bus"
+
 // The mount rules hold on every write and never at startup: a stored record
 // that breaks one loads as it is, with a warning, and is no valid mount
-// (Bus.Restore). Each write path checks what it writes: configure the
-// Configuration, secret the Secret, an import both (validMount).
+// (Bus.Restore). Each write path checks what it writes: register and manage
+// the shape, configure the Configuration, secret the Secret, an import all
+// three (validMount).
+
+// mountShape checks that a mount is a service record with protocol agent-bus,
+// so no other kind's paths, such as a pubsub's subscribers, reach one.
+func mountShape(r protocol.Record) error {
+	if !isMount(r.Name) {
+		return nil
+	}
+	if r.Kind != protocol.KindService || r.Proto != MountProtocol {
+		return fmt.Errorf("%w: %s is a mount, which is a service with protocol %s", ErrKind, r.Name, MountProtocol)
+	}
+	return nil
+}
 
 // validMount is every mount rule at once, for an import and for the warning
 // a stored record gets at startup.
 func validMount(r protocol.Record) error {
 	if !isMount(r.Name) {
 		return nil
+	}
+	if err := mountShape(r); err != nil {
+		return err
 	}
 	if r.Secret != "" {
 		if err := mountSecret(r.Name, r.Secret); err != nil {
