@@ -76,6 +76,7 @@ The owner, 2026-12-03: the Web Face and the admin MCP share one capability list 
 
 - Each capability is one admin action. It names the core operation it calls: a daemon route or a runner verb. It also says whether the action is destructive.
 - Both faces draw from the list. Each Web Face admin form and each MCP tool names its capability. Neither face makes an admin change outside the list.
+- A capability that one face alone offers names that face and says why. An AI is offered only what the MCP face offers, so the runner's `read` and `write`, which carry the host's files, stay with the person's own browser.
 - Ask AI's proposal actions also come from the list ([Ask AI uses it](#ask-ai-uses-it)).
 - Every core operation the list does not expose is listed with its reason, for example messaging, which the MCP face serves.
 
@@ -127,7 +128,7 @@ Use fake principals and runners. No paid provider and no live connector are used
 | No token in the URL | A token in the query string is refused, and no log line shows it | Accept a query token |
 | Two callers | Two people use the server at once. Each change reaches the daemon as its own caller, and the daemon's record names that caller | Keep the last request's token in a process-wide variable |
 | Caller's rights | The same fixture person makes the same change through the Web Face and through the MCP. The daemon admits both or refuses both, and the MCP answer carries the daemon's refusal | Retry a refused call without the caller's token |
-| Secrets and tokens | An authorized caller supplies a fixture Secret and receives a newly issued fixture token, with neither operation showing a warning. Reading a stored Secret reports whether it is set. Tool answers expose no host file, and the runner's `read` and `write` verbs stay unexposed | Reject a valid Secret value, drop the issued token from the answer or expose the runner's `read` verb as a tool |
+| Secrets and tokens | An authorized caller supplies a fixture Secret and receives a newly issued fixture token, with neither operation showing a warning. Reading a stored Secret reports whether it is set. Tool answers expose no host file, and the runner's `read` and `write` are Web-Face-only capabilities, never MCP tools | Reject a valid Secret value, drop the issued token from the answer or expose the runner's `read` verb as a tool |
 | Destructive recheck | A destructive tool changes nothing unless the call repeats the target's name. With the name repeated, it changes the target once | Drop the repeated-name check |
 | Drift | A fixture route row, a renamed CLI command or a dropped runner verb makes the check fail and name it. So does a missing tool or form where the capability is meant to appear | Delete one capability, so the check must name its route. Test only that the list is a subset of the core, so the added fixture route must still fail |
 | Parity | For each capability exposed by both faces, its Web Face form and MCP tool reach the same core operation for the same caller | Point one tool at another route |
