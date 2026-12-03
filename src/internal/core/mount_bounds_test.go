@@ -203,3 +203,20 @@ func TestAnAliasReservesItsLocalName(t *testing.T) {
 		t.Errorf("two aliases for one local name: %v, want refused", err)
 	}
 }
+
+// L1: a key written twice in a mount's Configuration, an alias or a limit,
+// is refused when written, never resolved by whichever came last.
+func TestAMountKeyWrittenTwiceIsRefused(t *testing.T) {
+	b, _, _, _ := listedBus(t)
+	for _, raw := range []string{
+		`{"aliases":{"#x@a":"#g:x1","#x@a":"#g:x2"}}`,
+		`{"max_rows":5,"max_rows":2000}`,
+	} {
+		if _, err := b.Configure("mount/g", "boss", json.RawMessage(raw)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "twice") {
+			t.Errorf("%s: %v, want refused", raw, err)
+		}
+	}
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"aliases":{"#x@a":"#g:x1","#y@a":"#g:y1"},"max_rows":5}`)); err != nil {
+		t.Errorf("distinct keys are refused: %v", err)
+	}
+}

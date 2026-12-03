@@ -128,49 +128,92 @@ func mountConfig(name string, cfg json.RawMessage) error {
 	if found {
 		return fmt.Errorf("%w: %s's configuration names %s, which is its secret's alone", ErrConfig, name, MountTokenKey)
 	}
+	// A key written twice is refused before a decoded object keeps only its
+	// last value: which alias or limit applies is never a matter of order.
+	twice := ""
+	if err := memberNames(cfg, func(path []string, member string, again bool) bool {
+		if again && (len(path) == 1 || len(path) == 2 && path[1] == MountAliasesKey) {
+			twice = member
+			return false
+		}
+		return true
+	}); err != nil {
+		return fmt.Errorf("%w: %s's configuration cannot be read for its keys", ErrConfig, name)
+	}
+	if twice != "" {
+		return fmt.Errorf("%w: %s's configuration names %q twice", ErrConfig, name, twice)
+	}
 	if _, err := readMountSettings(strings.TrimPrefix(name, mountTemplate+"/"), cfg); err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrConfig, name, err)
 	}
 	return nil
 }
 
-// namesToken reads the JSON token by token, so it sees every member's name:
-// one a decoded object would collapse into a later duplicate, and one beside
-// a number too large for a float, which UseNumber keeps as text.
+// namesToken says whether the configuration names MOUNT_TOKEN anywhere, in
+// any case (memberNames).
 func namesToken(cfg []byte) (bool, error) {
+	found := false
+	err := memberNames(cfg, func(_ []string, member string, _ bool) bool {
+		found = strings.EqualFold(member, MountTokenKey)
+		return !found
+	})
+	return found, err
+}
+
+// memberNames reads the JSON token by token, so it sees every member's name:
+// one a decoded object would collapse into a later duplicate, and one beside
+// a number too large for a float, which UseNumber keeps as text. visit gets
+// each name with the names of the members it sits in, outermost first ("" for
+// the top level and for an array's elements), and whether its object named it
+// before; it stops the walk by answering false.
+func memberNames(cfg []byte, visit func(path []string, member string, again bool) bool) error {
 	d := json.NewDecoder(bytes.NewReader(cfg))
 	d.UseNumber()
-	// One state per open container: 'k' an object whose next token is a
-	// member's name, 'v' one whose next token is its value, 'a' an array.
-	var open []byte
+	// One frame per open container: state 'k' an object whose next token is
+	// a member's name, 'v' one whose next token is its value, 'a' an array;
+	// the member it is the value of; the names its object has had.
+	type frame struct {
+		state  byte
+		member string
+		seen   map[string]bool
+	}
+	var open []frame
+	next := ""
 	for {
 		t, err := d.Token()
 		if errors.Is(err, io.EOF) {
-			return false, nil
+			return nil
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
 		top := len(open) - 1
 		if t == json.Delim('}') || t == json.Delim(']') {
 			open = open[:top]
 			continue
 		}
-		if top >= 0 && open[top] == 'k' {
-			if name, _ := t.(string); strings.EqualFold(name, MountTokenKey) {
-				return true, nil
+		if top >= 0 && open[top].state == 'k' {
+			name, _ := t.(string)
+			path := make([]string, len(open))
+			for i, f := range open {
+				path[i] = f.member
 			}
-			open[top] = 'v'
+			if !visit(path, name, open[top].seen[name]) {
+				return nil
+			}
+			open[top].seen[name] = true
+			open[top].state, next = 'v', name
 			continue
 		}
-		if top >= 0 && open[top] == 'v' {
-			open[top] = 'k'
+		member := ""
+		if top >= 0 && open[top].state == 'v' {
+			open[top].state, member = 'k', next
 		}
 		switch t {
 		case json.Delim('{'):
-			open = append(open, 'k')
+			open = append(open, frame{state: 'k', member: member, seen: map[string]bool{}})
 		case json.Delim('['):
-			open = append(open, 'a')
+			open = append(open, frame{state: 'a', member: member})
 		}
 	}
 }
