@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -364,7 +365,50 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 				return nil, err
 			}
 			return proc, nil
-		}, askAIPeerUID)
+		}, askAIPeerUID, askAIRunAs)
+}
+
+// askAIRun runs a short check as the person, with the launch's environment.
+type askAIRun func(ctx context.Context, argv, env []string, dir string) ([]byte, error)
+
+func askAIRunAs(ctx context.Context, argv, env []string, dir string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env, cmd.Dir = env, dir
+	return cmd.Output()
+}
+
+// askAISignInRequired is what a signed-out Claude start says.
+const askAISignInRequired = "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI."
+
+// askAIClaudeSignIn asks the runtime the launch names, as the launch will run
+// it, whether the person is signed in to Claude, and refuses the start if not.
+func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIRun) error {
+	var claude, interpreter string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "CLAUDE_BIN="); ok {
+			claude = v
+		} else if v, ok := strings.CutPrefix(kv, "CLAUDE_INTERPRETER="); ok {
+			interpreter = v
+		}
+	}
+	argv := []string{claude, "auth", "status", "--json"}
+	if interpreter != "" {
+		argv = append([]string{interpreter}, argv...)
+	}
+	refuse := &askai.Prerequisite{Hint: askAISignInRequired, Login: "Sign-in required", Runtime: "Claude Code"}
+	if claude == "" {
+		return refuse
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := run(ctx, argv, env, dir)
+	var status struct {
+		LoggedIn bool `json:"loggedIn"`
+	}
+	if err != nil || json.Unmarshal(out, &status) != nil || !status.LoggedIn {
+		return refuse
+	}
+	return nil
 }
 
 // The launch as the runner hands it over: the launcher runs the runtime as
@@ -388,7 +432,14 @@ type askAIProcess interface {
 // bridge for the session's life: every connection is checked as the person's
 // own, a restarted channel reconnects, and a second live one is refused.
 func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime string, opts askaiexec.LauncherOptions, claudeProfile string,
-	launch func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error), peerUID func(*net.UnixConn) (int, error)) (*askai.Session, error) {
+	launch func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error), peerUID func(*net.UnixConn) (int, error), run askAIRun) (*askai.Session, error) {
+	// Codex and OpenCode say a missing sign-in over the bridge; Claude's
+	// bridge is its channel, which a signed-out Claude never opens.
+	if runtime == "claude" {
+		if err := askAIClaudeSignIn(ctx, opts.Env, opts.WorkDir, run); err != nil {
+			return nil, err
+		}
+	}
 	tmuxSocket := askai.TmuxSocketIn(place.base)
 	parent := filepath.Dir(tmuxSocket)
 	if err := makeAskAIDir(parent, uid, 0077); err != nil {
