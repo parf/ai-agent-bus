@@ -140,8 +140,16 @@ func RunnerName(person, realm string) string {
 
 const TmuxSession = "ask-ai"
 
+// TmuxSocket is the Linux session's control socket, in the login's runtime
+// directory.
 func TmuxSocket(uid int) string {
-	return filepath.Join("/run/user", strconv.Itoa(uid), "agent-bus-ask-ai", "tmux.sock")
+	return TmuxSocketIn(filepath.Join("/run/user", strconv.Itoa(uid)))
+}
+
+// TmuxSocketIn places the control socket under a private per-login base.
+// The runner and agent-bus cli derive the same path from the same base.
+func TmuxSocketIn(base string) string {
+	return filepath.Join(base, "agent-bus-ask-ai", "tmux.sock")
 }
 
 // FindRunner follows setup's existing-record rule, including a runner that

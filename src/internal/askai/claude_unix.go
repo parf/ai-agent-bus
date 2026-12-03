@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package askai
 
 import (
@@ -138,10 +140,22 @@ func (p *claudeTurn) preview() string {
 	return limitPreview(result.String())
 }
 
+// ClaudeProject names the directory under the profile's projects where
+// Claude keeps the transcripts of sessions started in workdir: the path with
+// every character outside letters and digits turned into a dash.
+func ClaudeProject(workdir string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '-'
+	}, workdir)
+}
+
 // ClaudePreview reads only the dedicated session's root rollout. Missing,
 // unrecognized or unattributable output simply leaves the preview empty.
-func ClaudePreview(profile, session string) func(string) func(context.Context, func(string)) {
-	name := filepath.Join("projects", "-home-ask-ai", session+".jsonl")
+func ClaudePreview(profile, workdir, session string) func(string) func(context.Context, func(string)) {
+	name := filepath.Join("projects", ClaudeProject(workdir), session+".jsonl")
 	return func(id string) func(context.Context, func(string)) {
 		// Take the cursor before delivering the prompt. The client's next
 		// transcript write may include a large diagnostic record after it.

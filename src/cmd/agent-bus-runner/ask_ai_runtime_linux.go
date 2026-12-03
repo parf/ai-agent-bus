@@ -337,7 +337,7 @@ func launchRunnerAskAI(ctx context.Context, uid int, opts askaiexec.Options) (*a
 		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, tmuxSocket) },
 	}
 	if opts.Runtime == "" {
-		runtime.Preview = askai.ClaudePreview(opts.ClaudeConfigDir, sessionID)
+		runtime.Preview = askai.ClaudePreview(opts.ClaudeConfigDir, claudeHomeInside, sessionID)
 		runtime.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, tmuxSocket) }
 	} else {
 		runtime.Name = askAIRuntimeName(opts.Runtime)

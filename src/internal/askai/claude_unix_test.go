@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package askai
 
 import (
@@ -26,7 +28,7 @@ func TestAskAIClaudeJobStreamsOnlyItsBoundTurn(t *testing.T) {
 	_ = peer.SetDeadline(time.Now().Add(3 * time.Second))
 	log := testJobs(t)
 	controller := NewController(ctx, DefaultIdle, func(context.Context) (*Session, error) {
-		return NewSession(conn, Runtime{Preview: ClaudePreview(profile, testJobID)}), nil
+		return NewSession(conn, Runtime{Preview: ClaudePreview(profile, "/home/ask-ai", testJobID)}), nil
 	}, log)
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
