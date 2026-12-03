@@ -1,6 +1,7 @@
 package core
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"fmt"
@@ -21,10 +22,6 @@ const (
 	// way back: the remote's deadline is the local one less this, so the
 	// remote's last answer still reaches the caller in time.
 	forwardMargin = time.Second
-	// maxForwarded bounds the messages one mount holds open for an answer,
-	// those on their way included; past it a call is refused, never
-	// forgotten.
-	maxForwarded = 1000
 	// maxRemoteID is the longest remote message id a forward is recorded by.
 	maxRemoteID = 64
 )
@@ -125,9 +122,12 @@ func (b *Bus) outbound(rec protocol.Record, e protocol.Envelope) (*outbound, err
 	if time.Until(e.Deadline) <= forwardMargin {
 		return nil, notSent(prefix, fmt.Sprintf("too little time left: it keeps %s of a wait for the way back", forwardMargin))
 	}
+	// The mount's max_calls bounds its calls waiting for an answer, those
+	// on their way and those ended within their wait included, whose ids
+	// stay spent: past it a call is refused, and nothing is forgotten.
 	b.pruneForwarded(prefix, time.Now())
-	if len(b.forwards[prefix])+b.forwarding[prefix] >= maxForwarded {
-		return nil, fmt.Errorf("%w: mount %s holds %d calls waiting for an answer; nothing was sent", ErrFull, prefix, maxForwarded)
+	if len(b.forwards[prefix])+len(b.spent[prefix])+b.forwarding[prefix] >= set.calls {
+		return nil, fmt.Errorf("%w: mount %s holds %d calls, waiting for an answer or ended within their wait; nothing was sent", ErrFull, prefix, set.calls)
 	}
 	if b.forwarding == nil {
 		b.forwarding = map[string]int{}
@@ -213,6 +213,7 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 		b.forwards[prefix] = map[string]*forwarded{}
 	}
 	b.forwards[prefix][id] = &forwarded{m: out.m, id: e.ID, to: out.to, toID: out.toID, caller: out.caller, callerID: out.callerID, route: out.route, until: out.until}
+	b.expire(prefix, id, out.until)
 	// From here the call counts as waiting, no longer as on its way: never
 	// both.
 	if out.slot {
@@ -267,25 +268,63 @@ func (b *Bus) spend(prefix, id string, until time.Time) {
 	}
 	if until.After(b.spent[prefix][id]) {
 		b.spent[prefix][id] = until
+		b.expire(prefix, id, until)
 	}
 }
 
-// pruneForwarded forgets the messages of a mount whose caller's deadline has
-// passed, and the spent ids whose time is over: an answer after it answers
-// nothing. Empty tables go too. Caller holds b.mu.
+// deadline is when a mount's call, waiting or ended, is over: its id and
+// its caller's deadline.
+type deadline struct {
+	id    string
+	until time.Time
+}
+
+// deadlines is a mount's deadline heap, earliest first (container/heap).
+type deadlines []deadline
+
+func (d deadlines) Len() int           { return len(d) }
+func (d deadlines) Less(i, j int) bool { return d[i].until.Before(d[j].until) }
+func (d deadlines) Swap(i, j int)      { d[i], d[j] = d[j], d[i] }
+func (d *deadlines) Push(x any)        { *d = append(*d, x.(deadline)) }
+func (d *deadlines) Pop() any {
+	old := *d
+	x := old[len(old)-1]
+	*d = old[:len(old)-1]
+	return x
+}
+
+// expire puts id's deadline on the mount's heap, so pruning finds it
+// without a scan. Caller holds b.mu.
+func (b *Bus) expire(prefix, id string, until time.Time) {
+	if b.expiry == nil {
+		b.expiry = map[string]*deadlines{}
+	}
+	if b.expiry[prefix] == nil {
+		b.expiry[prefix] = &deadlines{}
+	}
+	heap.Push(b.expiry[prefix], deadline{id, until})
+}
+
+// pruneForwarded forgets what of a mount's calls is over, earliest first
+// off the mount's deadline heap and each by its key: a waiting call past its
+// caller's deadline, whose answer would now answer nothing, and a spent id
+// whose time is over. Empty tables go too. Caller holds b.mu.
 func (b *Bus) pruneForwarded(prefix string, now time.Time) {
-	for id, f := range b.forwards[prefix] {
-		if !now.Before(f.until) {
-			delete(b.forwards[prefix], id)
+	h := b.expiry[prefix]
+	for h != nil && h.Len() > 0 && !now.Before((*h)[0].until) {
+		d := heap.Pop(h).(deadline)
+		if f := b.forwards[prefix][d.id]; f != nil && !now.Before(f.until) {
+			delete(b.forwards[prefix], d.id)
 		}
+		if until, ok := b.spent[prefix][d.id]; ok && !now.Before(until) {
+			delete(b.spent[prefix], d.id)
+		}
+	}
+	if h != nil && h.Len() == 0 {
+		delete(b.expiry, prefix)
 	}
 	if len(b.forwards[prefix]) == 0 {
 		delete(b.forwards, prefix)
-	}
-	for id, until := range b.spent[prefix] {
-		if !now.Before(until) {
-			delete(b.spent[prefix], id)
-		}
 	}
 	if len(b.spent[prefix]) == 0 {
 		delete(b.spent, prefix)
@@ -332,7 +371,7 @@ func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 	now := time.Now()
 	b.pruneForwarded(m.Prefix, now)
 	f := b.forwards[m.Prefix][a.Re]
-	if f == nil || f.m != m || b.held[m.Prefix] != m || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
+	if f == nil || !now.Before(f.until) || f.m != m || b.held[m.Prefix] != m || a.Ask || (a.Receipt != "" && a.Receipt != protocol.ReceiptAck && a.Receipt != protocol.ReceiptDone) {
 		b.warnRepeated("mount %s dropped a message in its user's remote inbox: it answers nothing this bus forwarded", m.Prefix)
 		return
 	}

@@ -331,17 +331,17 @@ func TestAMountedCallHasNoOtherAnswerRoute(t *testing.T) {
 	}
 }
 
-// A mount holds at most maxForwarded calls open; past it a call is refused
+// A mount holds at most defaultMaxCalls calls open; past it a call is refused
 // as full and nothing is sent. A message that waits for nothing holds none.
 func TestAMountHoldsABoundedNumberOfCalls(t *testing.T) {
 	b, up, m, _ := forwardBus(t)
 	b.mu.Lock()
 	b.forwards = map[string]map[string]*forwarded{"g": {}}
-	for i := 0; i < maxForwarded; i++ {
+	for i := 0; i < defaultMaxCalls; i++ {
 		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
 	}
 	b.mu.Unlock()
-	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls waiting for an answer; nothing was sent") {
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls, waiting for an answer or ended within their wait; nothing was sent") {
 		t.Errorf("a call past the bound: %v", err)
 	}
 	if n := len(up.forwarded()); n != 0 {
@@ -694,6 +694,42 @@ func TestATerminalReplyEndsTheCall(t *testing.T) {
 	}
 }
 
+// A mount's max_calls bounds its calls waiting for an answer and those
+// ended within their wait together, since an ended call's id stays spent:
+// calls answered at once, each with a long wait, reach the bound and are
+// refused there, and nothing past it is ever held. Once their deadlines
+// pass, calls are admitted again.
+func TestEndedCallsCountAgainstTheBoundUntilTheirDeadlines(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	if _, err := b.Configure("mount/g", "boss", json.RawMessage(`{"max_calls":3}`)); err != nil {
+		t.Fatal(err)
+	}
+	m := up.held(t)[0]
+	var n atomic.Int32
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		return accepted(fmt.Sprintf("%x", n.Add(1)))
+	}
+	for i := 1; i <= 3; i++ {
+		if _, err := b.Send(call("1200ms")); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+		b.MountAnswered(m, ports.Answer{Re: fmt.Sprintf("%x", i), Body: "pong"})
+	}
+	if _, err := b.Send(call("1200ms")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 3 calls") {
+		t.Errorf("a call past max_calls: %v", err)
+	}
+	b.mu.Lock()
+	held := len(b.forwards["g"]) + len(b.spent["g"])
+	b.mu.Unlock()
+	if held != 3 {
+		t.Errorf("the mount holds %d calls and spent ids, want its max_calls 3", held)
+	}
+	time.Sleep(1300 * time.Millisecond)
+	if _, err := b.Send(call("1200ms")); err != nil {
+		t.Errorf("a call once the deadlines passed: %v", err)
+	}
+}
+
 // A call counts once against the bound: on its way until the remote takes
 // it, then waiting. With one slot free and a call between its acceptance
 // and its return, one more call is admitted and the next refused. A count
@@ -703,7 +739,7 @@ func TestAMountCountsEachCallOnce(t *testing.T) {
 	b, up, m, _ := forwardBus(t)
 	b.mu.Lock()
 	b.forwards = map[string]map[string]*forwarded{"g": {}}
-	for i := 0; i < maxForwarded-2; i++ {
+	for i := 0; i < defaultMaxCalls-2; i++ {
 		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
 	}
 	b.mu.Unlock()
@@ -759,8 +795,8 @@ func TestAMountCountsEachCallOnce(t *testing.T) {
 	if len(b.forwards) != 0 || len(b.forwarding) != 0 {
 		t.Errorf("a gone mount's counts are kept: %d waiting, %v on their way", len(b.forwards), b.forwarding)
 	}
-	if n := len(b.spent["g"]); n != maxForwarded {
-		t.Errorf("a gone mount keeps %d spent ids, want all %d of its calls'", n, maxForwarded)
+	if n := len(b.spent["g"]); n != defaultMaxCalls {
+		t.Errorf("a gone mount keeps %d spent ids, want all %d of its calls'", n, defaultMaxCalls)
 	}
 }
 
@@ -823,7 +859,7 @@ func TestCallsAtTheBoundTakeOneSlotEach(t *testing.T) {
 	b, up, m, _ := forwardBus(t)
 	b.mu.Lock()
 	b.forwards = map[string]map[string]*forwarded{"g": {}}
-	for i := 0; i < maxForwarded-1; i++ {
+	for i := 0; i < defaultMaxCalls-1; i++ {
 		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
 	}
 	b.mu.Unlock()

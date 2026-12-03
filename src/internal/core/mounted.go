@@ -72,17 +72,20 @@ const (
 	MountMaxDescrKey   = "max_descr"         // bytes of one description
 	MountMaxRecordsKey = "max_records"       // mounted records, departed ones included
 	MountMaxBytesKey   = "max_listing_bytes" // bytes of one listing, read by the upstream
+	MountMaxCallsKey   = "max_calls"         // calls waiting for an answer, ended ones within their wait included
 
 	defaultMaxRows    = 1000
 	defaultMaxDescr   = 1024
 	defaultMaxRecords = 1000
+	defaultMaxCalls   = 1000
 )
 
-// mountSettings is what a mount's Configuration says of its listing.
+// mountSettings is what a mount's Configuration says of its listing and
+// its calls.
 type mountSettings struct {
-	aliases                     map[string]string // canonical remote name → local name
-	reserved                    map[string]bool   // each alias's local name
-	rows, descr, records, bytes int               // bytes: 0 is the upstream's default
+	aliases                            map[string]string // canonical remote name → local name
+	reserved                           map[string]bool   // each alias's local name
+	rows, descr, records, bytes, calls int               // bytes: 0 is the upstream's default
 }
 
 // mountLimit is one of a mount's limits: its default, or the positive whole
@@ -107,7 +110,7 @@ func mountLimit(cfg map[string]json.RawMessage, key string, def int) (int, error
 // Each alias's local name is reserved for it: no other remote name is ever
 // shown there (mountedName).
 func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error) {
-	set := mountSettings{rows: defaultMaxRows, descr: defaultMaxDescr, records: defaultMaxRecords}
+	set := mountSettings{rows: defaultMaxRows, descr: defaultMaxDescr, records: defaultMaxRecords, calls: defaultMaxCalls}
 	if len(raw) == 0 {
 		return set, nil
 	}
@@ -126,6 +129,9 @@ func readMountSettings(prefix string, raw json.RawMessage) (mountSettings, error
 		return set, err
 	}
 	if set.bytes, err = mountLimit(cfg, MountMaxBytesKey, 0); err != nil {
+		return set, err
+	}
+	if set.calls, err = mountLimit(cfg, MountMaxCallsKey, defaultMaxCalls); err != nil {
 		return set, err
 	}
 	aliases, ok := cfg[MountAliasesKey]

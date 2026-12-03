@@ -145,7 +145,7 @@ func TestAMountsLimitsHaveDefaults(t *testing.T) {
 // byte limit is the upstream's to apply.
 func TestAMountLimitIsAPositiveWholeNumber(t *testing.T) {
 	b, up, _, _ := listedBus(t)
-	for _, key := range []string{MountMaxRowsKey, MountMaxDescrKey, MountMaxRecordsKey, MountMaxBytesKey} {
+	for _, key := range []string{MountMaxRowsKey, MountMaxDescrKey, MountMaxRecordsKey, MountMaxBytesKey, MountMaxCallsKey} {
 		for _, bad := range []any{0, -1, 1.5, "10", nil} {
 			raw, _ := json.Marshal(map[string]any{key: bad})
 			if _, err := b.Configure("mount/g", "boss", raw); !errors.Is(err, ErrConfig) {
