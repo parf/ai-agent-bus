@@ -17,6 +17,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { aiOffered, capabilities, MarkRefused, withMarks, type Capability } from "../web/capability-list.ts";
 import { callAgent, isRunner } from "../web/agent-call.ts";
 import { Daemon, Refusal, type CallOptions } from "../web/daemon.ts";
+import { tlsDir } from "../web/config.ts";
+import { X509Certificate } from "node:crypto";
 import { addAdminPrompts } from "./admin-skills.ts";
 import { version } from "./version.ts";
 
@@ -170,9 +172,14 @@ export function loopback(hostname: string): boolean {
   return LOOPBACK_HOST.test(hostname) || hostname === "::1";
 }
 
+/** Where the server answers: its bound address and port, and with TLS the
+ *  names its certificate covers, which are its own names too. */
+export type Bound = { hostname: string; port: number; names?: string[] };
+
 /** The MCP transport's rule against DNS rebinding: an Origin, when sent, is a
- *  loopback page, and the Host is this server's own address on its port. */
-function sameHost(req: Request, bound: { hostname: string; port: number }): boolean {
+ *  loopback page, and the Host is this server's own address on its port, or
+ *  a name its certificate covers. */
+function sameHost(req: Request, bound: Bound): boolean {
   const origin = req.headers.get("origin");
   if (origin !== null) {
     let u: URL;
@@ -184,7 +191,20 @@ function sameHost(req: Request, bound: { hostname: string; port: number }): bool
   if (!m || Number(m[2] ?? 80) !== bound.port) return false;
   const name = m[1]!.toLowerCase();
   const own = bound.hostname.includes(":") ? `[${bound.hostname}]` : bound.hostname;
-  return name === own.toLowerCase() || loopback(name);
+  return name === own.toLowerCase() || loopback(name) || (bound.names ?? []).includes(name);
+}
+
+/** The DNS names and addresses a certificate covers, lower case; an address
+ *  in brackets when it is IPv6, as a Host header spells it. */
+export function certNames(pem: string): string[] {
+  const alt = new X509Certificate(pem).subjectAltName ?? "";
+  return alt.split(/,\s*/).flatMap(entry => {
+    const [kind, value] = entry.split(/:(.*)/s);
+    if (!value) return [];
+    if (kind === "DNS") return [value.toLowerCase()];
+    if (kind === "IP Address") return [value.includes(":") ? `[${value.toLowerCase()}]` : value];
+    return [];
+  });
 }
 
 /** The credential a request carries: the bearer token, and nothing else. */
@@ -209,7 +229,7 @@ async function readBody(req: Request, ms: number): Promise<unknown> {
 }
 
 /** The admin MCP's request handler, for one daemon and the address it is bound to. */
-export function makeAdminHandler(daemon: Daemon, bound: { hostname: string; port: number }, tools: Tool[] = adminTools(), bodyMs = BODY_MS) {
+export function makeAdminHandler(daemon: Daemon, bound: Bound, tools: Tool[] = adminTools(), bodyMs = BODY_MS) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname !== PATH) return refuse(404, `the admin MCP answers at ${PATH}`);
@@ -278,21 +298,30 @@ export async function demandsToken(daemon: Daemon): Promise<boolean> {
   catch (e) { if (e instanceof Refusal && e.status === 401) return true; throw e; }
 }
 
-/** Where to listen and which daemon to use: loopback unless TLS, which AM5 brings. */
+/** Where to listen and which daemon to use. Off loopback the caller's token
+ *  crosses the network, so the server answers there only over TLS, from a
+ *  directory as setup writes it (cert.pem, chain.pem, key.pem). */
 export function adminConfig(env: NodeJS.ProcessEnv = process.env) {
   const addr = env.AGENT_BUS_ADMIN_MCP_ADDR || "127.0.0.1:6782";
   const m = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(addr);
   if (!m) throw new Error(`AGENT_BUS_ADMIN_MCP_ADDR=${addr}: give host:port`);
   const hostname = m[1]!.replace(/^\[|\]$/g, "");
-  if (!loopback(hostname)) throw new Error(`AGENT_BUS_ADMIN_MCP_ADDR=${addr}: the admin MCP listens only on loopback until it serves TLS`);
+  const dir = env.AGENT_BUS_ADMIN_MCP_TLS_DIR;
+  const tls = dir ? tlsDir(dir) : undefined;
+  if (!loopback(hostname) && !tls) throw new Error(`AGENT_BUS_ADMIN_MCP_ADDR=${addr}: off loopback the admin MCP answers only over TLS; set AGENT_BUS_ADMIN_MCP_TLS_DIR`);
   const daemon = daemonAddress(env.AGENT_BUS_ADDR);
-  return { hostname, port: Number(m[2]), daemon };
+  return { hostname, port: Number(m[2]), daemon, tls, names: tls ? certNames(tls.cert) : undefined };
 }
 
 /** The listener: a body over the daemon's own limit is refused before it is
- *  read whole, and a connection that goes quiet is closed. */
-export function serveOptions(bound: { hostname: string; port: number }, daemon: Daemon, idleTimeout = IDLE_SECONDS) {
-  return { hostname: bound.hostname, port: bound.port, maxRequestBodySize: MAX_BODY, idleTimeout, fetch: makeAdminHandler(daemon, bound) };
+ *  read whole, and a connection that goes quiet is closed. With TLS it
+ *  answers only over TLS: no plain port, so no token ever arrives in the clear. */
+export function serveOptions(bound: Bound & { tls?: { cert: string; key: string } }, daemon: Daemon, idleTimeout = IDLE_SECONDS) {
+  const { tls, ...own } = bound;
+  return {
+    hostname: own.hostname, port: own.port, maxRequestBodySize: MAX_BODY, idleTimeout, fetch: makeAdminHandler(daemon, own),
+    ...(tls ? { tls: { cert: tls.cert, key: tls.key } } : {}),
+  };
 }
 
 export async function main(): Promise<void> {
@@ -312,5 +341,5 @@ export async function main(): Promise<void> {
     process.exit(2);
   }
   const server = Bun.serve(serveOptions(cfg, daemon));
-  console.log(`agent-bus-admin-mcp ${version} listening on http://${server.hostname}:${server.port}${PATH} (daemon ${cfg.daemon})`);
+  console.log(`agent-bus-admin-mcp ${version} listening on ${cfg.tls ? "https" : "http"}://${server.hostname}:${server.port}${PATH} (daemon ${cfg.daemon})`);
 }

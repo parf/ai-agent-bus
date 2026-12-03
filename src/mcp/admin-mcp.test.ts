@@ -3,6 +3,8 @@
 // refusal carried back, no rebinding, and a tool for every read capability an
 // AI may be offered. A fake daemon stands in, with fake principals.
 import { afterAll, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { capabilities, aiOffered } from "../web/capability-list.ts";
 import { Daemon } from "../web/daemon.ts";
 import { adminConfig, daemonAddress, demandsToken, IDLE_SECONDS, makeAdminHandler, MAX_BODY, PATH, readTools, serveOptions, SHARED_SOCKET, toolName } from "./admin-mcp.ts";
@@ -274,13 +276,51 @@ test("only POST at its one path", async () => {
   expect((await handler(new Request(ORIGIN + "/other", { method: "POST", headers: { host: "127.0.0.1:6782" } }))).status).toBe(404);
 });
 
-test("it listens only on loopback until it serves TLS", () => {
-  expect(adminConfig({})).toMatchObject({ hostname: "127.0.0.1", port: 6782 });
+// A CA-less self-signed certificate for the names a node would use.
+function tlsFixture(): string {
+  const base = resolve(import.meta.dir, "../../tmp");
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, "admin-mcp-tls-"));
+  const r = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+    "-subj", "/CN=node.test", "-addext", "subjectAltName=DNS:node.test,IP:127.0.0.1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")]);
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  chmodSync(join(dir, "key.pem"), 0o600);
+  return dir;
+}
+
+test("off loopback it answers only over TLS, and to the names its certificate covers", async () => {
+  expect(adminConfig({})).toMatchObject({ hostname: "127.0.0.1", port: 6782, tls: undefined });
   expect(adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: "[::1]:7000" })).toMatchObject({ hostname: "::1", port: 7000 });
   expect(adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: "localhost:7000" })).toMatchObject({ hostname: "localhost" });
   for (const addr of ["0.0.0.0:6782", "192.168.1.5:6782", "[::]:6782", "example.com:6782"]) {
-    expect(() => adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: addr }), addr).toThrow("AGENT_BUS_ADMIN_MCP_ADDR");
+    expect(() => adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: addr }), addr).toThrow("AGENT_BUS_ADMIN_MCP_TLS_DIR");
   }
+  const dir = tlsFixture();
+  try {
+    const cfg = adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: "0.0.0.0:6782", AGENT_BUS_ADMIN_MCP_TLS_DIR: dir });
+    expect(cfg.tls?.cert).toContain("BEGIN CERTIFICATE");
+    expect(cfg.names).toEqual(["node.test", "127.0.0.1"]);
+    // A key anybody may read is refused, as the Web Face refuses it.
+    chmodSync(join(dir, "key.pem"), 0o644);
+    expect(() => adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: "0.0.0.0:6782", AGENT_BUS_ADMIN_MCP_TLS_DIR: dir })).toThrow("readable by everyone");
+    chmodSync(join(dir, "key.pem"), 0o600);
+
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    const port = probe.port;
+    probe.stop(true);
+    const server = Bun.serve(serveOptions({ ...cfg, hostname: "127.0.0.1", port }, new Daemon(`http://127.0.0.1:${fake.port}`)));
+    try {
+      const ask = (url: string, host: string) => fetch(url, {
+        method: "POST", tls: { rejectUnauthorized: false },
+        headers: { host, authorization: "Bearer alice-token", "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+      } as RequestInit);
+      expect((await ask(`https://127.0.0.1:${server.port}${PATH}`, `node.test:${server.port}`)).status).toBe(200);
+      expect((await ask(`https://127.0.0.1:${server.port}${PATH}`, `other.test:${server.port}`)).status).toBe(403);
+      // No plain port: a token sent in the clear is never answered.
+      await expect(fetch(`http://127.0.0.1:${server.port}${PATH}`, { method: "POST", headers: { authorization: "Bearer alice-token" } })).rejects.toThrow();
+    } finally { server.stop(true); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a body over the daemon's own limit is refused, and a body that stops arriving is not waited on", async () => {
