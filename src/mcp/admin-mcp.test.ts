@@ -352,6 +352,7 @@ test("no plain change deactivates, transfers or rotates by a field its route's h
     ["user_save", { name: "bob", create: true }], ["user_create", { name: "carol", create: false }],
     ["record_reactivate", { name: "q@test", owner: "bob" }], ["group_save", { name: "g@test", status: "inactive" }],
     ["credential_issue", { name: "#helper@test", rotate: true }], ["credential_issue", { name: "#helper@test", rotate: "yes" }],
+    ["user_add-key", { name: "bob", key: "ssh-ed25519 AAAA", replace: true }],
   ] as const) {
     const from = seen.length;
     const r = await result(await call(tool, args as unknown as Record<string, string>, "alice-token"));
@@ -376,6 +377,19 @@ test("no plain change deactivates, transfers or rotates by a field its route's h
   expect(rotated.isError, rotated.content[0].text).toBeUndefined();
   expect(JSON.parse(rotated.content[0].text)).toEqual({ name: "#helper@test", token: "issued-fixture-token" });
   expect(posts(from, "/token").map(p => p.body)).toEqual([{ name: "#helper@test", rotate: true }]);
+  // A key over the one a user has is a replacement: its own destructive
+  // tool, the name again, then replace:true; adding never replaces.
+  for (const confirm of [undefined, "carol"]) {
+    from = seen.length;
+    const r = await result(await call("user_replace-key", { name: "bob", key: "ssh-ed25519 AAAA", ...(confirm ? { confirm } : {}) }, "alice-token"));
+    expect(r.isError).toBe(true);
+    expect(posts(from)).toEqual([]);
+  }
+  from = seen.length;
+  await result(await call("user_add-key", { name: "bob", key: "ssh-ed25519 AAAA" }, "alice-token"));
+  const replaced = await result(await call("user_replace-key", { name: "bob", key: "ssh-ed25519 BBBB", confirm: "bob" }, "alice-token"));
+  expect(replaced.isError, replaced.content[0].text).toBeUndefined();
+  expect(posts(from, "/user/key").map(p => p.body)).toEqual([{ name: "bob", key: "ssh-ed25519 AAAA" }, { name: "bob", key: "ssh-ed25519 BBBB", replace: true }]);
 });
 
 test("a token is issued into the answer, and a Secret goes in but never comes back", async () => {

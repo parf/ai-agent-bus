@@ -140,7 +140,7 @@ Both live on a record and answer to its management authority.
 |---|---|
 | `GET /users` · `POST /user` | the people this node knows, and adding or editing one ([users and profiles](01-identity-and-authority.md#users-and-profiles)) |
 | `POST /user/state` | `{"name", "status"}`, active or inactive ([user states](01-identity-and-authority.md#user-states)) |
-| `POST /user/key` | add or replace a User's `ssh-ed25519` key in the daemon account's `authorized_keys` ([SSH admin](administration.md#ssh-admin)) |
+| `POST /user/key` | add a User's `ssh-ed25519` key in the daemon account's `authorized_keys`; `409` when the User has one, unless `replace` is set ([SSH admin](administration.md#ssh-admin)) |
 | `POST /runner/backup-keys` | `{}`; answers `#runner/<person>`, owned by that person, the person's enrolled `ssh-ed25519` public keys to encrypt its [backup](runner/operations.md#backing-up-the-runner) to; any other caller, or a field in the call, is refused |
 | `GET /inactive` | the one read-only view of inactive records, for the web face ([record status](constitution.md#common-record-fields)) |
 | `POST /user/github-refresh` · `POST /profile` | refresh a GitHub profile import; edit the profile fields |

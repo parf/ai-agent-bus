@@ -68,9 +68,15 @@ func TestAUsersKeyIsAddedByWhoeverMayEditThem(t *testing.T) {
 	if len(lines) != 1 || lines[0] != `restrict,command="/usr/local/bin/agent-bus-token bob@h" `+key {
 		t.Fatalf("the file holds %q", lines)
 	}
-	// A second key replaces the first: one line per name.
+	// A second key replaces the first only when it says so: one line per name.
 	second := edKey(t)
-	if code, _ := send(s, tok("owner@h"), "POST", "/user/key", keyBody("bob@h", second), ""); code != http.StatusOK {
+	if code, body := send(s, tok("owner@h"), "POST", "/user/key", keyBody("bob@h", second), ""); code != http.StatusConflict || !strings.Contains(body, "already has a key") {
+		t.Fatalf("adding a key over one replaced it unasked: %d %s", code, body)
+	}
+	if lines, _ = authkeys.Read(path); len(lines) != 1 || !strings.HasSuffix(lines[0], key) {
+		t.Fatalf("a refused add changed the file: %q", lines)
+	}
+	if code, _ := send(s, tok("owner@h"), "POST", "/user/key", `{"name":"bob@h","key":"`+second+`","replace":true}`, ""); code != http.StatusOK {
 		t.Fatal("the daemon Owner could not replace the key")
 	}
 	if lines, _ = authkeys.Read(path); len(lines) != 1 || !strings.HasSuffix(lines[0], second) {

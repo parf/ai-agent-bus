@@ -555,8 +555,19 @@ describe("pages as the daemon owner", () => {
     const badText = await bad.text();
     expect(badText).toContain("not an ssh-ed25519 public key");
     expect(badText).toMatch(/<textarea id="f-ssh_key" name="ssh_key"[^>]*>\nssh-rsa AAAAB3NzaC1yc2E=<\/textarea>/);
+    // A second key never replaces the first unasked: the page offers the
+    // replacement from a danger form, and only that replaces it.
     const second = edKey();
-    expect((await req("/user", { cookie: s, form: { action: "ssh-key", name: "keyed@test", ssh_key: second } })).status).toBe(303);
+    const asked = await req("/user", { cookie: s, form: { action: "ssh-key", name: "keyed@test", ssh_key: second } });
+    expect(asked.status).toBe(409);
+    const askedText = await asked.text();
+    expect(askedText).toContain("keyed@test already has a key. Replacing it stops the old key working.");
+    expect(askedText).toMatch(/<form id="form-ssh-key-replace"[^]*name="danger" value="1"[^]*value="replace-ssh-key"[^]*<\/form>/);
+    expect(keys()).toContain(first);
+    expect(keys()).not.toContain(second);
+    expect((await req("/user", { cookie: s, form: { action: "replace-ssh-key", name: "keyed@test", ssh_key: second } })).status).not.toBe(303);
+    expect(keys()).toContain(first);
+    expect((await req("/user", { cookie: s, form: { action: "replace-ssh-key", name: "keyed@test", ssh_key: second, danger: "1" } })).status).toBe(303);
     expect(keys()).toContain(second);
     expect(keys()).not.toContain(first);
     // An ordinary user edits no profile, their own included, so gets no key form.

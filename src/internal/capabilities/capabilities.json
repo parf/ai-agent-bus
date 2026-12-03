@@ -25,6 +25,7 @@
     {"id": "user.create", "route": "POST /user", "allow": ["name", "person_name", "email", "github_user", "github_company", "github_location", "github_twitter_username", "profile_details_set"], "marks": {"create": true}},
     {"id": "user.save", "route": "POST /user", "allow": ["name", "person_name", "email", "github_user", "github_company", "github_location", "github_twitter_username", "profile_details_set"]},
     {"id": "user.add-key", "route": "POST /user/key", "allow": ["name", "key"]},
+    {"id": "user.replace-key", "route": "POST /user/key", "allow": ["name", "key"], "destructive": true, "marks": {"replace": true}},
     {"id": "user.email", "route": "POST /profile", "allow": ["email"]},
     {"id": "user.refresh-github", "route": "POST /user/github-refresh", "allow": ["name"]},
     {"id": "user.reactivate", "route": "POST /user/state", "allow": ["name"], "marks": {"status": "active"}},

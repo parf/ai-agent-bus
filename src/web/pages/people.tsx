@@ -155,7 +155,7 @@ async function registerUserPage(ctx: Ctx, st: FormState = { values: {} }, status
 const SSH_HELP = { label: "About SSH access", title: "SSH access", items: [
   "Paste the person's ssh-ed25519 public key, the one line from their id_ed25519.pub.",
   <>With it they fetch their own token: <code>ssh agent-busd@&lt;node&gt; token</code>.</>,
-  "A second key replaces the first. Other key types, and operator keys, are added on the host with agent-bus-admin user add.",
+  "A person has one key. Replacing it is confirmed separately, and the old key stops working. Other key types, and operator keys, are added on the host with agent-bus-admin user add.",
 ] };
 
 function SSHKeyField({ st }: { st: FormState }) {
@@ -208,7 +208,7 @@ function OwnedRecords({ ctx, recs, params = {} }: { ctx: Ctx; recs: Rec[]; param
   </>;
 }
 
-async function userPage(ctx: Ctx, stateOverride?: { st: FormState; status: number; section: string }, named?: string): Promise<Response> {
+async function userPage(ctx: Ctx, stateOverride?: { st: FormState; status: number; section: string; replaceKey?: string }, named?: string): Promise<Response> {
   const name = named || ctx.q("name") || ctx.f("name");
   const { st, users, records } = await load(ctx);
   if (!name) { if (st.administrator) return registerUserPage(ctx); throw new NotFound(); }
@@ -284,6 +284,10 @@ async function userPage(ctx: Ctx, stateOverride?: { st: FormState; status: numbe
             <SSHKeyField st={stateOverride?.section === "ssh-key" ? stateOverride.st : { values: {} }} />
             <div class="actions"><Button name="action" value="ssh-key" icon="key-round">Add key</Button></div>
           </form>
+          {stateOverride?.replaceKey ? <form id="form-ssh-key-replace" method="post" action="/user" class="actions">
+            {[["name", row.name], ["return", ret], ["ssh_key", stateOverride.replaceKey], [DANGER_FIELD, "1"]].map(([n, v]) => <input type="hidden" name={n} value={v} />)}
+            <Button name="action" value="replace-ssh-key" tone="danger" icon="key-round">Replace {row.name}'s key</Button>
+          </form> : null}
         </Card> : null}
         <Card title="Access" icon="power" actions={<Help label="About access" title="Access" items={["An active user's calls reach the bus; an inactive user's are refused.", "Deactivating keeps their records, queued work and tokens, and stops nothing already running.", "Only the daemon Owner reactivates an Administrator."]} />}>
           <p>Current: <StatePill inactive={off} /></p>
@@ -425,15 +429,18 @@ async function postUser(ctx: Ctx): Promise<Response> {
       }
       return flashRedirect(ctx, `/user?name=${encodeURIComponent(name)}`, "email-saved");
     }
-    case "ssh-key": {
+    case "ssh-key": case "replace-ssh-key": {
       const key = ctx.f("ssh_key").trim();
-      try { await perform(ctx, "user.add-key", { body: { name, key } }); }
+      const replace = action === "replace-ssh-key";
+      try { await perform(ctx, replace ? "user.replace-key" : "user.add-key", { body: { name, key } }); }
       catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
-        return userPage(ctx, { st: { values: { ssh_key: key }, error: { status: r.status, message: r.message, field: "ssh_key" } }, status: r.status, section: "ssh-key" });
+        // A key over the one the person has is a replacement: offered, never done unasked.
+        const replaceKey = !replace && r.status === 409 && /already has a key/.test(r.message) ? key : undefined;
+        return userPage(ctx, { st: { values: { ssh_key: key }, error: { status: r.status, message: replaceKey ? `${name} already has a key. Replacing it stops the old key working.` : r.message, field: "ssh_key" } }, status: r.status, section: "ssh-key", replaceKey });
       }
-      return flashRedirect(ctx, `/user?${new URLSearchParams({ name, return: userReturn(ctx.f("return")) })}`, "ssh-key-added");
+      return flashRedirect(ctx, `/user?${new URLSearchParams({ name, return: userReturn(ctx.f("return")) })}`, replace ? "ssh-key-replaced" : "ssh-key-added");
     }
     case "inactive": case "active":
       await perform(ctx, action === "inactive" ? "user.deactivate" : "user.reactivate", { body: { name, status: action } });

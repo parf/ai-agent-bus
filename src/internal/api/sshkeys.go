@@ -15,6 +15,9 @@ import (
 var (
 	errNoSSHKeys   = errors.New("this node takes ssh keys on the host: agent-bus-admin user add")
 	errOperatorKey = errors.New("that user's key reaches the admin program, and is changed on the host")
+	// A user has one key line, so adding one where there is one would lock
+	// the old key out: that is a replacement, asked for by name.
+	errKeyExists = errors.New("that user already has a key; replacing it is a separate change, which says replace")
 )
 
 // SSHKeys lets the API add keys to the file at path, forced to program.
@@ -47,8 +50,12 @@ func (s *Server) userKey(w http.ResponseWriter, r *http.Request, caller protocol
 	}
 	err = authkeys.Update(s.sshKeys, func(lines []string) ([]string, error) {
 		for _, l := range lines {
-			if who, program := authkeys.Whose(l); who == n.String() && program == "agent-bus-admin" {
+			who, program := authkeys.Whose(l)
+			if who == n.String() && program == "agent-bus-admin" {
 				return nil, errOperatorKey
+			}
+			if who == n.String() && !in.Replace {
+				return nil, errKeyExists
 			}
 		}
 		line, err := authkeys.Line(s.sshToken, n.String(), key)
@@ -57,7 +64,7 @@ func (s *Server) userKey(w http.ResponseWriter, r *http.Request, caller protocol
 		}
 		return append(authkeys.Without(lines, n.String()), line), nil
 	})
-	if errors.Is(err, errOperatorKey) {
+	if errors.Is(err, errOperatorKey) || errors.Is(err, errKeyExists) {
 		s.refuse(w, http.StatusConflict, "busy", err.Error())
 		return
 	}
@@ -69,4 +76,6 @@ func (s *Server) userKey(w http.ResponseWriter, r *http.Request, caller protocol
 type userKeyRequest struct {
 	Name string `json:"name"`
 	Key  string `json:"key"`
+	// Replace lets the key take the place of the one the user has.
+	Replace bool `json:"replace,omitempty"`
 }

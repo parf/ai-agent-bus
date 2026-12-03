@@ -141,7 +141,7 @@ on every request.
 - **From the web face.** Whoever may edit a User — the daemon Owner, or an Administrator for an ordinary User — may paste that User's `ssh-ed25519` public key on Add user or the User's page.
 - The daemon writes the same line `user add` writes, forced to the credential wrapper, under a file lock both writers take; setup's unit passes `--ssh-keys` (the account's `authorized_keys`) and `--ssh-token` (the program beside the installed daemon), and without them the call answers that keys are added on the host.
 - Only the key itself reaches the file — the daemon parses the one line and rebuilds it, so no option or comment is copied.
-- A second key replaces the first; other key types and operator keys stay host-side, and a bus operator's line is never replaced from the web.
+- A second key is refused while the User has one. Replacing it is a separate, destructive change: the web face offers it in a danger form, and the admin MCP's `user.replace-key` repeats the User's name. Other key types and operator keys stay host-side, and a bus operator's line is never replaced from the web.
 
 - `user import-local <user[@realm]> <account>` fills a blank person name from the OS account database.
 - It accepts an account name rather than profile text and preserves an existing name.
