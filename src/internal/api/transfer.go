@@ -37,11 +37,13 @@ type ImportRequest struct {
 	Choices core.ImportChoices `json:"choices"`
 }
 
+var errNoBackupKey = errors.New("export requires an enrolled Ed25519 key")
+
 // Only keys enrolled for the authenticated caller are recipients. Request data
 // cannot name a recipient or impersonate the administrator's original caller.
 func (s *Server) backupRecipients(caller string) ([]string, []string, error) {
 	if s.sshKeys == "" {
-		return nil, nil, errors.New("export requires an enrolled Ed25519 key")
+		return nil, nil, errNoBackupKey
 	}
 	lines, e := authkeys.Read(s.sshKeys)
 	if e != nil {
@@ -81,9 +83,43 @@ func (s *Server) backupRecipients(caller string) ([]string, []string, error) {
 		recipients = append(recipients, keys[fp])
 	}
 	if len(recipients) == 0 {
-		return nil, nil, errors.New("export requires an enrolled Ed25519 key")
+		return nil, nil, errNoBackupKey
 	}
 	return recipients, fingerprints, nil
+}
+
+// RunnerBackupKeys are the public keys a runner encrypts its backup to.
+type RunnerBackupKeys struct {
+	Owner        string   `json:"owner"`
+	Recipients   []string `json:"recipients"`
+	Fingerprints []string `json:"recipient_fingerprints"`
+}
+
+// runnerBackupKeys answers a person's runner agent, #runner/<person>, owned by
+// that person, the person's enrolled Ed25519 public keys: the recipients of the
+// runner's backup (docs/runner/operations.md#backing-up-the-runner). The keys
+// come from the daemon account's authorized_keys alone. The call carries no
+// field, so no caller can name a key, and no other agent or person is answered.
+func (s *Server) runnerBackupKeys(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
+	var in struct{}
+	if !s.readStrict(w, r, &in) {
+		return
+	}
+	person := protocol.Name{Local: caller.Local, Realm: caller.Realm}.String()
+	owner, found := s.bus.OwnerOf(caller.String())
+	if !caller.Agent || caller.Template != "runner" || !found || owner != person {
+		s.refuse(w, http.StatusForbidden, "authority", "backup keys answer only a person's runner, #runner/<person>, owned by that person")
+		return
+	}
+	recipients, fingerprints, e := s.backupRecipients(owner)
+	if errors.Is(e, errNoBackupKey) {
+		e = errors.New("runner backup needs an Ed25519 key enrolled for " + owner)
+	}
+	if e != nil {
+		s.refuse(w, http.StatusBadRequest, "malformed", e.Error())
+		return
+	}
+	ok(w, RunnerBackupKeys{Owner: owner, Recipients: recipients, Fingerprints: fingerprints})
 }
 
 func (s *Server) exportRecords(w http.ResponseWriter, r *http.Request, caller protocol.Name) {

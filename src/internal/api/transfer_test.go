@@ -201,3 +201,96 @@ func TestRecordTransferOwnerGateBeforeReadingPrivateBody(t *testing.T) {
 		}
 	}
 }
+
+func fixtureKey(t *testing.T) (string, string) {
+	t.Helper()
+	key := filepath.Join(t.TempDir(), "id_ed25519")
+	if out, e := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); e != nil {
+		t.Fatalf("ssh-keygen: %s", out)
+	}
+	pub, e := os.ReadFile(key + ".pub")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return key, strings.TrimSpace(string(pub))
+}
+
+// A runner's backup keys are its Owner's enrolled keys, answered only to
+// #runner/<person> owned by that person; the call cannot name a key
+// (Plans/R1.1/TODO.md#backup-acceptance).
+func TestRunnerBackupKeysOnlyTheOwnersOwnRunner(t *testing.T) {
+	s, _ := transferServer(t)
+	people := []string{"alice@h", "bob@h", "dave@h", "erin@h"}
+	for _, name := range people {
+		if _, e := s.bus.SetUser("owner@h", protocol.User{Name: name}, true); e != nil {
+			t.Fatal(e)
+		}
+	}
+	pub := map[string]string{}
+	var lines []string
+	for _, name := range people[:3] {
+		_, p := fixtureKey(t)
+		k, e := authkeys.Ed25519(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		pub[name] = k
+		line, e := authkeys.Line("/usr/local/bin/agent-bus-token", name, p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		lines = append(lines, line)
+	}
+	enrolled := filepath.Join(t.TempDir(), ".ssh", "authorized_keys")
+	if e := authkeys.Write(enrolled, lines); e != nil {
+		t.Fatal(e)
+	}
+	s.SSHKeys(enrolled, "/usr/local/bin/agent-bus-token")
+	for name, owner := range map[string]string{
+		"#runner/alice@h": "alice@h", "#runner/bob@h": "bob@h", "#runner/erin@h": "erin@h",
+		"#runner/dave@h": "bob@h", // another user's runner, named for dave
+		"#hello@h":       "alice@h",
+	} {
+		if _, e := s.bus.Register(protocol.Record{Name: name, Kind: protocol.KindAgent, Owner: owner}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	keysOf := func(who string, body any) (int, string, RunnerBackupKeys) {
+		w := localTransfer(t, s, who, "/runner/backup-keys", body)
+		var out RunnerBackupKeys
+		if w.Code == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("%s: answer %s", who, w.Body.String())
+		}
+		return w.Code, w.Body.String(), out
+	}
+	for who, want := range map[string]string{"#runner/alice@h": "alice@h", "#runner/bob@h": "bob@h"} {
+		code, body, out := keysOf(who, map[string]any{})
+		if code != http.StatusOK || out.Owner != want || len(out.Recipients) != 1 || out.Recipients[0] != pub[want] || len(out.Fingerprints) != 1 {
+			t.Fatalf("%s: %d %s", who, code, body)
+		}
+		for name, k := range pub {
+			if name != want && strings.Contains(body, strings.Fields(k)[1]) {
+				t.Fatalf("%s was answered %s's key", who, name)
+			}
+		}
+	}
+	// Another user's runner, a runner's Owner, and an agent that is no runner are refused,
+	// and see no key at all.
+	for _, who := range []string{"#runner/dave@h", "alice@h", "#hello@h"} {
+		code, body, _ := keysOf(who, map[string]any{})
+		if code != http.StatusForbidden || strings.Contains(body, "ssh-ed25519") {
+			t.Fatalf("%s: %d %s", who, code, body)
+		}
+	}
+	// A key in the call is refused, even from the Owner's own runner.
+	for _, body := range []map[string]any{{"key": pub["bob@h"]}, {"recipients": []string{pub["bob@h"]}}} {
+		code, answer, _ := keysOf("#runner/alice@h", body)
+		if code != http.StatusBadRequest || strings.Contains(answer, "ssh-ed25519") {
+			t.Fatalf("a key in the call: %d %s", code, answer)
+		}
+	}
+	// No enrolled key: refused by name, never an empty list to encrypt to.
+	if code, body, _ := keysOf("#runner/erin@h", map[string]any{}); code != http.StatusBadRequest || !strings.Contains(body, "erin@h") {
+		t.Fatalf("no key: %d %s", code, body)
+	}
+}

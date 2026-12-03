@@ -74,7 +74,7 @@ func TestDaemonAgentReservationAcrossRegisteredAPIRoutes(t *testing.T) {
 		"GET /inactive": "caller-visible inactive records", "GET /lookup": "public record metadata", "GET /manages": "public authority query",
 		"GET /recent": "caller-visible traffic", "GET /names": "caller-visible names", "GET /may-send": "read-only target admission",
 		"GET /debug": "node-wide diagnostic setting", "POST /debug": "node-wide diagnostic setting", "POST /profile": "caller's own email",
-		"POST /send": "ordinary messages to #bus are allowed", "POST /session": "caller's browser session", "DELETE /session": "caller's browser session",
+		"POST /send": "ordinary messages to #bus are allowed", "POST /runner/backup-keys": "the calling runner's Owner's public keys; names no record", "POST /session": "caller's browser session", "DELETE /session": "caller's browser session",
 	}
 	requests := map[string]string{
 		"POST /records/export": `{"include":["name:#bus"],"download":true}`,

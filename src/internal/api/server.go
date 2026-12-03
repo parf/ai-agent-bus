@@ -180,6 +180,7 @@ func (s *Server) routes(g guard) http.Handler {
 	mux.HandleFunc("GET /status", g(s.status))
 	mux.HandleFunc("POST /records/export", g(s.exportRecords))
 	mux.HandleFunc("POST /records/import", g(s.importRecords))
+	mux.HandleFunc("POST /runner/backup-keys", g(s.runnerBackupKeys))
 	mux.HandleFunc("POST /register", g(s.audited("register", s.register)))
 	mux.HandleFunc("POST /unregister", g(s.audited("unregister", s.unregister)))
 	mux.HandleFunc("POST /manage", g(s.audited("manage", s.manage)))
