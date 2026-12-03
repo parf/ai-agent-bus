@@ -2,19 +2,21 @@
 
 ## Scope
 
-Pending R1.1 work, moved from R1 by the owner on 2026-10-30.
-The task IDs and acceptance remain in [TODO](TODO.md#backups). Encrypted
+Moved from R1 by the owner on 2026-10-30; built in R1.1 ([done](DONE.md#runner-backups)).
+The current contract is [backing up the runner](../../docs/runner/operations.md#backing-up-the-runner)
+and [restoring a backup](../../docs/runner/operations.md#restoring-a-backup). Encrypted
 record export and import stay in [R1](../R1.0-Release/TODO.md#objective).
 
 ## Backing it up
 
 **The backup is `runner/`, encrypted, and that is the whole of it.** It is a
-runner verb (owner decision, [№Q33](../R1.0-Release/DECISIONS.md#recorded-decisions)): `agent-bus call '#runner/<instance>@<host>' backup`
-answers with the archive, under the runner's ACL, and any timer may call it.
-`agent.d` is a checkout: whatever is in it can be fetched again from where it
-came from, and `agents.json` says from where. `runner/` cannot be fetched
-again — it is every decision this host made, plus the record of what is
-installed, and nothing else holds a copy.
+runner verb (owner decision, [№Q33](../R1.0-Release/DECISIONS.md#recorded-decisions)): `agent-bus call '#runner/<instance>@<host>' backup`.
+It writes the archive to `runner/backups/`, which the unit already lets the
+runner write, and answers with the public sidecar; an archive in an answer
+would be lost when a timer calls it. `runner/` cannot be fetched again: it is
+every decision this host made, and nothing else holds a copy. `agent.d` is
+code. Nothing records where a package came from, so restore names each package
+to reinstall ([origins](FUTURE.md#where-each-package-came-from)).
 
 **Use the `age` command-line tool**, encrypting the archive to the user's
 Ed25519 SSH public key (`ssh-ed25519`). Backup creation needs only that public
@@ -27,8 +29,8 @@ The archive contains secrets, so encryption is required. The user's key keeps
 backup recovery outside the daemon's authority and preserves the
 [separate secret domains](../../docs/administration.md#the-two-accounts).
 
-Restoring is the archive backwards: fetch each origin at its commit, unpack
-`runner/` over it. An agent whose origin is gone is a **named failure** and
-not a quieter restore — a host that comes back with four agents out of five
-and says nothing is worse than one that will not come back.
+Restoring puts `runner/` back into an empty directory and **names every package
+to reinstall**, with the directory it had, and the host's git access to
+re-provision. It fetches nothing. A host that comes back with four agents out
+of five and says nothing is worse than one that will not come back.
 
