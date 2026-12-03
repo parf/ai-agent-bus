@@ -725,8 +725,18 @@ func TestEndedCallsCountAgainstTheBoundUntilTheirDeadlines(t *testing.T) {
 		t.Errorf("the mount holds %d calls and spent ids, want its max_calls 3", held)
 	}
 	time.Sleep(1300 * time.Millisecond)
+	// Calls never answered hold the bound the same way, until theirs.
+	for i := 1; i <= 3; i++ {
+		if _, err := b.Send(call("1200ms")); err != nil {
+			t.Fatalf("unanswered call %d once the deadlines passed: %v", i, err)
+		}
+	}
+	if _, err := b.Send(call("1200ms")); !errors.Is(err, ErrFull) {
+		t.Errorf("a call past max_calls of unanswered calls: %v", err)
+	}
+	time.Sleep(1300 * time.Millisecond)
 	if _, err := b.Send(call("1200ms")); err != nil {
-		t.Errorf("a call once the deadlines passed: %v", err)
+		t.Errorf("a call once the unanswered calls' deadlines passed: %v", err)
 	}
 }
 
