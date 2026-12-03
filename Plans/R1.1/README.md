@@ -4,7 +4,7 @@
 
 1. The [Web Face AI assistant](ai-setup.md#web-face-chat) (T-34/T-73).
 2. [Streaming answers](streaming.md#streaming), paired with the assistant panel.
-3. [macOS as a first-class platform](../R1.0-Release/macos.md#macos), with [T-70 sockets](../R1.0-Release/macos.md#t-70-local-sockets-without-configuration), the T-71 team agent on the Mac, and the [MAC.3 sandbox plan](macos.md#mac3-sandbox).
+3. [macOS as a first-class platform](../R1.0-Release/macos.md#macos), with [T-70 sockets](../R1.0-Release/macos.md#t-70-local-sockets-without-configuration), the [T-71 team agent on the Mac](../R1.0-Release/DONE.md#t-71-team-agent-on-the-mac), and the [MAC.3 sandbox plan](macos.md#mac3-sandbox).
 4. [Runner backups](backups.md#backing-it-up).
 
 ## Planning

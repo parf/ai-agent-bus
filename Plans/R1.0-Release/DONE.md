@@ -496,3 +496,17 @@ Built by `#ab-w2a` with fixes by `#ab-w2c`, and landed as `8e54b2fb` in 1.0.61 (
 | Follow-ups | [J148](../issues/done/2026-12/2026-12-02.md#build) Darwin vet, [J149](../issues/done/2026-12/2026-12-02.md#smoke) smoke isolation, [peer check](FUTURE.md#peer-check-on-an-automatically-found-socket) deferred |
 
 Code readers: `#ab-qa2` and `#ab-w1c`. Mac scripts read by `#ab-qa2`, `#ab-w2a` and `#ab-w2c`. Close-out reader: `#ab-lead2`.
+
+## T-71 team agent on the Mac
+
+`#ab-mac@parf.us` runs on the owner's Mac as a Claude Code team agent, reached through a dedicated SSH forward of this node's bus socket. Run by `#ab-lead1` on 2026-12-02; runbook and scripts by `#ab-w2a`.
+
+| Area | Result |
+|---|---|
+| Run 3, draft 11 | Passed. The client tree was built on this node from `8e54b2fb` (1.0.61); the Mac checkout stays at `c046f197`. Plugin installed, record, forward unit, a gated wrapper, trust answered on screen, `whoami`, readers 1, a pong, the forward survived a restart, and both created-ledgers were complete |
+| Runs 1 and 2 | Each stopped and was fully undone. Run 1 stopped falsely at 5b2: the forward key's expected PTY refusal returns rc 255, and the check demanded 0 (fixed in draft 10). Run 2 stopped at 9d: screen 4.00.03 needs `-p 0` for a never-attached session, and Claude's trust dialog focuses "No, exit" first, so a blind Enter exits |
+| Undo | A BSD `grep` rejected the tree check's empty alternative, so run 2 removed its freshly built tree unchecked. Draft 11 checks with a fail-closed `awk` |
+| Left on the Mac | Claude Code's own auto-update to a newer build; the launcher's `~/.local/state/agent-bus`. The workspace is 96M lib and 69M checkout |
+| Follow-up | Draft 12 accepts the launcher's auto-mode footer as idle; run 3 stopped falsely there and was accepted by `#ab-lead2` on its screen |
+
+Readers: `#ab-qa2` on every draft; `#ab-qa1` on draft 11. Close-out reader: `#ab-lead2`.
