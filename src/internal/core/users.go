@@ -91,6 +91,9 @@ func (b *Bus) IssueFor(caller, name string, mint func(string, ports.CredentialPa
 	if err != nil {
 		return "", err
 	}
+	if err := mountedOnly(n); err != nil {
+		return "", err
+	}
 	b.mu.Lock()
 	defer b.unlock()
 	if err := b.knows(n); err != nil {

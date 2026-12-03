@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -223,5 +224,49 @@ func TestAMountedQueueNamedLikeAMountIsNoMount(t *testing.T) {
 	}
 	if j.has("not used as a mount") {
 		t.Errorf("the mounted queue is called an unusable mount: %q", j.lines)
+	}
+}
+
+// M1, M2: configure, secret and credential issue on a mounted name are
+// refused by the name alone, the same for its Owner and for anybody, whether
+// or not the record exists; and no credential is accepted for one.
+func TestAMountedNameTakesNoLocalConfigurationSecretOrCredential(t *testing.T) {
+	b, _, m, _ := listedBus(t)
+	b.MountListed(m, remoteListing)
+	before := b.records["#g:mail@a"]
+	minted := false
+	mint := func(string, ports.CredentialPair) (string, error) { minted = true; return "sentinel-token", nil }
+	verbs := map[string]func(caller, name string) error{
+		"configure": func(c, n string) error { _, err := b.Configure(n, c, json.RawMessage(`{}`)); return err },
+		"secret":    func(c, n string) error { _, err := b.SetSecret(n, c, "K=v"); return err },
+		"issue":     func(c, n string) error { _, err := b.IssueFor(c, n, mint); return err },
+	}
+	for verb, call := range verbs {
+		var said []string
+		for _, caller := range []string{"boss", "ann"} {
+			for _, name := range []string{"#g:mail@a", "#g:nothing@a"} {
+				err := call(caller, name)
+				if !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), "is a mounted name") {
+					t.Errorf("%s %s by %s: %v, want the mounted-name refusal", verb, name, caller, err)
+					continue
+				}
+				said = append(said, strings.ReplaceAll(err.Error(), name, "NAME"))
+			}
+		}
+		for _, s := range said {
+			if s != said[0] {
+				t.Errorf("%s answers differently by owner or existence: %q", verb, said)
+				break
+			}
+		}
+	}
+	if minted {
+		t.Error("a credential was minted for a mounted name")
+	}
+	if r := b.records["#g:mail@a"]; string(r.Config) != string(before.Config) || r.Secret != "" {
+		t.Errorf("the mounted record's private values changed: config %s, secret %q", r.Config, r.Secret)
+	}
+	if err := b.CheckCredential("#g:mail@a", ports.CredentialPair{}); !errors.Is(err, ErrStaleCredential) {
+		t.Errorf("a credential for a mounted name is not refused: %v", err)
 	}
 }

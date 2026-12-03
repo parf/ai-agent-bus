@@ -903,6 +903,9 @@ func (b *Bus) Configure(name, caller string, cfg json.RawMessage) (protocol.Reco
 	if err != nil {
 		return protocol.Record{}, err
 	}
+	if err := mountedOnly(n); err != nil {
+		return protocol.Record{}, err
+	}
 	who, err := canon(caller)
 	if err != nil {
 		return protocol.Record{}, err
@@ -1037,6 +1040,9 @@ func (b *Bus) Config(name, caller string) (json.RawMessage, error) {
 func (b *Bus) SetSecret(name, caller, secret string) (protocol.Record, error) {
 	n, err := canon(name)
 	if err != nil {
+		return protocol.Record{}, err
+	}
+	if err := mountedOnly(n); err != nil {
 		return protocol.Record{}, err
 	}
 	who, err := canon(caller)

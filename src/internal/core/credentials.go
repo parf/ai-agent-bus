@@ -116,6 +116,9 @@ func (b *Bus) CheckCredential(name string, got ports.CredentialPair) error {
 	if err != nil {
 		return err
 	}
+	if err := mountedOnly(n); err != nil {
+		return fmt.Errorf("%w: %v", ErrStaleCredential, err)
+	}
 	b.mu.Lock()
 	defer b.unlock()
 	want, err := b.pairFor(n)

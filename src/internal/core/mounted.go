@@ -26,6 +26,17 @@ func localName(name string) error {
 	return nil
 }
 
+// mountedOnly refuses a mounted name by the name alone, before anything is
+// looked up, so the answer says nothing of whether such a record exists or
+// whose it is: a mounted record's configuration, secret and credentials are
+// its remote's, and none is ever written, issued or accepted here.
+func mountedOnly(name string) error {
+	if strings.Contains(name, ":") {
+		return fmt.Errorf("%w: %s is a mounted name; its configuration, secret and credentials are its remote's", ErrBadName, name)
+	}
+	return nil
+}
+
 // A mount shows the remote agents and queues its user may see, each under a
 // local record the first listing that names it creates (MountListed). Remote
 // users and groups are not shown yet: a user record is its own User's, and a
