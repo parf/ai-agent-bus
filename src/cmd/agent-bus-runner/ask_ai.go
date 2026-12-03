@@ -16,7 +16,7 @@ func (r *runner) askAIResult(ctx context.Context, e protocol.Envelope) askai.Res
 		(e.ReplyTo != nil && e.ReplyTo.Name != e.From) {
 		return askai.Failure("Ask AI is available only to this user-account runner's owner.")
 	}
-	if runtime.GOOS != "linux" || askai.RunnerName(r.person, r.realm) != r.name {
+	if !askAISupported(runtime.GOOS) || askai.RunnerName(r.person, r.realm) != r.name {
 		return askai.Off()
 	}
 	req, err := askai.Decode(e.Body)

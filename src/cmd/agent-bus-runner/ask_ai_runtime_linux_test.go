@@ -46,12 +46,12 @@ func TestAskAIRequiresTheOwnersLinuxUID(t *testing.T) {
 func TestAskAIBridgeStaysInsideTheOwnersRuntimeDirectory(t *testing.T) {
 	const uid = 1234
 	good := filepath.Join(filepath.Dir(askai.TmuxSocket(uid)), "channel-fixture", "channel.sock")
-	if err := checkAskAIBridgePath(good, uid); err != nil {
+	if err := checkAskAIBridgePath(good, askAIRuntimeRoot(uid)); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/tmp/channel.sock", "/run/user/12340/channel.sock", "/run/user/1235/channel.sock",
 		"/run/user/1234/../1235/channel.sock", "/run/user/1234", "run/user/1234/channel.sock"} {
-		if err := checkAskAIBridgePath(path, uid); err == nil {
+		if err := checkAskAIBridgePath(path, askAIRuntimeRoot(uid)); err == nil {
 			t.Fatalf("accepted bridge outside /run/user/%d: %s", uid, path)
 		}
 	}
@@ -194,15 +194,6 @@ func assertAskAIPeerClosed(t *testing.T, peer *net.UnixConn) {
 	}
 }
 
-func askAITestHome(t *testing.T) string {
-	t.Helper()
-	home := t.TempDir()
-	if err := os.Chmod(home, 0700); err != nil {
-		t.Fatal(err)
-	}
-	return home
-}
-
 func TestAskAIUsesOnlyTheDedicatedClaudeLogin(t *testing.T) {
 	home := askAITestHome(t)
 	uid := os.Geteuid()
@@ -285,7 +276,7 @@ func TestAskAIProvisionsTheApprovedPluginInThePrivateProfile(t *testing.T) {
 	}
 	credential := filepath.Join(profile, ".credentials.json")
 	writeFile(t, credential, "dedicated-login-fixture")
-	if err := provisionAskAIProfile(profile); err != nil {
+	if err := provisionAskAIProfile(profile, askAISandboxView); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"settings.json", "plugins/known_marketplaces.json", "plugins/installed_plugins.json",
@@ -336,15 +327,15 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 	note := filepath.Join(dir, "command")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	t.Cleanup(func() { _, _ = askAITmux(context.Background(), socket, "kill-server") })
+	t.Cleanup(func() { _, _ = askAITmux(context.Background(), "/usr/bin/tmux", socket, "kill-server") })
 	script := `IFS= read -r command; printf '%s' "$command" > "$1"; sleep 1`
-	if _, err := askAITmux(ctx, socket, "new-session", "-d", "-s", askai.TmuxSession, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
+	if _, err := askAITmux(ctx, "/usr/bin/tmux", socket, "new-session", "-d", "-s", askai.TmuxSession, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
 		t.Fatalf("starting private tmux fixture: %v", err)
 	}
-	if askAITerminalAttached(ctx, socket) {
+	if askAITerminalAttached(ctx, "/usr/bin/tmux", socket) {
 		t.Fatal("the detached Ask AI terminal was reported attached")
 	}
-	if err := compactAskAITerminal(ctx, socket); err != nil {
+	if err := compactAskAITerminal(ctx, "/usr/bin/tmux", socket); err != nil {
 		t.Fatal(err)
 	}
 	for {

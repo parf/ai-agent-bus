@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package main
 
@@ -167,7 +167,7 @@ func askAIClaudeMCPKey(data []byte) (string, error) {
 // Rebuild every Claude sink from the runner's own content and record what
 // was written. The manifest is absent while the sinks are in flux, so an
 // interrupted rebuild starts over.
-func provisionAskAIClaudeSinks(state, profile string) error {
+func provisionAskAIClaudeSinks(state, profile string, seen askAIClaudeView) error {
 	manifest := askAIClaudeManifest(state)
 	if err := os.Remove(manifest); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -193,7 +193,7 @@ func provisionAskAIClaudeSinks(state, profile string) error {
 			return err
 		}
 	}
-	if err := provisionAskAIProfile(profile); err != nil {
+	if err := provisionAskAIProfile(profile, seen); err != nil {
 		return err
 	}
 	written, err := askAISinkFiles(profile, askaiexec.Sinks(""))
@@ -260,4 +260,15 @@ func provisionAskAINativeSinks(runtime askaiexec.Runtime, profile string, uid in
 		}
 	}
 	return nil
+}
+
+func askAIRuntimeName(runtime askaiexec.Runtime) string {
+	switch runtime {
+	case askaiexec.Codex:
+		return "Codex"
+	case askaiexec.OpenCode:
+		return "OpenCode"
+	default:
+		return "Claude Code"
+	}
 }

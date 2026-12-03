@@ -1,21 +1,16 @@
-//go:build linux
+//go:build linux || darwin
 
 package main
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
-	"time"
-
-	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
 
 const (
@@ -102,7 +97,15 @@ func checkAskAIProfile(profile string, uid int) error {
 	})
 }
 
-func provisionAskAIProfile(profile string) error {
+// The paths Claude itself sees: inside the Linux sandbox, or the real ones
+// of an unconfined macOS session.
+type askAIClaudeView struct {
+	home, profile, channel string
+}
+
+var askAISandboxView = askAIClaudeView{home: claudeHomeInside, profile: claudeProfileInside, channel: claudeChannelInside}
+
+func provisionAskAIProfile(profile string, seen askAIClaudeView) error {
 	dir, err := os.OpenRoot(profile)
 	if err != nil {
 		return err
@@ -115,11 +118,11 @@ func provisionAskAIProfile(profile string) error {
 	const market = "marketplace"
 	const plugin = market + "/plugin"
 	const installed = "plugins/cache/agent-bus-local/agent-bus/" + askAIPluginVersion
-	marketPath := claudeProfileInside + "/" + market
+	marketPath := seen.profile + "/" + market
 	meta := map[string]any{"source": "directory", "path": marketPath}
 	manifest := map[string]any{
 		"name": "agent-bus", "version": askAIPluginVersion, "description": "Ask AI conversation and proposals",
-		"mcpServers": map[string]any{"agent-bus": map[string]any{"command": claudeChannelInside, "args": []string{"channel"}}},
+		"mcpServers": map[string]any{"agent-bus": map[string]any{"command": seen.channel, "args": []string{"channel"}}},
 		"channels":   []map[string]string{{"server": "agent-bus"}},
 	}
 	files := []struct {
@@ -137,14 +140,14 @@ func provisionAskAIProfile(profile string) error {
 		}},
 		{"plugins/installed_plugins.json", map[string]any{
 			"version": 2, "plugins": map[string]any{
-				askAIPluginName: []map[string]string{{"scope": "user", "installPath": claudeProfileInside + "/" + installed, "version": askAIPluginVersion}},
+				askAIPluginName: []map[string]string{{"scope": "user", "installPath": seen.profile + "/" + installed, "version": askAIPluginVersion}},
 			},
 		}},
 		{"settings.json", map[string]any{
 			"extraKnownMarketplaces": map[string]any{"agent-bus-local": map[string]any{"source": meta}},
 			"enabledPlugins":         map[string]bool{askAIPluginName: true},
 			"permissions": map[string]any{"denyInsteadOfPrompting": true, "deny": []string{
-				"Read(//home/ask-ai/.claude/.*)", "Read(//home/ask-ai/.claude/**/.credentials.json)", "Read(//home/ask-ai/.claude.json)",
+				"Read(/" + seen.profile + "/.*)", "Read(/" + seen.profile + "/**/.credentials.json)", "Read(/" + seen.home + "/.claude.json)",
 			}},
 		}},
 	}
@@ -179,36 +182,15 @@ func writeAskAIProfileFile(dir *os.Root, path string, data []byte) error {
 	return dir.Rename(tmp, path)
 }
 
-// Read only the boolean from the CLI status command. This probe has a private
-// root and no network or inherited settings. It cannot start a login flow.
-func askAIClaudeLoggedIn(ctx context.Context, claude, profile string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	args := []string{"--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--clearenv",
-		"--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-		"--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/bin", "/bin"}
-	for _, path := range []string{"/usr/lib", "/usr/lib64", "/lib", "/lib64"} {
-		args = append(args, "--ro-bind-try", path, path)
-	}
-	// The probe gets the session's view: state writable, sinks read-only.
-	sinks, err := askaiexec.SinkBinds("", profile, claudeProfileInside)
-	if err != nil {
-		return false, err
-	}
-	args = append(append(args, "--bind", profile, claudeProfileInside), sinks...)
-	args = append(args, "--ro-bind", claude, "/opt/ask-ai/claude",
-		"--setenv", "HOME", claudeHomeInside, "--setenv", "CLAUDE_CONFIG_DIR", claudeProfileInside,
-		"--setenv", "PATH", "/usr/bin", "--setenv", "DISABLE_TELEMETRY", "1", "--chdir", claudeHomeInside,
-		"--", "/opt/ask-ai/claude", "auth", "status", "--json")
-	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
-	out, err := cmd.Output()
+// Read only the boolean from the CLI's status command. Claude exits non-zero
+// when signed out and still reports the state.
+func askAILoginState(out []byte, err error) (bool, error) {
 	var status struct{ LoggedIn *bool }
 	if json.Unmarshal(out, &status) == nil && status.LoggedIn != nil {
 		return *status.LoggedIn, nil
 	}
 	if err != nil {
-		return false, errors.New("Ask AI could not check the dedicated Claude login in isolation.")
+		return false, errors.New("Ask AI could not check the dedicated Claude login.")
 	}
 	return false, errors.New("Claude did not report a login state in the dedicated profile.")
 }

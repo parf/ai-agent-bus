@@ -38,7 +38,7 @@ func TestAskAIRefusesAChangedClaudeSink(t *testing.T) {
 	if err := checkAskAIClaudeSinks(state, profile); err != nil {
 		t.Fatalf("a profile with no manifest yet must reach provisioning: %v", err)
 	}
-	if err := provisionAskAIClaudeSinks(state, profile); err != nil {
+	if err := provisionAskAIClaudeSinks(state, profile, askAISandboxView); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(stale); err == nil {
@@ -86,7 +86,7 @@ func TestAskAIRefusesAChangedClaudeSink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := provisionAskAIClaudeSinks(state, profile); err != nil {
+	if err := provisionAskAIClaudeSinks(state, profile, askAISandboxView); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkAskAIClaudeSinks(state, profile); err != nil {

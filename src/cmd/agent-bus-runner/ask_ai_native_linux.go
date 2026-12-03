@@ -21,17 +21,6 @@ type askAIRuntime struct {
 	path    string
 }
 
-func askAIRuntimeName(runtime askaiexec.Runtime) string {
-	switch runtime {
-	case askaiexec.Codex:
-		return "Codex"
-	case askaiexec.OpenCode:
-		return "OpenCode"
-	default:
-		return "Claude Code"
-	}
-}
-
 func selectAskAIRuntime(home, selected string) (askAIRuntime, error) {
 	switch selected {
 	case "claude", "":
@@ -135,7 +124,11 @@ func prepareNativeAskAI(ctx context.Context, home string, uid int, selected askA
 	if err != nil {
 		return nil, err
 	}
-	return launchRunnerAskAI(ctx, uid, askaiexec.Options{
+	place, err := askAILinuxPlace(uid)
+	if err != nil {
+		return nil, err
+	}
+	return launchRunnerAskAI(ctx, uid, place, askaiexec.Options{
 		Runtime: selected.runtime, NativePath: selected.path, NativeProfile: profile,
 		ChannelEntry: entry, Knowledge: askAIKnowledge,
 	})
