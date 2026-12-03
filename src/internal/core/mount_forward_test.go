@@ -751,6 +751,11 @@ func TestAMountedNameIsNoScheduleOrDeliverToTarget(t *testing.T) {
 	if _, _, err := b.ScheduleAdd("boss", "#helper", ScheduleRequest{Expr: "0 9 * * *", Target: "#g:mail@a", Body: "x"}); !errors.Is(err, ErrSchedule) || !strings.Contains(err.Error(), "#g:mail@a is a mounted name") {
 		t.Errorf("a schedule to a mounted name: %v", err)
 	}
+	// #helper may reach it, so only its being mounted refuses the route.
+	allow := []string{"ann", "#helper"}
+	if _, err := b.Manage("boss", Management{Name: "#g:mail@a", Allow: &allow}); err != nil {
+		t.Fatal(err)
+	}
 	to := []string{"#g:mail@a"}
 	if _, err := b.Manage("boss", Management{Name: "#helper", Subs: &to}); !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), "deliver-to #g:mail@a is a mounted name") {
 		t.Errorf("a deliver_to to a mounted name: %v", err)
