@@ -108,22 +108,28 @@ func TestTheListKeepsItsOwnRules(t *testing.T) {
 		{"hidden twice", `{"capabilities":[],"not_exposed":[{"reason":"r","verbs":["read"]},{"reason":"s","verbs":["read"]}]}`, `verb "read" is not exposed twice`},
 		{"no reason", `{"capabilities":[],"not_exposed":[{"reason":"","routes":["GET /x"]}]}`, "has no reason"},
 		{"an unknown field", `{"capabilities":[{"id":"a","route":"GET /x","danger":true}],"not_exposed":[]}`, "unknown field"},
-		{"a destructive sibling with no mark", `{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`, "capability b is destructive and shares POST /m with a plain one"},
+		{"a destructive sibling with no mark", `{"capabilities":[{"id":"a","route":"POST /m","allow":["name"]},{"id":"b","route":"POST /m","allow":["name"],"destructive":true}],"not_exposed":[]}`, "capability b is destructive and shares POST /m with a plain one"},
 		{"a verb with marks", `{"capabilities":[{"id":"a","verb":"v","marks":{"x":"y"}}],"not_exposed":[]}`, "marks body fields but names no route"},
 		{"a mark of false", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":false}}],"not_exposed":[]}`, "a mark is null, a string or true"},
 		{"a mark of a number", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":1}}],"not_exposed":[]}`, "a mark is null, a string or true"},
 		{"an empty mark", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":""}}],"not_exposed":[]}`, "a mark is null, a string or true"},
-		{"a verb that denies", `{"capabilities":[{"id":"a","verb":"v","deny":["x"]}],"not_exposed":[]}`, "denies body fields but names no route"},
-		{"a field marked and denied", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":"y"},"deny":["x"]}],"not_exposed":[]}`, "both marks and denies x"},
+		{"a verb that allows", `{"capabilities":[{"id":"a","verb":"v","allow":["x"]}],"not_exposed":[]}`, "allows body fields but its route or verb takes no body"},
+		{"a read that allows", `{"capabilities":[{"id":"a","route":"GET /x","allow":["x"]}],"not_exposed":[]}`, "allows body fields but its route or verb takes no body"},
+		{"a body with no allow list", `{"capabilities":[{"id":"a","route":"POST /m"}],"not_exposed":[]}`, "capability a takes a body and allows no field of it"},
+		{"a field marked and allowed", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":"y"},"allow":["x"]}],"not_exposed":[]}`, "both marks and allows x"},
+		{"a sibling's mark allowed", `{"capabilities":[{"id":"a","route":"POST /m","allow":["name","status"]},{"id":"b","route":"POST /m","allow":["name"],"destructive":true,"marks":{"status":"off"}}],"not_exposed":[]}`, "capability a allows status, which b marks"},
+		{"an unsent field also sent", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x"]}],"not_exposed":[{"reason":"r","fields":{"POST /m":["x"]}}]}`, "field x of POST /m is both sent by a capability and not exposed"},
+		{"an unsent field twice", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x"]}],"not_exposed":[{"reason":"r","fields":{"POST /m":["y"]}},{"reason":"s","fields":{"POST /m":["y"]}}]}`, "field y of POST /m is not exposed twice"},
+		{"unsent fields of no capability's route", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x"]}],"not_exposed":[{"reason":"r","fields":{"POST /n":["y"]}}]}`, "not_exposed fields name POST /n, which is no capability's body route"},
 	} {
 		if _, err := Parse([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want %q", tc.why, err, tc.want)
 		}
 	}
 	for _, ok := range []string{
-		`{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true,"marks":{"status":"off"}}],"not_exposed":[]}`,
-		`{"capabilities":[{"id":"a","route":"POST /m","destructive":true},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`,
-		`{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m"}],"not_exposed":[]}`,
+		`{"capabilities":[{"id":"a","route":"POST /m","allow":["name"]},{"id":"b","route":"POST /m","allow":["name"],"destructive":true,"marks":{"status":"off"}}],"not_exposed":[]}`,
+		`{"capabilities":[{"id":"a","route":"POST /m","allow":["name"],"destructive":true},{"id":"b","route":"POST /m","allow":["name"],"destructive":true}],"not_exposed":[]}`,
+		`{"capabilities":[{"id":"a","route":"POST /m","allow":["name"]},{"id":"b","route":"POST /m","allow":["name"]}],"not_exposed":[]}`,
 	} {
 		if _, err := Parse([]byte(ok)); err != nil {
 			t.Errorf("one route behind two capabilities told apart, or alike in danger, is refused: %v", err)

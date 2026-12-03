@@ -61,7 +61,8 @@ const CONFIRM = "confirm";
 /** The change tools: every other capability an AI may be offered. */
 export function changeTools(list: readonly Capability[] = capabilities): Tool[] {
   return list.filter(c => aiOffered(c) && !reads(c)).map(c => {
-    const denied = c.deny?.length ? ` Never takes ${c.deny.join(" or ")}: a destructive tool changes ${c.deny.length > 1 ? "those" : "that"}.` : "";
+    const required = Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => k);
+    const fields = c.allow?.length ? ` Takes only ${[...c.allow, ...required].join(", ")}${required.length ? `; ${required.join(", ")} required` : ""}; any other field is refused.` : "";
     const recheck = c.destructive ? ` Destructive: ${CONFIRM} must repeat the target's name exactly (${c.route ? "the body's name" : "the first word of args"}), or nothing changes.` : "";
     return {
       name: toolName(c.id),
@@ -69,7 +70,7 @@ export function changeTools(list: readonly Capability[] = capabilities): Tool[] 
       change: true,
       description: (c.route
         ? `The daemon's ${c.route}, as the caller. Arguments are that route's JSON body, by name (docs/09-daemon-api.md#every-route-and-its-class). Answers the daemon's JSON.`
-        : `A runner's ${c.verb}, as the caller. Arguments: runner, the runner's bus name, and args, the words after ${c.verb}. Answers the runner's reply.`) + denied + recheck,
+        : `A runner's ${c.verb}, as the caller. Arguments: runner, the runner's bus name, and args, the words after ${c.verb}. Answers the runner's reply.`) + fields + recheck,
     };
   });
 }

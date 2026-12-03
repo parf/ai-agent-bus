@@ -408,14 +408,16 @@ test("each change both faces offer reaches the same operation with the same body
   expect(both.length).toBeGreaterThan(20);
   for (const c of both) {
     const required = Object.fromEntries(Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => [k, "someone"]));
-    const bodies: Record<string, unknown>[] = [{ name: "hello", ...required }];
-    // Every sibling's mark, which this capability must refuse in both faces.
-    for (const sib of capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id && x.marks)) {
-      for (const [k, v] of Object.entries(sib.marks!)) if (!(c.marks && k in c.marks)) bodies.push({ name: "hello", ...required, [k]: v ?? "someone" });
+    // A body of its own fields, which both faces send.
+    const own = { [c.allow?.includes("name") ? "name" : c.allow?.[0] ?? "name"]: "hello", ...required };
+    const bodies: [Record<string, unknown>, boolean][] = [[own, true], [{ ...own, unclassified_field: "x" }, false]];
+    // Every field a sibling on its route may send or marks, which this one must refuse in both faces.
+    for (const sib of capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id)) {
+      for (const k of [...(sib.allow ?? []), ...Object.keys(sib.marks ?? {})]) {
+        if (!c.allow?.includes(k) && !(c.marks && k in c.marks)) bodies.push([{ ...own, [k]: sib.marks?.[k] ?? "inactive" }, false]);
+      }
     }
-    // Every field it denies, which both faces must refuse.
-    for (const k of c.deny ?? []) bodies.push({ name: "hello", ...required, [k]: "inactive" });
-    for (const body of c.route ? bodies : [{}]) {
+    for (const [body, admits] of c.route ? bodies : [[{}, true] as [Record<string, unknown>, boolean]]) {
       const web: string[] = [];
       const ctx = { f: (k: string) => (k === DANGER_FIELD && c.destructive ? "1" : ""), bus: async (m: string, p: string, o: { body?: unknown }) => { web.push(`${m} ${p} ${JSON.stringify(o.body)}`); return {}; } } as any;
       let webSent: string | undefined;
@@ -430,6 +432,7 @@ test("each change both faces offer reaches the same operation with the same body
         ? posts(from).map(p => `${p.method} ${p.path} ${JSON.stringify(p.body)}`)[0]
         : sent.slice(sends).map(s => s.body)[0];
       expect(mcpSent ?? "refused", `${c.id} ${JSON.stringify(body)}: ${r.content[0].text}`).toBe(webSent ?? "refused");
+      expect(webSent !== undefined, `${c.id} ${JSON.stringify(body)} sent: ${webSent}`).toBe(admits);
     }
   }
 });

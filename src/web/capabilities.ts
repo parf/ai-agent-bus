@@ -36,11 +36,23 @@ export async function perform<T = any>(ctx: Ctx, id: string, o: CallOptions = {}
   const [method, path] = (c.route ?? "").split(" ");
   if (!method || !path || method === "GET") throw new Error(`capability ${id} is not a daemon change`);
   let body: unknown;
-  try { body = withMarks(c, o.body); } catch (e) {
+  try {
+    // A body kept as written, such as a configuration's own bytes, is held
+    // to the same list; it carries its marks itself, since none is added.
+    if (o.bodyJSON !== undefined) {
+      const parsed: unknown = JSON.parse(o.bodyJSON);
+      const checked = withMarks(c, parsed);
+      if (JSON.stringify(Object.keys(checked as object)) !== JSON.stringify(Object.keys(parsed as object))) {
+        throw new MarkRefused(`${c.id} sets a mark the written body lacks`);
+      }
+      return ctx.bus<T>(method, path, o);
+    }
+    body = withMarks(c, o.body);
+  } catch (e) {
     if (e instanceof MarkRefused) throw new LocalProblem(400, `That change is not this form's: ${e.message}.`);
     throw e;
   }
-  return ctx.bus<T>(method, path, o.body === undefined && body === undefined ? o : { ...o, body });
+  return ctx.bus<T>(method, path, { ...o, body });
 }
 
 /** The runner call for a verb capability, `<verb> <args>`, once admitted.

@@ -11,7 +11,8 @@ export type Capability = {
   /** Body fields that tell apart capabilities sharing a route: a value is
    *  set by this one, null is a field its caller must send. */
   marks?: Record<string, string | true | null>;
-  deny?: string[];
+  /** Every other body field it may send (capabilities.go, Allow). */
+  allow?: string[];
 };
 
 export const capabilities: readonly Capability[] = list.capabilities as Capability[];
@@ -40,33 +41,37 @@ export function pathOf(id: string): string {
 }
 
 
-/** A body a capability may not send: it carries a sibling's mark, overrides
- *  its own, or lacks a field it must send. */
+/** Whether a capability's route takes a JSON body: every method but GET. */
+export const hasBody = (c: Capability) => !!c.route && !c.route.startsWith("GET ");
+
+/** A body a capability may not send: a field outside its allow list and its
+ *  marks, a mark overridden, or a field it must send missing. */
 export class MarkRefused extends Error {}
 
 /** The body a capability sends, with its marks applied: the one place both
- *  faces enforce marks (capabilities.go, Marks). A sibling on the same route
- *  whose mark the body carries refuses it, so a plain save never deactivates
- *  or transfers around the danger zone. */
+ *  faces enforce what a capability may send (capabilities.go, Marks and
+ *  Allow). A field outside the capability's allow list and its own marks is
+ *  refused, so a plain save never deactivates, transfers or rotates around
+ *  the danger zone, and a field a handler gains later is refused until the
+ *  list classifies it. */
 export function withMarks(c: Capability, body: unknown): unknown {
-  const siblings = capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id && x.marks);
-  if (!c.marks && !c.deny && !siblings.length) return body;
-  const b: Record<string, unknown> = body && typeof body === "object" && !Array.isArray(body) ? { ...(body as Record<string, unknown>) } : {};
-  for (const field of c.deny ?? []) {
-    if (b[field] !== undefined) throw new MarkRefused(`${c.id} does not change ${field}`);
+  if (!hasBody(c)) return body;
+  if (body !== undefined && (body === null || typeof body !== "object" || Array.isArray(body))) {
+    throw new MarkRefused(`${c.id} sends a JSON object`);
   }
-  for (const [field, value] of Object.entries(c.marks ?? {})) {
+  const b: Record<string, unknown> = { ...(body as Record<string, unknown> | undefined) };
+  const marks = c.marks ?? {};
+  for (const [field, value] of Object.entries(b)) {
+    if (value !== undefined && !c.allow?.includes(field) && !(field in marks)) {
+      throw new MarkRefused(`${c.id} does not send ${field}`);
+    }
+  }
+  for (const [field, value] of Object.entries(marks)) {
     if (value === null) {
       if (b[field] === undefined || b[field] === "") throw new MarkRefused(`${c.id} needs ${field}`);
     } else if (b[field] !== undefined && b[field] !== value) {
       throw new MarkRefused(`${c.id} sets ${field} to ${JSON.stringify(value)}, not ${JSON.stringify(b[field])}`);
     } else b[field] = value;
-  }
-  for (const sib of siblings) for (const [field, value] of Object.entries(sib.marks!)) {
-    if (c.marks && field in c.marks) continue;
-    if (b[field] !== undefined && (value === null || b[field] === value)) {
-      throw new MarkRefused(`${field} ${value === null ? "" : `${JSON.stringify(value)} `}is ${sib.id}'s, not ${c.id}'s`.replace("  ", " "));
-    }
   }
   return b;
 }

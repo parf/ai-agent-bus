@@ -174,6 +174,27 @@ test("a plain change cannot carry a destructive sibling's mark, and each change 
   expect(() => withMarks(capability("user.save"), { name: "bob", create: true })).toThrow(MarkRefused);
 });
 
+test("a change sends only the fields its allow list and marks name, a written body included", async () => {
+  // A field no one classified, or another capability's, is refused before the daemon.
+  for (const [id, body] of [["user.save", { name: "bob", photo_png: "x" }], ["record.save", { name: "q@test", script: "x" }], ["group.administrators", { name: "@ops", members: [], remove: true }]] as const) {
+    const f = fakeCtx({});
+    await expect(perform(f.ctx, id, { body }), id).rejects.toBeInstanceOf(LocalProblem);
+    expect(f.calls).toEqual([]);
+  }
+  // A configuration keeps its own bytes, and is held to the same list.
+  const ok = fakeCtx({});
+  await perform(ok.ctx, "record.configure", { bodyJSON: '{"name":"q@test","config":{"a": 1}}' });
+  expect(ok.calls.length).toBe(1);
+  for (const bodyJSON of ['{"name":"q@test","config":{},"secret":"x"}', '"q@test"']) {
+    const f = fakeCtx({});
+    await expect(perform(f.ctx, "record.configure", { bodyJSON }), bodyJSON).rejects.toBeInstanceOf(LocalProblem);
+    expect(f.calls).toEqual([]);
+  }
+  // An unsubscribe is always off: its mark, not the caller's choice.
+  expect(withMarks(capability("record.unsubscribe"), { channel: "news@test" })).toEqual({ channel: "news@test", off: true });
+  expect(() => withMarks(capability("record.unsubscribe"), { channel: "news@test", off: false })).toThrow(MarkRefused);
+});
+
 test("the host's files reach the person's browser and never an AI", () => {
   const hostFiles = capabilities.filter(c => c.verb === "read" || c.verb === "write");
   expect(hostFiles.map(c => c.id).sort()).toEqual(["runner.read", "runner.write"]);

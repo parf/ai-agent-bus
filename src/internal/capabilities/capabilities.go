@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 )
 
 //go:embed capabilities.json
@@ -31,30 +32,30 @@ var raw []byte
 // AI's proposals, executed by the Web Face, draw from it too.
 //
 // Marks tell apart capabilities that share a route, by fields of the request
-// body. A mark with a value (a string or true) is set by the capability itself, and the caller
-// may not send another; a mark of null is a field the caller must send. A
-// body carrying a field a sibling on the same route marks (that value, or
-// any value for a null mark) is refused, so a plain save cannot deactivate
-// or transfer around the danger zone. Each face applies marks through its one
-// shared helper (src/web/capability-list.ts), never its own copy. Siblings
-// that differ in Destructive must be told apart: each destructive one has a
-// mark.
+// body. A mark with a value (a string or true) is set by the capability
+// itself, and the caller may not send another; a mark of null is a field the
+// caller must send. Siblings that differ in Destructive must be told apart:
+// each destructive one has a mark.
 //
-// Deny names body fields a capability never sends, though its route's
-// handler would act on them: a lifecycle field (status, owner, rotate) that
-// a destructive capability elsewhere owns, so a plain save cannot deactivate,
-// transfer or rotate without the danger zone and its repeated name. The same
-// shared helper refuses a body carrying one.
+// Allow is every other body field a capability with a body may send. A body
+// carrying any field outside its allow list and its own marks is refused, so
+// a plain save cannot deactivate, transfer or rotate around the danger zone,
+// and a field a handler gains later is refused until someone classifies it.
+// No allow list names a sibling's mark. Each face applies marks and allow
+// lists through its one shared helper (src/web/capability-list.ts), never its
+// own copy. The daemon's drift check (internal/api capability_fields_test.go)
+// holds every field a route's handler decodes to an allow list, a mark or
+// not_exposed's fields.
 type Capability struct {
-	ID          string             `json:"id"`
-	Route       string             `json:"route,omitempty"`
-	Verb        string             `json:"verb,omitempty"`
-	CLI         string             `json:"cli,omitempty"`
-	Destructive bool               `json:"destructive,omitempty"`
-	Faces       []string           `json:"faces,omitempty"`
-	Reason      string             `json:"reason,omitempty"`
-	Marks       map[string]any     `json:"marks,omitempty"`
-	Deny        []string           `json:"deny,omitempty"`
+	ID          string         `json:"id"`
+	Route       string         `json:"route,omitempty"`
+	Verb        string         `json:"verb,omitempty"`
+	CLI         string         `json:"cli,omitempty"`
+	Destructive bool           `json:"destructive,omitempty"`
+	Faces       []string       `json:"faces,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	Marks       map[string]any `json:"marks,omitempty"`
+	Allow       []string       `json:"allow,omitempty"`
 }
 
 // The two faces.
@@ -78,6 +79,8 @@ type Reason struct {
 	Routes []string `json:"routes,omitempty"`
 	CLI    []string `json:"cli,omitempty"`
 	Verbs  []string `json:"verbs,omitempty"`
+	// Fields a route's handler decodes that no capability sends, by route.
+	Fields map[string][]string `json:"fields,omitempty"`
 }
 
 type List struct {
@@ -122,12 +125,15 @@ func Parse(data []byte) (List, error) {
 		if len(c.Marks) > 0 && c.Route == "" {
 			problems = append(problems, fmt.Errorf("capability %s marks body fields but names no route", c.ID))
 		}
-		if len(c.Deny) > 0 && c.Route == "" {
-			problems = append(problems, fmt.Errorf("capability %s denies body fields but names no route", c.ID))
+		switch body := HasBody(c.Route); {
+		case !body && len(c.Allow) > 0:
+			problems = append(problems, fmt.Errorf("capability %s allows body fields but its route or verb takes no body", c.ID))
+		case body && len(c.Allow) == 0:
+			problems = append(problems, fmt.Errorf("capability %s takes a body and allows no field of it", c.ID))
 		}
-		for _, field := range c.Deny {
+		for _, field := range c.Allow {
 			if _, marked := c.Marks[field]; marked {
-				problems = append(problems, fmt.Errorf("capability %s both marks and denies %s", c.ID, field))
+				problems = append(problems, fmt.Errorf("capability %s both marks and allows %s", c.ID, field))
 			}
 		}
 		for field, v := range c.Marks {
@@ -137,6 +143,7 @@ func Parse(data []byte) (List, error) {
 		}
 	}
 	problems = append(problems, unmarked(l.Capabilities)...)
+	problems = append(problems, siblingMarksAllowed(l.Capabilities)...)
 	offered := map[string]bool{}
 	for kind, items := range l.Offered() {
 		for _, item := range items {
@@ -144,7 +151,31 @@ func Parse(data []byte) (List, error) {
 		}
 	}
 	hidden := map[string]bool{}
+	sent := map[string]bool{}
+	for _, c := range l.Capabilities {
+		for _, f := range c.Allow {
+			sent[c.Route+" "+f] = true
+		}
+		for f := range c.Marks {
+			sent[c.Route+" "+f] = true
+		}
+	}
 	for _, r := range l.NotExposed {
+		for route, fields := range r.Fields {
+			if !offered[Routes+" "+route] || !HasBody(route) {
+				problems = append(problems, fmt.Errorf("not_exposed fields name %s, which is no capability's body route", route))
+			}
+			for _, f := range fields {
+				key := route + " " + f
+				if sent[key] {
+					problems = append(problems, fmt.Errorf("field %s of %s is both sent by a capability and not exposed", f, route))
+				}
+				if hidden["field "+key] {
+					problems = append(problems, fmt.Errorf("field %s of %s is not exposed twice", f, route))
+				}
+				hidden["field "+key] = true
+			}
+		}
 		if r.Reason == "" {
 			problems = append(problems, fmt.Errorf("not_exposed %v %v %v has no reason", r.Routes, r.CLI, r.Verbs))
 		}
@@ -162,6 +193,29 @@ func Parse(data []byte) (List, error) {
 		}
 	}
 	return l, errors.Join(problems...)
+}
+
+// HasBody is whether a route takes a JSON body: every method but GET. A
+// verb, an empty route, takes none.
+func HasBody(route string) bool { return route != "" && !strings.HasPrefix(route, "GET ") }
+
+// siblingMarksAllowed names each allow list that names a mark of another
+// capability on the same route: that field is the sibling's to send.
+func siblingMarksAllowed(list []Capability) []error {
+	var problems []error
+	for _, c := range list {
+		for _, sib := range list {
+			if sib.ID == c.ID || sib.Route != c.Route {
+				continue
+			}
+			for _, f := range c.Allow {
+				if _, marked := sib.Marks[f]; marked {
+					problems = append(problems, fmt.Errorf("capability %s allows %s, which %s marks", c.ID, f, sib.ID))
+				}
+			}
+		}
+	}
+	return problems
 }
 
 // unmarked names each destructive capability that shares its route with a
