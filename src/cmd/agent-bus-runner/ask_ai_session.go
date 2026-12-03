@@ -101,7 +101,7 @@ func resolveAskAIClaude(home string) (string, error) {
 	if err == nil && filepath.IsAbs(path) {
 		return resolveAskAIExecutable(path)
 	}
-	return "", &askai.Prerequisite{Hint: "Install Claude Code (claude) on your Linux user-account runner to use Ask AI.", Login: "Claude Code is not installed"}
+	return "", &askai.Prerequisite{Hint: "Install Claude Code (claude) on your user-account runner to use Ask AI.", Login: "Claude Code is not installed"}
 }
 
 func askAIChannelEntry() (string, error) {
