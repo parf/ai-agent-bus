@@ -54,4 +54,10 @@ runner runs there (S5b):
  3. Run `agent-bus cli`: real Claude starts with no folder-trust prompt, in
     the Ask AI working directory, and answers a question in the panel channel.
  4. Close it and run `agent-bus cli` again: the second start also succeeds.
+ 5. Ask a question holding a unique marker: it comes back in the answer.
+ 6. From another existing login, connect to the bridge socket (for example
+    `sudo -u nobody nc -U <bridge>`): the runner refuses that peer. The
+    stand-in session above proves only the accepting side of the peer check.
+ 7. Put a fixture hook in your own ~/.claude/settings.json: it does not run
+    in the Ask AI session.
 DESK
