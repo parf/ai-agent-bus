@@ -60,7 +60,9 @@ func timed(t *testing.T, b *Bus, prefix string) int {
 // A mount times each reply topic and remote id it keeps once: an answer, a
 // done or an ack, and the remote using an id again, each move a key's
 // deadline and never add one. So the heap is as long as the keys kept,
-// never past twice max_calls, round after round as deadlines pass.
+// never past twice max_calls, round after round as deadlines pass. Each
+// call waits less than the one before, so its nodes go up the heap, and the
+// reused id moves to a later deadline, so its node goes down.
 func TestAMountTimesEachKeyOnce(t *testing.T) {
 	b, up, _, _ := forwardBus(t)
 	const most = 4
@@ -80,17 +82,17 @@ func TestAMountTimesEachKeyOnce(t *testing.T) {
 	}
 	for round := 0; round < 3; round++ {
 		id = fmt.Sprintf("a%d", round)
-		send("30s")
+		send("50s")
 		b.MountAnswered(m, up.said(id, "pong"))
 		id = fmt.Sprintf("b%d", round)
-		send("30s")
+		send("40s")
 		b.MountAnswered(m, ports.Answer{Re: id, Receipt: protocol.ReceiptDone})
 		id = fmt.Sprintf("c%d", round)
 		send("30s")
 		b.MountAnswered(m, ports.Answer{Re: id, Receipt: protocol.ReceiptAck})
 		// The remote takes a longer call under the waiting call's id: both
 		// end, and the id is kept to the later deadline.
-		if _, err := b.Send(call("40s")); !errors.Is(err, ports.ErrOutcomeUnknown) {
+		if _, err := b.Send(call("60s")); !errors.Is(err, ports.ErrOutcomeUnknown) {
 			t.Fatalf("a second call under id %s: %v", id, err)
 		}
 		if n := timed(t, b, "g"); n == 0 || n > 2*most {
@@ -100,7 +102,7 @@ func TestAMountTimesEachKeyOnce(t *testing.T) {
 			t.Fatalf("round %d: a call past max_calls: %v", round, err)
 		}
 		b.mu.Lock()
-		b.pruneForwarded("g", time.Now().Add(time.Minute))
+		b.pruneForwarded("g", time.Now().Add(2*time.Minute))
 		b.mu.Unlock()
 		if n := timed(t, b, "g"); n != 0 {
 			t.Errorf("round %d: %d nodes once every deadline passed", round, n)
