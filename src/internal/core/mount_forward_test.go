@@ -394,3 +394,16 @@ func TestAnAnswerAfterTheGrantIsWithdrawnIsNotDelivered(t *testing.T) {
 		t.Errorf("the journal does not say so: %v", j.lines)
 	}
 }
+
+// A mounted name is refused where a configuration would send to it on
+// someone's behalf: a schedule's target, and a new deliver_to.
+func TestAMountedNameIsNoScheduleOrDeliverToTarget(t *testing.T) {
+	b, _, _, _ := forwardBus(t)
+	if _, _, err := b.ScheduleAdd("boss", "#helper", ScheduleRequest{Expr: "0 9 * * *", Target: "#g:mail@a", Body: "x"}); !errors.Is(err, ErrSchedule) || !strings.Contains(err.Error(), "#g:mail@a is a mounted name") {
+		t.Errorf("a schedule to a mounted name: %v", err)
+	}
+	to := []string{"#g:mail@a"}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Subs: &to}); !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), "deliver-to #g:mail@a is a mounted name") {
+		t.Errorf("a deliver_to to a mounted name: %v", err)
+	}
+}

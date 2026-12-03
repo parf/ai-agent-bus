@@ -181,6 +181,11 @@ func (b *Bus) checkTarget(caller, target string) (string, error) {
 	if name == DaemonAgent {
 		return "", scheduleErr("#bus cannot be a schedule's target")
 	}
+	// A mounted name is reached only by its caller's own send, and a firing
+	// is #bus sending on the creator's behalf (forward.go).
+	if mountPrefix(name) != "" {
+		return "", scheduleErr("%s is a mounted name, which only its caller's own send reaches: it cannot be a schedule's target", name)
+	}
 	b.mu.Lock()
 	r, ok := b.entity(name)
 	b.unlock()

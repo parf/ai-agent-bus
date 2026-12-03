@@ -90,6 +90,12 @@ func (b *Bus) normalizeDeliverTo(in []string, r protocol.Record, caller string, 
 			if err != nil {
 				return nil, err
 			}
+			// A mounted name takes no delivered copy: only its caller's own
+			// send reaches it (forward.go). A stored one stays, and deliver
+			// refuses what it would carry.
+			if mountPrefix(term) != "" && !held[term] {
+				return nil, fmt.Errorf("%w: deliver-to %s is a mounted name, which only its caller's own send reaches", ErrBadName, term)
+			}
 			target, registered := b.entity(term)
 			// A destination the caller may not see is answered as no such
 			// name, so the refusal says nothing about whether it exists. A
