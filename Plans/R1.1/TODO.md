@@ -78,8 +78,8 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - Slices: [AM1–AM5](admin-mcp.md#build-slices). AM1, the shared capability list and its drift check, comes first.
   - Acceptance and mutants: [admin MCP acceptance](admin-mcp.md#acceptance).
   - AM1a: the list is `src/internal/capabilities/capabilities.json`, checked both ways against the route inventory and the CLI's command table.
-  - AM1b: the runner dispatches from one verb table, and both help surfaces and its refusal follow it. The capability list's runner leg ranges over that table.
-  - AM1c: the Web Face's admin forms and reads take their route or verb from the list, and a test fails on a capability it offers with no form, or a form outside the list. A destructive capability needs its danger zone's `danger=1`. The runner's `read` and `write` are Web-Face-only capabilities; `runner.install`, `credential.issue` and `mount.*` are MCP-only. The packaged tree carries the list beside `VERSION`.
+  - AM1b: the runner dispatches from one verb table, and both help surfaces are checked against it.
+  - AM1c: the Web Face's admin forms and reads take their route or verb from the list, and a test fails on a capability it offers with no form, or a form outside the list. A destructive capability needs its danger zone's `danger=1`. The runner's `read` and `write` are Web-Face-only capabilities; `runner.install`, `credential.issue` and `mount.*` are MCP-only. The packaged tree carries the list beside `VERSION`. The runner leg checks every verb in the runner's verb table both ways, and its refusal is built from that table.
   - ☐ AM2: every capability `aiOffered` has an MCP tool, the last leg of the faces check.
   - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
 
