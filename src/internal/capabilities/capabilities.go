@@ -31,7 +31,7 @@ var raw []byte
 // AI's proposals, executed by the Web Face, draw from it too.
 //
 // Marks tell apart capabilities that share a route, by fields of the request
-// body. A mark with a value is set by the capability itself, and the caller
+// body. A mark with a value (a string or true) is set by the capability itself, and the caller
 // may not send another; a mark of null is a field the caller must send. A
 // body carrying a field a sibling on the same route marks (that value, or
 // any value for a null mark) is refused, so a plain save cannot deactivate
@@ -39,6 +39,12 @@ var raw []byte
 // shared helper (src/web/capability-list.ts), never its own copy. Siblings
 // that differ in Destructive must be told apart: each destructive one has a
 // mark.
+//
+// Deny names body fields a capability never sends, though its route's
+// handler would act on them: a lifecycle field (status, owner, rotate) that
+// a destructive capability elsewhere owns, so a plain save cannot deactivate,
+// transfer or rotate without the danger zone and its repeated name. The same
+// shared helper refuses a body carrying one.
 type Capability struct {
 	ID          string             `json:"id"`
 	Route       string             `json:"route,omitempty"`
@@ -47,7 +53,8 @@ type Capability struct {
 	Destructive bool               `json:"destructive,omitempty"`
 	Faces       []string           `json:"faces,omitempty"`
 	Reason      string             `json:"reason,omitempty"`
-	Marks       map[string]*string `json:"marks,omitempty"`
+	Marks       map[string]any     `json:"marks,omitempty"`
+	Deny        []string           `json:"deny,omitempty"`
 }
 
 // The two faces.
@@ -114,6 +121,19 @@ func Parse(data []byte) (List, error) {
 		}
 		if len(c.Marks) > 0 && c.Route == "" {
 			problems = append(problems, fmt.Errorf("capability %s marks body fields but names no route", c.ID))
+		}
+		if len(c.Deny) > 0 && c.Route == "" {
+			problems = append(problems, fmt.Errorf("capability %s denies body fields but names no route", c.ID))
+		}
+		for _, field := range c.Deny {
+			if _, marked := c.Marks[field]; marked {
+				problems = append(problems, fmt.Errorf("capability %s both marks and denies %s", c.ID, field))
+			}
+		}
+		for field, v := range c.Marks {
+			if s, ok := v.(string); !(v == nil || v == true || ok && s != "") {
+				problems = append(problems, fmt.Errorf("capability %s marks %s with %v: a mark is null, a string or true", c.ID, field, v))
+			}
 		}
 	}
 	problems = append(problems, unmarked(l.Capabilities)...)

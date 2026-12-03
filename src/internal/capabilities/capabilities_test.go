@@ -110,6 +110,11 @@ func TestTheListKeepsItsOwnRules(t *testing.T) {
 		{"an unknown field", `{"capabilities":[{"id":"a","route":"GET /x","danger":true}],"not_exposed":[]}`, "unknown field"},
 		{"a destructive sibling with no mark", `{"capabilities":[{"id":"a","route":"POST /m"},{"id":"b","route":"POST /m","destructive":true}],"not_exposed":[]}`, "capability b is destructive and shares POST /m with a plain one"},
 		{"a verb with marks", `{"capabilities":[{"id":"a","verb":"v","marks":{"x":"y"}}],"not_exposed":[]}`, "marks body fields but names no route"},
+		{"a mark of false", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":false}}],"not_exposed":[]}`, "a mark is null, a string or true"},
+		{"a mark of a number", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":1}}],"not_exposed":[]}`, "a mark is null, a string or true"},
+		{"an empty mark", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":""}}],"not_exposed":[]}`, "a mark is null, a string or true"},
+		{"a verb that denies", `{"capabilities":[{"id":"a","verb":"v","deny":["x"]}],"not_exposed":[]}`, "denies body fields but names no route"},
+		{"a field marked and denied", `{"capabilities":[{"id":"a","route":"POST /m","marks":{"x":"y"},"deny":["x"]}],"not_exposed":[]}`, "both marks and denies x"},
 	} {
 		if _, err := Parse([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want %q", tc.why, err, tc.want)

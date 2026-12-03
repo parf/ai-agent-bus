@@ -300,6 +300,27 @@ test("a plain change cannot carry a destructive sibling's mark, and a state chan
   expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "inactive" }]);
 });
 
+test("no plain change deactivates or transfers by a field its route's handler would act on", async () => {
+  // POST /user acts on status (manage.go user), and only /user/state is destructive:
+  // user_save and user_create must not deactivate around the repeated name.
+  for (const [tool, args] of [
+    ["user_save", { name: "bob", status: "inactive" }], ["user_create", { name: "carol", status: "inactive" }],
+    ["user_save", { name: "bob", create: true }], ["user_create", { name: "carol", create: false }],
+    ["record_reactivate", { name: "q@test", owner: "bob" }], ["group_save", { name: "g@test", status: "inactive" }],
+  ] as const) {
+    const from = seen.length;
+    const r = await result(await call(tool, args as unknown as Record<string, string>, "alice-token"));
+    expect(r.isError, `${tool} ${JSON.stringify(args)}`).toBe(true);
+    expect(r.content[0].text).toContain("nothing was changed");
+    expect(posts(from)).toEqual([]);
+  }
+  // A plain save still saves, and a create is a create.
+  const from = seen.length;
+  await result(await call("user_save", { name: "bob", email: "b@example.com" }, "alice-token"));
+  await result(await call("user_create", { name: "carol" }, "alice-token"));
+  expect(posts(from, "/user").map(p => p.body)).toEqual([{ name: "bob", email: "b@example.com" }, { name: "carol", create: true }]);
+});
+
 test("a token is issued into the answer, and a Secret goes in but never comes back", async () => {
   const issued = await result(await call("credential_issue", { name: "#helper@test" }, "alice-token"));
   expect(issued.isError).toBeUndefined();
@@ -335,6 +356,8 @@ test("each change both faces offer reaches the same operation with the same body
     for (const sib of capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id && x.marks)) {
       for (const [k, v] of Object.entries(sib.marks!)) if (!(c.marks && k in c.marks)) bodies.push({ name: "hello", ...required, [k]: v ?? "someone" });
     }
+    // Every field it denies, which both faces must refuse.
+    for (const k of c.deny ?? []) bodies.push({ name: "hello", ...required, [k]: "inactive" });
     for (const body of c.route ? bodies : [{}]) {
       const web: string[] = [];
       const ctx = { f: (k: string) => (k === DANGER_FIELD && c.destructive ? "1" : ""), bus: async (m: string, p: string, o: { body?: unknown }) => { web.push(`${m} ${p} ${JSON.stringify(o.body)}`); return {}; } } as any;

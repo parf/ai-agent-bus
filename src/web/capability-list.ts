@@ -10,7 +10,8 @@ export type Capability = {
   destructive?: boolean; faces?: Face[]; reason?: string;
   /** Body fields that tell apart capabilities sharing a route: a value is
    *  set by this one, null is a field its caller must send. */
-  marks?: Record<string, string | null>;
+  marks?: Record<string, string | true | null>;
+  deny?: string[];
 };
 
 export const capabilities: readonly Capability[] = list.capabilities as Capability[];
@@ -49,8 +50,11 @@ export class MarkRefused extends Error {}
  *  or transfers around the danger zone. */
 export function withMarks(c: Capability, body: unknown): unknown {
   const siblings = capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id && x.marks);
-  if (!c.marks && !siblings.length) return body;
+  if (!c.marks && !c.deny && !siblings.length) return body;
   const b: Record<string, unknown> = body && typeof body === "object" && !Array.isArray(body) ? { ...(body as Record<string, unknown>) } : {};
+  for (const field of c.deny ?? []) {
+    if (b[field] !== undefined) throw new MarkRefused(`${c.id} does not change ${field}`);
+  }
   for (const [field, value] of Object.entries(c.marks ?? {})) {
     if (value === null) {
       if (b[field] === undefined || b[field] === "") throw new MarkRefused(`${c.id} needs ${field}`);

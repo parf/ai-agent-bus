@@ -164,6 +164,14 @@ test("a plain change cannot carry a destructive sibling's mark, and each change 
   expect(withMarks(capability("record.transfer"), { name: "q@test", owner: "bob" })).toEqual({ name: "q@test", owner: "bob" });
   // A save of the record's own fields passes untouched.
   expect(withMarks(capability("record.save"), { name: "q@test", descr: "d" })).toEqual({ name: "q@test", descr: "d" });
+  // A user's profile save or create never deactivates: /user acts on status, and only /user/state is destructive.
+  for (const id of ["user.save", "user.create"]) {
+    const f = fakeCtx({});
+    await expect(perform(f.ctx, id, { body: { name: "bob", status: "inactive", create: id === "user.create" } }), id).rejects.toBeInstanceOf(LocalProblem);
+    expect(f.calls).toEqual([]);
+  }
+  expect(withMarks(capability("user.create"), { name: "bob" })).toEqual({ name: "bob", create: true });
+  expect(() => withMarks(capability("user.save"), { name: "bob", create: true })).toThrow(MarkRefused);
 });
 
 test("the host's files reach the person's browser and never an AI", () => {
