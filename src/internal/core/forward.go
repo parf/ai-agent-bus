@@ -181,10 +181,11 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 // forwardedAs records that the remote took e as id, when e waits for an
 // answer, and holds that answer for the caller's own filtered reader as a
 // local one would be (reserve). It refuses an id that is no remote message
-// id, or one already waiting, and a mount no longer held as the message
-// went through it, or whose record now names another: none of these can be
-// told apart from another's answer, so none is recorded, and the caller hears
-// the remote may have taken it. Caller holds b.mu.
+// id, and a mount no longer held as the message went through it, or whose
+// record now names another: none of these can be told apart from another's
+// answer, so none is recorded, and the caller hears the remote may have
+// taken it. An id already in use, by a call waiting or by one over before
+// its deadline, fails closed: neither call is answered. Caller holds b.mu.
 func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 	if out.until.IsZero() {
 		return nil
@@ -196,9 +197,13 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 		return unknown(prefix, "the remote's id for it is not one")
 	case b.held[prefix] != out.m || b.records[out.to].ID != out.toID:
 		return unknown(prefix, "it changed while the message was on its way")
-	case b.forwards[prefix][id] != nil:
-		b.warnRepeated("mount %s's remote took two messages under one id: the second answer would answer the first", prefix)
-		return unknown(prefix, "the remote's id for it is already waiting")
+	case b.forwards[prefix][id] != nil || b.spent[prefix][id].After(time.Now()):
+		if f := b.forwards[prefix][id]; f != nil {
+			b.endForwarded(prefix, id, f)
+		}
+		b.spend(prefix, id, out.until)
+		b.warnRepeated("mount %s's remote took two messages under one id: neither is answered, and their callers time out", prefix)
+		return unknown(prefix, "the remote's id for it is already in use")
 	}
 	if b.forwards == nil {
 		b.forwards = map[string]map[string]*forwarded{}
@@ -239,13 +244,50 @@ func remoteID(id string) bool {
 	return true
 }
 
+// endForwarded ends a waiting call: its id stays spent until the call's
+// deadline, so the remote using it again within that time is a duplicate,
+// never another call's answer. Caller holds b.mu.
+func (b *Bus) endForwarded(prefix, id string, f *forwarded) {
+	delete(b.forwards[prefix], id)
+	if len(b.forwards[prefix]) == 0 {
+		delete(b.forwards, prefix)
+	}
+	b.spend(prefix, id, f.until)
+}
+
+// spend keeps id as used by a call of the mount until at least until.
+// Caller holds b.mu.
+func (b *Bus) spend(prefix, id string, until time.Time) {
+	if b.spent == nil {
+		b.spent = map[string]map[string]time.Time{}
+	}
+	if b.spent[prefix] == nil {
+		b.spent[prefix] = map[string]time.Time{}
+	}
+	if until.After(b.spent[prefix][id]) {
+		b.spent[prefix][id] = until
+	}
+}
+
 // pruneForwarded forgets the messages of a mount whose caller's deadline has
-// passed: an answer after it answers nothing. Caller holds b.mu.
+// passed, and the spent ids whose time is over: an answer after it answers
+// nothing. Empty tables go too. Caller holds b.mu.
 func (b *Bus) pruneForwarded(prefix string, now time.Time) {
 	for id, f := range b.forwards[prefix] {
 		if !now.Before(f.until) {
 			delete(b.forwards[prefix], id)
 		}
+	}
+	if len(b.forwards[prefix]) == 0 {
+		delete(b.forwards, prefix)
+	}
+	for id, until := range b.spent[prefix] {
+		if !now.Before(until) {
+			delete(b.spent[prefix], id)
+		}
+	}
+	if len(b.spent[prefix]) == 0 {
+		delete(b.spent, prefix)
 	}
 }
 
@@ -267,6 +309,11 @@ func (b *Bus) retireForwarded() {
 		}
 		if len(waiting) == 0 {
 			delete(b.forwards, prefix)
+		}
+	}
+	for prefix := range b.spent {
+		if _, held := b.held[prefix]; !held {
+			delete(b.spent, prefix)
 		}
 	}
 }
@@ -292,12 +339,12 @@ func (b *Bus) MountAnswered(m ports.Mount, a ports.Answer) {
 		return
 	}
 	if a.Receipt != protocol.ReceiptAck {
-		delete(b.forwards[m.Prefix], a.Re)
+		b.endForwarded(m.Prefix, a.Re, f)
 	}
 	to, toOK := b.records[f.to]
 	caller, callerOK := b.entity(f.caller)
 	if !toOK || to.ID != f.toID || !callerOK || caller.ID != f.callerID {
-		delete(b.forwards[m.Prefix], a.Re)
+		b.endForwarded(m.Prefix, a.Re, f)
 		b.warnRepeated("mount %s dropped an answer: the record it answers is gone, or another now holds its name", m.Prefix)
 		return
 	}

@@ -197,9 +197,11 @@ type Bus struct {
 	// by prefix and the remote's id for them, and forwarding how many more
 	// are on their way there (forward.go). They live in memory only: after a
 	// restart a late answer answers nothing. mounted counts the incarnations
-	// holdMounts gives the mounts it holds (ports.Mount.Inc).
+	// holdMounts gives the mounts it holds (ports.Mount.Inc). spent are the
+	// remote ids of calls that are over, each until its call's deadline.
 	forwards   map[string]map[string]*forwarded
 	forwarding map[string]int
+	spent      map[string]map[string]time.Time
 	mounted    uint64
 	listed     map[string]map[string]int
 	mountSaid  map[string]map[string]bool

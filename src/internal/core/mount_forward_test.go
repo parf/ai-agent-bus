@@ -698,21 +698,29 @@ func TestAMountCountsEachCallOnce(t *testing.T) {
 	if counted {
 		t.Errorf("a count of %d calls on their way is kept", n)
 	}
+	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
+	b.mu.Lock()
+	spent := len(b.spent["g"])
+	b.mu.Unlock()
+	if spent != 1 {
+		t.Fatalf("%d ids spent after an answer, want 1", spent)
+	}
 	if err := b.Unregister("mount/g", "boss"); err != nil {
 		t.Fatal(err)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.forwards) != 0 || len(b.forwarding) != 0 {
-		t.Errorf("a gone mount's counts are kept: %d waiting, %v on their way", len(b.forwards), b.forwarding)
+	if len(b.forwards) != 0 || len(b.forwarding) != 0 || len(b.spent) != 0 {
+		t.Errorf("a gone mount's counts are kept: %d waiting, %v on their way, %d spent", len(b.forwards), b.forwarding, len(b.spent))
 	}
 }
 
-// The remote's id must be one, at most 64 bytes of lower-case hex, and
-// not one already waiting; otherwise nothing is recorded or overwritten,
-// and the caller hears the remote may have taken it.
+// The remote's id must be one, at most 64 bytes of lower-case hex. An id
+// already in use fails closed: the call waiting under it is ended, the new
+// one hears the remote may have taken it, and an answer under the id
+// reaches neither.
 func TestARemoteIDMustBeOneAndUnique(t *testing.T) {
-	b, up, m, _ := forwardBus(t)
+	b, up, m, j := forwardBus(t)
 	id := "NOT-HEX"
 	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
 		return accepted(id)
@@ -724,17 +732,40 @@ func TestARemoteIDMustBeOneAndUnique(t *testing.T) {
 		}
 	}
 	id = strings.Repeat("a", 64)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already in use") {
+		t.Errorf("a second call under one id: %v", err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: id, Body: "pong"})
+	handedNothing(t, b)
+	if !j.has("mount g's remote took two messages under one id: neither is answered") {
+		t.Errorf("the journal: %v", j.lines)
+	}
+}
+
+// An id stays spent after its call is over, until the call's deadline: the
+// remote using it again is a duplicate, and an answer under it answers
+// nothing.
+func TestAnIDUsedAgainAfterItsAnswerIsADuplicate(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		return accepted("b1")
+	}
 	first, err := b.Send(call("30s"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already waiting") {
-		t.Errorf("a second call under one id: %v", err)
-	}
-	b.MountAnswered(m, ports.Answer{Re: id, Body: "pong"})
+	b.MountAnswered(m, ports.Answer{Re: "b1", Body: "pong"})
 	if got, ok := taken(b, "ann", "t", callerTag); !ok || got.Re != first.ID {
-		t.Errorf("the answer under the id: %+v (%v), want the first call's", got, ok)
+		t.Fatalf("the first answer: %+v (%v)", got, ok)
 	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ports.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "already in use") {
+		t.Errorf("a call under a spent id: %v", err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: "b1", Body: "pong again"})
+	handedNothing(t, b)
 }
 
 // Each call waiting for an answer takes its slot before anything is
