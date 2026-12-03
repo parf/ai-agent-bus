@@ -53,6 +53,14 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - Web Face: the register page accepts Configuration, as the settings page already does.
   - Acceptance: set after the discussion.
 
+## Linear
+
+- ☐ LIN1 Bundle [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes, owner 2026-12-02 ([RD199](DECISIONS.md#recorded-decisions)).
+  - Acceptance uses a GraphQL fixture with a fake key. Get and fetch return the same issue and comments. List, search, teams, statuses, labels, projects and users page within configured caps. Search text stays in GraphQL variables. A wrong URL host or mismatched workspace never reaches an issue operation.
+  - Help and status name the configured workspace even when the key is absent. A provider echo never puts the key in an answer, log, error or help.
+  - A caller with the write role and a listed team can create, update and comment once, with the issue identifier and URL in each answer. A read-only caller, an empty team list or an unlisted target sends zero mutations. Dropping the write response yields an unknown outcome and a mutation count of one.
+  - The package works outside the checkout and matches setup's file contract. Mutants break URL host validation, workspace binding, variables, redaction, count and byte caps, role and team checks, one-attempt writes and inclusion of a required runtime file.
+
 ## Web Face AI chat
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
