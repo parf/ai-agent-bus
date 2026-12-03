@@ -1114,6 +1114,36 @@ func Reasons() []string {
 	return out
 }
 
+// Refusal says whether this daemon refuses with kind under status
+// (docs/05-discovery.md#refusals): a pair of the table above, or one of the
+// refusals a route issues without it. A mount reads a remote's 4xx as the
+// remote's own refusal only under such a pair.
+func Refusal(status int, kind string) bool {
+	for _, c := range codes {
+		if c.code == status && c.kind == kind {
+			return true
+		}
+	}
+	for _, c := range outside {
+		if c.code == status && c.kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// outside are the refusals routes issue without the table above.
+var outside = []struct {
+	code int
+	kind string
+}{
+	{http.StatusForbidden, "authority"},
+	{http.StatusRequestTimeout, "malformed"},
+	{http.StatusNotImplemented, "malformed"},
+	{http.StatusNotFound, "no_route"},
+	{http.StatusMethodNotAllowed, "no_route"},
+}
+
 // reply answers with v, or with the status this error maps to. An error no
 // row claims is ours, not the caller's, so it is a 500 — and is not counted
 // as a refusal, because refusing a caller and failing them are different

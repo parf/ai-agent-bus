@@ -19,7 +19,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,10 +78,10 @@ type Options struct {
 	// mount's own goroutine, holding no lock of the upstream's; nil drops
 	// them.
 	Answered func(ports.Mount, ports.Answer)
-	// Kinds are the refusal kinds this daemon knows (api.Reasons): a
-	// remote's 4xx is its refusal only under one of them. None leaves every
-	// 4xx's outcome unknown.
-	Kinds []string
+	// Refusal says whether a status and kind pair is one an agent-bus
+	// refuses with (api.Refusal): a remote's 4xx is its refusal only under
+	// such a pair. Nil leaves every 4xx's outcome unknown.
+	Refusal func(status int, kind string) bool
 	// Poll is how long one read of a mount's answers waits on the remote:
 	// 25s.
 	Poll time.Duration
@@ -594,29 +593,50 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 // maxRefusal bounds the body a remote's refusal is read from.
 const maxRefusal = 64 << 10
 
-// refusal is the kind of a remote's own refusal: a 4xx whose body is an
-// agent-bus refusal, {"error", "kind"} and nothing else, under a kind this
-// daemon knows (Options.Kinds). Anything else, an intermediary's 4xx
+// refusal is the kind of a remote's own refusal: a 4xx whose body is one
+// JSON object holding exactly "error" and "kind", each once and each a
+// string, and nothing after it, under a status and kind pair an agent-bus
+// refuses with (Options.Refusal). Anything else, an intermediary's 4xx
 // included, is "": the remote may have taken the message. Only the kind is
 // kept; the remote's words never are.
 func (u *Upstream) refusal(resp *http.Response) string {
-	if resp.StatusCode < 400 || resp.StatusCode > 499 {
+	if resp.StatusCode < 400 || resp.StatusCode > 499 || u.opt.Refusal == nil {
 		return ""
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRefusal+1))
 	if err != nil || len(body) > maxRefusal {
 		return ""
 	}
-	var r struct {
-		Error *string `json:"error"`
-		Kind  string  `json:"kind"`
-	}
 	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&r) != nil || r.Error == nil || dec.More() || !slices.Contains(u.opt.Kinds, r.Kind) {
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return ""
 	}
-	return r.Kind
+	got := map[string]string{}
+	for dec.More() {
+		k, err := dec.Token()
+		key, ok := k.(string)
+		if err != nil || !ok || key != "error" && key != "kind" {
+			return ""
+		}
+		if _, twice := got[key]; twice {
+			return ""
+		}
+		v, err := dec.Token()
+		if got[key], ok = v.(string); err != nil || !ok {
+			return ""
+		}
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return ""
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return ""
+	}
+	kind, said := got["kind"]
+	if _, wrote := got["error"]; !said || !wrote || !u.opt.Refusal(resp.StatusCode, kind) {
+		return ""
+	}
+	return kind
 }
 
 // answers reads the mount user's remote inbox under the mount's tag while

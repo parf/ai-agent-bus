@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -98,5 +99,37 @@ func TestWireUpstreamIsABadGatewayNamingTheMount(t *testing.T) {
 	s.reply(w, nil, fmt.Errorf("%w: mount g is not connected", core.ErrUpstream))
 	if w.Code != 502 || !strings.Contains(w.Body.String(), `"kind":"upstream"`) || !strings.Contains(w.Body.String(), "mount g is not connected") {
 		t.Fatalf("upstream: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A refusal is a status and kind pair the daemon answers with: the table's,
+// and those routes issue outside it. A mount reads a remote's 4xx by them.
+func TestRefusalPairs(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		kind   string
+		want   bool
+	}{
+		{http.StatusForbidden, "acl", true},
+		{http.StatusForbidden, "authority", true},
+		{http.StatusRequestTimeout, "malformed", true},
+		{http.StatusMethodNotAllowed, "no_route", true},
+		{http.StatusBadGateway, "upstream", true},
+		{http.StatusForbidden, "upstream", false},
+		{http.StatusNotFound, "acl", false},
+		{http.StatusForbidden, "elsewhere", false},
+	} {
+		if got := Refusal(c.status, c.kind); got != c.want {
+			t.Errorf("Refusal(%d, %q) = %v, want %v", c.status, c.kind, got, c.want)
+		}
+	}
+	for _, kind := range Reasons() {
+		some := false
+		for status := 400; status < 600 && !some; status++ {
+			some = Refusal(status, kind)
+		}
+		if !some {
+			t.Errorf("%s is refused under no status", kind)
+		}
 	}
 }
