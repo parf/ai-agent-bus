@@ -269,17 +269,21 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	}
 	place.tmux = tmux
 	environ := os.Environ()
-	// The launcher runs this runtime as given (launchers/ask-ai.ts).
+	return launchLauncherAskAI(ctx, uid, place, runtime, askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux),
+		askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+			proc, err := askaiexec.LaunchLauncher(ctx, opts)
+			if err != nil {
+				return nil, err
+			}
+			return proc, nil
+		}, askAIPeerUID)
+}
+
+// The launch as the runner hands it over: the launcher runs the runtime as
+// given (launchers/ask-ai.ts), and only Reset's start retires a surviving server.
+func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux string) askaiexec.LauncherOptions {
 	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime)
-	return launchLauncherAskAI(ctx, uid, place, runtime, askaiexec.LauncherOptions{
-		Command: launch.command, Env: env, BusAddress: bus, WorkDir: home, TmuxPath: place.tmux, Retire: askai.Resetting(ctx),
-	}, askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
-		proc, err := askaiexec.LaunchLauncher(ctx, opts)
-		if err != nil {
-			return nil, err
-		}
-		return proc, nil
-	}, askAIPeerUID)
+	return askaiexec.LauncherOptions{Command: launch.command, Env: env, BusAddress: bus, WorkDir: home, TmuxPath: tmux, Retire: askai.Resetting(ctx)}
 }
 
 // The launcher's tmux session as the runner holds it.

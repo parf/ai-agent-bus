@@ -502,3 +502,31 @@ func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testi
 		t.Fatalf("the reconnected channel was closed: %v", err)
 	}
 }
+
+// The runner's options say Retire only for Reset's start, as the controller marks it.
+func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"}, runtime: "/opt/claude/claude"}
+	retire := make(chan askaiexec.LauncherOptions, 2)
+	controller := askai.NewController(ctx, askai.DefaultIdle, func(start context.Context) (*askai.Session, error) {
+		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux")
+		return nil, &askai.Prerequisite{Hint: askaiexec.ErrSessionRunning.Error()}
+	}, nil)
+	defer controller.Close()
+	for _, c := range []struct {
+		action string
+		want   bool
+	}{{askai.Open, false}, {askai.Reset, true}} {
+		controller.Dispatch(ctx, askai.Request{Action: c.action})
+		select {
+		case opts := <-retire:
+			if opts.Retire != c.want || !slices.Contains(opts.Env, "CLAUDE_BIN=/opt/claude/claude") || !slices.Equal(opts.Command, launch.command) {
+				t.Fatalf("%s handed the launch %+v, want Retire %v", c.action, opts, c.want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s never started", c.action)
+		}
+		waitAskAIState(t, controller, askai.Failed)
+	}
+}
