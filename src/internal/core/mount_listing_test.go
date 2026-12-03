@@ -319,3 +319,41 @@ func TestARecordExportLeavesMountedRecordsOut(t *testing.T) {
 		t.Error("an import carrying a mounted record was accepted")
 	}
 }
+
+// A mounted name is no group member and no maintainer: it has no local
+// credential (M2), so either would mean nothing, and no export carries a
+// reference to one. The export imports on a fresh node.
+func TestAMountedNameIsNoGroupMemberOrMaintainer(t *testing.T) {
+	b, _, m, _ := listedBus(t)
+	b.MountListed(m, remoteListing)
+	if err := b.SetGroup("boss", "@crew", []string{"ann", "#g:mail@a"}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a group with a mounted member: %v", err)
+	}
+	if err := b.SetGroup("boss", "@crew", []string{"ann"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("boss", Management{Name: "@crew", Add: &ListDelta{Allow: []string{"#g:mail@a"}}}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a mounted member added: %v", err)
+	}
+	maint := protocol.MaintainerList{"#g:mail@a"}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Maintainers: &maint}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a mounted maintainer: %v", err)
+	}
+	if _, err := b.Manage("boss", Management{Name: "#helper", Add: &ListDelta{Maintainers: []string{"g:jobs@a"}}}); !errors.Is(err, ErrBadName) {
+		t.Errorf("a mounted maintainer added: %v", err)
+	}
+	data, _, err := b.ExportRecords("boss", RecordSelection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, _ := transferBus(t, "boss")
+	if _, err := target.SetUser("boss", protocol.User{Name: "ann", Status: protocol.StatusActive}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err != nil {
+		t.Fatalf("the export does not import on a fresh node: %v", err)
+	}
+	if r := target.records["@crew"]; len(r.Allow) != 1 || r.Allow[0] != "ann" {
+		t.Errorf("@crew imported as %v", r.Allow)
+	}
+}
