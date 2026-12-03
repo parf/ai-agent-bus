@@ -57,6 +57,19 @@ func queued(b *Bus, name string) int {
 	return 0
 }
 
+// handedNothing fails when ann's inbox holds anything: an answer to her
+// call is held for her filtered reader alone, so an unfiltered read would
+// not see it.
+func handedNothing(t *testing.T, b *Bus) {
+	t.Helper()
+	if got, ok := taken(b, "ann", "t", callerTag); ok {
+		t.Errorf("ann was handed %+v", got)
+	}
+	if n := queued(b, "ann"); n != 0 {
+		t.Errorf("ann's inbox holds %d messages", n)
+	}
+}
+
 // The remote hears the remote name, the body and the topic, and nothing
 // of the local caller: no name, message id or tag. Nothing is queued here.
 func TestASendToAMountedNameGoesToItsRemoteAlone(t *testing.T) {
@@ -226,9 +239,7 @@ func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
 				t.Fatal(err)
 			}
 			b.MountAnswered(a(m))
-			if got, ok := taken(b, "ann", "", ""); ok {
-				t.Errorf("ann was handed %+v", got)
-			}
+			handedNothing(t, b)
 			if !j.has("mount g dropped a message in its user's remote inbox: it answers nothing this bus forwarded") {
 				t.Errorf("the journal does not say so: %v", j.lines)
 			}
@@ -253,9 +264,7 @@ func TestALateAnswerIsDropped(t *testing.T) {
 	b.forwards["g"]["1"].until = time.Now().Add(-time.Millisecond)
 	b.mu.Unlock()
 	b.MountAnswered(m, ports.Answer{Re: "1", Body: "late"})
-	if got, ok := taken(b, "ann", "", ""); ok {
-		t.Errorf("ann was handed a late answer %+v", got)
-	}
+	handedNothing(t, b)
 	if !j.has("dropped a message") {
 		t.Error("the journal does not say so")
 	}
@@ -456,9 +465,7 @@ func TestAnAnswerFromAMountedRecordMadeAnewIsDropped(t *testing.T) {
 	b.records["#g:mail@a"] = r
 	b.mu.Unlock()
 	b.MountAnswered(m, ports.Answer{Re: "1", Body: "pong"})
-	if got, ok := taken(b, "ann", "", ""); ok {
-		t.Errorf("ann was handed %+v", got)
-	}
+	handedNothing(t, b)
 }
 
 // A mount deleted and created anew, or a mounted record removed, ends
@@ -486,9 +493,7 @@ func TestAnAnswerInFlightAcrossADeleteAndRecreateIsDropped(t *testing.T) {
 	for _, through := range []ports.Mount{m, again} {
 		b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
 	}
-	if got, ok := taken(b, "ann", "", ""); ok {
-		t.Errorf("ann was handed %+v", got)
-	}
+	handedNothing(t, b)
 }
 
 // Every other change of the link a call took retires the call too: a new
@@ -529,9 +534,7 @@ func TestEveryChangeOfTheLinkEndsItsWaitingCalls(t *testing.T) {
 			for _, through := range append([]ports.Mount{m}, up.held(t)...) {
 				b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
 			}
-			if got, ok := taken(b, "ann", "", ""); ok {
-				t.Errorf("ann was handed %+v", got)
-			}
+			handedNothing(t, b)
 		})
 	}
 }
@@ -615,9 +618,7 @@ func TestAnAnswerMustComeThroughTheLinkTheCallTook(t *testing.T) {
 			b.held["g"] = held
 			b.mu.Unlock()
 			b.MountAnswered(through, ports.Answer{Re: "1", Body: "pong"})
-			if got, ok := taken(b, "ann", "", ""); ok {
-				t.Errorf("ann was handed %+v", got)
-			}
+			handedNothing(t, b)
 		})
 	}
 }
