@@ -143,6 +143,17 @@ esac`)
 	}
 }
 
+func TestSetupInvokerIgnoresSudoUserWithoutRoot(t *testing.T) {
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SUDO_USER", "fixture-sudo-installer")
+	if got := installerLogin(1001); got != account.Username {
+		t.Fatalf("unprivileged setup picked %q from SUDO_USER, want %q", got, account.Username)
+	}
+}
+
 func TestLinuxSetupHeadlessWithoutKittyOrMDHouse(t *testing.T) {
 	for _, tc := range []struct {
 		name, layout, sessions, wantWarning string
@@ -242,7 +253,7 @@ test "$1" = install
 shift
 if [ "$1" = --cask ]; then shift; fi
 for tool do
-  if [ "$tool" = node ]; then tool=npm; fi
+  case "$tool" in node) tool=npm ;; oven-sh/bun/bun) tool=bun ;; esac
   /bin/cp %q/"$tool" %q/"$tool"
 done`, f.log, f.tools, f.bin))
 			if err := f.host.prepare("darwin", ""); err != nil {
@@ -250,7 +261,7 @@ done`, f.log, f.tools, f.bin))
 			}
 			want := "npm prefix --global\nnpm install --global mdhouse\nmdhouse --help\n"
 			if !existing {
-				want = "brew install tmux age\nbrew install --cask kitty\nbrew install node bun\n" + want
+				want = "brew install tmux age\nbrew install --cask kitty\nbrew install node oven-sh/bun/bun\n" + want
 			}
 			if got := f.commandLog(); got != want {
 				t.Fatalf("macOS setup commands: %q, want %q", got, want)

@@ -29,7 +29,7 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 - Native bundled agents need Python 3. Their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The Agent Bus archive includes its compiled runtime.
 - On Linux, install `tmux` and `tar` for either layout. An active X11 or Wayland login for the installing account selects desktop. Other installs select headless. Override detection with `--layout=desktop` or `--layout=headless` on setup.
 - On Linux desktop, also install `kitty`, npm, and [Bun 1.4 or later](https://bun.com/docs/installation). Setup installs mdhouse with npm as the installing login and checks `mdhouse --help`. If the npm prefix is read-only, setup uses `$HOME/.local`. Add that prefix's `bin` directory to your login PATH if needed. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
-- On macOS, install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout. It runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and Bun as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later. Finish with `mdhouse --help` from that login. [macOS setup](../docs/platforms/macos.md#the-daemon)
+- On macOS, install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout. It runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and `oven-sh/bun/bun` as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later. Finish with `mdhouse --help` from that login. [macOS setup](../docs/platforms/macos.md#the-daemon)
 
 Check and unpack that archive, then install it:
 

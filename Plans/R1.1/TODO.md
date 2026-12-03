@@ -16,7 +16,7 @@ Proposed work needs scope confirmation and resolution of
   - Linux setup in either layout refuses before install when tmux or tar is missing, naming the missing tool and how to install it. Linux desktop does the same for kitty, npm and Bun 1.4 or newer. Linux headless succeeds without kitty and leaves mdhouse absent on a clean host.
   - Linux desktop installs mdhouse with npm as the installing login. On a clean desktop, `mdhouse --help` succeeds. A sudo fixture checks that detection and npm run as the installing login.
   - macOS always uses the desktop layout. Setup refuses a missing Homebrew with an install hint, then uses Homebrew as the installing login for missing tmux, age, kitty and mdhouse's Node/npm and Bun prerequisites. Existing tools are kept. Kitty is present if found on PATH or as `/Applications/kitty.app`. The npm install runs as the installing login and `mdhouse --help` succeeds.
-  - macOS runner backup and restore find age in PATH, then in Apple Silicon and Intel Homebrew's bin directories. Each fallback must resolve to a regular executable. Missing age names the Homebrew command and install guide before writing anything. Dropping the fallback fails the focused backup and restore fixtures.
+  - macOS runner backup and restore find age in PATH, then in Apple Silicon and Intel Homebrew's bin directories. The resolved file must be regular, executable, writable only by its owner, and owned by root, the calling login or the owner of its Homebrew bin directory. Missing age names the Homebrew command and install guide before writing anything. Focused fixtures cover lookup and refusal in backup and restore.
 
 ## Backups
 

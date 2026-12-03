@@ -17,6 +17,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/backup"
+	"github.com/parf/ai-agent-bus/internal/execpath"
 	"github.com/parf/ai-agent-bus/internal/version"
 )
 
@@ -57,7 +58,7 @@ func (r *runner) backup(ctx context.Context) (string, error) {
 }
 
 func (r *runner) backupForPlatform(ctx context.Context, goos string, ageDirs []string) (string, error) {
-	executable, err := runnerAge(goos, ageDirs)
+	executable, err := runnerAge(goos, ageDirs, os.Geteuid())
 	if err != nil {
 		return "", fmt.Errorf("backup %w; the runner never writes an unencrypted backup", err)
 	}
@@ -76,28 +77,18 @@ func (r *runner) backupForPlatform(ctx context.Context, goos string, ageDirs []s
 	return fmt.Sprintf("%s\nwritten runner/%s/%s and its .info", sidecar, backupsDir, filepath.Base(path)), nil
 }
 
-func runnerAge(goos string, ageDirs []string) (string, error) {
-	candidates := []string{"age"}
-	hint := "install age (src/INSTALL.md)"
-	if goos == "darwin" {
-		for _, dir := range ageDirs {
-			candidates = append(candidates, filepath.Join(dir, "age"))
-		}
-		hint = "run brew install age (src/INSTALL.md)"
-	}
-	for _, candidate := range candidates {
-		path, err := exec.LookPath(candidate)
-		if err != nil {
-			continue
-		}
-		if goos != "darwin" {
+func runnerAge(goos string, ageDirs []string, uid int) (string, error) {
+	if goos != "darwin" {
+		if path, err := exec.LookPath("age"); err == nil {
 			return path, nil
 		}
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return path, nil
-		}
+		return "", errors.New("needs the age command: install age (src/INSTALL.md)")
 	}
-	return "", fmt.Errorf("needs the age command: %s", hint)
+	path, err := execpath.FindTrusted("age", filepath.SplitList(os.Getenv("PATH")), ageDirs, uid)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", errors.New("needs the age command: run brew install age (src/INSTALL.md)")
+	}
+	return path, err
 }
 
 // backupPackages is every installed package, once, by name and directory.

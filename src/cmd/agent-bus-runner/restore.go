@@ -67,7 +67,7 @@ func restore(ctx context.Context, archive, key, host, goos string, ageDirs []str
 	if err != nil {
 		return "", err
 	}
-	executable, err := runnerAge(goos, ageDirs)
+	executable, err := runnerAge(goos, ageDirs, os.Geteuid())
 	if err != nil {
 		return "", err
 	}

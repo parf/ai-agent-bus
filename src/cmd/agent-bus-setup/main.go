@@ -635,7 +635,11 @@ WantedBy=multi-user.target
 // invoker is the account that asked for the install, which is not the one
 // running the command when that is sudo.
 func invoker() string {
-	if u := os.Getenv("SUDO_USER"); u != "" {
+	return installerLogin(os.Geteuid())
+}
+
+func installerLogin(euid int) string {
+	if u := os.Getenv("SUDO_USER"); euid == 0 && u != "" {
 		return u
 	}
 	if u, err := user.Current(); err == nil {

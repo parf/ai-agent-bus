@@ -29,6 +29,7 @@
 | `internal/activity`, `internal/callstats` | Per-record activity days and the daemon's request-rate samples |
 | `internal/sandbox` | Script sandbox backends |
 | `internal/envfile` | Pure ENV syntax parsing shared by secret validation, runner delivery and setup token-file reads; private input never appears in a diagnostic |
+| `internal/execpath` | Trusted executable lookup shared by macOS Ask AI and runner backup and restore |
 | `internal/script` | A script agent's command line, roles and inherited environment, shared by both runners |
 | `internal/api` | HTTP routes and the in-process #bus reader; credentials, errors and client dial (unix, HTTP, pinned HTTPS) |
 | `internal/duallisten` | TLS and plain HTTP on one TCP port, sniffed per connection |

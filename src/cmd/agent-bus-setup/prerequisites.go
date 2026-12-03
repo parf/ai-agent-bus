@@ -40,7 +40,7 @@ func setupPrerequisites(goos, layout string) error {
 }
 
 func newSetupInstallHost(euid int, lookup func(string) (*user.User, error), installPath string) (setupInstallHost, error) {
-	account, err := lookup(invoker())
+	account, err := lookup(installerLogin(euid))
 	if err != nil {
 		return setupInstallHost{}, fmt.Errorf("find the installing login: %w", err)
 	}
@@ -195,7 +195,7 @@ func (h setupInstallHost) prepareMacDesktop() error {
 		tools = append(tools, "node")
 	}
 	if !h.has("bun") {
-		tools = append(tools, "bun")
+		tools = append(tools, "oven-sh/bun/bun")
 	}
 	if len(tools) != 0 {
 		if err := h.packageCommand("brew", append([]string{"install"}, tools...)...); err != nil {

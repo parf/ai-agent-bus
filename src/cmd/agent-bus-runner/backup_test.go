@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -341,26 +342,101 @@ func TestRunnerAgePrefersPathAndKeepsFallbackDarwinOnly(t *testing.T) {
 	}
 	dirs := []string{appleSilicon, intel}
 	t.Setenv("PATH", bin)
-	if got, err := runnerAge("darwin", dirs); err != nil || got != filepath.Join(bin, "age") {
+	if got, err := runnerAge("darwin", dirs, os.Geteuid()); err != nil || got != canonicalTestPath(t, filepath.Join(bin, "age")) {
 		t.Fatalf("PATH should win: %q, %v", got, err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if got, err := runnerAge("darwin", dirs); err != nil || got != filepath.Join(appleSilicon, "age") {
+	if got, err := runnerAge("darwin", dirs, os.Geteuid()); err != nil || got != canonicalTestPath(t, filepath.Join(appleSilicon, "age")) {
 		t.Fatalf("Apple Silicon Homebrew should precede Intel Homebrew: %q, %v", got, err)
 	}
-	if _, err := runnerAge("linux", dirs); err == nil || !strings.Contains(err.Error(), "install age") {
+	if _, err := runnerAge("linux", dirs, os.Geteuid()); err == nil || !strings.Contains(err.Error(), "install age") {
 		t.Fatalf("Linux must keep PATH-only lookup: %v", err)
 	}
 	if err := os.Chmod(filepath.Join(appleSilicon, "age"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := runnerAge("darwin", dirs); err != nil || got != filepath.Join(intel, "age") {
-		t.Fatalf("Darwin should skip a non-executable file: %q, %v", got, err)
+	if got, err := runnerAge("darwin", dirs, os.Geteuid()); got != "" || err == nil || !strings.Contains(err.Error(), "executable file") {
+		t.Fatalf("Darwin should refuse the first non-executable file: %q, %v", got, err)
 	}
-	if _, err := runnerAge("darwin", []string{t.TempDir()}); err == nil ||
+	if _, err := runnerAge("darwin", []string{t.TempDir()}, os.Geteuid()); err == nil ||
 		!strings.Contains(err.Error(), "brew install age") || !strings.Contains(err.Error(), "src/INSTALL.md") {
 		t.Fatalf("missing age on macOS should name Homebrew and INSTALL.md: %v", err)
 	}
+}
+
+func TestDarwinAgeChecksSymlinkTargetsOnPathAndInHomebrew(t *testing.T) {
+	root := canonicalTestPath(t, t.TempDir())
+	for _, name := range []string{"path", "apple", "intel", "Cellar"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pathDir, apple, intel := filepath.Join(root, "path"), filepath.Join(root, "apple"), filepath.Join(root, "intel")
+	target := filepath.Join(root, "Cellar", "age")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{pathDir, apple, intel} {
+		if err := os.Symlink(target, filepath.Join(dir, "age")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(target, 0777); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		dirs       []string
+	}{
+		{"PATH", pathDir, []string{apple, intel}},
+		{"Apple Silicon", "", []string{apple, intel}},
+		{"Intel", "", []string{intel}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", tc.path)
+			got, err := runnerAge("darwin", tc.dirs, os.Geteuid())
+			if got != "" || err == nil || !strings.Contains(err.Error(), target) ||
+				!strings.Contains(err.Error(), "no write permission for group or others") {
+				t.Fatalf("writable age target was not refused by name: %q, %v", got, err)
+			}
+		})
+	}
+	if err := os.Chmod(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's owner stands in for the Homebrew installer. Simulate
+	// a runner belonging to another login, without requiring sudo.
+	owner := os.Geteuid()
+	if owner == 0 {
+		owner = 12345
+		for _, path := range []string{apple, intel, target} {
+			if err := os.Chown(path, owner, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	caller := owner + 1
+	t.Setenv("PATH", pathDir)
+	if got, err := runnerAge("darwin", []string{apple, intel}, caller); got != "" ||
+		err == nil || !strings.Contains(err.Error(), target) ||
+		!strings.Contains(err.Error(), fmt.Sprintf("user ID %d", owner)) {
+		t.Fatalf("age owned by a different login on PATH was not refused by name: %q, %v", got, err)
+	}
+	for _, dir := range []string{apple, intel} {
+		t.Setenv("PATH", dir)
+		if got, err := runnerAge("darwin", []string{dir}, caller); err != nil || got != target {
+			t.Fatalf("Homebrew owner's age in %s = %q, %v; want %s", dir, got, err, target)
+		}
+	}
+}
+
+func canonicalTestPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 // A link under runner/ stops the backup by name: a quiet skip would restore a
