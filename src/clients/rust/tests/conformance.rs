@@ -15,6 +15,9 @@ impl Drop for Fixture {
     }
 }
 fn fixture() -> (Fixture, Value) {
+    fixture_with_args(&[])
+}
+fn fixture_with_args(args: &[&str]) -> (Fixture, Value) {
     let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut command = if let Ok(binary) = std::env::var("AGENT_BUS_FIXTURE_BINARY") {
         Command::new(binary)
@@ -25,6 +28,7 @@ fn fixture() -> (Fixture, Value) {
         c
     };
     let mut child = command
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -181,7 +185,7 @@ async fn shared_call_cases_return_the_handler_answer() {
 async fn a_self_call_returns_its_handler_answer() {
     let (_fixture, v) = fixture();
     for case in cases("self-call") {
-        self_call(&v, &case, None).await;
+        self_call(&v, &case, None, None).await;
     }
 }
 
@@ -191,14 +195,25 @@ async fn a_self_call_returns_its_handler_answer() {
 async fn a_self_call_with_an_alternate_reply_inbox_runs_its_handler() {
     let (_fixture, v) = fixture();
     for case in cases("self-call") {
-        self_call(&v, &case, Some("jobs@fixture")).await;
+        self_call(&v, &case, Some("jobs@fixture"), None).await;
     }
 }
 
-async fn self_call(v: &Value, case: &Value, reply_inbox: Option<&str>) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_self_call_reports_ack_even_when_the_reply_arrives_first() {
+    for case in cases("self-call") {
+        let order = &case["reply_before_ack"];
+        let (_fixture, v) = fixture_with_args(&["--reply-first", text(order, "topic")]);
+        self_call(&v, &case, None, Some(order)).await;
+    }
+}
+
+async fn self_call(v: &Value, case: &Value, reply_inbox: Option<&str>, order: Option<&Value>) {
     let request = &case["request"];
     let expected = &case["expected"];
     let name = text(request, "to");
+    let topic = order.map_or_else(|| text(request, "topic"), |o| text(o, "topic"));
+    let expected_topic = order.map_or_else(|| text(expected, "topic"), |o| text(o, "topic"));
     let bus = Bus::builder(name)
         .transport(v["addr"].as_str().unwrap())
         .credential(v["tokens"][name].as_str().unwrap())
@@ -234,14 +249,17 @@ async fn self_call(v: &Value, case: &Value, reply_inbox: Option<&str>) {
             .unwrap()
         })
     };
+    let observed = Arc::new(Mutex::new(Vec::<Message>::new()));
+    let acks = observed.clone();
     let outcome = bus
         .call(
             name,
             text(request, "body"),
             CallOptions {
                 timeout: Duration::from_secs(5),
-                topic: Some(text(request, "topic").into()),
+                topic: Some(topic.into()),
                 reply_inbox: reply_inbox.map(Into::into),
+                on_ack: Some(Arc::new(move |m| acks.lock().unwrap().push(m.clone()))),
                 ..Default::default()
             },
         )
@@ -250,10 +268,11 @@ async fn self_call(v: &Value, case: &Value, reply_inbox: Option<&str>) {
     let CallOutcome::Reply(m) = outcome else {
         panic!("{}: done instead of an answer", case["id"]);
     };
+    let observed = observed.lock().unwrap().clone();
     assert_eq!(m.body(), text(expected, "body"), "{}", case["id"]);
     assert_eq!(m.from(), text(expected, "from"), "{}", case["id"]);
     assert_eq!(m.to(), reply_inbox.unwrap_or(text(expected, "to")), "{}", case["id"]);
-    assert_eq!(m.topic(), text(expected, "topic"), "{}", case["id"]);
+    assert_eq!(m.topic(), expected_topic, "{}", case["id"]);
     cancel.cancel();
     let report = server.await.unwrap();
     assert_eq!(report.failed, 0, "{}", case["id"]);
@@ -261,4 +280,31 @@ async fn self_call(v: &Value, case: &Value, reply_inbox: Option<&str>) {
     assert_eq!(handled.len(), 1, "{}: handler runs", case["id"]);
     assert_eq!(m.re(), handled[0], "{}: the answer names its request", case["id"]);
     bus.close().await.unwrap();
+    if let Some(order) = order {
+        let state: Value = reqwest::Client::new()
+            .get(format!("{}/fixture/held-ack", text(v, "addr")))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            state["reply"]["message_id"], m.id(),
+            "fixture forwarded a different reply"
+        );
+        let ack = &state["ack"];
+        assert_eq!(ack["receipt"], "ack");
+        assert_eq!(ack["re"], m.re(), "fixture held an unrelated ACK");
+        let count = usize::from(order["acked"].as_bool().unwrap());
+        assert_eq!(observed.len(), count, "ACK observer count before returning self reply");
+        if count == 1 {
+            assert_eq!(observed[0].id(), text(ack, "message_id"));
+            assert_eq!(observed[0].receipt(), "ack");
+            assert_eq!(observed[0].re(), m.re());
+        }
+    }
 }

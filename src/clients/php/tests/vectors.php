@@ -7,7 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/event_log_example.php';
 require_once __DIR__ . '/event_subscription_example.php';
 
-use AgentBus\{Bus, Kind, How, Op, Refusal, BusException, CallOptions, ConsumeOptions, Answer};
+use AgentBus\{Bus, Kind, How, Op, Refusal, BusException, CallOptions, ConsumeOptions, Answer, Message, SendOptions, ServeOptions};
 
 /** The shared rows of one vector file, with the fixture names mapped to this daemon's. */
 function vectorRows(string $file, array $names = []): array
@@ -29,13 +29,13 @@ function vectorBytes(array $step): string
  * The Go fixture daemon (memory-backed, like the other clients' state vectors use), one per case so no case depends on
  * another and a 10,000-name fill costs memory, not SQLite. [process, pipes, info] with info = {addr, tokens}.
  */
-function vectorFixture(): array
+function vectorFixture(array $args = []): array
 {
     $binary = getenv('AB_CLIENT_FIXTURE') ?: '';
     $cwd = null;
     $cmd = [$binary];
     if ($binary === '') { $cmd = ['go', 'run', './clients/fixture']; $cwd = __DIR__ . '/../../..'; }
-    $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes, $cwd);
+    $proc = proc_open(array_merge($cmd, $args), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes, $cwd);
     check('the Go fixture daemon starts', is_resource($proc));
     $info = json_decode((string) fgets($pipes[1]), true);
     check('the fixture daemon announced its address and tokens', is_array($info) && isset($info['addr'], $info['tokens']));
@@ -68,6 +68,43 @@ function vectorStep(string $at, array $step, callable $call): array
     check("$at: refused as expected", $ok, $e ? get_class($e) . ' ' . $e->getMessage() : 'it succeeded');
     return [false, null];
 }
+
+section('self call with reply before ACK', function () {
+    foreach (vectorRows('self-call') as $case) {
+        ['topic' => $topic, 'acked' => $acked] = $case['reply_before_ack'];
+        ['to' => $to, 'body' => $body] = $case['request'];
+        $fixture = vectorFixture(['--reply-first', $topic]);
+        try {
+            $ready = $fixture[2];
+            $svc = Bus::connect($ready['addr'], $ready['tokens'][$to], $to, 2.0);
+            $out = null; $handled = [];
+            $svc->send($to, '', new SendOptions('self-trigger', 'self-trigger'));
+            $svc->serve(function (Message $m) use ($svc, $to, $topic, $body, $case, &$out, &$handled) {
+                if ($m->topic === 'self-trigger') {
+                    $out = $svc->call($to, $body, new CallOptions(5, $topic));
+                    return null;
+                }
+                $handled[] = [$m->id, $m->body];
+                return $case['answer'];
+            }, new ServeOptions(maxMessages: 1, poll: 1));
+            $state = json_decode((string) file_get_contents($ready['addr'] . '/fixture/held-ack', false,
+                stream_context_create(['http' => ['timeout' => 2]])), true, flags: JSON_THROW_ON_ERROR);
+            $id = $case['id'];
+            $want = $case['expected'];
+            check("$id: real reply delivered while its correlated ACK was held", $out instanceof Answer
+                && $state['reply']['message_id'] === $out->message->id && $state['ack']['receipt'] === 'ack'
+                && $state['ack']['message_id'] !== '' && $state['ack']['re'] === $out->message->re);
+            check("$id: one handler ran, and the reply names its request", $out instanceof Answer
+                && $handled === [[$out->message->re, $body]] && $out->message->body === $want['body']
+                && $out->message->from === $want['from'] && $out->message->to === $want['to']
+                && $out->message->topic === $topic);
+            check("$id: retained the ACK before returning the reply", $out instanceof Answer && $out->acked === $acked,
+                $out instanceof Answer ? 'acked=' . json_encode($out->acked) : 'no answer');
+        } finally {
+            vectorFixtureStop($fixture);
+        }
+    }
+});
 
 section('shared kv vectors', function () {
     foreach (vectorRows('kv') as $n => $case) {

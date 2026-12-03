@@ -98,11 +98,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	handler := s.Handler()
+	reorder := len(os.Args) == 3 && os.Args[1] == "--reply-first"
+	if reorder {
+		handler = replyFirst(handler, os.Args[2])
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	defer server.Close()
 	go func() { _ = server.Serve(l) }()
 	var local *http.Server
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && !reorder {
 		unix, e := net.Listen("unix", os.Args[1])
 		if e != nil {
 			return e

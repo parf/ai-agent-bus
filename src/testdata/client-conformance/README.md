@@ -12,6 +12,9 @@ disposable daemon. Fixture names and message text are synthetic.
 - `self-call.json`: run the caller's own handler, call that same name, and compare
   the handler answer. The request body is deliberately different: returning the
   correlated request cannot satisfy this case. Its answer must carry `re`.
+  PHP and Rust also run the `reply_before_ack` case. The fixture takes the real
+  ACK and the correlated reply from the daemon, delivers the reply first, and
+  holds the ACK while the adapter checks the call's acknowledgement result.
 
 Generated IDs, tags and deadlines are checked by adapters through their runtime
 relationships rather than copied into fixtures. Existing receipt, authority,

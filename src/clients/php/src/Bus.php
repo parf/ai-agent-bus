@@ -168,6 +168,7 @@ final class Bus
         $own = $inbox !== null && $this->handle !== null && ($sent['to'] ?? '') === ($sent['from'] ?? null);
         $flip = false;
         $acked = false;
+        $selfAcked = false;
         while (($left = $until - microtime(true)) > 0) {
             $read = $own && ($flip = !$flip) ? null : $inbox;
             try {
@@ -186,14 +187,15 @@ final class Bus
                     throw new BusException('a call to this client itself took its own request: only serve() can answer it');
                 }
                 $own = false;
-                ($this->handle)($m);
+                ($this->handle)($m, static function () use (&$selfAcked) { $selfAcked = true; });
                 continue;
             }
             // A receipt is this call's only when it names this call's message.
             if ($m->isReceipt() && $m->re !== $id) { continue; }
             if ($m->receipt === 'ack') { $acked = true; continue; }
             if ($m->receipt === 'done') { return new Done($m); }
-            return new Answer($m, $acked);
+            // The local handler's accepted ACK may still be in another read.
+            return new Answer($m, $acked || ($m->re === $id && $selfAcked));
         }
         return new TimedOut($acked);
     }
@@ -238,7 +240,7 @@ final class Bus
         $this->stop = false;
         $restore = $this->signals();
         $this->serving = true;
-        $this->handle = fn(Message $m) => $this->handle($m, $handler, $log);
+        $this->handle = fn(Message $m, ?\Closure $onAck = null) => $this->handle($m, $handler, $log, $onAck);
         $served = 0;
         $idleSince = microtime(true);
         try {
@@ -276,9 +278,10 @@ final class Bus
     }
 
     /** Acks one request, runs the handler and answers; false once the handler closed the client. */
-    private function handle(Message $m, callable $handler, callable $log): bool
+    private function handle(Message $m, callable $handler, callable $log, ?\Closure $onAck = null): bool
     {
         $this->ack($m);
+        if ($onAck !== null) { $onAck(); }
         try {
             $answer = $handler($m, $this);
         } catch (\Throwable $e) {

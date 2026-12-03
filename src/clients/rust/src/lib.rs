@@ -312,6 +312,7 @@ struct Pending {
     topic: String,
     tag: String,
     tx: mpsc::UnboundedSender<Result<Message>>,
+    self_ack: Option<Message>,
 }
 struct Serving {
     inbox: String,
@@ -712,6 +713,7 @@ impl Bus {
                     topic: topic.clone(),
                     tag: id.clone(),
                     tx,
+                    self_ack: None,
                 },
             );
         }
@@ -728,7 +730,7 @@ impl Bus {
             reply_to: options.reply_inbox.map(|name| ReplyTo {
                 name,
                 topic,
-                tag: id,
+                tag: id.clone(),
             }),
             ask: options.ask,
         };
@@ -781,8 +783,25 @@ impl Bus {
                             f(&msg);
                         }
                     }
-                    "done" => return Ok(CallOutcome::Done(msg)),
-                    _ => return Ok(CallOutcome::Reply(msg)),
+                    receipt => {
+                        // The local handler may have sent an ACK that has not
+                        // reached this read yet. Report it once on its own call.
+                        if !acked && msg.re() == sent.id() {
+                            if let Some(f) = &options.on_ack {
+                                let ack = self.inner.reader.lock().unwrap().pending
+                                    .get_mut(&id)
+                                    .and_then(|pending| pending.self_ack.take());
+                                if let Some(ack) = ack {
+                                    f(&ack);
+                                }
+                            }
+                        }
+                        return if receipt == "done" {
+                            Ok(CallOutcome::Done(msg))
+                        } else {
+                            Ok(CallOutcome::Reply(msg))
+                        };
+                    }
                 }
             }
         };
@@ -953,7 +972,13 @@ fn spawn_work<H, F>(
         if message.deadline_expired()? {
             return Ok(());
         }
-        bus.ack(&message).await?;
+        let ack = bus.ack(&message).await?;
+        if work.own {
+            let mut state = bus.inner.reader.lock().unwrap();
+            if let Some(pending) = state.pending.get_mut(message.tag()) {
+                pending.self_ack = Some(ack);
+            }
+        }
         if message.deadline_expired()? {
             return Ok(());
         }
