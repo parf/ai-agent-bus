@@ -30,17 +30,8 @@ import (
 
 // T-78: the person's own runner starts the bundled launcher (ab-claude,
 // ab-codex or ab-opencode) in tmux, as the person, on their own profile.
-// Until the session's end lands (lease, stop, sign-out), this start is opt-in:
-// AGENT_BUS_ASK_AI_LAUNCHER=1 on the runner, exactly. s4b removes the switch.
-func askAIUsesLauncher(getenv func(string) string) bool {
-	return getenv("AGENT_BUS_ASK_AI_LAUNCHER") == "1"
-}
-
-// The two session starts; tests replace them.
-var (
-	askAIStartSandbox  = prepareRunnerAskAI
-	askAIStartLauncher = startLauncherAskAI
-)
+// It is Ask AI's only start; a test replaces it.
+var askAIStartLauncher = startLauncherAskAI
 
 // How long the launcher has to connect its first bridge connection: it starts
 // the runtime and, for Claude, the channel inside it.

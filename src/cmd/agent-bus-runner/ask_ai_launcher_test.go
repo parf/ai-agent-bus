@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,33 +26,55 @@ import (
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
 
-func TestAskAIOpenTakesTodaysPathUnlessTheLauncherSwitchIsExactlyOne(t *testing.T) {
+// The launcher is Ask AI's only start: no setting of the runner's Ask AI
+// environment, cleared or set to anything, leads anywhere else.
+func TestAskAIOpenAlwaysTakesTheLauncher(t *testing.T) {
 	me, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
+	launcher := askAIStartLauncher
+	t.Cleanup(func() { askAIStartLauncher = launcher })
 	var took string
-	sandbox, launcher := askAIStartSandbox, askAIStartLauncher
-	t.Cleanup(func() { askAIStartSandbox, askAIStartLauncher = sandbox, launcher })
-	askAIStartSandbox = func(context.Context, string, int) (*askai.Session, error) { took = "sandbox"; return nil, nil }
 	askAIStartLauncher = func(_ context.Context, _, login string, _ int) (*askai.Session, error) {
 		took = "launcher:" + login
 		return nil, nil
 	}
-	for value, want := range map[string]string{"": "sandbox", "0": "sandbox", "true": "sandbox", "1 ": "sandbox", "yes": "sandbox", "1": "launcher:" + me.Username} {
-		t.Setenv("AGENT_BUS_ASK_AI_LAUNCHER", value)
-		took = ""
-		if _, err := startRunnerAskAI(context.Background(), me.Username); err != nil {
+	// Every Ask AI variable the runner's own code reads, so a gate added
+	// anywhere in it is found here without being named.
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, file := range sources {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if took != want {
-			t.Fatalf("AGENT_BUS_ASK_AI_LAUNCHER=%q took %q, want %q", value, took, want)
+		for _, name := range regexp.MustCompile(`AGENT_BUS_ASK_AI_[A-Z0-9_]+`).FindAllString(string(data), -1) {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
 		}
 	}
-	os.Unsetenv("AGENT_BUS_ASK_AI_LAUNCHER")
-	took = ""
-	if _, err := startRunnerAskAI(context.Background(), me.Username); err != nil || took != "sandbox" {
-		t.Fatalf("with the switch unset the start took %q (%v)", took, err)
+	if len(names) == 0 {
+		t.Fatal("the runner's source names no Ask AI variable to set")
+	}
+	for _, value := range []string{"", "0", "1", "true"} {
+		for _, name := range names {
+			t.Setenv(name, value)
+			if value == "" {
+				os.Unsetenv(name)
+			}
+		}
+		took = ""
+		if _, err := startRunnerAskAI(context.Background(), me.Username); err != nil || took != "launcher:"+me.Username {
+			t.Fatalf("with the Ask AI environment at %q the start took %q (%v)", value, took, err)
+		}
 	}
 }
 
