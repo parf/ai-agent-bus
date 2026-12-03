@@ -34,7 +34,6 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
-	"github.com/parf/ai-agent-bus/internal/askaiexec"
 	"github.com/parf/ai-agent-bus/internal/cgroup"
 	"github.com/parf/ai-agent-bus/internal/display"
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -128,9 +127,6 @@ func parseRunnerFlags(fs *flag.FlagSet, args []string) error {
 }
 
 func main() {
-	if askaiexec.MaybeRunHelper() {
-		return
-	}
 	if len(os.Args) > 1 && os.Args[1] == "restore" {
 		os.Exit(restoreMain(os.Args[2:], os.Stdout, os.Stderr))
 	}

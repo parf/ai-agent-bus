@@ -1,37 +1,8 @@
-// Package askaiexec owns the confined terminal process for an Ask AI session.
-// The caller owns the Bus bridge and provisions the dedicated runtime profile.
+// Package askaiexec owns the terminal process of an Ask AI session: the
+// person's own launcher in tmux. The caller owns the Bus bridge.
 package askaiexec
 
 import "context"
-
-type Runtime string
-
-const (
-	Codex    Runtime = "codex"
-	OpenCode Runtime = "opencode"
-)
-
-type Options struct {
-	// An empty runtime selects the existing Claude channel.
-	Runtime         Runtime
-	NativePath      string
-	NativeProfile   string
-	Knowledge       []byte
-	ClaudePath      string
-	ClaudeSessionID string
-	ClaudeConfigDir string
-	BridgeSocket    string
-	TmuxSocket      string
-	TmuxSession     string
-	ChannelEntry    string
-
-	// The unconfined macOS session: the tmux to run, the person's login and
-	// home, and the empty directory the session starts in.
-	TmuxPath string
-	User     string
-	Home     string
-	WorkDir  string
-}
 
 type Process struct {
 	done   chan struct{}

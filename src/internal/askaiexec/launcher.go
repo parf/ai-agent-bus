@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
@@ -16,7 +18,7 @@ import (
 
 // An Ask AI session started through the bundled launcher (T-78): the person's
 // own ab-claude, ab-codex or ab-opencode in a detached tmux session, as the
-// person, on their own profile, with no sandbox. The launcher serves the
+// person, on their own profile, with their own access. The launcher serves the
 // runner's bridge itself. This file builds on every OS so Linux tests run it.
 
 // LauncherOptions names everything a launcher session runs with.
@@ -250,6 +252,19 @@ func (s tmuxSession) closeServer() error {
 	}
 	if live, err := s.serverWithin(ctx, 2*time.Second); err != nil || live {
 		return fmt.Errorf("the Ask AI tmux server did not stop: %v", err)
+	}
+	return nil
+}
+
+// userDirectory refuses anything but a real private directory of the runner's own.
+func userDirectory(label, path string, deny fs.FileMode) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("reading Ask AI %s: %w", label, err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode().Perm()&deny != 0 || !ok || int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("Ask AI %s must be a real private directory owned by the runner user: %s", label, path)
 	}
 	return nil
 }

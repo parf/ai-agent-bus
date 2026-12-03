@@ -41,7 +41,7 @@ sleep 30
 `
 
 func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T) {
-	tmux := unconfinedTmux(t)
+	tmux := launcherTmux(t)
 	dir := testScratch(t)
 	home, run := filepath.Join(dir, "home"), filepath.Join(dir, "run")
 	for _, path := range []string{home, run} {
@@ -315,7 +315,7 @@ func refusingTmux(t *testing.T, tmux string) string {
 }
 
 func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
-	tmux := unconfinedTmux(t)
+	tmux := launcherTmux(t)
 	opts, run := sleepingLauncher(t, tmux)
 	// The fixed name becomes a directory between the start and its record.
 	t.Cleanup(func() { beforeRecord = func(LauncherOptions) {} })
@@ -352,7 +352,7 @@ func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
 // one, and the stop's error reaches the caller: a later start refuses it, and
 // Reset can retire it.
 func TestLauncherServerThatDoesNotStopKeepsItsSocketAndRecord(t *testing.T) {
-	tmux := unconfinedTmux(t)
+	tmux := launcherTmux(t)
 	refusing := refusingTmux(t, tmux)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -401,4 +401,51 @@ func TestLauncherServerThatDoesNotStopKeepsItsSocketAndRecord(t *testing.T) {
 		}
 		t.Fatalf("a start beside the server that did not stop = %v, want %v", err, ErrSessionRunning)
 	}
+}
+
+// launcherTmux is the host's tmux, resolved; a host without one skips.
+func launcherTmux(t *testing.T) string {
+	t.Helper()
+	for _, dir := range []string{"/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"} {
+		if path, err := filepath.EvalSymlinks(filepath.Join(dir, "tmux")); err == nil {
+			return path
+		}
+	}
+	t.Skip("SKIP the Ask AI launcher session: tmux is not installed")
+	return ""
+}
+
+// testScratch is a private directory under the main checkout's tmp, so
+// socket paths stay short even in worktrees.
+func testScratch(t *testing.T) string {
+	t.Helper()
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use the main checkout's tmp so paths stay short, even in worktrees.
+	for {
+		if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Fatal("could not find the checkout for launcher fixtures")
+		}
+		root = parent
+	}
+	base := filepath.Join(root, "tmp")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "ask-ai-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
 }
