@@ -11,6 +11,22 @@ import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 // OpenCode have no channel: there the launcher serves the bridge itself, on
 // its own connection to the runtime's server.
 
+/** How long an Ask AI start waits for the runtime's own session. */
+export const ASK_AI_BIND_MS = 20_000;
+export const CODEX_UNBOUND = "Ask AI found no Codex session within 20 seconds.";
+export const OPENCODE_UNBOUND = "Ask AI could not follow the OpenCode session within 20 seconds.";
+
+/** The runtime's session once bound; a miss is refused with `refusal`, never a hang. */
+export async function askAIBound<T>(bound: () => T | undefined, ms: number, refusal: string): Promise<T> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const value = bound();
+    if (value) return value;
+    if (Date.now() >= until) throw new Refusal(refusal);
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+
 /** The bridge of an Ask AI start, or undefined for an ordinary start; refuses a start it cannot serve. */
 export function askAIStart(runtime: string, bridge: string | undefined, sessionID: string | undefined): string | undefined {
   if (bridge === undefined) return undefined;

@@ -240,7 +240,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
-import { askAILogin, askAIProposalCommand, codexControls, opencodeControls } from "./ask-ai.ts";
+import { CODEX_UNBOUND, askAIBound, askAILogin, askAIProposalCommand, codexControls, opencodeControls } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
 const question = "Q".repeat(26);
@@ -546,3 +546,24 @@ for (const runtime of ["codex", "opencode"] as const) {
     } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
   }, 60_000);
 }
+
+test("a runtime session that never binds is refused with its own text, not left waiting", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "unbound-"));
+  const path = join(dir, "bridge.sock");
+  const listener = createServer().listen(path);
+  try {
+    await once(listener, "listening");
+    const connected = once(listener, "connection").then(([s]) => s as Socket);
+    const bridge = new AskAIBridge(path);
+    const served = bridge.serve(() => askAIBound<Controls>(() => undefined, 300, CODEX_UNBOUND), "Codex could not open the Ask AI session.");
+    const rows = createInterface({ input: await connected })[Symbol.asyncIterator]();
+    const row = await within(rows.next(), 5_000);
+    expect(row && !row.done ? JSON.parse(row.value) : undefined).toEqual({ kind: "unavailable", text: CODEX_UNBOUND });
+    await served;
+    // A session that binds is returned as soon as it does.
+    let thread: string | undefined;
+    setTimeout(() => { thread = "thread-late"; }, 150);
+    expect(await askAIBound(() => thread, 5_000, CODEX_UNBOUND)).toBe("thread-late");
+  } finally { listener.close(); rmSync(dir, { recursive: true, force: true }); }
+});

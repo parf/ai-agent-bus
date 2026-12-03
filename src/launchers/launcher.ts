@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { askAIFace, askAILogin, askAIProposalCommand, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -698,16 +698,13 @@ ${COPYRIGHT}`);
     const bridge = askBridge, kind = runtime === "codex" ? "codex" : "opencode";
     void bridge.serve(async () => {
       askAILogin(kind, binary, cleanEnv);
-      const until = Date.now() + 20_000;
       if (codex) {
         // A fresh Codex TUI opens its thread itself; the poll below binds it.
-        while (!codex.thread && Date.now() < until) await sleep(100);
-        if (!codex.thread) throw new Error("Codex opened no thread");
-        codexTurns!.thread = codex.thread;
+        const c = codex;
+        codexTurns!.thread = await askAIBound(() => c.thread, ASK_AI_BIND_MS, CODEX_UNBOUND);
         return codexControls(codex, codexTurns!);
       }
-      while (!opencodeConnected && Date.now() < until) await sleep(100);
-      if (!opencodeConnected) throw new Error("OpenCode's event stream did not connect");
+      await askAIBound(() => opencodeConnected || undefined, ASK_AI_BIND_MS, OPENCODE_UNBOUND);
       return opencodeControls(v2!, opencodeTurns!, () => opencodeConnected);
     }, `${kind === "codex" ? "Codex" : "OpenCode"} could not open the Ask AI session.`).then(() => {
       if (!stopping) warn("the Ask AI bridge closed; the panel no longer reaches this session");
