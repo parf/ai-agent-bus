@@ -6,6 +6,7 @@ import type { Ctx } from "../ctx.ts";
 import { Icon } from "./kit.tsx";
 import { DayChart, SERIES, total, type Slot } from "./charts.tsx";
 import { number, slotLabel } from "../format.ts";
+import { pathOf } from "../capabilities.ts";
 
 export type RangeKind = "day" | "week" | "month";
 export const RANGES: { key: RangeKind; label: string; days: number }[] = [
@@ -60,7 +61,7 @@ export function rangeFor(ctx: Ctx, st: { today?: number; activity_days_kept?: nu
 /** Each visible record's hits over the range, from one daemon answer. */
 export async function rangeTotals(ctx: Ctx, r: Range): Promise<Map<string, number>> {
   const q = r.live ? { totals: "1", from: String(r.today), to: String(r.today) } : { totals: "1", from: String(r.from), to: String(r.to) };
-  const t = (await ctx.get<Record<string, Slot>>("/activity/days", q)) ?? {};
+  const t = (await ctx.get<Record<string, Slot>>(pathOf("node.activity-days"), q)) ?? {};
   return new Map(Object.entries(t).map(([n, s]) => [n, hits([s])]));
 }
 
@@ -71,10 +72,10 @@ export type RangeData = { slots: Slot[]; days: Day[] };
 /** Every slot of the range: the live day, or the stored days from the daemon. */
 export async function loadRange(ctx: Ctx, r: Range, name?: string): Promise<RangeData> {
   if (r.live) {
-    const slots = (await ctx.get<Slot[]>("/activity", name ? { name } : undefined)) ?? [];
+    const slots = (await ctx.get<Slot[]>(pathOf("node.activity"), name ? { name } : undefined)) ?? [];
     return { slots, days: [] };
   }
-  const days = (await ctx.get<Day[]>("/activity/days", { ...(name ? { name } : {}), from: String(r.from), to: String(r.to) })) ?? [];
+  const days = (await ctx.get<Day[]>(pathOf("node.activity-days"), { ...(name ? { name } : {}), from: String(r.from), to: String(r.to) })) ?? [];
   return { slots: days.flatMap(d => d.slots), days };
 }
 

@@ -8,6 +8,7 @@ import { TagBadges } from "../ui/tags.tsx";
 // (docs/runner/operations.md#controlling-one-agent) — and no record is edited here.
 import { h, Fragment } from "../jsx.ts";
 import { Ctx, LocalProblem, NotFound, Refusal, Unreachable, type CallResult, type Rec } from "../ctx.ts";
+import { DANGER_FIELD, verbCall } from "../capabilities.ts";
 import { respond } from "../ui/frame.tsx";
 import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, KindIcon, DocumentationLink, recordHref } from "../ui/kit.tsx";
 import { redirect } from "../http.ts";
@@ -21,6 +22,8 @@ export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 
 
 /** The calls that take one agent (docs/runner/operations.md#controlling-one-agent). */
 const CONTROLS = ["start", "stop", "restart", "enable", "disable"];
+/** Each control's capability; stop and disable are posted from the danger zone. */
+const CONTROL_CAPABILITY: Record<string, string> = { start: "agent.start", stop: "agent.stop", restart: "agent.restart", enable: "agent.enable", disable: "agent.disable" };
 
 type Exit = { code: number; at?: string; reason?: string };
 type AgentRow = {
@@ -111,7 +114,7 @@ async function runnersPage(ctx: Ctx): Promise<Response> {
   // Exactly one: straight to it, from this visitor's own set, never stored
   // (every answer of this face is no-store).
   if (runners.length === 1) return redirect(href(runners[0]!.name), 301);
-  const seen = await Promise.all(runners.map(r => r.status === "inactive" ? Promise.resolve(undefined) : observe(ctx, r.name, "status", waits.chooser)));
+  const seen = await Promise.all(runners.map(r => r.status === "inactive" ? Promise.resolve(undefined) : observe(ctx, r.name, verbCall(ctx, "runner.status"), waits.chooser)));
   const body = <>
     <PageHead icon={<Icon name="server" />} title="Runners"
       help={<Help id="runners-help" label="About Runners" title="Runners" items={[
@@ -233,7 +236,7 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
 
 async function runner(ctx: Ctx): Promise<Response> {
   const rec = await runnerFor(ctx);
-  return runnerPage(ctx, rec, await observe(ctx, rec.name, "status", waits.status));
+  return runnerPage(ctx, rec, await observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status));
 }
 
 /** Reload, and show what the runner answered; an uncertain outcome says so and is not repeated. */
@@ -241,7 +244,7 @@ async function postReload(ctx: Ctx): Promise<Response> {
   const rec = await runnerFor(ctx);
   // Back to the page it was asked from: an agent's, or the host's settings.
   const key = keyOf(ctx);
-  const o = await observe(ctx, rec.name, "reload", waits.reload);
+  const o = await observe(ctx, rec.name, verbCall(ctx, "runner.reload"), waits.reload);
   if ("answer" in o) return settingsPage(ctx, rec, key, { done: "Reloaded: the runner answered." }, undefined, o);
   if (!o.uncertain) return settingsPage(ctx, rec, key, { warning: `The reload was not carried out. ${o.problem}` });
   const warning = `The reload was sent and its outcome is not known: ${o.problem} It may still take effect; check the status before reloading again.`;
@@ -257,7 +260,7 @@ async function act(ctx: Ctx, rec: Rec, body: string, what: string, waitMs: numbe
   const o = await observe(ctx, rec.name, body, waitMs);
   if ("answer" in o) return { o, note: { done: `${what}: the runner answered.` } };
   if (!o.uncertain) return { o, note: { warning: `${what} was not carried out. ${o.problem}` } };
-  return { o: await observe(ctx, rec.name, "status", waits.status).catch(() => o), note: { warning: `${what} was sent and its outcome is not known: ${o.problem} It may still take effect; check the status before asking again.` } };
+  return { o: await observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status).catch(() => o), note: { warning: `${what} was sent and its outcome is not known: ${o.problem} It may still take effect; check the status before asking again.` } };
 }
 
 /** start, stop, restart, enable or disable one agent. */
@@ -265,7 +268,7 @@ async function postControl(ctx: Ctx): Promise<Response> {
   const rec = await runnerFor(ctx);
   const verb = ctx.f("verb"), agent = ctx.f("agent").trim();
   if (!CONTROLS.includes(verb) || !KEY.test(agent)) throw new LocalProblem(400, "a control is start, stop, restart, enable or disable of one agent");
-  const { o, note } = await act(ctx, rec, `${verb} ${agent}`, `${verb[0]!.toUpperCase()}${verb.slice(1)} ${agent}`, waits.control);
+  const { o, note } = await act(ctx, rec, verbCall(ctx, CONTROL_CAPABILITY[verb]!, agent), `${verb[0]!.toUpperCase()}${verb.slice(1)} ${agent}`, waits.control);
   return settingsPage(ctx, rec, agent, note, undefined, "answer" in o ? o : undefined);
 }
 
@@ -279,7 +282,7 @@ type FileRead = { file: string; exists: boolean; content: string; sha256?: strin
 /** One of the host's files, as the runner read it. */
 async function readFile(ctx: Ctx, runner: string, file: string): Promise<FileRead> {
   let r: CallResult;
-  try { r = await ctx.call(runner, `read ${file}`, waits.file); }
+  try { r = await ctx.call(runner, verbCall(ctx, "runner.read", file), waits.file); }
   catch (e) {
     if (e instanceof Refusal) return { problem: `The bus refused the call: ${e.detail}` };
     if (e instanceof Unreachable) return { problem: "The daemon did not answer the call." };
@@ -298,7 +301,7 @@ async function readFile(ctx: Ctx, runner: string, file: string): Promise<FileRea
  *  reload and the inventory. The author's files are read only, the host's each
  *  in a form of its own. `o` is a status already in hand, the one a control answered. */
 async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: string; warning?: string }, kept?: { file: string; content: string }, o?: Observed): Promise<Response> {
-  const [st, all, seen] = await Promise.all([ctx.status(), ctx.records(), key && !o ? observe(ctx, rec.name, "status", waits.status) : o]);
+  const [st, all, seen] = await Promise.all([ctx.status(), ctx.records(), key && !o ? observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status) : o]);
   const dir = key.split("/")[0]!, instance = key.includes("/") ? key.slice(key.indexOf("/") + 1) : "";
   const author = key ? [`agent.d/${dir}/agent.json`, `agent.d/${dir}/env.dist`] : [];
   const host = !key ? ["runner/agents.json"]
@@ -316,8 +319,8 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   };
   const answer = seen && "answer" in seen ? seen.answer : undefined;
   const row = answer?.agents?.find(a => a.key === key);
-  const control = (buttons: any) => <form method="post" action="/runner-control" class="inline-form">
-    <input type="hidden" name="name" value={rec.name} /><input type="hidden" name="agent" value={key} />{buttons}</form>;
+  const control = (buttons: any, danger = false) => <form method="post" action="/runner-control" class="inline-form">
+    <input type="hidden" name="name" value={rec.name} /><input type="hidden" name="agent" value={key} />{danger ? <input type="hidden" name={DANGER_FIELD} value="1" /> : null}{buttons}</form>;
   // The sample files of every option (docs/runner/configuration.md).
   const base = (f: string) => f.slice(f.lastIndexOf("/") + 1);
   const sample: Record<string, string> = { "agents.json": "agents.json.dist", "agent.json": "agent.json.dist" };
@@ -331,9 +334,9 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   const danger = key && (names.length || dangerOpen) ? <details class="danger-inline" data-danger-zone open={dangerOpen}>
     <summary><Icon name="flame" /> Danger zone{names.length ? ` (${names.join(", ")})` : ""}</summary>
     {stop ? <span class="danger-action" data-danger="stop" title="Down until the next reload or the runner's restart: a running script finishes, a kept process is asked to stop, and new messages wait in its inbox.">
-      {control(<Button name="verb" value="stop" tone="warn" icon="square">Stop</Button>)}</span> : null}
+      {control(<Button name="verb" value="stop" tone="warn" icon="square">Stop</Button>, true)}</span> : null}
     {disable ? <span class="danger-action" data-danger="disable" title={`Writes "enabled": false to runner/agents.json: down across reloads and restarts until enabled.`}>
-      {control(<Button name="verb" value="disable" tone="danger" icon="power-off">Disable</Button>)}</span> : null}
+      {control(<Button name="verb" value="disable" tone="danger" icon="power-off">Disable</Button>, true)}</span> : null}
     {instance ? <span class="danger-action" data-danger="delete" title="Its entry, env and override go; its work, kept token and record stay. The next page asks for the key again.">
       <a class="btn btn-danger" href={`/runner-instance-delete?name=${encodeURIComponent(rec.name)}&key=${encodeURIComponent(key)}`} data-delete><Icon name="trash" />Delete instance…</a></span> : null}
     {!names.length ? <span class="muted">No dangerous actions are available in this state.</span> : null}
@@ -436,7 +439,7 @@ async function postFile(ctx: Ctx): Promise<Response> {
   // as the visitor sees it; only line endings are made the runner's.
   const key = keyOf(ctx), file = ctx.f("file"), content = ctx.f("content").replace(/\r\n/g, "\n");
   if (!/^(runner\/agents\.json|runner\/[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)?\/(env|agent\.json))$/.test(file)) throw new LocalProblem(400, "not one of the host's files");
-  const { o, note } = await act(ctx, rec, `write ${file}\n${content}`, `Saving ${file}`, waits.control);
+  const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.write", `${file}\n${content}`), `Saving ${file}`, waits.control);
   return settingsPage(ctx, rec, key, "answer" in o && note.done ? { done: `Saved ${file}: the runner checked and applied it.` } : note, "answer" in o ? undefined : { file, content });
 }
 
@@ -446,7 +449,7 @@ async function postInstance(ctx: Ctx): Promise<Response> {
   const verb = ctx.f("verb"), key = keyOf(ctx);
   if ((verb !== "create" && verb !== "delete") || !key.includes("/")) throw new LocalProblem(400, "create or delete <agent>/<instance>");
   if (verb === "delete" && ctx.f("confirm").trim() !== key) return confirmDelete(ctx, rec, key, `Type ${key} to delete it; nothing was deleted.`);
-  const { o, note } = await act(ctx, rec, `${verb} ${key}`, `${verb === "create" ? "Creating" : "Deleting"} ${key}`, waits.control);
+  const { o, note } = await act(ctx, rec, verbCall(ctx, verb === "create" ? "instance.create" : "instance.delete", key), `${verb === "create" ? "Creating" : "Deleting"} ${key}`, waits.control);
   if (verb === "delete" && !("answer" in o)) return confirmDelete(ctx, rec, key, note.warning);
   if (verb === "create" && "answer" in o && note.done) return settingsPage(ctx, rec, key, { done: `Created ${key}: configure its env below.` });
   return settingsPage(ctx, rec, key.slice(0, key.indexOf("/")), note, undefined, o);
@@ -466,7 +469,7 @@ async function confirmDelete(ctx: Ctx, rec: Rec, key: string, warning?: string):
       <ul data-stays><li>its work directory</li><li>its kept token</li><li>its record on the bus, with its inbox, bus secret and configuration</li></ul>
     </Card>
     <form method="post" action="/runner-instance">
-      <input type="hidden" name="name" value={rec.name} /><input type="hidden" name="key" value={key} /><input type="hidden" name="verb" value="delete" />
+      <input type="hidden" name="name" value={rec.name} /><input type="hidden" name="key" value={key} /><input type="hidden" name="verb" value="delete" /><input type="hidden" name={DANGER_FIELD} value="1" />
       <label>Type <code>{key}</code> to confirm: <input type="text" name="confirm" value={ctx.f("confirm")} autocomplete="off" required /></label>
       <Button tone="danger" icon="trash">Delete instance</Button>
     </form>

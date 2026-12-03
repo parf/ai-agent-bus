@@ -461,15 +461,15 @@ test("the runner's page only informs and alerts; each agent's Manage, last in it
 test("a control is the runner's answer; an unknown verb is never sent", async () => {
   const s = await signIn(owner);
   const before = askedOf("stop hello");
-  const t = await (await req("/runner-control", s, { name: A, verb: "stop", agent: "hello" })).text();
+  const t = await (await req("/runner-control", s, { name: A, verb: "stop", agent: "hello", danger: "1" })).text();
   expect(askedOf("stop hello")).toBe(before + 1);
   expect(t).toContain("Stop hello: the runner answered");
   expect(t).toContain("<title>Manage hello"); // back on the agent's own page
   const n = asked.length;
   expect((await req("/runner-control", s, { name: A, verb: "frobnicate", agent: "hello" })).status).toBe(400);
-  expect((await req("/runner-control", s, { name: A, verb: "stop", agent: "hello world" })).status).toBe(400);
+  expect((await req("/runner-control", s, { name: A, verb: "stop", agent: "hello world", danger: "1" })).status).toBe(400);
   expect(asked.length).toBe(n);
-  const silent = await (await req("/runner-control", s, { name: B, verb: "stop", agent: "hello" })).text();
+  const silent = await (await req("/runner-control", s, { name: B, verb: "stop", agent: "hello", danger: "1" })).text();
   expect(silent).toContain("data-runner-warning>Stop hello was sent and its outcome is not known");
 }, 15_000);
 
@@ -549,12 +549,12 @@ test("an instance is created and deleted by the runner's own calls", async () =>
   expect(confirm).toContain("<code>runner/hello/work/env</code>, with the secrets in it");
   expect(confirm).toContain("its record on the bus, with its inbox, bus secret and configuration");
   expect(made).toMatch(new RegExp(`Danger zone \\(Delete\\)</summary>.*?<span class="danger-action" data-danger="delete" title="[^"]+"><a class="btn btn-danger" href="/runner-instance-delete\\?name=${encodeURIComponent(A)}&amp;key=hello%2Fwork" data-delete`, "s"));
-  const unconfirmed = await (await req("/runner-instance", s, { name: A, verb: "delete", key: "hello/work", confirm: "hello/wor" })).text();
+  const unconfirmed = await (await req("/runner-instance", s, { name: A, verb: "delete", key: "hello/work", confirm: "hello/wor", danger: "1" })).text();
   expect(unconfirmed).toContain("data-runner-warning>Type hello/work to delete it; nothing was deleted.");
   expect(unconfirmed).toContain('name="confirm" value="hello/wor"');
   expect(unconfirmed).toContain("danger=open");
   expect(askedOf("delete hello/work")).toBe(0);
-  const gone = await (await req("/runner-instance", s, { name: A, verb: "delete", key: "hello/work", confirm: "hello/work" })).text();
+  const gone = await (await req("/runner-instance", s, { name: A, verb: "delete", key: "hello/work", confirm: "hello/work", danger: "1" })).text();
   expect(askedOf("delete hello/work")).toBe(1);
   expect(gone).toContain("Deleting hello/work: the runner answered");
   expect((await req("/runner-instance", s, { name: A, verb: "delete", key: "hello" })).status).toBe(400);
@@ -563,7 +563,7 @@ test("an instance is created and deleted by the runner's own calls", async () =>
 test("runner danger stays open after a refused action", async () => {
  const s=await signIn(owner);refuseStop=true;
  try {
-  const page=await (await req("/runner-control",s,{name:A,agent:"hello",verb:"stop"})).text();
+  const page=await (await req("/runner-control",s,{name:A,agent:"hello",verb:"stop",danger:"1"})).text();
   expect(page).toContain("fixture refuses stop");
   expect(page).toMatch(/<details class="danger-inline" data-danger-zone open><summary>/);
   expect(page).toContain('data-danger="stop"');
@@ -596,7 +596,7 @@ test("RW21 a visitor who may see the runner but not manage it cannot start, stop
   const s = await signIn(bob);
   const ranBefore = [...ran];
   const forged: [string, Record<string, string>][] = [
-    ...["start", "stop", "restart", "enable", "disable"].map(verb => ["/runner-control", { name: A, verb, agent: "hello" }] as [string, Record<string, string>]),
+    ...["start", "stop", "restart", "enable", "disable"].map(verb => ["/runner-control", { name: A, verb, agent: "hello", ...(verb === "stop" || verb === "disable" ? { danger: "1" } : {}) }] as [string, Record<string, string>]),
     ["/runner-reload", { name: A }], ["/runner-reload", { name: A, key: "hello" }],
   ];
   for (const [path, form] of forged) {
@@ -618,7 +618,7 @@ test("RW21 a visitor who may see the runner but not manage it cannot start, stop
   // The positive control: the same posts as the Owner do reach the verb.
   const owned = await signIn(owner);
   await (await req("/runner-reload", owned, { name: A })).text();
-  for (const verb of ["stop", "start", "restart", "enable", "disable"]) await (await req("/runner-control", owned, { name: A, verb, agent: "hello" })).text();
+  for (const verb of ["stop", "start", "restart", "enable", "disable"]) await (await req("/runner-control", owned, { name: A, verb, agent: "hello", ...(verb === "stop" || verb === "disable" ? { danger: "1" } : {}) })).text();
   // (The pages after them read the host's files as the Owner, which also counts as carried out.)
   const ownerRan = ran.slice(ranBefore.length);
   for (const verb of ["reload", "stop", "start", "restart", "enable", "disable"]) expect(ownerRan, `the Owner's ${verb} reaches the runner`).toContain(verb);

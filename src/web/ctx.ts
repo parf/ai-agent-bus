@@ -2,6 +2,7 @@
 // Nothing survives the request. Answers used by more than one part of a page
 // are fetched once per request, never cached across requests.
 import { Daemon, Refusal, Unreachable, type CallOptions } from "./daemon.ts";
+import { pathOf } from "./capabilities.ts";
 
 export const COOKIE = "agent_bus_session";
 
@@ -102,7 +103,7 @@ export class Ctx {
 
   /** The node's published facts, asked anonymously; never an error. */
   identity(): Promise<Identity | null> {
-    return this.once("identity", () => this.daemon.call<Identity>("GET", "/identity", { timeoutMs: 3000 }).catch(() => null));
+    return this.once("identity", () => this.daemon.call<Identity>("GET", pathOf("node.identity"), { timeoutMs: 3000 }).catch(() => null));
   }
 
   /** A call as the visitor. No session means no call at all. */
@@ -116,12 +117,12 @@ export class Ctx {
     return this.once(key, () => this.bus<T>("GET", path, { query }));
   }
 
-  status() { return this.get<Status>("/status"); }
-  ls() { return this.get<Rec[]>("/ls").then(r => r ?? []); }
-  inactive() { return this.get<Rec[]>("/inactive").then(r => (r ?? []).map(x => ({ ...x, status: "inactive" }))); }
-  users() { return this.get<UserRow[]>("/users").then(r => r ?? []); }
-  groups() { return this.get<Record<string, string[] | null>>("/groups").then(r => r ?? {}); }
-  lookup(name: string) { return this.get<Rec>("/lookup", { name }); }
+  status() { return this.get<Status>(pathOf("node.status")); }
+  ls() { return this.get<Rec[]>(pathOf("record.list")).then(r => r ?? []); }
+  inactive() { return this.get<Rec[]>(pathOf("record.inactive")).then(r => (r ?? []).map(x => ({ ...x, status: "inactive" }))); }
+  users() { return this.get<UserRow[]>(pathOf("user.list")).then(r => r ?? []); }
+  groups() { return this.get<Record<string, string[] | null>>(pathOf("group.list")).then(r => r ?? {}); }
+  lookup(name: string) { return this.get<Rec>(pathOf("record.lookup"), { name }); }
   /** Every lock on the records the visitor may use (docs/01-identity-and-authority.md#shared-locks). */
   allLocks() { return this.get<{ record: string; kind: string; name: string; holder: string; expires: string }[]>("/holders").then(r => r ?? []); }
   holders(record: string) { return this.get<{ record: string; locks: Record<string, { holder: string; expires: string }> }>("/holders", { record }); }

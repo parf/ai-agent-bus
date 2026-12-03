@@ -946,10 +946,10 @@ describe("pages as the daemon owner", () => {
       const r = await req("/record", { cookie: s, form: { action, name: "fresh@test", owner: "bob", expected_owner: "owner@test" } });
       expect(`${action} ${r.status}`).toBe(`${action} 400`);
     }
-    const stale = await req("/record", { cookie: s, form: { action: "delete", name: "fresh@test", expected_owner: "owner@test", expected_queued: "7", expected_readers: "0", confirmed: "1" } });
+    const stale = await req("/record", { cookie: s, form: { action: "delete", name: "fresh@test", expected_owner: "owner@test", expected_queued: "7", expected_readers: "0", confirmed: "1", danger: "1" } });
     expect(stale.status).toBe(409);
     expect(await stale.text()).toContain("The conditions changed");
-    const ok = await req("/record", { cookie: s, form: { action: "delete", name: "fresh@test", expected_owner: "owner@test", expected_queued: "0", expected_readers: "0", confirmed: "1" } });
+    const ok = await req("/record", { cookie: s, form: { action: "delete", name: "fresh@test", expected_owner: "owner@test", expected_queued: "0", expected_readers: "0", confirmed: "1", danger: "1" } });
     expect(ok.status).toBe(303);
   });
   test("a Personal group must carry its owner's prefix, refused before any call", async () => {

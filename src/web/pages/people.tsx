@@ -7,6 +7,7 @@ import { normalizeTags, isPersonal } from "../tags.ts";
 // editor, Account, and their POST handlers (src/web/web-face/people.md).
 import { h, Fragment, type Child } from "../jsx.ts";
 import { Ctx, NotFound, LocalProblem, Refusal, SignInRequired, type Rec, type UserRow, type Status } from "../ctx.ts";
+import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { respond, flashRedirect } from "../ui/frame.tsx";
 import { LocksCard, recordLocks, postReleaseLock } from "../ui/locks.tsx";
 import { KVCard, recordKV } from "../ui/kv.tsx";
@@ -350,7 +351,7 @@ async function deactivateUserPage(ctx: Ctx): Promise<Response> {
     <Card className="confirm-card" tone="danger" title={<>Deactivate <code>{row.name}</code>?</>} icon="power">
       <ul><li>Their bus access stops, and the records they own become inactive.</li><li>Queued work and tokens are kept; running processes are not stopped.</li>
         <li>{row.administrator ? "Only the daemon Owner can reactivate this Administrator later." : "An authorized Administrator or the daemon Owner can reactivate this user later."}</li></ul>
-      <form method="post" action="/user" class="actions"><input type="hidden" name="name" value={row.name} /><input type="hidden" name="return" value={detail} />
+      <form method="post" action="/user" class="actions"><input type="hidden" name="name" value={row.name} /><input type="hidden" name="return" value={detail} /><input type="hidden" name={DANGER_FIELD} value="1" />
         <Button name="action" value="inactive" tone="danger" icon="power">Deactivate user</Button><a class="btn btn-ghost" href={back}>Cancel</a></form>
     </Card>
   </>;
@@ -368,7 +369,7 @@ async function credentialRemovePage(ctx: Ctx): Promise<Response> {
     <PageHead back={{ href: back, label: "Back to identity" }} icon={<Icon name="triangle-alert" />} title="Confirm credential removal" />
     <Card className="confirm-card" tone="danger" title={<>Remove the credential for <code>{row.name}</code>?</>} icon="key-round">
       <ul><li>Its current and previous credentials stop authenticating.</li><li>Every browser session made with it ends.</li><li>No user or record is removed.</li></ul>
-      <form method="post" action="/user" class="actions"><input type="hidden" name="name" value={row.name} /><input type="hidden" name="return" value={ret} />
+      <form method="post" action="/user" class="actions"><input type="hidden" name="name" value={row.name} /><input type="hidden" name="return" value={ret} /><input type="hidden" name={DANGER_FIELD} value="1" />
         <Button name="action" value="remove-credential" tone="danger" icon="trash-2">Remove credential</Button><a class="btn btn-ghost" href={back}>Cancel</a></form>
     </Card>
   </>;
@@ -387,7 +388,7 @@ async function postUser(ctx: Ctx): Promise<Response> {
   switch (action) {
     case "create": {
       let made: UserRow;
-      try { made = await ctx.bus<UserRow>("POST", "/user", { body: { ...profile(), create: true } }); }
+      try { made = await perform<UserRow>(ctx, "user.create", { body: { ...profile(), create: true } }); }
       catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve || !s.administrator) throw e;
@@ -397,7 +398,7 @@ async function postUser(ctx: Ctx): Promise<Response> {
       // The profile is made first, as agent-bus-admin makes the user; a key
       // the daemon refuses is shown on the new user's page, still typed in.
       if (key) {
-        try { await ctx.bus("POST", "/user/key", { body: { name: who, key } }); }
+        try { await perform(ctx, "user.add-key", { body: { name: who, key } }); }
         catch (e) {
           const r = formRefusal(e);
           if (!r?.preserve) throw e;
@@ -407,7 +408,7 @@ async function postUser(ctx: Ctx): Promise<Response> {
       return flashRedirect(ctx, `/user?name=${encodeURIComponent(who)}`, key ? "user-created-key" : "user-created");
     }
     case "save": {
-      try { await ctx.bus("POST", "/user", { body: profile() }); }
+      try { await perform(ctx, "user.save", { body: profile() }); }
       catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
@@ -416,7 +417,7 @@ async function postUser(ctx: Ctx): Promise<Response> {
       return flashRedirect(ctx, ret, "profile-saved");
     }
     case "email": {
-      try { await ctx.bus("POST", "/profile", { body: { email: ctx.f("email") } }); }
+      try { await perform(ctx, "user.email", { body: { email: ctx.f("email") } }); }
       catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
@@ -426,7 +427,7 @@ async function postUser(ctx: Ctx): Promise<Response> {
     }
     case "ssh-key": {
       const key = ctx.f("ssh_key").trim();
-      try { await ctx.bus("POST", "/user/key", { body: { name, key } }); }
+      try { await perform(ctx, "user.add-key", { body: { name, key } }); }
       catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
@@ -435,13 +436,13 @@ async function postUser(ctx: Ctx): Promise<Response> {
       return flashRedirect(ctx, `/user?${new URLSearchParams({ name, return: userReturn(ctx.f("return")) })}`, "ssh-key-added");
     }
     case "inactive": case "active":
-      await ctx.bus("POST", "/user/state", { body: { name, status: action } });
+      await perform(ctx, action === "inactive" ? "user.deactivate" : "user.reactivate", { body: { name, status: action } });
       return flashRedirect(ctx, ret, action === "inactive" ? "user-deactivated" : "user-reactivated");
     case "remove-credential":
-      await ctx.bus("POST", "/identity/remove", { body: { name } });
+      await perform(ctx, "credential.remove", { body: { name } });
       return flashRedirect(ctx, ret, "credential-removed");
     case "refresh-github": {
-      try { await ctx.bus("POST", "/user/github-refresh", { body: { name } }); }
+      try { await perform(ctx, "user.refresh-github", { body: { name } }); }
       catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
@@ -664,7 +665,7 @@ async function postGroups(ctx: Ctx): Promise<Response> {
   let stored = name;
   if (create) {
     try {
-      await ctx.bus("POST", "/register", { body: { name, kind: "group", tags: normalizeTags(ctx.f("tags")), allow: members, descr: ctx.f("descr"), maintainers: terms(ctx.f("maintainers")) }, headers: { "If-None-Match": "*" } });
+      await perform(ctx, "group.register", { body: { name, kind: "group", tags: normalizeTags(ctx.f("tags")), allow: members, descr: ctx.f("descr"), maintainers: terms(ctx.f("maintainers")) }, headers: { "If-None-Match": "*" } });
       stored = lc(name);
     } catch (e) { return refused(e); }
   } else if (exists && name !== "@administrators") {
@@ -672,14 +673,14 @@ async function postGroups(ctx: Ctx): Promise<Response> {
     if (ctx.form!.has("tags")) change.tags = normalizeTags(ctx.f("tags"));
     if (ctx.form!.has("descr")) change.descr = ctx.f("descr");
     if (ctx.form!.has("edit_sharing")) change.maintainers = terms(ctx.f("maintainers"));
-    try { await ctx.bus("POST", "/manage", { body: change }); } catch (e) { return refused(e); }
+    try { await perform(ctx, "group.save", { body: change }); } catch (e) { return refused(e); }
   } else {
-    try { const g = await ctx.bus<{ name?: string }>("POST", "/group", { body: { name, members } }); stored = g?.name ?? lc(name); }
+    try { const g = await perform<{ name?: string }>(ctx, "group.administrators", { body: { name, members } }); stored = g?.name ?? lc(name); }
     catch (e) { return refused(e); }
     const second: Record<string, unknown> = { name: stored };
     if (ctx.f("descr") && (create || name === "@administrators")) second.descr = ctx.f("descr");
     if (Object.keys(second).length > 1) {
-      try { await ctx.bus("POST", "/manage", { body: second }); }
+      try { await perform(ctx, "group.save", { body: second }); }
       catch (e) {
         const reason = e instanceof Refusal ? e.detail : "the daemon did not answer";
         throw new LocalProblem(502, `The group ${stored} was registered, and its description or classification was not stored: ${reason} Change them on its settings page.`, true);
@@ -688,7 +689,7 @@ async function postGroups(ctx: Ctx): Promise<Response> {
   }
   const secret = ctx.f("secret");
   if (secret) {
-    try { await ctx.bus("POST", "/secret", { body: { name: stored, secret: secret.replace(/\r\n/g, "\n") } }); }
+    try { await perform(ctx, "group.secret", { body: { name: stored, secret: secret.replace(/\r\n/g, "\n") } }); }
     catch (e) {
       const reason = e instanceof Refusal ? e.detail : "the daemon did not answer";
       throw new LocalProblem(502, `The group ${stored} was saved, and its secret was not stored: ${reason} Set it with: agent-bus secret ${stored} '...'`, true);
@@ -704,7 +705,7 @@ type Held = { name: string; kind?: string; owner?: string; fingerprint?: string;
 
 async function accountPage(ctx: Ctx): Promise<Response> {
   const [st, users, ls, inactive] = await Promise.all([ctx.status(), ctx.users(), ctx.ls(), ctx.inactive().catch(() => [] as Rec[])]);
-  const names = await ctx.get<Held[]>("/names").then(n => ({ ok: n ?? [] }), e => ({ err: e instanceof Refusal ? e.detail : "the daemon did not answer" }));
+  const names = await ctx.get<Held[]>(pathOf("person.names")).then(n => ({ ok: n ?? [] }), e => ({ err: e instanceof Refusal ? e.detail : "the daemon did not answer" }));
   const me = users.find(u => u.kind === "user" && u.name === st.you);
   const own = ls.find(r => r.name === st.you);
   const owned = [...ls, ...inactive.filter(i => !ls.some(r => r.name === i.name))].filter(r => r.owner === st.you && r.name !== st.you).sort((a, b) => a.name.localeCompare(b.name));

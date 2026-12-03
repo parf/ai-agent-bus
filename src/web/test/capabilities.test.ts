@@ -1,0 +1,117 @@
+// The faces leg of the capability list's drift check
+// (Plans/R1.1/admin-mcp.md#how-drift-is-caught): every capability this face
+// offers has a form, every capability a page names exists and is this face's,
+// no page reaches an admin route or runner verb except through the list, and
+// a destructive change is made only from a danger zone.
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { capabilities, aiOffered, offered, perform, verbCall, DANGER_FIELD, type Capability } from "../capabilities.ts";
+import { LocalProblem, type Ctx } from "../ctx.ts";
+
+const web = join(import.meta.dir, "..");
+
+function sources(dir = web): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (["node_modules", "test", "assets", "style", "web-face"].includes(name)) continue;
+    if (statSync(path).isDirectory()) out.push(...sources(path));
+    else if (/\.tsx?$/.test(name) && name !== "capabilities.ts") out.push(path);
+  }
+  return out;
+}
+
+const files = sources().map(path => ({ path: relative(web, path), src: readFileSync(path, "utf8") }));
+const ids = new Set(capabilities.map(c => c.id));
+
+/** Every quoted capability id a page names: in perform, verbCall or pathOf, or a map of them. */
+function named(): Map<string, string[]> {
+  const prefixes = [...new Set(capabilities.map(c => c.id.split(".")[0]))].join("|");
+  const literal = new RegExp(`"((?:${prefixes})\\.[a-z][a-z-]*)"`, "g");
+  const out = new Map<string, string[]>();
+  // Only lines that name capabilities: perform, verbCall, pathOf, or a map of them.
+  for (const { path, src } of files) for (const line of src.split("\n")) {
+    if (!/\b(perform|verbCall|pathOf)\b|_CAPABILITY\b/.test(line)) continue;
+    for (const m of line.matchAll(literal)) out.set(m[1]!, [...(out.get(m[1]!) ?? []), path]);
+  }
+  return out;
+}
+
+test("every capability this face offers has a form, and every one a page names is this face's", () => {
+  const seen = named();
+  for (const id of seen.keys()) {
+    expect(ids.has(id), `${seen.get(id)} names ${id}, which the capability list does not have`).toBe(true);
+    expect(offered(capabilities.find(c => c.id === id)!, "web"), `${seen.get(id)} names ${id}, which the Web Face does not offer`).toBe(true);
+  }
+  const missing = capabilities.filter(c => offered(c, "web") && !seen.has(c.id)).map(c => c.id);
+  expect(missing, "capabilities the Web Face offers with no form or read naming them").toEqual([]);
+});
+
+test("no page reaches an admin route or runner verb except through the list", () => {
+  const routes = new Set(capabilities.filter(c => c.route).map(c => c.route!));
+  const paths = new Set([...routes].map(r => r.split(" ")[1]!));
+  const verbs = capabilities.filter(c => c.verb).map(c => c.verb!).join("|");
+  const direct = /\b(?:bus|get|call)(?:<[^()]*>)?\(\s*(?:"(GET|POST|PUT|DELETE)",\s*)?"(\/[^"?]*)"/g;
+  const runnerBody = new RegExp(`\\b(?:observe|act|call)\\([^;]*?, [\`"](?:${verbs})\\b`, "g");
+  const found: string[] = [];
+  for (const { path, src } of files) {
+    for (const m of src.matchAll(direct)) {
+      const method = m[1] ?? "GET";
+      if (routes.has(`${method} ${m[2]}`) || (!m[1] && paths.has(m[2]!) && routes.has(`GET ${m[2]}`))) found.push(`${path}: ${method} ${m[2]}`);
+    }
+    if (path.startsWith("pages/runners")) for (const m of src.matchAll(runnerBody)) found.push(`${path}: ${m[0]}`);
+  }
+  expect(found, "admin calls that bypass the capability list").toEqual([]);
+});
+
+/** A visitor's request as perform sees it: its form, and every daemon call it would make. */
+function fakeCtx(form: Record<string, string>) {
+  const calls: string[] = [];
+  const ctx = { f: (k: string) => form[k] ?? "", bus: async (method: string, path: string) => { calls.push(`${method} ${path}`); return {}; } } as unknown as Ctx;
+  return { ctx, calls };
+}
+
+test("a destructive change needs its danger zone, and a plain one refuses it; neither calls the daemon when refused", async () => {
+  const destructive = capabilities.filter(c => c.route && c.destructive && offered(c, "web"));
+  const plain = capabilities.filter(c => c.route && !c.route.startsWith("GET ") && !c.destructive && offered(c, "web"));
+  expect(destructive.length).toBeGreaterThan(3);
+  for (const c of destructive) {
+    const without = fakeCtx({});
+    expect(perform(without.ctx, c.id), c.id).rejects.toBeInstanceOf(LocalProblem);
+    expect(without.calls, c.id).toEqual([]);
+    const from = fakeCtx({ [DANGER_FIELD]: "1" });
+    await perform(from.ctx, c.id);
+    expect(from.calls, c.id).toEqual([c.route!]);
+  }
+  for (const c of plain) {
+    const forged = fakeCtx({ [DANGER_FIELD]: "1" });
+    expect(perform(forged.ctx, c.id), c.id).rejects.toBeInstanceOf(LocalProblem);
+    expect(forged.calls, c.id).toEqual([]);
+  }
+  expect(() => verbCall(fakeCtx({}).ctx, "agent.stop", "hello")).toThrow(LocalProblem);
+  expect(verbCall(fakeCtx({ [DANGER_FIELD]: "1" }).ctx, "agent.stop", "hello")).toBe("stop hello");
+  expect(() => verbCall(fakeCtx({ [DANGER_FIELD]: "1" }).ctx, "agent.start", "hello")).toThrow(LocalProblem);
+});
+
+test("the host's files reach the person's browser and never an AI", () => {
+  const hostFiles = capabilities.filter(c => c.verb === "read" || c.verb === "write");
+  expect(hostFiles.map(c => c.id).sort()).toEqual(["runner.read", "runner.write"]);
+  for (const c of hostFiles) {
+    expect(aiOffered(c), `${c.id} is offered to an AI`).toBe(false);
+    expect(offered(c, "web"), `${c.id} is not the Web Face's`).toBe(true);
+  }
+  const both: Capability = { id: "x", route: "GET /x" };
+  expect(aiOffered(both)).toBe(true);
+});
+
+test("a packaged tree carries the list where the web face imports it", () => {
+  const build = readFileSync(join(web, "../build.sh"), "utf8");
+  const pack = readFileSync(join(web, "../package.sh"), "utf8");
+  const module = readFileSync(join(web, "capabilities.ts"), "utf8");
+  // build.sh puts web/ and internal/ side by side under $out.
+  expect(module).toContain('from "../internal/capabilities/capabilities.json"');
+  expect(build).toContain('install -m 0644 internal/capabilities/capabilities.json "$out/internal/capabilities/capabilities.json"');
+  expect(build).toContain('cp -pR "$web_stage/." "$out/web/"');
+  expect(pack).toContain("internal/capabilities/capabilities.json");
+});

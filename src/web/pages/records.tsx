@@ -13,6 +13,7 @@ import { normalizeTags, recordTags, filterTag, isPersonal } from "../tags.ts";
 import { h, Fragment, type Child } from "../jsx.ts";
 import { Ctx, NotFound, LocalProblem, ConditionsChanged, Refusal, type Rec, type Status, type UserRow } from "../ctx.ts";
 import { LocksCard, recordLocks } from "../ui/locks.tsx";
+import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { KVCard, recordKV, storeHref } from "../ui/kv.tsx";
 import { ScheduleCard, recordSchedules } from "../ui/schedule.tsx";
 import { respond, flashRedirect, type Section } from "../ui/frame.tsx";
@@ -590,7 +591,7 @@ const BUS = "#bus";
 async function busSetupPage(ctx: Ctx, s: Status, rec: Rec, st: FormState, status: number): Promise<Response> {
   if (!s.daemon_owner) throw notYours("only the daemon owner changes the bus setup");
   if (st.values.config === undefined) {
-    const raw = await ctx.bus<string>("GET", "/config", { query: { name: rec.name }, raw: true });
+    const raw = await ctx.bus<string>("GET", pathOf("record.config"), { query: { name: rec.name }, raw: true });
     st.values.config = raw.trim() === "null" ? "" : formatConfiguration(raw, true);
   }
   const metadata = await agentHelp(ctx, rec);
@@ -630,7 +631,7 @@ async function deactivatePage(ctx: Ctx): Promise<Response> {
         <li>Queued work is kept ({number(rec.queued)} held now), and running processes are not stopped.</li>
         <li>Its owner and maintainers reactivate it from its Inactive view.</li>
       </ul>
-      <form method="post" action="/record" class="actions"><input type="hidden" name="name" value={rec.name} />
+      <form method="post" action="/record" class="actions"><input type="hidden" name="name" value={rec.name} /><input type="hidden" name={DANGER_FIELD} value="1" />
         <Button name="action" value="deactivate" tone="danger" icon="power">Deactivate {rec.name}</Button>
         <a class="btn btn-ghost" href={back}>Cancel</a></form>
     </Card>
@@ -689,7 +690,7 @@ async function postConfirm(ctx: Ctx): Promise<Response> {
       <Card className="confirm-card" tone="danger" title={<>Transfer <code>{rec.name}</code> from <code>{rec.owner}</code> to <code>{owner}</code>?</>} icon="arrow-right-left">
         <ul><li>{owner} becomes its Owner, with every right on it, transfer included.</li><li>You keep only what its allow list and Maintainers give you.</li></ul>
         <form method="post" action="/record" class="actions">
-          {[["action", "transfer"], ["name", rec.name], ["owner", owner], ["expected_owner", rec.owner], ["confirmed", "1"]].map(([n, v]) => <input type="hidden" name={n} value={v} />)}
+          {[["action", "transfer"], ["name", rec.name], ["owner", owner], ["expected_owner", rec.owner], ["confirmed", "1"], [DANGER_FIELD, "1"]].map(([n, v]) => <input type="hidden" name={n} value={v} />)}
           <Button tone="danger" icon="arrow-right-left">Transfer ownership</Button><a class="btn btn-ghost" href={back}>Cancel</a>
         </form>
       </Card>
@@ -705,7 +706,7 @@ async function postConfirm(ctx: Ctx): Promise<Response> {
         <p>It currently holds {number(rec.queued)} messages and has {readers} outstanding reads.</p>
         <ul><li>The name stops routing and its queue is discarded.</li><li>This cannot be undone; registering the name again starts from nothing.</li></ul>
         <form method="post" action="/record" class="actions">
-          {[["action", "delete"], ["name", rec.name], ["expected_owner", rec.owner], ["expected_queued", String(rec.queued ?? 0)], ["expected_readers", readers], ["confirmed", "1"]].map(([n, v]) => <input type="hidden" name={n} value={v} />)}
+          {[["action", "delete"], ["name", rec.name], ["expected_owner", rec.owner], ["expected_queued", String(rec.queued ?? 0)], ["expected_readers", readers], ["confirmed", "1"], [DANGER_FIELD, "1"]].map(([n, v]) => <input type="hidden" name={n} value={v} />)}
           <Button tone="danger" icon="trash-2">Delete record</Button><a class="btn btn-ghost" href={back}>Cancel</a>
         </form>
       </Card>
@@ -732,7 +733,7 @@ async function storeSecret(ctx: Ctx, name: string, what: string): Promise<void> 
   const secret = ctx.f("secret");
   if (!secret) return;
   try {
-    await ctx.bus("POST", "/secret", { body: { name, secret: secret.replace(/\r\n/g, "\n") } });
+    await perform(ctx, "record.secret", { body: { name, secret: secret.replace(/\r\n/g, "\n") } });
   } catch (e) {
     const reason = e instanceof Refusal ? e.detail : "the daemon did not answer";
     throw new LocalProblem(502, `${what} and its secret was not stored: ${reason} Set it with: agent-bus secret ${name} '...'`, true);
@@ -744,7 +745,7 @@ export async function storeConfiguration(ctx: Ctx, name: string, what: string): 
   const raw = ctx.f("config").trim();
   if (!raw) return;
   try {
-    await ctx.bus("POST", "/configure", { bodyJSON: `{"name":${JSON.stringify(name)},"config":${formatConfiguration(raw)}}` });
+    await perform(ctx, "record.configure", { bodyJSON: `{"name":${JSON.stringify(name)},"config":${formatConfiguration(raw)}}` });
   } catch (e) {
     const reason = e instanceof Refusal ? e.detail : "the daemon did not answer";
     throw new LocalProblem(502, `${what}, but its configuration was not stored: ${reason}. Set it from the edit page.`, true);
@@ -767,7 +768,7 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
       if (kind === "agent" || kind === "queue") { body.ttl = ctx.f("ttl"); body.overflow = ctx.f("overflow") || "strict"; body.bound = Number(bound || 0); }
       if (kind === "resource") { body.resource = { uri: ctx.f("uri"), template: ctx.f("template") === "on", source: ctx.f("source"), mimeType: ctx.f("mime") || undefined, title: ctx.f("title") || undefined }; }
       try {
-        await ctx.bus("POST", "/register", { body, headers: { "If-None-Match": "*" } });
+        await perform(ctx, "record.register", { body, headers: { "If-None-Match": "*" } });
       } catch (e) {
         const r = formRefusal(e);
         const line = r && r.status !== 412 ? attribute(ctx, r.message, ["subs", "allow", "maintainers"]) : undefined;
@@ -799,7 +800,7 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
       if (ctx.form!.has("edit_subs")) change.subs = terms(ctx.f("subs"));
       if (ctx.form!.has("edit_sharing")) change.maintainers = terms(ctx.f("maintainers"));
       try {
-        await ctx.bus("POST", "/manage", { body: change });
+        await perform(ctx, "record.save", { body: change });
       } catch (e) {
         const r = formRefusal(e);
         const line = r ? attribute(ctx, r.message, ["subs", "allow", ...(ctx.form!.has("edit_sharing") ? ["maintainers"] : [])]) : undefined;
@@ -826,7 +827,7 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
         return invalid("Configuration must be valid JSON.", 400);
       }
       try {
-        await ctx.bus("POST", "/configure", { bodyJSON: `{"name":${JSON.stringify(name)},"config":${formatConfiguration(ctx.f("config"))}}` });
+        await perform(ctx, "record.configure", { bodyJSON: `{"name":${JSON.stringify(name)},"config":${formatConfiguration(ctx.f("config"))}}` });
       } catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
@@ -837,11 +838,11 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
     case "deactivate": {
       const rec = await activeRecord(ctx, name);
       if (rec.kind === "user") throw notYours("a user's inbox follows its user; deactivate the user instead");
-      await ctx.bus("POST", "/manage", { body: { name, status: "inactive" } });
+      await perform(ctx, "record.deactivate", { body: { name, status: "inactive" } });
       return flashRedirect(ctx, recordHref(rec), "deactivated");
     }
     case "reactivate": {
-      await ctx.bus("POST", "/manage", { body: { name, status: "active" } });
+      await perform(ctx, "record.reactivate", { body: { name, status: "active" } });
       const rec = await ctx.lookup(name);
       return flashRedirect(ctx, recordHref(rec), "reactivated");
     }
@@ -853,7 +854,7 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
         throw new ConditionsChanged(`${name} changed since the confirmation: its owner or your right to transfer it is not what the confirmation showed.`, back);
       const owner = ctx.f("owner").trim();
       try {
-        await ctx.bus("POST", "/manage", { body: { name, owner } });
+        await perform(ctx, rec.kind === "group" ? "group.transfer" : "record.transfer", { body: { name, owner } });
       } catch (e) {
         const r = formRefusal(e);
         if (!r?.preserve) throw e;
@@ -872,11 +873,11 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
       if (rec.owner !== ctx.f("expected_owner") || String(rec.queued ?? 0) !== ctx.f("expected_queued") || readers !== ctx.f("expected_readers") || !rec.can_manage)
         throw new ConditionsChanged(`${name} changed since the confirmation: its owner, held messages or outstanding reads are not what the confirmation showed.`, back);
       if (rec.kind === "user" || rec.kind === "group") throw notYours("a user's inbox or a group is not removed here");
-      await ctx.bus("POST", "/unregister", { body: { name } });
+      await perform(ctx, "record.remove", { body: { name } });
       return flashRedirect(ctx, listOf(rec), "removed");
     }
     case "unsubscribe": {
-      await ctx.bus("POST", "/subscribe", { body: { channel: name, off: true } });
+      await perform(ctx, "record.unsubscribe", { body: { channel: name, off: true } });
       const rec = await ctx.lookup(name);
       return flashRedirect(ctx, recordHref(rec), "unsubscribed");
     }

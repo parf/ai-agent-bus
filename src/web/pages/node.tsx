@@ -8,6 +8,7 @@ import { rangeFor, rangeTotals, loadRange, hits, rangeTitle, RangeNav, RangeChar
 import { html } from "../http.ts";
 import { number, duration, slotLabel, stamp } from "../format.ts";
 import { sectionProblem } from "../problem.tsx";
+import { pathOf } from "../capabilities.ts";
 
 // ---------------------------------------------------------------- Overview
 
@@ -65,7 +66,7 @@ function callTiles(id: Identity | null): Child {
 }
 
 async function overview(ctx: Ctx): Promise<Response> {
-  const [st, records, id, act] = await Promise.all([ctx.status(), ctx.records(), ctx.identity(), ctx.get<Slot[]>("/activity").catch(() => null)]);
+  const [st, records, id, act] = await Promise.all([ctx.status(), ctx.records(), ctx.identity(), ctx.get<Slot[]>(pathOf("node.activity")).catch(() => null)]);
   const items = attentionItems(st, records);
   const slots = act ?? [];
   const kinds = st.kinds ?? {};
@@ -263,7 +264,7 @@ function Evidence({ x }: { x: Exchange }): JSX.Element {
 async function diagnostics(ctx: Ctx): Promise<Response> {
   const [st, records] = await Promise.all([ctx.status(), ctx.records()]);
   const [recent, users] = await Promise.all([
-    ctx.get<Envelope[]>("/recent").then(r => ({ ok: r ?? [] as Envelope[] }), e => ({ err: sectionProblem(e) })),
+    ctx.get<Envelope[]>(pathOf("node.recent")).then(r => ({ ok: r ?? [] as Envelope[] }), e => ({ err: sectionProblem(e) })),
     ctx.users().then(u => ({ ok: u }), e => ({ err: sectionProblem(e) })),
   ]);
   const refused = { ...Object.fromEntries(REASONS.map(r => [r, 0])), ...(st.refused ?? {}) } as Record<string, number>;

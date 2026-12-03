@@ -3,6 +3,7 @@ import { Refusal, type Ctx } from "./ctx.ts";
 import type { Rec } from "./ctx.ts";
 import { h, Fragment } from "./jsx.ts";
 import { Card } from "./ui/kit.tsx";
+import { pathOf } from "./capabilities.ts";
 
 // Reformat whitespace only: JSON.parse/stringify would round large numbers,
 // normalize escaped strings and lose duplicate keys, changing the CLI digest.
@@ -31,7 +32,7 @@ export function formatConfiguration(raw: string, pretty = false): string {
 export async function configuration(ctx: Ctx, rec?: Rec): Promise<string | undefined> {
   if (!rec?.can_manage || !["agent", "service", "group"].includes(rec.kind)) return undefined;
   let raw: string;
-  try { raw = await ctx.bus<string>("GET", "/config", { query: { name: rec.name }, raw: true }); } catch (e) {
+  try { raw = await ctx.bus<string>("GET", pathOf("record.config"), { query: { name: rec.name }, raw: true }); } catch (e) {
     if (e instanceof Refusal && e.status === 403) return undefined;
     throw e;
   }

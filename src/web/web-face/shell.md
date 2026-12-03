@@ -93,6 +93,16 @@ frame, before routing.
 No CSRF token exists. `SameSite=Strict` and the CSP `form-action 'self'`
 complete the defence.
 
+## Admin actions
+
+Every admin change and the reads behind it name a capability from [the capability list](../../internal/capabilities/capabilities.json), which supplies the daemon route or runner verb ([one capability list](../../../Plans/R1.1/admin-mcp.md#one-capability-list)).
+
+| Rule | |
+|---|---|
+| One source | a page never writes an admin route or runner verb itself; `src/web/test/capabilities.test.ts` fails on one that does, and on a capability this face offers with no form |
+| Danger zone | each danger-zone and confirmation form posts `danger=1`. A destructive capability without it, or any other change with it, is a local `400` before any call |
+| Not authority | the danger field keeps forms and list consistent; the daemon or the runner still authorizes every call as the visitor |
+
 ## Security headers
 
 Set on every response:
