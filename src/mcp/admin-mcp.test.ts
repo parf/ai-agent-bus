@@ -329,6 +329,7 @@ test("no plain change deactivates, transfers or rotates by a field its route's h
   }
   from = seen.length;
   const rotated = await result(await call("credential_rotate", { name: "#helper@test", confirm: "#helper@test" }, "alice-token"));
+  expect(rotated.isError, rotated.content[0].text).toBeUndefined();
   expect(JSON.parse(rotated.content[0].text)).toEqual({ name: "#helper@test", token: "issued-fixture-token" });
   expect(posts(from, "/token").map(p => p.body)).toEqual([{ name: "#helper@test", rotate: true }]);
 });
