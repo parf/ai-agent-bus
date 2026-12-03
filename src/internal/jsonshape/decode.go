@@ -37,7 +37,7 @@ func checkMembers(dec *json.Decoder, t reflect.Type) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if reflect.PointerTo(t).Implements(reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()) || (t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8) || t == rawJSONType || (t.Kind() != reflect.Struct && t.Kind() != reflect.Slice && t.Kind() != reflect.Array && t.Kind() != reflect.Map) {
+	if opaque(t) {
 		return dec.Decode(new(json.RawMessage))
 	}
 	tok, err := dec.Token()
@@ -132,17 +132,51 @@ func memberName(f reflect.StructField) (string, bool) {
 	return name, true
 }
 
-// Members is every top-level member name Decode accepts for a request of
-// type t, a struct or a pointer to one, in declaration order.
-func Members(t reflect.Type) []string {
+// opaque is a type Decode does not look inside: one that decodes itself,
+// bytes, raw JSON, or a scalar. checkMembers stops at the same types.
+func opaque(t reflect.Type) bool {
+	return reflect.PointerTo(t).Implements(reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()) ||
+		(t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8) || t == rawJSONType ||
+		(t.Kind() != reflect.Struct && t.Kind() != reflect.Slice && t.Kind() != reflect.Array && t.Kind() != reflect.Map)
+}
+
+// Members is every member path Decode checks for a request of type t, a
+// struct or a pointer to one, in declaration order. A member whose value is
+// an object Decode looks inside (a struct, or a list or map of them) is
+// followed by its own members as "parent.child"; a map's values add "*" for
+// the key, which stays the caller's. An opaque member is a path alone.
+func Members(t reflect.Type) []string { return members(t, "") }
+
+func members(t reflect.Type, prefix string) []string {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	var out []string
 	for _, f := range reflect.VisibleFields(t) {
-		if name, ok := memberName(f); ok {
-			out = append(out, name)
+		name, ok := memberName(f)
+		if !ok {
+			continue
 		}
+		path := prefix + name
+		out = append(out, path)
+		out = append(out, inside(f.Type, path)...)
 	}
 	return out
+}
+
+// inside is the member paths within a value of type t at path.
+func inside(t reflect.Type, path string) []string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case opaque(t):
+		return nil
+	case t.Kind() == reflect.Struct:
+		return members(t, path+".")
+	case t.Kind() == reflect.Map:
+		return inside(t.Elem(), path+".*")
+	default:
+		return inside(t.Elem(), path)
+	}
 }

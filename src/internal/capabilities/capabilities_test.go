@@ -120,6 +120,9 @@ func TestTheListKeepsItsOwnRules(t *testing.T) {
 		{"a sibling's mark allowed", `{"capabilities":[{"id":"a","route":"POST /m","allow":["name","status"]},{"id":"b","route":"POST /m","allow":["name"],"destructive":true,"marks":{"status":"off"}}],"not_exposed":[]}`, "capability a allows status, which b marks"},
 		{"an unsent field also sent", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x"]}],"not_exposed":[{"reason":"r","fields":{"POST /m":["x"]}}]}`, "field x of POST /m is both sent by a capability and not exposed"},
 		{"an unsent field twice", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x"]}],"not_exposed":[{"reason":"r","fields":{"POST /m":["y"]}},{"reason":"s","fields":{"POST /m":["y"]}}]}`, "field y of POST /m is not exposed twice"},
+		{"a map's members by name", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x.*.y"]}],"not_exposed":[]}`, "a map's keys are the caller's"},
+		{"a nested mark", `{"capabilities":[{"id":"a","route":"POST /m","allow":["name"],"marks":{"x.y":"z"}}],"not_exposed":[]}`, "a mark is a top-level field"},
+		{"an unexposed parent of a sent member", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x.y"]}],"not_exposed":[{"reason":"r","fields":{"POST /m":["x"]}}]}`, "field x of POST /m is not exposed, yet a capability sends x.y inside it"},
 		{"unsent fields of no capability's route", `{"capabilities":[{"id":"a","route":"POST /m","allow":["x"]}],"not_exposed":[{"reason":"r","fields":{"POST /n":["y"]}}]}`, "not_exposed fields name POST /n, which is no capability's body route"},
 	} {
 		if _, err := Parse([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {

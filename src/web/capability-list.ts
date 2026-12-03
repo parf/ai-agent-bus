@@ -54,6 +54,24 @@ export class MarkRefused extends Error {}
  *  refused, so a plain save never deactivates, transfers or rotates around
  *  the danger zone, and a field a handler gains later is refused until the
  *  list classifies it. */
+/** Refuses a field of object at prefix that c's allow list does not name.
+ *  A field allowed member by member ("add.allow") takes an object, or a list
+ *  of them, whose own fields are held to the same list. */
+function admitted(c: Capability, object: Record<string, unknown>, prefix: string, marked: (field: string) => boolean): void {
+  const allow = c.allow ?? [];
+  for (const [field, value] of Object.entries(object)) {
+    if (value === undefined) continue;
+    const path = prefix + field;
+    if (allow.includes(path) || (!prefix && marked(field))) continue;
+    if (!allow.some(a => a.startsWith(path + "."))) throw new MarkRefused(`${c.id} does not send ${path}`);
+    if (value === null) continue;
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item === null || typeof item !== "object" || Array.isArray(item)) throw new MarkRefused(`${c.id} sends ${path} as an object`);
+      admitted(c, item as Record<string, unknown>, path + ".", marked);
+    }
+  }
+}
+
 export function withMarks(c: Capability, body: unknown): unknown {
   if (!hasBody(c)) return body;
   if (body !== undefined && (body === null || typeof body !== "object" || Array.isArray(body))) {
@@ -61,11 +79,7 @@ export function withMarks(c: Capability, body: unknown): unknown {
   }
   const b: Record<string, unknown> = { ...(body as Record<string, unknown> | undefined) };
   const marks = c.marks ?? {};
-  for (const [field, value] of Object.entries(b)) {
-    if (value !== undefined && !c.allow?.includes(field) && !(field in marks)) {
-      throw new MarkRefused(`${c.id} does not send ${field}`);
-    }
-  }
+  admitted(c, b, "", field => field in marks);
   for (const [field, value] of Object.entries(marks)) {
     if (value === null) {
       if (b[field] === undefined || b[field] === "") throw new MarkRefused(`${c.id} needs ${field}`);

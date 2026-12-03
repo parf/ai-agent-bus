@@ -179,9 +179,13 @@ func fieldDrift(bodies map[string]string, list capabilities.List, types map[stri
 			classified[c.Route] = append(classified[c.Route], f)
 		}
 	}
+	hidden := map[string][]string{}
 	for _, r := range list.NotExposed {
 		for route, fields := range r.Fields {
-			classified[route] = append(classified[route], fields...)
+			hidden[route] = append(hidden[route], fields...)
+			if _, ok := classified[route]; !ok {
+				classified[route] = nil
+			}
 		}
 	}
 	var problems []string
@@ -197,14 +201,36 @@ func fieldDrift(bodies map[string]string, list capabilities.List, types map[stri
 			continue
 		}
 		members := jsonshape.Members(typ)
+		// A member whose value has typed members of its own is a parent: its
+		// members are classified one by one, and it is never allowed whole.
+		parent := func(m string) bool {
+			return slices.ContainsFunc(members, func(x string) bool { return strings.HasPrefix(x, m+".") })
+		}
+		unexposed := func(m string) bool {
+			for p := m; ; {
+				if slices.Contains(hidden[route], p) {
+					return true
+				}
+				i := strings.LastIndex(p, ".")
+				if i < 0 {
+					return false
+				}
+				p = p[:i]
+			}
+		}
 		for _, m := range members {
-			if !slices.Contains(classified[route], m) {
+			if !parent(m) && !slices.Contains(classified[route], m) && !unexposed(m) {
 				problems = append(problems, route+": field "+m+" is in no allow list, mark or not_exposed fields")
 			}
 		}
-		for _, f := range classified[route] {
+		for _, f := range append(slices.Clone(classified[route]), hidden[route]...) {
 			if !slices.Contains(members, f) {
 				problems = append(problems, route+": "+f+" is classified but "+spelled+" has no such field")
+			}
+		}
+		for _, f := range classified[route] {
+			if parent(f) {
+				problems = append(problems, route+": "+f+" has typed members; allow them by name, as "+f+".<member>")
 			}
 		}
 	}
@@ -245,6 +271,37 @@ func TestFieldDriftNamesWhatIsWrong(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
+	// A member inside a member is classified too: by name, or under an
+	// unexposed parent; a parent with typed members is never allowed whole.
+	type inner struct {
+		Allow []string `json:"allow"`
+		Owner string   `json:"owner"`
+	}
+	type nestedRequest struct {
+		Name  string `json:"name"`
+		Add   *inner `json:"add"`
+		Whole *inner `json:"whole"`
+		Gone  *inner `json:"gone"`
+	}
+	nested, err := capabilities.Parse([]byte(`{"capabilities":[
+		{"id":"a","route":"POST /fixture","allow":["name","add.allow","whole"]}],
+		"not_exposed":[{"reason":"r","fields":{"POST /fixture":["gone"]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = strings.Join(fieldDrift(map[string]string{"POST /fixture": "nestedRequest"}, nested,
+		map[string]reflect.Type{"nestedRequest": reflect.TypeFor[nestedRequest]()}), "\n")
+	for _, want := range []string{
+		"POST /fixture: field add.owner is in no allow list, mark or not_exposed fields",
+		"POST /fixture: whole has typed members; allow them by name, as whole.<member>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "gone.") || strings.Contains(got, "add.allow") {
+		t.Errorf("an unexposed parent's members, or an allowed member, were reported:\n%s", got)
+	}
 	if got := strings.Join(fieldDrift(map[string]string{"POST /fixture": "otherRequest"}, list, nil), "\n"); !strings.Contains(got, "otherRequest is not a request type the drift check reads") {
 		t.Errorf("an unknown type passed: %s", got)
 	}
@@ -263,7 +320,8 @@ func (s *Server) routes(mux *http.ServeMux) { mux.HandleFunc("POST /fixture", g(
 	if err := os.WriteFile(filepath.Join(dir, "fixture.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := routeBodies(t, dir)["POST /fixture"]; got != "handler anon decodes an anonymous struct; name it" {
+	bodies := routeBodies(t, dir)
+	if got := bodies["POST /fixture"]; got != "handler anon decodes an anonymous struct; name it" {
 		t.Errorf("an anonymous request struct was read as %q", got)
 	}
 }

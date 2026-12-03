@@ -190,6 +190,13 @@ test("a change sends only the fields its allow list and marks name, a written bo
     await expect(perform(f.ctx, "record.configure", { bodyJSON }), bodyJSON).rejects.toBeInstanceOf(LocalProblem);
     expect(f.calls).toEqual([]);
   }
+  // A member inside a member is held to the list too, by its dotted name.
+  expect(withMarks(capability("record.save"), { name: "q@test", add_to_set: { allow: ["bob"] } })).toEqual({ name: "q@test", add_to_set: { allow: ["bob"] } });
+  for (const body of [{ name: "q@test", add: { owner: "bob" } }, { name: "q@test", add: "allow" }, { name: "q@test", add: [{ allow: ["x"] }, { status: "inactive" }] }]) {
+    expect(() => withMarks(capability("record.save"), body), JSON.stringify(body)).toThrow(MarkRefused);
+  }
+  expect(withMarks(capability("record.register"), { name: "r@test", kind: "resource", resource: { uri: "file:///x", template: false } })).toBeDefined();
+  expect(() => withMarks(capability("record.register"), { name: "r@test", kind: "resource", resource: { uri: "file:///x", size: 1 } })).toThrow(MarkRefused);
   // An unsubscribe is always off: its mark, not the caller's choice.
   expect(withMarks(capability("record.unsubscribe"), { channel: "news@test" })).toEqual({ channel: "news@test", off: true });
   expect(() => withMarks(capability("record.unsubscribe"), { channel: "news@test", off: false })).toThrow(MarkRefused);

@@ -37,7 +37,9 @@ var raw []byte
 // caller must send. Siblings that differ in Destructive must be told apart:
 // each destructive one has a mark.
 //
-// Allow is every other body field a capability with a body may send. A body
+// Allow is every other body field a capability with a body may send. A
+// field whose value has typed members of its own is allowed member by
+// member, as "parent.member"; the drift check refuses the parent whole. A body
 // carrying any field outside its allow list and its own marks is refused, so
 // a plain save cannot deactivate, transfer or rotate around the danger zone,
 // and a field a handler gains later is refused until someone classifies it.
@@ -135,6 +137,14 @@ func Parse(data []byte) (List, error) {
 			if _, marked := c.Marks[field]; marked {
 				problems = append(problems, fmt.Errorf("capability %s both marks and allows %s", c.ID, field))
 			}
+			if strings.Contains(field, "*") {
+				problems = append(problems, fmt.Errorf("capability %s allows %s: a map's keys are the caller's, so its values' members are not allowed by name", c.ID, field))
+			}
+		}
+		for field := range c.Marks {
+			if strings.Contains(field, ".") {
+				problems = append(problems, fmt.Errorf("capability %s marks %s: a mark is a top-level field", c.ID, field))
+			}
 		}
 		for field, v := range c.Marks {
 			if s, ok := v.(string); !(v == nil || v == true || ok && s != "") {
@@ -169,6 +179,11 @@ func Parse(data []byte) (List, error) {
 				key := route + " " + f
 				if sent[key] {
 					problems = append(problems, fmt.Errorf("field %s of %s is both sent by a capability and not exposed", f, route))
+				}
+				for s := range sent {
+					if strings.HasPrefix(s, key+".") {
+						problems = append(problems, fmt.Errorf("field %s of %s is not exposed, yet a capability sends %s inside it", f, route, strings.TrimPrefix(s, route+" ")))
+					}
 				}
 				if hidden["field "+key] {
 					problems = append(problems, fmt.Errorf("field %s of %s is not exposed twice", f, route))

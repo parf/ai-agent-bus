@@ -62,7 +62,7 @@ const CONFIRM = "confirm";
 export function changeTools(list: readonly Capability[] = capabilities): Tool[] {
   return list.filter(c => aiOffered(c) && !reads(c)).map(c => {
     const required = Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => k);
-    const fields = c.allow?.length ? ` Takes only ${[...c.allow, ...required].join(", ")}${required.length ? `; ${required.join(", ")} required` : ""}; any other field is refused.` : "";
+    const fields = c.allow?.length ? ` Takes only ${[...c.allow, ...required].join(", ")}${required.length ? `; ${required.join(", ")} required` : ""}; any other field is refused${c.allow.some(f => f.includes(".")) ? "; a dotted name is a field inside an object, such as {\"add\":{\"allow\":[…]}}" : ""}.` : "";
     const recheck = c.destructive ? ` Destructive: ${CONFIRM} must repeat the target's name exactly (${c.route ? "the body's name" : "the first word of args"}), or nothing changes.` : "";
     return {
       name: toolName(c.id),
