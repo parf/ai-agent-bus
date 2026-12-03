@@ -19,7 +19,7 @@ const within = <T>(work: Promise<T>, ms = 5000) =>
 // The plugin's channel process as Claude starts it: the manifest's command,
 // with the session's face environment the launcher passed to Claude. The
 // person's own profile: HOME only, no CLAUDE_CONFIG_DIR.
-async function channel(command: string[], faceEnv: Record<string, string>) {
+async function channel(command: string[], faceEnv: (bridge: string) => Record<string, string>) {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "run-"));
   const bridge = join(dir, "bridge.sock");
