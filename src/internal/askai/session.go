@@ -23,6 +23,7 @@ type Session struct {
 	live          bool
 	accepting     bool
 	closed        bool
+	refused       bool // the runtime said unavailable: the session ends
 	end           sync.Once
 	done          chan struct{}
 	turn          *turn
@@ -62,6 +63,9 @@ type Runtime struct {
 	// Accept returns the bridge's next connection, already checked as the
 	// person's own, and fails once the bridge is closed. Nil: one connection.
 	Accept func() (net.Conn, error)
+	// Reconnect bounds how long a dropped connection may stay unreplaced
+	// before the session fails; zero leaves it to the bridge's own end.
+	Reconnect time.Duration
 }
 
 func NewSession(conn net.Conn, runtime Runtime) *Session {
@@ -96,7 +100,7 @@ func (s *Session) acceptMore() {
 			}
 			return
 		}
-		if s.live || s.closed {
+		if s.live || s.closed || s.state() == Failed {
 			s.mu.Unlock()
 			_ = conn.Close()
 			log.Printf("Ask AI bridge refused a second connection while one is live")
@@ -151,10 +155,20 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 		s.live = false
 		s.ready.Store(false)
 		close(gone)
-		ended := !s.accepting
+		ended := !s.accepting || s.refused
 		s.mu.Unlock()
 		if ended {
 			s.finish()
+		} else if s.runtime.Reconnect > 0 {
+			// A channel that does not come back fails the session, so Open starts a new one.
+			time.AfterFunc(s.runtime.Reconnect, func() {
+				s.mu.Lock()
+				stale := !s.live && s.gone == gone
+				s.mu.Unlock()
+				if stale {
+					s.finish()
+				}
+			})
 		}
 	}()
 	input := bufio.NewScanner(conn)
@@ -194,6 +208,9 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 				}
 				s.refusal.Store(refusal)
 			}
+			s.mu.Lock()
+			s.refused = true
+			s.mu.Unlock()
 			return
 		case "compact-result":
 			s.mu.Lock()

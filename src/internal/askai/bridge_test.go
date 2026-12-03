@@ -124,3 +124,33 @@ func TestAskAIBridgeSessionEndsWhenTheBridgeCloses(t *testing.T) {
 	s.Close()
 	waitState(t, s, Failed)
 }
+
+func TestAskAIBridgeSessionFailsWithTheRuntimesRefusal(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: "unavailable", Text: "Sign in to Codex.", Login: "Sign-in required"}); err != nil {
+		t.Fatal(err)
+	}
+	channel.Close()
+	waitState(t, s, Failed)
+	if r := s.refusal.Load(); r == nil || r.Login != "Sign-in required" || r.Hint != "Sign in to Codex." {
+		t.Fatalf("refusal = %+v", r)
+	}
+}
+
+func TestAskAIBridgeSessionFailsWhenNoChannelReturns(t *testing.T) {
+	bridge := newTestBridge()
+	first, channel := net.Pipe()
+	s := NewSession(first, Runtime{Name: "Codex", Accept: bridge.accept, Stop: func() { close(bridge.closed) }, Reconnect: 50 * time.Millisecond})
+	defer s.Close()
+	_ = channel.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, s, Ready)
+	channel.Close()
+	waitState(t, s, Failed)
+}

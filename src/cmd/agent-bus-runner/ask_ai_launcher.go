@@ -229,6 +229,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			}
 			return conn, nil
 		},
+		Reconnect: askAILauncherConnect,
 		Stop: func() {
 			stop.Do(func() {
 				_ = listener.Close()
