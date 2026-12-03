@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD201 The mount goes one way; the other direction is later, as the same mount set up on the remote (settles Q407)
+  - Date: 2026-12-02
+  - Settled by: owner
+  - Home: [two-way proxy](federation.md#two-way-proxy)
+
 - ✅ RD200 Federation's first wave starts: the owner's go-ahead under RD181; it stays in R1, not urgent
   - Date: 2026-12-02
   - Settled by: owner

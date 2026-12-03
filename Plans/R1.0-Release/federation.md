@@ -24,7 +24,7 @@
 
 ## One-way first
 
-Local callers reach remote ones; remote callers never reach local ones.
+Local callers reach remote ones; remote callers never reach local ones ([RD201](DECISIONS.md#recorded-decisions)).
 
 | Operation | Through the mount |
 |---|---|
@@ -37,16 +37,13 @@ Local callers reach remote ones; remote callers never reach local ones.
 | Big files | not included |
 
 - **Remote down:** every `#g:*` operation fails at once with an upstream-unreachable error, and the listing shows the mount offline. Nothing waits for a deadline.
-- **Remote callers** never reach the local bus in this form; the two-way form is [below](#two-way-proxy).
+- **Remote callers** never reach the local bus through this mount; the other direction is [below](#two-way-proxy).
 
 ## Two-way proxy
 
-Owner idea, 2026-11-12, not decided ([Q407](QUESTIONS.md#federation)): a transparent proxy in both directions.
-
-- A local agent that wants remote callers opts in on the mount. The proxy user then registers a personal proxy agent on the remote, a 1-to-1 stand-in for that local agent.
-- A remote call to that stand-in is carried down the mount's outbound connection and arrives locally as a call from `#g:<remote caller>`, so local ACLs grant remote callers with the same prefix.
-- The answer returns the same way.
-- New with two-way: a hop limit against mount loops (A mounts B, B mounts A); the remote naming of stand-ins under that user's allowed name space; and that remote user's right to register agents at all.
+- The other direction is a later step, and its form is the same mount set up on the remote ([RD201](DECISIONS.md#recorded-decisions)): the remote's Owner mounts this bus there, as a user registered here.
+- That mount needs an address of this bus that the remote can reach.
+- The earlier ideas, stand-ins registered on the remote and a mirrored mount over the same connection, are not planned.
 
 ## Chaining
 
