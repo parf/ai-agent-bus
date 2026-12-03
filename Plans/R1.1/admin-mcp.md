@@ -39,8 +39,10 @@ Each skill has one `SKILL.md` source. The plugin ships it as a skill and the adm
 | Process | Its own `agent-bus-ts` subcommand and unit, installed with the Web Face, under the Web Face's account and walls ([the web face](../../docs/08-processes.md#the-web-face)) |
 | Daemon link | `/run/agent-bus/bus.sock` only, as for the Web Face |
 | Authority | Every HTTP request carries the caller's bus token. The daemon applies exactly that caller's ACL, with no additional admin role, connection gate or privileged fallback. The process holds no credential between requests. [Clients and auth](#clients-and-auth) |
-| Listen | Its own port, on loopback by default. A non-loopback bind requires TLS with the node's certificate, as the Web Face uses |
+| Listen | `127.0.0.1:6782` by default, set by `AGENT_BUS_ADMIN_MCP_ADDR`, at the path `/mcp`. A non-loopback bind requires TLS with the node's certificate, as the Web Face uses; until AM5 brings TLS, it refuses to start off loopback |
 | Protocol revision | Whatever the stdio MCP face serves, under one policy ([Q425](../R1.2/QUESTIONS.md#Q425)) |
+| Sessions | None: each request is answered alone, as its own token's caller |
+| Tool input | A read tool takes its route's existing query parameters as strings, by name ([daemon API](../../docs/09-daemon-api.md#every-route-and-its-class)); no tool has fields of its own |
 
 ## Clients and auth
 
