@@ -88,7 +88,7 @@ if [ ! -x "$dest/agent-busd" ]; then
     as_owner cp -al "$src/mcp/node_modules" "$work/src/mcp/node_modules"
     as_owner cp -al "$src/clients/typescript/node_modules" "$work/src/clients/typescript/node_modules"
     as_owner env BUILD_COMMIT="$sha" "$work/src/build.sh" "$work/out" >/dev/null
-    mkdir -p "$root/releases"
+    (umask 022; mkdir -p "$root/releases")
     cp -a "$work/out" "$dest.new"
     chown -R root:root "$dest.new"
     chmod -R go-w "$dest.new"
