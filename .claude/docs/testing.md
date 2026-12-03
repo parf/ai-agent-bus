@@ -12,7 +12,8 @@
 | `--slow all` | every subsystem at slow; a release or STABLE commit uses it | yes |
 | `--normal A,F`, `--slow L` | explicit overrides | yes |
 
-- Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, cross-builds, the container image, distro installs, the INSTALL.md checkout install) are selected only by `--slow all`.
+- Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install) are selected only by `--slow all`.
+- The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map; they can overlap normal.
 - A fast candidate over 15 seconds fails with a report and must be narrowed, never given a bigger budget.
 - Normal retains its regression and security checks; slow-set moves require proving the same production mutant fails a faster normal check.

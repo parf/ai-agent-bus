@@ -578,7 +578,11 @@ checks=("vet:go vet ./..." "test:go test ./...")
 # The race run's own deadline is under the shard's 240 s, so a test that
 # hangs is named by go test (its package and the test still running) rather
 # than the shard being killed with nothing said.
-normal && checks=("vet:go vet ./..." "race:go test -race -timeout 200s ./...")
+normal && checks=(
+  "vet:go vet ./..."
+  "Darwin vet and build:bash ./smoke-darwin-go.sh"
+  "race:go test -race -timeout 200s ./..."
+)
 for c in "${checks[@]}"; do
   out=$(eval "${c#*:}" 2>&1); rc=$?
   ok_exit "go ${c%%:*}" $rc

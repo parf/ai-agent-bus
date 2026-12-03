@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 const transcriptRead = 256 << 10
@@ -123,17 +122,6 @@ func (p *claudeTurn) accept(line []byte) {
 			p.text[row.UUID] = limitPreview(text.String())
 		}
 	}
-}
-
-func limitPreview(text string) string {
-	if len(text) <= previewLimit {
-		return text
-	}
-	text = text[:previewLimit]
-	for !utf8.ValidString(text) {
-		text = text[:len(text)-1]
-	}
-	return text
 }
 
 func (p *claudeTurn) preview() string {

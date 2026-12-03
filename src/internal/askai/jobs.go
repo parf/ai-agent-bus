@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -23,6 +24,17 @@ const (
 	previewLimit = 16_000
 	jobFileLimit = 1 << 20
 )
+
+func limitPreview(text string) string {
+	if len(text) <= previewLimit {
+		return text
+	}
+	text = text[:previewLimit]
+	for !utf8.ValidString(text) {
+		text = text[:len(text)-1]
+	}
+	return text
+}
 
 type Job struct {
 	ID       string `json:"id"`
