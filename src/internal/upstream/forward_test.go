@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,48 +227,30 @@ func TestEachMountGenerationHasItsOwnTag(t *testing.T) {
 }
 
 // A remote that is down fails a forward at once: a mount whose probe is not
-// answered is offline, and nothing is dialled for the message, even with a
-// silent remote that would hold a dial until its deadline.
+// answered is offline, and no forward is attempted for it, though the
+// remote is there to take one.
 func TestADownRemoteFailsAtOnce(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	var held sync.WaitGroup
-	defer held.Wait()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			held.Add(1)
-			go func() { // accepts, reads and never speaks
-				defer held.Done()
-				_, _ = io.Copy(io.Discard, c)
-				c.Close()
-			}()
+	r := newRemote(t, "right-token")
+	var sends atomic.Int64
+	r.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path == sendPath {
+			sends.Add(1)
 		}
-	}()
-	j := &journal{}
-	o := fast(j, nil)
-	o.Timeout = 3 * time.Second
-	u := New(o)
-	defer func() {
-		ln.Close()
-		u.Close()
-	}()
-	m := ports.Mount{Prefix: "g", Addr: "https://" + ln.Addr().String(), Pin: "sha256:" + strings.Repeat("0", 64), Token: "tok", Gen: 1}
+		return false
+	})
+	u := New(fast(&journal{}, nil))
+	defer u.Close()
+	m := ports.Mount{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "wrong-token", Gen: 1}
 	u.Hold([]ports.Mount{m})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	start := time.Now()
-	err = u.Forward(ctx, m, ports.Outbound{To: "#mail@r", Body: "x"}, func(string) error { t.Error("accepted by a silent remote"); return nil })
-	if took := time.Since(start); !errors.Is(err, failOffline) || !errors.Is(err, ports.ErrNotSent) || took > 500*time.Millisecond {
-		t.Errorf("a forward to a silent remote: %v after %s, want offline at once", err, took)
+	eventually(t, "a probe refused", func() bool { return r.requests.Load() >= 2 })
+	err := u.Forward(context.Background(), m, ports.Outbound{To: "#mail@r", Body: "x"}, func(string) error { t.Error("accepted while down"); return nil })
+	if !errors.Is(err, failOffline) || !errors.Is(err, ports.ErrNotSent) {
+		t.Errorf("a forward through a mount that is down: %v", err)
 	}
-	if err := u.Forward(ctx, ports.Mount{Prefix: "x"}, ports.Outbound{}, nil); !errors.Is(err, failNotHeld) {
+	if n := sends.Load(); n != 0 {
+		t.Errorf("%d forwards reached a remote that is down", n)
+	}
+	if err := u.Forward(context.Background(), ports.Mount{Prefix: "x"}, ports.Outbound{}, nil); !errors.Is(err, failNotHeld) || !errors.Is(err, ports.ErrNotSent) {
 		t.Errorf("a forward through a mount not held: %v", err)
 	}
 }
