@@ -37,6 +37,7 @@ func (b *Bus) Directories(dirs map[string]ports.Directory, sigs ports.Signatures
 	defer b.unlock()
 	b.dirs, b.sigs = dirs, sigs
 	b.directoryCache = nil
+	b.profileCache = nil
 	b.directoryEpoch++
 	b.github = nil
 	for _, directory := range dirs {
@@ -56,6 +57,8 @@ func (b *Bus) ProfileDirectory(directory ports.ProfileDirectory) {
 	b.mu.Lock()
 	defer b.unlock()
 	b.github = directory
+	b.profileCache = nil
+	b.directoryEpoch++
 }
 
 // Challenge starts an enrolment: it looks the login up, keeps what it found,

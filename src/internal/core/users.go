@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"net/mail"
 	"sort"
@@ -525,7 +526,8 @@ func (b *Bus) applyGithubProfile(u *protocol.User, p ports.DirectoryProfile, nam
 // without holding the bus mutex. It first checks authority so an untrusted
 // caller cannot turn the daemon into a provider request proxy. Provider
 // metadata is decoration: an unavailable lookup leaves it unobserved but does
-// not refuse a valid, unique login. The observed login is compared again at
+// not refuse a valid, unique login, and neither does a full lookup allowance,
+// which makes no fetch at all. The observed login is compared again at
 // commit to refuse stale overwrites.
 func (b *Bus) githubChange(caller, name, login string) (ports.DirectoryProfile, string, bool, error) {
 	b.mu.Lock()
@@ -545,7 +547,7 @@ func (b *Bus) githubChange(caller, name, login string) (ports.DirectoryProfile, 
 	if provider == nil {
 		return ports.DirectoryProfile{}, oldLogin, true, nil
 	}
-	p, err := provider.Profile(login)
+	p, err := b.lookupProfile(login, provider)
 	if err != nil {
 		return ports.DirectoryProfile{}, oldLogin, true, nil
 	}
@@ -737,7 +739,11 @@ func (b *Bus) RefreshGithub(caller, name string) (protocol.User, error) {
 	if provider == nil {
 		return protocol.User{}, fmt.Errorf("%w: GitHub profile lookup is unavailable", ErrProfile)
 	}
-	p, err := provider.Profile(old.GithubUser)
+	p, err := b.lookupProfile(old.GithubUser, provider)
+	if errors.Is(err, ErrDirectoryBusy) {
+		// The allowance's own refusal, with its wait: nothing was fetched.
+		return protocol.User{}, err
+	}
 	if err != nil {
 		return protocol.User{}, fmt.Errorf("%w: GitHub profile: %s", ErrProfile, err)
 	}

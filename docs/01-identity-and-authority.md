@@ -240,6 +240,7 @@ Existing credentials and copies already held follow the
 * Setting or changing a GitHub login attempts to fetch the public profile, but provider availability does not block the login field.
   - An explicit Company, Location or Twitter/X value in that edit wins; otherwise the provider value fills it.
   - Explicit refresh replaces those fields and reports failure without mutation.
+  - Both reads use the [GitHub lookup cache and allowance](02-access.md#proving-possession): a refresh within five minutes of a read returns what that read saw. When the allowance is spent, a login change is stored with no profile and a refresh answers `busy` with `Retry-After`; neither contacts GitHub.
   - The trusted public-profile adapter is available independently of whether an enrolment realm uses GitHub keys; enabling one never enables the other.
   - Unrelated edits do not contact GitHub.
   - Clearing the login clears provider provenance and its photo while retaining ordinary profile fields.

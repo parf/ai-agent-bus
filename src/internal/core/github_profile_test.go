@@ -65,6 +65,15 @@ func githubProfileFixture(t *testing.T, d *trackingGithub) *Bus {
 	return b
 }
 
+// pastLookupCache moves the bus clock past the lookup cache time, so the next
+// profile read for a login already read goes to the provider again.
+func pastLookupCache(b *Bus) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	at := b.clock().Add(directoryLookupTTL)
+	b.clock = func() time.Time { return at }
+}
+
 func userNamed(t *testing.T, b *Bus, name string) protocol.User {
 	t.Helper()
 	for _, u := range b.Users("owner@h", nil) {
@@ -150,6 +159,7 @@ func TestGithubProfileFailureDoesNotBlockLoginAndEmailCollisionDoesNotBlockImpor
 
 	d.err = nil
 	d.profile = ports.DirectoryProfile{PersonName: "Provider", Email: "BOB@EXAMPLE.COM", Company: "Kept", FetchedAt: time.Now()}
+	pastLookupCache(b)
 	got, err = b.RefreshGithub("owner@h", "alice@h")
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +228,7 @@ func TestGithubRefreshPreservesFailedPhotoAndClearsAbsentSources(t *testing.T) {
 	// A source existed but optional import failed: metadata refreshes and the
 	// last usable local image stays.
 	d.profile = ports.DirectoryProfile{FetchedAt: at.Add(time.Hour), Company: "New", AvatarURL: "https://avatars.githubusercontent.com/u/2"}
+	pastLookupCache(b)
 	got, err = b.RefreshGithub("owner@h", "alice@h")
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +239,7 @@ func TestGithubRefreshPreservesFailedPhotoAndClearsAbsentSources(t *testing.T) {
 
 	// A complete answer explicitly naming no source clears provider-owned art.
 	d.profile = ports.DirectoryProfile{FetchedAt: at.Add(2 * time.Hour), ClearPhoto: true}
+	pastLookupCache(b)
 	got, err = b.RefreshGithub("owner@h", "alice@h")
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +274,7 @@ func TestGithubRefreshRefusesStaleLoginAndSnapshotKeepsPhoto(t *testing.T) {
 	}
 
 	d.started, d.release = started, release
+	pastLookupCache(b)
 	done := make(chan error, 1)
 	go func() { _, err := b.RefreshGithub("owner@h", "alice@h"); done <- err }()
 	<-started

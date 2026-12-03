@@ -311,7 +311,8 @@ type Bus struct {
 	sigs             ports.Signatures
 	pending          map[string]challenge
 	directoryCache   map[directoryLookupKey]directoryLookupResult
-	directoryFetches []time.Time
+	profileCache     map[string]profileLookupResult
+	directoryFetches []directoryFetch
 	directoryEpoch   uint64
 }
 

@@ -62,7 +62,7 @@ func TestDirectoryLookupAllowanceIsDaemonWideAndCacheHitsAreFree(t *testing.T) {
 	b.clock = func() time.Time { return now }
 	d := &countingDirectory{entry: ports.DirectoryEntry{Keys: []string{"key"}}}
 	b.Directories(map[string]ports.Directory{"one": d, "two": d}, nil)
-	for i := 0; i < directoryLookupLimit; i++ {
+	for i := 0; i < directoryAnonymousLimit; i++ {
 		if _, err := b.Challenge(fmt.Sprintf("person%d@one", i)); err != nil {
 			t.Fatal(err)
 		}
@@ -79,14 +79,14 @@ func TestDirectoryLookupAllowanceIsDaemonWideAndCacheHitsAreFree(t *testing.T) {
 	if _, err := b.Challenge("newcomer@two"); !errors.Is(err, ErrDirectoryBusy) {
 		t.Fatalf("uncached lookup beyond daemon allowance: %v, want busy", err)
 	}
-	if d.calls != directoryLookupLimit {
+	if d.calls != directoryAnonymousLimit {
 		t.Fatalf("refused lookup reached provider: %d fetches", d.calls)
 	}
 	now = now.Add(directoryLookupWindow)
 	if _, err := b.Challenge("newcomer@two"); err != nil {
 		t.Fatalf("allowance did not recover: %v", err)
 	}
-	if d.calls != directoryLookupLimit+1 {
+	if d.calls != directoryAnonymousLimit+1 {
 		t.Fatalf("renewed allowance fetches=%d", d.calls)
 	}
 }
@@ -125,15 +125,15 @@ func (d blockingDirectory) Lookup(string) (ports.DirectoryEntry, error) {
 }
 func TestDirectoryLookupBoundsConcurrentMisses(t *testing.T) {
 	b := New()
-	d := blockingDirectory{make(chan struct{}, directoryLookupLimit+1), make(chan struct{})}
+	d := blockingDirectory{make(chan struct{}, directoryAnonymousLimit+1), make(chan struct{})}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer close(d.release)
-	for i := 0; i < directoryLookupLimit; i++ {
+	for i := 0; i < directoryAnonymousLimit; i++ {
 		wg.Add(1)
 		go func(i int) { defer wg.Done(); b.lookupDirectory("h", fmt.Sprint(i), d) }(i)
 	}
-	for i := 0; i < directoryLookupLimit; i++ {
+	for i := 0; i < directoryAnonymousLimit; i++ {
 		select {
 		case <-d.started:
 		case <-time.After(time.Second):

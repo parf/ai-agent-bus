@@ -160,7 +160,8 @@ provider answers. Private keys stay with the signing tool.
 
 - For GitHub-backed realms, the daemon caches each realm/login lookup, including unknown logins and lookup errors, for five minutes. Published-key changes can remain stale for that interval.
 - GitHub-backed realms and their callers share twelve uncached lookups per rolling hour; cache hits do not spend the allowance. Exhaustion answers HTTP 429 (`busy`), with `Retry-After` seconds until the oldest counted lookup leaves the window.
-- Twelve hostile uncached requests can exhaust this allowance and delay real newcomers until capacity returns. Existing credentials are unaffected.
+- Enrolment, which asks before any credential exists, may spend nine of the twelve. A signed-in [profile read](01-identity-and-authority.md#users-and-profiles), a GitHub login change or an explicit refresh, is cached for the same five minutes and may spend all twelve, so three always remain out of enrolment's reach.
+- Nine hostile uncached requests can exhaust enrolment's share and delay real newcomers until capacity returns. Existing credentials and signed-in profile reads are unaffected.
 - Local file directories are neither cached nor bounded by this provider allowance: every challenge reads the file, so removing a key or the file takes effect immediately.
 
 </details>
