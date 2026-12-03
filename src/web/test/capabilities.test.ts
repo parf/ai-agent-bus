@@ -141,7 +141,7 @@ test("the host's files reach the person's browser and never an AI", () => {
 test("a packaged tree carries the list where the web face imports it", () => {
   const build = readFileSync(join(web, "../build.sh"), "utf8");
   const pack = readFileSync(join(web, "../package.sh"), "utf8");
-  const module = readFileSync(join(web, "capabilities.ts"), "utf8");
+  const module = readFileSync(join(web, "capability-list.ts"), "utf8");
   // build.sh puts web/ and internal/ side by side under $out.
   expect(module).toContain('from "../internal/capabilities/capabilities.json"');
   expect(build).toContain('install -m 0644 internal/capabilities/capabilities.json "$out/internal/capabilities/capabilities.json"');
