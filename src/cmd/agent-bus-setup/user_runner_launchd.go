@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
+	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
 const (
@@ -222,11 +223,14 @@ func darwinLoginIsItsUser(bus *ownerClient, login string) error {
 	if err != nil || code != http.StatusOK {
 		return fmt.Errorf("read the daemon's account map: %d %v", code, err)
 	}
-	var view struct {
-		Mappings []struct{ Account, Principal string }
-	}
+	var view protocol.AccountMappings
 	if err := json.Unmarshal(out, &view); err != nil {
 		return fmt.Errorf("read the daemon's account map: %w", err)
+	}
+	// The map read here is the saved one. Until a restart the login's socket
+	// still answers as whoever it was mapped to before.
+	if view.RestartRequired {
+		return fmt.Errorf("the daemon's account map has a change that is not applied yet, so the login %s may still be another bus User; restart the daemon, then run this again", login)
 	}
 	fix := fmt.Sprintf("create a bus User named %s if there is none, then run: agent-bus-admin account set %s %s, and restart the daemon", login, login, login)
 	for _, m := range view.Mappings {

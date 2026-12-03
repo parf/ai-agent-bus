@@ -117,6 +117,11 @@ func TestDarwinUserRunnerGoesOnlyToTheLoginsOwnUser(t *testing.T) {
 		// A bare User of the login's name exists, yet the login is somebody else: never that User's runner.
 		{"another principal beside a same-named User", `{"mappings":[{"account":"parf","principal":"parf@localhost"}]}`, []string{"parf", "parf@localhost"},
 			"the login parf is mapped to the bus User parf@localhost"},
+		// The saved row already matches, but the socket is still the old principal's until a restart.
+		{"mapped to its own name, restart pending", `{"mappings":[{"account":"parf","principal":"parf"}],"restart_required":true}`, []string{"parf", "parf@localhost"},
+			"restart the daemon"},
+		{"another principal, restart pending", `{"mappings":[{"account":"parf","principal":"parf@localhost"}],"restart_required":true}`, []string{"parf"},
+			"restart the daemon"},
 		{"not mapped", `{"mappings":[{"account":"pat","principal":"parf"}]}`, []string{"parf"}, "the login parf is not mapped to a bus User"},
 		{"no mappings at all", `{"mappings":[]}`, []string{"parf"}, "the login parf is not mapped to a bus User"},
 		{"a map that cannot be read", ``, []string{"parf"}, "read the daemon's account map"},
@@ -150,7 +155,7 @@ func TestDarwinUserRunnerGoesOnlyToTheLoginsOwnUser(t *testing.T) {
 			if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 				t.Errorf("%s: %s = %v, want %q", tc.name, verb, err, tc.want)
 			}
-			if err != nil && tc.want != "" && tc.accounts != "" && !strings.Contains(err.Error(), "agent-bus-admin account set parf parf") {
+			if err != nil && strings.HasPrefix(tc.want, "the login parf is") && !strings.Contains(err.Error(), "agent-bus-admin account set parf parf") {
 				t.Errorf("%s: the refusal does not say how to map the login: %v", tc.name, err)
 			}
 			if tc.want != "" && slices.Contains(asked, "GET /lookup parf") {
