@@ -134,7 +134,7 @@ Still open for R1, besides what the rows below say: the first npm publication
 at the release (P.1, [Q300](DECISIONS.md#recorded-decisions)). B.31 moved to
 [R1.1](../R1.2/TODO.md#imap-large-transfer). RT11 is closed: RW4/RW8 moved to
 [R1.1](../R1.2/TODO.md#runner-web-additions) ([Q311](DECISIONS.md#recorded-decisions)).
-Federation is the [upstream mount](federation.md#upstream-mount); it targets 1.0.x, the owner's go-ahead came on 2026-12-02 ([RD200](DECISIONS.md#recorded-decisions)). Its first wave is being built, names first: a [mounted name](federation.md#names) parses, and no local path creates one.
+Federation is the [upstream mount](federation.md#upstream-mount); it targets 1.0.x, the owner's go-ahead came on 2026-12-02 ([RD200](DECISIONS.md#recorded-decisions)). Its first wave is being built, names first: a [mounted name](federation.md#names) parses, and no local path creates one; only the daemon Owner writes a [mount record](federation.md#the-mount-record), whose Secret holds the token alone.
 
 ## Dependencies
 
