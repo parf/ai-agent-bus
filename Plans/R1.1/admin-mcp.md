@@ -43,7 +43,7 @@ Each skill has one `SKILL.md` source. The plugin ships it as a skill and the adm
 | Listen | `127.0.0.1:6782` by default, set by `AGENT_BUS_ADMIN_MCP_ADDR`, at the path `/mcp`. A non-loopback bind requires TLS with the node's certificate, as the Web Face uses; until AM5 brings TLS, it refuses to start off loopback |
 | Protocol revision | Whatever the stdio MCP face serves, under one policy ([Q425](../R1.2/QUESTIONS.md#Q425)) |
 | Sessions | None: each request is answered alone, as its own token's caller |
-| Tool input | A read tool takes its route's existing query parameters as strings, by name ([daemon API](../../docs/09-daemon-api.md#every-route-and-its-class)); no tool has fields of its own |
+| Tool input | A read tool takes its route's existing query parameters as strings, by name ([daemon API](../../docs/09-daemon-api.md#every-route-and-its-class)); a change tool takes its route's existing JSON body, or a runner verb's `runner` and `args`; no tool has fields of its own, except that a destructive tool also takes `confirm`, its target's name repeated exactly |
 
 ## Clients and auth
 
@@ -82,6 +82,7 @@ The owner, 2026-12-03: the Web Face and the admin MCP share one capability list 
 - A capability that one face alone offers names that face and says why. An AI is offered only what the MCP face offers, so the runner's `read` and `write`, which carry the host's files, stay with the person's own browser.
 - Ask AI's proposal actions also come from the list ([Ask AI uses it](#ask-ai-uses-it)).
 - Every core operation the list does not expose is listed with its reason, for example messaging, which the MCP face serves.
+- Capabilities that share a route and differ in danger are told apart by `marks`, body fields applied in one place both faces call, so a plain save cannot deactivate or transfer.
 
 ### How drift is caught
 
