@@ -56,10 +56,15 @@ type tmuxSession struct {
 // Pass the program and its arguments as separate argv to tmux. tmux uses
 // direct execution for multiple arguments, without evaluating a shell line.
 func (s tmuxSession) run(ctx context.Context, args ...string) ([]byte, error) {
+	return s.runEnv(ctx, []string{"PATH=/usr/bin:/bin", "HOME=" + s.work, "TERM=xterm-256color", "LANG=C.UTF-8"}, args...)
+}
+
+// runEnv gives tmux env; a server this call starts keeps it as its own.
+func (s tmuxSession) runEnv(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	argv := append([]string{"-f", "/dev/null", "-S", s.socket}, args...)
 	cmd := exec.CommandContext(ctx, s.program, argv...)
 	cmd.Dir = s.work
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + s.work, "TERM=xterm-256color", "LANG=C.UTF-8"}
+	cmd.Env = env
 	return cmd.CombinedOutput()
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -18,7 +19,8 @@ import (
 type LauncherOptions struct {
 	Launcher     string   // the bundled ab-claude, ab-codex or ab-opencode
 	SessionID    string   // Claude's session id, which the runner chooses; empty for Codex and OpenCode
-	Env          []string // the launcher's whole environment, without the bridge
+	Env          []string // the launcher's whole environment, without the bridge and the bus address
+	BusAddress   string   // the person's own account socket, found for them by the runner
 	BridgeSocket string
 	TmuxPath     string
 	TmuxSocket   string
@@ -26,13 +28,20 @@ type LauncherOptions struct {
 	WorkDir      string // the person's own directory, where the runtime starts
 }
 
+// The pane's command holds no value: a command line is world-readable, so
+// the environment travels as the tmux server's own (launcherEnv).
 func launcherCommand(opts LauncherOptions) []string {
-	argv := append([]string{"/usr/bin/env", "-i"}, opts.Env...)
-	argv = append(argv, "AGENT_BUS_ASK_AI_BRIDGE="+opts.BridgeSocket, opts.Launcher)
+	argv := []string{opts.Launcher}
 	if opts.SessionID != "" {
 		argv = append(argv, "--session-id", opts.SessionID)
 	}
 	return argv
+}
+
+// launcherEnv is the exec environment of the session's own tmux server, which
+// its pane inherits.
+func launcherEnv(opts LauncherOptions) []string {
+	return append(slices.Clip(opts.Env), "AGENT_BUS_ASK_AI_BRIDGE="+opts.BridgeSocket, "AGENT_BUS_ADDR="+opts.BusAddress)
 }
 
 // checkLauncher refuses a root runner before anything starts: the session
@@ -49,9 +58,10 @@ func checkLauncher(opts LauncherOptions, euid int) error {
 	}
 	for _, value := range []struct{ label, path string }{
 		{"launcher", opts.Launcher}, {"tmux executable", opts.TmuxPath}, {"bridge socket", opts.BridgeSocket},
-		{"tmux socket", opts.TmuxSocket}, {"working directory", opts.WorkDir},
+		{"tmux socket", opts.TmuxSocket}, {"working directory", opts.WorkDir}, {"bus socket", opts.BusAddress},
 	} {
-		if !filepath.IsAbs(value.path) || filepath.Clean(value.path) != value.path || strings.ContainsAny(value.path, "\r\n\x00=") {
+		// tmux reads a trailing ";" in an argument as a command separator.
+		if !filepath.IsAbs(value.path) || filepath.Clean(value.path) != value.path || strings.ContainsAny(value.path, "\r\n\x00=;") {
 			return fmt.Errorf("Ask AI %s requires an absolute, clean path", value.label)
 		}
 	}
@@ -89,9 +99,12 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	connection := tmuxSession{program: opts.TmuxPath, socket: opts.TmuxSocket, work: opts.WorkDir}
 	start, stop := context.WithTimeout(ctx, startupWait)
 	defer stop()
+	// A fresh server on the session's own socket, so the launcher's
+	// environment is the server's. Only that socket is ever named.
+	_, _ = connection.run(start, "kill-server")
 	argv := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.TmuxSession, "-c", opts.WorkDir},
 		launcherCommand(opts)...)
-	out, err := connection.run(start, argv...)
+	out, err := connection.runEnv(start, launcherEnv(opts), argv...)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("starting the detached Ask AI tmux session: %w (%s)", err, strings.TrimSpace(string(out)))
