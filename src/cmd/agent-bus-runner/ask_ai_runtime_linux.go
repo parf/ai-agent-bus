@@ -35,6 +35,13 @@ func askAILinuxPlace(uid int) (askAIPlace, error) {
 	return askAIPlace{base: base, job: "channel-", bridge: "channel.sock", tmux: "/usr/bin/tmux", workdir: claudeHomeInside}, nil
 }
 
+// A launcher session keeps the same sockets and starts in the person's home.
+func askAILauncherPlace(uid int, home string) (askAIPlace, error) {
+	place, err := askAILinuxPlace(uid)
+	place.workdir = home
+	return place, err
+}
+
 func askAIPeerUID(conn *net.UnixConn) (int, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {

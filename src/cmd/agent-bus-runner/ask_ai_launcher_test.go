@@ -1,0 +1,249 @@
+//go:build linux || darwin
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
+	"github.com/parf/ai-agent-bus/internal/askaiexec"
+)
+
+func TestAskAIOpenTakesTodaysPathUnlessTheLauncherSwitchIsExactlyOne(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var took string
+	sandbox, launcher := askAIStartSandbox, askAIStartLauncher
+	t.Cleanup(func() { askAIStartSandbox, askAIStartLauncher = sandbox, launcher })
+	askAIStartSandbox = func(context.Context, string, int) (*askai.Session, error) { took = "sandbox"; return nil, nil }
+	askAIStartLauncher = func(_ context.Context, _, login string, _ int) (*askai.Session, error) {
+		took = "launcher:" + login
+		return nil, nil
+	}
+	for value, want := range map[string]string{"": "sandbox", "0": "sandbox", "true": "sandbox", "1 ": "sandbox", "yes": "sandbox", "1": "launcher:" + me.Username} {
+		t.Setenv("AGENT_BUS_ASK_AI_LAUNCHER", value)
+		took = ""
+		if _, err := startRunnerAskAI(context.Background(), me.Username); err != nil {
+			t.Fatal(err)
+		}
+		if took != want {
+			t.Fatalf("AGENT_BUS_ASK_AI_LAUNCHER=%q took %q, want %q", value, took, want)
+		}
+	}
+	os.Unsetenv("AGENT_BUS_ASK_AI_LAUNCHER")
+	took = ""
+	if _, err := startRunnerAskAI(context.Background(), me.Username); err != nil || took != "sandbox" {
+		t.Fatalf("with the switch unset the start took %q (%v)", took, err)
+	}
+}
+
+func TestAskAILauncherGetsThePersonsEnvironmentWithoutTheRunnersCredential(t *testing.T) {
+	env := askAILauncherEnv([]string{
+		"PATH=/usr/bin:/bin", "HOME=/elsewhere", "USER=other", "AGENT_BUS_TOKEN=runner-secret", "AGENT_BUS_ADDR=/run/agent-bus/bus.sock",
+		"ASK_AI_PROPOSAL_AUTH=Bearer stale", "NOTIFY_SOCKET=/run/systemd/notify", "INVOCATION_ID=x",
+		"XDG_RUNTIME_DIR=/run/user/1000", "CLAUDE_CONFIG_DIR=/home/alice/.claude-work", "LANG=en_US.UTF-8",
+	}, "/home/alice", "alice")
+	for _, gone := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_ADDR", "ASK_AI_PROPOSAL_AUTH", "NOTIFY_SOCKET", "INVOCATION_ID"} {
+		if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, gone+"=") }) {
+			t.Fatalf("%s reached the launcher: %q", gone, env)
+		}
+	}
+	for _, kept := range []string{"XDG_RUNTIME_DIR=/run/user/1000", "CLAUDE_CONFIG_DIR=/home/alice/.claude-work", "LANG=en_US.UTF-8",
+		"HOME=/home/alice", "USER=alice", "LOGNAME=alice", "TERM=xterm-256color",
+		"PATH=/home/alice/.local/bin:/home/alice/.bun/bin:/usr/bin:/bin"} {
+		if !slices.Contains(env, kept) {
+			t.Fatalf("%s missing from the launcher environment %q", kept, env)
+		}
+	}
+	if got := askAIClaudeProfile(env, "/home/alice"); got != "/home/alice/.claude-work" {
+		t.Fatalf("Claude profile = %q", got)
+	}
+	if got := askAIClaudeProfile(nil, "/home/alice"); got != "/home/alice/.claude" {
+		t.Fatalf("default Claude profile = %q", got)
+	}
+}
+
+// A short private base: a test's own temporary directory can make the bridge
+// path longer than a Unix socket allows.
+func shortAskAIBase(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "aai-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	base, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base
+}
+
+type fakeLauncherProcess struct {
+	done   chan struct{}
+	once   sync.Once
+	closed atomic.Bool
+}
+
+func (p *fakeLauncherProcess) Done() <-chan struct{} { return p.done }
+func (p *fakeLauncherProcess) Close() error {
+	p.once.Do(func() { p.closed.Store(true); close(p.done) })
+	return nil
+}
+
+// A channel's end of the bridge: dial, say ready, and report whether the runner kept it.
+func dialBridge(t *testing.T, path string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	t.Cleanup(func() { conn.Close() })
+	return conn, bufio.NewReader(conn)
+}
+
+func sayReady(t *testing.T, conn net.Conn) {
+	t.Helper()
+	if err := json.NewEncoder(conn).Encode(map[string]string{"kind": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// refused: the runner closed the connection. A connection it kept only times out.
+func refused(r *bufio.Reader) bool {
+	_, err := r.ReadByte()
+	var timeout net.Error
+	return err != nil && !(errors.As(err, &timeout) && timeout.Timeout())
+}
+
+func waitAskAIState(t *testing.T, c *askai.Controller, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		got := c.Dispatch(context.Background(), askai.Request{Action: askai.Status})
+		if got.State == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Ask AI state = %+v, want %q", got, want)
+		}
+	}
+}
+
+func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
+	base := shortAskAIBase(t)
+	uid := os.Geteuid()
+	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	var got askaiexec.LauncherOptions
+	proc := &fakeLauncherProcess{done: make(chan struct{})}
+	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+		got = opts
+		go func() {
+			conn, err := net.Dial("unix", opts.BridgeSocket)
+			if err == nil {
+				_ = json.NewEncoder(conn).Encode(map[string]string{"kind": "ready"})
+				<-proc.done
+				conn.Close()
+			}
+		}()
+		return proc, nil
+	}
+	peer := func(*net.UnixConn) (int, error) { return uid, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var started *askai.Session
+	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Launcher: "/opt/ab-claude", WorkDir: base}, base, launch, peer)
+		started = s
+		return s, err
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	waitAskAIState(t, controller, askai.Ready)
+	if started == nil || got.SessionID == "" || got.TmuxSession != askai.TmuxSession || !strings.HasPrefix(got.BridgeSocket, base+"/") || got.WorkDir != base {
+		t.Fatalf("launcher options = %+v", got)
+	}
+
+	// While the launcher's connection is live, a second of the person's own is
+	// refused: the runner closes it, and the test only reads it.
+	if _, secondRows := dialBridge(t, got.BridgeSocket); !refused(secondRows) {
+		t.Fatal("a second connection was served while one is live")
+	}
+	waitAskAIState(t, controller, askai.Ready)
+	if proc.closed.Load() {
+		t.Fatal("the launcher was stopped by a refused connection")
+	}
+	controller.Close()
+	if !proc.closed.Load() {
+		t.Fatal("closing the session left the launcher running")
+	}
+	if _, err := os.Stat(filepath.Dir(got.BridgeSocket)); !os.IsNotExist(err) {
+		t.Fatalf("the bridge directory outlived the session: %v", err)
+	}
+}
+
+func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testing.T) {
+	base := shortAskAIBase(t)
+	uid := os.Geteuid()
+	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux", workdir: base}
+	proc := &fakeLauncherProcess{done: make(chan struct{})}
+	first := make(chan net.Conn, 1)
+	var bridge string
+	// Peers in the order they connect: the launcher, another login, the person's restarted channel.
+	var order atomic.Int32
+	peers := []int{uid, uid + 1, uid}
+	peer := func(*net.UnixConn) (int, error) {
+		if n := int(order.Add(1)) - 1; n < len(peers) {
+			return peers[n], nil
+		}
+		return uid, nil
+	}
+	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+		bridge = opts.BridgeSocket
+		go func() {
+			conn, err := net.Dial("unix", opts.BridgeSocket)
+			if err == nil {
+				_ = json.NewEncoder(conn).Encode(map[string]string{"kind": "ready"})
+				first <- conn
+			}
+		}()
+		return proc, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Launcher: "/opt/ab-codex", WorkDir: base}, base, launch, peer)
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	waitAskAIState(t, controller, askai.Ready)
+	// The channel process restarts: its connection ends and a new one comes.
+	(<-first).Close()
+	waitAskAIState(t, controller, askai.Starting)
+	// Every connection is checked: another login's is refused even with none live.
+	if _, foreignRows := dialBridge(t, bridge); !refused(foreignRows) {
+		t.Fatal("a connection from another login was served")
+	}
+	again, rows := dialBridge(t, bridge)
+	sayReady(t, again)
+	waitAskAIState(t, controller, askai.Ready)
+	_ = again.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if _, err := rows.ReadByte(); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("the reconnected channel was closed: %v", err)
+	}
+}

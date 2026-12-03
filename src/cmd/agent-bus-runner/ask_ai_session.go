@@ -179,7 +179,10 @@ func startRunnerAskAI(ctx context.Context, person string) (*askai.Session, error
 	if err != nil {
 		return nil, err
 	}
-	return prepareRunnerAskAI(ctx, account.HomeDir, uid)
+	if askAIUsesLauncher(os.Getenv) {
+		return askAIStartLauncher(ctx, account.HomeDir, account.Username, uid)
+	}
+	return askAIStartSandbox(ctx, account.HomeDir, uid)
 }
 
 // Where a session's sockets live and what it runs under. Linux and macOS

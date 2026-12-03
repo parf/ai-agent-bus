@@ -41,6 +41,20 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	return prepareMacAskAI(ctx, home, account.Username, uid, os.Getenv("AGENT_BUS_ASK_AI_RUNTIME"), askAIMacParts())
 }
 
+// A launcher session: the person's private temporary directory for its
+// sockets, their own tmux, and their home to start in.
+func askAILauncherPlace(uid int, home string) (askAIPlace, error) {
+	tmux, err := askai.MacTmux(uid, os.Getenv("PATH"))
+	if err != nil {
+		return askAIPlace{}, &askai.Prerequisite{Hint: err.Error()}
+	}
+	base, err := api.DarwinUserTempDir(uid)
+	if err != nil {
+		return askAIPlace{}, &askai.Prerequisite{Hint: "Ask AI requires your private macOS temporary directory, and it is not usable: " + err.Error()}
+	}
+	return askAIPlace{base: base, job: "ch-", bridge: "c.sock", maxSocket: askAIMacSocketMax, tmux: tmux, workdir: home}, nil
+}
+
 // The Mac's own parts of a session start.
 func askAIMacParts() askAIMacHost {
 	return askAIMacHost{
