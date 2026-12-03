@@ -8,8 +8,15 @@ build_info="$(id -un)@$(hostname) $(date '+%Y-%m-%d %H:%M:%S')"
 [ -n "${BUILD_COMMIT:-}" ] && build_info="$build_info $BUILD_COMMIT"
 # A source archive inside a checkout would inherit that checkout's VCS metadata.
 # PROGRAMS names the packages to build; every program unless a platform builds fewer.
-# shellcheck disable=SC2086 # a list of packages
-go build -buildvcs=false -ldflags "-X 'github.com/parf/ai-agent-bus/internal/version.Build=$build_info'" -o "$out/" ${PROGRAMS:-./cmd/...}
+# shellcheck disable=SC2206 # split the optional package list the same as go build
+packages=(${PROGRAMS:-./cmd/...})
+targets=$(GOBIN= go list -f '{{if eq .Name "main"}}{{.Target}}{{end}}' "${packages[@]}")
+go build -buildvcs=false -ldflags "-X 'github.com/parf/ai-agent-bus/internal/version.Build=$build_info'" -o "$out/" "${packages[@]}"
+# Go applies the caller's umask and can reuse an up-to-date executable.
+while IFS= read -r target; do
+    [ -n "$target" ] || continue
+    chmod 0755 -- "$out/${target##*/}"
+done <<<"$targets"
 # A self-contained runtime tree; npm publication remains an R1 deliverable.
 if [ "$out" != . ]; then
     install -m 0755 agent-bus-token "$out/agent-bus-token"
