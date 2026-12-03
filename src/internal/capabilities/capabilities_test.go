@@ -117,3 +117,40 @@ func TestTheListKeepsItsOwnRules(t *testing.T) {
 		t.Errorf("one route behind two capabilities is refused: %v", err)
 	}
 }
+
+// The host-file verbs are the Web Face's alone and never reach an AI, as a
+// tool or as an Ask AI proposal the Web Face would execute.
+func TestHostFilesAreNeverOfferedToAnAI(t *testing.T) {
+	l := load(t)
+	seen := 0
+	for _, c := range l.Capabilities {
+		if c.Verb != "read" && c.Verb != "write" {
+			continue
+		}
+		seen++
+		if c.AIOffered() {
+			t.Errorf("%s is offered to an AI", c.ID)
+		}
+		if !c.Offered(Web) {
+			t.Errorf("%s is not offered by the Web Face", c.ID)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("found %d host-file capabilities, want read and write", seen)
+	}
+	if !(Capability{ID: "x", Route: "GET /x"}).AIOffered() {
+		t.Error("a capability of both faces is not offered to an AI")
+	}
+}
+
+func TestOneFaceAloneSaysWhy(t *testing.T) {
+	for _, tc := range []struct{ why, list, want string }{
+		{"an unknown face", `{"capabilities":[{"id":"a","route":"GET /x","faces":["cli"],"reason":"r"}],"not_exposed":[]}`, `unknown face "cli"`},
+		{"one face, no reason", `{"capabilities":[{"id":"a","route":"GET /x","faces":["web"]}],"not_exposed":[]}`, "needs a reason"},
+		{"a reason, both faces", `{"capabilities":[{"id":"a","route":"GET /x","reason":"r"}],"not_exposed":[]}`, "needs a reason"},
+	} {
+		if _, err := Parse([]byte(tc.list)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", tc.why, err, tc.want)
+		}
+	}
+}

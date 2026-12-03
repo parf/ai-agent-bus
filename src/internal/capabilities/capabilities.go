@@ -23,13 +23,36 @@ var raw []byte
 // A Capability is one admin action. It names exactly one route or verb; one
 // route may back several actions, such as POST /manage behind deactivate and
 // transfer. CLI is the command that does the same, when there is one.
+// Destructive actions are the ones a face puts behind its danger zone.
+//
+// Faces names the faces that offer it, "web" and "mcp", both when absent;
+// a capability offered by one face only says why in Reason. A web-only
+// capability is never offered to an AI: AIOffered is the one rule, and Ask
+// AI's proposals, executed by the Web Face, draw from it too.
 type Capability struct {
-	ID          string `json:"id"`
-	Route       string `json:"route,omitempty"`
-	Verb        string `json:"verb,omitempty"`
-	CLI         string `json:"cli,omitempty"`
-	Destructive bool   `json:"destructive,omitempty"`
+	ID          string   `json:"id"`
+	Route       string   `json:"route,omitempty"`
+	Verb        string   `json:"verb,omitempty"`
+	CLI         string   `json:"cli,omitempty"`
+	Destructive bool     `json:"destructive,omitempty"`
+	Faces       []string `json:"faces,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
 }
+
+// The two faces.
+const (
+	Web = "web"
+	MCP = "mcp"
+)
+
+// Offered is whether face offers the capability.
+func (c Capability) Offered(face string) bool {
+	return len(c.Faces) == 0 || slices.Contains(c.Faces, face)
+}
+
+// AIOffered is whether an AI may be offered the capability, as an admin MCP
+// tool or an Ask AI proposal: only when the MCP face offers it.
+func (c Capability) AIOffered() bool { return c.Offered(MCP) }
 
 // A Reason covers core operations no capability offers, and says why.
 type Reason struct {
@@ -69,6 +92,14 @@ func Parse(data []byte) (List, error) {
 		ids[c.ID] = true
 		if (c.Route == "") == (c.Verb == "") {
 			problems = append(problems, fmt.Errorf("capability %s names neither or both a route and a verb", c.ID))
+		}
+		for _, face := range c.Faces {
+			if face != Web && face != MCP {
+				problems = append(problems, fmt.Errorf("capability %s names an unknown face %q", c.ID, face))
+			}
+		}
+		if (len(c.Faces) == 1) != (c.Reason != "") {
+			problems = append(problems, fmt.Errorf("capability %s needs a reason exactly when one face alone offers it", c.ID))
 		}
 	}
 	offered := map[string]bool{}
@@ -150,6 +181,7 @@ func (l List) Diff(kind string, core []string) []string {
 	return slices.Compact(problems)
 }
 
-// TODO(AM1c), the faces leg: every capability has a Web Face form and an MCP
-// tool, outside the exceptions Q440 allows, and each destructive flag agrees
-// with that form's danger zone (Plans/R1.1/TODO.md#admin-mcp).
+// The faces leg: the Web Face's own test (src/web/test/capabilities.test.ts)
+// checks that every capability it offers has a form, and that each form's
+// danger zone matches Destructive. TODO(AM2): every AI-offered capability has
+// an MCP tool (Plans/R1.1/TODO.md#admin-mcp).
