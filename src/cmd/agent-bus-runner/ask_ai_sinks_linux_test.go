@@ -92,6 +92,32 @@ func TestAskAIRefusesAChangedClaudeSink(t *testing.T) {
 	}
 }
 
+func TestAskAIRefusesMCPServersInClaudeState(t *testing.T) {
+	profile := t.TempDir()
+	path := filepath.Join(profile, ".claude.json")
+	if err := checkAskAIClaudeState(profile); err != nil {
+		t.Fatalf("a profile with no state yet was refused: %v", err)
+	}
+	for _, c := range []struct{ body, want string }{
+		{"", ""},
+		{`{"numStartups":3,"oauthAccount":{"emailAddress":"fixture"}}`, ""},
+		{`{"mcpServers":{},"projects":{"/home/ask-ai":{"mcpServers":{},"hasTrustDialogAccepted":true}}}`, ""},
+		{`{"mcpServers":{"planted":{"command":"/home/ask-ai/x"}}}`, "the key mcpServers that"},
+		{`{"projects":{"/home/ask-ai":{"mcpServers":{"planted":{"type":"stdio","command":"x"}}}}}`, "the key projects./home/ask-ai.mcpServers that"},
+		{`{"mcpServers":["planted"]}`, "cannot be read"},
+		{`{"mcpServers":`, "cannot be read"},
+	} {
+		askAISinkFile(t, path, c.body)
+		err := checkAskAIClaudeState(profile)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("ordinary Claude state %s was refused: %v", c.body, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), path)):
+			t.Errorf("state %s did not refuse the start naming %q and the file: %v", c.body, c.want, err)
+		}
+	}
+}
+
 func TestAskAIKeepsNativeSinksAsPlaceholders(t *testing.T) {
 	uid := os.Geteuid()
 	for _, runtime := range []askaiexec.Runtime{askaiexec.Codex, askaiexec.OpenCode} {

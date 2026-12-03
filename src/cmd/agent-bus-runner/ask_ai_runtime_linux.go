@@ -225,6 +225,9 @@ func prepareRunnerAskAI(ctx context.Context, home string, uid int) (*askai.Sessi
 	if err := checkAskAIClaudeSinks(state, profile); err != nil {
 		return nil, err
 	}
+	if err := checkAskAIClaudeState(profile); err != nil {
+		return nil, err
+	}
 	// The sinks exist, runner-written, before anything runs against the profile.
 	if err := provisionAskAIClaudeSinks(state, profile); err != nil {
 		return nil, fmt.Errorf("provisioning the approved Ask AI plugin: %w", err)

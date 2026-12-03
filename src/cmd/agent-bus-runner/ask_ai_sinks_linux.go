@@ -90,6 +90,46 @@ func checkAskAIClaudeSinks(state, profile string) error {
 	return nil
 }
 
+// .claude.json has to stay writable for Claude's own state, and it can also
+// declare MCP servers. Refuse the start when it does.
+func checkAskAIClaudeState(profile string) error {
+	path := filepath.Join(profile, ".claude.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(bytes.TrimSpace(data)) == 0) {
+		return nil
+	}
+	var state struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		Projects   map[string]struct {
+			MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		} `json:"projects"`
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &state)
+	}
+	if err != nil {
+		return askAISinkRefusal("Claude", path, "state that cannot be read")
+	}
+	key := ""
+	if len(state.MCPServers) != 0 {
+		key = "mcpServers"
+	}
+	projects := make([]string, 0, len(state.Projects))
+	for project := range state.Projects {
+		projects = append(projects, project)
+	}
+	sort.Strings(projects)
+	for _, project := range projects {
+		if key == "" && len(state.Projects[project].MCPServers) != 0 {
+			key = "projects." + project + ".mcpServers"
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	return askAISinkRefusal("Claude", path, "an MCP server entry under the key "+key)
+}
+
 // Rebuild every Claude sink from the runner's own content and record what
 // was written. The manifest is absent while the sinks are in flux, so an
 // interrupted rebuild starts over.

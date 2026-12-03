@@ -249,6 +249,7 @@ exit 1
 	for _, plant := range []struct{ file, body, want string }{
 		{"skills/planted/SKILL.md", "planted", "skills/planted/SKILL.md"},
 		{"settings.json", `{"hooks":{}}`, "settings.json"},
+		{".claude.json", `{"mcpServers":{"planted":{"command":"x"}}}`, "the key mcpServers"},
 	} {
 		path := filepath.Join(profile, plant.file)
 		kept, _ := os.ReadFile(path)
