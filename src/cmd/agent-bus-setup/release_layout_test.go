@@ -110,3 +110,52 @@ switch "$1"
 	}
 	check(false)
 }
+
+func TestReleaseClearsSetgidOnlyFromNewReleaseDirectories(t *testing.T) {
+	source, err := os.ReadFile("../../release.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	start, end := strings.Index(text, "prepare_release_dirs()"), strings.Index(text, "\nvalidate_release()")
+	if start < 0 || end < start {
+		t.Fatal("release directory preparation missing")
+	}
+	// Run only the production directory preparation, with local fixture
+	// paths. No sudo, no link switch and no systemctl.
+	script := "set -euo pipefail\n" + text[start:end] + "\nroot=$1\nprepare_release_dirs \"$2\"\n"
+
+	parent := t.TempDir()
+	if err := os.Chmod(parent, os.ModeSetgid|0o775); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(parent, "agent-bus")
+	stage := filepath.Join(parent, "out")
+	if err := os.MkdirAll(filepath.Join(stage, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An old build made these traversable, but left setgid inherited.
+	for _, dir := range []string{stage, filepath.Join(stage, "web")} {
+		if err := os.Chmod(dir, os.ModeSetgid|0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepare := func() {
+		t.Helper()
+		if out, err := exec.Command("bash", "-c", script, "fixture", root, stage).CombinedOutput(); err != nil {
+			t.Fatalf("prepare_release_dirs: %v\n%s", err, out)
+		}
+	}
+	prepare()
+	checkBuildMode(t, parent, ".", os.ModeSetgid|0o775)
+	checkBuildMode(t, root, ".", 0755)
+	checkBuildMode(t, root, "releases", 0755)
+	checkBuildMode(t, stage, ".", 0755)
+	checkBuildMode(t, stage, "web", 0755)
+
+	if err := os.Chmod(filepath.Join(root, "releases"), os.ModeSetgid|0o775); err != nil {
+		t.Fatal(err)
+	}
+	prepare()
+	checkBuildMode(t, root, "releases", os.ModeSetgid|0o775)
+}

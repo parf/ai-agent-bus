@@ -5,6 +5,25 @@ cd "$(dirname "$0")"
 # Build outputs are public code and data. Keep the caller's mask outside this script.
 umask 022
 out=${1:-.}
+# Create public output directories without inheriting setgid from a shared
+# parent. Existing parents belong to the caller.
+make_output_dir() {
+    [ ! -d "$1" ] || return 0
+    make_output_dir "$(dirname "$1")"
+    mkdir -- "$1"
+    chmod g-s -- "$1"
+}
+
+existing_setgid=("")
+if [ "$out" != . ]; then
+    make_output_dir "$out"
+    # Packagers underneath an existing output directory can create or
+    # replace directories too. Preserve existing setgid directories by inode
+    # and path, so a package staged and renamed onto an old path is still new.
+    while IFS= read -r -d '' dir; do
+        existing_setgid+=("$(ls -di -- "$dir")")
+    done < <(find -H "$out" -type d -perm -2000 -print0)
+fi
 build_info="$(id -un)@$(hostname) $(date '+%Y-%m-%d %H:%M:%S')"
 # A release names the commit it was built from (release.sh passes it).
 [ -n "${BUILD_COMMIT:-}" ] && build_info="$build_info $BUILD_COMMIT"
@@ -83,4 +102,12 @@ if [ "$out" != . ]; then
     install -m 0644 ../licenses/NOTICE.md "$out/licenses/NOTICE.md"
     install -m 0644 INSTALL.md "$out/INSTALL.md"
     agents/package.sh "$out" >&2
+    # Include modes copied from sources (e.g. the staged Web Face).
+    while IFS= read -r -d '' dir; do
+        entry=$(ls -di -- "$dir")
+        for old in "${existing_setgid[@]}"; do
+            [ "$entry" != "$old" ] || continue 2
+        done
+        chmod g-s -- "$dir"
+    done < <(find -H "$out" -type d -perm -2000 -print0)
 fi

@@ -72,14 +72,22 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 	writeBuildFixture(t, filepath.Join(src, "agent-bus-token"), []byte("#!/bin/sh\nexit 0\n"), 0700)
 	writeBuildFixture(t, filepath.Join(src, "agents/package.sh"), []byte(`#!/bin/sh
 set -eu
-mkdir -p "$1/agents"
+mkdir -p "$1/agents/fixture/support"
 printf '1.0.0\n' > "$1/agents/VERSION"
 `), 0700)
 
-	output := filepath.Join(src, "..", "release")
+	parent := filepath.Dir(src)
+	for _, dir := range []string{parent, filepath.Join(src, "web"), filepath.Join(src, "web", "pages")} {
+		if err := os.Chmod(dir, os.ModeSetgid|0o775); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := filepath.Join(parent, "new", "release")
 	buildUnderPrivateMask(t, src, "./cmd/agent-busd", output)
+	checkBuildMode(t, parent, "new", 0755)
+	checkBuildMode(t, parent, ".", os.ModeSetgid|0o775)
 
-	for _, name := range []string{".", "agents", "launchers", "mcp", "internal", "internal/version", "internal/capabilities", ".claude-plugin",
+	for _, name := range []string{".", "agents", "agents/fixture", "agents/fixture/support", "launchers", "mcp", "internal", "internal/version", "internal/capabilities", ".claude-plugin",
 		"plugin", "plugin/.claude-plugin", "plugin/commands", "licenses", "web", "web/pages"} {
 		checkBuildMode(t, output, name, 0755)
 	}
@@ -109,6 +117,19 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 		checkBuildMode(t, output, filepath.Dir(name), 0755)
 		checkBuildMode(t, output, name, 0644)
 	}
+	t.Run("new child of an existing setgid package directory", func(t *testing.T) {
+		dir := filepath.Join(output, "agents", "fixture")
+		if err := os.Chmod(dir, os.ModeSetgid|0o775); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "support")); err != nil {
+			t.Fatal(err)
+		}
+		buildUnderPrivateMask(t, src, "./cmd/agent-busd", output)
+		checkBuildMode(t, dir, ".", os.ModeSetgid|0o775)
+		checkBuildMode(t, dir, "support", 0755)
+	})
+
 }
 
 func buildModeFixture(t *testing.T) string {
@@ -158,7 +179,7 @@ func checkBuildMode(t *testing.T, root, name string, want os.FileMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != want {
-		t.Errorf("%s after build.sh with umask 077 has mode %04o, want %04o", name, got, want)
+	if got := info.Mode() & (os.ModePerm | os.ModeSetgid); got != want {
+		t.Errorf("%s has mode %v, want permissions %04o and setgid=%t", filepath.Join(root, name), got, want.Perm(), want&os.ModeSetgid != 0)
 	}
 }

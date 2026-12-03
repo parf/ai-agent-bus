@@ -26,6 +26,20 @@ keep=5
 owner=$(stat -c %U "$src")
 as_owner() { sudo -u "$owner" -- "$@"; }
 
+prepare_release_dirs() (
+    umask 022
+    mkdir -p "$(dirname "$root")"
+    for dir in "$root" "$root/releases"; do
+        if [ ! -d "$dir" ]; then
+            mkdir -- "$dir"
+            chmod g-s -- "$dir"
+        fi
+    done
+    # The requested commit may have an older build.sh. Normalize its staged
+    # output before cp -a carries those modes into the installed tree.
+    find "$1" -type d -perm -2000 -exec chmod g-s -- {} +
+)
+
 validate_release() { # current build layout only, before changing any installed link
     for p in "${progs[@]}" "${scripts[@]}" agent-bus-ts; do
         [ -f "$1/$p" ] && [ -x "$1/$p" ] || { echo "unsupported release layout: missing executable $p" >&2; return 1; }
@@ -134,12 +148,13 @@ dest="$root/releases/$version-$sha"
 if [ ! -x "$dest/agent-busd" ]; then
     work=$(as_owner mktemp -d "$src/../tmp/release.XXXXXX")
     trap 'rm -rf "$work"' EXIT
+    as_owner chmod g-s -- "$work"
     as_owner sh -c "git -C '$src/..' archive '$commit' src LICENSE.md licenses | tar -x -C '$work'"
     # The MCP face's dependencies are not in Git; hard links cost nothing.
     as_owner cp -al "$src/mcp/node_modules" "$work/src/mcp/node_modules"
     as_owner cp -al "$src/clients/typescript/node_modules" "$work/src/clients/typescript/node_modules"
     as_owner env BUILD_COMMIT="$sha" "$work/src/build.sh" "$work/out" >/dev/null
-    (umask 022; mkdir -p "$root/releases")
+    prepare_release_dirs "$work/out"
     cp -a "$work/out" "$dest.new"
     chown -R root:root "$dest.new"
     chmod -R go-w "$dest.new"
