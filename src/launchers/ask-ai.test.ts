@@ -478,7 +478,8 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   if (!s) await finish();
   expect(s).toBeDefined(); // the launcher connected to the bridge
   const rows = createInterface({ input: s! })[Symbol.asyncIterator]();
-  const next = async () => { const row = await within(rows.next(), 20_000); return row && JSON.parse(row.value!); };
+  // A bridge that ends or stays silent yields undefined, which fails the packet assertion that expected more.
+  const next = async () => { const row = await within(rows.next(), 20_000); return row && !row.done ? JSON.parse(row.value) : undefined; };
   const write = (packet: object) => { s!.write(JSON.stringify(packet) + "\n"); };
   return { next, write, finish, server, tui };
 }
