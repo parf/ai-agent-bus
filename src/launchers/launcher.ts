@@ -25,7 +25,7 @@ import { restartOption, RestartBackoff } from "./restart.ts";
 import { pluginSteps, readPluginState, removal, withPluginLock } from "./plugin-steps.ts";
 import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
-import { ForeignListener, startOwnedServer } from "./runtime-listener.ts";
+import { ForeignListener, ownedListener, startCodexServer, startOwnedServer } from "./runtime-listener.ts";
 
 const runtime = process.argv[2];
 let args = process.argv.slice(3);
@@ -349,7 +349,6 @@ ${COPYRIGHT}`);
       } else if (a === "--approve-for-me") throw new Error("set the desired approval policy explicitly for the App Server");
       else tuiArgs.push(a);
     }
-    // Reserve an ephemeral loopback port; the App Server must then bind it.
     serverArgs.push("-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"');
     // Loopback is reachable by other local accounts. The native server checks
     // this capability before upgrading any connection; never fall back to an
@@ -364,27 +363,32 @@ ${COPYRIGHT}`);
     };
     // TOML inline table; strings are JSON-escaped, never interpreted by a shell.
     serverArgs.push("-c", `mcp_servers.agent-bus={command=${JSON.stringify(mcp.command)},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`);
-    const fd = openSync(join(runDir, "app-server.log"), "a", 0o600);
+    const startupLog = join(runDir, "app-server.log");
+    const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startOwnedServer(port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop);
+      const owned = await startCodexServer(port => start([binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop,
+        () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
-      remote = `ws://127.0.0.1:${owned.port}`;
+      remote = owned.url;
+      let ready = false;
+      for (let i = 0; i < 100; i++) {
+        if (serverChild.proc.exitCode !== null || serverChild.proc.signalCode) throw new Error("App Server exited during startup");
+        try { const response = await fetch(remote.replace("ws:", "http:"), { signal: AbortSignal.timeout(100) }); if (response) { ready = true; break; } } catch { /* not bound yet */ }
+        await sleep(50);
+      }
+      if (!ready) throw new Error("App Server did not become ready");
+      if (!serverChild.proc.pid || !ownedListener(owned.port, serverChild.proc.pid)) throw new Error("App Server no longer owns its listener");
+      codex = new Codex(cwd, adapterLog, remote, password);
+      const codexState = new CodexState();
+      codex.onEvent = (method, params) => { const next = codexState.event(method, params); if (next !== undefined) terminal?.setState(next); };
+      try { await codex.start(); } catch { throw new Error("App Server did not complete its WebSocket handshake"); }
     } catch (error) {
-      if (error instanceof ForeignListener) throw error;
-      throw new Error(`App Server exited during startup: ${why(join(runDir, "app-server.log"))}; ${error}`);
+      // Cleanup deletes the run directory and its token. Preserve only this
+      // owner-only log, and give the caller its path without relaying content.
+      const savedLog = `${runDir}-app-server.log`;
+      renameSync(startupLog, savedLog);
+      throw new Error(`${error instanceof Error ? error.message : "App Server startup failed"}; startup log: ${savedLog}`);
     } finally { closeSync(fd); }
-    let ready = false;
-    for (let i = 0; i < 100; i++) {
-      // An older Codex without --ws-auth and --remote-auth-token-env says so here too.
-      if (serverChild.proc.exitCode !== null) throw new Error(`App Server exited during startup: ${why(join(runDir, "app-server.log"))}`);
-      try { const response = await fetch(remote.replace("ws:", "http:"), { signal: AbortSignal.timeout(100) }); if (response) { ready = true; break; } } catch { /* not bound yet */ }
-      await sleep(50);
-    }
-    if (!ready) throw new Error(`App Server did not become ready: ${why(join(runDir, "app-server.log"))}`);
-    codex = new Codex(cwd, adapterLog, remote, password);
-    const codexState = new CodexState();
-    codex.onEvent = (method, params) => { const next = codexState.event(method, params); if (next !== undefined) terminal?.setState(next); };
-    await codex.start();
     const sessions = await codex.threads();
     const resumeIndex = tuiArgs.indexOf("resume");
     const requested = resumeIndex >= 0 && tuiArgs[resumeIndex + 1] && !tuiArgs[resumeIndex + 1]!.startsWith("-") ? tuiArgs[resumeIndex + 1] : undefined;

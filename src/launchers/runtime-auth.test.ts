@@ -28,7 +28,7 @@ test("the pusher authenticates before reading its shared Codex server", async ()
 });
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { startOwnedServer } from "./runtime-listener.ts";
+import { codexEndpoint, startCodexServer, startOwnedServer } from "./runtime-listener.ts";
 
 type ServerChild = { proc: ChildProcess };
 // startOwnedServer resolves only after the kernel identifies our listener, or
@@ -102,5 +102,75 @@ test("a port collision retries once and authenticates only to our runtime", asyn
   } finally {
     for (const child of children) await stopRuntime(child);
     foreign?.stop(true);
+  }
+}, 30_000);
+
+test("the Codex banner takes a complete loopback WebSocket address only", () => {
+  expect(codexEndpoint("  listening on: ws://127.0.0.1:12345\n")).toEqual({ url: "ws://127.0.0.1:12345", port: 12345 });
+  expect(codexEndpoint("  listening on: ws://[::1]:43210\r\n")).toEqual({ url: "ws://[::1]:43210", port: 43210 });
+  expect(codexEndpoint("  listening on: ws://127.0.0.1:12")).toBeUndefined();
+  for (const address of ["ws://192.0.2.1:12345", "ws://0.0.0.0:12345", "ws://127.0.0.1:0", "ws://[::1]:65536",
+    "https://127.0.0.1:12345", "ws://127.0.0.1:12345/other", "ws://127.0.0.1:12345?secret=value"]) {
+    expect(() => codexEndpoint(`  listening on: ${address}\n`), address).toThrow("invalid loopback listener");
+  }
+});
+
+test("Codex asks the kernel for a port when a non-listening socket already holds one", async () => {
+  let child: ServerChild | undefined;
+  let output = "", diagnostic = "";
+  // Keep a bound but non-listening descriptor across exec. A predetermined
+  // port collides with it. Port zero leaves both choices to the kernel.
+  const hold = `import os, socket, sys
+holder = socket.socket()
+holder.bind(("127.0.0.1", int(sys.argv[1])))
+print(f"bound non-listener: {holder.getsockname()[1]}", flush=True)
+holder.set_inheritable(True)
+os.execv(sys.argv[2], [sys.argv[2], "-e", sys.argv[3]])`;
+  try {
+    let failure = "";
+    let url: string | undefined;
+    try {
+      const result = await listenerOutcome(startCodexServer(port => {
+        const program = `
+const server = Bun.serve({hostname:"127.0.0.1",port:${port},fetch:()=>new Response("owned")});
+console.log("  listening on: ws://127.0.0.1:" + server.port);
+`;
+        const proc = spawn("python3", ["-B", "-c", hold, String(port), process.execPath, program], { stdio: ["ignore", "pipe", "pipe"] });
+        proc.stdout.on("data", bytes => { output += bytes.toString(); });
+        proc.stderr.on("data", bytes => { diagnostic += bytes.toString(); });
+        return child = { proc };
+      }, stopRuntime, () => output));
+      url = result.url;
+    } catch (error) { failure = String(error); }
+    expect(failure, diagnostic).toBe("");
+    const occupied = /bound non-listener: (\d+)/.exec(output)?.[1];
+    expect(Number(occupied)).toBeGreaterThan(0);
+    expect(new URL(url!).port).not.toBe(occupied);
+    const response = await fetch(url!.replace("ws:", "http:"), { signal: AbortSignal.timeout(2000) });
+    expect(await response.text()).toBe("owned");
+  } finally { if (child) await stopRuntime(child); }
+}, 30_000);
+
+test("a Codex banner for a foreign listener never reaches the credential hand-off", async () => {
+  const headers: (string | null)[] = [];
+  const foreign = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => {
+    headers.push(req.headers.get("authorization"));
+    return new Response("foreign");
+  } });
+  const child = runtimeChild(0, false);
+  try {
+    let failure = "";
+    try {
+      const result = await listenerOutcome(startCodexServer(() => child, stopRuntime,
+        () => `  listening on: ws://127.0.0.1:${foreign.port}\n`));
+      await fetch(result.url.replace("ws:", "http:"), {
+        headers: { authorization: "Bearer fixture-secret" }, signal: AbortSignal.timeout(2000),
+      });
+    } catch (error) { failure = String(error); }
+    expect(headers).toEqual([]);
+    expect(failure).toContain("is held by another process; not sending credentials");
+  } finally {
+    await stopRuntime(child);
+    foreign.stop(true);
   }
 }, 30_000);

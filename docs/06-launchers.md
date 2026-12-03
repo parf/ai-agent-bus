@@ -66,7 +66,7 @@ Follow the [receipt rules](04-messaging.md#receipts).
 | opencode wiring | Start the server the session runs on, and give it the face and the launcher's enforced permission through `OPENCODE_CONFIG_CONTENT`. The TUI starts on that server with `--server`; `ab-opencode1` attaches a 1.x TUI with `attach --dir`. The server binds loopback with a password passed by environment, never as an argument; authenticated access can drive the session |
 | Codex wiring | Connect the terminal and pusher to the same App Server, with the tools and inbox reader arranged as [documented](../src/mcp/README.md#one-app-server-two-clients) |
 | Readiness | Report whether bus integration is active. With no bus configuration, allow a plain runtime session with an explicit notice; failed integration must never be reported as connected |
-| Lifecycle | Wait for readiness before attaching; propagate the runtime's exit status and stop only the helper processes created by this launch on exit or startup failure. A helper that dies at startup is reported with the last lines of its own log, which cleanup then removes |
+| Lifecycle | Wait for readiness before attaching, propagate the runtime's exit status and stop only this launch's helpers. Codex asks the kernel for a free loopback port and verifies its App Server owns the reported listener before sending credentials. On startup failure the launcher gives the path to the private Codex log. OpenCode startup failures show the last lines of the helper's log |
 | Permissions | The launcher's enforced mode is chosen at startup; incoming messages cannot change it or the [adapter policy](#adapters) |
 | Terminal helpers | Apply and restore [terminal appearance](#terminal-appearance); optional styling tools must not prevent startup |
 

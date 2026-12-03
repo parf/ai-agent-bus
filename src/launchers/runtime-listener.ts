@@ -80,3 +80,36 @@ export async function startOwnedServer<T extends { proc: { pid?: number; exitCod
   }
   throw new Error("runtime server startup exhausted");
 }
+
+// Codex publishes the address after the kernel binds its port-zero request.
+// Only complete lines count, since the launcher can read during a write.
+export function codexEndpoint(output: string): { url: string; port: number } | undefined {
+  let endpoint: { url: string; port: number } | undefined;
+  for (const line of output.split("\n").slice(0, -1)) {
+    if (!/^[ \t]*listening on:/.test(line)) continue;
+    const match = /^[ \t]*listening on: (ws:\/\/(?:127\.0\.0\.1|\[::1\]):([1-9]\d{0,4}))[ \t]*\r?$/.exec(line);
+    if (!match || Number(match[2]) > 65535) throw new Error("App Server reported an invalid loopback listener");
+    if (endpoint) throw new Error("App Server reported more than one listener");
+    endpoint = { url: match[1]!, port: Number(match[2]) };
+  }
+  return endpoint;
+}
+
+export async function startCodexServer<T extends { proc: { pid?: number; exitCode: number | null; signalCode?: string | null } }>(
+  start: (port: number) => T, stop: (child: T) => Promise<void>, readOutput: () => string,
+): Promise<{ child: T; url: string; port: number }> {
+  const deadline = performance.now() + 10_000;
+  const child = start(0);
+  try {
+    while (performance.now() < deadline) {
+      const endpoint = codexEndpoint(readOutput());
+      if (endpoint && child.proc.pid && ownedListener(endpoint.port, child.proc.pid)) return { child, ...endpoint };
+      if (child.proc.exitCode !== null || child.proc.signalCode) throw new Error("App Server exited during startup");
+      await Bun.sleep(50);
+    }
+    throw new Error("App Server did not report an owned loopback listener before startup timed out");
+  } catch (error) {
+    await stop(child);
+    throw error;
+  }
+}

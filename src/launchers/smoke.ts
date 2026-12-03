@@ -1,5 +1,5 @@
 import { restartChecks } from "./restart-smoke.ts";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { Bus, defaultName } from "../mcp/bus.ts";
 import { hash } from "./sessions.ts";
@@ -163,6 +163,7 @@ try {
     check(`${runtime} preserves the prompt argument`, allArgs.some(a => a.includes("a prompt with spaces")));
     if (runtime === "codex") check("Codex resolves a relative directory exactly once", allArgs.some(a => a.filter((v: string) => v === "-C").length === 1 && a[a.indexOf("-C") + 1] === cwd));
     if (runtime === "codex") {
+      check("Codex asks the App Server to bind port zero", allArgs.some(a => a[0] === "app-server" && a[a.indexOf("--listen") + 1] === "ws://127.0.0.1:0"));
       check("Codex rejects an unauthenticated runtime client", rows.some(r => r.kind === "runtime-denied" && r.data === 401));
       check("Codex TUI authenticates to its private server", rows.some(r => r.kind === "tui-authenticated"));
     }
@@ -317,8 +318,17 @@ try {
     if (runtime === "codex" || runtime === "opencode" || runtime === "opencode1") {
       const broken = Bun.spawn([launcher], { cwd, env: { ...env, TEST_FAIL_START: "1" }, stdout: "pipe", stderr: "pipe" });
       processes.push(broken);
-      // The helper's own reason, from a log that cleanup then removes.
-      check(`${runtime} startup failure is reported with the helper's own reason`, await broken.exited !== 0 && /exited during startup: .*fixture server refuses to start: TEST_FAIL_START/.test(await new Response(broken.stderr).text()));
+      const code = await broken.exited;
+      const diagnostic = await new Response(broken.stderr).text();
+      if (runtime === "codex") {
+        const log = /startup log: (.*-app-server\.log)$/m.exec(diagnostic)?.[1];
+        check("codex startup failure names a private log without relaying it",
+          code !== 0 && !diagnostic.includes("TEST_FAIL_START") && !!log && existsSync(log) &&
+          (statSync(log).mode & 0o777) === 0o600 && readFileSync(log, "utf8").includes("TEST_FAIL_START"));
+      } else {
+        check(`${runtime} startup failure is reported with the helper's own reason`, code !== 0 &&
+          /exited during startup: .*fixture server refuses to start: TEST_FAIL_START/.test(diagnostic));
+      }
       check(`${runtime} failed startup releases locks`, !readdirSync(state).some(f => f.endsWith(".lock")));
     }
     if (process.env.TEST_MAPPED_SOCKET) {

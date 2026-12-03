@@ -100,7 +100,7 @@ if (args[0] === "serve") {
   const token = args.includes("--ws-token-file") ? readFileSync(value("--ws-token-file")!, "utf8") : undefined;
   const expected = value("--ws-auth") === "capability-token" && token ? `Bearer ${token}` : undefined;
   const thread = { id: process.env.TEST_SESSION_ID || "codex-session", cwd: process.cwd(), name: savedTitle(), turns: [] };
-  Bun.serve({ hostname: "127.0.0.1", port: Number(url.port),
+  const server = Bun.serve({ hostname: "127.0.0.1", port: Number(url.port),
     fetch(req, server) {
       if (expected && req.headers.get("authorization") !== expected) return new Response("unauthorized", { status: 401 });
       return server.upgrade(req) ? undefined : new Response("ready");
@@ -126,6 +126,7 @@ if (args[0] === "serve") {
       }, close() {},
     },
   });
+  console.log(`  listening on: ws://127.0.0.1:${server.port}`);
   event("server-ready");
 } else {
   const kind = process.env.TEST_RUNTIME!;
