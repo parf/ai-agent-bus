@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -92,6 +93,26 @@ func askAIPeerUID(conn *net.UnixConn) (int, error) {
 		return -1, sockErr
 	}
 	return int(cred.Uid), nil
+}
+
+// The listener's original deadline and lifetime apply across every refusal.
+func acceptAskAIBridge(listener *net.UnixListener, uid int, peerUID func(*net.UnixConn) (int, error)) (*net.UnixConn, error) {
+	for {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			return nil, err
+		}
+		peer, err := peerUID(conn)
+		if err == nil && peer == uid {
+			return conn, nil
+		}
+		conn.Close()
+		if err != nil {
+			log.Printf("Ask AI bridge refused a peer whose UID could not be read: %v", err)
+		} else {
+			log.Printf("Ask AI bridge refused peer UID %d for runner UID %d", peer, uid)
+		}
+	}
 }
 
 func resolveAskAIClaude(home string) (string, error) {
@@ -289,16 +310,12 @@ func launchRunnerAskAI(ctx context.Context, uid int, opts askaiexec.Options) (*a
 	if err := listener.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return nil, err
 	}
-	conn, err := listener.AcceptUnix()
+	conn, err := acceptAskAIBridge(listener, uid, askAIPeerUID)
 	if err != nil {
 		if opts.Runtime != "" {
 			return nil, &askai.Prerequisite{Hint: "The selected CLI did not open its confined Ask AI channel.", Runtime: askAIRuntimeName(opts.Runtime)}
 		}
 		return nil, &askai.Prerequisite{Hint: "Claude did not open the approved Ask AI channel. Check the dedicated sign-in and managed Claude channel policy.", Login: "Channel unavailable", Runtime: "Claude Code"}
-	}
-	if peer, err := askAIPeerUID(conn); err != nil || peer != uid {
-		conn.Close()
-		return nil, errors.New("Ask AI refused a bridge connection outside the runner login.")
 	}
 
 	var stop sync.Once

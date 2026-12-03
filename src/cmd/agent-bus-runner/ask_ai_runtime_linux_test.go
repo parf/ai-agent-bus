@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -74,6 +76,121 @@ func TestAskAIBridgeReadsTheUnixPeerUID(t *testing.T) {
 	defer peer.Close()
 	if got, err := askAIPeerUID(peer); got != os.Geteuid() || err != nil {
 		t.Fatalf("Unix peer was uid %d: %v", got, err)
+	}
+}
+
+func TestAskAIBridgeContinuesAfterRefusedPeers(t *testing.T) {
+	listener, dial := askAIBridgeFixture(t, time.Second)
+	wrong := dial()
+	unreadable := dial()
+	owner := dial()
+	if _, err := owner.Write([]byte("owner")); err != nil {
+		t.Fatal(err)
+	}
+
+	uid := os.Geteuid()
+	checked := 0
+	conn, err := acceptAskAIBridge(listener, uid, func(peer *net.UnixConn) (int, error) {
+		checked++
+		switch checked {
+		case 1:
+			return uid + 1, nil
+		case 2:
+			return -1, errors.New("fixture credentials unavailable")
+		default:
+			return askAIPeerUID(peer)
+		}
+	})
+	if err != nil {
+		t.Fatalf("a refused peer stopped the launch before the owner connected: %v", err)
+	}
+	defer conn.Close()
+
+	var message [5]byte
+	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(conn, message[:]); err != nil || string(message[:]) != "owner" || checked != 3 {
+		t.Fatalf("bridge admitted the wrong peer: payload=%q checks=%d error=%v", message, checked, err)
+	}
+	assertAskAIPeerClosed(t, wrong)
+	assertAskAIPeerClosed(t, unreadable)
+}
+
+func TestAskAIBridgeDeadlineAfterRefusal(t *testing.T) {
+	listener, dial := askAIBridgeFixture(t, 200*time.Millisecond)
+	client := dial()
+	uid := os.Geteuid()
+	conn, err := acceptAskAIBridge(listener, uid, func(*net.UnixConn) (int, error) {
+		return uid + 1, nil
+	})
+	if conn != nil {
+		conn.Close()
+		t.Fatal("bridge accepted a peer outside the runner login")
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("bridge did not wait to its deadline after refusing a peer: %v", err)
+	}
+	assertAskAIPeerClosed(t, client)
+}
+
+func TestAskAIBridgeRejectsQueuedPeerAfterDeadline(t *testing.T) {
+	listener, dial := askAIBridgeFixture(t, time.Second)
+	rejected := dial()
+	dial() // The owner's connection is queued before the first UID check.
+
+	uid := os.Geteuid()
+	checked := 0
+	conn, err := acceptAskAIBridge(listener, uid, func(peer *net.UnixConn) (int, error) {
+		checked++
+		if checked > 1 {
+			return askAIPeerUID(peer)
+		}
+		// Simulate the original deadline elapsing during the UID check.
+		if err := listener.SetDeadline(time.Now().Add(-time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return uid + 1, nil
+	})
+	if conn != nil {
+		conn.Close()
+		t.Fatal("bridge admitted a queued owner after the original deadline")
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) || checked != 1 {
+		t.Fatalf("bridge continued beyond its deadline: checks=%d error=%v", checked, err)
+	}
+	assertAskAIPeerClosed(t, rejected)
+}
+
+func askAIBridgeFixture(t *testing.T, wait time.Duration) (*net.UnixListener, func() *net.UnixConn) {
+	t.Helper()
+	addr := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "bridge"), Net: "unix"}
+	listener, err := net.ListenUnix("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	if err := listener.SetDeadline(time.Now().Add(wait)); err != nil {
+		t.Fatal(err)
+	}
+	return listener, func() *net.UnixConn {
+		client, err := net.DialUnix("unix", nil, addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { client.Close() })
+		return client
+	}
+}
+
+func assertAskAIPeerClosed(t *testing.T, peer *net.UnixConn) {
+	t.Helper()
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var data [1]byte
+	if _, err := peer.Read(data[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("refused bridge peer did not close: %v", err)
 	}
 }
 
