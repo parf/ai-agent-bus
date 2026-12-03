@@ -272,7 +272,8 @@ func TestAPinRefusesAnotherCertificateBeforeTheToken(t *testing.T) {
 	u := New(fast(j, roots))
 	defer u.Close()
 	u.Hold([]ports.Mount{{Prefix: "a", Addr: other.URL, Pin: pinned.pin(), Token: "sentinel-a"}})
-	eventually(t, "five attempts", func() bool { return other.ln.accepts.Load() >= 5 })
+	// Five refused handshakes, or the first request, which must not come.
+	eventually(t, "five attempts", func() bool { return other.ln.accepts.Load() >= 5 || other.requests.Load() > 0 })
 	if n := other.requests.Load(); n != 0 || other.sawToken("sentinel-a") {
 		t.Fatalf("a remote with another certificate got %d requests", n)
 	}
@@ -290,7 +291,7 @@ func TestWithNoPinTheRootsDecide(t *testing.T) {
 	u := New(fast(j, nil))
 	defer u.Close()
 	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Token: "sentinel-a"}})
-	eventually(t, "five attempts", func() bool { return a.ln.accepts.Load() >= 5 })
+	eventually(t, "five attempts", func() bool { return a.ln.accepts.Load() >= 5 || a.requests.Load() > 0 })
 	if n := a.requests.Load(); n != 0 || a.sawToken("sentinel-a") {
 		t.Fatalf("a self-signed remote with no pin got %d requests", n)
 	}
