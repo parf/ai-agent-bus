@@ -279,16 +279,20 @@ func (b *Bus) commitTransfer(values map[string]ports.Credential, kv map[uint32][
 		b.publishCredentials(s.creds)
 	}
 	// A committed change to a mount, or to a User, who may own one, is what
-	// the upstream holds from now.
-	hold := len(s.users) > 0
+	// the upstream holds from now; and a mount's records follow its change
+	// (syncMounted).
+	mounts := false
 	for name := range s.records {
 		if isMount(name) {
-			hold = true
+			mounts = true
 			break
 		}
 	}
-	if hold {
+	if mounts || len(s.users) > 0 {
 		b.holdMounts()
+	}
+	if mounts {
+		b.syncMounted()
 	}
 	return nil
 }

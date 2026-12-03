@@ -206,6 +206,7 @@ func (b *Bus) Upstream(u ports.Upstream) {
 	defer b.unlock()
 	b.upstream = u
 	b.holdMounts()
+	b.syncMounted()
 }
 
 // holdMounts tells the upstream which mounts to hold: every usable one, in
