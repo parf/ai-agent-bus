@@ -1685,7 +1685,7 @@ has "live keeper pids.max is the configured bound" "$(cat "$CG"/agent-selfie-*/p
 has "live keeper cpu.max is the configured quota" "$(cat "$CG"/agent-selfie-*/cpu.max 2>&1)" '^75000 100000$'
 has "live keeper io.weight is the configured weight" "$(cat "$CG"/agent-selfie-*/io.weight 2>&1)" '^default 77$'
 
-has "an implicit self-serving package without registration is unconfigured" "$st" '\\"name\\":\\"#selfnew@srv1\\",\\"enabled\\":true,\\"state\\":\\"unconfigured\\",\\"reason\\":\\"waiting for its Owner to register the agent'
+has "an implicit self-serving package without registration is unconfigured" "$st" '\\"name\\":\\"#selfnew@srv1\\",\\"enabled\\":true,\\"state\\":\\"unconfigured\\",\\"reason\\":\\"not registered, or not visible to this runner: register it, or have its owner hand this runner its token'
 has "and the name stays unregistered" "$(code launcher@srv1 '/lookup?name=%23selfnew@srv1')" '^404$'
 has "a range of processes is refused for one" "$st" '\\"name\\":\\"#selfrange@srv1\\",\\"enabled\\":true,\\"state\\":\\"refused\\",\\"reason\\":\\"an agent that serves itself takes a fixed count'
 kill -9 $(self_pids) 2>/dev/null
