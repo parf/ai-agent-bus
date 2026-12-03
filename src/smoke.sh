@@ -98,15 +98,21 @@ if [ -n "$SHARD" ]; then
   esac
 fi
 
-# Shard k owns PORT+15k .. PORT+15k+14, so a whole run owns fifteen ports per
-# shard from PORT. Unset, the run claims a free block under a lock held until
-# every shard has exited (smoke-port.sh): a run started at the same moment
-# takes the next, where a shared default found the other's daemon ("bad token").
+# Each shard that uses fixed ports gets a disjoint range of fifteen from
+# PORT. Linear mocks GraphQL in-process and starts no listener.
+smoke_shard_uses_ports() { [ "$1" != agent_linear ]; }
+# When PORT is unset, reserve the span under a lock held until every shard
+# exits (smoke-port.sh).
 source ./smoke-port.sh
 source ./smoke-gofail.sh
 source ./smoke-bun.sh
 source ./agents/smoke.sh
-smoke_port $((15 * ${#SHARDS[@]})) || exit 2
+port_span=0
+for name in "${SHARDS[@]}"; do
+  if smoke_shard_uses_ports "$name"; then port_span=$((port_span + 15)); fi
+done
+if [ -n "$SHARD" ] && ! smoke_shard_uses_ports "$SHARD"; then PORT=0; fi
+smoke_port "$port_span" || exit 2
 
 if [ -n "${SMOKE_TEST_PATTERN:-}" ]; then
   case "$SHARD" in
@@ -167,8 +173,13 @@ if [ -z "$SHARD" ]; then
   # turns a refusal into something that runs for ever must fail the run.
   LIMIT=${SMOKE_SHARD_TIMEOUT:-$( [ "$MODE" = slow ] && echo 600 || echo 240 )}
   t0=$(date +%s%3N)
-  for k in "${!SHARDS[@]}"; do
-    name=${SHARDS[$k]}
+  next_port=$PORT
+  for name in "${SHARDS[@]}"; do
+    shard_port=0
+    if smoke_shard_uses_ports "$name"; then
+      shard_port=$next_port
+      next_port=$((next_port + 15))
+    fi
     ( s0=$(date +%s%3N)
       child=""
       # The driver kills this timing wrapper. Forward that signal to
@@ -176,7 +187,7 @@ if [ -z "$SHARD" ]; then
       # the driver removes the shared build directory.
       trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi; exit 143' TERM INT
       SMOKE_CHILD_SHARD=$name SMOKE_CHILD_PLAN=$SMOKE_PLAN \
-      PORT=$((PORT + 15*k)) timeout -k 10 "$LIMIT" bash "$SELF" --shard "$name" >"$SMOKE_OUT/$name.log" 2>&1 &
+      PORT=$shard_port timeout -k 10 "$LIMIT" bash "$SELF" --shard "$name" >"$SMOKE_OUT/$name.log" 2>&1 &
       child=$!
       wait "$child"
       echo $? >"$SMOKE_OUT/$name.rc"

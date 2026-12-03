@@ -94,19 +94,20 @@ PROBE_HOLDER='' SMOKE_CHILD_SHARD=agent_db SMOKE_CHILD_PLAN="$d/plan" SMOKE_PLAN
   [ "$SMOKE_DRIVER_CHILD" = 0 ] || { echo 'a second hand run inherited the child exemption'; exit 1; }
 )
 echo 'driver and hand-shard lock refusal, gate identity and marked child inheritance: green'
-# Exercise the real driver's launch too: a fake selector chooses one shard,
-# and port allocation ends that child before any fixture or build can run.
+# Exercise the driver's launch with a stub selector, build and children.
+# Check the default span and keep the portless shard out of the fixed ranges.
 : >"$d/src/smoke-gofail.sh"
 : >"$d/src/smoke-bun.sh"
 cat >"$d/src/smoke-port.sh" <<'PORT'
 smoke_port() {
-  PORT=10000
+  [ "$1" -le 1000 ] || { echo "smoke: $1 ports do not fit a block of 1000"; return 2; }
   if [ -n "$SHARD" ]; then
     [ "$SMOKE_DRIVER_CHILD" = 1 ] || { echo 'driver child lost its marker'; exit 96; }
     echo '1 0 0' >"$SMOKE_OUT/$SHARD.result"
-    echo marked-child >>"$PROBE_MARKER"
+    printf '%s\t%s\n' "$SHARD" "$PORT" >>"$PROBE_MARKER"
     exit 0
   fi
+  PORT=10000
 }
 PORT
 cat >"$d/src/smoke-select.py" <<'SELECT'
@@ -114,21 +115,22 @@ import pathlib,re,sys
 out=pathlib.Path(sys.argv[sys.argv.index('--out')+1])
 source=pathlib.Path('smoke.sh').read_text()
 names=re.search(r'SHARDS=\((.*?)\)',source,re.S)[1].split()
-out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)]))
+out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)]))
 SELECT
 printf '%s\n' '#!/bin/bash' 'exit 0' >"$d/src/build.sh"
 : >"$d/src/smoke-quarantine.py"   # an empty quarantine list
 rm -f "$PROBE_MARKER"
 rc=0
 output=$(TMPDIR="$d" PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?
-[ "$rc" = 0 ] && [ "$(wc -l <"$PROBE_MARKER")" = 3 ] && [ "$(sort -u "$PROBE_MARKER")" = marked-child ] && [[ $output == *'passed 3, failed 0'* ]] || {
-  echo "actual driver did not pass its child marker: rc $rc: $output"; exit 1;
+expected=$(printf '%s\n' $'agent_linear\t0' $'agent_speech\t10045' $'go_checks\t10000' $'go_release\t10030' $'go_unit\t10015')
+[ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] && [ "$(LC_ALL=C sort "$PROBE_MARKER")" = "$expected" ] || {
+  echo "actual driver did not pass child markers and port ranges: rc $rc: $output"; exit 1;
 }
 times=$(printf '%s\n' "$output" | sed -n '/^Go check shards (ms):$/,/^shards by wall-clock/p')
 for name in go_checks go_unit go_release; do
   grep -Eq "^[[:space:]]+[0-9]+ $name$" <<<"$times" || { echo "missing split-shard time for $name: $output"; exit 1; }
 done
-echo 'actual normal driver marks all three split Go children and reports each time: green'
+echo 'normal driver fits the default port block, skips Linear in the fixed ranges and times each Go shard: green'
 
 # The CPU cap: a capped driver re-runs itself through systemd-run exactly once (children never wrap again), a scope
 # that cannot start warns and runs uncapped; unset or SMOKE_CPU_PERCENT=0 says off and does not call it. A stub stands
@@ -148,7 +150,7 @@ capped() { # label calls pattern [env...]: every guard a capped gate's driver ex
   rm -f "$PROBE_MARKER" "$SD_CALLS"; : >"$SD_CALLS"
   local rc=0 output
   output=$(env -u SMOKE_CAPPED -u SMOKE_CAP_MARK -u SMOKE_CHILD_SHARD -u SMOKE_CHILD_PLAN -u SMOKE_DRIVER_CHILD -u SMOKE_PLAN -u SMOKE_CPU_PERCENT -u SD_FAIL "$@" TMPDIR="$d" PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [[ $output == *'passed 3, failed 0'* ]] || { echo "$label: the run did not pass (rc $rc): $output"; exit 1; }
+  [ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] || { echo "$label: the run did not pass (rc $rc): $output"; exit 1; }
   [ "$(wc -l <"$SD_CALLS")" = "$calls" ] || { echo "$label: systemd-run called $(wc -l <"$SD_CALLS") times, want $calls"; exit 1; }
   [[ $output == *$pattern* ]] || { echo "$label: output lacks [$pattern]: $output"; exit 1; }
   CAPPED_OUTPUT=$output
