@@ -58,7 +58,11 @@ Local callers reach remote ones; remote callers never reach local ones ([RD201](
 | Shared locks of a remote record | checked here, done there: local rules decide who may, and local callers stay distinct holders here; the mount holds the remote lock as its user while any of them does ([RD203](DECISIONS.md#recorded-decisions)) |
 | Big files | not included |
 
-- **Remote down:** every `#g:*` operation fails at once with an upstream-unreachable error, and the listing shows the mount offline. Nothing waits for a deadline.
+- **Remote down:** every `#g:*` operation fails at once with the refusal kind `upstream`, `502`, whose text names the mount in this daemon's words alone, and the listing shows the mount offline. Nothing waits for a deadline.
+- **Calls:** the remote has the caller's wait less one second, so its last answer still arrives in time; with no more than that left, the call fails at once as `upstream` and nothing is sent. The remote hears the mount's user as the sender, the caller's topic and the mount's own tag; never the caller's name, message id or tag.
+- **Answers:** the mount reads its user's remote inbox under its own tag alone, 128 random bits new for each mount and never journalled, so the user's other messages stay there. Only an answer to a message this mount forwarded reaches this bus, and only that message's caller; anything else under the tag is dropped and journalled by count. Another unfiltered reader of the mount user's inbox can still take a tagged answer first, and the caller then times out; a dedicated remote user per mount avoids that.
+- **Waiting calls:** they live in memory, at most 1000 per mount, past which a call is refused as `full`. After a restart a late answer answers nothing and is dropped.
+- **The caller's own send only:** a reply route to anyone else, a receipt or a `re` to a mounted name is refused, and so is a schedule, a subscription copy or a route that would carry a message into one.
 - **Remote callers** never reach the local bus through this mount; the other direction is [below](#two-way-proxy).
 
 ## Two-way proxy

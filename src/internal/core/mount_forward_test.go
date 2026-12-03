@@ -1,0 +1,396 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/ports"
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+// S5: a message to a mounted name goes to the remote through its mount, and
+// only an answer to it comes back, to its caller alone
+// (Plans/R1.0-Release/federation.md#one-way-first, A5 and A7).
+
+// forwardBus is listedBus with the remote listing shown and ann granted
+// #g:mail@a.
+func forwardBus(t *testing.T) (*Bus, *fakeUpstream, ports.Mount, *reports) {
+	t.Helper()
+	b, up, m, j := listedBus(t)
+	grantedListing(t, b, m)
+	return b, up, m, j
+}
+
+// callerTag is ann's own tag, which the remote never hears.
+const callerTag = "caller-tag-sentinel"
+
+// call is ann's call to #g:mail@a as `agent-bus call` sends one: a wait, and
+// ann's own inbox as the reply route on its topic and tag.
+func call(wait string) protocol.Envelope {
+	return protocol.Envelope{
+		From: "ann", To: "#g:mail@a", Body: "ping", Topic: "t", Tag: callerTag, Wait: wait,
+		ReplyTo: &protocol.ReplyTo{Name: "ann", Topic: "t", Tag: callerTag},
+	}
+}
+
+// taken is what name's inbox hands a reader within a moment, if anything.
+func taken(b *Bus, name, topic, tag string) (protocol.Envelope, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	e, err := b.Consume(ctx, name, topic, tag, topic != "" || tag != "", false)
+	return e, err == nil
+}
+
+// queued is how many messages name's inbox holds here.
+func queued(b *Bus, name string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if in := b.inboxes[name]; in != nil {
+		return len(in.queue)
+	}
+	return 0
+}
+
+// The remote hears the remote name, the body and the topic, and nothing
+// of the local caller: no name, message id or tag. Nothing is queued here.
+func TestASendToAMountedNameGoesToItsRemoteAlone(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	e, err := b.Send(call("30s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := up.forwarded()
+	if len(got) != 1 || got[0].To != "#mail@a" || got[0].Body != "ping" || got[0].Topic != "t" {
+		t.Fatalf("forwarded %+v, want one message to #mail@a", got)
+	}
+	raw, _ := json.Marshal(got[0])
+	for _, local := range []string{"ann", e.ID, callerTag, "#g:"} {
+		if strings.Contains(string(raw), local) {
+			t.Errorf("the remote hears %q: %s", local, raw)
+		}
+	}
+	if n := queued(b, "#g:mail@a"); n != 0 {
+		t.Errorf("#g:mail@a queued %d messages here", n)
+	}
+	if e.ID == "" || e.To != "#g:mail@a" || e.From != "ann" {
+		t.Errorf("the caller was answered %+v", e)
+	}
+}
+
+// The remote's deadline is the caller's less the margin, so its last answer
+// still reaches the caller in time; a message that waits for nothing carries
+// no wait.
+func TestTheRemoteHasTheWaitLessTheMargin(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	if w := up.forwarded()[0].Wait; w > 29*time.Second || w < 29*time.Second-500*time.Millisecond {
+		t.Errorf("the remote has %s of a 30s wait, want 30s less the %s margin", w, forwardMargin)
+	}
+	oneWay := call("")
+	oneWay.ReplyTo = nil
+	if _, err := b.Send(oneWay); err != nil {
+		t.Fatal(err)
+	}
+	if w := up.forwarded()[1].Wait; w != 0 {
+		t.Errorf("a message that waits for nothing gives the remote %s", w)
+	}
+}
+
+// With no more than the margin left, the call fails at once, as upstream,
+// and nothing is sent.
+func TestTooLittleTimeLeftSendsNothing(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	for _, wait := range []string{"900ms", "1s"} {
+		_, err := b.Send(call(wait))
+		if !errors.Is(err, ErrUpstream) || !strings.Contains(err.Error(), "too little time left for mount g") {
+			t.Errorf("a %s wait: %v", wait, err)
+		}
+	}
+	if n := len(up.forwarded()); n != 0 {
+		t.Errorf("%d messages went with too little time left", n)
+	}
+}
+
+// A mount that is not held fails at once, and so does one whose upstream
+// refuses; the text names the mount, in this daemon's words.
+func TestAMountThatCannotCarryFailsAsUpstream(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	up.forward = func(context.Context, ports.Mount, ports.Outbound, func(string)) error {
+		return errors.New("offline")
+	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrUpstream) || !strings.Contains(err.Error(), "mount g: offline") {
+		t.Errorf("a refused forward: %v", err)
+	}
+	b.mu.Lock()
+	delete(b.held, "g")
+	b.mu.Unlock()
+	before := len(up.forwarded())
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrUpstream) || !strings.Contains(err.Error(), "mount g is not connected") {
+		t.Errorf("a mount not held: %v", err)
+	}
+	if n := len(up.forwarded()); n != before {
+		t.Error("a mount not held was asked to forward")
+	}
+}
+
+// A5: a caller with no grant on the mounted record forwards nothing.
+func TestAnUngrantedCallerForwardsNothing(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	e := call("30s")
+	e.From, e.ReplyTo = "mia", nil
+	if _, err := b.Send(e); !errors.Is(err, ErrNotAllow) {
+		t.Errorf("mia, with no grant: %v", err)
+	}
+	if n := len(up.forwarded()); n != 0 {
+		t.Errorf("%d messages forwarded for a caller with no grant", n)
+	}
+}
+
+// An answer goes to its caller alone, on the caller's own route, from the
+// mounted name, as the answer to the caller's own message.
+func TestAnAnswerGoesToItsCallerAlone(t *testing.T) {
+	b, _, m, _ := forwardBus(t)
+	e, err := b.Send(call("30s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: "r1", Body: "pong"})
+	a, ok := taken(b, "ann", "t", callerTag)
+	if !ok || a.From != "#g:mail@a" || a.To != "ann" || a.Re != e.ID || a.Body != "pong" {
+		t.Fatalf("ann got %+v (%v), want pong from #g:mail@a answering %s", a, ok, e.ID)
+	}
+	if n := queued(b, "#helper") + queued(b, "mia") + queued(b, "#g:mail@a"); n != 0 {
+		t.Errorf("the answer reached %d other inboxes", n)
+	}
+	// A reply route naming the caller itself keeps its own topic and tag.
+	own := call("30s")
+	own.ReplyTo = &protocol.ReplyTo{Name: "ann", Topic: "back", Tag: "here"}
+	e, err = b.Send(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: "r2", Body: "again"})
+	if a, ok := taken(b, "ann", "back", "here"); !ok || a.Re != e.ID || a.Body != "again" {
+		t.Errorf("an answer on ann's own route: %+v (%v)", a, ok)
+	}
+}
+
+// The answer is held for the caller's own filtered reader, as a local one
+// is (reply_hold.go).
+func TestAForwardedCallsAnswerIsHeldForItsCaller(t *testing.T) {
+	b, _, _, _ := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if in := b.inboxes["ann"]; in == nil || len(in.holds) != 1 || !in.holds[0].sender("#g:mail@a") {
+		t.Error("ann's answer is not held for its own reader")
+	}
+}
+
+// A7: a message that answers nothing this mount generation forwarded, an
+// ask, or a receipt outside the set, is dropped; the journal says so and
+// never repeats the remote's words; the call's own answer still comes.
+func TestAMessageThatAnswersNothingIsDropped(t *testing.T) {
+	for name, a := range map[string]func(m ports.Mount) (ports.Mount, ports.Answer){
+		"uncorrelated": func(m ports.Mount) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Re: "r9", Body: "remote-words"}
+		},
+		"tag alone": func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Body: "remote-words"} },
+		"an ask":    func(m ports.Mount) (ports.Mount, ports.Answer) { return m, ports.Answer{Re: "r1", Ask: true} },
+		"a receipt kind": func(m ports.Mount) (ports.Mount, ports.Answer) {
+			return m, ports.Answer{Re: "r1", Receipt: "remote-words"}
+		},
+		"another generation": func(m ports.Mount) (ports.Mount, ports.Answer) {
+			m.Gen++
+			return m, ports.Answer{Re: "r1", Body: "remote-words"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, m, j := forwardBus(t)
+			e, err := b.Send(call("30s"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.MountAnswered(a(m))
+			if got, ok := taken(b, "ann", "", ""); ok {
+				t.Errorf("ann was handed %+v", got)
+			}
+			if !j.has("mount g dropped a message in its user's remote inbox: it answers nothing this bus forwarded") {
+				t.Errorf("the journal does not say so: %v", j.lines)
+			}
+			if j.has("remote-words") {
+				t.Error("the journal repeats the remote's words")
+			}
+			b.MountAnswered(m, ports.Answer{Re: "r1", Body: "pong"})
+			if got, ok := taken(b, "ann", "t", callerTag); !ok || got.Re != e.ID {
+				t.Errorf("the call's own answer: %+v (%v)", got, ok)
+			}
+		})
+	}
+}
+
+// An answer after the caller's deadline answers nothing.
+func TestALateAnswerIsDropped(t *testing.T) {
+	b, _, m, j := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.forwards["g"]["r1"].until = time.Now().Add(-time.Millisecond)
+	b.mu.Unlock()
+	b.MountAnswered(m, ports.Answer{Re: "r1", Body: "late"})
+	if got, ok := taken(b, "ann", "", ""); ok {
+		t.Errorf("ann was handed a late answer %+v", got)
+	}
+	if !j.has("dropped a message") {
+		t.Error("the journal does not say so")
+	}
+}
+
+// The forwards live in memory only: after a restart a late answer is
+// dropped as one that answers nothing.
+func TestAfterARestartAnAnswerAnswersNothing(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := b.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, j := New(), &reports{}
+	back.Journal(j)
+	if err := back.Restore(saved); err != nil {
+		t.Fatal(err)
+	}
+	back.Upstream(up)
+	back.MountAnswered(m, ports.Answer{Re: "r1", Body: "after"})
+	if got, ok := taken(back, "ann", "", ""); ok {
+		t.Errorf("after a restart ann was handed %+v", got)
+	}
+	if !j.has("dropped a message") {
+		t.Errorf("the journal does not say so: %v", j.lines)
+	}
+}
+
+// Only a caller's own send goes through the mount: a message #bus sends on
+// someone's behalf (a schedule, a subscription copy) is refused at the inbox
+// door, and nothing is queued here or forwarded.
+func TestOnlyTheCallersOwnSendIsForwarded(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	_, err := b.SendFor("ann", protocol.Envelope{From: DaemonAgent, To: "#g:mail@a", Body: "copy"})
+	if !errors.Is(err, ErrKind) || !strings.Contains(err.Error(), "only a message its caller sends goes through the mount") {
+		t.Errorf("a message on ann's behalf: %v", err)
+	}
+	if n := len(up.forwarded()) + queued(b, "#g:mail@a"); n != 0 {
+		t.Errorf("a message on ann's behalf went somewhere: %d", n)
+	}
+}
+
+// An answer comes back only to the caller: a reply route naming anyone
+// else is refused, and so are a receipt and a re, which name this bus's
+// messages. Nothing is forwarded.
+func TestAMountedCallHasNoOtherAnswerRoute(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	elsewhere := call("30s")
+	elsewhere.ReplyTo = &protocol.ReplyTo{Name: "#helper"}
+	receipt := call("")
+	receipt.ReplyTo, receipt.Body, receipt.Receipt, receipt.Re = nil, "", protocol.ReceiptAck, "local-id"
+	re := call("")
+	re.ReplyTo, re.Re = nil, "local-id"
+	for what, e := range map[string]protocol.Envelope{"reply_to #helper": elsewhere, "a receipt": receipt, "a re": re} {
+		if _, err := b.Send(e); !errors.Is(err, ErrKind) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if n := len(up.forwarded()); n != 0 {
+		t.Errorf("%d refused messages were forwarded", n)
+	}
+}
+
+// A mount holds at most maxForwarded calls open; past it a call is refused
+// as full and nothing is sent. A message that waits for nothing holds none.
+func TestAMountHoldsABoundedNumberOfCalls(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	b.mu.Lock()
+	b.forwards = map[string]map[string]*forwarded{"g": {}}
+	for i := 0; i < maxForwarded; i++ {
+		b.forwards["g"][string(rune('a'+i%26))+strings.Repeat("x", i/26)] = &forwarded{gen: m.Gen, until: time.Now().Add(time.Hour)}
+	}
+	b.mu.Unlock()
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "mount g holds 1000 calls waiting for an answer") {
+		t.Errorf("a call past the bound: %v", err)
+	}
+	if n := len(up.forwarded()); n != 0 {
+		t.Errorf("a call past the bound was forwarded")
+	}
+	oneWay := call("")
+	oneWay.ReplyTo = nil
+	if _, err := b.Send(oneWay); err != nil {
+		t.Errorf("a message that waits for nothing: %v", err)
+	}
+}
+
+// A slow remote holds up its own caller and nobody else: the remote send
+// runs with the bus lock let go.
+func TestARemoteSendNeverHoldsTheBusLock(t *testing.T) {
+	b, up, _, _ := forwardBus(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	up.forward = func(ctx context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string)) error {
+		close(entered)
+		<-release
+		accepted("r1")
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Send(call("30s"))
+		done <- err
+	}()
+	<-entered
+	local := make(chan error, 1)
+	go func() {
+		_, err := b.Send(protocol.Envelope{From: "boss", To: "#helper", Body: "local"})
+		local <- err
+	}()
+	select {
+	case err := <-local:
+		if err != nil {
+			t.Errorf("the local send: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a local send waited on a remote one")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Errorf("the remote send: %v", err)
+	}
+}
+
+// A User takes an answer from a mounted name only while that record still
+// admits the User: a grant withdrawn during the call stops the answer.
+func TestAnAnswerAfterTheGrantIsWithdrawnIsNotDelivered(t *testing.T) {
+	b, _, m, j := forwardBus(t)
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Fatal(err)
+	}
+	none := []string{}
+	if _, err := b.Manage("boss", Management{Name: "#g:mail@a", Allow: &none}); err != nil {
+		t.Fatal(err)
+	}
+	b.MountAnswered(m, ports.Answer{Re: "r1", Body: "pong"})
+	if got, ok := taken(b, "ann", "t", callerTag); ok {
+		t.Errorf("ann, no longer granted, was handed %+v", got)
+	}
+	if !j.has("mount g could not hand an answer from #g:mail@a to ann") {
+		t.Errorf("the journal does not say so: %v", j.lines)
+	}
+}

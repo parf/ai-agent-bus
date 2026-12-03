@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -19,6 +21,28 @@ type fakeUpstream struct {
 	mu     sync.Mutex
 	holds  [][]ports.Mount
 	online map[string]bool
+	// sent is every message forwarded, and forward, when set, answers a
+	// forward in place of accepting it as r<n>.
+	sent    []ports.Outbound
+	forward func(context.Context, ports.Mount, ports.Outbound, func(string)) error
+}
+
+func (f *fakeUpstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(string)) error {
+	f.mu.Lock()
+	f.sent = append(f.sent, out)
+	n, hook := len(f.sent), f.forward
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, m, out, accepted)
+	}
+	accepted(fmt.Sprintf("r%d", n))
+	return nil
+}
+
+func (f *fakeUpstream) forwarded() []ports.Outbound {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ports.Outbound{}, f.sent...)
 }
 
 func (f *fakeUpstream) Hold(ms []ports.Mount) {

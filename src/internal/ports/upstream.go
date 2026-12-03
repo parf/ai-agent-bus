@@ -1,12 +1,18 @@
 package ports
 
+import (
+	"context"
+	"time"
+)
+
 // Upstream holds the daemon's outbound connections to its upstream mounts
 // (Plans/R1.0-Release/federation.md#the-mount-record). Core decides which
 // mounts exist and are usable; the upstream only connects to those, to each
 // one's own address, and to nothing else. Each fetch of a held mount's remote
-// listing reaches core through the function the daemon assembles the
-// upstream with (core's MountListed), from the upstream's own goroutine and
-// never from inside Hold.
+// listing, and each answer its user receives there under the mount's tag,
+// reaches core through the functions the daemon assembles the upstream with
+// (core's MountListed and MountAnswered), from the upstream's own goroutine
+// and never from inside Hold or Forward.
 type Upstream interface {
 	// Hold replaces the set of mounts to keep connected: a new or changed
 	// mount is dialled, and one no longer in the set is closed and stays
@@ -15,6 +21,34 @@ type Upstream interface {
 	Hold([]Mount)
 	// State is a held mount's connection, by prefix; offline for any other.
 	State(prefix string) MountState
+	// Forward sends one message to a held mount's remote as the mount's
+	// user, and returns once the remote accepted it, refused it, or ctx
+	// ended. A mount that is not held, or whose connection is down, fails at
+	// once and sends nothing. accepted is called with the remote's id for
+	// the message before any answer to it is handed on (Options.Answered of
+	// the adapter), so an answer never arrives ahead of its question. The
+	// error is in this daemon's words, never the remote's. Never called
+	// holding core's lock.
+	Forward(ctx context.Context, m Mount, out Outbound, accepted func(id string)) error
+}
+
+// Outbound is one message forwarded through a mount: the remote name it goes
+// to, its body or ask, its topic, its ttl as the caller wrote it, and how
+// long the remote has to answer, 0 for a message that waits for nothing.
+// The remote hears the mount's user as its sender, and nothing else of the
+// local caller: no local name, id or tag.
+type Outbound struct {
+	To, Body, Topic, Ask, TTL string
+	Wait                      time.Duration
+}
+
+// Answer is one message the mount's user received on the remote under the
+// mount's own tag: the remote id it answers (re), its body, its receipt and
+// whether it carries an ask. Core decides whether it answers anything this
+// bus forwarded; nothing else of it is read.
+type Answer struct {
+	Re, Body, Receipt string
+	Ask               bool
 }
 
 // Mount is one usable mount: its prefix, the remote's https:// address, the

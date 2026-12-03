@@ -193,8 +193,12 @@ type Bus struct {
 	upstream     ports.Upstream
 	mountRefused map[string]string
 	held         map[string]ports.Mount
-	listed       map[string]map[string]int
-	mountSaid    map[string]map[string]bool
+	// forwards are the messages each mount carried that wait for an answer,
+	// by prefix and the remote's id for them (forward.go). They live in
+	// memory only: after a restart a late answer answers nothing.
+	forwards  map[string]map[string]*forwarded
+	listed    map[string]map[string]int
+	mountSaid map[string]map[string]bool
 	// staging is the undo log of the management write in progress (commit.go).
 	staging *staged
 	// creds is the face's credential index, bound at start (credentials.go).
@@ -1502,20 +1506,31 @@ type sendOpts struct {
 }
 
 func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
+	sent, out, err := b.sendHere(e, o)
+	if err != nil || out == nil {
+		return sent, err
+	}
+	return b.forward(sent, out)
+}
+
+// sendHere is send up to the network: everything decided and done with b.mu
+// held. A message to a mounted name comes back with what to forward, which
+// send does after the lock is let go (forward.go).
+func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *outbound, error) {
 	answering, onBehalf := o.answering, o.onBehalf
 	to, err := canon(e.To)
 	if err != nil {
-		return protocol.Envelope{}, err
+		return protocol.Envelope{}, nil, err
 	}
 	from, err := canon(e.From)
 	if err != nil {
-		return protocol.Envelope{}, err
+		return protocol.Envelope{}, nil, err
 	}
 	b.mu.Lock()
 	defer b.unlock()
 	if o.guard != nil {
 		if err := o.guard(); err != nil {
-			return protocol.Envelope{}, err
+			return protocol.Envelope{}, nil, err
 		}
 	}
 	var rec protocol.Record
@@ -1531,12 +1546,12 @@ func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
 		// An answer is a send, so the asker's Allow governs it; say so, since the
 		// answerer did nothing but answer (docs/02-access.md#answers).
 		if onBehalf != "" && e.Re != "" && errors.Is(err, ErrNotAllow) {
-			return protocol.Envelope{}, fmt.Errorf("#bus may not answer %s on %s's behalf: a redirected answer goes only where the asker may send: %w", to, onBehalf, ErrNotAllow)
+			return protocol.Envelope{}, nil, fmt.Errorf("#bus may not answer %s on %s's behalf: a redirected answer goes only where the asker may send: %w", to, onBehalf, ErrNotAllow)
 		}
 		if e.Re != "" && errors.Is(err, ErrNotAllow) {
-			return protocol.Envelope{}, fmt.Errorf("%s may not answer %s: an answer needs the receiver's Allow to name the answerer; only #bus answers any asker, and only on the asker's own route: %w", from, to, ErrNotAllow)
+			return protocol.Envelope{}, nil, fmt.Errorf("%s may not answer %s: an answer needs the receiver's Allow to name the answerer; only #bus answers any asker, and only on the asker's own route: %w", from, to, ErrNotAllow)
 		}
-		return protocol.Envelope{}, err
+		return protocol.Envelope{}, nil, err
 	}
 	// An answer that cannot be routed is the requester's problem to hear
 	// about now. Registered, not live: the name owns a queue whether or not
@@ -1544,28 +1559,28 @@ func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
 	if e.ReplyTo != nil {
 		back, err := canon(e.ReplyTo.Name)
 		if err != nil {
-			return protocol.Envelope{}, fmt.Errorf("reply-to: %w", err)
+			return protocol.Envelope{}, nil, fmt.Errorf("reply-to: %w", err)
 		}
 		if _, known := b.entity(back); !known {
-			return protocol.Envelope{}, fmt.Errorf("no such reply address: %s (%w)", back, ErrUnknown)
+			return protocol.Envelope{}, nil, fmt.Errorf("no such reply address: %s (%w)", back, ErrUnknown)
 		}
 		e.ReplyTo = &protocol.ReplyTo{Name: back, Topic: e.ReplyTo.Topic, Tag: e.ReplyTo.Tag}
 	}
 	// Receipts are a closed set: a caller decides whether a message is an
 	// answer by looking at this field, so a third value would read as one.
 	if e.Receipt != "" && e.Receipt != protocol.ReceiptAck && e.Receipt != protocol.ReceiptDone {
-		return protocol.Envelope{}, fmt.Errorf("%w, not %q", ErrReceipt, e.Receipt)
+		return protocol.Envelope{}, nil, fmt.Errorf("%w, not %q", ErrReceipt, e.Receipt)
 	}
 	// Asks are a closed set too, and carry nothing: what is asked is the
 	// field, never text an agent would have to recognise in its input.
 	if e.Ask != "" {
 		switch {
 		case e.Ask != protocol.AskStatus && e.Ask != protocol.AskHelp && e.Ask != protocol.AskMCP && e.Ask != protocol.AskHelpConfig && e.Ask != protocol.AskHelpSecret && e.Ask != protocol.AskHelpJSON && e.Ask != protocol.AskImage:
-			return protocol.Envelope{}, fmt.Errorf("%w, not %q", ErrAsk, e.Ask)
+			return protocol.Envelope{}, nil, fmt.Errorf("%w, not %q", ErrAsk, e.Ask)
 		case e.Body != "":
-			return protocol.Envelope{}, fmt.Errorf("%w: this one has a body", ErrAsk)
+			return protocol.Envelope{}, nil, fmt.Errorf("%w: this one has a body", ErrAsk)
 		case e.Receipt != "":
-			return protocol.Envelope{}, fmt.Errorf("%w: this one is a receipt", ErrAsk)
+			return protocol.Envelope{}, nil, fmt.Errorf("%w: this one is a receipt", ErrAsk)
 		}
 	}
 	e.To, e.From = to, from
@@ -1587,7 +1602,7 @@ func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
 		// Counted, not echoed: the error log keeps its lines whole, so it
 		// carries no text a caller can make as long as it likes.
 		b.warnRepeated("%s sent to %s stating %d roles: refused, a sender states no roles", from, to, len(e.Roles))
-		return protocol.Envelope{}, fmt.Errorf("%w: a sender states no roles; the daemon works them out", ErrKind)
+		return protocol.Envelope{}, nil, fmt.Errorf("%w: a sender states no roles; the daemon works them out", ErrKind)
 	}
 	// A scheduled firing is the creator's message sent by #bus: it carries the
 	// roles the creator holds on the target now, worked out at this firing like
@@ -1601,7 +1616,7 @@ func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
 	e.At = time.Now()
 	d, err := life(rec.TTL, e.TTL)
 	if err != nil {
-		return protocol.Envelope{}, err
+		return protocol.Envelope{}, nil, err
 	}
 	e.Expires = time.Time{}
 	if d > 0 {
@@ -1617,7 +1632,7 @@ func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
 	if e.Wait != "" {
 		w, err := time.ParseDuration(e.Wait)
 		if err != nil || w <= 0 {
-			return protocol.Envelope{}, fmt.Errorf("%w, not %q", ErrWait, e.Wait)
+			return protocol.Envelope{}, nil, fmt.Errorf("%w, not %q", ErrWait, e.Wait)
 		}
 		e.Deadline = e.At.Add(w)
 	}
@@ -1626,13 +1641,24 @@ func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
 	// agent or queue with a route passes the message on.
 	// One send is one entry in the envelope feed, however many steps and
 	// copies it becomes.
+	// A mounted name is the remote's: a message its caller sends it goes
+	// there, once the lock is let go, and is never queued here. A copy or a
+	// message #bus sends on someone's behalf is not its caller's own, and
+	// deliver refuses it (Plans/R1.0-Release/federation.md#one-way-first).
+	if mountPrefix(rec.Name) != "" && answering == "" && onBehalf == "" {
+		out, err := b.outbound(rec, e)
+		if err != nil {
+			return protocol.Envelope{}, nil, err
+		}
+		return e, out, nil
+	}
 	b.fanouts = 0
 	if err := b.route(rec, e); err != nil {
-		return protocol.Envelope{}, err
+		return protocol.Envelope{}, nil, err
 	}
 	b.reserve(e)
 	b.note(e)
-	return e, nil
+	return e, nil, nil
 }
 
 // route puts e into rec: into its inbox, or — for an 👾 or 📮 with a
@@ -1728,6 +1754,12 @@ func (b *Bus) actor(name string) bool {
 // obeys the receiver's bound and overflow exactly as a send does.
 // Caller holds the lock.
 func (b *Bus) deliver(rec protocol.Record, in *inbox, e protocol.Envelope) error {
+	// A mounted name keeps no inbox here: only its caller's own send reaches
+	// it, and that goes to the remote (sendHere). A copy, a route or a
+	// message #bus sends on someone's behalf stops at this door.
+	if mountPrefix(rec.Name) != "" {
+		return fmt.Errorf("%w: %s is a mounted name: only a message its caller sends goes through the mount", ErrKind, rec.Name)
+	}
 	// A waiter was admitted when it began to wait, and is handed the message
 	// as admitted (docs/constitution.md#authority-at-the-door).
 	// A waiter that asked for this topic and tag is served ahead of the

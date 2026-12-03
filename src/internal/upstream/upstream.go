@@ -8,8 +8,10 @@ package upstream
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +41,19 @@ const probePath = "/ls"
 // mount sets its own (ports.Mount.MaxBytes).
 const maxListing = 8 << 20
 
+// sendPath and consumePath are where a forward goes and where its answers
+// are read: the remote's own send, and its consume of the mount user's own
+// inbox.
+const (
+	sendPath    = "/send"
+	consumePath = "/consume"
+)
+
+// maxAnswer bounds what one read of an answer, or of a send's acceptance,
+// takes of the remote: a message is at most 1 MiB of JSON
+// (docs/09-daemon-api.md), and its envelope rides on top.
+const maxAnswer = 2 << 20
+
 // Options tunes an Upstream; a zero field takes its default.
 type Options struct {
 	// Roots decide a mount with no pin; nil is the system's.
@@ -57,6 +72,15 @@ type Options struct {
 	// (core's MountListed). It is called from the mount's own goroutine,
 	// holding no lock of the upstream's; nil drops listings.
 	Listed func(ports.Mount, []ports.Listed)
+	// Answered takes each message read from the mount user's remote inbox
+	// under the mount's tag (core's MountAnswered), once every forward that
+	// was in flight when it was read has been accepted. It is called from the
+	// mount's own goroutine, holding no lock of the upstream's; nil drops
+	// them.
+	Answered func(ports.Mount, ports.Answer)
+	// Poll is how long one read of a mount's answers waits on the remote:
+	// 25s.
+	Poll time.Duration
 }
 
 // Upstream is the adapter. Its zero value is not usable; call New.
@@ -70,13 +94,23 @@ type Upstream struct {
 
 type link struct {
 	m ports.Mount
-	// probe is the URL a probe asks, built from the mount's parsed address,
-	// and hostport the one address its connection may reach; probe is nil
-	// for an address that does not parse, which is never dialled.
-	probe    *url.URL
-	hostport string
-	tls      *tls.Config
-	timeout  time.Duration
+	// probe is the URL a probe asks, built from the mount's parsed address
+	// like send and consume, and hostport the one address its connection
+	// may reach; probe is nil for an address that does not parse, which is
+	// never dialled.
+	probe, send, consume *url.URL
+	hostport             string
+	// tag marks every message this mount forwards, and is the one tag its
+	// answers are read under, so the mount user's other messages stay on the
+	// remote. It is 128 random bits, new for each mount held, and goes
+	// nowhere but the remote: no journal line or error carries it.
+	tag string
+	// flight is held shared by each forward until the remote's id for it
+	// is recorded, and taken alone, for a moment, before an answer is
+	// handed on: an answer never overtakes the acceptance of its question.
+	flight  sync.RWMutex
+	tls     *tls.Config
+	timeout time.Duration
 	// life ends when the mount is no longer held, and a dial in progress
 	// ends with it.
 	life   context.Context
@@ -122,6 +156,8 @@ const (
 	failProtocol failure = "protocol"
 	failTimeout  failure = "timeout"
 	failListing  failure = "listing"
+	failNotHeld  failure = "not held"
+	failOffline  failure = "offline"
 )
 
 // why is the category of a failed round trip: the dial's own, a timeout, or
@@ -142,9 +178,9 @@ func timedOut(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
 
-// target is the probe URL and the one host:port of a mount's address. Core
-// holds only an address its rule allows (core.mountURL); anything else is
-// refused here too, and never dialled.
+// target is the mount's address as a URL and its one host:port. Core holds
+// only an address its rule allows (core.mountURL); anything else is refused
+// here too, and never dialled.
 func target(addr string) (*url.URL, string, error) {
 	u, err := url.Parse(addr)
 	if err != nil || u.Opaque != "" || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(addr, "?#") || !ascii(u.Hostname()) || strings.Contains(u.Hostname(), "%") {
@@ -154,7 +190,7 @@ func target(addr string) (*url.URL, string, error) {
 	if port == "" {
 		port = "443"
 	}
-	return u.JoinPath(probePath), net.JoinHostPort(u.Hostname(), port), nil
+	return u, net.JoinHostPort(u.Hostname(), port), nil
 }
 
 // ascii says whether a host is written as the transport dials it: net/http
@@ -243,6 +279,9 @@ func New(o Options) *Upstream {
 	if o.Timeout <= 0 {
 		o.Timeout = 10 * time.Second
 	}
+	if o.Poll <= 0 {
+		o.Poll = 25 * time.Second
+	}
 	return &Upstream{opt: o, links: map[string]*link{}}
 }
 
@@ -297,10 +336,11 @@ func (u *Upstream) Close() {
 }
 
 func (u *Upstream) start(m ports.Mount) *link {
-	l := &link{m: m, timeout: u.opt.Timeout}
+	l := &link{m: m, timeout: u.opt.Timeout, tag: newTag()}
 	l.life, l.cancel = context.WithCancel(context.Background())
-	if probe, hostport, err := target(m.Addr); err == nil {
-		l.probe, l.hostport = probe, hostport
+	if base, hostport, err := target(m.Addr); err == nil {
+		l.probe, l.send, l.consume = base.JoinPath(probePath), base.JoinPath(sendPath), base.JoinPath(consumePath)
+		l.hostport = hostport
 	}
 	// The pin, or the roots, decide in the handshake, before a byte of the
 	// request is written (tlsdir.ClientConfig); h2 is the only protocol
@@ -320,12 +360,25 @@ func (u *Upstream) start(m ports.Mount) *link {
 		// goes silent is found by a ping rather than by the OS.
 		HTTP2: &http.HTTP2Config{SendPingTimeout: u.opt.Timeout, PingTimeout: u.opt.Timeout},
 	}
-	u.done.Add(1)
+	u.done.Add(2)
 	go func() {
 		defer u.done.Done()
 		u.run(l)
 	}()
+	go func() {
+		defer u.done.Done()
+		u.answers(l)
+	}()
 	return l
+}
+
+// newTag is a mount's tag: 128 bits from the system's random source.
+func newTag() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic("upstream: no random source: " + err.Error())
+	}
+	return hex.EncodeToString(b)
 }
 
 // run probes a mount until it is stopped: every Every while it answers, and
@@ -434,6 +487,166 @@ func (u *Upstream) probe(ctx context.Context, l *link) ([]ports.Listed, failure)
 		}
 	}
 	return out, ""
+}
+
+// sent is what a forward tells the remote: the remote name, the body or
+// ask, the caller's topic, the mount's own tag, the caller's ttl and the
+// wait the remote has. The remote's daemon sets the sender, the mount's
+// user; nothing names the local caller or its message.
+type sent struct {
+	To    string `json:"to"`
+	Body  string `json:"body,omitempty"`
+	Topic string `json:"topic,omitempty"`
+	Tag   string `json:"tag"`
+	Ask   string `json:"ask,omitempty"`
+	TTL   string `json:"ttl,omitempty"`
+	Wait  string `json:"wait,omitempty"`
+}
+
+// Forward sends one message to a held mount's remote as its user
+// (ports.Upstream). A mount that is not held as m, or whose connection is
+// down, fails at once, and nothing is dialled for it. It is one round trip,
+// bounded by ctx and the probe timeout; a refusal is the remote's status
+// alone, in this daemon's words.
+func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(id string)) error {
+	u.mu.Lock()
+	l := u.links[m.Prefix]
+	u.mu.Unlock()
+	if l == nil || l.m != m || l.send == nil {
+		return failNotHeld
+	}
+	if !l.online.Load() {
+		return failOffline
+	}
+	l.flight.RLock()
+	defer l.flight.RUnlock()
+	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout)
+	defer cancel()
+	msg := sent{To: out.To, Body: out.Body, Topic: out.Topic, Tag: l.tag, Ask: out.Ask, TTL: out.TTL}
+	if out.Wait > 0 {
+		msg.Wait = out.Wait.String()
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return failProtocol
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.send.String(), bytes.NewReader(raw))
+	if err != nil {
+		return failAddress
+	}
+	req.Header.Set(HeaderToken, l.m.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := l.rt.RoundTrip(req)
+	if err != nil {
+		return why(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return failure(fmt.Sprintf("the remote answered http %d", resp.StatusCode))
+	}
+	var took struct {
+		ID string `json:"message_id"`
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	if err != nil {
+		return why(err)
+	}
+	if json.Unmarshal(body, &took) != nil || took.ID == "" {
+		return failProtocol
+	}
+	accepted(took.ID)
+	return nil
+}
+
+// answers reads the mount user's remote inbox under the mount's tag while
+// the connection is up, and hands each message on to core, which decides
+// whether it answers anything. Messages without the tag are never read, so
+// they stay where they are. A failed read is journalled once for each new
+// reason, with its category alone, and tried again with backoff.
+func (u *Upstream) answers(l *link) {
+	ctx := l.life
+	if l.consume == nil {
+		return
+	}
+	wait, said := u.opt.MinWait, failure("")
+	for {
+		if !l.online.Load() {
+			if !sleep(ctx, u.opt.MinWait) {
+				return
+			}
+			continue
+		}
+		a, got, f := u.take(ctx, l)
+		if ctx.Err() != nil {
+			return
+		}
+		if f != "" {
+			if f != said {
+				u.report(ports.Warning, fmt.Sprintf("mount %s cannot read its answers: %s", l.m.Prefix, f))
+				said = f
+			}
+			if !sleep(ctx, wait) {
+				return
+			}
+			wait = backoff(wait, u.opt.MaxWait)
+			continue
+		}
+		wait, said = u.opt.MinWait, ""
+		if !got {
+			continue
+		}
+		l.flight.Lock()
+		//lint:ignore SA2001 the empty section is the barrier: every forward in flight has been accepted
+		l.flight.Unlock()
+		if u.opt.Answered != nil {
+			u.opt.Answered(l.m, a)
+		}
+	}
+}
+
+// answer is what a read takes of a message: the remote id it answers, its
+// body, its receipt and its ask. Nothing else the remote wrote is read.
+type answer struct {
+	Re      string `json:"re"`
+	Body    string `json:"body"`
+	Receipt string `json:"receipt"`
+	Ask     string `json:"ask"`
+}
+
+// take is one read of the mount user's own remote inbox, filtered by the
+// mount's tag: a message, nothing within the poll, or why it failed.
+func (u *Upstream) take(ctx context.Context, l *link) (ports.Answer, bool, failure) {
+	ctx, cancel := context.WithTimeout(ctx, u.opt.Poll+u.opt.Timeout)
+	defer cancel()
+	q := url.Values{"tag": {l.tag}, "wait": {u.opt.Poll.String()}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.consume.String()+"?"+q.Encode(), nil)
+	if err != nil {
+		return ports.Answer{}, false, failAddress
+	}
+	req.Header.Set(HeaderToken, l.m.Token)
+	resp, err := l.rt.RoundTrip(req)
+	if err != nil {
+		return ports.Answer{}, false, why(err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return ports.Answer{}, false, ""
+	case http.StatusOK:
+	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return ports.Answer{}, false, failure(fmt.Sprintf("http %d", resp.StatusCode))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	if err != nil {
+		return ports.Answer{}, false, why(err)
+	}
+	var a answer
+	if len(body) > maxAnswer || json.Unmarshal(body, &a) != nil {
+		return ports.Answer{}, false, failProtocol
+	}
+	return ports.Answer{Re: a.Re, Body: a.Body, Receipt: a.Receipt, Ask: a.Ask != ""}, true, ""
 }
 
 func (u *Upstream) report(sev ports.Severity, line string) {
