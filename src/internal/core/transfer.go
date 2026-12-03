@@ -67,9 +67,14 @@ func (b *Bus) ExportRecords(caller string, selection RecordSelection) (RecordBac
 	if !ok {
 		return out, nil, fmt.Errorf("record backups require a transactional store")
 	}
-	index := map[string]protocol.Record{}
+	// A mounted record is left out: its mount's listing brings it back, and
+	// an import refuses one (localName). The count goes to the journal.
+	index, mounted := map[string]protocol.Record{}, 0
 	for n, r := range b.records {
-		if n != DaemonAgent {
+		switch {
+		case strings.Contains(n, ":"):
+			mounted++
+		case n != DaemonAgent:
 			index[n] = r
 		}
 	}
@@ -146,6 +151,9 @@ func (b *Bus) ExportRecords(caller string, selection RecordSelection) (RecordBac
 		}
 		return a.Name < c.Name
 	})
+	if mounted > 0 {
+		b.report(ports.Warning, "the record export left out %d mounted records: their mounts' listings bring them back", mounted)
+	}
 	return out, names, nil
 }
 

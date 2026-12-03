@@ -270,3 +270,50 @@ func TestAMountedNameTakesNoLocalConfigurationSecretOrCredential(t *testing.T) {
 		t.Errorf("a credential for a mounted name is not refused: %v", err)
 	}
 }
+
+// M3: a record export leaves mounted records out, since the listing brings
+// them back, and the journal says how many; its import restores the mount
+// alone, and an import that carries a mounted record is still refused.
+func TestARecordExportLeavesMountedRecordsOut(t *testing.T) {
+	b, _, m, j := listedBus(t)
+	b.MountListed(m, remoteListing)
+	data, names, err := b.ExportRecords("boss", RecordSelection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if strings.Contains(n, ":") {
+			t.Errorf("the export names %s", n)
+		}
+	}
+	mountIn := false
+	for _, r := range data.Records {
+		if strings.Contains(r.Name, ":") {
+			t.Errorf("the export carries %s", r.Name)
+		}
+		mountIn = mountIn || r.Name == "mount/g"
+	}
+	if !mountIn {
+		t.Error("the export leaves out mount/g itself")
+	}
+	if !j.has("the record export left out 2 mounted records") {
+		t.Errorf("the journal does not say how many were left out: %q", j.lines)
+	}
+	target, _, _ := transferBus(t, "boss")
+	if _, err := target.ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err != nil {
+		t.Fatalf("the export does not import: %v", err)
+	}
+	if _, ok := target.records["mount/g"]; !ok {
+		t.Error("the import did not restore mount/g")
+	}
+	for name := range target.records {
+		if strings.Contains(name, ":") {
+			t.Errorf("the import created %s", name)
+		}
+	}
+	data.Records = append(data.Records, b.records["#g:mail@a"])
+	fresh, _, _ := transferBus(t, "boss")
+	if _, err := fresh.ImportRecords("boss", data, ImportChoices{KeepExisting: []string{"all"}}); err == nil {
+		t.Error("an import carrying a mounted record was accepted")
+	}
+}
