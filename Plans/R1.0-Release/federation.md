@@ -9,7 +9,7 @@
 
 - On the remote bus, its owner registers a user and gives out its token. The remote needs nothing new: the mount is one more session of that user.
 - On the local bus, a [mount record](#the-mount-record) owns a prefix, the remote address, and the token as its Secret. The prefix is a local alias the daemon Owner chooses, such as `realmo-prod`; one bus can hold many mounts, and the same remote can be mounted twice under different users and aliases. `g` below is an example.
-- A **proxy** keeps one outbound connection to the remote as that user, so a local bus behind a firewall or NAT works.
+- The [proxy](#the-proxy) keeps one outbound connection to the remote as that user, so a local bus behind a firewall or NAT works.
 - Remote access is the remote's existing ACL for that user. Locally, each mounted name is a local record with its own full [ACL](../../docs/02-access.md#acl), under the same rules as every other record; a local caller needs both the local grant and the remote user's access.
 - The proxy queries the remote live with a short cache for listing, help and answers; locally only each mounted record's ACL and alias are stored.
 
@@ -56,6 +56,12 @@ Local callers reach remote ones; remote callers never reach local ones ([RD201](
 - The other direction is a later step, and its form is the same mount set up on the remote ([RD201](DECISIONS.md#recorded-decisions)): the remote's Owner mounts this bus there, as a user registered here.
 - That mount needs an address of this bus that the remote can reach.
 - The earlier ideas, stand-ins registered on the remote and a mirrored mount over the same connection, are not planned.
+
+## The proxy
+
+- The proxy is a new module inside the daemon, behind its own [port](../../src/MODULES.md#the-rule), with one outbound connection per mount ([RD205](DECISIONS.md#recorded-decisions)).
+- Every mounted operation is answered within the call it belongs to: key-value, locks, listing and the instant "remote unreachable" answer. There is no second process to start, restart and secure.
+- **Process boundary, plan note:** the daemon makes outbound connections for the first time, only to the addresses its Owner mounts. The [process boundary](../../docs/08-processes.md#the-rule) and the [module map](../../src/MODULES.md#modules) say so when the proxy is built, not before.
 
 ## Chaining
 

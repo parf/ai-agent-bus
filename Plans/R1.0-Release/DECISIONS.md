@@ -2,6 +2,11 @@
 
 ## Recorded decisions
 
+- ✅ RD205 The federation proxy is a module inside the daemon, behind its own port, with one outbound connection per mount
+  - Date: 2026-12-02
+  - Settled by: owner
+  - Home: [the proxy](federation.md#the-proxy)
+
 - ✅ RD204 Only the daemon Owner creates a mount, a service record `mount/<prefix>`
   - Date: 2026-12-02
   - Settled by: owner
