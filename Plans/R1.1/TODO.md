@@ -79,8 +79,8 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - Acceptance and mutants: [admin MCP acceptance](admin-mcp.md#acceptance).
   - AM1a: the list is `src/internal/capabilities/capabilities.json`, checked both ways against the route inventory and the CLI's command table.
   - ☐ AM1b: the runner dispatches from one verb table, and both help surfaces are checked against it. Add the runner leg to the capability-list check.
-  - ☐ AM1c: every capability has a Web Face form and an MCP tool, and each `destructive` flag matches that form's danger zone. The runner-file form uses `read` and `write`, which the list leaves unexposed ([no secrets out](admin-mcp.md#acceptance)): that form either stays outside the list or the rule changes.
-  - ☐ AM1c packaging: with the first TypeScript import of the list, `src/build.sh` copies `capabilities.json` beside `VERSION` (`internal/capabilities/`), so a packaged Web Face and admin MCP find it.
+  - AM1c: the Web Face's admin forms and reads take their route or verb from the list, and a test fails on a capability it offers with no form, or a form outside the list. A destructive capability needs its danger zone's `danger=1`. The runner's `read` and `write` are Web-Face-only capabilities; `runner.install`, `credential.issue` and `mount.*` are MCP-only. The packaged tree carries the list beside `VERSION`.
+  - ☐ AM2: every capability `aiOffered` has an MCP tool, the last leg of the faces check.
   - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
 
 ## Web Face AI chat
@@ -92,7 +92,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, job progress, confirmation and runtime adapters.
   - S2.1 acceptance exercises the [whole-preview contract](streaming.md#ask-ai-job-progress) with the Claude transcript reader, durable owner-only jobs and reconnect without resubmission.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
-  - ☐ S3.2 After AM3, [Ask AI uses the admin MCP](admin-mcp.md#ask-ai-uses-it). AM1a's shared capability list is the sole source of proposal actions. Use the acceptance and mutants in the [Ask AI (T-73 S3.2) row](admin-mcp.md#acceptance).
+  - ☐ S3.2 After AM3, [Ask AI uses the admin MCP](admin-mcp.md#ask-ai-uses-it). AM1a's shared capability list is the sole source of proposal actions. Proposals draw only from capabilities `aiOffered` (Go `Capability.AIOffered`, TS `aiOffered`): a Web-Face-only one, such as reading the host's files, is never proposed, even though the Web Face executes proposals. Use the acceptance and mutants in the [Ask AI (T-73 S3.2) row](admin-mcp.md#acceptance).
   - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-preview contract](streaming.md#ask-ai-job-progress) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
