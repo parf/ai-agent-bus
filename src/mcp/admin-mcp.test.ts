@@ -8,7 +8,7 @@ import { Daemon } from "../web/daemon.ts";
 import { adminConfig, daemonAddress, demandsToken, IDLE_SECONDS, makeAdminHandler, MAX_BODY, PATH, readTools, serveOptions, SHARED_SOCKET, toolName } from "./admin-mcp.ts";
 
 const PEOPLE: Record<string, string> = { "alice-token": "alice@test", "bob-token": "bob@test" };
-type Seen = { method: string; path: string; token: string | null; query: string };
+type Seen = { method: string; path: string; token: string | null; query: string; body?: any };
 const seen: Seen[] = [];
 let consumeAnswer: { from: string; body: string } | undefined;
 const sent: { to: string; body: string; ask?: string }[] = [];
@@ -18,7 +18,8 @@ const fake = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     const token = req.headers.get("x-agent-bus-token");
-    seen.push({ method: req.method, path: url.pathname, token, query: url.search });
+    const text = req.method === "POST" ? await req.text() : "";
+    seen.push({ method: req.method, path: url.pathname, token, query: url.search, ...(text ? { body: JSON.parse(text) } : {}) });
     const who = token ? PEOPLE[token] : undefined;
     if (!who) return Response.json({ error: "bad token" }, { status: 401 });
     if (url.pathname === "/status") return Response.json({ you: who });
@@ -29,7 +30,7 @@ const fake = Bun.serve({
       return Response.json({ name, kind: name.startsWith("#") ? "agent" : "queue", seen_by: who });
     }
     if (url.pathname === "/send") {
-      const b = await req.json() as { to: string; body: string; ask?: string; tag: string; topic: string };
+      const b = JSON.parse(text) as { to: string; body: string; ask?: string; tag: string; topic: string };
       sent.push(b);
       consumeAnswer = { from: b.to, body: `${b.ask ? `ask ${b.ask}` : b.body} answered for ${who}` };
       return Response.json({ id: "1" });
@@ -38,6 +39,9 @@ const fake = Bun.serve({
       const a = consumeAnswer; consumeAnswer = undefined;
       return a ? Response.json(a) : new Response("", { status: 200 });
     }
+    if (url.pathname === "/token") return Response.json({ name: JSON.parse(text).name, token: "issued-fixture-token" });
+    if (url.pathname === "/secret") return Response.json({ name: JSON.parse(text).name, set: true });
+    if (req.method === "POST") return new Response("", { status: 200 });
     return Response.json({ error: "no such route" }, { status: 404 });
   },
 });
@@ -62,14 +66,18 @@ const call = (name: string, args: Record<string, string>, token: string, headers
   rpc("tools/call", { name, arguments: args }, { token, headers });
 const toolsAfter = (from: number) => seen.slice(from).filter(s => s.path !== "/status");
 
-test("every read capability an AI may be offered is a tool, and every tool is one", async () => {
-  const want = capabilities.filter(c => aiOffered(c) && (c.route?.startsWith("GET ") || c.id === "runner.status")).map(c => toolName(c.id)).sort();
+test("every capability an AI may be offered is a tool, and every tool is one", async () => {
+  // The faces leg's MCP half (capabilities.go): no capability the MCP face offers lacks its tool.
+  const want = capabilities.filter(c => aiOffered(c)).map(c => toolName(c.id)).sort();
   const listed = (await result(await rpc("tools/list", {}, { token: "alice-token" }))).tools as { name: string; inputSchema: any }[];
   expect(listed.map(t => t.name).sort()).toEqual(want);
-  expect(want).toContain("record_lookup");
-  expect(want).toContain("runner_status");
-  // Each takes the route's own query parameters as strings, and invents no field.
-  for (const t of listed) expect(t.inputSchema).toEqual({ type: "object", additionalProperties: { type: "string" } });
+  for (const name of ["record_lookup", "runner_status", "record_deactivate", "credential_issue", "agent_stop", "mount_token"]) expect(want).toContain(name);
+  // Each takes its route's own query parameters or body, or a runner's words, and invents no field.
+  for (const t of listed) {
+    const c = capabilities.find(x => toolName(x.id) === t.name)!;
+    const body = c.route && !c.route.startsWith("GET ");
+    expect(t.inputSchema, t.name).toEqual(body ? { type: "object" } : { type: "object", additionalProperties: { type: "string" } });
+  }
   // Nothing that only the Web Face offers, and nothing that changes the bus.
   for (const t of readTools()) expect(t.capability.route?.startsWith("GET ") || t.capability.verb === "status").toBe(true);
   expect(readTools().some(t => t.capability.verb === "read")).toBe(false);
@@ -228,4 +236,99 @@ test("a body over the daemon's own limit is refused, and a body that stops arriv
   const r = await quick(new Request(ORIGIN + PATH, { method: "POST", body: stalled, duplex: "half", headers: { host: "127.0.0.1:6782", authorization: "Bearer alice-token", "content-type": "application/json", accept: "application/json, text/event-stream" } } as RequestInit));
   expect(r.status).toBe(408);
   expect(Date.now() - started).toBeLessThan(3000);
+});
+
+// ---- AM3: the change tools ----
+
+const posts = (from: number, path?: string) => seen.slice(from).filter(s => s.method === "POST" && s.path !== "/send" && (!path || s.path === path));
+
+test("a destructive change needs its target's name repeated exactly, and confirm never reaches the daemon", async () => {
+  for (const confirm of [undefined, "", "Q@test", "q@test ", "other@test"]) {
+    const from = seen.length;
+    const r = await result(await call("record_remove", { name: "q@test", ...(confirm === undefined ? {} : { confirm }) }, "alice-token"));
+    expect(r.isError, `${confirm}`).toBe(true);
+    expect(r.content[0].text).toContain("repeat the target's name in confirm; nothing was changed");
+    expect(posts(from), `${confirm}`).toEqual([]);
+  }
+  const from = seen.length;
+  const ok = await result(await call("record_remove", { name: "q@test", confirm: "q@test" }, "alice-token"));
+  expect(ok.isError).toBeUndefined();
+  expect(posts(from)).toEqual([{ method: "POST", path: "/unregister", token: "alice-token", query: "", body: { name: "q@test" } }]);
+});
+
+test("a destructive runner verb repeats its target too, and goes only to a runner", async () => {
+  const sends = sent.length;
+  expect((await result(await call("agent_stop", { runner: "#runner/alice@test", args: "hello" }, "alice-token"))).isError).toBe(true);
+  expect((await result(await call("agent_stop", { runner: "#ai@test", args: "hello", confirm: "hello" }, "alice-token"))).content[0].text).toContain("is not a runner; nothing was sent");
+  expect(sent.slice(sends)).toEqual([]);
+  const r = await result(await call("agent_stop", { runner: "#runner/alice@test", args: "hello", confirm: "hello" }, "alice-token"));
+  expect(r.content[0].text).toBe("stop hello answered for alice@test");
+  expect(sent.slice(sends)).toMatchObject([{ to: "#runner/alice@test", body: "stop hello" }]);
+});
+
+test("a plain change cannot carry a destructive sibling's mark, and a state change cannot carry the other state", async () => {
+  for (const [tool, args] of [["record_save", { name: "q@test", status: "inactive" }], ["record_save", { name: "q@test", owner: "bob" }], ["user_reactivate", { name: "bob", status: "inactive" }], ["record_transfer", { name: "q@test", confirm: "q@test" }]] as const) {
+    const from = seen.length;
+    const r = await result(await call(tool, args as Record<string, string>, "alice-token"));
+    expect(r.isError, `${tool} ${JSON.stringify(args)}`).toBe(true);
+    expect(r.content[0].text).toContain("nothing was changed");
+    expect(posts(from)).toEqual([]);
+  }
+  const from = seen.length;
+  await result(await call("record_deactivate", { name: "q@test", confirm: "q@test" }, "alice-token"));
+  expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "inactive" }]);
+});
+
+test("a token is issued into the answer, and a Secret goes in but never comes back", async () => {
+  const issued = await result(await call("credential_issue", { name: "#helper@test" }, "alice-token"));
+  expect(issued.isError).toBeUndefined();
+  expect(JSON.parse(issued.content[0].text)).toEqual({ name: "#helper@test", token: "issued-fixture-token" });
+  const value = "fixture-secret-value-7f3a";
+  const from = seen.length;
+  const set = await result(await call("record_secret", { name: "#helper@test", secret: value }, "alice-token"));
+  expect(set.isError).toBeUndefined();
+  expect(posts(from, "/secret").map(p => p.body)).toEqual([{ name: "#helper@test", secret: value }]);
+  expect(JSON.stringify(set)).not.toContain(value);
+});
+
+test("the host's files are never a tool", async () => {
+  const names = ((await result(await rpc("tools/list", {}, { token: "alice-token" }))).tools as { name: string }[]).map(t => t.name);
+  for (const name of ["runner_read", "runner_write"]) expect(names).not.toContain(name);
+});
+
+test("each change both faces offer reaches the same operation with the same body, or both refuse it", async () => {
+  // The Web Face's own perform and verbCall. Named through a variable so this
+  // package's typecheck, which has no JSX, does not follow it into the face's pages.
+  const face = "../web/capabilities.ts";
+  const { perform, verbCall, DANGER_FIELD } = await import(face) as typeof import("../web/capability-list.ts") & {
+    perform: (ctx: unknown, id: string, o: { body?: unknown }) => Promise<unknown>;
+    verbCall: (ctx: unknown, id: string, args: string) => string;
+    DANGER_FIELD: string;
+  };
+  const both = capabilities.filter(c => aiOffered(c) && c.faces === undefined && !(c.route?.startsWith("GET ")) && c.id !== "runner.status");
+  expect(both.length).toBeGreaterThan(20);
+  for (const c of both) {
+    const required = Object.fromEntries(Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => [k, "someone"]));
+    const bodies: Record<string, unknown>[] = [{ name: "hello", ...required }];
+    // Every sibling's mark, which this capability must refuse in both faces.
+    for (const sib of capabilities.filter(x => x.route && x.route === c.route && x.id !== c.id && x.marks)) {
+      for (const [k, v] of Object.entries(sib.marks!)) if (!(c.marks && k in c.marks)) bodies.push({ name: "hello", ...required, [k]: v ?? "someone" });
+    }
+    for (const body of c.route ? bodies : [{}]) {
+      const web: string[] = [];
+      const ctx = { f: (k: string) => (k === DANGER_FIELD && c.destructive ? "1" : ""), bus: async (m: string, p: string, o: { body?: unknown }) => { web.push(`${m} ${p} ${JSON.stringify(o.body)}`); return {}; } } as any;
+      let webSent: string | undefined;
+      try {
+        if (c.route) { await perform(ctx, c.id, { body }); webSent = web[0]; }
+        else webSent = verbCall(ctx, c.id, "hello");
+      } catch { webSent = undefined; }
+      const from = seen.length, sends = sent.length;
+      const args = c.route ? { ...body, ...(c.destructive ? { confirm: "hello" } : {}) } : { runner: "#runner/alice@test", args: "hello", ...(c.destructive ? { confirm: "hello" } : {}) };
+      const r = await result(await call(toolName(c.id), args as Record<string, string>, "alice-token"));
+      const mcpSent = c.route
+        ? posts(from).map(p => `${p.method} ${p.path} ${JSON.stringify(p.body)}`)[0]
+        : sent.slice(sends).map(s => s.body)[0];
+      expect(mcpSent ?? "refused", `${c.id} ${JSON.stringify(body)}: ${r.content[0].text}`).toBe(webSent ?? "refused");
+    }
+  }
 });

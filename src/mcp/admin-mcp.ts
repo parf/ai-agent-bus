@@ -1,7 +1,9 @@
 // The admin MCP (Plans/R1.1/admin-mcp.md): a person's AI client administers
 // the bus over MCP's Streamable HTTP transport, with that person's bus token
 // and exactly their rights. Its tools come from the capability list; this file
-// adds no admin action of its own.
+// adds no admin action of its own. A destructive change needs its target's
+// name repeated; a change carries its capability's marks (withMarks), as the
+// Web Face's forms do.
 //
 // Authority: every request carries the caller's token in its Authorization
 // header. The token is checked with the daemon before any MCP message is read,
@@ -12,7 +14,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { aiOffered, capabilities, type Capability } from "../web/capability-list.ts";
+import { aiOffered, capabilities, MarkRefused, withMarks, type Capability } from "../web/capability-list.ts";
 import { callAgent, isRunner } from "../web/agent-call.ts";
 import { Daemon, Refusal, type CallOptions } from "../web/daemon.ts";
 import { version } from "./version.ts";
@@ -33,28 +35,81 @@ export const BODY_MS = 10_000;
 
 type Bus = <T = any>(method: string, path: string, o?: Omit<CallOptions, "cred">) => Promise<T>;
 
-/** A read tool: one GET capability, or a runner's status, offered to an AI. */
-export type Tool = { name: string; capability: Capability; description: string };
+/** A tool: one capability offered to an AI, a read or a change. */
+export type Tool = { name: string; capability: Capability; description: string; change: boolean };
 
 export const toolName = (id: string) => id.replace(/\./g, "_");
 
-/** The read tools: every capability an AI may be offered that reads. The
- *  change tools come with AM3. */
+const reads = (c: Capability) => c.route?.startsWith("GET ") || c.id === "runner.status";
+
+/** The read tools: every capability an AI may be offered that reads. */
 export function readTools(list: readonly Capability[] = capabilities): Tool[] {
-  return list.filter(c => aiOffered(c) && (c.route?.startsWith("GET ") || c.id === "runner.status")).map(c => ({
+  return list.filter(c => aiOffered(c) && reads(c)).map(c => ({
     name: toolName(c.id),
     capability: c,
+    change: false,
     description: c.route
       ? `The daemon's ${c.route}, as the caller. Arguments are that route's query parameters, by name (docs/09-daemon-api.md#every-route-and-its-class). Answers the daemon's JSON.`
       : `A runner's ${c.verb}, as the caller. Argument: runner, the runner's bus name. Answers the runner's reply.`,
   }));
 }
 
+/** A destructive change names its target twice: confirm repeats it. */
+const CONFIRM = "confirm";
+
+/** The change tools: every other capability an AI may be offered. */
+export function changeTools(list: readonly Capability[] = capabilities): Tool[] {
+  return list.filter(c => aiOffered(c) && !reads(c)).map(c => {
+    const recheck = c.destructive ? ` Destructive: ${CONFIRM} must repeat the target's name exactly (${c.route ? "the body's name" : "the first word of args"}), or nothing changes.` : "";
+    return {
+      name: toolName(c.id),
+      capability: c,
+      change: true,
+      description: (c.route
+        ? `The daemon's ${c.route}, as the caller. Arguments are that route's JSON body, by name (docs/09-daemon-api.md#every-route-and-its-class). Answers the daemon's JSON.`
+        : `A runner's ${c.verb}, as the caller. Arguments: runner, the runner's bus name, and args, the words after ${c.verb}. Answers the runner's reply.`) + recheck,
+    };
+  });
+}
+
+/** Every tool the admin MCP offers. */
+export const adminTools = (list: readonly Capability[] = capabilities) => [...readTools(list), ...changeTools(list)];
+
 /** Any string properties, no fields of its own: a route's existing query
- *  parameters pass through as they are. */
-const inputSchema = { type: "object" as const, additionalProperties: { type: "string" } };
+ *  parameters, or a runner verb's runner and args, pass through as they are. */
+const stringArgs = { type: "object" as const, additionalProperties: { type: "string" } };
+/** A change route's arguments are its existing JSON body, whatever its values. */
+const bodyArgs = { type: "object" as const };
+export const inputSchemaOf = (t: Tool) => t.change && t.capability.route ? bodyArgs : stringArgs;
+
+async function runChange(bus: Bus, tool: Tool, args: Record<string, unknown>) {
+  const c = tool.capability;
+  const { [CONFIRM]: confirm, ...rest } = args ?? {};
+  try {
+    if (c.route) {
+      if (c.destructive && (typeof confirm !== "string" || !confirm || confirm !== rest.name)) return failure(`${tool.name} is destructive: repeat the target's name in ${CONFIRM}; nothing was changed`);
+      const [method, path] = c.route.split(" ");
+      const answered = await bus(method!, path!, { body: withMarks(c, rest), timeoutMs: DAEMON_WAIT_MS });
+      return answer(answered === undefined ? "done" : JSON.stringify(answered, null, 2));
+    }
+    const { runner: named, args: words = "" } = rest;
+    if (typeof named !== "string" || typeof words !== "string") return failure("arguments runner and args must be strings");
+    if (c.destructive && (typeof confirm !== "string" || !confirm || confirm !== words.trim().split(/\s+/)[0])) return failure(`${tool.name} is destructive: repeat the target's name in ${CONFIRM}; nothing was changed`);
+    // A verb goes as a body, so only to a runner: to any other agent it is work.
+    const runner = await runnerNamed(bus, named);
+    if (typeof runner !== "string") return runner;
+    const r = await callAgent(bus, runner, words.trim() ? `${c.verb} ${words.trim()}` : c.verb!, DAEMON_WAIT_MS);
+    if (r.kind === "answer") return answer(r.body);
+    if (r.kind === "done") return answer("done");
+    return failure(r.kind === "lost" ? r.why : `${runner} did not answer in ${DAEMON_WAIT_MS / 1000} s; it may still be working: ask runner_status`);
+  } catch (e) {
+    if (e instanceof MarkRefused) return failure(`${e.message}; nothing was changed`);
+    return failure(e instanceof Refusal ? `the daemon refused: ${e.status} ${e.detail}` : "the daemon did not answer");
+  }
+}
 
 async function runTool(bus: Bus, tool: Tool, args: Record<string, unknown>) {
+  if (tool.change) return runChange(bus, tool, args);
   const strings: Record<string, string> = {};
   for (const [k, v] of Object.entries(args ?? {})) {
     if (typeof v !== "string") return failure(`argument ${k} must be a string`);
@@ -91,7 +146,7 @@ const failure = (text: string) => ({ content: [{ type: "text" as const, text }],
 function mcpServer(bus: Bus, tools: Tool[]): Server {
   const server = new Server({ name: "agent-bus-admin", version }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema })),
+    tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: inputSchemaOf(t) })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async req => {
     const tool = tools.find(t => t.name === req.params.name);
@@ -150,7 +205,7 @@ async function readBody(req: Request, ms: number): Promise<unknown> {
 }
 
 /** The admin MCP's request handler, for one daemon and the address it is bound to. */
-export function makeAdminHandler(daemon: Daemon, bound: { hostname: string; port: number }, tools: Tool[] = readTools(), bodyMs = BODY_MS) {
+export function makeAdminHandler(daemon: Daemon, bound: { hostname: string; port: number }, tools: Tool[] = adminTools(), bodyMs = BODY_MS) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname !== PATH) return refuse(404, `the admin MCP answers at ${PATH}`);
