@@ -16,8 +16,9 @@ import (
 // (Plans/R1.0-Release/federation.md, A1 and A3).
 
 type fakeUpstream struct {
-	mu    sync.Mutex
-	holds [][]ports.Mount
+	mu     sync.Mutex
+	holds  [][]ports.Mount
+	online map[string]bool
 }
 
 func (f *fakeUpstream) Hold(ms []ports.Mount) {
@@ -26,7 +27,23 @@ func (f *fakeUpstream) Hold(ms []ports.Mount) {
 	f.holds = append(f.holds, append([]ports.Mount{}, ms...))
 }
 
-func (f *fakeUpstream) State(string) ports.MountState { return ports.MountOffline }
+func (f *fakeUpstream) State(prefix string) ports.MountState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.online[prefix] {
+		return ports.MountOnline
+	}
+	return ports.MountOffline
+}
+
+func (f *fakeUpstream) set(prefix string, up bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.online == nil {
+		f.online = map[string]bool{}
+	}
+	f.online[prefix] = up
+}
 
 func (f *fakeUpstream) held(t *testing.T) []ports.Mount {
 	t.Helper()

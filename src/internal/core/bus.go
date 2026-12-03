@@ -187,8 +187,14 @@ type Bus struct {
 	journal ports.Journal
 	// upstream holds the usable mounts' connections (holdMounts), and
 	// mountRefused the reason each unusable one was last journalled for.
+	// held is what it was last told to hold, by prefix; listed each held
+	// mount's last listing, local name to reader count; and mountSaid the
+	// lines its listing last journalled (MountListed).
 	upstream     ports.Upstream
 	mountRefused map[string]string
+	held         map[string]ports.Mount
+	listed       map[string]map[string]int
+	mountSaid    map[string]map[string]bool
 	// staging is the undo log of the management write in progress (commit.go).
 	staging *staged
 	// creds is the face's credential index, bound at start (credentials.go).
@@ -1211,6 +1217,13 @@ func (b *Bus) withLiveness(name string, r protocol.Record) protocol.Record {
 	// A service has no queue, so it has no reader count either: a measured
 	// zero here would be an observation of something that does not exist.
 	if !onBus(r) {
+		return r
+	}
+	// A mounted record's queue is the remote's: its readers are what the
+	// last listing said, while the mount is up (mountedReaders).
+	if prefix := mountPrefix(name); prefix != "" {
+		readers := b.mountedReaders(prefix, name)
+		r.Readers = &readers
 		return r
 	}
 	in, ok := b.inboxes[name]

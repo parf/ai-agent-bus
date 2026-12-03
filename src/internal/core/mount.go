@@ -246,6 +246,19 @@ func (b *Bus) holdMounts() {
 			delete(b.mountRefused, name)
 		}
 	}
+	// A mount no longer held, or held as another, keeps no listing: the
+	// next fetch is its first.
+	now := make(map[string]ports.Mount, len(held))
+	for _, m := range held {
+		now[m.Prefix] = m
+	}
+	for prefix, m := range b.held {
+		if now[prefix] != m {
+			delete(b.listed, prefix)
+			delete(b.mountSaid, prefix)
+		}
+	}
+	b.held = now
 	b.upstream.Hold(held)
 }
 

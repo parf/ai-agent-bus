@@ -3,7 +3,10 @@ package ports
 // Upstream holds the daemon's outbound connections to its upstream mounts
 // (Plans/R1.0-Release/federation.md#the-mount-record). Core decides which
 // mounts exist and are usable; the upstream only connects to those, to each
-// one's own address, and to nothing else.
+// one's own address, and to nothing else. Each fetch of a held mount's remote
+// listing reaches core through the function the daemon assembles the
+// upstream with (core's MountListed), from the upstream's own goroutine and
+// never from inside Hold.
 type Upstream interface {
 	// Hold replaces the set of mounts to keep connected: a new or changed
 	// mount is dialled, and one no longer in the set is closed and stays
@@ -28,3 +31,11 @@ const (
 	MountOnline  MountState = "online"
 	MountOffline MountState = "offline"
 )
+
+// Listed is one record of a mount's remote listing, as the mount's user may
+// see it: its remote name, kind, description and reader count. It is the
+// remote's word; core decides what of it is shown, and under which name.
+type Listed struct {
+	Name, Kind, Descr string
+	Readers           int
+}
