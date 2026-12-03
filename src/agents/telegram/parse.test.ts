@@ -108,6 +108,7 @@ test("post's buttons are JSON only, bounded, and refused by name", () => {
   expect(post([[{ text: "Yes", data: "yes" }, { text: "No", data: "no" }]])).toEqual({ method: "post", text: "hi", buttons: [[{ text: "Yes", data: "yes" }, { text: "No", data: "no" }]] });
   // 64 bytes of data is Telegram's bound, counted in UTF-8 bytes: 32 two-byte characters fit, 33 do not.
   expect(post([[{ text: "A", data: "x".repeat(64) }]])).toMatchObject({ method: "post" });
+  expect(post([[{ text: "A", data: "x".repeat(65) }]])).toEqual({ method: "help", why: "a button's data is 1-64 bytes" });
   expect(post([[{ text: "A", data: "é".repeat(32) }]])).toMatchObject({ method: "post" });
   expect(post([[{ text: "A", data: "é".repeat(33) }]])).toEqual({ method: "help", why: "a button's data is 1-64 bytes" });
   expect(post([[{ text: "A", data: "" }]])).toEqual({ method: "help", why: "a button's data is 1-64 bytes" });
