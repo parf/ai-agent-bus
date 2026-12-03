@@ -10,6 +10,11 @@
 
 import { Seen, type SeenMessage } from "./seen.ts";
 
+/** Every update kind absorb() handles, asked for on each poll. Without the list Telegram reuses
+ *  the bot's last saved filter, so a bot once set to messages only would never see a press
+ *  (https://core.telegram.org/bots/api#getupdates, allowed_updates). */
+export const allowedUpdates = ["message", "channel_post", "callback_query"] as const;
+
 type Update = {
   update_id: number;
   message?: {
@@ -108,7 +113,7 @@ export class Receiver {
       let fullSince = Date.now();
       while (!this.stopping) {
         try {
-          const r = await this.web("read", "getUpdates", { offset: this.offset, timeout: 30 });
+          const r = await this.web("read", "getUpdates", { offset: this.offset, timeout: 30, allowed_updates: allowedUpdates });
           if (r.ok !== true) {
             // A 409 means another poller or a webhook holds the token: back
             // off for a long while. Anything else: a short wait. The

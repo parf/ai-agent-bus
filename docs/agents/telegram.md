@@ -188,6 +188,7 @@ An incoming message goes to the first match:
 
 - `buttons` is JSON only: each button has a `text` of 1–64 characters on one line and a `data` of 1–64 bytes, distinct within the post; at most 8 buttons per row and 16 per post. A bad value is refused by name and nothing is sent.
 - A tap is routed only through its post's reply link: no tag, default route or subscription applies, and it is not kept in `read` history.
+- Every poll asks Telegram for messages, channel posts and taps by name, so a filter that another program saved for the bot cannot hide taps.
 - Each post's buttons and choice are stored with its reply link, so they survive restarts and expire or are evicted with it. A tap after that gets “route expired or evicted; use #tag”.
 - Every tap is answered, so Telegram's progress bar stops. A refusal shows only to the person who tapped, never in the chat; “we do not know you” is recorded in `refused` as for a message.
 - A tap whose data matches none of the post's buttons gets “unknown button” and goes nowhere. The data is still the tapper's input: the session treats it as untrusted text.

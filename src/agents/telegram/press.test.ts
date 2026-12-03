@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { Router } from "./router.ts";
 import { choiceLabel, handlePress, labelChars, noticeChars, type PressDeps } from "./press.ts";
-import type { CallbackQuery } from "./receive.ts";
+import { allowedUpdates, Receiver, type CallbackQuery } from "./receive.ts";
+import { Seen } from "./seen.ts";
 
 // TG-buttons (Plans/R1.1/TODO.md TGB1), the Telegram side of a press: the post's link keeps
 // its buttons; an accepted press swaps the keyboard for its choice, then is answered once with
@@ -74,4 +75,19 @@ test("the choice's label keeps one line and Telegram's bound, whatever the press
   const long = choiceLabel({ text: "x".repeat(64), data: "t" }, { id: 1, username: "u".repeat(40) });
   expect([...long].length).toBe(labelChars);
   expect(long.endsWith("…")).toBe(true);
+});
+
+test("every poll names the update kinds it handles, presses included, so a bot's saved filter cannot hide them", async () => {
+  const polls: Record<string, unknown>[] = [];
+  let receiver: Receiver;
+  receiver = new Receiver(new Seen(), async (_kind, method, params) => {
+    if (method === "getUpdates") { polls.push(params); receiver.stop(); }
+    return { ok: true, result: [] };
+  }, async () => undefined, async () => {}, () => {});
+  await receiver.load(); receiver.start();
+  for (let i = 0; i < 200 && polls.length === 0; i++) await Bun.sleep(5);
+  receiver.stop();
+  expect(polls.length).toBeGreaterThan(0);
+  expect(polls[0]!.allowed_updates).toEqual(["message", "channel_post", "callback_query"]);
+  expect([...allowedUpdates]).toEqual(["message", "channel_post", "callback_query"]);
 });
