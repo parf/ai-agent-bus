@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AskAIJob, AskAIReply } from "../ask-ai.ts";
+import { match, paths } from "../router.ts";
 import { makeHandler } from "../server.ts";
 
 const ORIGIN = "http://face.test";
@@ -143,9 +144,49 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
   expect(sent).toHaveLength(0);
 });
 
+test("POST /ask-ai requires a same-origin request even with a session", async () => {
+  const form = { action: "open" };
+  const blocked = [
+    ["http://other.test", "cross-site"],
+    ["http://other.test", "same-origin"],
+    ["http://face.test:1234", "same-origin"],
+    ["https://face.test", "same-origin"],
+    ["null", undefined],
+    [undefined, undefined],
+    [ORIGIN, "cross-site"],
+  ] as const;
+
+  for (const [origin, site] of blocked) {
+    const headers = new Headers({ host: "face.test", cookie: `agent_bus_session=${ALICE}` });
+    if (origin !== undefined) headers.set("origin", origin);
+    if (site !== undefined) headers.set("sec-fetch-site", site);
+    const response = await handle(new Request(ORIGIN + "/ask-ai", {
+      method: "POST", headers, body: new URLSearchParams(form),
+    }));
+    expect(response.status, `Origin ${origin}, Sec-Fetch-Site ${site}`).toBe(403);
+    expect(sent).toHaveLength(0);
+  }
+
+  expect((await request("/ask-ai", ALICE, form)).status).toBe(200);
+  expect(sent).toMatchObject([{ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"open"}' }]);
+});
+
+test("Ask AI registers only POST and GET and HEAD cannot open it", async () => {
+  const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"];
+  const routes = paths().filter(path => path === "/ask-ai" || path.startsWith("/ask-ai/"))
+    .flatMap(path => methods.filter(method => match(method, path).route).map(method => `${method} ${path}`));
+  expect(routes).toEqual(["POST /ask-ai"]);
+  for (const method of ["GET", "HEAD"]) {
+    const response = await handle(new Request(ORIGIN + "/ask-ai?action=open", {
+      method, headers: { host: "face.test", cookie: `agent_bus_session=${ALICE}` },
+    }));
+    expect(response.status, method).toBe(405);
+    expect(sent).toHaveLength(0);
+  }
+});
+
 test("opening uses the authenticated user's runner and reports its real readiness state", async () => {
   const form = { action: "open", to: "#runner/alice-user@wrong", name: "bob" };
-  expect((await request("/ask-ai", ALICE, form, "http://unrelated.test")).status).toBe(403);
   expect((await request("/ask-ai", undefined, form)).status).toBe(401);
   expect(sent).toHaveLength(0);
 

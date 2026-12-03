@@ -25,6 +25,10 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-77 The Web Face shows Ask AI only for a daemon-verified session. The anonymous route inventory checks refusal before any daemon command and permits only a credential-free identity read. Sign-in accepts the visitor's login credential, and sign-out can clear the browser cookie without a session.
   - Verification: signed-in and signed-out frames, every registered route, and every Ask AI action including job streaming and proposal confirmation. Removing a route's sign-in guard fails the permission test for that route.
 
+- ✅ T-78 slice 1 pins the same-origin check before Ask AI can reach a runner.
+  - An authenticated fixture sends one same-origin open. Wrong scheme, host or port, missing or opaque Origin, and cross-site fetch metadata all return 403 with no runner call. The only registered route is `POST /ask-ai`, and GET and HEAD return 405. Removing the same-origin guard fails on 200 where the fixture expects 403.
+  - The browser cookie has `HttpOnly`, `SameSite=Strict` and `Secure` on TLS, with no persistent lifetime. The daemon expires a web session after 30 minutes without use. A daemon restart drops its memory-only sessions. [Sign-in](../../docs/05-discovery.md#signing-in)
+
 ## Linear
 
 - ✅ LIN1 bundled [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes. Landed at `5f79ba78`. Readers `#ab-w2a` and `#ab-w1c`.
