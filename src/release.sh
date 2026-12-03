@@ -39,6 +39,51 @@ validate_release() { # current build layout only, before changing any installed 
     [ -f "$1/internal/version/VERSION" ] && [ -f "$1/agents/VERSION" ] && [ -f "$1/agents/protocol.json" ] && [ -f "$1/web/agent-bus-web.service" ] || { echo "unsupported release layout: incomplete metadata" >&2; return 1; }
 }
 
+# check_admin_mcp asks the admin MCP, where systemd runs it, for its refusal of
+# a request with no token. Only this host is asked: a numeric loopback address
+# or one this host holds, on a numeric port; anything else is not checked.
+check_admin_mcp() {
+    local env addr tls host port dial at url name probe
+    env=$(systemctl show agent-bus-admin-mcp.service -p Environment --value | tr ' ' '\n')
+    addr=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_ADDR=//p')
+    tls=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_TLS_DIR=//p')
+    addr=${addr:-127.0.0.1:6782}
+    host=${addr%:*} port=${addr##*:}
+    host=${host#[} host=${host%]}
+    case $host in 0.0.0.0|''|localhost) dial=127.0.0.1 ;; ::) dial=::1 ;; *) dial=$host ;; esac
+    if ! { loopback_literal "$dial" || ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF -- "$dial"; } \
+        || ! [[ $port =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+        echo "admin MCP: AGENT_BUS_ADMIN_MCP_ADDR=$addr is not an address and port of this host; not checked" >&2
+        return 0
+    fi
+    at=$dial
+    case $at in *:*) at="[$at]" ;; esac
+    # No .curlrc, no proxy, no redirect followed, no token sent; so the certificate is not checked.
+    probe=(-q -s --noproxy '*' -o /dev/null -w '%{http_code}' -X POST)
+    url="http://$at:$port/mcp"
+    # Over TLS it answers only to its certificate's names: ask by one, dialed on this host.
+    if [ -n "$tls" ]; then
+        name=$(openssl x509 -in "$tls/cert.pem" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p; s/^ *IP Address://p' | head -1 | sed 's/^\*/setup-probe/')
+        case $name in
+            ''|*[!A-Za-z0-9.:-]*) echo "admin MCP: its certificate names no host to ask; not checked" >&2; return 0 ;;
+            *:*) name="[$name]" ;;
+        esac
+        url="https://$name:$port/mcp"
+        probe+=(-k --resolve "$name:$port:$at")
+    fi
+    for _ in $(seq 1 50); do [ "$(curl "${probe[@]}" "$url")" = 401 ] && break; sleep 0.2; done
+    [ "$(curl "${probe[@]}" "$url")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on $url" \
+        || echo "admin MCP: agent-bus-admin-mcp did not answer at $url; journalctl -u agent-bus-admin-mcp" >&2
+}
+
+# loopback_literal: 127.x.y.z with octets 0-255, or ::1; never a name.
+loopback_literal() {
+    local o
+    [ "$1" = ::1 ] && return 0
+    [[ $1 =~ ^127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    for o in "${BASH_REMATCH[@]:1}"; do (( 10#$o <= 255 )) || return 1; done
+}
+
 switch() { # release-dir
     validate_release "$1"
     # Relative, as a packaged install writes it: agent-bus-setup refuses an
@@ -69,40 +114,7 @@ switch() { # release-dir
     # The admin MCP runs the same release; up is its refusal of a request with no token.
     if [ -f /etc/systemd/system/agent-bus-admin-mcp.service ]; then
         systemctl restart agent-bus-admin-mcp.service
-        env=$(systemctl show agent-bus-admin-mcp.service -p Environment --value | tr ' ' '\n')
-        addr=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_ADDR=//p')
-        tls=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_TLS_DIR=//p')
-        addr=${addr:-127.0.0.1:6782}
-        host=${addr%:*} port=${addr##*:}
-        host=${host#[} host=${host%]}
-        case $host in 0.0.0.0|''|localhost) dial=127.0.0.1 ;; ::) dial=::1 ;; *) dial=$host ;; esac
-        # Only this host is asked: loopback, or an address it holds.
-        case $dial in
-            127.*|::1) ;;
-            *) ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$dial" || dial="" ;;
-        esac
-        if [ -z "$dial" ]; then
-            echo "admin MCP: AGENT_BUS_ADMIN_MCP_ADDR=$addr is not an address of this host; not checked" >&2
-            return 0
-        fi
-        at=$dial
-        case $at in *:*) at="[$at]" ;; esac
-        # No .curlrc, no proxy, no redirect followed, no token sent; so the certificate is not checked.
-        probe=(-q -s --noproxy '*' -o /dev/null -w '%{http_code}' -X POST)
-        url="http://$at:$port/mcp"
-        # Over TLS it answers only to its certificate's names: ask by one, dialed on this host.
-        if [ -n "$tls" ]; then
-            name=$(openssl x509 -in "$tls/cert.pem" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p; s/^ *IP Address://p' | head -1 | sed 's/^\*/setup-probe/')
-            case $name in
-                ''|*[!A-Za-z0-9.:-]*) echo "admin MCP: its certificate names no host to ask; not checked" >&2; return 0 ;;
-                *:*) name="[$name]" ;;
-            esac
-            url="https://$name:$port/mcp"
-            probe+=(-k --resolve "$name:$port:$at")
-        fi
-        for _ in $(seq 1 50); do [ "$(curl "${probe[@]}" "$url")" = 401 ] && break; sleep 0.2; done
-        [ "$(curl "${probe[@]}" "$url")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on $url" \
-            || echo "admin MCP: agent-bus-admin-mcp did not answer at $url; journalctl -u agent-bus-admin-mcp" >&2
+        check_admin_mcp
     fi
 }
 

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +225,60 @@ func TestSetupFollowsNoRedirectFromTheAdminMCP(t *testing.T) {
 	r.template(strings.TrimPrefix(s.URL, "http://"), "redirecting")
 	if _, err := r.install(); err == nil {
 		t.Fatal("setup followed a redirect to another path's refusal")
+	}
+}
+
+// releaseCheck runs release.sh's own check_admin_mcp with systemd's settings
+// stubbed, this host holding 192.0.2.7, and a curl spy that answers 401; it
+// answers what curl was asked.
+func releaseCheck(t *testing.T, settings string) []string {
+	t.Helper()
+	script, err := os.ReadFile("../../release.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := func(name string) string {
+		s := string(script)
+		i := strings.Index(s, "\n"+name+"() {")
+		j := strings.Index(s[i+1:], "\n}\n")
+		if i < 0 || j < 0 {
+			t.Fatalf("release.sh has no %s", name)
+		}
+		return s[i+1 : i+1+j+3]
+	}
+	spy := filepath.Join(t.TempDir(), "curl.log")
+	stubs := `systemctl(){ printf '%s\n' "$SETTINGS"; }
+ip(){ printf '2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0\n'; }
+curl(){ printf '%s\n' "$*" >> "$SPY"; printf 401; }
+seq(){ printf '1\n'; }
+sleep(){ :; }
+`
+	cmd := exec.Command("bash", "-c", stubs+fn("loopback_literal")+fn("check_admin_mcp")+"check_admin_mcp")
+	cmd.Env = append(os.Environ(), "SETTINGS="+settings, "SPY="+spy)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	calls, _ := os.ReadFile(spy)
+	return strings.Fields(strings.TrimSpace(string(calls)))
+}
+
+// A release switch asks only this host, on a numeric port: a name that looks
+// like loopback, a bad octet or port, or another host's address is not asked.
+func TestReleaseSwitchAsksTheAdminMCPOnlyOnThisHost(t *testing.T) {
+	for _, addr := range []string{"127.example.test:6782", "127.0.0.256:6782", "127.0.0.1:99999", "127.0.0.1:0", "127.0.0.1:x", "192.0.2.1:6782", "node.test:6782"} {
+		if calls := releaseCheck(t, "AGENT_BUS_ADMIN_MCP_ADDR="+addr); len(calls) != 0 {
+			t.Errorf("%s was asked: %v", addr, calls)
+		}
+	}
+	for addr, want := range map[string]string{
+		"127.0.0.1:6782": "http://127.0.0.1:6782/mcp",
+		"0.0.0.0:6782":   "http://127.0.0.1:6782/mcp",
+		"192.0.2.7:6782": "http://192.0.2.7:6782/mcp",
+		"[::1]:6782":     "http://[::1]:6782/mcp",
+	} {
+		calls := releaseCheck(t, "AGENT_BUS_ADMIN_MCP_ADDR="+addr)
+		if len(calls) == 0 || calls[0] != "-q" || !slices.Contains(calls, "--noproxy") || calls[len(calls)-1] != want {
+			t.Errorf("%s: curl %v, want -q … --noproxy … %s", addr, calls, want)
+		}
 	}
 }
