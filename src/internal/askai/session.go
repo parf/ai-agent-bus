@@ -37,7 +37,7 @@ type turn struct {
 
 type packet struct {
 	Kind     string          `json:"kind"`
-	ID       string          `json:"id,omitempty"`
+	ID       string          `json:"id,omitempty"` // a turn's request id; on ready, the runtime's own session id, unused for now
 	Text     string          `json:"text,omitempty"`
 	Login    string          `json:"login,omitempty"`
 	Proposal json.RawMessage `json:"proposal,omitempty"`

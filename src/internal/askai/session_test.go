@@ -52,7 +52,12 @@ func checkAskAIDelivery(t *testing.T, name string, runtime Runtime) {
 		t.Fatalf("session before channel handshake = %+v", got)
 	}
 	write := json.NewEncoder(peer)
-	if err := write.Encode(packet{Kind: Ready}); err != nil {
+	ready := packet{Kind: Ready}
+	if runtime.Name != "" {
+		// A launcher's runtime says its own session id with ready; the runner does not use it yet.
+		ready.ID = "thread-from-runtime"
+	}
+	if err := write.Encode(ready); err != nil {
 		t.Fatal(err)
 	}
 	for controller.Dispatch(ctx, Request{Action: Status}).State != Ready {
