@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
@@ -52,12 +53,85 @@ func TestAskAIOpenTakesTodaysPathUnlessTheLauncherSwitchIsExactlyOne(t *testing.
 	}
 }
 
+// A directory tree for the chain checks: every directory root-owned 0755
+// unless the test says otherwise.
+type fakeDirs map[string]struct {
+	owner int
+	mode  fs.FileMode
+}
+
+func (f fakeDirs) stat(dir string) (int, fs.FileMode, error) {
+	if d, ok := f[dir]; ok {
+		return d.owner, d.mode, nil
+	}
+	return 0, fs.ModeDir | 0o755, nil
+}
+
+func TestAskAIRefusesADirectoryAnotherLoginCanChange(t *testing.T) {
+	const me = 1000
+	dirs := fakeDirs{
+		"/home/alice":            {me, fs.ModeDir | 0o700},
+		"/home/alice/.local":     {me, fs.ModeDir | 0o755},
+		"/home/alice/.local/bin": {me, fs.ModeDir | 0o755},
+		"/srv/shared":            {0, fs.ModeDir | 0o775},
+		"/srv/shared/bin":        {me, fs.ModeDir | 0o755},
+		"/opt/world":             {0, fs.ModeDir | 0o757},
+		"/home/bob":              {1001, fs.ModeDir | 0o755},
+		"/home/bob/bin":          {1001, fs.ModeDir | 0o755},
+	}
+	if err := askAIUnsafeDir("/home/alice/.local/bin", me, dirs.stat); err != nil {
+		t.Fatalf("the person's own directory was refused: %v", err)
+	}
+	for dir, want := range map[string]string{
+		"/srv/shared/bin": "/srv/shared is writable by group or others",
+		"/opt/world":      "/opt/world is writable by group or others",
+		"/home/bob/bin":   "/home/bob is owned by uid 1001, not by you or root",
+	} {
+		if err := askAIUnsafeDir(dir, me, dirs.stat); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: refusal = %v, want it to name %q", dir, err, want)
+		}
+	}
+	kept := askAITrustedPath([]string{"/home/alice/.local/bin", "/srv/shared/bin", "/opt/world", "/home/bob/bin", "/usr/bin", "/missing"}, me,
+		func(dir string) (string, error) {
+			if dir == "/missing" {
+				return "", fs.ErrNotExist
+			}
+			return dir, nil
+		}, dirs.stat)
+	if want := []string{"/home/alice/.local/bin", "/usr/bin"}; !slices.Equal(kept, want) {
+		t.Fatalf("launcher PATH = %q, want %q", kept, want)
+	}
+}
+
+func TestAskAIRefusesALauncherInADirectoryAnotherLoginCanChange(t *testing.T) {
+	root := shortAskAIBase(t)
+	if err := os.MkdirAll(filepath.Join(root, "release", "launchers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe, launcher := filepath.Join(root, "release", "agent-bus-runner"), filepath.Join(root, "release", "launchers", "ab-claude")
+	for _, file := range []string{exe, launcher} {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trusted := fakeDirs{}
+	if got, err := askAILauncherPath("claude", os.Geteuid(), exe, trusted.stat); err != nil || got != launcher {
+		t.Fatalf("launcher = %q, %v", got, err)
+	}
+	unsafe := fakeDirs{filepath.Join(root, "release"): {os.Geteuid(), fs.ModeDir | 0o775}}
+	want := filepath.Join(root, "release") + " is writable by group or others"
+	if _, err := askAILauncherPath("claude", os.Geteuid(), exe, unsafe.stat); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a launcher under a group-writable directory = %v, want a refusal naming %q", err, want)
+	}
+}
+
 func TestAskAILauncherGetsThePersonsEnvironmentWithoutTheRunnersCredential(t *testing.T) {
 	env := askAILauncherEnv([]string{
-		"PATH=/usr/bin:/bin", "HOME=/elsewhere", "USER=other", "AGENT_BUS_TOKEN=runner-secret", "AGENT_BUS_ADDR=/run/agent-bus/bus.sock",
+		"PATH=/usr/bin:/srv/shared/bin:/bin", "HOME=/elsewhere", "USER=other", "AGENT_BUS_TOKEN=runner-secret", "AGENT_BUS_ADDR=/run/agent-bus/bus.sock",
 		"ASK_AI_PROPOSAL_AUTH=Bearer stale", "NOTIFY_SOCKET=/run/systemd/notify", "INVOCATION_ID=x",
 		"XDG_RUNTIME_DIR=/run/user/1000", "CLAUDE_CONFIG_DIR=/home/alice/.claude-work", "LANG=en_US.UTF-8",
-	}, "/home/alice", "alice")
+	}, "/home/alice", "alice", 1000, func(dir string) (string, error) { return dir, nil },
+		fakeDirs{"/srv/shared": {0, fs.ModeDir | 0o775}}.stat)
 	for _, gone := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_ADDR", "ASK_AI_PROPOSAL_AUTH", "NOTIFY_SOCKET", "INVOCATION_ID"} {
 		if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, gone+"=") }) {
 			t.Fatalf("%s reached the launcher: %q", gone, env)
@@ -208,6 +282,12 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	controller.Close()
 	if !proc.closed.Load() {
 		t.Fatal("closing the session left the launcher running")
+	}
+	// The bridge is closed with the session: its accept loop ends, so the session does.
+	select {
+	case <-started.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the session's bridge kept accepting after the session closed")
 	}
 	if _, err := os.Stat(filepath.Dir(got.BridgeSocket)); !os.IsNotExist(err) {
 		t.Fatalf("the bridge directory outlived the session: %v", err)

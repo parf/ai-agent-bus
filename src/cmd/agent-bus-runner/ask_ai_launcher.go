@@ -5,15 +5,21 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
@@ -47,19 +53,83 @@ func askAILauncherRuntime(selected string) (string, error) {
 }
 
 // The launcher installed with this runner: <dir>/launchers/ab-<runtime> in a
-// release and in a checkout alike.
-func askAILauncherPath(runtime string) (string, error) {
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
+// release and in a checkout alike. It and every directory above it must be
+// beyond any other login's reach.
+func askAILauncherPath(runtime string, uid int, exe string, stat askAIDirStat) (string, error) {
+	exe, err := filepath.EvalSymlinks(exe)
 	if err == nil {
 		var path string
 		if path, err = resolveAskAIExecutable(filepath.Join(filepath.Dir(exe), "launchers", "ab-"+runtime)); err == nil {
+			if err := askAIUnsafeDir(filepath.Dir(path), uid, stat); err != nil {
+				return "", &askai.Prerequisite{Hint: "Ask AI refuses the launcher ab-" + runtime + ": " + err.Error()}
+			}
 			return path, nil
 		}
 	}
 	return "", &askai.Prerequisite{Hint: "Install the AgentBus launchers alongside this user-account runner to enable Ask AI: ab-" + runtime + " was not found or is not protected from other writers."}
+}
+
+// askAIStatDir reports a directory's owner and mode, following links.
+type askAIDirStat func(string) (owner int, mode fs.FileMode, err error)
+
+func askAIStatDir(dir string) (int, fs.FileMode, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return -1, 0, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return -1, 0, errors.New("owner unknown")
+	}
+	return int(st.Uid), info.Mode(), nil
+}
+
+// askAIUnsafeDir names the first directory, from / down to dir, that a login
+// other than the person or root could change, and why.
+func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("%s is not an absolute directory", dir)
+	}
+	var chain []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		chain = append([]string{d}, chain...)
+		if d == "/" {
+			break
+		}
+	}
+	for _, d := range chain {
+		owner, mode, err := stat(d)
+		switch {
+		case err != nil:
+			return fmt.Errorf("%s cannot be checked: %v", d, err)
+		case !mode.IsDir():
+			return fmt.Errorf("%s is not a directory", d)
+		case owner != 0 && owner != uid:
+			return fmt.Errorf("%s is owned by uid %d, not by you or root", d, owner)
+		case mode.Perm()&0o022 != 0:
+			return fmt.Errorf("%s is writable by group or others (mode %#o)", d, mode.Perm())
+		}
+	}
+	return nil
+}
+
+// askAITrustedPath keeps the PATH directories that resolve to a directory
+// only the person or root can change: anything else would run another
+// login's program as the person.
+func askAITrustedPath(dirs []string, uid int, resolve func(string) (string, error), stat askAIDirStat) []string {
+	var kept []string
+	for _, dir := range dirs {
+		resolved, err := resolve(dir)
+		if err != nil || slices.Contains(kept, dir) {
+			continue
+		}
+		if err := askAIUnsafeDir(resolved, uid, stat); err != nil {
+			log.Printf("Ask AI leaves %s off the launcher's PATH: %v", dir, err)
+			continue
+		}
+		kept = append(kept, dir)
+	}
+	return kept
 }
 
 // Process-manager variables that belong to the runner's own service.
@@ -70,7 +140,7 @@ var askAIRunnerOnlyEnv = []string{"NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "
 // runner's own bus credential and address, an outer Ask AI session's
 // proposal pair, or its service manager's variables. The person's usual tool
 // directories lead PATH, since a service's PATH lacks them.
-func askAILauncherEnv(environ []string, home, login string) []string {
+func askAILauncherEnv(environ []string, home, login string, uid int, resolve func(string) (string, error), stat askAIDirStat) []string {
 	var env []string
 	path := ""
 	for _, kv := range environ {
@@ -94,6 +164,7 @@ func askAILauncherEnv(environ []string, home, login string) []string {
 			dirs = append([]string{dir}, dirs...)
 		}
 	}
+	dirs = askAITrustedPath(dirs, uid, resolve, stat)
 	env = append(env, "HOME="+home, "USER="+login, "LOGNAME="+login, "PATH="+strings.Join(dirs, string(filepath.ListSeparator)))
 	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TERM=") }) {
 		env = append(env, "TERM=xterm-256color")
@@ -116,7 +187,11 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, err
 	}
-	launcher, err := askAILauncherPath(runtime)
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	launcher, err := askAILauncherPath(runtime, uid, exe, askAIStatDir)
 	if err != nil {
 		return nil, err
 	}
@@ -124,9 +199,15 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, err
 	}
+	// The person's own account socket, as their own client finds it on this
+	// system; the launcher gets its address, never the runner's credential.
+	bus, err := api.AccountSocket(api.SocketDirs(goruntime.GOOS, os.Getenv, uid), login, uid)
+	if err != nil {
+		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
+	}
 	environ := os.Environ()
 	return launchLauncherAskAI(ctx, uid, place, runtime, askaiexec.LauncherOptions{
-		Launcher: launcher, Env: askAILauncherEnv(environ, home, login), WorkDir: home, TmuxPath: place.tmux,
+		Launcher: launcher, Env: askAILauncherEnv(environ, home, login, uid, filepath.EvalSymlinks, askAIStatDir), BusAddress: bus, WorkDir: home, TmuxPath: place.tmux,
 	}, askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 		proc, err := askaiexec.LaunchLauncher(ctx, opts)
 		if err != nil {
