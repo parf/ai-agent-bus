@@ -21,6 +21,18 @@ export const AskAIPanel = ({ signedIn }: { signedIn: boolean }) => <dialog id="a
     </div>
     <p class="ask-ai-status" data-ask-ai-status role="status"></p>
     <div class="ask-ai-messages" data-ask-ai-messages aria-live="polite"></div>
+    <div data-ask-ai-proposal aria-live="polite"></div>
+    <p data-ask-ai-proposal-result role="status" hidden></p>
+    <template data-ask-ai-proposal-template>
+      <section class="card ask-ai-proposal" aria-label="Proposed change">
+        <p><strong data-ask-ai-proposal-title></strong> · <code data-ask-ai-proposal-target></code></p>
+        <p data-ask-ai-proposal-effect hidden></p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" data-ask-ai-proposal-action="confirm-proposal">Confirm change</button>
+          <button type="button" class="btn btn-ghost" data-ask-ai-proposal-action="dismiss-proposal">Dismiss</button>
+        </div>
+      </section>
+    </template>
     <form method="post" action="/ask-ai" data-ask-ai-form hidden>
       <p>To attach from the runner host, use <code>agent-bus cli</code>.</p>
       <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>

@@ -8,17 +8,20 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
-// Session carries only readiness, questions and answers over its private
+// Session carries readiness, questions, answers and proposals over its private
 // connection to the channel shim. It owns the connection for its lifetime.
 type Session struct {
-	conn    net.Conn
-	done    chan struct{}
-	turn    *turn
-	ready   atomic.Bool
-	runtime Runtime
-	mu      sync.Mutex
+	conn     net.Conn
+	done     chan struct{}
+	turn     *turn
+	ready    atomic.Bool
+	runtime  Runtime
+	mu       sync.Mutex
+	proposal *Proposal
+	writeMu  sync.Mutex
 }
 
 type turn struct {
@@ -27,9 +30,10 @@ type turn struct {
 }
 
 type packet struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id,omitempty"`
-	Text string `json:"text,omitempty"`
+	Kind     string          `json:"kind"`
+	ID       string          `json:"id,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	Proposal json.RawMessage `json:"proposal,omitempty"`
 }
 
 type Runtime struct {
@@ -83,6 +87,22 @@ func (s *Session) read() {
 				}
 			}
 			s.mu.Unlock()
+		case "propose":
+			if msg.ID == "" || len(msg.ID) > 64 || s.state() != Ready {
+				return
+			}
+			d, err := decodeDraft(msg.Proposal)
+			result := packet{Kind: "proposal-result", ID: msg.ID}
+			if err != nil {
+				result.Text = err.Error()
+			} else {
+				s.mu.Lock()
+				s.proposal = &Proposal{ID: rand.Text(), draft: d, expires: time.Now().Add(proposalLifetime)}
+				s.mu.Unlock()
+			}
+			if s.write(time.Now().Add(5*time.Second), result) != nil {
+				return
+			}
 		default:
 			return
 		}
@@ -99,6 +119,13 @@ func (s *Session) state() string {
 		}
 		return Starting
 	}
+}
+
+func (s *Session) write(deadline time.Time, p packet) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_ = s.conn.SetWriteDeadline(deadline)
+	return json.NewEncoder(s.conn).Encode(p)
 }
 
 // deliver waits for the reply from the same channel and prompt. A write to
@@ -121,11 +148,10 @@ func (s *Session) deliver(ctx context.Context, req Request) Result {
 		s.mu.Unlock()
 	}()
 	deadline, _ := ctx.Deadline()
-	_ = s.conn.SetWriteDeadline(deadline)
 	if ctx.Err() != nil {
 		return Failure("The question could not be delivered to the Claude session.")
 	}
-	if json.NewEncoder(s.conn).Encode(packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
+	if s.write(deadline, packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
 		_ = s.conn.Close()
 		return Failure("The question could not be delivered to the Claude session.")
 	}

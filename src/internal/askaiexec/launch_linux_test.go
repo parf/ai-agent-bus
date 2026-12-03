@@ -337,7 +337,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	wantClaudeArgv := []string{"/opt/ask-ai/claude",
 		"--channels", "plugin:agent-bus@agent-bus-local",
 		"--tools", "WebSearch,WebFetch,Read,Glob,Grep",
-		"--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep,mcp__plugin_agent-bus_agent-bus__reply",
+		"--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep,mcp__plugin_agent-bus_agent-bus__reply,mcp__plugin_agent-bus_agent-bus__propose",
 	}
 	if !slices.Equal(got.ClaudeArgv, wantClaudeArgv) {
 		t.Errorf("confined Claude exec argv = %q, want %q", got.ClaudeArgv, wantClaudeArgv)

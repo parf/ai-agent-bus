@@ -28,5 +28,6 @@ prerequisite belongs in the answer.
 - [Runner operations](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/operations.md)
 
 For the Web Face, send the final answer using the current Ask AI reply ID.
-The session can explain steps and research documentation. The owner performs
-configuration changes separately.
+The session can explain steps, research documentation and propose supported
+changes. The owner reviews the exact change and confirms it in the Web Face.
+Direct the owner to the normal settings page for other changes.

@@ -40,7 +40,27 @@ test("the intended Claude session observes the pushed question and answers with 
     await send("tools/list", 2);
     expect(JSON.parse((await bridgeRows.next()).value!)).toEqual({ kind: "ready" });
     const tools = JSON.parse((await messages.next()).value!);
-    expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["reply"]);
+    expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["reply", "propose"]);
+    await send("tools/call", 11, { name: "propose", arguments: { action: "call", target: "#ai@fixture", value: "do work" } });
+    const unsupported = JSON.parse((await messages.next()).value!);
+    expect(unsupported.result.isError).toBe(true);
+    expect(unsupported.result.content[0].text).toContain("does not support that proposed action");
+
+    async function submitProposal(request: number, text?: string) {
+      const proposal = { action: "group-members", target: "@ops", value: ["alice"] };
+      await send("tools/call", request, { name: "propose", arguments: proposal });
+      const submitted = JSON.parse((await bridgeRows.next()).value!);
+      expect(submitted).toEqual({ kind: "propose", id: expect.any(String), proposal });
+      bridge!.write(JSON.stringify({ kind: "proposal-result", id: submitted.id, text }) + "\n");
+      const outcome = JSON.parse((await messages.next()).value!);
+      expect(outcome.id).toBe(request);
+      expect(outcome.result.content[0].text).toBe(text ?? "Proposal submitted for review. Open the Ask AI panel to confirm it.");
+      expect(outcome.result.isError === true).toBe(!!text);
+    }
+
+    // Terminal input has no panel reply ID. The same tool works on either turn.
+    await submitProposal(12);
+
 
     const id = "fixture-turn";
     const marker = "T73-CLAUDE-INTENDED-" + crypto.randomUUID();
@@ -56,6 +76,8 @@ test("the intended Claude session observes the pushed question and answers with 
     expect(pushed?.params?.content, "intended Claude session did not observe the pushed marker").toBe(marker);
     expect(pushed.method).toBe("notifications/claude/channel");
     expect(pushed.params.meta.reply_id).toBe(id);
+    await submitProposal(13, "The runner refused the draft.");
+    await submitProposal(14);
 
     await send("tools/call", 3, { name: "reply", arguments: { reply_id: "stale-turn", text: "old" } });
     expect(JSON.parse((await messages.next()).value!).result.isError).toBe(true);

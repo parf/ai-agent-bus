@@ -19,6 +19,12 @@ let lookupOwner: string | undefined;
 let records: { name: string; owner: string; kind: string }[];
 let decoy: boolean;
 let refuse: string | undefined;
+type Draft = { id: string; action: string; target: string; value: unknown };
+let pendingProposal: Draft | undefined;
+let proposeDuringPrompt: Draft | undefined;
+let mutations: { owner: string; path: string; body: unknown }[];
+let mutationStatus: number;
+const proposalID = "A".repeat(26);
 
 beforeEach(() => {
   mkdirSync(data, { recursive: true });
@@ -28,6 +34,10 @@ beforeEach(() => {
   lookupOwner = undefined;
   decoy = false;
   refuse = undefined;
+  pendingProposal = undefined;
+  proposeDuringPrompt = undefined;
+  mutations = [];
+  mutationStatus = 200;
   records = [
     { name: RUNNER, owner: "alice", kind: "agent" },
     { name: "#runner/alice-user@wrong", owner: "bob", kind: "agent" },
@@ -56,6 +66,10 @@ beforeEach(() => {
           if (refuse) return new Response(refuse, { status: 403 });
           sent.push({ ...(await req.json()), owner });
           return Response.json({});
+        case "/manage":
+        case "/user/state":
+          mutations.push({ owner, path: url.pathname, body: await req.json() });
+          return mutationStatus === 200 ? Response.json({}) : Response.json({ error: "group membership is not yours to change" }, { status: mutationStatus });
         case "/consume": {
           const call = sent.find(row => row.tag === url.searchParams.get("tag") && row.owner === owner);
           if (!call) return new Response(null, { status: 204 });
@@ -63,7 +77,21 @@ beforeEach(() => {
             decoy = false;
             return Response.json({ from: "#attacker@here", body: JSON.stringify({ state: "answer", message: "wrong session" }) });
           }
-          return Response.json({ from: call.to, body: JSON.stringify(runnerReply) });
+          const { action, proposal_id: id } = JSON.parse(call.body.slice("ask-ai ".length));
+          let answer: unknown = runnerReply;
+          if (action === "take-proposal" || action === "dismiss-proposal") {
+            if (pendingProposal && pendingProposal.id === id) {
+              answer = action === "take-proposal" ? { state: "taken", proposal: pendingProposal } : { state: "dismissed" };
+              pendingProposal = undefined;
+            } else {
+              answer = { state: "failed", message: "This Ask AI proposal is no longer available." };
+            }
+          } else if (action === "status" && pendingProposal) {
+            answer = { state: "ready", proposal: pendingProposal };
+          } else if (action === "prompt" && proposeDuringPrompt) {
+            pendingProposal = proposeDuringPrompt;
+          }
+          return Response.json({ from: call.to, body: JSON.stringify(answer) });
         }
         default: return new Response("unexpected fixture request", { status: 404 });
       }
@@ -157,4 +185,82 @@ test("session health and controls stay bound to the owner's existing runner", as
   expect(sent.map(call => [call.to, call.owner, JSON.parse(call.body.slice("ask-ai ".length))])).toEqual(
     ["open", "status", "compact", "reset"].map(action => [RUNNER, "alice", { action }]),
   );
+});
+
+test("quoted page injection can leave a proposal but cannot dispatch it without confirmation", async () => {
+  proposeDuringPrompt = { id: proposalID, action: "agent-description", target: "#subject@here", value: "<img src=x> reviewed text" };
+  runnerReply = { state: "answer", message: "I submitted a proposal." };
+  const prompt = await request("/ask-ai", ALICE, {
+    action: "prompt", prompt: "Explain this page", page: "/agent", name: "#subject@here",
+  });
+  expect((await prompt.text()).trim().split("\n").map(row => JSON.parse(row))).toEqual([{ state: "accepted" }, runnerReply]);
+  expect(lookupOwner).toBe("alice");
+  const status = await request("/ask-ai", ALICE, { action: "status" });
+  expect(await status.json()).toEqual({
+    state: "ready", proposal: {
+      id: proposalID, title: "Set agent description", target: "#subject@here", effect: "<img src=x> reviewed text",
+    },
+  });
+  expect(mutations, "proposal intake and review must never write").toHaveLength(0);
+
+  const form = { action: "confirm-proposal", proposal_id: proposalID };
+  expect((await request("/ask-ai", ALICE, form, "http://unrelated.test")).status).toBe(403);
+  expect((await request("/ask-ai", undefined, form)).status).toBe(401);
+  expect(await (await request("/ask-ai", BOB, { action: "status" })).json()).not.toHaveProperty("proposal");
+  expect((await request("/ask-ai", BOB, form)).status).toBe(409);
+  expect((await request("/ask-ai", ALICE, { ...form, proposal_id: "B".repeat(26) })).status).toBe(409);
+  expect(mutations).toHaveLength(0);
+
+  const click = await request("/ask-ai", ALICE, { ...form, target: "#other", value: "browser change", cred: BOB });
+  expect(await click.json()).toEqual({ state: "applied", message: "Change applied." });
+  expect(mutations).toEqual([{
+    owner: "alice", path: "/manage", body: { name: "#subject@here", descr: "<img src=x> reviewed text" },
+  }]);
+  expect((await request("/ask-ai", ALICE, form)).status).toBe(409);
+  expect(mutations).toHaveLength(1);
+});
+
+test("dismissal and unsupported operations send no change", async () => {
+  const form = { action: "confirm-proposal", proposal_id: proposalID };
+  pendingProposal = { id: proposalID, action: "user-status", target: "alice", value: "inactive" };
+  const reviewed = await request("/ask-ai", ALICE, { action: "status" });
+  expect(await reviewed.json()).toMatchObject({ proposal: { title: "Deactivate user", target: "alice" } });
+
+  const dismiss = await request("/ask-ai", ALICE, { ...form, action: "dismiss-proposal" });
+  expect(await dismiss.json()).toMatchObject({ state: "dismissed" });
+  expect((await request("/ask-ai", ALICE, form)).status).toBe(409);
+
+  pendingProposal = { id: proposalID, action: "call", target: "#ai@fixture", value: "do work" };
+  const unsupported = await request("/ask-ai", ALICE, { action: "status" });
+  expect(await unsupported.json()).toMatchObject({ message: expect.stringContaining("does not support") });
+  expect((await request("/ask-ai", ALICE, form)).status).toBe(409);
+  expect(mutations).toHaveLength(0);
+});
+
+test("confirming a user status proposal uses the existing user state operation", async () => {
+  pendingProposal = { id: proposalID, action: "user-status", target: "bob", value: "inactive" };
+  const click = await request("/ask-ai", ALICE, { action: "confirm-proposal", proposal_id: proposalID });
+  expect(await click.json()).toMatchObject({ state: "applied" });
+  expect(mutations).toEqual([{ owner: "alice", path: "/user/state", body: { name: "bob", status: "inactive" } }]);
+});
+
+test("confirmed writes show the daemon refusal or unknown outcome and are never retried", async () => {
+  const form = { action: "confirm-proposal", proposal_id: proposalID };
+  const draft = { id: proposalID, action: "group-members", target: "@ops", value: ["alice", "bob"] };
+  pendingProposal = draft;
+  mutationStatus = 403;
+  const refused = await request("/ask-ai", ALICE, form);
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toEqual({ state: "failed", message: "group membership is not yours to change" });
+
+  const next = "B".repeat(26);
+  pendingProposal = { ...draft, id: next };
+  mutationStatus = 503;
+  const lost = await request("/ask-ai", ALICE, { ...form, proposal_id: next });
+  expect(lost.status).toBe(502);
+  expect(await lost.json()).toMatchObject({ state: "failed", message: expect.stringContaining("outcome is unknown") });
+  expect((await request("/ask-ai", ALICE, { ...form, proposal_id: next })).status).toBe(409);
+  expect(mutations).toEqual(Array.from({ length: 2 }, () => ({
+    owner: "alice", path: "/manage", body: { name: "@ops", allow: ["alice", "bob"] },
+  })));
 });

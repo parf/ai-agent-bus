@@ -117,6 +117,9 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 .ask-ai-status { color: var(--text-2); }
 .ask-ai-messages { flex: 1; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask-ai-messages p { padding: .7rem; border-bottom: 1px solid var(--border); }
+.ask-ai-proposal { padding: .7rem; }
+.ask-ai-proposal [data-ask-ai-proposal-effect] { max-height: 9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-ai-proposal .actions { margin-top: .5rem; }
 .ask-ai [data-ask-ai-form]:not([hidden]) { display: grid; gap: .55rem; }
 .ask-ai textarea { width: 100%; }
 .ask-ai [data-ask-ai-send] { justify-self: end; }

@@ -22,7 +22,7 @@ const (
 	claudeChannel = "plugin:agent-bus@agent-bus-local"
 	// Tool selection and permission: https://code.claude.com/docs/en/cli-reference#cli-flags
 	claudeBuiltInTools = "WebSearch,WebFetch,Read,Glob,Grep"
-	claudeAllowedTools = claudeBuiltInTools + ",mcp__plugin_agent-bus_agent-bus__reply"
+	claudeAllowedTools = claudeBuiltInTools + ",mcp__plugin_agent-bus_agent-bus__reply,mcp__plugin_agent-bus_agent-bus__propose"
 )
 
 // MaybeRunHelper must be called first in runner main, before initializing

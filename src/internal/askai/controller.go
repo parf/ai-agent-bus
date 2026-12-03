@@ -114,6 +114,18 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 		return c.status(ctx)
 	case Status:
 		return c.status(ctx)
+	case TakeProposal, DismissProposal:
+		if c.session == nil || !proposalID.MatchString(req.ProposalID) {
+			return Failure("This Ask AI proposal is no longer available.")
+		}
+		p := c.session.currentProposal(req.ProposalID, true)
+		if p == nil {
+			return Failure("This Ask AI proposal is no longer available.")
+		}
+		if req.Action == DismissProposal {
+			return Result{State: "dismissed"}
+		}
+		return Result{State: "taken", Proposal: p}
 	case Reset, Compact:
 		return c.control(ctx, req.Action)
 	case "prompt":
@@ -147,6 +159,7 @@ func (c *Controller) status(ctx context.Context) Result {
 		return Failure("The Claude session closed. Open Ask AI to start a new session.")
 	}
 	out := Result{State: c.session.state(), Runtime: "Claude Code", Login: "Signed in"}
+	out.Proposal = c.session.currentProposal("", false)
 	out.Attached = c.session.attached(ctx)
 	if !out.Attached && !c.session.busy() {
 		out.IdleUntil = c.lastActive.Add(c.idle).UnixMilli()

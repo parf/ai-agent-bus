@@ -106,7 +106,7 @@ func provisionAskAIProfile(profile string) error {
 	marketPath := claudeProfileInside + "/" + market
 	meta := map[string]any{"source": "directory", "path": marketPath}
 	manifest := map[string]any{
-		"name": "agent-bus", "version": askAIPluginVersion, "description": "Read-only Ask AI delivery",
+		"name": "agent-bus", "version": askAIPluginVersion, "description": "Ask AI conversation and proposals",
 		"mcpServers": map[string]any{"agent-bus": map[string]any{"command": claudeChannelInside, "args": []string{"channel"}}},
 		"channels":   []map[string]string{{"server": "agent-bus"}},
 	}
@@ -116,7 +116,7 @@ func provisionAskAIProfile(profile string) error {
 	}{
 		{market + "/.claude-plugin/marketplace.json", map[string]any{
 			"name": "agent-bus-local", "owner": map[string]string{"name": "AgentBus"},
-			"plugins": []map[string]string{{"name": "agent-bus", "source": "./plugin", "description": "Read-only Ask AI delivery"}},
+			"plugins": []map[string]string{{"name": "agent-bus", "source": "./plugin", "description": "Ask AI conversation and proposals"}},
 		}},
 		{plugin + "/.claude-plugin/plugin.json", manifest},
 		{installed + "/.claude-plugin/plugin.json", manifest},

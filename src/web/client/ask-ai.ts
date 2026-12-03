@@ -55,6 +55,9 @@ export function initAskAI() {
   const controls = dialog.querySelector<HTMLElement>("[data-ask-ai-controls]");
   const controlButtons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-ask-ai-control]")];
   const messages = dialog.querySelector<HTMLElement>("[data-ask-ai-messages]");
+  const proposalRegion = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal]");
+  const proposalTemplate = dialog.querySelector<HTMLTemplateElement>("[data-ask-ai-proposal-template]");
+  const proposalResult = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal-result]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
   const selectionLabel = dialog.querySelector<HTMLElement>("[data-ask-ai-selection]");
@@ -66,6 +69,7 @@ export function initAskAI() {
   let current: Reply | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
+  let shownProposal: string | undefined;
 
   function setHealth(reply: Reply) {
     if (!health) return;
@@ -80,15 +84,57 @@ export function initAskAI() {
     health.hidden = !health.textContent;
   }
 
+  function showProposal(proposal?: Reply["proposal"]) {
+    if (!proposalRegion || !proposalTemplate || shownProposal === proposal?.id) return;
+    shownProposal = proposal?.id;
+    proposalRegion.replaceChildren();
+    if (!proposal) return;
+
+    // Each card's buttons close over the ID that was actually rendered. If a
+    // replacement arrives, the old buttons are removed with the old preview.
+    const card = proposalTemplate.content.cloneNode(true) as DocumentFragment;
+    card.querySelector("[data-ask-ai-proposal-title]")!.textContent = proposal.title;
+    card.querySelector("[data-ask-ai-proposal-target]")!.textContent = proposal.target;
+    const effect = card.querySelector<HTMLElement>("[data-ask-ai-proposal-effect]")!;
+    effect.textContent = proposal.effect ?? "";
+    effect.hidden = !effect.textContent;
+    for (const control of card.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]")) {
+      control.disabled = busy;
+      control.addEventListener("click", () => void finishProposal(control.dataset.askAiProposalAction!, proposal.id));
+    }
+    proposalRegion.append(card);
+  }
+
+  async function finishProposal(action: string, id: string) {
+    if (busy || shownProposal !== id || !proposalResult) return;
+    setBusy(true);
+    readiness?.abort();
+    proposalResult.hidden = false;
+    proposalResult.textContent = action === "confirm-proposal" ? "Applying the confirmed change…" : "Dismissing proposal…";
+    try {
+      const reply = await request({ action, proposal_id: id });
+      proposalResult.textContent = reply.message ?? "The proposal is no longer available.";
+    } catch {
+      proposalResult.textContent = action === "confirm-proposal"
+        ? "The outcome is unknown. Check the current state before proposing the change again."
+        : "Could not confirm the dismissal.";
+    } finally {
+      showProposal();
+      setBusy(false);
+      if (dialog?.open) observe("status", true);
+    }
+  }
+
   function showReady(reply: Reply) {
     setHealth(reply);
     const ready = reply.state === "ready";
+    showProposal(ready ? reply.proposal : undefined);
     if (form) form.hidden = !ready;
     if (controls) controls.hidden = !ready;
     for (const control of controlButtons) control.disabled = busy || !!reply.attached;
   }
 
-  function observe(action: "open" | "status") {
+  function observe(action: "open" | "status", quiet = false) {
     if (!form || !status || busy) return;
     readiness?.abort();
     readiness = new AbortController();
@@ -98,7 +144,9 @@ export function initAskAI() {
     }
     void checkReadiness(action, reply => {
       showReady(reply);
-      status.textContent = reply.message ?? (reply.state === "ready" ? "Claude is ready." : "Waiting for Claude to start…");
+      if (!quiet || reply.state !== "ready" || reply.message) {
+        status.textContent = reply.message ?? (reply.state === "ready" ? "Claude is ready." : "Waiting for Claude to start…");
+      }
     }, readiness.signal);
   }
   button.addEventListener("click", () => {
@@ -110,16 +158,12 @@ export function initAskAI() {
     dialog.showModal();
     observe("open");
     clock = setInterval(() => {
-      if (!current || busy) return;
-      setHealth(current);
-      if (current.attached || (current.idle_until && current.idle_until <= Date.now())) {
-        current = undefined;
-        observe("status");
-      }
+      if (current?.state === "ready" && !busy) observe("status", true);
     }, 15_000);
   });
   dialog.addEventListener("close", () => {
     readiness?.abort();
+    showProposal();
     clearInterval(clock);
     selected = undefined;
   });
@@ -129,6 +173,7 @@ export function initAskAI() {
     busy = value;
     send!.disabled = value;
     for (const control of controlButtons) control.disabled = value || !!current?.attached;
+    for (const control of proposalRegion?.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]") ?? []) control.disabled = value;
   }
 
   for (const control of controlButtons) {
@@ -163,6 +208,7 @@ export function initAskAI() {
     const prompt = input.value.trim();
     if (!prompt || busy || current?.state !== "ready") return;
     setBusy(true);
+    readiness?.abort();
     status.textContent = "Sending your question…";
     const page = location.pathname;
     const name = new URLSearchParams(location.search).get("name") ?? "";
@@ -191,7 +237,7 @@ export function initAskAI() {
       setBusy(false);
       // Refresh the idle deadline without starting or extending the session.
       if (dialog.open && current?.state === "ready") {
-        void request({ action: "status" }).then(showReady).catch(() => {});
+        observe("status", true);
       }
     }
   });

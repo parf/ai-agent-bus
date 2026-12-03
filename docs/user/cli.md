@@ -106,6 +106,11 @@ must allow it.
   15 minutes unless the operator sets `AGENT_BUS_ASK_AI_IDLE` on the user runner.
 - **New conversation** starts a fresh session.
 - **Compact** requests Claude's context compaction.
+- Ask from the panel or attached terminal for an agent description, group
+  membership, or user status change. Review the exact target and effect in
+  **Ask AI**, then choose **Confirm change** or **Dismiss**. The daemon checks
+  your current permissions and the panel reports the result. A proposal expires
+  after five minutes or when the session ends.
 
 ## Option spelling
 
