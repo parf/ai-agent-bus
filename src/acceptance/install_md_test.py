@@ -22,19 +22,41 @@ ENV = {'PATH': '/opt/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'HOME
        'BUN_INSTALL_CACHE_DIR': '/bun-cache', 'CGO_ENABLED': '1', 'LANG': 'C.UTF-8'}
 
 
+FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
+
+
+def headings(text):
+    """(level, words, start, end) of each heading line, levels 1-6, skipping the lines inside a code fence: a shell
+    comment such as `# Install` is not a heading."""
+    found, fence, at = [], '', 0
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip('\n')
+        marker = FENCE.match(bare)
+        if fence:
+            if marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence) and not marker.group(2).strip():
+                fence = ''
+        elif marker:
+            fence = marker.group(1)
+        else:
+            heading = re.match(r'(#{1,6}) (.+?)\s*$', bare)
+            if heading:
+                found.append((len(heading.group(1)), heading.group(2), at, at + len(line)))
+        at += len(line)
+    return found
+
+
 def blocks(heading, text=None):
     """The fenced sh blocks under the heading named `heading`, in order, exactly as the document prints them. The
     heading is found by its words at whatever level the document gives it, and must be there once; its section ends
     at the next heading of the same or a higher level."""
     text = DOC.read_text() if text is None else text
-    starts = list(re.finditer(rf'^(#{{2,6}}) {re.escape(heading)}\n', text, re.M))
+    marks = headings(text)
+    starts = [mark for mark in marks if mark[1] == heading]
     if len(starts) != 1:
         raise AssertionError(f'INSTALL.md needs one "{heading}" heading; found {len(starts)}')
-    start = starts[0]
-    rest = text[start.end():]
-    end = re.search(rf'^#{{1,{len(start.group(1))}}} ', rest, re.M)
-    section = rest[:end.start()] if end else rest
-    found = re.findall(r'```sh\n(.*?)```', section, re.S)
+    level, _, _, body = starts[0]
+    end = next((start for other, _, start, _ in marks if start >= body and other <= level), len(text))
+    found = re.findall(r'```sh\n(.*?)```', text[body:end], re.S)
     if not found:
         raise AssertionError(f'"{heading}" has no sh block')
     return found
@@ -67,6 +89,14 @@ class DocumentBlocks(unittest.TestCase):
             blocks('Install', '### Update an installed release\n```sh\nx\n```\n')
         with self.assertRaisesRegex(AssertionError, 'one "Install" heading; found 2'):
             blocks('Install', '### Install\n```sh\na\n```\n#### Install\n```sh\nb\n```\n')
+
+    def test_a_level_one_heading_is_found(self):
+        self.assertEqual(blocks('Install', '# Install\n```sh\ni\n```\n# Update\n```sh\nu\n```\n'), ['i\n'])
+
+    def test_a_hash_line_inside_a_fence_is_neither_a_heading_nor_a_section_end(self):
+        doc = '#### Install\n```sh\n# Install\n#### note\nmake\n```\n#### Update\n```sh\nu\n```\n'
+        self.assertEqual(blocks('Install', doc), ['# Install\n#### note\nmake\n'])
+        self.assertEqual(blocks('Update', doc), ['u\n'])
 
 
 def as_user(script, timeout=300):
