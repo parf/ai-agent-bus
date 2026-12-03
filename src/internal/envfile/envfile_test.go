@@ -3,6 +3,7 @@ package envfile
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"reflect"
@@ -47,35 +48,54 @@ func TestENVConformanceCases(t *testing.T) {
 	}
 }
 
-// A secret is parsed under the bus lock on every write and at every start, so
-// a large one must cost time in proportion to its size: line-start quotes no
-// pair closes once made this quadratic, about a minute for a megabyte. Eight
-// times the input may cost about eight times the time, never sixty-four; a
-// ratio holds under -race and a loaded machine where a fixed bound would not.
+// A secret is parsed under the bus lock on every write and at every start.
+// Quadrupling its size should take about four times the CPU time, with room
+// below the sixteenfold increase a quadratic scan would cause.
 func TestParsingALargeFileStaysLinear(t *testing.T) {
+	const child = "ENVFILE_SCALING_CHILD"
+	const batch, size, scale, limit = 12, 2 << 10, 4, 8
+	if os.Getenv(child) == "1" {
+		src, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range batch {
+			if _, err := Parse(src); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, line := range map[string]string{
 		"unclosed line-start quotes": "'x\u2028",
 		"many assignments":           "A=b\n",
 		"unclosed opening quotes":    "A='x\n",
 	} {
 		took := func(n int) time.Duration {
-			src := []byte(strings.Repeat(line, n))
+			src := strings.Repeat(line, n)
 			if name == "unclosed line-start quotes" {
-				src = append(append([]byte("A="), src...), "y\n"...)
+				src = "A=" + src + "y\n"
 			}
-			best := time.Duration(1<<63 - 1)
-			for range 3 {
-				start := time.Now()
-				if _, err := Parse(src); err != nil {
-					t.Fatalf("%s: %v", name, err)
-				}
-				best = min(best, time.Since(start))
+			// Isolate the batch so pausing this child doesn't count as parser time.
+			cmd := exec.Command(exe, "-test.run=^TestParsingALargeFileStaysLinear$")
+			cmd.Env = append(os.Environ(), child+"=1", "GOMAXPROCS=1")
+			cmd.Stdin = strings.NewReader(src)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", name, err, out)
 			}
-			return best
+			return cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
 		}
-		small, large := took(2<<10), took(16<<10)
-		if large > 16*small {
-			t.Errorf("%s: 8x the input took %.0fx the time (%v, %v)", name, float64(large)/float64(small), small, large)
+		small, large := took(size), took(scale*size)
+		ratio := float64(large) / float64(small)
+		if large > limit*small {
+			t.Errorf("%s: %dx the input took %.2fx the CPU time (%v, %v), limit %dx", name, scale, ratio, small, large, limit)
+		} else {
+			t.Logf("%s: %dx the input took %.2fx the CPU time", name, scale, ratio)
 		}
 	}
 }
