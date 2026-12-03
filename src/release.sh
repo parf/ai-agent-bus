@@ -74,17 +74,34 @@ switch() { # release-dir
         tls=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_TLS_DIR=//p')
         addr=${addr:-127.0.0.1:6782}
         host=${addr%:*} port=${addr##*:}
-        case $host in 0.0.0.0|'') host=127.0.0.1 ;; '[::]') host='[::1]' ;; esac
-        url="http://$host:$port/mcp" probe=""
-        # Over TLS it answers only to its certificate's names: ask by one, dialed where it listens.
+        host=${host#[} host=${host%]}
+        case $host in 0.0.0.0|''|localhost) dial=127.0.0.1 ;; ::) dial=::1 ;; *) dial=$host ;; esac
+        # Only this host is asked: loopback, or an address it holds.
+        case $dial in
+            127.*|::1) ;;
+            *) ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$dial" || dial="" ;;
+        esac
+        if [ -z "$dial" ]; then
+            echo "admin MCP: AGENT_BUS_ADMIN_MCP_ADDR=$addr is not an address of this host; not checked" >&2
+            return 0
+        fi
+        at=$dial
+        case $at in *:*) at="[$at]" ;; esac
+        # No .curlrc, no proxy, no redirect followed, no token sent; so the certificate is not checked.
+        probe=(-q -s --noproxy '*' -o /dev/null -w '%{http_code}' -X POST)
+        url="http://$at:$port/mcp"
+        # Over TLS it answers only to its certificate's names: ask by one, dialed on this host.
         if [ -n "$tls" ]; then
             name=$(openssl x509 -in "$tls/cert.pem" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p; s/^ *IP Address://p' | head -1 | sed 's/^\*/setup-probe/')
-            case $name in *:*) name="[$name]" ;; esac
-            url="https://$name:$port/mcp" probe="-k --resolve $name:$port:$(echo "$host" | tr -d '[]')"
+            case $name in
+                ''|*[!A-Za-z0-9.:-]*) echo "admin MCP: its certificate names no host to ask; not checked" >&2; return 0 ;;
+                *:*) name="[$name]" ;;
+            esac
+            url="https://$name:$port/mcp"
+            probe+=(-k --resolve "$name:$port:$at")
         fi
-        # No token is sent, so the certificate is not checked.
-        for _ in $(seq 1 50); do [ "$(curl -s $probe -o /dev/null -w '%{http_code}' -X POST "$url")" = 401 ] && break; sleep 0.2; done
-        [ "$(curl -s $probe -o /dev/null -w '%{http_code}' -X POST "$url")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on $url" \
+        for _ in $(seq 1 50); do [ "$(curl "${probe[@]}" "$url")" = 401 ] && break; sleep 0.2; done
+        [ "$(curl "${probe[@]}" "$url")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on $url" \
             || echo "admin MCP: agent-bus-admin-mcp did not answer at $url; journalctl -u agent-bus-admin-mcp" >&2
     fi
 }

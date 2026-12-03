@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -141,24 +142,64 @@ func adminMCPSettings(unit []byte) (addr, tlsDir string) {
 	return addr, tlsDir
 }
 
-// adminMCPProbe is how setup asks the admin MCP: over plain HTTP on loopback;
-// over TLS by a name its certificate covers, since it answers no other, dialed
-// on loopback when it listens on every address. Nothing is sent that needs the
-// certificate checked.
-func adminMCPProbe(addr, tlsDir string) (string, *http.Client, error) {
+// hostAddrs is this host's own addresses; a test names its own.
+var hostAddrs = net.InterfaceAddrs
+
+// adminMCPDial is the address setup asks the admin MCP at: loopback where it
+// listens on every address or on localhost, and otherwise its address only if
+// that is one of this host's own. Setup asks nothing on another host.
+func adminMCPDial(addr string) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return "", nil, fmt.Errorf("AGENT_BUS_ADMIN_MCP_ADDR=%s: %w", addr, err)
+		return "", fmt.Errorf("AGENT_BUS_ADMIN_MCP_ADDR=%s: %w", addr, err)
 	}
 	switch host {
-	case "", "0.0.0.0":
-		host = "127.0.0.1"
+	case "", "0.0.0.0", "localhost":
+		return net.JoinHostPort("127.0.0.1", port), nil
 	case "::":
-		host = "::1"
+		return net.JoinHostPort("::1", port), nil
 	}
-	dial := net.JoinHostPort(host, port)
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "", fmt.Errorf("AGENT_BUS_ADMIN_MCP_ADDR=%s: setup checks the admin MCP only at an address, not the name %q", addr, host)
+	}
+	if !ip.IsLoopback() {
+		own, err := hostAddrs()
+		if err != nil {
+			return "", err
+		}
+		if !slices.ContainsFunc(own, func(a net.Addr) bool { n, ok := a.(*net.IPNet); return ok && n.IP.Equal(ip) }) {
+			return "", fmt.Errorf("AGENT_BUS_ADMIN_MCP_ADDR=%s is not an address of this host; setup does not ask it", addr)
+		}
+	}
+	return net.JoinHostPort(ip.String(), port), nil
+}
+
+// probeName is a name for the Host header and TLS server name: a DNS name or
+// an address, nothing a URL would read as more.
+var probeName = regexp.MustCompile(`^[A-Za-z0-9.-]+$|^[0-9A-Fa-f:.]+$`)
+
+// adminMCPProbe is how setup asks the admin MCP: over plain HTTP on loopback;
+// over TLS by a name its certificate covers, since it answers no other, always
+// dialed at adminMCPDial's address. Nothing is sent that needs the certificate
+// checked; no proxy is used and no redirect followed.
+func adminMCPProbe(addr, tlsDir string) (string, *http.Client, error) {
+	dial, err := adminMCPDial(addr)
+	if err != nil {
+		return "", nil, err
+	}
+	_, port, _ := net.SplitHostPort(dial)
+	transport := &http.Transport{
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, dial)
+		},
+	}
+	client := &http.Client{Timeout: time.Second, Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if tlsDir == "" {
-		return "http://" + dial + "/mcp", &http.Client{Timeout: time.Second}, nil
+		return "http://" + dial + "/mcp", client, nil
 	}
 	data, err := os.ReadFile(filepath.Join(tlsDir, "cert.pem"))
 	if err != nil {
@@ -181,13 +222,10 @@ func adminMCPProbe(addr, tlsDir string) (string, *http.Client, error) {
 	default:
 		return "", nil, errors.New("the admin MCP's certificate names no host or address")
 	}
-	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, dial)
-		},
+	if !probeName.MatchString(name) {
+		return "", nil, fmt.Errorf("the admin MCP's certificate name %q is not a host name", name)
 	}
-	return "https://" + net.JoinHostPort(name, port) + "/mcp", &http.Client{Timeout: time.Second, Transport: transport}, nil
+	return "https://" + net.JoinHostPort(name, port) + "/mcp", client, nil
 }
 
 // waitAdminMCP asks the admin MCP with no token, and takes its refusal, 401,

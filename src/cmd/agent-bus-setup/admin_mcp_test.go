@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -172,5 +173,55 @@ func TestSetupAsksTheAdminMCPOverTLSByItsCertificateName(t *testing.T) {
 	r.effective("AGENT_BUS_ADMIN_MCP_ADDR=0.0.0.0:" + port + " AGENT_BUS_ADMIN_MCP_TLS_DIR=" + dir)
 	if _, err := r.install(); err != nil {
 		t.Fatalf("the admin MCP over TLS was not found: %v", err)
+	}
+}
+
+// Setup asks only this host: a configured address it does not own is refused
+// before anything is dialed, and so is a name in place of an address.
+func TestSetupDoesNotAskAnAdminMCPAddressThatIsNotThisHosts(t *testing.T) {
+	r := newAdminRig(t)
+	old := hostAddrs
+	dialed := false
+	hostAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("192.0.2.7"), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	t.Cleanup(func() { hostAddrs = old })
+	r.template("127.0.0.1:6782", "remote")
+	for addr, want := range map[string]string{
+		"192.0.2.1:6782": "is not an address of this host",
+		"node.test:6782": "only at an address, not the name",
+	} {
+		r.effective("AGENT_BUS_ADMIN_MCP_ADDR=" + addr)
+		start := time.Now()
+		if _, err := r.install(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", addr, err, want)
+		}
+		if time.Since(start) > adminMCPWait/2 {
+			dialed = true
+		}
+	}
+	if dialed {
+		t.Error("setup waited on an address it should have refused at once")
+	}
+	if dial, err := adminMCPDial("192.0.2.7:6782"); err != nil || dial != "192.0.2.7:6782" {
+		t.Errorf("an address of this host: %q, %v", dial, err)
+	}
+}
+
+// A redirect is an answer, not a place to go: setup follows none, not even
+// to another path on the same server, where a refusal would pass as up.
+func TestSetupFollowsNoRedirectFromTheAdminMCP(t *testing.T) {
+	r := newAdminRig(t)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/mcp" {
+			http.Redirect(w, req, "/elsewhere", http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(s.Close)
+	r.template(strings.TrimPrefix(s.URL, "http://"), "redirecting")
+	if _, err := r.install(); err == nil {
+		t.Fatal("setup followed a redirect to another path's refusal")
 	}
 }
