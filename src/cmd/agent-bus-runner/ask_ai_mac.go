@@ -29,7 +29,7 @@ type askAIMacHost struct {
 	claude   func(home string) (string, error)
 	entry    func() (string, error)
 	loggedIn func(ctx context.Context, claude string, env []string, dir string) (bool, error)
-	version  func(ctx context.Context, claude string, env []string) string
+	version  func(ctx context.Context, claude string, env []string, dir string) string
 	launch   func(ctx context.Context, uid int, place askAIPlace, opts askaiexec.Options) (*askai.Session, error)
 }
 
@@ -56,12 +56,11 @@ func prepareMacAskAI(ctx context.Context, home, user string, uid int, selected s
 	state := filepath.Dir(profile)
 	// Claude takes its working directory as the project. In the home it would
 	// load the person's own project settings and hooks; this one stays empty.
+	// It is the runner's own, so each start empties it: a project settings
+	// file left there by a session would outrank the profile.
 	workdir := filepath.Join(state, "work")
-	if err := makeAskAIDir(workdir, uid, 0077); err != nil {
-		return nil, err
-	}
-	if entries, err := os.ReadDir(workdir); err != nil || len(entries) != 0 {
-		return nil, &askai.Prerequisite{Hint: "Ask AI's working directory must be empty. Review and empty " + workdir + ", then reopen Ask AI."}
+	if err := emptyAskAIDir(state, "work", uid); err != nil {
+		return nil, &askai.Prerequisite{Hint: "Ask AI could not empty its working directory " + workdir + ": " + err.Error()}
 	}
 	if err := checkAskAIProfile(profile, uid); err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI's dedicated Claude profile contains an unsafe entry. Review the profile at " + profile + "."}
@@ -91,13 +90,27 @@ func prepareMacAskAI(ctx context.Context, home, user string, uid int, selected s
 			Login: "Sign-in required", Runtime: "Claude Code",
 		}
 	}
-	if err := recordAskAITrust(profile, workdir, func() string { return host.version(ctx, claude, env) }); err != nil {
+	if err := recordAskAITrust(profile, workdir, func() string { return host.version(ctx, claude, env, workdir) }); err != nil {
 		return nil, err
 	}
 	return host.launch(ctx, uid, askAIMacPlace(base, tmux, workdir), askaiexec.Options{
 		ClaudePath: claude, ClaudeConfigDir: profile, ChannelEntry: entry,
 		TmuxPath: tmux, User: user, Home: home, WorkDir: workdir,
 	})
+}
+
+// Remove and recreate one directory of the Ask AI state, never following a
+// link out of it.
+func emptyAskAIDir(state, name string, uid int) error {
+	dir, err := os.OpenRoot(state)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.RemoveAll(name); err != nil {
+		return err
+	}
+	return makeAskAIDir(filepath.Join(state, name), uid, 0077)
 }
 
 // Ask AI answers on the two systems that have a session.

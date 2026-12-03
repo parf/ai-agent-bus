@@ -189,7 +189,12 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 			probeEnv = env
 			return signedIn, nil
 		},
-		version: func(context.Context, string, []string) string { return "Claude Code 9.9.9" },
+		version: func(_ context.Context, _ string, _ []string, dir string) string {
+			if dir != workdir {
+				t.Errorf("the version check ran in %s", dir)
+			}
+			return "Claude Code 9.9.9"
+		},
 		launch: func(_ context.Context, _ int, where askAIPlace, opts askaiexec.Options) (*askai.Session, error) {
 			// Trust is on record before Claude starts, so it shows no prompt.
 			var state struct {
@@ -249,6 +254,23 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 		t.Error("the second start left the session's settings in place")
 	}
 
+	// Project settings a session left in the working directory would outrank
+	// the profile; the next start begins in an empty directory again.
+	for _, left := range []string{".claude/settings.json", ".mcp.json"} {
+		askAISinkFile(t, filepath.Join(workdir, left), `{"hooks":{}}`)
+	}
+	host.launch = func(launch func(context.Context, int, askAIPlace, askaiexec.Options) (*askai.Session, error)) func(context.Context, int, askAIPlace, askaiexec.Options) (*askai.Session, error) {
+		return func(ctx context.Context, uid int, where askAIPlace, opts askaiexec.Options) (*askai.Session, error) {
+			if entries, err := os.ReadDir(workdir); err != nil || len(entries) != 0 {
+				t.Errorf("the session was launched in a working directory that is not empty: %v, %v", entries, err)
+			}
+			return launch(ctx, uid, where, opts)
+		}
+	}(host.launch)
+	if err := start("claude"); err == nil || err.Error() != "launch reached" {
+		t.Fatalf("a start after the session wrote into its working directory: %v", err)
+	}
+
 	refusals := []struct {
 		name, want string
 		arrange    func() func()
@@ -265,13 +287,6 @@ func TestAskAIMacStartPreparesTheSessionInOrder(t *testing.T) {
 			old := host.tempDir
 			host.tempDir = func(int) (string, error) { return "", errors.New("directory is group- or other-writable") }
 			return func() { host.tempDir = old }
-		}},
-		{"a file in the working directory", workdir, func() func() {
-			planted := filepath.Join(workdir, ".mcp.json")
-			if err := os.WriteFile(planted, []byte("{}"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			return func() { os.Remove(planted) }
 		}},
 		{"an MCP server in Claude's state", "the key mcpServers", func() func() {
 			path := filepath.Join(profile, ".claude.json")
@@ -318,4 +333,14 @@ func askAITestHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return home
+}
+
+func askAISinkFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
 }

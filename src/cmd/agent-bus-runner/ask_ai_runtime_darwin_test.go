@@ -56,7 +56,7 @@ esac
 	if has() {
 		t.Fatal("an Ask AI session is already open for this login; close it before this test")
 	}
-	host := askAIMacParts(home)
+	host := askAIMacParts()
 	host.entry = func() (string, error) { return "/usr/bin/true", nil }
 	state := filepath.Join(home, ".local", "state", "agent-bus-ask-ai")
 	for round := 1; round <= 2; round++ {

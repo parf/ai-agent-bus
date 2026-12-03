@@ -11,16 +11,6 @@ import (
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
 )
 
-func askAISinkFile(t *testing.T, path, body string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestAskAIRefusesAChangedClaudeSink(t *testing.T) {
 	home := askAITestHome(t)
 	profile, err := askAIProfile(home, os.Geteuid())
