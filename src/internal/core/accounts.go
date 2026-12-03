@@ -171,6 +171,10 @@ func (b *Bus) EstablishDaemon(seed string, active map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("daemon owner: %w", err)
 	}
+	// The seed becomes a User and its record: a create path like any other.
+	if err := localName(owner); err != nil {
+		return fmt.Errorf("daemon owner: %w", err)
+	}
 	normalized := map[string]string{}
 	for account, raw := range active {
 		principal, err := canon(raw)

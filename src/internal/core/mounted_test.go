@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
 
 // A mounted name is created only by its mount: every local path that creates
@@ -14,6 +15,30 @@ import (
 // is the ":" and nothing else.
 func TestEveryLocalCreatePathRefusesAMountedName(t *testing.T) {
 	const owner = "owner@h"
+	// A fresh daemon's owner seed becomes its first User and record, from
+	// setup (EstablishDaemon) and from an embedded API (EstablishDaemonOwner).
+	for path, establish := range map[string]func(*Bus, string) error{
+		"establish daemon":       func(b *Bus, seed string) error { return b.EstablishDaemon(seed, nil) },
+		"establish daemon owner": (*Bus).EstablishDaemonOwner,
+	} {
+		for seed, refused := range map[string]bool{owner: false, "g:" + owner: true} {
+			fresh := New()
+			if err := fresh.Persistence(memory.NewState()); err != nil {
+				t.Fatal(err)
+			}
+			err := establish(fresh, seed)
+			if refused != errors.Is(err, ErrBadName) || !refused && err != nil {
+				t.Fatalf("%s with the seed %s: %v", path, seed, err)
+			}
+			if _, made := fresh.users[seed]; made == refused {
+				t.Fatalf("%s with the seed %s: user made %v", path, seed, made)
+			}
+			if _, made := fresh.records[seed]; made == refused {
+				t.Fatalf("%s with the seed %s: record made %v", path, seed, made)
+			}
+		}
+	}
+
 	b, _, _ := transferBus(t, owner)
 	register := []struct {
 		path   string

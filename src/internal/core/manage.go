@@ -89,6 +89,9 @@ func (b *Bus) EstablishDaemonOwner(seed string) error {
 	if err != nil {
 		return fmt.Errorf("daemon owner: %w", err)
 	}
+	if err := localName(owner); err != nil {
+		return fmt.Errorf("daemon owner: %w", err)
+	}
 	b.mu.Lock()
 	defer b.unlock()
 	if b.ownerRestoreErr != nil {
