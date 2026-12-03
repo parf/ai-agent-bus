@@ -20,3 +20,8 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-73.4 S3.1 added one-click Web Face confirmation of Ask AI proposals under the visitor’s credential. Landed at `7f3e3c1c`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73.5 S2.1 added Claude job previews, owner-only history and reconnect recovery. Landed at `c406d066`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73.6 S4 added confined Codex and OpenCode sessions, CLI detection and native job previews. Landed at `f98f952e`. Readers `#ab-qa1` and `#ab-qa2`.
+
+## Linear
+
+- ✅ LIN1 bundled [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes. Landed at `5f79ba78`. Readers `#ab-w2a` and `#ab-w1c`.
+  - The owner still needs to register the agent with its workspace, set the `LINEAR_API_KEY` Secret, configure `write_teams`, and grant caller ACLs. [Deployment instructions](../../docs/agents/linear.md#installing-it)
