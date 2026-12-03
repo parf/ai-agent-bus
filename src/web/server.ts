@@ -1,7 +1,7 @@
 // agent-bus web face: a stateless renderer over the daemon's shared socket.
 // Every page is built from daemon answers fetched for that request with the
 // visitor's own session; the face holds no credential, session map or cache.
-import { load, type Config } from "./config.ts";
+import { isLoopbackBind, load, type Config } from "./config.ts";
 import { Daemon } from "./daemon.ts";
 import { InvalidTag } from "../mcp/tags.ts";
 import { canonicalInput } from "./canonical.ts";
@@ -26,6 +26,9 @@ export let calls = 0;
 
 export function makeHandler(cfg: Config) {
   const daemon = new Daemon(cfg.daemon);
+  // Only the listener decides. The TLS front redirects HTTP before dispatch,
+  // and proxy headers cannot turn a plaintext bind into a secure transport.
+  const askAITransport = !!cfg.tls || isLoopbackBind(cfg.listen.hostname);
   const local = buildLocal();
   setAssets(local);
   const statics = new Map([local.css, local.js, local.hero, local.placeholder, local.favicon, local.lucide, local.uplot, ...local.fonts].map(a => [a.path, a]));
@@ -59,7 +62,7 @@ export function makeHandler(cfg: Config) {
         return r;
       }
     }
-    const ctx = new Ctx(req, daemon, !!cfg.tls);
+    const ctx = new Ctx(req, daemon, !!cfg.tls, askAITransport);
     // Liveness and assets answer GET only; any other method is the framed 405.
     if (path === "/healthz" || path === "/favicon.ico" || statics.has(path)) return methodPage(ctx);
     if (req.method === "POST") {

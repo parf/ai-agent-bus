@@ -80,7 +80,12 @@ export class Ctx {
   private memo = new Map<string, Promise<unknown>>();
   form?: URLSearchParams;
 
-  constructor(readonly req: Request, readonly daemon: Daemon, readonly tls: boolean) {
+  constructor(
+    readonly req: Request,
+    readonly daemon: Daemon,
+    readonly tls: boolean,
+    readonly askAITransport = false,
+  ) {
     this.url = new URL(req.url);
     this.cookies = parseCookies(req.headers.get("cookie"));
     // The daemon's session id is hex; anything else is not a session this face set.

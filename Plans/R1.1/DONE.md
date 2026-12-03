@@ -29,6 +29,9 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
   - An authenticated fixture sends one same-origin open. Wrong scheme, host or port, missing or opaque Origin, and cross-site fetch metadata all return 403 with no runner call. The only registered route is `POST /ask-ai`, and GET and HEAD return 405. Removing the same-origin guard fails on 200 where the fixture expects 403.
   - The browser cookie has `HttpOnly`, `SameSite=Strict` and `Secure` on TLS, with no persistent lifetime. The daemon expires a web session after 30 minutes without use. A daemon restart drops its memory-only sessions. [Sign-in](../../docs/05-discovery.md#signing-in)
 
+- ✅ T-78 slice 2 requires HTTPS or a loopback Web Face bind for Ask AI. The face uses its listener configuration. On plain HTTP with a non-loopback bind, the endpoint refuses before contacting the runner, even with a loopback Host or an HTTPS forwarding header.
+  - The fixture admits a loopback address reached on a different local port, as with SSH local forwarding, and a TLS listener on a non-loopback bind. Removing the guard fails on 200 where the plaintext fixture expects 403.
+
 ## Linear
 
 - ✅ LIN1 bundled [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes. Landed at `5f79ba78`. Readers `#ab-w2a` and `#ab-w1c`.

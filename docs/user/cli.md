@@ -88,6 +88,7 @@ Five programs; you use the first one almost always.
 Run `agent-bus cli` from your own login on your user-account runner's
 host. On Linux it attaches to the same confined session as **Ask AI** in the
 Web Face. [Ask AI on macOS](../platforms/macos.md#ask-ai) differs.
+Ask AI in the Web Face starts only when the face serves TLS or listens on loopback. For remote access to a plain-HTTP face, bind it to loopback and connect through `ssh -L`.
 
 - The runner uses Claude Code when installed. If Claude is absent and exactly
   one supported CLI is installed, the runner uses that CLI.

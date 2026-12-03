@@ -408,3 +408,44 @@ test("a mounted name is never a proposal's subject, and never the user's runner"
   expect(mutations).toHaveLength(0);
   expect(new Set(sent.map(row => row.to))).toEqual(new Set([RUNNER]));
 });
+
+test("Ask AI refuses plaintext on a non-loopback Web Face bind", async () => {
+  for (const hostname of ["0.0.0.0", "::", "192.0.2.8", "127.0.0.1.example.test"]) {
+    handle = makeHandler({ daemon: join(dir, "bus.sock"), listen: { hostname, port: 6780 }, dev: false });
+    // The bind address decides. A loopback Host and proxy headers do not
+    // make a listener on all interfaces safe.
+    const origin = "http://127.0.0.1:7780";
+    const res = await handle(new Request(origin + "/ask-ai", {
+      method: "POST",
+      headers: { host: "127.0.0.1:7780", origin, cookie: `agent_bus_session=${ALICE}`, "x-forwarded-proto": "https" },
+      body: new URLSearchParams({ action: "open" }),
+    }));
+    expect(res.status, hostname).toBe(403);
+    expect(await res.json()).toMatchObject({ state: "failed", message: "Ask AI requires HTTPS or a loopback Web Face bind." });
+    expect(sent, hostname).toHaveLength(0);
+  }
+});
+
+test("Ask AI opens on a loopback forward or an HTTPS Web Face", async () => {
+  const cases = [
+    { hostname: "127.0.0.1", origin: "http://127.0.0.1:7780" },
+    { hostname: "127.42.0.2", origin: "http://127.42.0.2:7780" },
+    { hostname: "localhost", origin: "http://localhost:7780" },
+    { hostname: "0:0:0:0:0:0:0:1", origin: "http://[::1]:7780" },
+    { hostname: "0.0.0.0", origin: "https://face.test:6780" },
+  ];
+  for (const { hostname, origin } of cases) {
+    sent.length = 0;
+    // The real TLS front already redirects plain HTTP. At this seam only the
+    // app handler runs, so no certificate or external connection is needed.
+    const tls = origin.startsWith("https:") ? { cert: "", key: "" } : undefined;
+    handle = makeHandler({ daemon: join(dir, "bus.sock"), listen: { hostname, port: 6780 }, dev: false, tls });
+    const res = await handle(new Request(origin + "/ask-ai", {
+      method: "POST",
+      headers: { host: new URL(origin).host, origin, cookie: `agent_bus_session=${ALICE}` },
+      body: new URLSearchParams({ action: "open" }),
+    }));
+    expect(res.status, hostname).toBe(200);
+    expect(sent).toMatchObject([{ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"open"}' }]);
+  }
+});

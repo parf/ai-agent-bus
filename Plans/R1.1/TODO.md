@@ -90,7 +90,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 - ☐ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli)
   - ✅ Slice 1 pins the request guard. [Verified](DONE.md#ask-ai)
-  - ☐ Slice 2 refuses Ask AI over plain HTTP on a non-loopback Web Face bind. A loopback bind through an SSH local forward and a TLS bind continue to work.
+  - ✅ Slice 2 requires TLS or a loopback Web Face bind for Ask AI. [Verified](DONE.md#ask-ai)
   - ☐ Slice 3 wires the bundled launcher and its channel. Claude Code 2.1.335 loaded AgentBus and completed the fixture channel handshake in the offline scratch control. With the same selector and `--safe-mode`, Claude disabled the installed plugin and never started the channel.
   - ☐ Slice 4 starts the launcher on the person's runner. Keep the bridge listener for the session's lifetime. Check the peer on every connection and admit only one live connection at a time.
     - Codex 0.173.0 looked for `$CODEX_HOME/auth.json` under a blank scratch profile, usually `~/.codex/auth.json` for file-backed credentials. OpenCode 2.2.7 opened `~/.local/share/opencode/opencode.db` under the scratch home and looked for the legacy `auth.json` on first start. `XDG_DATA_HOME` redirects the database. [Codex credential storage](https://learn.chatgpt.com/docs/auth#credential-storage), [OpenCode credential storage](https://opencode.ai/docs/cli/providers/#storage)

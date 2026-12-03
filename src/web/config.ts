@@ -1,6 +1,7 @@
 // Everything the face is told, from its environment and nothing else.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isIP } from "node:net";
 
 export type Config = {
   daemon: string;        // a Unix socket path, or http://host:port
@@ -27,6 +28,14 @@ export function listenAddr(v: string): { hostname: string; port: number } {
   const m = /^(.*):(\d+)$/.exec(v);
   if (!m) throw new Error(`AGENT_BUS_WEB_ADDR must be host:port, not ${v}`);
   return { hostname: m[1]!.replace(/^\[|\]$/g, "") || "127.0.0.1", port: Number(m[2]) };
+}
+
+/** Whether the configured listener is bound to this host only. */
+export function isLoopbackBind(hostname: string): boolean {
+  if (hostname.toLowerCase() === "localhost") return true;
+  const family = isIP(hostname);
+  if (family === 4) return hostname.startsWith("127.");
+  return family === 6 && !hostname.includes("%") && new URL(`http://[${hostname}]`).hostname === "[::1]";
 }
 
 export function defaultSocket(env: NodeJS.ProcessEnv): string {

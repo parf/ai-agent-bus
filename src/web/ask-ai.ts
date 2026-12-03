@@ -48,6 +48,7 @@ function words(detail: string | undefined, fallback: string) {
 
 export async function askAI(ctx: Ctx): Promise<Response> {
   if (!ctx.signedIn) return json(failure("Sign in to use Ask AI."), 401);
+  if (!ctx.askAITransport) return json(failure("Ask AI requires HTTPS or a loopback Web Face bind."), 403);
   const action = ctx.f("action");
   if (action === "open" || action === "status" || action === "reset" || action === "compact") {
     const { proposal, ...reply } = await callRunner(ctx, { action });
