@@ -315,9 +315,14 @@ func fixtureBundle(t *testing.T, suffix string) string {
 
 func fixtureBundleVersion(t *testing.T, bundleVersion, suffix string) string {
 	t.Helper()
+	return fixtureBundleInventory(t, bundleVersion, suffix, bundleFiles)
+}
+
+func fixtureBundleInventory(t *testing.T, bundleVersion, suffix string, names []string) string {
+	t.Helper()
 	root := t.TempDir()
 	var lines []string
-	for _, name := range bundleFiles {
+	for _, name := range names {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -375,6 +380,15 @@ func TestBundleMustBeCompleteBeforeInstallation(t *testing.T) {
 	}
 	if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), "agent-bus-ts") {
 		t.Fatalf("missing compiled MCP face: %v", err)
+	}
+}
+
+func TestIncomingBundleRequiresTheCurrentManifestInventory(t *testing.T) {
+	const missing = "agents/linear/agent.json"
+	names := slices.DeleteFunc(slices.Clone(bundleFiles), func(name string) bool { return name == missing })
+	root := fixtureBundleInventory(t, version.String, "incoming", names)
+	if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), missing+" is not in MANIFEST.sha256") {
+		t.Fatalf("incoming release with an incomplete manifest: %v", err)
 	}
 }
 
@@ -565,7 +579,7 @@ func TestCommandCollisionLeavesReleaseUnselected(t *testing.T) {
 	}
 }
 
-// Old Go-web and JavaScript bundle layouts are not current recovery inputs.
+// Old Go-web and JavaScript bundles lack the binaries needed for rollback.
 func TestObsoleteReleaseLayoutIsNotARecoveryTarget(t *testing.T) {
 	old := func(t *testing.T, drop string) string {
 		t.Helper()
@@ -596,7 +610,7 @@ func TestObsoleteReleaseLayoutIsNotARecoveryTarget(t *testing.T) {
 		return root
 	}
 	for _, drop := range []string{"", "agent-busd"} {
-		if _, err := checkBundleVersion(old(t, drop), ""); err == nil {
+		if _, err := validateBundle(old(t, drop), "", true); err == nil {
 			t.Fatal("obsolete package layout accepted for recovery")
 		}
 	}

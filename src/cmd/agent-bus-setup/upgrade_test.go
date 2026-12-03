@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -236,6 +238,159 @@ func TestRollbackRefusesInvalidTargetBeforeEffects(t *testing.T) {
 			}
 			if _, err := os.Stat(calls); !os.IsNotExist(err) {
 				t.Fatal("refusal ran service commands")
+			}
+		})
+	}
+}
+
+func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
+	const oldVersion = "1.0.55"
+	const oldArtifact = "mcp/commands/send.md"
+	const manifestName = "MANIFEST.sha256"
+	for _, tc := range []struct{ name, want string }{
+		{"older inventory", ""},
+		{"tampered artifact", oldArtifact + " does not match MANIFEST.sha256"},
+		{"wrong manifest digest", oldArtifact + " does not match MANIFEST.sha256"},
+		{"escaping manifest path", "unsafe path"},
+		{"linked artifact", oldArtifact + " is not a regular file"},
+		{"hard-linked artifact", oldArtifact + " is a hard link"},
+		{"linked parent", "non-directory parent"},
+		{"linked manifest", manifestName + " is not a regular file"},
+		{"linked release", "is not a directory"},
+		{"missing rollback binary", "agent-busd is not in MANIFEST.sha256"},
+		{"non-executable rollback binary", "agent-busd is not executable"},
+		{"wrong release ID", "does not match its manifest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, _ := withInstallPaths(t)
+			names := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner",
+				"agent-bus-setup", "agent-bus-token", "agent-bus-ts", "internal/version/VERSION", oldArtifact}
+			if tc.name == "missing rollback binary" {
+				names = slices.DeleteFunc(names, func(name string) bool { return name == "agent-busd" })
+			}
+			old := fixtureBundleInventory(t, oldVersion, "installed", names)
+			manifestFile := filepath.Join(old, manifestName)
+			manifest, err := os.ReadFile(manifestFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			artifact := filepath.Join(old, oldArtifact)
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := func(path string) {
+				t.Helper()
+				outside := filepath.Join(t.TempDir(), filepath.Base(path))
+				if err := os.Rename(path, outside); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tc.name {
+			case "tampered artifact":
+				write(artifact, []byte("changed after installation"))
+			case "wrong manifest digest":
+				data, err := os.ReadFile(artifact)
+				if err != nil {
+					t.Fatal(err)
+				}
+				manifest = []byte(strings.Replace(string(manifest), bytesSHA256(data), strings.Repeat("0", 64), 1))
+				write(manifestFile, manifest)
+			case "escaping manifest path":
+				manifest = fmt.Appendf(manifest, "%s  ../outside\n", strings.Repeat("0", 64))
+				write(manifestFile, manifest)
+			case "linked artifact":
+				link(artifact)
+			case "hard-linked artifact":
+				if err := os.Link(artifact, filepath.Join(t.TempDir(), "other")); err != nil {
+					t.Fatal(err)
+				}
+			case "linked parent":
+				link(filepath.Dir(artifact))
+			case "linked manifest":
+				link(manifestFile)
+			case "non-executable rollback binary":
+				if err := os.Chmod(filepath.Join(old, "agent-busd"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			id := oldVersion + "-" + bytesSHA256(manifest)
+			if tc.name == "wrong release ID" {
+				id = oldVersion + "-wrong"
+			}
+			releases := filepath.Join(root, "releases")
+			if err := os.MkdirAll(releases, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(releases, id)
+			if err := os.Rename(old, target); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "linked release" {
+				link(target)
+			}
+			if _, err := selectBundle(id); err != nil {
+				t.Fatal(err)
+			}
+
+			tools := t.TempDir()
+			calls := filepath.Join(tools, "calls")
+			t.Setenv("PATH", tools)
+			t.Setenv("FIXTURE_SYSTEMCTL_CALLS", calls)
+			const systemctl = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FIXTURE_SYSTEMCTL_CALLS\"\n[ \"$1\" != reset-failed ]\n"
+			if err := os.WriteFile(filepath.Join(tools, "systemctl"), []byte(systemctl), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			unitFile := filepath.Join(tools, "agent-busd.service")
+			unit := []byte(unitFor(filepath.Join(root, "current", "agent-busd"), "127.0.0.1:7777", "owner@h", nil, ""))
+			write(unitFile, unit)
+
+			oldID, _, _, _, err := upgradePreflight(unitFile)
+			if tc.want == "" {
+				if err != nil || oldID != id {
+					t.Fatalf("preflight for older inventory: id=%q err=%v", oldID, err)
+				}
+				if err := os.Remove(calls); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("preflight: got %v, want %q", err, tc.want)
+				}
+				if _, err := os.Stat(calls); !os.IsNotExist(err) {
+					t.Fatalf("preflight reached systemctl: %v", err)
+				}
+			}
+
+			const next = "next-release"
+			if _, err := selectBundle(next); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeUpgradeJournal(upgradeJournal{OldRelease: id, NewRelease: next, UnitSHA256: bytesSHA256(unit)}); err != nil {
+				t.Fatal(err)
+			}
+			err = recoverUpgrade(unitFile)
+			wantRecoveryError, wantSelected := tc.want, next
+			if tc.want == "" {
+				// The stub stops at service restart, before a real readiness probe.
+				wantRecoveryError, wantSelected = "could not start "+id, id
+				if got, err := os.ReadFile(calls); err != nil || string(got) != "stop agent-busd\nreset-failed agent-busd\n" {
+					t.Fatalf("recovery service calls: %q, %v", got, err)
+				}
+			} else if _, err := os.Stat(calls); !os.IsNotExist(err) {
+				t.Fatalf("recovery reached systemctl: %v", err)
+			}
+			if err == nil || !strings.Contains(err.Error(), wantRecoveryError) {
+				t.Fatalf("recovery: got %v, want %q", err, wantRecoveryError)
+			}
+			if selected, err := currentReleaseID(); err != nil || selected != wantSelected {
+				t.Fatalf("recovery selected %q, want %q: %v", selected, wantSelected, err)
 			}
 		})
 	}

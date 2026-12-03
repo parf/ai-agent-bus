@@ -189,7 +189,7 @@ func setup() (err error) {
 			return fmt.Errorf("%s needs root; run %s", map[bool]string{true: "--upgrade", false: "--recover"}[*upgrade], sudoLine())
 		}
 		if *recover {
-			return recoverUpgrade()
+			return recoverUpgrade(unitPath)
 		}
 		self, err := os.Executable()
 		if err != nil {

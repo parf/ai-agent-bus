@@ -35,7 +35,7 @@ func upgradeBundle(b checkedBundle) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	oldID, old, unit, addr, err := upgradePreflight(b)
+	oldID, old, unit, addr, err := upgradePreflight(unitPath)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func decodeUpgradeJournal(data []byte) (upgradeJournal, error) {
 	return j, nil
 }
 
-func recoverUpgrade() error {
+func recoverUpgrade(unitFile string) error {
 	b, err := os.ReadFile(upgradeJournalPath())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -148,12 +148,12 @@ func recoverUpgrade() error {
 	if err != nil {
 		return err
 	}
-	unit, err := os.ReadFile(unitPath)
+	unit, err := os.ReadFile(unitFile)
 	if err != nil {
 		return err
 	}
 	if !upgradeUnitMatches(j, unit) {
-		return fmt.Errorf("refusing recovery: %s changed after the upgrade began", unitPath)
+		return fmt.Errorf("refusing recovery: %s changed after the upgrade began", unitFile)
 	}
 	addr, err := unitAddress(unit)
 	if err != nil {
@@ -166,29 +166,25 @@ func recoverUpgrade() error {
 	return nil
 }
 
-func upgradePreflight(next checkedBundle) (string, checkedBundle, []byte, string, error) {
+func upgradePreflight(unitFile string) (string, checkedBundle, []byte, string, error) {
 	oldID, err := currentReleaseID()
 	if err != nil {
 		return "", checkedBundle{}, nil, "", fmt.Errorf("read current release: %w", err)
 	}
-	oldRoot := filepath.Join(installRoot, "releases", oldID)
-	old, err := checkBundleVersion(oldRoot, "")
+	old, err := validateRollbackRelease(oldID)
 	if err != nil {
 		return "", checkedBundle{}, nil, "", fmt.Errorf("current release is not a valid rollback target: %w", err)
-	}
-	if old.releaseID != oldID {
-		return "", checkedBundle{}, nil, "", fmt.Errorf("current release name %s does not match its manifest %s", oldID, old.releaseID)
 	}
 	if err := preflightCommandLinks(); err != nil {
 		return "", checkedBundle{}, nil, "", err
 	}
-	unit, err := os.ReadFile(unitPath)
+	unit, err := os.ReadFile(unitFile)
 	if err != nil {
 		return "", checkedBundle{}, nil, "", fmt.Errorf("read installed unit: %w", err)
 	}
 	wantExec := "ExecStart=" + filepath.Join(installRoot, "current", "agent-busd") + " "
 	if !strings.Contains(string(unit), wantExec) {
-		return "", checkedBundle{}, nil, "", fmt.Errorf("refusing upgrade: %s does not start the managed current release", unitPath)
+		return "", checkedBundle{}, nil, "", fmt.Errorf("refusing upgrade: %s does not start the managed current release", unitFile)
 	}
 	addr, err := unitAddress(unit)
 	if err != nil {
@@ -207,24 +203,35 @@ func rollbackUpgrade(j upgradeJournal, addr string, cause error) error {
 	return fmt.Errorf("%v; rolled back to %s with its consistent state", cause, releaseVersion(j.OldRelease))
 }
 
-// Validate recovery's stored target again before stopping services or selecting it.
-func validateRollbackRelease(id string) error {
+// Both preflight and recovery bind the installed directory to its manifest.
+func validateRollbackRelease(id string) (checkedBundle, error) {
 	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
-		return fmt.Errorf("invalid rollback release name")
+		return checkedBundle{}, fmt.Errorf("invalid rollback release name")
 	}
-	bundle, err := checkBundleVersion(filepath.Join(installRoot, "releases", id), "")
+	releases := filepath.Join(installRoot, "releases")
+	path := filepath.Join(releases, id)
+	for _, dir := range []string{releases, path} {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return checkedBundle{}, err
+		}
+		if !info.IsDir() {
+			return checkedBundle{}, fmt.Errorf("rollback target path %s is not a directory", dir)
+		}
+	}
+	bundle, err := validateBundle(path, "", true)
 	if err != nil {
-		return fmt.Errorf("rollback target is not a current bundle: %w", err)
+		return checkedBundle{}, err
 	}
 	if bundle.releaseID != id {
-		return fmt.Errorf("rollback target name %s does not match its manifest %s", id, bundle.releaseID)
+		return checkedBundle{}, fmt.Errorf("rollback target name %s does not match its manifest %s", id, bundle.releaseID)
 	}
-	return nil
+	return bundle, nil
 }
 
 func performRollback(j upgradeJournal, addr string) error {
-	if err := validateRollbackRelease(j.OldRelease); err != nil {
-		return err
+	if _, err := validateRollbackRelease(j.OldRelease); err != nil {
+		return fmt.Errorf("invalid rollback target: %w", err)
 	}
 	_ = run("systemctl", "stop", "agent-busd")
 	if _, err := selectBundle(j.OldRelease); err != nil {

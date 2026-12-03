@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/parf/ai-agent-bus/internal/version"
 )
@@ -369,14 +370,29 @@ func checkBundle(root string) (checkedBundle, error) {
 	return b, nil
 }
 
-// checkBundleVersion verifies the exact package allow-list. An empty expected
-// version permits a different release version with the SAME current package
-// layout for a current-format update or recovery.
+// checkBundleVersion verifies the exact current package allow-list.
 func checkBundleVersion(root, expectedVersion string) (checkedBundle, error) {
-	var b checkedBundle
-	b.root = root
-	manifestPath := filepath.Join(root, "MANIFEST.sha256")
-	manifest, err := os.ReadFile(manifestPath)
+	return validateBundle(root, expectedVersion, false)
+}
+
+// A rollback needs the managed command binaries, the SSH entry point and the
+// version file. The rest of the inventory belongs to the installed release.
+var rollbackBundleFiles = []string{
+	"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner",
+	"agent-bus-setup", "agent-bus-token", "agent-bus-ts", "internal/version/VERSION",
+}
+
+func validateBundle(path, expectedVersion string, rollback bool) (checkedBundle, error) {
+	b := checkedBundle{root: path}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return b, err
+	}
+	defer root.Close()
+	if _, err := bundleArtifactInfo(root, "MANIFEST.sha256", rollback); err != nil {
+		return b, err
+	}
+	manifest, err := root.ReadFile("MANIFEST.sha256")
 	if err != nil {
 		return b, fmt.Errorf("package is incomplete: read MANIFEST.sha256: %w", err)
 	}
@@ -403,9 +419,10 @@ func checkBundleVersion(root, expectedVersion string) (checkedBundle, error) {
 	if err := s.Err(); err != nil {
 		return b, err
 	}
-	// The required artifacts, plus the web face's own sources under web/ —
-	// a tree whose files change with the face — and nothing else.
 	needed := bundleFiles
+	if rollback {
+		needed = rollbackBundleFiles
+	}
 	required := map[string]bool{}
 	for _, name := range needed {
 		required[name] = true
@@ -414,24 +431,20 @@ func checkBundleVersion(root, expectedVersion string) (checkedBundle, error) {
 		}
 	}
 	for name := range b.fileHashes {
-		if !required[name] && !strings.HasPrefix(name, "web/") && !strings.HasPrefix(name, "agents/debug/") {
+		if !rollback && !required[name] && !strings.HasPrefix(name, "web/") && !strings.HasPrefix(name, "agents/debug/") {
 			return b, fmt.Errorf("package manifest names %s, which is not a release artifact", name)
 		}
 	}
 	for _, name := range b.files() {
 		want := b.fileHashes[name]
-		path := filepath.Join(root, filepath.FromSlash(name))
-		info, err := os.Lstat(path)
+		info, err := bundleArtifactInfo(root, name, rollback)
 		if err != nil {
-			return b, fmt.Errorf("package is incomplete: %s: %w", name, err)
-		}
-		if !info.Mode().IsRegular() {
-			return b, fmt.Errorf("package artifact %s is not a regular file", name)
+			return b, err
 		}
 		if executableFiles[name] && info.Mode().Perm()&0o111 == 0 {
 			return b, fmt.Errorf("package artifact %s is not executable", name)
 		}
-		got, err := fileSHA256(path)
+		got, err := fileSHA256(root, name)
 		if err != nil {
 			return b, err
 		}
@@ -439,7 +452,7 @@ func checkBundleVersion(root, expectedVersion string) (checkedBundle, error) {
 			return b, fmt.Errorf("package artifact %s does not match MANIFEST.sha256", name)
 		}
 	}
-	v, err := os.ReadFile(filepath.Join(root, "internal/version/VERSION"))
+	v, err := root.ReadFile("internal/version/VERSION")
 	if err != nil {
 		return b, err
 	}
@@ -452,8 +465,31 @@ func checkBundleVersion(root, expectedVersion string) (checkedBundle, error) {
 	return b, nil
 }
 
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+func bundleArtifactInfo(root *os.Root, name string, rollback bool) (os.FileInfo, error) {
+	for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+		info, err := root.Lstat(dir)
+		if err != nil {
+			return nil, fmt.Errorf("package is incomplete: %s: %w", name, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("package artifact %s has a non-directory parent %s", name, dir)
+		}
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("package is incomplete: %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("package artifact %s is not a regular file", name)
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); rollback && ok && stat.Nlink != 1 {
+		return nil, fmt.Errorf("package artifact %s is a hard link", name)
+	}
+	return info, nil
+}
+
+func fileSHA256(root *os.Root, name string) (string, error) {
+	f, err := root.Open(name)
 	if err != nil {
 		return "", err
 	}
