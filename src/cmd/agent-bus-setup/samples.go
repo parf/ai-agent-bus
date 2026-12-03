@@ -102,7 +102,7 @@ func ownerSocket() (string, bool) {
 	if s := os.Getenv("AGENT_BUS_ADDR"); s != "" {
 		return s, false
 	}
-	return api.UserSocket(api.SystemRuntimeDir, svcAccount), true
+	return api.UserSocket(api.SystemRuntimeDir, setupDaemonAccount()), true
 }
 
 func newOwnerClient() *ownerClient {

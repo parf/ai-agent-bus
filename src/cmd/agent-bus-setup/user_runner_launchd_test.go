@@ -1,0 +1,327 @@
+package main
+
+import (
+	"encoding/xml"
+	"errors"
+	"flag"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/api"
+)
+
+func TestDarwinUserRunnerOwnerSocket(t *testing.T) {
+	t.Setenv("AGENT_BUS_ADDR", "")
+	previous := ownerSocketPlatform
+	t.Cleanup(func() { ownerSocketPlatform = previous })
+	for _, tc := range []struct{ platform, account string }{
+		{"darwin", "_agentbusd"}, {"linux", "agent-busd"},
+	} {
+		ownerSocketPlatform = tc.platform
+		want := api.UserSocket(api.SystemRuntimeDir, tc.account)
+		if got, root := ownerSocket(); got != want || !root {
+			t.Errorf("%s default owner socket = %q, root %v; want %q, root true", tc.platform, got, root, want)
+		}
+	}
+	t.Setenv("AGENT_BUS_ADDR", "/fixture/owner.sock")
+	if got, root := ownerSocket(); got != "/fixture/owner.sock" || root {
+		t.Fatalf("explicit owner socket = %q, root %v", got, root)
+	}
+}
+
+func TestDarwinUserRunnerRequiresOrdinaryNamedLogin(t *testing.T) {
+	previous := darwinLookupUser
+	t.Cleanup(func() { darwinLookupUser = previous })
+	for _, tc := range []struct {
+		name string
+		user user.User
+		ok   bool
+	}{
+		{"alice", user.User{Username: "alice", Uid: "501", Gid: "20", HomeDir: "/Users/Alice Smith"}, true},
+		{"alice", user.User{Username: "alice", Uid: "0", Gid: "0", HomeDir: "/var/root"}, false},
+		{"daemon", user.User{Username: "daemon", Uid: "200", Gid: "20", HomeDir: "/var/empty"}, false},
+		{"alice", user.User{Username: "bob", Uid: "502", Gid: "20", HomeDir: "/Users/bob"}, false},
+	} {
+		darwinLookupUser = func(string) (*user.User, error) { return &tc.user, nil }
+		u, err := darwinUserRunnerFor(tc.name, "node.example")
+		if !tc.ok {
+			if err == nil {
+				t.Errorf("admitted %s as %#v", tc.name, u)
+			}
+			continue
+		}
+		if err != nil || u.home != tc.user.HomeDir || u.uid != 501 || u.gid != 20 || u.name != "#runner/alice-user@node.example" {
+			t.Fatalf("runner = %#v, error %v", u, err)
+		}
+	}
+}
+
+func TestDarwinSetupDispatchesOnlyUserRunnerFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--runner", "install"}, "Linux only: --runner"},
+		{[]string{"--runner", "install", "--user-runner", "--purge"}, "--purge goes with --runner uninstall"},
+		{[]string{"--runner", "install", "--user-runner", "--upgrade"}, "not --upgrade"},
+	} {
+		fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+		fs.String("runner", "", "")
+		fs.String("for", "alice", "")
+		fs.Bool("user-runner", false, "")
+		fs.Bool("purge", false, "")
+		fs.Bool("dry-run", false, "")
+		fs.Bool("upgrade", false, "")
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		err := darwinSetupWithRunner(fs, darwinInstall, "alice", "", "", "", false, true, &tlsChoice{})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%q returned %v, want an error containing %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestDarwinRunnerPlistIsAquaOnly(t *testing.T) {
+	u := userRunner{person: "alice", uid: 501, home: "/Users/Alice & Bob"}
+	job := darwinRunnerJob{u: u}
+	if want := "/Users/Alice & Bob/Library/LaunchAgents/org.agent-bus.user-runner.plist"; job.path() != want {
+		t.Fatalf("plist path = %q, want %q", job.path(), want)
+	}
+	text := job.plist("/usr/local/bin/agent-bus-setup")
+	if err := xml.Unmarshal([]byte(text), new(struct{})); err != nil {
+		t.Fatalf("invalid plist XML: %v", err)
+	}
+	for _, want := range []string{
+		"<key>Label</key>\n\t<string>org.agent-bus.user-runner</string>",
+		"<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>",
+		"<key>WorkingDirectory</key>\n\t<string>/Users/Alice &amp; Bob</string>",
+		"<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/usr/local/bin/agent-bus-setup</string>\n\t\t<string>--user-runner-helper</string>\n\t\t<string>launchd-run</string>",
+		"<key>RunAtLoad</key>\n\t<true/>",
+		"<key>Umask</key>\n\t<integer>63</integer>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("LaunchAgent lacks %q:\n%s", want, text)
+		}
+	}
+	for _, unexpected := range []string{"<key>UserName</key>", "<key>GroupName</key>", "AGENT_BUS_TOKEN"} {
+		if strings.Contains(text, unexpected) {
+			t.Fatalf("LaunchAgent contains %q", unexpected)
+		}
+	}
+}
+
+func TestDarwinRunnerPlistPutsHomebrewFirst(t *testing.T) {
+	job := darwinRunnerJob{u: userRunner{home: "/Users/alice"}}
+	const want = "<key>PATH</key>\n\t<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>"
+	if text := job.plist("/usr/local/bin/agent-bus-setup"); !strings.Contains(text, want) {
+		t.Fatalf("LaunchAgent PATH does not put Homebrew first:\n%s", text)
+	}
+}
+
+type fakeRunnerLaunchd struct {
+	active, loaded, file bool
+	bootoutErr           error
+	ops                  []string
+}
+
+func (f *fakeRunnerLaunchd) command(args ...string) error {
+	f.ops = append(f.ops, strings.Join(args, " "))
+	switch args[0] {
+	case "print":
+		if !f.active {
+			return errLaunchdAbsent
+		}
+	case "bootout":
+		if f.bootoutErr != nil {
+			return f.bootoutErr
+		}
+		if !f.loaded {
+			return errLaunchdAbsent
+		}
+		f.loaded = false
+	case "bootstrap":
+		if !f.active || !f.file || f.loaded {
+			return errors.New("bootstrap requires a desktop, one plist and no existing job")
+		}
+		f.loaded = true
+	default:
+		return errors.New("unexpected launchctl operation")
+	}
+	return nil
+}
+
+func (f *fakeRunnerLaunchd) write() error {
+	f.ops = append(f.ops, "write plist")
+	f.file = true
+	return nil
+}
+
+func (f *fakeRunnerLaunchd) remove() error {
+	f.ops = append(f.ops, "remove plist")
+	f.file = false
+	return nil
+}
+
+func (f *fakeRunnerLaunchd) job() darwinRunnerJob {
+	return darwinRunnerJob{u: userRunner{uid: 501, home: "/Users/alice"}, ctl: f.command}
+}
+
+func TestDarwinRunnerReinstallBootsOutBeforeBootstrap(t *testing.T) {
+	f := &fakeRunnerLaunchd{active: true}
+	job := f.job()
+	for i := 0; i < 2; i++ {
+		if err := job.replace(f.write); err != nil {
+			t.Fatalf("install %d: %v", i+1, err)
+		}
+		if !f.loaded {
+			t.Fatalf("install %d left no registered job", i+1)
+		}
+	}
+	want := []string{"write plist", "print gui/501", "bootout gui/501/org.agent-bus.user-runner", "bootstrap gui/501 /Users/alice/Library/LaunchAgents/org.agent-bus.user-runner.plist"}
+	want = append(want, want...)
+	if !slices.Equal(f.ops, want) {
+		t.Fatalf("install and reinstall calls:\n got %q\nwant %q", f.ops, want)
+	}
+}
+
+func TestDarwinRunnerUninstallBootsOutIdempotently(t *testing.T) {
+	f := &fakeRunnerLaunchd{active: true, loaded: true, file: true}
+	job := f.job()
+	for i := 0; i < 2; i++ {
+		if err := job.remove(f.remove); err != nil || f.loaded || f.file {
+			t.Fatalf("uninstall %d left loaded=%v, plist=%v, error=%v", i+1, f.loaded, f.file, err)
+		}
+	}
+	want := []string{"remove plist", "print gui/501", "bootout gui/501/org.agent-bus.user-runner"}
+	want = append(want, want...)
+	if !slices.Equal(f.ops, want) {
+		t.Fatalf("uninstall calls:\n got %q\nwant %q", f.ops, want)
+	}
+}
+
+func TestDarwinRunnerDefersBootstrapUntilDesktopLogin(t *testing.T) {
+	f := &fakeRunnerLaunchd{}
+	job := f.job()
+	if err := job.replace(f.write); err != nil || f.loaded || !f.file {
+		t.Fatalf("offline install: loaded=%v, plist=%v, error=%v", f.loaded, f.file, err)
+	}
+	if err := job.remove(f.remove); err != nil || f.file {
+		t.Fatalf("offline uninstall: plist=%v, error=%v", f.file, err)
+	}
+	want := []string{"write plist", "print gui/501", "remove plist", "print gui/501"}
+	if !slices.Equal(f.ops, want) {
+		t.Fatalf("desktop domain absent: got %q, want %q", f.ops, want)
+	}
+}
+
+func TestDarwinRunnerDoesNotBootstrapAfterFailedBootout(t *testing.T) {
+	failure := errors.New("permission denied")
+	f := &fakeRunnerLaunchd{active: true, loaded: true, bootoutErr: failure}
+	if err := f.job().replace(f.write); !errors.Is(err, failure) {
+		t.Fatalf("replace error = %v, want %v", err, failure)
+	}
+	if len(f.ops) != 3 || !f.loaded {
+		t.Fatalf("reinstall continued after failed bootout: %q", f.ops)
+	}
+}
+
+func TestDarwinLaunchctlOnlyTreatsKnownMissingTargetsAsAbsent(t *testing.T) {
+	for _, tc := range []struct {
+		verb       string
+		code       int
+		diagnostic string
+		absent     bool
+	}{
+		{"print", 125, "Could not find domain for user gui: 501", true},
+		{"print", 125, "Domain does not support specified action", false},
+		{"print", int(syscall.ESRCH), "No such process", true},
+		{"bootout", int(syscall.ESRCH), "No such process", true},
+		{"bootout", 113, "Could not find specified service", true},
+		{"bootout", 5, "Input/output error", false},
+		{"bootstrap", int(syscall.ESRCH), "No such process", false},
+	} {
+		if got := missingLaunchdTarget(tc.verb, tc.code, tc.diagnostic); got != tc.absent {
+			t.Errorf("%s exit %d (%s): absent=%v, want %v", tc.verb, tc.code, tc.diagnostic, got, tc.absent)
+		}
+	}
+}
+
+func TestDarwinLaunchctlLoadsPlistAsTheLoginUser(t *testing.T) {
+	u := userRunner{person: "alice", home: "/Users/Alice Smith", uid: 501}
+	ctl, sudo, env := tool("launchctl"), tool("sudo"), tool("env")
+	want := []string{ctl, "asuser", "501", sudo, "-n", "-u", "alice", "--", env, "-i",
+		"HOME=/Users/Alice Smith", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C",
+		ctl, "bootstrap", "gui/501", "/Users/Alice Smith/Library/LaunchAgents/org.agent-bus.user-runner.plist"}
+	if got := darwinLaunchctlArgv(u, "bootstrap", "gui/501", (darwinRunnerJob{u: u}).path()); !slices.Equal(got, want) {
+		t.Fatalf("bootstrap argv:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestDarwinRunnerPlistWriteIsPrivateAndReplacesTheEntry(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, darwinRunnerPlist)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "other.plist")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, file); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDarwinRunnerPlist(home, []byte("launch agent")); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(file)
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("plist stat = %v, %v", fi, err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep" {
+		t.Fatalf("write reached the link target: %q, %v", data, err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := removeDarwinRunnerPlist(home); err != nil {
+			t.Fatalf("remove %d: %v", i+1, err)
+		}
+	}
+	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plist remains after removal: %v", err)
+	}
+}
+
+func TestDarwinRunnerCommandReadsOnlyAPrivateToken(t *testing.T) {
+	u := userRunner{home: t.TempDir()}
+	if err := os.MkdirAll(u.state(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(u.state(), "runner.env")
+	const token = "0a1b2c3d"
+	if err := os.WriteFile(path, []byte("AGENT_BUS_TOKEN="+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const exe = "/usr/local/bin/agent-bus-runner"
+	const sockets = "/usr/local/var/run/agent-bus"
+	argv, env, err := darwinRunnerCommand(u.home, exe, sockets)
+	wantArgv := []string{exe, "--agents", u.agents(), "--host", u.state()}
+	if err != nil || !slices.Equal(argv, wantArgv) {
+		t.Fatalf("runner argv = %q, error %v, want %q", argv, err, wantArgv)
+	}
+	for _, want := range []string{"AGENT_BUS_TOKEN=" + token, "AGENT_BUS_ADDR=" + sockets + "/bus.sock", "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"} {
+		if !slices.Contains(env, want) {
+			t.Fatalf("runner environment lacks %q", want)
+		}
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := darwinRunnerCommand(u.home, exe, sockets); err == nil {
+		t.Fatal("runner accepted a token file readable by others")
+	}
+}

@@ -848,7 +848,7 @@ func userHelper(args []string) error {
 		// RemoveAll removes a link, never what it points to.
 		return os.RemoveAll(target)
 	}
-	return fmt.Errorf("helper: unknown operation %q", args[0])
+	return platformUserHelper(home, args[0])
 }
 
 // kindOf names a path without following a final link.

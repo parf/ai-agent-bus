@@ -131,7 +131,7 @@ func setup() (err error) {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
 	if runtime.GOOS == "darwin" {
-		return darwinSetup(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
+		return darwinSetupWithRunner(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
 	}
 	if *runnerV != "" {
 		var contrary []string

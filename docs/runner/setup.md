@@ -42,7 +42,7 @@ aborts the plan, including uninstall, before local recovery files are removed.
 
 ## A person's user-account runner
 
-Use a second runner for agents that need the person's tmux sessions, CLI logins or home. It runs as `#runner/<person>-user@<realm>` under that person's systemd user manager.
+Use a second runner for agents that need the person's tmux sessions, CLI logins or home. It runs as `#runner/<person>-user@<realm>` under that person's systemd user manager on Linux or [desktop launchd domain](#macos-desktop-runner) on macOS.
 
 | Use | When the agent |
 |---|---|
@@ -55,9 +55,9 @@ Install it for the person invoking `sudo`:
 sudo /usr/local/bin/agent-bus-setup --runner install --user-runner
 ```
 
-The same lifecycle verbs, `--for` and `--dry-run` apply. `--runner refresh --user-runner` refreshes every installed user-account runner.
+The same lifecycle verbs, `--for` and `--dry-run` apply. On Linux, `--runner refresh --user-runner` refreshes every installed user-account runner.
 
-| For person `alice` | What it is |
+| For person `alice` on Linux | What it is |
 |---|---|
 | `alice` | her own Linux login account (uid at least `UID_MIN`, a login shell); root, system and `nologin` accounts are refused. The bus keeps no uid, so the same name is the whole binding, and root runs the install |
 | `/etc/systemd/user/agent-bus-runner.service` | one template for every person, root-owned: `ExecStart=/usr/local/bin/agent-bus-runner`, `Delegate=yes`, `KillMode=mixed`, a bounded restart, and no sandbox directives, because its agents act in her whole context; each agent's own sandbox stays the control |
@@ -68,7 +68,7 @@ The same lifecycle verbs, `--for` and `--dry-run` apply. `--runner refresh --use
 | linger | enabled, so the runner starts at boot without a login; uninstall leaves it as found |
 
 - Setup creates the files folder privately and refuses a link, file or folder owned by another account. It corrects permissions to 0700, reports a different group without changing it, and leaves contents untouched.
-- Set `AGENT_BUS_BIGFILE_DIR` explicitly to use that folder; setup does not set it for the person. macOS has no per-person runner or matching files folder.
+- Set `AGENT_BUS_BIGFILE_DIR` explicitly to use that folder. Setup creates the shared per-person files directory on Linux.
 - A person with no user-account runner makes the same folders by hand, with the same owner and mode (`users/` stays root's, 0755): `sudo install -d -m 0755 /var/lib/agent-bus/users` then `sudo install -d -m 0700 -o <person> -g <group> /var/lib/agent-bus/users/<person> /var/lib/agent-bus/users/<person>/files`. A later setup run accepts them as they are.
 - Root never opens a path under her home: every observation and change there is made by setup re-executed as her (`setpriv`, no new privileges, no inherited environment), so a link she plants leads only where she can already go.
 - Setup asks her user manager only about `agent-bus-runner.service`; it never stops her user manager or a session scope.
@@ -100,3 +100,11 @@ For several instances, use sibling keys such as `tmux-sessions/main` and `tmux-s
 Existing agents keep their name, Configuration and access list: hand their token to the runner as described under [identity handover](security.md#what-runs-as-what) before stopping any separate service. Keep the existing `state_home` when moving [tmux sessions](../agents/tmux-sessions.md#configuration).
 
 </details>
+
+### macOS desktop runner
+
+The user-account runner needs a local macOS daemon and a mapped login that is an active Bus User. Install it with the same `--runner install --user-runner` command above. Setup writes `~/Library/LaunchAgents/org.agent-bus.user-runner.plist` as that person. The job loads in their graphical login and stops at logout. An install while the person is logged out prepares the job for their next desktop login.
+
+The runner keeps its state and personal agent directory at the same paths and modes as in the table above. Its `runner.env` file is mode 0600. The LaunchAgent puts the Apple Silicon and Intel Homebrew `bin` directories ahead of the system paths.
+
+Reinstall replaces the same job. `disable` stops it and removes its autoload plist while keeping its state. `enable` restores the plist. `uninstall` also removes the runner record and private state. Add `--purge` to remove the personal agent directory.
