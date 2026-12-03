@@ -212,3 +212,37 @@ func TestMissingDaemonListsSocketCandidatesAndReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestDarwinUserTempDirIsAdmittedBeforeUse(t *testing.T) {
+	uid := os.Getuid()
+	dir := filepath.Join(shortSocketDir(t), "T")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	temp := func() (string, error) { return dir, nil }
+	if got, err := darwinUserTempDir(uid, temp, os.Lstat, os.Readlink); err != nil || got != dir {
+		t.Fatalf("the caller's own private temp directory = %q, %v", got, err)
+	}
+	if _, err := darwinUserTempDir(uid+1, temp, os.Lstat, os.Readlink); err == nil {
+		t.Error("another login's temp directory was admitted")
+	}
+	if err := os.Chmod(dir, 0770); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := darwinUserTempDir(uid, temp, os.Lstat, os.Readlink); err == nil || !strings.Contains(err.Error(), "group- or other-writable") {
+		t.Errorf("a group-writable temp directory was admitted: %v", err)
+	}
+	link := filepath.Join(filepath.Dir(dir), "link")
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := darwinUserTempDir(uid, func() (string, error) { return link, nil }, os.Lstat, os.Readlink); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("a symlinked temp directory was admitted: %v", err)
+	}
+	if _, err := darwinUserTempDir(uid, func() (string, error) { return "", errors.New("getconf unavailable") }, os.Lstat, os.Readlink); err == nil {
+		t.Error("a missing getconf answer was admitted")
+	}
+}

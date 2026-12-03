@@ -90,6 +90,26 @@ var systemDarwinTempDir = sync.OnceValues(func() (string, error) {
 	})
 })
 
+// DarwinUserTempDir returns the caller's private temp directory on macOS,
+// the same in Terminal, over SSH and under launchd. It is admitted as socket
+// discovery admits it: real, owned by the caller, with no group or other
+// write permission on it and no unsafe ancestor.
+func DarwinUserTempDir(uid int) (string, error) {
+	return darwinUserTempDir(uid, systemDarwinTempDir, os.Lstat, os.Readlink)
+}
+
+func darwinUserTempDir(uid int, tempDir func() (string, error), lstat func(string) (os.FileInfo, error), readlink func(string) (string, error)) (string, error) {
+	base, err := tempDir()
+	if err != nil {
+		return "", err
+	}
+	resolved, err := resolveDarwinVarAlias(base, lstat, readlink)
+	if err != nil {
+		return "", err
+	}
+	return resolved, checkSocketDir(resolved, uid, "", lstat)
+}
+
 func readDarwinTempDir(run func(name string, args ...string) ([]byte, error)) (string, error) {
 	result, err := run("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR")
 	if err != nil {
