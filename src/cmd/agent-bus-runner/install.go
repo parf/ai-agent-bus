@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -34,8 +35,8 @@ func (r *runner) deployRoot() error {
 }
 
 func deployName(name string) error {
-	if !segment.MatchString(name) || name == "work" || name == "tokens" {
-		return fmt.Errorf("deploy needs one package name, excluding the runner's work and tokens directories")
+	if !segment.MatchString(name) || slices.Contains(runnersOwn, name) {
+		return fmt.Errorf("deploy needs one package name, excluding the runner's tokens, work and backups directories")
 	}
 	return nil
 }

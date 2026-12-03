@@ -142,20 +142,31 @@ func TestTheHostsFilesAreNeverReachedThroughALink(t *testing.T) {
 	}
 }
 
-// tokens and work are the runner's own under runner/, but an author may still
-// name an agent so: its own files are read, its host files and instances are not.
+// tokens, work and backups are the runner's own under runner/, but an author may
+// still name an agent so: its own files are read, its host files and instances are
+// not, and no install takes the name.
 func TestAnAgentNamedLikeTheRunnersDirectoriesHasNoHostFiles(t *testing.T) {
-	home := t.TempDir()
-	r := &runner{agents: filepath.Join(home, "agent.d"), host: filepath.Join(home, "runner")}
-	writeFile(t, filepath.Join(r.agents, "tokens", "agent.json"), `{"description":"Test agent","command":"x"}`)
-	if a, err := r.readFile("agent.d/tokens/agent.json"); err != nil || !a.Exists {
-		t.Errorf("the author's file of an agent named tokens: %+v %v", a, err)
-	}
-	if _, err := r.readFile("runner/tokens/env"); err == nil {
-		t.Error("runner/tokens/env was named")
-	}
-	if _, _, err := r.instanceKey("tokens/x"); err == nil {
-		t.Error("an instance under runner/tokens was taken")
+	for _, own := range []string{"tokens", "work", "backups"} {
+		home := t.TempDir()
+		r := &runner{agents: filepath.Join(home, "agent.d"), host: filepath.Join(home, "runner")}
+		writeFile(t, filepath.Join(r.agents, own, "agent.json"), `{"description":"Test agent","command":"x"}`)
+		if a, err := r.readFile("agent.d/" + own + "/agent.json"); err != nil || !a.Exists {
+			t.Errorf("the author's file of an agent named %s: %+v %v", own, a, err)
+		}
+		for _, f := range []string{"env", "agent.json", "settings.json"} {
+			if _, err := r.readFile("runner/" + own + "/" + f); err == nil {
+				t.Errorf("runner/%s/%s was named", own, f)
+			}
+			if err := r.writeHostFile("runner/"+own+"/"+f, "{}"); err == nil {
+				t.Errorf("runner/%s/%s was written", own, f)
+			}
+		}
+		if _, _, err := r.instanceKey(own + "/x"); err == nil {
+			t.Errorf("an instance under runner/%s was taken", own)
+		}
+		if err := deployName(own); err == nil {
+			t.Errorf("an install named %s was taken", own)
+		}
 	}
 }
 

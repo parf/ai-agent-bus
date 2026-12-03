@@ -47,6 +47,7 @@ const runnerUsage = ` — serve installed agents · ` + display.Homepage + `
 
 USAGE
   agent-bus-runner --host=<directory> [--agents=<directory>] [--bundled=<directory>]
+  agent-bus-runner restore <archive> --key=<file> --host=<directory>
   agent-bus-runner --help | --version
 
 DESCRIPTION
@@ -58,6 +59,8 @@ DESCRIPTION
   packages and settings. Start, stop and restart last until the next reload;
   enable and disable persist in runner/agents.json. Read and write manage host
   files by relative path; create and delete take an <agent>/<instance> name.
+  backup encrypts runner/ to the Owner's enrolled keys into runner/backups/;
+  restore puts one back into an empty --host directory with the private key.
 
 OPTIONS
   --host=directory — runner account's private directory (required)
@@ -78,6 +81,7 @@ BUS COMMANDS
   create|delete <agent>/<instance> — manage instances
   install [--replace] <agent> [git <url> <full-commit>] — deploy code
   remove <agent> — remove package and settings, keeping data and names
+  backup — encrypt runner/ to the Owner's keys into runner/backups/
 
 NAMES
   The token belongs to #runner/<person>@<realm>, never to the person.
@@ -124,6 +128,9 @@ func parseRunnerFlags(fs *flag.FlagSet, args []string) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		os.Exit(restoreMain(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--help" {
 		fmt.Fprintln(os.Stdout, "agent-bus-runner "+version.String+usage+"\n\n"+display.Footer())
 		return
@@ -543,7 +550,12 @@ The calls below are for the runner's Owner and Maintainers only.
 - create <agent>/<instance>, delete <agent>/<instance>
   Adds an instance, its agents.json entry and an empty env, or removes them
   with its overrides; its work, kept token and bus record stay. Answers as
-  status does.`
+  status does.
+- backup
+  Encrypts runner/ with age to the Owner's enrolled ssh-ed25519 keys and
+  writes it to runner/backups/; work/, .deploy/, .merged/ and the backups
+  stay out. Answers the archive's public sidecar, never a value. Restore it
+  on the host: agent-bus-runner restore <archive> --key=<file> --host=<dir>.`
 	if !manage {
 		before, _, _ := strings.Cut(help, "\n- reload\n")
 		return before
@@ -633,6 +645,24 @@ func (r *runner) handle(e protocol.Envelope) {
 			return string(mustJSON(r.status()))
 		}))
 		return
+	case verbOf(body) == "backup":
+		r.queueCall(e, r.messageJob(e, func() string {
+			if body != "backup" {
+				return "error: backup takes nothing"
+			}
+			ctx := r.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			out, err := r.backup(ctx)
+			if err != nil {
+				return "error: " + err.Error()
+			}
+			return out
+		}))
+		return
 	case verbOf(body) == "create" || verbOf(body) == "delete":
 		r.queueCall(e, r.messageJob(e, func() string {
 			args := strings.Fields(body)
@@ -669,7 +699,7 @@ func (r *runner) handle(e protocol.Envelope) {
 		}))
 		return
 	default:
-		answer = fmt.Sprintf("error: %s answers status, reload, start, stop, restart, enable, disable, read, write, create, delete, install and remove, not %q", r.name, strings.TrimSpace(e.Body))
+		answer = fmt.Sprintf("error: %s answers status, reload, start, stop, restart, enable, disable, read, write, create, delete, install, remove and backup, not %q", r.name, strings.TrimSpace(e.Body))
 	}
 	r.answer(e, answer)
 }
@@ -743,7 +773,7 @@ var controls = map[string]bool{"start": true, "stop": true, "restart": true, "en
 // change what runs, or reach the host's files and the secrets in them. status
 // stays with whoever the runner's ACL admits.
 var managing = map[string]bool{"reload": true, "start": true, "stop": true, "restart": true, "enable": true, "disable": true,
-	"read": true, "write": true, "create": true, "delete": true, "install": true, "remove": true}
+	"read": true, "write": true, "create": true, "delete": true, "install": true, "remove": true, "backup": true}
 
 // mayManage is whether the sender is the runner's Owner or one of its
 // Maintainers, as the daemon worked out at the send (docs/03-records-agent.md):

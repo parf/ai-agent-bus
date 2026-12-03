@@ -357,7 +357,7 @@ func (o runnerOps) removeTemplate() error {
 
 // runnerCalls are the calls a runner answers, as its registered description says
 // them; the runner's own refusal names the same ones (cmd/agent-bus-runner).
-const runnerCalls = "status, reload, start, stop, restart, enable, disable, read, write, create, delete, install, remove"
+const runnerCalls = "status, reload, start, stop, restart, enable, disable, read, write, create, delete, install, remove, backup"
 
 // createRecord registers the runner's agent as its person, so it is theirs
 // from the start and its ACL is theirs to change.

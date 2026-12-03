@@ -29,7 +29,7 @@ func TestRunnerDescriptionNamesEveryCallTheRunnerAnswers(t *testing.T) {
 			t.Errorf("the description names %q, which the runner's own refusal does not", call)
 		}
 	}
-	for _, want := range []string{"install", "remove"} {
+	for _, want := range []string{"install", "remove", "backup"} {
 		if !strings.Contains(runnerCalls, want) {
 			t.Errorf("the description lacks %q: %s", want, runnerCalls)
 		}
@@ -37,7 +37,7 @@ func TestRunnerDescriptionNamesEveryCallTheRunnerAnswers(t *testing.T) {
 	// The refusal's verbs, read back out of it, are all in ours.
 	list := refusal[strings.Index(refusal, " answers ")+len(" answers "):]
 	list = list[:strings.Index(list, ", not")]
-	list = strings.NewReplacer(", install and remove", ", install, remove").Replace(list)
+	list = strings.NewReplacer(", remove and backup", ", remove, backup").Replace(list)
 	if list != runnerCalls {
 		t.Errorf("the runner answers %q but the description says %q", list, runnerCalls)
 	}

@@ -1,0 +1,295 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/backup"
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+func backupKey(t *testing.T) (string, string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "id_ed25519")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", p).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v %s", err, out)
+	}
+	pub, err := os.ReadFile(p + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, strings.TrimSpace(string(pub))
+}
+
+// keysDaemon answers /runner/backup-keys with recipients, as the daemon does
+// for the Owner's runner, and records each call's body and every sent answer.
+type keysDaemon struct {
+	mu     sync.Mutex
+	bodies []string
+	sent   []protocol.Envelope
+}
+
+func (d *keysDaemon) serve(t *testing.T, recipients ...string) *client {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		b, _ := io.ReadAll(req.Body)
+		switch req.URL.Path {
+		case "/runner/backup-keys":
+			d.bodies = append(d.bodies, string(b))
+			json.NewEncoder(w).Encode(api.RunnerBackupKeys{Owner: "alice@h", Recipients: recipients})
+		case "/send":
+			var e protocol.Envelope
+			json.Unmarshal(b, &e)
+			d.sent = append(d.sent, e)
+			io.WriteString(w, `{}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &client{http: srv.Client(), base: srv.URL, token: "RUNNER"}
+}
+
+// The secrets a runner/ holds, by where they sit; each is plain text a backup
+// must never carry unencrypted.
+var hostFixture = map[string]string{
+	"runner.env":                  "AGENT_BUS_TOKEN=runner-token-fixture\n",
+	"agents.json":                 `{"mail/home":{"enabled":true}}` + "\n",
+	"tokens/%23mail%2Fhome@h":     "kept-token-fixture",
+	"mail/env":                    "PASSWORD=agent-wide-secret-fixture\n",
+	"mail/home/env":               "IMAP_USER=instance-secret-fixture\n",
+	"mail/agent.json":             `{"processes":2}`,
+	"mail/home/settings.json":     `{"retry":{"enabled":false}}`,
+	"work/mail/home/db":           "work-data-fixture",
+	".deploy/id_ed25519":          "deploy-key-fixture",
+	".merged/mail/.files/x":       "merged-fixture",
+	"backups/previous.tar.gz.age": "previous-backup-fixture",
+}
+
+func backupFixture(t *testing.T) (*runner, *keysDaemon, string) {
+	t.Helper()
+	home := t.TempDir()
+	_, public := backupKey(t)
+	r := &runner{name: "#runner/alice@h", agents: filepath.Join(home, "agent.d"), host: filepath.Join(home, "runner"), say: io.Discard}
+	for name, body := range hostFixture {
+		writeFile(t, filepath.Join(r.host, filepath.FromSlash(name)), body)
+	}
+	r.installed = []installed{
+		{Key: "mail", Dir: "mail", Source: r.agents, Path: filepath.Join(r.agents, "mail")},
+		{Key: "mail/home", Dir: "mail", Source: r.agents, Path: filepath.Join(r.agents, "mail")},
+		{Key: "memex", Dir: "memex", Source: r.agents, Path: "/home/alice/src/memex"},
+		{Key: "hello", Dir: "hello", Source: "/usr/local/lib/agent-bus/current/agents", Bundled: true},
+	}
+	d := &keysDaemon{}
+	r.bus = d.serve(t, public)
+	return r, d, public
+}
+
+// newBackups is what the backup call added to runner/backups.
+func newBackups(t *testing.T, r *runner) []string {
+	t.Helper()
+	list, _ := filepath.Glob(filepath.Join(r.host, "backups", "runner-*.tar.gz.age"))
+	sort.Strings(list)
+	return list
+}
+
+// RBK1 (Plans/R1.1/TODO.md#backup-acceptance): created from the Owner's public
+// key alone, restored with the matching private key, refused with any other.
+func TestBackupRestoresWithTheOwnersKeyAndNoOther(t *testing.T) {
+	r, d, _ := backupFixture(t)
+	private, public := backupKey(t)
+	unrelated, _ := backupKey(t)
+	r.bus = d.serve(t, public) // the runner is told the public key only
+	answer, err := r.backup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.bodies) != 1 || strings.TrimSpace(d.bodies[0]) != "{}" {
+		t.Fatalf("the keys call carried %q, want an empty object", d.bodies)
+	}
+	at := strings.LastIndex(answer, "\nwritten runner/backups/")
+	if at < 0 {
+		t.Fatalf("the answer names no archive: %q", answer)
+	}
+	sidecar, where := answer[:at], answer[at+1:]
+	for name, body := range hostFixture {
+		if strings.Contains(answer, strings.TrimSpace(body)) {
+			t.Fatalf("the answer carries %s's content", name)
+		}
+	}
+	archives := newBackups(t, r)
+	if len(archives) != 1 || !strings.Contains(where, filepath.Base(archives[0])) {
+		t.Fatalf("archives %v, answer %q", archives, where)
+	}
+	cipher, err := os.ReadFile(archives[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(cipher, []byte("age-encryption.org/v1\n")) {
+		t.Fatal("the archive is not age ciphertext")
+	}
+	for name, body := range hostFixture {
+		if bytes.Contains(cipher, []byte(strings.TrimSpace(body))) {
+			t.Fatalf("the archive carries %s in plain text", name)
+		}
+	}
+	if info, err := os.ReadFile(archives[0] + ".info"); err != nil || string(info) != sidecar {
+		t.Fatalf("the answer is not the sidecar written beside the archive: %v", err)
+	}
+
+	// An unrelated key opens nothing, and writes nothing.
+	target := filepath.Join(t.TempDir(), "restored")
+	var out, errs bytes.Buffer
+	if code := restoreMain([]string{archives[0], "--key=" + unrelated, "--host=" + target}, &out, &errs); code == 0 {
+		t.Fatalf("an unrelated key restored: %s", out.String())
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("a refused restore left %s", target)
+	}
+
+	// The Owner's key restores runner/ exactly, without what the backup leaves out.
+	out.Reset()
+	errs.Reset()
+	if code := restoreMain([]string{archives[0], "--key=" + private, "--host=" + target}, &out, &errs); code != 0 {
+		t.Fatalf("restore: %d %s", code, errs.String())
+	}
+	for name, body := range hostFixture {
+		got, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(name)))
+		top, _, _ := strings.Cut(name, "/")
+		switch {
+		case top == "work" || top == ".deploy" || top == ".merged" || top == "backups":
+			if !os.IsNotExist(err) {
+				t.Errorf("restored %s, which the backup leaves out", name)
+			}
+		case err != nil || string(got) != body:
+			t.Errorf("%s restored as %q, %v", name, got, err)
+		}
+	}
+	for _, want := range []string{
+		"reinstall mail: it was " + filepath.Join(r.agents, "mail") + "\n",
+		"reinstall memex: it was " + filepath.Join(r.agents, "memex") + ", a link to /home/alice/src/memex\n",
+		"bundled hello: comes with agent-bus",
+		"re-provision host git access under runner/.deploy/",
+		"work/ is not in the backup",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("restore did not say %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "reinstall mail") != 1 {
+		t.Errorf("a package with two instances is named twice:\n%s", out.String())
+	}
+}
+
+// No archive ever holds a backup, the agents' work, the host's git access or
+// the merged overrides, however many backups runner/backups already holds.
+func TestABackupNeverHoldsABackup(t *testing.T) {
+	r, d, _ := backupFixture(t)
+	private, public := backupKey(t)
+	r.bus = d.serve(t, public)
+	for i := 0; i < 2; i++ {
+		if _, err := r.backup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archives := newBackups(t, r)
+	if len(archives) != 2 {
+		t.Fatalf("archives %v", archives)
+	}
+	cipher, err := os.ReadFile(archives[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := backup.Decrypt(context.Background(), cipher, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, files, err := backup.Unpack(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Info.Kind != backup.KindRunner || manifest.Info.Who != r.name || len(manifest.Info.Recipients) != 1 {
+		t.Fatalf("info %+v", manifest.Info)
+	}
+	for name := range files {
+		for _, out := range []string{"runner/backups/", "runner/work/", "runner/.deploy/", "runner/.merged/"} {
+			if strings.HasPrefix(name, out) {
+				t.Errorf("the archive holds %s", name)
+			}
+		}
+	}
+	if _, ok := files["runner/runner.env"]; !ok {
+		t.Error("the archive lacks runner.env")
+	}
+}
+
+// restore writes only into an empty directory: a runner's files are never
+// overwritten, and a refused restore writes nothing.
+func TestRestoreRefusesATargetThatHoldsAnything(t *testing.T) {
+	r, d, _ := backupFixture(t)
+	private, public := backupKey(t)
+	r.bus = d.serve(t, public)
+	if _, err := r.backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	writeFile(t, filepath.Join(target, "agents.json"), "{}\n")
+	var out, errs bytes.Buffer
+	if code := restoreMain([]string{"--key=" + private, "--host=" + target, newBackups(t, r)[0]}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "not empty") {
+		t.Fatalf("restore over a runner's files: %d %s %s", code, out.String(), errs.String())
+	}
+	entries, _ := os.ReadDir(target)
+	if b, _ := os.ReadFile(filepath.Join(target, "agents.json")); len(entries) != 1 || string(b) != "{}\n" {
+		t.Fatalf("a refused restore changed the target: %d entries, agents.json %q", len(entries), b)
+	}
+}
+
+// Without age the backup is refused by name before anything is asked or
+// written; it never falls back to plain text.
+func TestBackupWithoutAgeIsRefusedByName(t *testing.T) {
+	r, d, _ := backupFixture(t)
+	t.Setenv("PATH", t.TempDir())
+	if _, err := r.backup(context.Background()); err == nil || !strings.Contains(err.Error(), "needs the age command") {
+		t.Fatalf("backup without age: %v", err)
+	}
+	if len(d.bodies) != 0 || len(newBackups(t, r)) != 0 {
+		t.Fatalf("a refused backup asked for keys (%d) or wrote %v", len(d.bodies), newBackups(t, r))
+	}
+}
+
+// A link under runner/ stops the backup by name: a quiet skip would restore a
+// host that is not the one backed up.
+func TestBackupRefusesALinkUnderRunner(t *testing.T) {
+	r, _, _ := backupFixture(t)
+	if err := os.Symlink("/etc/hostname", filepath.Join(r.host, "mail", "linked.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.backup(context.Background()); err == nil || !strings.Contains(err.Error(), "runner/mail/linked.json is a symbolic link") {
+		t.Fatalf("backup through a link: %v", err)
+	}
+	if len(newBackups(t, r)) != 0 {
+		t.Fatal("a refused backup wrote an archive")
+	}
+}
+
+// backup reaches every secret under runner/: only its Owner and Maintainers call it.
+func TestBackupIsForTheOwnerAndMaintainers(t *testing.T) {
+	r, d, _ := backupFixture(t)
+	r.handle(protocol.Envelope{ID: "1", From: "#other@h", Body: "backup"})
+	if len(d.sent) != 1 || !strings.Contains(d.sent[0].Body, "backup is for the runner's Owner and Maintainers") || len(d.bodies) != 0 {
+		t.Fatalf("a caller with no role: %+v, keys asked %d times", d.sent, len(d.bodies))
+	}
+}

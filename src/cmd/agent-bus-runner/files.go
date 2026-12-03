@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -108,10 +109,14 @@ func (r *runner) hostFile(name string) (string, string, error) {
 	return "", "", refuse
 }
 
-// hostDir is isInstalled for a path under runner/, where tokens and work are
-// the runner's own directories: an agent of either name has no host files.
+// runnersOwn are the runner's own directories under runner/: the kept tokens,
+// the agents' work and the backups.
+var runnersOwn = []string{"tokens", "work", backupsDir}
+
+// hostDir is isInstalled for a path under runner/, where runnersOwn are the
+// runner's own directories: an agent of any of those names has no host files.
 func (r *runner) hostDir(dir string) error {
-	if dir == "tokens" || dir == "work" {
+	if slices.Contains(runnersOwn, dir) {
 		return fmt.Errorf("%s is the runner's own directory under runner/, not an agent's", dir)
 	}
 	return r.isInstalled(dir)
