@@ -379,9 +379,15 @@ func TestAskAILaunchRunsAScriptRuntimeUnderItsCheckedInterpreter(t *testing.T) {
 			t.Errorf("%s: %v, want a refusal naming %q", c.first, err, c.want)
 		}
 	}
-	firsts["/usr/lib/node_modules/codex/bin/codex.js"] = "#!/usr/bin/" + strings.Repeat("x", askAIHeadSize)
+	// A first line longer than the runner reads names no interpreter.
+	endless := []byte("#!/usr/bin/" + strings.Repeat("x", askAIHeadSize))[:askAIHeadSize]
 	if _, err := askAILaunchFor("/opt/agent-bus/bin/agent-bus-runner", "codex", "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat,
-		func(path string) ([]byte, error) { b, _ := head(path); return b[:askAIHeadSize], nil }); err == nil || !strings.Contains(err.Error(), "too long") {
+		func(path string) ([]byte, error) {
+			if path == "/usr/lib/node_modules/codex/bin/codex.js" {
+				return endless, nil
+			}
+			return nativeHead(path)
+		}); err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("an endless first line = %v", err)
 	}
 	// The launch names the interpreter beside the runtime; an inherited one never reaches it.
