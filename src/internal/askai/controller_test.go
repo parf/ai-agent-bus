@@ -92,6 +92,41 @@ func TestAskAILifetimeSurvivesOpenAndResetStopsOnlyItsSession(t *testing.T) {
 	}
 }
 
+// A start refused because an earlier session survives is recovered by Reset,
+// whose start alone may retire that session; Open never does.
+func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	starts := make(chan bool, 4)
+	controller := NewController(ctx, DefaultIdle, func(start context.Context) (*Session, error) {
+		starts <- Resetting(start)
+		return nil, &Prerequisite{Hint: "an Ask AI session is already running; Reset ends it"}
+	}, nil)
+	defer controller.Close()
+	if got := controller.Dispatch(ctx, Request{Action: Reset}); got.State != Failed || len(starts) != 0 {
+		t.Fatalf("reset with no session to recover started one: %+v", got)
+	}
+	for i, c := range []struct {
+		action string
+		retire bool
+	}{{Open, false}, {Reset, true}, {Open, false}} {
+		if got := controller.Dispatch(ctx, Request{Action: c.action}); got.State != Starting {
+			t.Fatalf("%d %s did not start: %+v", i, c.action, got)
+		}
+		select {
+		case retire := <-starts:
+			if retire != c.retire {
+				t.Fatalf("%d %s started with Resetting = %v", i, c.action, retire)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%d %s never started", i, c.action)
+		}
+		if got := awaitAskAIState(t, ctx, controller, Failed); !strings.Contains(got.Message, "Reset ends it") {
+			t.Fatalf("%d %s failed with %+v", i, c.action, got)
+		}
+	}
+}
+
 func TestAskAIIdleExpiryWaitsForTheActiveQuestion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

@@ -68,8 +68,16 @@ func (c *Controller) stop() {
 	}
 }
 
-func (c *Controller) launch() {
-	ctx, cancel := context.WithCancel(c.ctx)
+type resetting struct{}
+
+// Resetting says a start is Reset's: it may retire a surviving session that
+// an earlier start left behind, where Open refuses one.
+func Resetting(ctx context.Context) bool { return ctx.Value(resetting{}) != nil }
+
+func (c *Controller) launch() { c.launchWith(c.ctx) }
+
+func (c *Controller) launchWith(parent context.Context) {
+	ctx, cancel := context.WithCancel(parent)
 	c.startCancel = cancel
 	c.starting = true
 	c.last = Result{State: Starting}
@@ -219,6 +227,13 @@ func (c *Controller) status(ctx context.Context) Result {
 }
 
 func (c *Controller) control(ctx context.Context, action string) Result {
+	// Reset is the recovery from a start that failed, a refused one included.
+	failed := c.session == nil && c.last.State == Failed || c.session != nil && c.session.state() == Failed
+	if action == Reset && !c.starting && !c.active && failed {
+		c.stop()
+		c.launchWith(context.WithValue(c.ctx, resetting{}, true))
+		return c.last
+	}
 	if c.starting || c.session == nil || c.session.state() != Ready {
 		return Failure("The Ask AI session is not ready.")
 	}
@@ -227,7 +242,7 @@ func (c *Controller) control(ctx context.Context, action string) Result {
 	}
 	if action == Reset {
 		c.stop()
-		c.launch()
+		c.launchWith(context.WithValue(c.ctx, resetting{}, true))
 		return c.last
 	}
 	if err := c.session.compact(ctx); err != nil {
