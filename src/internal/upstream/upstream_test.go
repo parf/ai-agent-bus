@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,6 +74,7 @@ type remote struct {
 	mu       sync.Mutex
 	tokens   []string
 	answer   atomic.Value // func(http.ResponseWriter, *http.Request) bool: true when it answered
+	listing  atomic.Value // string: the listing it answers; "[]" when unset
 }
 
 func newRemote(t *testing.T, token string) *remote {
@@ -100,7 +102,11 @@ func serve(t *testing.T, token string, set func(*httptest.Server)) *remote {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
-		w.Write([]byte(`{"you":"mount-user"}`))
+		body, _ := r.listing.Load().(string)
+		if body == "" {
+			body = "[]"
+		}
+		w.Write([]byte(body))
 	}))
 	r.ln = &counting{Listener: r.Server.Listener}
 	r.Server.Listener = r.ln
@@ -367,7 +373,8 @@ func probeOnce(u *Upstream, prefix string) failure {
 	u.mu.Lock()
 	l := u.links[prefix]
 	u.mu.Unlock()
-	return u.probe(context.Background(), l)
+	_, f := u.probe(context.Background(), l)
+	return f
 }
 
 // goaway is a TLS listener that speaks just enough h2 to refuse a request: it
@@ -560,6 +567,85 @@ func TestADeleteEndsADialInProgress(t *testing.T) {
 		again.Close()
 		t.Fatal("a deleted mount dialled again")
 	case <-time.After(20 * tick):
+	}
+}
+
+// collected is an Options.Listed that keeps each listing with its mount.
+type collected struct {
+	mu   sync.Mutex
+	got  []ports.Listed
+	from []ports.Mount
+}
+
+func (c *collected) listed(m ports.Mount, l []ports.Listed) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.got, c.from = l, append(c.from, m)
+}
+
+func (c *collected) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.from)
+}
+
+// A probe is the remote's listing as the mount's user, and each one reaches
+// core with the mount it is for. A3: an address a listed record names is
+// never dialled; the probe does not even read it.
+func TestEachListingReachesCoreAndNoListedAddressIsDialled(t *testing.T) {
+	a, elsewhere := newRemote(t, "sentinel-a"), newRemote(t, "sentinel-x")
+	a.listing.Store(`[{"name":"#mail@a","kind":"agent","descr":"mail","readers":3},` +
+		`{"name":"jobs@a","kind":"queue"},` +
+		`{"name":"db@a","kind":"service","addr":"` + elsewhere.URL + `","protocol":"https"}]`)
+	c := &collected{}
+	o := fast(&journal{}, nil)
+	o.Listed = c.listed
+	u := New(o)
+	defer u.Close()
+	m := ports.Mount{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}
+	u.Hold([]ports.Mount{m})
+	eventually(t, "five listings", func() bool { return c.count() >= 5 })
+	c.mu.Lock()
+	got, from := c.got, c.from
+	c.mu.Unlock()
+	for _, f := range from {
+		if f != m {
+			t.Fatalf("a listing came with %+v, not the held mount", f)
+		}
+	}
+	want := []ports.Listed{
+		{Name: "#mail@a", Kind: "agent", Descr: "mail", Readers: 3},
+		{Name: "jobs@a", Kind: "queue"},
+		{Name: "db@a", Kind: "service"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("listing %+v, want %+v", got, want)
+	}
+	if n := elsewhere.ln.accepts.Load(); n != 0 {
+		t.Fatalf("an address in the listing got %d connections", n)
+	}
+	// A mount no longer held hands core nothing more.
+	u.Hold(nil)
+	n := c.count()
+	time.Sleep(20 * tick)
+	if c.count() != n {
+		t.Errorf("a deleted mount brought %d more listings", c.count()-n)
+	}
+}
+
+// A listing the probe cannot read is offline, and reaches nobody.
+func TestAnUnreadableListingIsOffline(t *testing.T) {
+	a := newRemote(t, "sentinel-a")
+	a.listing.Store(`{"not":"a listing"}`)
+	j, c := &journal{}, &collected{}
+	o := fast(j, nil)
+	o.Listed = c.listed
+	u := New(o)
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "a", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}})
+	eventually(t, "offline said", func() bool { return j.has("mount a is offline: ") })
+	if !j.has("mount a is offline: listing") || u.State("a") != ports.MountOffline || c.count() != 0 {
+		t.Errorf("state %s, %d listings, journal %q", u.State("a"), c.count(), j.lines)
 	}
 }
 

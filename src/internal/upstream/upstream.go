@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,15 +29,20 @@ import (
 // one place a mount's token is ever written.
 const HeaderToken = "X-Agent-Bus-Token"
 
-// probePath is what a probe asks the remote: its status, which only an
-// authenticated caller is answered, so an answer proves the token.
-const probePath = "/status"
+// probePath is what a probe asks the remote: its listing for the mount's
+// user, which only an authenticated caller is answered, so an answer proves
+// the token and brings what the mount shows.
+const probePath = "/ls"
+
+// maxListing bounds what a probe reads of a remote's listing.
+const maxListing = 8 << 20
 
 // Options tunes an Upstream; a zero field takes its default.
 type Options struct {
 	// Roots decide a mount with no pin; nil is the system's.
 	Roots *x509.CertPool
-	// Every is how often an online connection is probed: 30s.
+	// Every is how often an online connection is probed, and so how old the
+	// listing core holds may be: 10s.
 	Every time.Duration
 	// MinWait and MaxWait bound the backoff after a failed probe: 1s, doubled
 	// up to 1m.
@@ -45,6 +51,10 @@ type Options struct {
 	Timeout time.Duration
 	// Report is the journal; nil is silent.
 	Report func(ports.Severity, string)
+	// Listed takes each listing a probe brought, with the mount it is for
+	// (core's MountListed). It is called from the mount's own goroutine,
+	// holding no lock of the upstream's; nil drops listings.
+	Listed func(ports.Mount, []ports.Listed)
 }
 
 // Upstream is the adapter. Its zero value is not usable; call New.
@@ -109,6 +119,7 @@ const (
 	failPin      failure = "pin"
 	failProtocol failure = "protocol"
 	failTimeout  failure = "timeout"
+	failListing  failure = "listing"
 )
 
 // why is the category of a failed round trip: the dial's own, a timeout, or
@@ -219,7 +230,7 @@ func (c *conn) Close() error {
 
 func New(o Options) *Upstream {
 	if o.Every <= 0 {
-		o.Every = 30 * time.Second
+		o.Every = 10 * time.Second
 	}
 	if o.MinWait <= 0 {
 		o.MinWait = time.Second
@@ -329,7 +340,7 @@ func (u *Upstream) run(l *link) {
 	}
 	wait, said := u.opt.MinWait, failure("")
 	for {
-		f := u.probe(ctx, l)
+		listing, f := u.probe(ctx, l)
 		if ctx.Err() != nil {
 			return
 		}
@@ -351,6 +362,9 @@ func (u *Upstream) run(l *link) {
 			u.report(ports.Warning, fmt.Sprintf("mount %s is online", l.m.Prefix))
 			said = ""
 		}
+		if u.opt.Listed != nil {
+			u.opt.Listed(l.m, listing)
+		}
 		wait = u.opt.MinWait
 		if !sleep(ctx, u.opt.Every) {
 			return
@@ -358,27 +372,52 @@ func (u *Upstream) run(l *link) {
 	}
 }
 
-// probe asks the remote's status as the mount's user, and says why it failed,
-// "" when it was answered 200. It is one round trip and no client: a redirect
-// is an answer, never followed, and its Location is never read.
-func (u *Upstream) probe(ctx context.Context, l *link) failure {
+// listed is what a probe reads of each record in a remote's listing: its
+// name, kind, description and readers. Nothing else, an address included, is
+// read, so nothing a remote lists can be dialled.
+type listed struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Descr   string `json:"descr"`
+	Readers *int   `json:"readers"`
+}
+
+// probe asks the remote's listing as the mount's user, and says why it
+// failed, "" when it was answered 200 with a listing it could read. It is one
+// round trip and no client: a redirect is an answer, never followed, and its
+// Location is never read.
+func (u *Upstream) probe(ctx context.Context, l *link) ([]ports.Listed, failure) {
 	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.probe.String(), nil)
 	if err != nil {
-		return failAddress
+		return nil, failAddress
 	}
 	req.Header.Set(HeaderToken, l.m.Token)
 	resp, err := l.rt.RoundTrip(req)
 	if err != nil {
-		return why(err)
+		return nil, why(err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return failure(fmt.Sprintf("http %d", resp.StatusCode))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return nil, failure(fmt.Sprintf("http %d", resp.StatusCode))
 	}
-	return ""
+	var recs []listed
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxListing)).Decode(&recs); err != nil {
+		if timedOut(err) {
+			return nil, failTimeout
+		}
+		return nil, failListing
+	}
+	out := make([]ports.Listed, len(recs))
+	for i, r := range recs {
+		out[i] = ports.Listed{Name: r.Name, Kind: r.Kind, Descr: r.Descr}
+		if r.Readers != nil {
+			out[i].Readers = *r.Readers
+		}
+	}
+	return out, ""
 }
 
 func (u *Upstream) report(sev ports.Severity, line string) {
