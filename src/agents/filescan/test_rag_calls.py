@@ -89,10 +89,14 @@ class RagCalls(Base):
         self.failures.update({'a.md':'refused','b.md':'timeout'});self.start_timer()
         sub=self.add(RAG,extra='as rag')['id']
         self.until(lambda:self.confirmed(sub)==1,'the replay stalled on a refusal or timeout')
-        state=self.agent.state.load()
+        # A round saves completions before journaling its next batch. Wait
+        # for that round to restore the markers for changes it did not send.
+        with self.agent.state.hold(wait=2):
+            state=self.agent.state.load()
+            pending=self.call('status')['subscribers'][0]['pending']
         self.assertEqual([request[2] for request in self.requests],['a.md','b.md','c.md'])
         self.assertEqual(set(state['maybe'][sub]),{'b.md'},'only the timeout leaves an uncertain send')
-        self.assertEqual(self.call('status')['subscribers'][0]['pending'],2)
+        self.assertEqual(pending,2)
 
     def test_an_open_rag_call_leaves_other_subscribers_and_subscription_delete_free(self):
         self.put('a.md','one');self.agent.scan()

@@ -1302,9 +1302,5 @@
       }
     ]
   },
-  "quarantine": {
-    "agent_filescan": {
-      "filescan scan, watch, guard, roles, RAG form and package": "J152"
-    }
-  }
+  "quarantine": {}
 }
