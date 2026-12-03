@@ -95,7 +95,7 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 	// Everything in the package that reads a request body, directly or
 	// through another: a handler that decodes through any of them, beside
 	// its one s.read, would accept a second shape the check never reads.
-	bodyReaders := readersOf(files, info)
+	bodyReaders, opaqueIn := readersOf(files, info)
 	spell := func(e ast.Expr) string {
 		var b strings.Builder
 		printer.Fprint(&b, fset, e)
@@ -151,10 +151,13 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 						if why := opaqueCall(x, target, request, info); why != "" {
 							opaque = append(opaque, why)
 						}
-					case target == ".read" || target == ".readStrict":
+					case serverRead(target):
 						reads++
 					case bodyReaders[target]:
 						indirect = append(indirect, target)
+					}
+					if static && !serverRead(target) && opaqueIn[target] != "" {
+						opaque = append(opaque, opaqueIn[target]+" in "+target)
 					}
 				case *ast.SelectorExpr:
 					if x.Sel.Name == "Body" {
@@ -181,8 +184,7 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 				if !ok || len(c.Args) != 3 {
 					return true
 				}
-				sel, ok := c.Fun.(*ast.SelectorExpr)
-				if !ok || (sel.Sel.Name != "read" && sel.Sel.Name != "readStrict") {
+				if target, static, _ := calleeOf(c, info); !static || !serverRead(target) {
 					return true
 				}
 				u, ok := c.Args[2].(*ast.UnaryExpr)
@@ -209,9 +211,7 @@ func routeBodies(t *testing.T, dir string) map[string]string {
 }
 
 // calleeOf names the function a call reaches, when the types fix it: a
-// package function or a method of a concrete type, by its short name
-// (".read" for a method, "decodeRequest" for a function, "encoding/json.Unmarshal"
-// outside the package). A call through a func value, a func field or an
+// package function or a method of a concrete type, by its full name. A call through a func value, a func field or an
 // interface is not static: its name is what the call goes through. A
 // conversion, a builtin and a function literal called in place are skipped;
 // a literal's body is walked with its handler.
@@ -252,31 +252,32 @@ func calleeOf(c *ast.CallExpr, info *types.Info) (name string, static, skip bool
 	return types.ExprString(c.Fun), false, false
 }
 
-// funcName is ".m" for a method of this package, "f" for its function,
-// and the full name of anything outside it.
-func funcName(fn *types.Func) string {
-	if fn.Pkg() == nil || fn.Pkg().Path() != "api" {
-		return fn.FullName()
-	}
-	if fn.Signature().Recv() != nil {
-		return "." + fn.Name()
-	}
-	return fn.Name()
+// funcName is a function's full name: "(*api.Server).read" for a method,
+// "api.decodeRequest" for a function, "encoding/json.Unmarshal" outside.
+func funcName(fn *types.Func) string { return fn.FullName() }
+
+// serverRead is whether a call's target is the Server's own decode.
+func serverRead(target string) bool {
+	return target == "(*api.Server).read" || target == "(*api.Server).readStrict"
 }
 
 func typeName(t types.Type) string {
 	if p, ok := t.(*types.Pointer); ok {
 		t = p.Elem()
 	}
-	return types.TypeString(t, func(p *types.Package) string { return p.Name() })
+	return types.TypeString(t, nil)
 }
 
 // knownOpaque are the calls a capability handler may make through a value
 // the types cannot follow. Each is handed no request: a call that is given
 // the request, or its body, is never known.
 var knownOpaque = map[string]string{
-	"error.Error":         "an error's text",
-	"ports.Journal.Audit": "the audit log, written after the decode",
+	"error.Error": "an error's text",
+	"github.com/parf/ai-agent-bus/internal/ports.Journal.Audit": "the audit log, written after the decode",
+	"net/http.ResponseWriter.Header":                            "the answer's headers",
+	"net/http.ResponseWriter.Write":                             "the answer's body",
+	"net/http.ResponseWriter.WriteHeader":                       "the answer's status",
+	"interface{RetryAfter() time.Duration}.RetryAfter":          "a busy error's wait",
 }
 
 // opaqueCall names a call the check cannot follow, or "" when it is known.
@@ -288,7 +289,7 @@ func opaqueCall(c *ast.CallExpr, target string, request types.Object, info *type
 			types.NewTuple(types.NewVar(token.NoPos, nil, "n", types.Typ[types.Int]), types.NewVar(token.NoPos, nil, "err", types.Universe.Lookup("error").Type())),
 			false))}, nil).Complete()
 	for _, a := range c.Args {
-		if t := info.TypeOf(a); t != nil && (typeName(t) == "http.Request" || types.Implements(t, reader)) {
+		if t := info.TypeOf(a); t != nil && (typeName(t) == "net/http.Request" || types.Implements(t, reader)) {
 			given = true
 		}
 		// The request is handed over when it, or a value holding it, is an
@@ -314,7 +315,7 @@ func opaqueCall(c *ast.CallExpr, target string, request types.Object, info *type
 func requestParam(fn *ast.FuncDecl, info *types.Info) types.Object {
 	for _, f := range fn.Type.Params.List {
 		for _, n := range f.Names {
-			if o := info.Defs[n]; o != nil && typeName(o.Type()) == "http.Request" {
+			if o := info.Defs[n]; o != nil && typeName(o.Type()) == "net/http.Request" {
 				return o
 			}
 		}
@@ -333,8 +334,12 @@ var bodyReadersOutside = []string{
 
 // readersOf is every function and method of the package that reads a
 // request body: it touches a Body, decodes JSON, or calls one that does.
-func readersOf(files []*ast.File, info *types.Info) map[string]bool {
-	readers := map[string]bool{}
+// Beside it, opaque is each function's first call the check cannot follow,
+// its own or one in a function it calls, named with the way it is reached:
+// a helper delegating through a func value or an interface hides a decode
+// as well as a handler would.
+func readersOf(files []*ast.File, info *types.Info) (readers map[string]bool, opaque map[string]string) {
+	readers, opaque = map[string]bool{}, map[string]string{}
 	for _, r := range bodyReadersOutside {
 		readers[r] = true
 	}
@@ -346,11 +351,17 @@ func readersOf(files []*ast.File, info *types.Info) map[string]bool {
 				continue
 			}
 			name := funcName(info.Defs[fn.Name].(*types.Func))
+			request := requestParam(fn, info)
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if c, static, _ := calleeOf(x, info); static {
+					c, static, skip := calleeOf(x, info)
+					switch {
+					case skip:
+					case static:
 						calls[name] = append(calls[name], c)
+					case opaque[name] == "":
+						opaque[name] = opaqueCall(x, c, request, info)
 					}
 				case *ast.SelectorExpr:
 					if x.Sel.Name == "Body" {
@@ -364,12 +375,17 @@ func readersOf(files []*ast.File, info *types.Info) map[string]bool {
 	for changed := true; changed; {
 		changed = false
 		for name, callees := range calls {
-			if !readers[name] && slices.ContainsFunc(callees, func(c string) bool { return readers[c] }) {
-				readers[name], changed = true, true
+			for _, c := range callees {
+				if !readers[name] && readers[c] {
+					readers[name], changed = true, true
+				}
+				if opaque[name] == "" && opaque[c] != "" {
+					opaque[name], changed = opaque[c]+" in "+c, true
+				}
 			}
 		}
 	}
-	return readers
+	return readers, opaque
 }
 
 func isStruct(e ast.Expr) bool { _, ok := e.(*ast.StructType); return ok }
@@ -611,6 +627,25 @@ func (s *Server) handed(w http.ResponseWriter, r *http.Request) {
 	}
 	s.k.decode(r)
 }
+func (s *Server) viaHelper(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if s.read(w, r, &in) {
+	}
+	s.delegate(r)
+}
+func (s *Server) delegate(r *http.Request) {
+	f := s.extra
+	f(r)
+}
+
+type lookalike struct{}
+
+func (lookalike) read(w http.ResponseWriter, r *http.Request, v any) bool { _ = r.Body; return true }
+func (s *Server) notServer(w http.ResponseWriter, r *http.Request) {
+	var in oneRequest
+	if (lookalike{}).read(w, r, &in) {
+	}
+}
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /fixture", g(s.audited("x", s.anon)))
 	mux.HandleFunc("POST /twice", g(s.twice))
@@ -620,6 +655,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /interface", g(s.viaInterface))
 	mux.HandleFunc("POST /known", g(s.known))
 	mux.HandleFunc("POST /handed", g(s.handed))
+	mux.HandleFunc("POST /helper", g(s.viaHelper))
+	mux.HandleFunc("POST /lookalike", g(s.notServer))
 }
 `
 	if err := os.WriteFile(filepath.Join(dir, "fixture.go"), []byte(src), 0o600); err != nil {
@@ -637,7 +674,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	if got := bodies["POST /twice"]; got != "handler twice decodes 2 times directly and through []; it must decode once, with s.read" {
 		t.Errorf("a handler decoding twice was read as %q", got)
 	}
-	if got := bodies["POST /helped"]; got != "handler helped decodes 1 times directly and through [.extra]; it must decode once, with s.read" {
+	if got := bodies["POST /helped"]; got != "handler helped decodes 1 times directly and through [(*api.Server).extra]; it must decode once, with s.read" {
 		t.Errorf("a handler decoding through a helper was read as %q", got)
 	}
 	if got := bodies["POST /aliased"]; got != "handler aliased decodes 1 times directly and through [encoding/json.Unmarshal]; it must decode once, with s.read" {
@@ -646,13 +683,28 @@ func (s *Server) routes(mux *http.ServeMux) {
 	// A call the types cannot follow fails by name, unless it is a known
 	// one handed no request.
 	for route, want := range map[string]string{
-		"POST /value":     "handler viaValue calls more (func(r *http.Request)), which the drift check cannot follow; call a named function or method",
+		"POST /value":     "handler viaValue calls more (func(r *net/http.Request)), which the drift check cannot follow; call a named function or method",
 		"POST /interface": "handler viaInterface calls s.d.decode (api.decoder.decode), which the drift check cannot follow; call a named function or method",
 		"POST /known":     "oneRequest",
+		"POST /helper":    "handler viaHelper calls f (func(r *net/http.Request)) in (*api.Server).delegate, which the drift check cannot follow; call a named function or method",
+		"POST /lookalike": "handler notServer decodes 0 times directly and through [(api.lookalike).read]; it must decode once, with s.read",
 		"POST /handed":    "handler handed calls s.k.decode (api.keeper.decode), which the drift check cannot follow; call a named function or method",
 	} {
 		if got := bodies[route]; got != want {
 			t.Errorf("%s was read as %q, want %q", route, got, want)
+		}
+	}
+}
+
+// A known call is known by its package's path, never its name: a look-alike
+// ports package's Journal is not the audit log.
+func TestKnownCallsAreKnownByPath(t *testing.T) {
+	audit := types.NewFunc(token.NoPos, nil, "Audit", types.NewSignatureType(nil, nil, nil, nil, nil, false))
+	for path, want := range map[string]bool{"github.com/parf/ai-agent-bus/internal/ports": true, "example.com/ports": false} {
+		journal := types.NewNamed(types.NewTypeName(token.NoPos, types.NewPackage(path, "ports"), "Journal", nil),
+			types.NewInterfaceType([]*types.Func{audit}, nil).Complete(), nil)
+		if _, known := knownOpaque[typeName(journal)+".Audit"]; known != want {
+			t.Errorf("%s.Journal.Audit known = %v", path, known)
 		}
 	}
 }
