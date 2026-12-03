@@ -352,3 +352,97 @@ test("the proposal command an Ask AI start configures serves the propose tool", 
     expect(tools && JSON.parse(tools.value!).result.tools.map((t: { name: string }) => t.name)).toEqual(["propose"]);
   } finally { proc.kill("SIGKILL"); }
 });
+
+// ab-codex end to end: the real launcher, the scratch bus, and a stand-in
+// Codex whose App Server streams a turn's items back as Codex does and whose
+// TUI opens the thread the launcher then binds.
+const codexStandIn = (dir: string) => `#!${process.execPath}
+import { existsSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2), dir = ${JSON.stringify(dir)};
+if (args[0] === "login") process.exit(process.env.TEST_LOGGED_OUT ? 1 : 0);
+if (args[0] === "app-server") {
+  const config = args.filter((a, i) => args[i - 1] === "-c");
+  writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
+    proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null }));
+  const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
+  const clients = new Set();
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    fetch: (req, s) => s.upgrade(req) ? undefined : new Response("ready"),
+    websocket: { open: ws => clients.add(ws), close: ws => clients.delete(ws), message(ws, data) {
+      const m = JSON.parse(String(data));
+      const notify = (method, params) => { for (const c of clients) c.send(JSON.stringify({ method, params: { threadId: thread.id, turnId: "turn-1", ...params } })); };
+      let result = {};
+      if (m.method === "thread/list") result = { data: [] };
+      if (m.method === "thread/loaded/list") result = { data: existsSync(dir + "/tui-ready") ? [thread.id] : [] };
+      if (["thread/resume", "thread/start", "thread/read"].includes(m.method)) result = { thread };
+      if (m.method === "turn/start") result = { turn: { id: "turn-1" } };
+      if (m.id !== undefined) ws.send(JSON.stringify({ id: m.id, result }));
+      if (m.method === "turn/start") {
+        notify("turn/started", { turn: { id: "turn-1" } });
+        notify("item/started", { item: { type: "userMessage", id: "u", clientId: m.params.clientUserMessageId } });
+        notify("item/started", { item: { type: "agentMessage", id: "a" } });
+        notify("item/completed", { item: { type: "agentMessage", id: "a", phase: "final_answer", text: "answer to: " + m.params.input[0].text } });
+        notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      }
+    } } });
+  console.log("  listening on: ws://127.0.0.1:" + server.port);
+} else {
+  // The TUI: it opens the thread, and leaves when the test is done with it.
+  writeFileSync(dir + "/tui-ready", "");
+  for (let i = 0; i < 400 && !existsSync(dir + "/done"); i++) await Bun.sleep(50);
+  process.exit(0);
+}
+`;
+
+async function codexRun(dir: string, bus: string, loggedOut: boolean) {
+  mkdirSync(join(dir, "work"), { recursive: true });
+  const bridge = join(dir, "bridge.sock");
+  const listener = createServer().listen(bridge);
+  await once(listener, "listening");
+  const socket = once(listener, "connection").then(([s]) => s as Socket);
+  writeFileSync(join(dir, "codex"), codexStandIn(dir), { mode: 0o700 });
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE")) as Record<string, string>;
+  Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CODEX_BIN: join(dir, "codex"), CODEX_HOME: join(dir, "codex-home"),
+    AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, AGENT_BUS_ASK_AI_BRIDGE: bridge, TEST_LOGGED_OUT: loggedOut ? "1" : "" });
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "codex"], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
+  const finish = async () => {
+    writeFileSync(join(dir, "done"), "");
+    const code = await within(proc.exited, 15_000);
+    if (code !== 0) { proc.kill("SIGKILL"); console.log(await within(new Response(proc.stderr).text(), 1000)); }
+    listener.close();
+    return code;
+  };
+  const s = await within(socket, 20_000);
+  if (!s) await finish();
+  expect(s).toBeDefined(); // the launcher connected to the bridge
+  const rows = createInterface({ input: s! })[Symbol.asyncIterator]();
+  const next = async () => { const row = await within(rows.next(), 20_000); return row && JSON.parse(row.value!); };
+  const write = (packet: object) => s!.write(JSON.stringify(packet) + "\n");
+  return { next, write, finish };
+}
+
+test("ab-codex's Ask AI start answers a panel question from the person's own thread", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "codex-"));
+  const bus = scratchBus();
+  try {
+    const r = await codexRun(join(dir, "in"), bus.addr, false);
+    try {
+      expect(await r.next()).toEqual({ kind: "ready", id: "thread-from-codex" });
+      r.write({ kind: "prompt", id: question, text: "how?" });
+      expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer to: how?" });
+      expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer to: how?" });
+    } finally { expect(await r.finish()).toBe(0); }
+    const server = await Bun.file(join(dir, "in", "app-server.json")).json();
+    // The proposal tool is configured, its credential by environment; the bridge itself stays with the launcher.
+    expect(server.askAI).toHaveLength(1);
+    expect(server.askAI[0]).toContain('env_vars=["ASK_AI_PROPOSAL_URL","ASK_AI_PROPOSAL_AUTH"]');
+    expect(server.proposal).toBe(true);
+    expect(server.bridge).toBeNull();
+
+    const out = await codexRun(join(dir, "out"), bus.addr, true);
+    try {
+      expect(await out.next()).toMatchObject({ kind: "unavailable", login: "Sign-in required" });
+    } finally { expect(await out.finish()).toBe(0); }
+  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 90_000);
