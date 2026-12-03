@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.13 — 2026-12-03
+
+Code comments point at the testing doc sections that own their rules.
+
 ## 1.0.12 — 2026-12-03
 
 Adds Linear, Telegram inline buttons, Fetch metadata and conditional requests, IMAP sender filtering, and FileScan confirmations and replay fixes. Updates Python metadata and the shared name and routing helpers.

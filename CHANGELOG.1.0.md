@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.63 — 2026-12-03
+
+Ask AI can run the person's own Claude, Codex or OpenCode through the bundled launchers, on a lease that sign-out ends; the admin MCP server ships with its service.
+Replacing a user's key needs an explicit replace, and runner setup refuses a login the daemon maps to another User.
+
 ## 1.0.62 — 2026-12-03
 
 Agent inbox reads are restricted to their agent, Owner and Maintainers. Adds mounted federation calls and listing, macOS socket discovery, CLI inbox controls and safer checkout setup upgrades. Ask AI runner activation follows separately.
