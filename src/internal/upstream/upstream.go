@@ -569,7 +569,7 @@ func (u *Upstream) answers(l *link) {
 	if l.consume == nil {
 		return
 	}
-	wait, said := u.opt.MinWait, failure("")
+	wait, said, foreign := u.opt.MinWait, failure(""), 0
 	for {
 		if !l.online.Load() {
 			if !sleep(ctx, u.opt.MinWait) {
@@ -596,18 +596,29 @@ func (u *Upstream) answers(l *link) {
 		if !got {
 			continue
 		}
+		// What a read under the tag brings without it is the remote's
+		// mistake or worse: dropped, and counted at 1, 10, 100...
+		if a.Tag != l.tag {
+			foreign++
+			if n := foreign; n == 1 || n == 10 || n == 100 || n%1000 == 0 {
+				u.report(ports.Warning, fmt.Sprintf("mount %s dropped %d messages its answers' read brought without the mount's tag", l.m.Prefix, n))
+			}
+			continue
+		}
 		l.flight.Lock()
 		//lint:ignore SA2001 the empty section is the barrier: every forward in flight has been accepted
 		l.flight.Unlock()
 		if u.opt.Answered != nil {
-			u.opt.Answered(l.m, a)
+			u.opt.Answered(l.m, ports.Answer{Re: a.Re, Body: a.Body, Receipt: a.Receipt, Ask: a.Ask != ""})
 		}
 	}
 }
 
-// answer is what a read takes of a message: the remote id it answers, its
-// body, its receipt and its ask. Nothing else the remote wrote is read.
+// answer is what a read takes of a message: its tag, the remote id it
+// answers, its body, its receipt and its ask. Nothing else the remote wrote
+// is read.
 type answer struct {
+	Tag     string `json:"tag"`
 	Re      string `json:"re"`
 	Body    string `json:"body"`
 	Receipt string `json:"receipt"`
@@ -616,37 +627,37 @@ type answer struct {
 
 // take is one read of the mount user's own remote inbox, filtered by the
 // mount's tag: a message, nothing within the poll, or why it failed.
-func (u *Upstream) take(ctx context.Context, l *link) (ports.Answer, bool, failure) {
+func (u *Upstream) take(ctx context.Context, l *link) (answer, bool, failure) {
 	ctx, cancel := context.WithTimeout(ctx, u.opt.Poll+u.opt.Timeout)
 	defer cancel()
 	q := url.Values{"tag": {l.tag}, "wait": {u.opt.Poll.String()}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.consume.String()+"?"+q.Encode(), nil)
 	if err != nil {
-		return ports.Answer{}, false, failAddress
+		return answer{}, false, failAddress
 	}
 	req.Header.Set(HeaderToken, l.m.Token)
 	resp, err := l.rt.RoundTrip(req)
 	if err != nil {
-		return ports.Answer{}, false, why(err)
+		return answer{}, false, why(err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNoContent:
-		return ports.Answer{}, false, ""
+		return answer{}, false, ""
 	case http.StatusOK:
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return ports.Answer{}, false, failure(fmt.Sprintf("http %d", resp.StatusCode))
+		return answer{}, false, failure(fmt.Sprintf("http %d", resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
-		return ports.Answer{}, false, why(err)
+		return answer{}, false, why(err)
 	}
 	var a answer
 	if len(body) > maxAnswer || json.Unmarshal(body, &a) != nil {
-		return ports.Answer{}, false, failProtocol
+		return answer{}, false, failProtocol
 	}
-	return ports.Answer{Re: a.Re, Body: a.Body, Receipt: a.Receipt, Ask: a.Ask != ""}, true, ""
+	return a, true, ""
 }
 
 func (u *Upstream) report(sev ports.Severity, line string) {

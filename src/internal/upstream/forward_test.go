@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -290,7 +291,7 @@ func TestAnAnswerNeverOvertakesItsQuestion(t *testing.T) {
 		case consumePath:
 			select {
 			case id := <-queued:
-				w.Write([]byte(`{"re":"` + id + `","body":"pong"}`))
+				w.Write([]byte(`{"tag":"` + req.URL.Query().Get("tag") + `","re":"` + id + `","body":"pong"}`))
 			case <-time.After(50 * time.Millisecond):
 				w.WriteHeader(http.StatusNoContent)
 			}
@@ -353,5 +354,53 @@ func TestARemoteRefusalIsItsStatusAlone(t *testing.T) {
 	}
 	if j.has("remote-words") {
 		t.Error("the journal repeats the remote's words")
+	}
+}
+
+// A message a read under the tag brings without the mount's tag is
+// dropped and counted, never handed on; the next one with it is.
+func TestAnAnswerWithoutTheTagIsDropped(t *testing.T) {
+	r := newRemote(t, "tok")
+	var reads atomic.Int64
+	r.answer.Store(func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != consumePath {
+			return false
+		}
+		switch reads.Add(1) {
+		case 1:
+			w.Write([]byte(`{"tag":"another","re":"1","body":"remote-words"}`))
+		case 2:
+			w.Write([]byte(`{"re":"2","body":"remote-words"}`))
+		case 3:
+			w.Write([]byte(`{"tag":"` + req.URL.Query().Get("tag") + `","re":"3"}`))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return true
+	})
+	j := &journal{}
+	o := fast(j, nil)
+	var mu sync.Mutex
+	var got []string
+	o.Answered = func(_ ports.Mount, a ports.Answer) {
+		mu.Lock()
+		got = append(got, a.Re)
+		mu.Unlock()
+	}
+	u := New(o)
+	defer u.Close()
+	u.Hold([]ports.Mount{{Prefix: "g", Addr: r.URL, Pin: r.pin(), Token: "tok", Gen: 1}})
+	eventually(t, "the tagged answer handed on", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) > 0
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0] != "3" {
+		t.Errorf("handed on %v, want only the tagged one", got)
+	}
+	if !j.has("mount g dropped 1 messages its answers' read brought without the mount's tag") || j.has("remote-words") {
+		t.Errorf("the journal: %v", j.lines)
 	}
 }
