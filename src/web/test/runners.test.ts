@@ -20,8 +20,8 @@ let responseAgents: unknown[] | undefined;
 const asked: { runner: string; body: string }[] = [];
 /** The verbs the fake actually carried out: only a managing verb from the runner's Owner. */
 const ran: string[] = [];
-/** The verbs only the runner's Owner and Maintainers may send: agent-bus-runner main.go:594, kept in step by a test below. */
-const MANAGING = ["reload", "start", "stop", "restart", "enable", "disable", "read", "write", "create", "delete", "install", "remove"];
+/** The verbs only the runner's Owner and Maintainers may send: agent-bus-runner main.go's managing, kept in step by a test below. */
+const MANAGING = ["reload", "start", "stop", "restart", "enable", "disable", "read", "write", "create", "delete", "install", "remove", "backup"];
 /** The host's files the fake runner holds; any other is absent. */
 const files: Record<string, string> = { "agent.d/hello/agent.json": '{"command":"./hello.sh"}', "agent.d/hello/env.dist": "GREETING=hi\nNAME=\n", "runner/hello/env": "NAME=rd105-file-sentinel\nBUS=rd105-bus-sentinel\n" };
 
