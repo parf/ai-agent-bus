@@ -342,7 +342,7 @@
           "json_only": true
         }
       ],
-      "returns": "JSON with the issue identifier and URL",
+      "returns": "JSON with the issue identifier and URL. May include write_team_changed when Linear reports an issue team outside write_teams",
       "role": "write",
       "destructive": true,
       "text": "update (JSON only)"
@@ -361,7 +361,7 @@
           "json_only": true
         }
       ],
-      "returns": "JSON with the issue identifier and URL, and the new comment ID",
+      "returns": "JSON with the issue identifier and URL, and the new comment ID. May include write_team_changed when Linear reports an issue team outside write_teams",
       "text": "comment (JSON only)",
       "role": "write",
       "destructive": true
@@ -388,7 +388,7 @@
     },
     "write_teams": {
       "type": "list",
-      "help": "Team UUIDs that may receive writes. An empty list refuses all writes.",
+      "help": "Team UUIDs that may receive writes. An empty list refuses all writes. For write-enabled deployments, restrict the Linear key to these teams so the provider enforces the boundary during concurrent issue moves.",
       "default": []
     }
   }

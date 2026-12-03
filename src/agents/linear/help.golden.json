@@ -1,5 +1,5 @@
 {
-  "text": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.\nget <id>: Read one issue and its comments. Use JSON for comment paging.; returns: Issue JSON with Markdown description, bounded labels, and a page of comments.\n  id (string): Full issue identifier or issue UUID\nfetch <url>: Read the issue named by an HTTPS linear.app issue URL.; returns: Issue JSON with Markdown description, bounded labels, and a page of comments.\n  url (string): Issue URL in this workspace\nlist (JSON only): List visible issues, newest updated first.; returns: JSON with items and the next cursor or null.\nsearch (JSON only): Search visible issues in relevance order.; returns: JSON with items and the next cursor or null.\nteams (JSON only): List accessible Linear teams.; returns: JSON with items and the next cursor or null.\nstatuses (JSON only): List accessible issue workflow statuses.; returns: JSON with items and the next cursor or null.\nlabels (JSON only): List accessible issue labels.; returns: JSON with items and the next cursor or null.\nprojects (JSON only): List accessible Linear projects.; returns: JSON with items and the next cursor or null.\nusers (JSON only): List active visible Linear users.; returns: JSON with items and the next cursor or null.\n[destructive] create (JSON only): Create one issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] update (JSON only): Update supplied fields on one issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] comment (JSON only): Add one Markdown comment to an issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL, and the new comment ID; role: write\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/linear.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.\nget <id>: Read one issue and its comments. Use JSON for comment paging.; returns: Issue JSON with Markdown description, bounded labels, and a page of comments.\n  id (string): Full issue identifier or issue UUID\nfetch <url>: Read the issue named by an HTTPS linear.app issue URL.; returns: Issue JSON with Markdown description, bounded labels, and a page of comments.\n  url (string): Issue URL in this workspace\nlist (JSON only): List visible issues, newest updated first.; returns: JSON with items and the next cursor or null.\nsearch (JSON only): Search visible issues in relevance order.; returns: JSON with items and the next cursor or null.\nteams (JSON only): List accessible Linear teams.; returns: JSON with items and the next cursor or null.\nstatuses (JSON only): List accessible issue workflow statuses.; returns: JSON with items and the next cursor or null.\nlabels (JSON only): List accessible issue labels.; returns: JSON with items and the next cursor or null.\nprojects (JSON only): List accessible Linear projects.; returns: JSON with items and the next cursor or null.\nusers (JSON only): List active visible Linear users.; returns: JSON with items and the next cursor or null.\n[destructive] create (JSON only): Create one issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] update (JSON only): Update supplied fields on one issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL. May include write_team_changed when Linear reports an issue team outside write_teams; role: write\n[destructive] comment (JSON only): Add one Markdown comment to an issue in a team allowed by write_teams.; returns: JSON with the issue identifier and URL, and the new comment ID. May include write_team_changed when Linear reports an issue team outside write_teams; role: write\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/linear.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
     "description": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
@@ -367,7 +367,7 @@
             "json_only": true
           }
         ],
-        "returns": "JSON with the issue identifier and URL",
+        "returns": "JSON with the issue identifier and URL. May include write_team_changed when Linear reports an issue team outside write_teams",
         "role": "write",
         "destructive": true,
         "text": "update (JSON only)"
@@ -389,7 +389,7 @@
             "json_only": true
           }
         ],
-        "returns": "JSON with the issue identifier and URL, and the new comment ID",
+        "returns": "JSON with the issue identifier and URL, and the new comment ID. May include write_team_changed when Linear reports an issue team outside write_teams",
         "text": "comment (JSON only)",
         "role": "write",
         "destructive": true
@@ -422,7 +422,7 @@
       },
       "write_teams": {
         "type": "list",
-        "help": "Team UUIDs that may receive writes. An empty list refuses all writes.",
+        "help": "Team UUIDs that may receive writes. An empty list refuses all writes. For write-enabled deployments, restrict the Linear key to these teams so the provider enforces the boundary during concurrent issue moves.",
         "default": []
       }
     },

@@ -198,7 +198,7 @@ def issue_edits(value):
         result['title'] = text_value(value['title'], 'title', 512)
     if 'description' in value:
         raw = value['description']
-        result['description'] = None if raw is None else text_value(raw, 'description', 32768, blank=True)
+        result['description'] = '' if raw is None else text_value(raw, 'description', 32768, blank=True)
     if 'labels' in value:
         result['labelIds'] = id_set(value['labels'], 'labels')
     return result
@@ -446,9 +446,19 @@ def write(client, method, variables, workspace, allowed):
             raise malformed()
         extra = {}
         if method == 'comment':
-            extra['comment_id'] = response_uuid(object_value(outcome.get('comment')).get('id'))
+            comment = object_value(outcome.get('comment'))
+            extra['comment_id'] = response_uuid(comment.get('id'))
+            issue = comment.get('issue')
         else:
-            identifier = response_identifier(object_value(outcome.get('issue')).get('identifier'))
+            issue = object_value(outcome.get('issue'))
+        if issue is not None:
+            issue = object_value(issue)
+            identifier = response_identifier(issue.get('identifier'))
+            if method != 'create':
+                team = issue.get('team')
+                observed = team.get('id') if isinstance(team, dict) else None
+                if isinstance(observed, str) and UUID.fullmatch(observed) and observed.lower() not in allowed:
+                    extra['warning'] = 'write_team_changed'
         return {'identifier': identifier, 'url': issue_url(workspace, identifier), **extra}
     except Refusal as error:
         if error.code == 'invalid_response':

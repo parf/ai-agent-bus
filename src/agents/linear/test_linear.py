@@ -111,8 +111,10 @@ class LinearAgent(unittest.TestCase):
     def mutation_responses(self, *, team=TEAM):
         self.fixture.data('LinearIssueTeam', 'issue', {'id': ISSUE_ID, 'identifier': ISSUE, 'team': {'id': team}})
         self.fixture.data('LinearCreate', 'issueCreate', {'success': True, 'issue': {'identifier': ISSUE}})
-        self.fixture.data('LinearUpdate', 'issueUpdate', {'success': True, 'issue': {'identifier': ISSUE}})
-        self.fixture.data('LinearComment', 'commentCreate', {'success': True, 'comment': {'id': COMMENT_ID}})
+        returned = {'identifier': ISSUE, 'team': {'id': team}}
+        self.fixture.data('LinearUpdate', 'issueUpdate', {'success': True, 'issue': returned})
+        self.fixture.data('LinearComment', 'commentCreate',
+                          {'success': True, 'comment': {'id': COMMENT_ID, 'issue': returned}})
 
     def test_issue_and_fetch_project_the_same_markdown_detail_and_comments(self):
         expected = self.call('get example-123')
@@ -322,7 +324,9 @@ class LinearAgent(unittest.TestCase):
         update = {'method': 'update', 'id': ISSUE, 'status': STATE, 'assignee': None}
         comment = {'method': 'comment', 'id': ISSUE, 'body': '**Note**'}
         for args in (create, update, comment):
-            self.assertEqual(self.call(args, config=config).get('error'), 'write_role_required')
+            self.assertEqual(self.call(args, config=config, roles=['guest']).get('error'), 'write_role_required')
+            claimed = self.call({**args, 'role': 'write'}, config=config, roles=['guest'])
+            self.assertEqual(claimed.get('error'), 'invalid_request')
         self.assertEqual(self.fixture.seen, [])
         for args, role in ((create, 'write'), (update, 'owner'), (comment, 'maintainer')):
             expected = {'identifier': ISSUE, 'url': URL}
@@ -345,11 +349,52 @@ class LinearAgent(unittest.TestCase):
         for args in (create, update, comment):
             self.assertEqual(self.call(args, roles=['write'])['error'], 'write_teams_required')
         self.assertEqual(self.fixture.seen, [])
-        config = {**self.config, 'write_teams': [TEAM]}
+        config = {**self.config, 'default_team': TEAM, 'write_teams': [TEAM]}
         for args in (create, update, comment):
             self.assertEqual(self.call(args, config=config, roles=['write']).get('error'), 'write_team_forbidden')
         self.assertEqual(self.fixture.mutations(), [])
         self.assertEqual(self.fixture.operations(), ['LinearWorkspace', 'LinearIssueTeam'] * 2)
+
+    def test_an_issue_move_reported_by_the_mutation_returns_a_warning_and_current_url(self):
+        self.mutation_responses()
+        moved = {'identifier': 'MOVED-123', 'team': {'id': OTHER}}
+        self.fixture.data('LinearUpdate', 'issueUpdate', {'success': True, 'issue': moved})
+        self.fixture.data('LinearComment', 'commentCreate',
+                          {'success': True, 'comment': {'id': COMMENT_ID, 'issue': moved}})
+        config = {**self.config, 'write_teams': [TEAM]}
+        update = self.call({'method': 'update', 'id': ISSUE, 'title': 'Example'}, config=config, roles=['write'])
+        comment = self.call({'method': 'comment', 'id': ISSUE, 'body': 'Example'}, config=config, roles=['write'])
+        expected = {'warning': 'write_team_changed', 'identifier': moved['identifier'],
+                    'url': f'https://linear.app/{WORKSPACE}/issue/{moved["identifier"]}'}
+        self.assertEqual(update, expected)
+        self.assertEqual(comment, {**expected, 'comment_id': COMMENT_ID})
+        self.assertEqual(self.fixture.operations(), ['LinearWorkspace', 'LinearIssueTeam', 'LinearUpdate',
+                                                    'LinearWorkspace', 'LinearIssueTeam', 'LinearComment'])
+        for operation in ('LinearUpdate', 'LinearComment'):
+            self.assertIn('issue { identifier team { id } }', self.fixture.requests(operation)[0]['query'])
+
+    def test_explicit_null_description_clears_but_omitted_is_unchanged(self):
+        self.mutation_responses()
+        success = self.fixture.routes['LinearUpdate']
+        description = '# Existing Markdown'
+
+        def update_description(variables):
+            nonlocal description
+            supplied = variables['input'].get('description')
+            # Linear leaves the description alone if it receives null.
+            if supplied is not None:
+                description = supplied
+            return success
+
+        self.fixture.routes['LinearUpdate'] = update_description
+        config = {**self.config, 'write_teams': [TEAM]}
+        change = {'method': 'update', 'id': ISSUE, 'title': 'New title'}
+        self.assertEqual(self.call(change, config=config, roles=['write'])['identifier'], ISSUE)
+        self.assertEqual(description, '# Existing Markdown')
+        self.assertNotIn('description', self.fixture.requests('LinearUpdate')[0]['variables']['input'])
+        self.assertEqual(self.call({**change, 'description': None}, config=config, roles=['write'])['identifier'], ISSUE)
+        self.assertEqual(description, '')
+        self.assertEqual(self.fixture.requests('LinearUpdate')[1]['variables']['input']['description'], '')
 
     def test_workspace_mismatch_prevents_even_an_authorized_write(self):
         self.mutation_responses()

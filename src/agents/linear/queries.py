@@ -87,11 +87,11 @@ mutation LinearCreate($input: IssueCreateInput!) {
 """
 UPDATE = """
 mutation LinearUpdate($id: String!, $input: IssueUpdateInput!) {
-  issueUpdate(id: $id, input: $input) { success issue { identifier } }
+  issueUpdate(id: $id, input: $input) { success issue { identifier team { id } } }
 }
 """
 COMMENT = """
 mutation LinearComment($input: CommentCreateInput!) {
-  commentCreate(input: $input) { success comment { id } }
+  commentCreate(input: $input) { success comment { id issue { identifier team { id } } } }
 }
 """

@@ -44,7 +44,7 @@ ENFORCED = ['docs/runner/%s.md' % name for name in (
     'docs/agents/%s.md' % name for name in (
     'ai', 'fetch', 'git', 'git-autopull', 'qdrant', 'rag', 'say', 'server-info', 'systemd', 'transcribe', 'tts', 'voyage',
     'README', 'bus', 'sms', 'smtp', 'tmux-sessions', 'webhook',
-    'dbsync', 'debug', 'eventlog', 'filescan', 'imap', 'logwatch', 'slack', 'subscriptions', 'telegram')]
+    'dbsync', 'debug', 'eventlog', 'filescan', 'imap', 'linear', 'logwatch', 'slack', 'subscriptions', 'telegram')]
 
 ENFORCED += ['docs/%s.md' % name for name in ('06-dedicated-runner', '06-launchers', '08-processes', '09-daemon-api', '03-records-schedules')]
 
