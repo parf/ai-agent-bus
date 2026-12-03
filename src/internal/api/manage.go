@@ -77,14 +77,7 @@ func (s *Server) groups(w http.ResponseWriter, r *http.Request, caller protocol.
 	ok(w, s.bus.Groups(caller.String()))
 }
 func (s *Server) group(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var change struct {
-		Name    string
-		Members []string
-		// Still read, and still refused. Dropping the field would let a
-		// removal request decode as a membership save with no members,
-		// which is a different operation answered with success.
-		Remove bool
-	}
+	var change groupRequest
 	if s.read(w, r, &change) {
 		if change.Remove {
 			s.reply(w, nil, core.ErrNoRemoval)
@@ -92,6 +85,17 @@ func (s *Server) group(w http.ResponseWriter, r *http.Request, caller protocol.N
 		}
 		s.reply(w, nil, s.bus.SetGroup(caller.String(), change.Name, change.Members))
 	}
+}
+
+// groupRequest is the body group decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type groupRequest struct {
+	Name    string
+	Members []string
+	// Still read, and still refused. Dropping the field would let a
+	// removal request decode as a membership save with no members,
+	// which is a different operation answered with success.
+	Remove bool
 }
 
 // removeRecipient takes a name off a 📣's Deliver-To list. `channel` is the
@@ -155,11 +159,7 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, caller protocol.N
 	ok(w, s.bus.Users(caller.String(), s.tokens.Names()))
 }
 func (s *Server) user(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		protocol.User
-		Create            bool `json:"create,omitempty"`
-		ProfileDetailsSet bool `json:"profile_details_set,omitempty"`
-	}
+	var in userRequest
 	if s.read(w, r, &in) {
 		details := in.ProfileDetailsSet || in.GithubCompany != "" || in.GithubLocation != "" || in.GithubTwitterUsername != ""
 		// A status set here ends locks as /user/state does: any
@@ -179,28 +179,44 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request, caller protocol.Na
 	}
 }
 
+// userRequest is the body user decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type userRequest struct {
+	protocol.User
+	Create            bool `json:"create,omitempty"`
+	ProfileDetailsSet bool `json:"profile_details_set,omitempty"`
+}
+
 func (s *Server) profile(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Email string `json:"email"`
-	}
+	var in profileRequest
 	if s.readStrict(w, r, &in) {
 		user, err := s.bus.EditOwnEmail(caller.String(), in.Email)
 		s.reply(w, user, err)
 	}
 }
 
+// profileRequest is the body profile decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type profileRequest struct {
+	Email string `json:"email"`
+}
+
 func (s *Server) githubRefresh(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Name string `json:"name"`
-	}
+	var in githubRefreshRequest
 	if s.readStrict(w, r, &in) {
 		user, err := s.bus.RefreshGithub(caller.String(), in.Name)
 		s.reply(w, user, err)
 	}
 }
 
+// githubRefreshRequest is the body githubRefresh decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type githubRefreshRequest struct {
+	Name string `json:"name"`
+}
+
 func (s *Server) userState(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct{ Name, Status string }
+	var in userStateRequest
 	if s.read(w, r, &in) {
 		var u protocol.User
 		err := s.locks.Change(func() (err error) {
@@ -216,3 +232,7 @@ func (s *Server) userState(w http.ResponseWriter, r *http.Request, caller protoc
 		s.reply(w, u, err)
 	}
 }
+
+// userStateRequest is the body userState decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type userStateRequest struct{ Name, Status string }

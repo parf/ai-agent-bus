@@ -21,10 +21,7 @@ var (
 func (s *Server) SSHKeys(path, program string) { s.sshKeys, s.sshToken = path, program }
 
 func (s *Server) userKey(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Name string `json:"name"`
-		Key  string `json:"key"`
-	}
+	var in userKeyRequest
 	if !s.readStrict(w, r, &in) {
 		return
 	}
@@ -65,4 +62,11 @@ func (s *Server) userKey(w http.ResponseWriter, r *http.Request, caller protocol
 		return
 	}
 	s.reply(w, map[string]string{"name": n.String(), "key": key}, err)
+}
+
+// userKeyRequest is the body userKey decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type userKeyRequest struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
 }

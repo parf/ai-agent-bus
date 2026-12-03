@@ -493,10 +493,7 @@ func (s *Server) endSession(w http.ResponseWriter, r *http.Request, _ protocol.N
 // which is how a runner gets the credential for a script agent it started.
 // See docs/02-access.md#getting-a-token.
 func (s *Server) token(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Name   string `json:"name"`
-		Rotate bool   `json:"rotate,omitempty"`
-	}
+	var in tokenRequest
 	if !s.read(w, r, &in) {
 		return
 	}
@@ -541,6 +538,13 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request, caller protocol.N
 	ok(w, map[string]string{"name": want.String(), "token": tok})
 }
 
+// tokenRequest is the body token decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type tokenRequest struct {
+	Name   string `json:"name"`
+	Rotate bool   `json:"rotate,omitempty"`
+}
+
 // status also answers "who am I" — the one question a caller on its own
 // socket cannot answer for itself, because it never stated a name.
 // See docs/02-access.md#local-socket.
@@ -574,10 +578,7 @@ func (s *Server) statusResult(caller protocol.Name) nodeStatus {
 // while an envelope's `topic` is a label on one message. One word for each.
 // See docs/03-records-channel.md and docs/04-messaging.md#push-and-pull.
 func (s *Server) subscribe(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Channel string `json:"channel"`
-		Off     bool   `json:"off,omitempty"`
-	}
+	var in subscribeRequest
 	if !s.read(w, r, &in) {
 		return
 	}
@@ -585,8 +586,15 @@ func (s *Server) subscribe(w http.ResponseWriter, r *http.Request, caller protoc
 	s.reply(w, rec, err)
 }
 
+// subscribeRequest is the body subscribe decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type subscribeRequest struct {
+	Channel string `json:"channel"`
+	Off     bool   `json:"off,omitempty"`
+}
+
 func (s *Server) unregister(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct{ Name string }
+	var in unregisterRequest
 	if !s.read(w, r, &in) {
 		return
 	}
@@ -606,6 +614,10 @@ func (s *Server) unregister(w http.ResponseWriter, r *http.Request, caller proto
 	}, func(record string) bool { return record == name.String() })
 	s.reply(w, nil, err)
 }
+
+// unregisterRequest is the body unregister decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type unregisterRequest struct{ Name string }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
 	var in protocol.Record
@@ -641,10 +653,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, caller protoco
 // the configuration itself, which stays opaque all the way down: it is only
 // checked for being JSON. See docs/03-records-agent.md#configuring-a-template.
 func (s *Server) configure(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Name   string          `json:"name"`
-		Config json.RawMessage `json:"config"`
-	}
+	var in configureRequest
 	if !s.read(w, r, &in) {
 		return
 	}
@@ -652,14 +661,18 @@ func (s *Server) configure(w http.ResponseWriter, r *http.Request, caller protoc
 	s.reply(w, rec, err)
 }
 
+// configureRequest is the body configure decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type configureRequest struct {
+	Name   string          `json:"name"`
+	Config json.RawMessage `json:"config"`
+}
+
 // setSecret stores a record's secret. The body carries the name and the
 // secret, an env file core checks for basic syntax and stores as written.
 // See docs/03-records-service.md#secrets.
 func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
-	var in struct {
-		Name   string `json:"name"`
-		Secret string `json:"secret"`
-	}
+	var in setSecretRequest
 	if !s.read(w, r, &in) {
 		return
 	}
@@ -667,6 +680,13 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, caller protoc
 	// digest and never the bytes that were just sent.
 	rec, err := s.bus.SetSecret(in.Name, caller.String(), in.Secret)
 	s.reply(w, rec, err)
+}
+
+// setSecretRequest is the body setSecret decodes: a named type, so the capability
+// list's drift check reads its members (capability_fields_test.go).
+type setSecretRequest struct {
+	Name   string `json:"name"`
+	Secret string `json:"secret"`
 }
 
 // secret hands one back to the record's Owner and Maintainers, and an Agent its
