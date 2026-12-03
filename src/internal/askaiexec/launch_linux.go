@@ -38,14 +38,19 @@ var tmuxID = regexp.MustCompile(`^\$[0-9]+$`)
 // Launch starts a detached, confined tmux session. Cancel ctx to stop the
 // session. The supplied tmux socket is reserved for Ask AI, outside Claude.
 func Launch(ctx context.Context, opts Options) (*Process, error) {
-	return launch(ctx, opts, publicEgress())
+	return launch(ctx, opts, publicEgress(), managedSettingsPath, readManagedMetadata)
 }
 
-func launch(ctx context.Context, opts Options, policy egressPolicy) (*Process, error) {
+func launch(ctx context.Context, opts Options, policy egressPolicy, managedPath string,
+	readManaged func(string) (managedMetadata, error)) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	opts, err := checkOptions(opts)
+	managed, err := managedSettingsMount(managedPath, readManaged)
+	if err != nil {
+		return nil, err
+	}
+	opts, err = checkOptions(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +93,7 @@ func launch(ctx context.Context, opts Options, policy egressPolicy) (*Process, e
 	}
 	go serveEgress(ctx, listener, policy)
 
-	wrapped, err := sandboxCommand(opts, bwrap, self, work, listener.Addr().String())
+	wrapped, err := sandboxCommand(opts, bwrap, self, work, listener.Addr().String(), managed)
 	if err != nil {
 		return nil, err
 	}
@@ -278,11 +283,14 @@ func userDirectory(label, path string, deny fs.FileMode) error {
 	return nil
 }
 
-func sandboxCommand(opts Options, bwrap, self, work, egress string) ([]string, error) {
+func sandboxCommand(opts Options, bwrap, self, work, egress string, managed ports.Overlay) ([]string, error) {
 	overlay := []ports.Overlay{
 		{Src: opts.BridgeSocket, Dst: bridgeInside}, {Src: egress, Dst: egressInside},
 		{Src: opts.ClaudePath, Dst: claudeInside}, {Src: opts.ChannelEntry, Dst: channelInside},
 		{Src: self, Dst: helperInside},
+	}
+	if managed.Src != "" {
+		overlay = append(overlay, managed)
 	}
 	// Programs, dynamic libraries, terminal data and TLS roots. The stock
 	// runner's whole /usr would also expose /usr/local and local data.

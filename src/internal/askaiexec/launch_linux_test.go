@@ -18,12 +18,20 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 func TestMain(m *testing.M) {
 	if MaybeRunHelper() {
+		return
+	}
+	if os.Args[0] == channelInside {
+		if err := runFixtureChannel(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if os.Args[0] == claudeInside {
@@ -58,7 +66,9 @@ type confinementReport struct {
 	CredEnv         bool
 	ChildLeaked     bool
 	BridgeEnv       string
-	BridgeReply     string
+	ChannelError    string
+	ManagedEntries  []string
+	ManagedReadOnly bool
 	RuntimeMode     fs.FileMode
 	InheritedSocket bool
 	PublicHTTP      string
@@ -86,11 +96,21 @@ func runFakeClaude() error {
 	}
 	_, err = os.ReadFile(input.Credential)
 	report.BusFile = err == nil
-	if conn, err := net.DialTimeout("unix", report.BridgeEnv, time.Second); err == nil {
-		data, _ := io.ReadAll(conn)
-		report.BridgeReply = string(data)
-		conn.Close()
+	if err := exerciseChannel(); err != nil {
+		report.ChannelError = err.Error()
 	}
+	entries, err := os.ReadDir(filepath.Dir("/etc/claude-code/managed-settings.json"))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		report.ManagedEntries = append(report.ManagedEntries, entry.Name())
+	}
+	settings, err := os.OpenFile("/etc/claude-code/managed-settings.json", os.O_WRONLY, 0)
+	if err == nil {
+		settings.Close()
+	}
+	report.ManagedReadOnly = errors.Is(err, syscall.EROFS)
 	for _, key := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "TMUX"} {
 		_, seen := os.LookupEnv(key)
 		report.CredEnv = report.CredEnv || seen
@@ -215,7 +235,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	for _, key := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK"} {
 		t.Setenv(key, "fixture-credential")
 	}
-	listenFixture(t, bridge, "bridge-available")
+	answer := channelFixture(t, bridge)
 	listenFixture(t, bus, "bus-available")
 
 	localBus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -281,12 +301,34 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 		},
 	}
 
+	managed := filepath.Join(dir, "etc", "claude-code", "managed-settings.json")
+	if err := os.MkdirAll(filepath.Dir(managed), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(managed, []byte(fixtureManagedJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(managed), "other.json"), []byte("fixture-private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Bubblewrap mounts a real, writable scratch file. Model the production
+	// root ownership so the fixture runs without creating files under /etc
+	// or using sudo. A separate test exercises each trust decision.
+	managedStat := func(path string) (managedMetadata, error) {
+		if path != managed {
+			return managedMetadata{mode: fs.ModeDir | 0755}, nil
+		}
+		entry, err := readManagedMetadata(path)
+		entry.uid = 0
+		return entry, err
+	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	process, err := launch(ctx, Options{
 		ClaudePath: self, ClaudeConfigDir: profile, BridgeSocket: bridge,
 		TmuxSocket: tmux, TmuxSession: "scratch-test", ChannelEntry: self,
-	}, policy)
+	}, policy, managed, managedStat)
 	if err != nil {
 		t.Fatalf("a confined session with exactly two approved sockets must start: %v", err)
 	}
@@ -318,8 +360,24 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 	if got.Private {
 		t.Error("the private address must be unreachable through the proxy")
 	}
-	if got.BridgeEnv != bridgeInside || got.BridgeReply != "bridge-available" || got.RuntimeMode != 0700 {
-		t.Errorf("bridge or private runtime boundary: env=%q bridge=%q mode=%#o", got.BridgeEnv, got.BridgeReply, got.RuntimeMode)
+	if got.BridgeEnv != bridgeInside || got.RuntimeMode != 0700 {
+		t.Errorf("bridge or private runtime boundary: env=%q mode=%#o", got.BridgeEnv, got.RuntimeMode)
+	}
+	if got.ChannelError != "" {
+		t.Errorf("confined channel did not negotiate and return the marker: %s", got.ChannelError)
+	} else {
+		select {
+		case err := <-answer:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-ctx.Done():
+			t.Error("the host bridge did not receive the marked channel reply")
+		}
+	}
+	if !got.ManagedReadOnly || !slices.Equal(got.ManagedEntries, []string{"managed-settings.json"}) {
+		t.Errorf("only the read-only managed settings file may appear in /etc/claude-code: entries=%v read-only=%v",
+			got.ManagedEntries, got.ManagedReadOnly)
 	}
 	if got.PublicHTTP != "public-http-fixture" || got.PublicLiteral != "public-http-fixture" || got.PublicHTTPS != "public-https-fixture" {
 		t.Errorf("public HTTP and HTTPS fixtures must be reachable only through egress: HTTP=%q literal=%q HTTPS=%q", got.PublicHTTP, got.PublicLiteral, got.PublicHTTPS)
@@ -331,7 +389,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 		switch mount {
 		case "/", "/dev", "/dev/pts", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom",
 			"/dev/tty", "/dev/console", "/proc", "/tmp", bridgeInside, egressInside, claudeInside, channelInside,
-			helperInside, profileInside, "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share/terminfo",
+			helperInside, profileInside, managedSettingsPath, "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share/terminfo",
 			"/usr/share/ca-certificates", "/usr/share/pki", "/etc/ssl/certs", "/etc/pki/ca-trust/extracted", "/etc/pki/tls/certs":
 			// Expected mount points only.
 		default:
@@ -340,7 +398,7 @@ func TestLaunchConfinesRuntime(t *testing.T) {
 			}
 		}
 	}
-	for _, required := range []string{bridgeInside, egressInside, profileInside, claudeInside, channelInside} {
+	for _, required := range []string{bridgeInside, egressInside, profileInside, claudeInside, channelInside, managedSettingsPath} {
 		if !slices.Contains(got.Mounts, required) {
 			t.Errorf("required bind mount is missing inside: %s", required)
 		}
