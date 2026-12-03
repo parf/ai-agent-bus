@@ -107,4 +107,4 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
       - Without the dedicated login, or without tmux, the CLI names what is missing and starts no model.
       - Without that person's desktop login, their runner is inactive and Ask AI is unavailable.
     - Mutants: dropping directory admission fails the refusal check. Skipping the peer check fails the other-login check. Starting in the home runs the fixture hook. Skipping the trust record makes the trust prompt appear or the session fail to start.
-  - ☐ S5 follow-up: `askai.RunnerName` refuses a Mac short name with a dot (`john.smith` gets "not enabled yet"). A separate small item after S5; it moves into S5 if the owner's Mac login has a dot.
+  - ✅ S5 follow-up: a Mac short name with dots (`john.smith`) owns a user-account runner and gets Ask AI. A dot is legal in a bus name, so the login passes through unmapped; Linux keeps its rule (`ef9fe584f`).

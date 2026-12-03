@@ -103,7 +103,7 @@ Existing agents keep their name, Configuration and access list: hand their token
 
 ### macOS desktop runner
 
-The user-account runner needs a local macOS daemon and a mapped login that is an active Bus User. Install it with the same `--runner install --user-runner` command above. Setup writes `~/Library/LaunchAgents/org.agent-bus.user-runner.plist` as that person. The job loads in their graphical login and stops at logout. An install while the person is logged out prepares the job for their next desktop login.
+The user-account runner needs a local macOS daemon and a mapped login that is an active Bus User. Install it with the same `--runner install --user-runner` command above. A macOS login name may contain dots, such as `john.smith`; the runner is then `#runner/john.smith-user@<realm>`. Setup writes `~/Library/LaunchAgents/org.agent-bus.user-runner.plist` as that person. The job loads in their graphical login and stops at logout. An install while the person is logged out prepares the job for their next desktop login.
 
 The runner keeps its state and personal agent directory at the same paths and modes as in the table above. Its `runner.env` file is mode 0600. The LaunchAgent puts the Apple Silicon and Intel Homebrew `bin` directories ahead of the system paths.
 
