@@ -454,3 +454,69 @@ func TestAskAIPanelRequestsAndStartsRenewTheLease(t *testing.T) {
 		}
 	}
 }
+
+// The lease follows the person: neither a start that becomes ready nor a
+// question's answer renews it.
+func TestAskAILeaseIsNotRenewedByAStartOrAnAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	runner, peer := net.Pipe()
+	defer peer.Close()
+	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
+	release := make(chan struct{})
+	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+		<-release
+		return NewSession(runner, Runtime{}), nil
+	}, testJobs(t))
+	defer controller.Close()
+	stale := time.Now().Add(-testLease / 2)
+	backdate := func() {
+		controller.mu.Lock()
+		controller.lastActive = stale
+		controller.mu.Unlock()
+	}
+	unrenewed := func(what string) {
+		t.Helper()
+		controller.mu.Lock()
+		at := controller.lastActive
+		controller.mu.Unlock()
+		if !at.Equal(stale) {
+			t.Fatalf("%s renewed the lease to %v", what, at)
+		}
+	}
+	controller.Dispatch(ctx, Request{Action: Open})
+	backdate()
+	close(release)
+	if err := json.NewEncoder(peer).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	for controller.Dispatch(ctx, Request{Action: Status}).State != Ready {
+		if ctx.Err() != nil {
+			t.Fatal("the session never became ready")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	unrenewed("a start becoming ready")
+	controller.Dispatch(ctx, Request{Action: "prompt", JobID: testJobID, Prompt: "fixture turn"})
+	var msg packet
+	if err := json.NewDecoder(peer).Decode(&msg); err != nil {
+		t.Fatal(err)
+	}
+	backdate()
+	if err := json.NewEncoder(peer).Encode(packet{Kind: Answer, ID: msg.ID, Text: "fixture result"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		controller.mu.Lock()
+		active := controller.active
+		controller.mu.Unlock()
+		if !active {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("the question never finished")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	unrenewed("a question's answer")
+}

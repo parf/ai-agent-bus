@@ -127,7 +127,8 @@ to allow the approved plugin. The runner installs it in the dedicated
 Claude profile.
 
 - The session lives on a lease as long as a web sign-in's idle timeout
-  ([signing in](../05-discovery.md#signing-in)), renewed by each panel request.
+  ([signing in](../05-discovery.md#signing-in)). Opening the panel, asking, and
+  the session controls renew it; checking status or recent questions does not.
   A panel following an answer and an attached terminal hold it, and it runs
   again from when they stop. When it lapses, or you sign out of the Web Face,
   the session stops and a question still in flight is marked interrupted.

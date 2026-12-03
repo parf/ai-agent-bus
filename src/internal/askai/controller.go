@@ -119,7 +119,6 @@ func (c *Controller) launchWith(parent context.Context) {
 		}
 		c.session = session
 		c.generation = rand.Text()
-		c.lastActive = time.Now()
 		c.last = Result{}
 	}()
 }
@@ -146,8 +145,9 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	if c.closed || c.ctx.Err() != nil || ctx.Err() != nil {
 		return Failure("The user-account runner is shutting down.")
 	}
-	// A panel request renews the lease, so a lapse never ends the start it
-	// asks for; a status check only observes it.
+	// Only a panel request renews the lease, so a lapse never ends the start
+	// it asks for; status and history only observe it. A start, an answer or a
+	// question's end never renews it: the lease follows the person, not the work.
 	if req.Action != Status && req.Action != Stop {
 		c.lastActive = time.Now()
 	}
@@ -208,7 +208,6 @@ func (c *Controller) submit(req Request) Result {
 		return result
 	}
 	c.active, c.activeJob = true, req.JobID
-	c.lastActive = time.Now()
 	c.work.Go(func() {
 		wait, cancel := context.WithTimeout(c.ctx, 90*time.Second)
 		answer := session.deliver(wait, req, func(preview string) { c.jobs.update(req.JobID, Progress, preview) })
@@ -222,7 +221,6 @@ func (c *Controller) submit(req Request) Result {
 		if c.activeJob == req.JobID {
 			c.active, c.activeJob = false, ""
 		}
-		c.lastActive = time.Now()
 		c.mu.Unlock()
 	})
 	return result
@@ -278,7 +276,6 @@ func (c *Controller) control(ctx context.Context, action string) Result {
 		}
 		return Failure("The Ask AI session could not receive the compact request.")
 	}
-	c.lastActive = time.Now()
 	out := c.status(ctx)
 	out.Message = "Compact requested."
 	return out
