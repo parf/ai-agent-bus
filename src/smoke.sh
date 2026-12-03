@@ -4024,6 +4024,76 @@ tls_port() {
   bad_exit "a TLS directory that does not load refuses the start" $rc
   [ $rc -ne 124 ]; ok_exit "at once, before anything is bound, not in a restart loop" $?
   has "and says which" "$out" "tls-dir $T/missing"
+  mount_over_tls
+}
+
+# A section of tls_port, which has the ports to spare: its own daemons use
+# PORT+11 and PORT+12, this one PORT+1 and PORT+2.
+mount_over_tls() {
+  sec "a mount shows a remote bus's agents here, and carries calls, the store and locks there"
+  # Two real daemons, the remote over TLS with a pinned certificate, and a
+  # real `agent-bus run` behind the remote agent (docs/03-records-mount.md).
+  local T=$D/mnt P1=$((PORT+1)) P2=$((PORT+2)) RPID LPID EPID RTOK LTOK MT CT pin out rc s ms
+  mkdir -p "$T/r/tls" "$T/l"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost \
+    -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" -keyout "$T/r/tls/key.pem" -out "$T/r/tls/cert.pem" 2>/dev/null
+  "$D/agent-busd" --addr 127.0.0.1:$P2 --socket "$T/r/bus.sock" --owner "$OWNER" --db "$T/r/bus.db" --create --flush-every 0 --tls-dir "$T/r/tls" >"$T/r/log" 2>&1 &
+  RPID=$!
+  "$D/agent-busd" --addr 127.0.0.1:$P1 --socket "$T/l/bus.sock" --owner "$OWNER" --db "$T/l/bus.db" --create --flush-every 0 >"$T/l/log" 2>&1 &
+  LPID=$!
+  ready "$T/r/bus.sock" || echo "  WARNING: the remote daemon never answered"
+  ready "$T/l/bus.sock" || echo "  WARNING: the local daemon never answered"
+  RTOK=$(owner_token "$T/r"); LTOK=$(owner_token "$T/l")
+  rab() { AGENT_BUS_ADDR=$T/r/bus.sock AGENT_BUS_TOKEN=$RTOK AGENT_BUS_NAME=$OWNER "$D/agent-bus" "$@"; }
+  lab() { AGENT_BUS_ADDR=$T/l/bus.sock AGENT_BUS_TOKEN=$LTOK AGENT_BUS_NAME=$OWNER "$D/agent-bus" "$@"; }
+  curl -s --unix-socket "$T/r/bus.sock" -H "X-Agent-Bus-Token: $RTOK" -d '{"name":"mounter@srv1","create":true}' http://unix/user >/dev/null
+  curl -s --unix-socket "$T/l/bus.sock" -H "X-Agent-Bus-Token: $LTOK" -d '{"name":"caller@srv1","create":true}' http://unix/user >/dev/null
+  MT=$(rab token mounter@srv1); CT=$(lab token caller@srv1)
+  mab() { AGENT_BUS_ADDR=$T/r/bus.sock AGENT_BUS_TOKEN=$MT AGENT_BUS_NAME=mounter@srv1 "$D/agent-bus" "$@"; }
+  cab() { AGENT_BUS_ADDR=$T/l/bus.sock AGENT_BUS_TOKEN=$CT AGENT_BUS_NAME=caller@srv1 "$D/agent-bus" "$@"; }
+  # The remote's agent, served as any script agent is; the mount's user may use it.
+  printf '#!/bin/sh\necho "echo heard: $*"\n' >"$T/echo.sh"; chmod +x "$T/echo.sh"
+  mab register '#echo@a' --kind agent --allow mounter@srv1 >/dev/null 2>&1
+  AGENT_BUS_ADDR=$T/r/bus.sock AGENT_BUS_TOKEN=$MT AGENT_BUS_NAME=mounter@srv1 "$D/agent-bus" run '#echo@a' --algo args "$T/echo.sh" >"$T/echo.log" 2>&1 &
+  EPID=$!
+  for _ in $(seq 1 50); do mab ls '#echo@a' 2>/dev/null | grep -q '"readers":1' && break; sleep 0.1; done
+  # The daemon Owner mounts it: an https:// address, the pin, the token.
+  pin=sha256:$(openssl x509 -in "$T/r/tls/cert.pem" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f)
+  lab register mount/g --kind service --service-addr "https://127.0.0.1:$P2" --protocol agent-bus >/dev/null 2>&1
+  lab config mount/g "{\"pin\":\"$pin\"}" >/dev/null 2>&1
+  printf 'MOUNT_TOKEN=%s\n' "$MT" | lab secret mount/g - >/dev/null 2>&1
+  for _ in $(seq 1 50); do lab ls '#g:echo@a' 2>/dev/null | grep -q '"readers":1' && break; sleep 0.1; done
+  has "the listing shows the remote agent under the mount's prefix" "$(lab ls 2>&1)" '"name":"#g:echo@a"'
+  has "with the remote's reader" "$(lab ls '#g:echo@a' 2>&1)" '"readers":1'
+  has "the journal says the mount is online" "$(cat "$T/l/logs/error.log" 2>/dev/null)" 'mount g is online'
+  out=$(cab call '#g:echo@a' hello --wait 5s 2>&1); rc=$?
+  bad_exit "a caller the mounted name does not allow is refused" $rc
+  has "as acl, here" "$out" '"kind":"acl"'
+  lab manage '#g:echo@a' --add-allow caller@srv1 >/dev/null 2>&1
+  out=$(cab call '#g:echo@a' hello --wait 8s 2>&1)
+  has "a granted call gets the remote agent's answer" "$out" '"body":"echo heard: hello"'
+  has "from the mounted name" "$out" '"from":"#g:echo@a"'
+  lab kv set '#g:echo@a' greeting hi >/dev/null 2>&1
+  has "a value set through the mount is the remote record's" "$(mab kv get '#echo@a' greeting 2>&1)" '^hi$'
+  has "and reads back through it" "$(lab kv get '#g:echo@a' greeting 2>&1)" '^hi$'
+  has "a lock taken through the mount is the local caller's here" "$(lab try-lock '#g:echo@a' nightly 2>&1)" "\"holder\":\"$OWNER\""
+  has "and the mount's user's on the remote" "$(mab holders '#echo@a' 2>&1)" 'nightly mounter@srv1'
+  lab release '#g:echo@a' nightly >/dev/null 2>&1
+  has "a release gives the remote lock back" "$(mab holders '#echo@a' 2>&1)" 'holds no locks'
+  # The remote goes away: a call fails at once, and the mount is shown offline.
+  kill $RPID 2>/dev/null; wait $RPID 2>/dev/null
+  s=$(date +%s%N)
+  out=$(cab call '#g:echo@a' hello --wait 5s 2>&1); rc=$?
+  ms=$(( ($(date +%s%N) - s) / 1000000 ))
+  bad_exit "with the remote down a call fails" $rc
+  has "as upstream" "$out" '"kind":"upstream"'
+  has "saying nothing was sent" "$out" 'nothing was sent'
+  [ "$ms" -lt 2000 ]; ok_exit "at once, not at the caller's wait (${ms} ms)" $?
+  for _ in $(seq 1 10); do lab ls '#g:echo@a' 2>/dev/null | grep -q '"readers":0' && break; sleep 0.1; done
+  has "and the mounted name is shown offline" "$(lab ls '#g:echo@a' 2>&1)" '"readers":0'
+  has "the journal says why" "$(cat "$T/l/logs/error.log" 2>/dev/null)" 'mount g is offline: dial'
+  lacks "and no journal line holds the mount's token" "$(cat "$T"/l/logs/*.log "$T/l/log" 2>/dev/null)" "$MT"
+  kill $EPID $LPID 2>/dev/null; wait $EPID $LPID 2>/dev/null
 }
 
 samples() {
