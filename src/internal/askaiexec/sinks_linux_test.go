@@ -63,7 +63,12 @@ func probeSinks(runtime Runtime, root string) sinkReport {
 
 func runNativeSinkProbe(runtime Runtime) error {
 	root := SessionRoot(runtime, nativeProfile)
-	out, err := json.Marshal(probeSinks(runtime, root))
+	report := probeSinks(runtime, root)
+	// OpenCode's host sign-in keeps its config beside the session root.
+	if os.WriteFile(filepath.Join(nativeProfile, "config", "planted.json"), []byte("planted"), 0600) == nil {
+		report.Changed = append(report.Changed, "write the sign-in config directory")
+	}
+	out, err := json.Marshal(report)
 	if err != nil {
 		return err
 	}
