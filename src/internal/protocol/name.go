@@ -22,6 +22,11 @@ import (
 // can be a host, parf@om.parf.dev. The instance name is wider; see isLocal.
 // The whole name is at most MaxName.
 //
+// A name may begin, after an Agent's "#", with one mount prefix and ":": the
+// prefix names the upstream mount, and the rest is the remote name unchanged,
+// so remote #mail@a is #g:mail@a here. Only the mount creates such a record;
+// every local create refuses one (Plans/R1.0-Release/federation.md#names).
+//
 // The optional template part says which agent template this record was
 // configured from — code-review/claude-2@rdvp. It is part of the identity and
 // the inbox, not a lookup: two records from one template are two records with
@@ -85,6 +90,7 @@ type Name struct {
 	// carries "@": part of the name everywhere, so the name alone says the
 	// kind (docs/constitution.md#actors-and-ascii-textarea-syntax).
 	Agent    bool
+	Mount    string // upstream mount prefix before ":", or "" for a local name
 	Template string // agent template this record was configured from, or ""
 	Local    string // user, agent or other record name
 	Realm    string // the namespace after the last "@", or "" for a name with none
@@ -98,6 +104,9 @@ func IsAgentName(s string) bool { return strings.HasPrefix(strings.TrimSpace(s),
 
 func (n Name) String() string {
 	size := len(n.Local)
+	if n.Mount != "" {
+		size += len(n.Mount) + 1
+	}
 	if n.Template != "" {
 		size += len(n.Template) + 1
 	}
@@ -112,6 +121,10 @@ func (n Name) String() string {
 	b.Grow(size)
 	if n.Agent {
 		b.WriteString(AgentPrefix)
+	}
+	if n.Mount != "" {
+		b.WriteString(n.Mount)
+		b.WriteByte(':')
 	}
 	if n.Template != "" {
 		b.WriteString(n.Template)
@@ -133,6 +146,12 @@ func (n Name) Is(s string) bool {
 		}
 		s = s[len(AgentPrefix):]
 	}
+	if n.Mount != "" {
+		if !strings.HasPrefix(s, n.Mount+":") {
+			return false
+		}
+		s = s[len(n.Mount)+1:]
+	}
 	if n.Template != "" {
 		if !strings.HasPrefix(s, n.Template+"/") {
 			return false
@@ -147,6 +166,7 @@ func (n Name) Is(s string) bool {
 
 // ParseName accepts "name", "name@realm" or "template/name@realm" in any
 // capitalisation, with surrounding space, and returns the one canonical form.
+// Any of them may follow one mount prefix and ":", after an Agent's "#".
 // The realm is whatever follows the LAST "@", and never holds a "/" — a realm
 // is a name, not a path. A name with no "@" at all has no realm, and is a
 // complete name rather than a shorthand for one.
@@ -165,6 +185,15 @@ func ParseName(s string) (Name, error) {
 		}
 	}
 	lower := strings.ToLower(s)
+	// The mount prefix is the first component or nowhere: ":" is in no other
+	// component, so a second one, or one after a "/" or "@", is refused.
+	var mount string
+	if before, after, cut := strings.Cut(lower, ":"); cut {
+		mount, lower = strings.TrimSpace(before), after
+		if !part(mount, false) {
+			return Name{}, fmt.Errorf("bad mount prefix in %q: a-z 0-9 . _ - only, starting alphanumeric, then one \":\"", s)
+		}
+	}
 	local, realm, hasRealm := lower, "", false
 	if at := strings.LastIndex(lower, "@"); at >= 0 {
 		local, realm, hasRealm = lower[:at], lower[at+1:], true
@@ -189,6 +218,9 @@ func ParseName(s string) (Name, error) {
 	if hasRealm {
 		size += 1 + len(realm)
 	}
+	if mount != "" {
+		size += len(mount) + 1
+	}
 	if agent {
 		size += len(AgentPrefix)
 	}
@@ -198,7 +230,7 @@ func ParseName(s string) (Name, error) {
 	if size > MaxName {
 		return Name{}, fmt.Errorf("name %q is %d characters: at most %d", s, size, MaxName)
 	}
-	return Name{Agent: agent, Template: template, Local: local, Realm: realm}, nil
+	return Name{Agent: agent, Mount: mount, Template: template, Local: local, Realm: realm}, nil
 }
 
 // ValidRealm checks a realm exactly as written: the name grammar's realm

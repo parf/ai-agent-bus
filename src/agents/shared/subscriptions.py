@@ -50,6 +50,10 @@ def target_text(value):
         value=value[1:]
         if not value or value[0] in ' \t\n\r\v\f':raise bad()
     value=value.lower()
+    mount,colon,rest=value.partition(':')
+    if colon:
+        mount,value=mount.strip(NAME_SPACE),rest
+        if not PART.fullmatch(mount):raise bad()
     local,at,realm=value.rpartition('@')
     if not at:local,realm=value,''
     local,realm=local.strip(NAME_SPACE),realm.strip(NAME_SPACE)
@@ -58,7 +62,7 @@ def target_text(value):
         template,local=template.strip(NAME_SPACE),tail.strip(NAME_SPACE)
         if not PART.fullmatch(template):raise bad()
     if not LOCAL.fullmatch(local) or at and not PART.fullmatch(realm):raise bad()
-    result=prefix+(template+'/' if slash else '')+local+('@'+realm if at else '')
+    result=prefix+(mount+':' if colon else '')+(template+'/' if slash else '')+local+('@'+realm if at else '')
     if len(result)>64:raise bad()
     return result
 

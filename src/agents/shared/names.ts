@@ -1,4 +1,4 @@
-// Same component grammar and 64-byte canonical limit as protocol.ParseName.
+// Same component grammar, mount prefix and 64-byte canonical limit as protocol.ParseName.
 // Keep the shared Go/TypeScript name vectors in the gate when changing this.
 const part = /^[a-z0-9][a-z0-9._-]*$/;
 const local = /^[a-z0-9][a-z0-9._+-]*(?:@[a-z0-9][a-z0-9._+-]*)*$/;
@@ -19,6 +19,14 @@ export function parseBusName(raw: unknown): string | undefined {
     if (value !== value.replace(/^[\t\n\v\f\r ]+/, "")) return;
   }
   value = value.toLowerCase();
+  // One mount prefix and ":" may come first; ":" is in no other component.
+  const colon = value.indexOf(":");
+  let mount: string | undefined;
+  if (colon >= 0) {
+    mount = trim(value.slice(0, colon));
+    value = value.slice(colon + 1);
+    if (!part.test(mount)) return;
+  }
   const at = value.lastIndexOf("@");
   let name = trim(at < 0 ? value : value.slice(0, at));
   const realm = at < 0 ? undefined : trim(value.slice(at + 1));
@@ -32,7 +40,7 @@ export function parseBusName(raw: unknown): string | undefined {
     if (!part.test(template)) return;
   }
   if (!local.test(name)) return;
-  const canonical = (agent ? "#" : "") + (template === undefined ? "" : template + "/") + name + (realm === undefined ? "" : "@" + realm);
+  const canonical = (agent ? "#" : "") + (mount === undefined ? "" : mount + ":") + (template === undefined ? "" : template + "/") + name + (realm === undefined ? "" : "@" + realm);
   return canonical.length <= 64 ? canonical : undefined;
 }
 

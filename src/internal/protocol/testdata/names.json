@@ -77,7 +77,7 @@
   },
   {
     "input": "a:1@h",
-    "canonical": null
+    "canonical": "a:1@h"
   },
   {
     "input": "_a",
@@ -98,5 +98,61 @@
   {
     "input": "a / b @ h",
     "canonical": "a/b@h"
+  },
+  {
+    "input": "#g:mail@a",
+    "canonical": "#g:mail@a"
+  },
+  {
+    "input": " #G : Mail@A ",
+    "canonical": "#g:mail@a"
+  },
+  {
+    "input": "realmo-prod:alice@a",
+    "canonical": "realmo-prod:alice@a"
+  },
+  {
+    "input": "#g:code-review/claude-2@rdvp",
+    "canonical": "#g:code-review/claude-2@rdvp"
+  },
+  {
+    "input": "g:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "canonical": "g:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "input": "g:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "canonical": null
+  },
+  {
+    "input": "#g:h:mail@a",
+    "canonical": null
+  },
+  {
+    "input": ":a",
+    "canonical": null
+  },
+  {
+    "input": "g:",
+    "canonical": null
+  },
+  {
+    "input": "g+1:a",
+    "canonical": null
+  },
+  {
+    "input": "svc/g:a",
+    "canonical": null
+  },
+  {
+    "input": "a@b:c",
+    "canonical": null
+  },
+  {
+    "input": "#_g:a",
+    "canonical": null
+  },
+  {
+    "input": "g:#a",
+    "canonical": null
   }
 ]

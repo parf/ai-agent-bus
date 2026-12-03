@@ -302,12 +302,14 @@ func TestTheCharsetIsExhaustive(t *testing.T) {
 			want bool
 		}{
 			// "@" and "/" are separators, so they are not charset questions
-			// in the positions where they would split the name instead.
-			{"instance name", "aa" + string(c) + "aa@host", tail(lower, true) || c == '@'},
+			// in the positions where they would split the name instead. So
+			// is the first ":" after a first component, which ends a mount
+			// prefix: "aa:aa@host" is the mount aa's "aa@host".
+			{"instance name", "aa" + string(c) + "aa@host", tail(lower, true) || c == '@' || c == ':'},
 			// "@" inside the host is not a charset question: it just moves
 			// the last-"@" split, and the name is read differently.
 			{"host", "parf@aa" + string(c) + "aa", tail(lower, false) || c == '@'},
-			{"template", "aa" + string(c) + "aa/claude@host", tail(lower, false)},
+			{"template", "aa" + string(c) + "aa/claude@host", tail(lower, false) || c == ':'},
 			// "#" is the Agent prefix, the one character a name may begin
 			// with that no component takes.
 			{"first character of the instance name", string(c) + "aa@host", alnum(lower) || c == '#'},
@@ -399,5 +401,33 @@ func BenchmarkParseName(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// A mount prefix is its own part of a name: it renders and compares in place,
+// so a mounted name is never mistaken for the local name it ends with, nor for
+// the same remote name under another mount.
+func TestMountPrefixIsItsOwnPart(t *testing.T) {
+	n, err := ParseName(" #G : Code-Review/Claude-2@RDVP ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Name{Agent: true, Mount: "g", Template: "code-review", Local: "claude-2", Realm: "rdvp"}
+	if n != want || n.String() != "#g:code-review/claude-2@rdvp" {
+		t.Fatalf("parsed %+v as %q", n, n.String())
+	}
+	for s, is := range map[string]bool{
+		"#g:code-review/claude-2@rdvp": true,
+		"#code-review/claude-2@rdvp":   false,
+		"#h:code-review/claude-2@rdvp": false,
+		"g:code-review/claude-2@rdvp":  false,
+		"#g:claude-2@rdvp":             false,
+	} {
+		if n.Is(s) != is {
+			t.Errorf("Is(%q) = %v, want %v", s, !is, is)
+		}
+	}
+	if local := (Name{Local: "alice", Realm: "a"}); local.Is("g:alice@a") {
+		t.Error("a local name matched its mounted spelling")
 	}
 }

@@ -71,6 +71,22 @@
     {
       "name": "#a / b",
       "canonical": "#a/b"
+    },
+    {
+      "name": "x:2",
+      "canonical": "x:2"
+    },
+    {
+      "name": "#g:mail@a",
+      "canonical": "#g:mail@a"
+    },
+    {
+      "name": " #G : Mail@A ",
+      "canonical": "#g:mail@a"
+    },
+    {
+      "name": "g:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "canonical": "g:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     }
   ],
   "reject": [
@@ -97,12 +113,18 @@
     "x/",
     "/x",
     "x\\y",
-    "x:2",
     "x@h/x",
     "a\u001c",
     "\ufeffa",
     "a\u0000",
     "x@.h",
-    "x/@a@h"
+    "x/@a@h",
+    "#g:h:mail@a",
+    ":a",
+    "g:",
+    "g+1:a",
+    "svc/g:a",
+    "a@b:c",
+    "g:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
   ]
 }

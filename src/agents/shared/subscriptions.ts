@@ -93,6 +93,9 @@ export function targetText(value: unknown): string {
   const prefix = name.startsWith("#") ? "#" : "";
   if (prefix) { name = name.slice(1); if (!name || /^[\t-\r ]/.test(name)) return bad(); }
   name = name.toLowerCase();
+  const colon = name.indexOf(":");
+  const mount = colon < 0 ? "" : trimName(name.slice(0, colon));
+  if (colon >= 0) { name = name.slice(colon + 1); if (!PART.test(mount)) return bad(); }
   const at = name.lastIndexOf("@");
   let local = trimName(at < 0 ? name : name.slice(0, at));
   const realm = at < 0 ? "" : trimName(name.slice(at + 1));
@@ -100,7 +103,7 @@ export function targetText(value: unknown): string {
   let template = "";
   if (slash >= 0) { template = trimName(local.slice(0, slash)); local = trimName(local.slice(slash + 1)); if (!PART.test(template)) return bad(); }
   if (!LOCAL.test(local) || at >= 0 && !PART.test(realm)) return bad();
-  const result = prefix + (slash >= 0 ? template + "/" : "") + local + (at >= 0 ? "@" + realm : "");
+  const result = prefix + (colon >= 0 ? mount + ":" : "") + (slash >= 0 ? template + "/" : "") + local + (at >= 0 ? "@" + realm : "");
   if (result.length > 64) return bad();
   return result;
 }
