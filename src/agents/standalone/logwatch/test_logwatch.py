@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import queue
 import tempfile
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -202,7 +203,7 @@ import sys,json,time,os
 from pathlib import Path
 Path(os.environ['JOURNAL_ARGV']).write_text(json.dumps(sys.argv[1:]))
 if 'denied.service' in sys.argv:
- print('cannot read denied.service: permission denied',flush=True);sys.exit(1)
+ print('cannot read denied.service: permission denied',file=sys.stderr,flush=True);sys.exit(1)
 print(json.dumps({'_SYSTEMD_UNIT':'web.service','SYSLOG_IDENTIFIER':'python3','_HOSTNAME':'fixture','__REALTIME_TIMESTAMP':'1700000000000000','MESSAGE':'\\u001b[31mjournal arrival\\u001b[0m'}),flush=True)
 print(json.dumps({'SYSLOG_IDENTIFIER':'kernel','MESSAGE':'kernel message'}),flush=True)
 time.sleep(30)
@@ -228,6 +229,45 @@ time.sleep(30)
                             self.assertIn('journal arrival',ring.snapshot()[0]['text']);self.assertNotIn('\x1b',ring.snapshot()[0]['text'])
                             self.assertIn('journal:kernel',[line['source'] for line in ring.snapshot()])
                     finally:watch.close()
+
+    def test_journal_exit_waits_for_the_readers_diagnostic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journalctl = Path(directory) / 'journalctl'
+            journalctl.write_text("#!/bin/sh\nprintf 'permission denied\\n' >&2\nexit 1\n")
+            journalctl.chmod(0o755)
+            watch = Monitor(configuration({'sources': [], 'journal': ['denied.service']}), Ring())
+            release_reader = threading.Event()
+            read_journal = watch.journal_reader
+            read_queue = watch.journal_lines.get_nowait
+
+            def delayed_reader():
+                release_reader.wait()
+                read_journal()
+
+            def finish_after_empty_read():
+                try:
+                    return read_queue()
+                except queue.Empty:
+                    # The empty observation precedes the reader's last put.
+                    release_reader.set()
+                    watch.journal_thread.join(timeout=3)
+                    self.assertFalse(watch.journal_thread.is_alive())
+                    raise
+
+            try:
+                with patch.dict(os.environ, {'PATH': directory + ':' + os.environ['PATH']}), \
+                     patch.object(watch, 'journal_reader', delayed_reader):
+                    watch.tick()
+                    self.assertEqual(watch.journal.wait(timeout=3), 1)
+                    with patch.object(watch.journal_lines, 'get_nowait', finish_after_empty_read):
+                        watch.tick()
+                    self.assertEqual(watch.journal_error, '')
+
+                    watch.tick()
+                    self.assertEqual(watch.sources()[0]['error'], 'permission denied')
+            finally:
+                release_reader.set()
+                watch.close()
 
     def test_shared_subscription_engine_is_not_a_local_shadow(self):
         self.assertEqual(Path(logwatch.shared_subscriptions.__file__).resolve(),

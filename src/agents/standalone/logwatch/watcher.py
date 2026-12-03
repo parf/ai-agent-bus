@@ -240,7 +240,9 @@ class Monitor:
                             state['partial'] = Partial(self.config['line_bytes'])
                 except OSError as error:
                     self.info[name].update(state='unreadable', error=error.strerror)
-            self.start_journal()
+            # EOF and wait() finish the reader. Take this snapshot before
+            # draining so an empty read cannot race its final diagnostic.
+            reader_finished = self.journal_thread is not None and not self.journal_thread.is_alive()
             for _ in range(1000):
                 try: raw, omitted = self.journal_lines.get_nowait()
                 except queue.Empty: break
@@ -258,8 +260,10 @@ class Monitor:
                     self.record('journal:' + unit, line)
                 except (ValueError, TypeError):
                     self.journal_error = clean_line(raw).strip()[:300]
-            if self.journal and self.journal.poll() not in (None, 0) and not self.journal_error:
+            if reader_finished and self.journal.returncode not in (None, 0) and not self.journal_error:
                 self.journal_error = 'journalctl exited ' + str(self.journal.returncode)
+            if self.journal_thread is None or reader_finished:
+                self.start_journal()
 
     def sources(self):
         with self.lock:
