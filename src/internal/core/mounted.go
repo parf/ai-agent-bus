@@ -306,7 +306,7 @@ func (b *Bus) MountListed(m ports.Mount, entries []ports.Listed) {
 		b.listed = map[string]map[string]int{}
 	}
 	b.listed[m.Prefix] = listed
-	b.sayMount(m.Prefix, listingLines(m.Prefix, skipped, hidden, unread))
+	b.sayMount(m.Prefix, listingLines(m.Prefix, fresh, skipped, hidden, unread))
 }
 
 // refuseListing drops a mount's listing, so its records show no readers, and
@@ -316,11 +316,14 @@ func (b *Bus) refuseListing(prefix, line string) {
 	b.sayMount(prefix, []string{line})
 }
 
-// listingLines is what a stored listing tells the journal: what it does not
-// show, one line per reason. A kind is named only if it
+// listingLines is what a stored listing tells the journal: what it created
+// and what it does not show, one line per reason. A kind is named only if it
 // is one this bus knows.
-func listingLines(prefix string, skipped map[string]int, hidden, unread int) []string {
+func listingLines(prefix string, fresh int, skipped map[string]int, hidden, unread int) []string {
 	var lines []string
+	if fresh > 0 {
+		lines = append(lines, fmt.Sprintf("mount %s created %d mounted records", prefix, fresh))
+	}
 	known := 0
 	for _, kind := range protocol.Kinds {
 		if n := skipped[kind]; n > 0 {

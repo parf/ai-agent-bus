@@ -137,6 +137,23 @@ func TestAMountLimitIsAPositiveWholeNumber(t *testing.T) {
 	}
 }
 
+// QA2: each listing journals how many records it created, once.
+func TestAListingJournalsHowManyRecordsItCreated(t *testing.T) {
+	b, _, m, j := listedBus(t)
+	b.MountListed(m, agents(2))
+	b.MountListed(m, agents(2))
+	b.MountListed(m, agents(3))
+	n := 0
+	for _, line := range j.lines {
+		if strings.Contains(line, "mount g created 2 mounted records") {
+			n++
+		}
+	}
+	if n != 1 || !j.has("mount g created 1 mounted records") {
+		t.Errorf("creations journalled %d times, or the third listing's not at all: %q", n, j.lines)
+	}
+}
+
 // H3(d): an alias that would show two remote records under one local name,
 // beside a native one or beside another alias, is refused, never resolved by
 // whichever comes first.
