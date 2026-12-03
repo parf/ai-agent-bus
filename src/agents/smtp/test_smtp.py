@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import socketserver
 import ssl
@@ -85,14 +86,16 @@ class Handler(socketserver.BaseRequestHandler):
                     raw = bytearray()
                     while True:
                         chunk = reader.readline(2 * smtp.MAX_BYTES)
-                        if chunk in (b'.\r\n', b''):
+                        if not chunk:
+                            return
+                        if chunk == b'.\r\n':
                             break
                         raw.extend(chunk[1:] if chunk.startswith(b'..') else chunk)
                     self.server.messages.append(bytes(raw))
                     if self.server.cut:
                         break
-                    if self.server.delay:
-                        time.sleep(self.server.delay)
+                    if self.server.before_data_reply is not None:
+                        self.server.before_data_reply()
                     send(str(self.server.data_code).encode() + b' ' + getattr(self.server, 'acceptance', b'fixture-queue-id'))
                 elif verb == b'RSET':
                     send(b'250 reset')
@@ -130,7 +133,7 @@ class SMTPTests(unittest.TestCase):
         self.server.mode = 'starttls'
         self.server.starttls = self.server.auth = self.server.password_ok = True
         self.server.fail_tls = self.server.cut = False
-        self.server.delay = 0
+        self.server.before_data_reply = None
         self.server.data_code = 250
         self.server.commands, self.server.messages = [], []
         self.server.auths, self.server.senders, self.server.recipients = [], [], []
@@ -304,15 +307,48 @@ class SMTPTests(unittest.TestCase):
 
     def test_unknown_disconnect_no_retry_and_overall_deadline(self):
         self.server.cut = True
-        self.assertIn('unknown', self.call()['outcome'])
+        self.assertEqual(self.call()['outcome'], 'unknown')
         self.assertEqual(len(self.server.messages), 1)
         self.server.cut = False
-        self.server.delay = .4
-        self.envelope['deadline'] = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=.3)).isoformat()
-        started = time.monotonic()
-        self.assertIn('unknown', self.call()['outcome'])
-        self.assertLess(time.monotonic() - started, .5)
+        data_received, release_reply = threading.Event(), threading.Event()
+        self.addCleanup(release_reply.set)
+
+        def hold_reply():
+            data_received.set()
+            release_reply.wait()
+
+        self.server.before_data_reply = hold_reply
+        self.envelope['deadline'] = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=10)).isoformat()
+        send = smtp.SMTP.send
+
+        def expire_after_data(client, payload):
+            send(client, payload)
+            if isinstance(payload, bytes) and payload.endswith(b'\r\n.\r\n'):
+                self.assertTrue(data_received.wait(5), 'the fixture did not receive the DATA terminator')
+                self.assertTrue(client.data_started)
+                self.expire_deadline()
+
+        with patch.object(smtp.SMTP, 'send', expire_after_data):
+            self.assertEqual(self.call()['outcome'], 'unknown')
         self.assertEqual(len(self.server.messages), 2)
+
+    def test_overall_deadline_before_starttls_is_not_sent(self):
+        self.envelope['deadline'] = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=10)).isoformat()
+
+        def expire_before_starttls(client, **_):
+            self.assertFalse(client.data_started)
+            self.expire_deadline()
+
+        with patch.object(smtp.SMTP, 'starttls', expire_before_starttls):
+            self.assertEqual(self.call()['outcome'], 'not_sent')
+        self.assertEqual([line.split()[0].upper() for _, line in self.server.commands], [b'EHLO'])
+        self.assertEqual(self.server.messages, [])
+
+    def expire_deadline(self):
+        # Deliver the active caller alarm at the chosen SMTP phase.
+        self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+        signal.raise_signal(signal.SIGALRM)
+        self.fail('the SMTP deadline alarm did not interrupt the transport')
 
     def test_dns_uses_overall_deadline(self):
         actual = socket.getaddrinfo
