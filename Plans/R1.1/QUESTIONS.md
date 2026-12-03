@@ -6,6 +6,28 @@
 
 Only unresolved choices, in [agent markup](http://localhost:7777/mdhouse/doc/agent-markup.md). IDs keep their migration identity; missing numbers belong to another plan.
 
+## Ask AI on the person's own CLI
+
+T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab-claude` or `ab-codex`, with their existing login and full user access; the dedicated profile and sandbox are removed.
+
+- ❓ Q449 What protects the person's Claude or Codex profile in an Ask AI session
+  - Context: the session is the person's own CLI with their full access. Their hooks, plugins, MCP servers and settings load into it, and it can write to them. Flags were read from `claude --help` (2.1.335) and `codex --help` (0.173.0) on this host
+  - Settled by: the owner
+  - ( ) Full user access as is: the person's profile loads and is writable. Cost to "configure stuff": none. Nothing protects the profile 🌟
+  - ( ) Launch flags that skip the person's customizations: for Claude `--safe-mode` ("Start with all customizations (CLAUDE.md, skills, installed plugins, hooks, MCP servers, …) disabled … Auth, model selection, built-in tools and plugins, and permissions work normally"). Cost: Ask AI cannot use the person's own MCP servers or skills while configuring. It stops loading, not writing. Codex has no such flag ⭐
+  - ( ) The person's profile read-only with a throwaway overlay, login still shared. Cost: keeps Bubblewrap for the profile on Linux, the session cannot change Claude's own settings, and macOS has no equivalent
+  > 💡👾 As is. The session has the person's uid, so it can also write `~/.bashrc` or a crontab; guarding only the Claude profile buys little, and each guard costs some of the access the owner asked for. Caveats on the flag option: `--safe-mode` also disables installed plugins, and the bus channel is one, so it needs a check that the channel still loads; `--bare` is ruled out because it never reads OAuth or the Keychain, which breaks the existing-login rule; `--restricted` removes Bash; Codex offers only `-c key=value` overrides and `--profile`, with no switch for hooks or plugins in its help.
+
+<a id="Q450"></a>
+
+- ❓ Q450 Whether a change still needs the person's click in the Web Face
+  - Context: today a session can only propose; the Web Face executes after one click. With full access the session can run `agent-bus manage` itself, so the click cannot be enforced, only offered
+  - Settled by: the owner
+  - ( ) Keep the confirm for destructive changes made through the admin tools: the session proposes, the person clicks. Cost to "configure stuff": one click per destructive change; the session can still bypass it through the CLI 🌟
+  - ( ) Keep the confirm for every change, as S3.1 does today. Cost: a click per change, same bypass ⭐
+  - ( ) Drop it: the session makes changes directly. Cost: none; nothing shows the person a destructive change before it happens
+  > 💡👾 Keep it for destructive changes (`#ab-dir` leans to keep). It is a seat belt against a mistaken or steered deactivate or remove, not a boundary, and the plan should say so in the docs.
+
 ## Scope
 
 - ⏸️ Q136 Final R1.1 scope
