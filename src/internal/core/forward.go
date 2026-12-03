@@ -147,7 +147,7 @@ func (b *Bus) forward(e protocol.Envelope, out *outbound) (protocol.Envelope, er
 	defer func() {
 		if out.slot {
 			b.mu.Lock()
-			b.forwarding[prefix]--
+			b.unslot(prefix)
 			b.unlock()
 		}
 	}()
@@ -207,8 +207,22 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 		b.forwards[prefix] = map[string]*forwarded{}
 	}
 	b.forwards[prefix][id] = &forwarded{m: out.m, id: e.ID, to: out.to, toID: out.toID, caller: out.caller, callerID: out.callerID, route: out.route, until: out.until}
+	// From here the call counts as waiting, no longer as on its way: never
+	// both.
+	if out.slot {
+		b.unslot(prefix)
+		out.slot = false
+	}
 	b.reserve(e)
 	return nil
+}
+
+// unslot gives back the slot of a call on its way through a mount, and
+// forgets a count that reaches zero. Caller holds b.mu.
+func (b *Bus) unslot(prefix string) {
+	if b.forwarding[prefix]--; b.forwarding[prefix] <= 0 {
+		delete(b.forwarding, prefix)
+	}
 }
 
 // remoteID says whether id is a message id as this protocol writes one:

@@ -649,6 +649,65 @@ func TestATerminalReplyEndsTheCall(t *testing.T) {
 	}
 }
 
+// A call counts once against the bound: on its way until the remote takes
+// it, then waiting. With one slot free and a call between its acceptance
+// and its return, one more call is admitted and the next refused. A count
+// that reaches zero is forgotten, and a gone mount's counts with it.
+func TestAMountCountsEachCallOnce(t *testing.T) {
+	b, up, m, _ := forwardBus(t)
+	b.mu.Lock()
+	b.forwards = map[string]map[string]*forwarded{"g": {}}
+	for i := 0; i < maxForwarded-2; i++ {
+		b.forwards["g"][fmt.Sprintf("%x", 1<<20+i)] = &forwarded{m: m, until: time.Now().Add(time.Hour)}
+	}
+	b.mu.Unlock()
+	taken1, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	up.forward = func(_ context.Context, _ ports.Mount, _ ports.Outbound, accepted func(string) error) error {
+		n := calls.Add(1)
+		if err := accepted(fmt.Sprintf("%x", n)); err != nil || n != 1 {
+			return err
+		}
+		close(taken1)
+		<-release
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Send(call("30s"))
+		done <- err
+	}()
+	select {
+	case <-taken1:
+	case err := <-done:
+		t.Fatalf("the first call: %v", err)
+	}
+	if _, err := b.Send(call("30s")); err != nil {
+		t.Errorf("the call for the last slot, while another is taken but not back: %v", err)
+	}
+	if _, err := b.Send(call("30s")); !errors.Is(err, ErrFull) {
+		t.Errorf("a call past the bound: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	n, counted := b.forwarding["g"]
+	b.mu.Unlock()
+	if counted {
+		t.Errorf("a count of %d calls on their way is kept", n)
+	}
+	if err := b.Unregister("mount/g", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.forwards) != 0 || len(b.forwarding) != 0 {
+		t.Errorf("a gone mount's counts are kept: %d waiting, %v on their way", len(b.forwards), b.forwarding)
+	}
+}
+
 // The remote's id must be one, at most 64 bytes of lower-case hex, and
 // not one already waiting; otherwise nothing is recorded or overwritten,
 // and the caller hears the remote may have taken it.
