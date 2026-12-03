@@ -19,6 +19,7 @@ import { callAgent, isRunner } from "../web/agent-call.ts";
 import { Daemon, Refusal, type CallOptions } from "../web/daemon.ts";
 import { tlsDir } from "../web/config.ts";
 import { X509Certificate } from "node:crypto";
+import { isIP } from "node:net";
 import { addAdminPrompts } from "./admin-skills.ts";
 import { version } from "./version.ts";
 
@@ -172,14 +173,17 @@ export function loopback(hostname: string): boolean {
   return LOOPBACK_HOST.test(hostname) || hostname === "::1";
 }
 
-/** Where the server answers: its bound address and port, and with TLS the
- *  names its certificate covers, which are its own names too. */
-export type Bound = { hostname: string; port: number; names?: string[] };
+/** Where the server answers: its bound address and port, and with TLS its
+ *  certificate, whose names are then its only names. */
+export type Bound = { hostname: string; port: number; cert?: X509Certificate };
 
 /** The MCP transport's rule against DNS rebinding: an Origin, when sent, is a
- *  loopback page, and the Host is this server's own address on its port, or
- *  a name its certificate covers. */
-function sameHost(req: Request, bound: Bound): boolean {
+ *  loopback page, and the Host is on the port the server listens on (the
+ *  scheme's own when it names none). Without TLS the Host is the bound address
+ *  or a loopback name; with TLS it is a name or address the certificate
+ *  covers, and nothing else: a client checking the certificate could reach it
+ *  by no other. */
+function sameHost(req: Request, bound: Bound, port: number): boolean {
   const origin = req.headers.get("origin");
   if (origin !== null) {
     let u: URL;
@@ -188,23 +192,14 @@ function sameHost(req: Request, bound: Bound): boolean {
   }
   const host = req.headers.get("host") ?? "";
   const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(host);
-  if (!m || Number(m[2] ?? 80) !== bound.port) return false;
+  if (!m || Number(m[2] ?? (bound.cert ? 443 : 80)) !== port) return false;
   const name = m[1]!.toLowerCase();
+  if (bound.cert) {
+    const address = name.replace(/^\[|\]$/g, "");
+    return isIP(address) ? bound.cert.checkIP(address) !== undefined : bound.cert.checkHost(name) !== undefined;
+  }
   const own = bound.hostname.includes(":") ? `[${bound.hostname}]` : bound.hostname;
-  return name === own.toLowerCase() || loopback(name) || (bound.names ?? []).includes(name);
-}
-
-/** The DNS names and addresses a certificate covers, lower case; an address
- *  in brackets when it is IPv6, as a Host header spells it. */
-export function certNames(pem: string): string[] {
-  const alt = new X509Certificate(pem).subjectAltName ?? "";
-  return alt.split(/,\s*/).flatMap(entry => {
-    const [kind, value] = entry.split(/:(.*)/s);
-    if (!value) return [];
-    if (kind === "DNS") return [value.toLowerCase()];
-    if (kind === "IP Address") return [value.includes(":") ? `[${value.toLowerCase()}]` : value];
-    return [];
-  });
+  return name === own.toLowerCase() || loopback(name);
 }
 
 /** The credential a request carries: the bearer token, and nothing else. */
@@ -230,10 +225,11 @@ async function readBody(req: Request, ms: number): Promise<unknown> {
 
 /** The admin MCP's request handler, for one daemon and the address it is bound to. */
 export function makeAdminHandler(daemon: Daemon, bound: Bound, tools: Tool[] = adminTools(), bodyMs = BODY_MS) {
-  return async (req: Request): Promise<Response> => {
+  // The listener's own port where it has one: a bind to port 0 learns it there.
+  return async (req: Request, listener?: { port?: number }): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname !== PATH) return refuse(404, `the admin MCP answers at ${PATH}`);
-    if (!sameHost(req, bound)) return refuse(403, "the request's Origin or Host is not this server's own");
+    if (!sameHost(req, bound, listener?.port || bound.port)) return refuse(403, "the request's Origin or Host is not this server's own");
     // A credential in a URL ends up in logs and histories: none is read there.
     if (url.search) return refuse(400, "the admin MCP takes no query string; send the token in the Authorization header");
     if (req.method !== "POST") return refuse(405, "the admin MCP is stateless: POST each request", { Allow: "POST" });
@@ -310,7 +306,7 @@ export function adminConfig(env: NodeJS.ProcessEnv = process.env) {
   const tls = dir ? tlsDir(dir) : undefined;
   if (!loopback(hostname) && !tls) throw new Error(`AGENT_BUS_ADMIN_MCP_ADDR=${addr}: off loopback the admin MCP answers only over TLS; set AGENT_BUS_ADMIN_MCP_TLS_DIR`);
   const daemon = daemonAddress(env.AGENT_BUS_ADDR);
-  return { hostname, port: Number(m[2]), daemon, tls, names: tls ? certNames(tls.cert) : undefined };
+  return { hostname, port: Number(m[2]), daemon, tls, cert: tls ? new X509Certificate(tls.cert) : undefined };
 }
 
 /** The listener: a body over the daemon's own limit is refused before it is

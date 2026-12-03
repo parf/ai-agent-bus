@@ -282,7 +282,7 @@ function tlsFixture(): string {
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, "admin-mcp-tls-"));
   const r = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
-    "-subj", "/CN=node.test", "-addext", "subjectAltName=DNS:node.test,IP:127.0.0.1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")]);
+    "-subj", "/CN=node.test", "-addext", "subjectAltName=DNS:node.test,DNS:*.wild.test", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")]);
   if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   chmodSync(join(dir, "key.pem"), 0o600);
   return dir;
@@ -299,27 +299,40 @@ test("off loopback it answers only over TLS, and to the names its certificate co
   try {
     const cfg = adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: "0.0.0.0:6782", AGENT_BUS_ADMIN_MCP_TLS_DIR: dir });
     expect(cfg.tls?.cert).toContain("BEGIN CERTIFICATE");
-    expect(cfg.names).toEqual(["node.test", "127.0.0.1"]);
+    expect(cfg.cert?.checkHost("node.test")).toBe("node.test");
     // A key anybody may read is refused, as the Web Face refuses it.
     chmodSync(join(dir, "key.pem"), 0o644);
     expect(() => adminConfig({ AGENT_BUS_ADMIN_MCP_ADDR: "0.0.0.0:6782", AGENT_BUS_ADMIN_MCP_TLS_DIR: dir })).toThrow("readable by everyone");
     chmodSync(join(dir, "key.pem"), 0o600);
 
-    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
-    const port = probe.port;
-    probe.stop(true);
-    const server = Bun.serve(serveOptions({ ...cfg, hostname: "127.0.0.1", port }, new Daemon(`http://127.0.0.1:${fake.port}`)));
+    // Bound on port 0, as the wildcard address it serves: the listener's own port is the one it checks.
+    const server = Bun.serve(serveOptions({ ...cfg, port: 0 }, new Daemon(`http://127.0.0.1:${fake.port}`)));
     try {
+      // A refused connection is status 0, so a listener that does not speak TLS fails on the status.
       const ask = (url: string, host: string) => fetch(url, {
         method: "POST", tls: { rejectUnauthorized: false },
         headers: { host, authorization: "Bearer alice-token", "content-type": "application/json", accept: "application/json, text/event-stream" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
-      } as RequestInit);
-      expect((await ask(`https://127.0.0.1:${server.port}${PATH}`, `node.test:${server.port}`)).status).toBe(200);
-      expect((await ask(`https://127.0.0.1:${server.port}${PATH}`, `other.test:${server.port}`)).status).toBe(403);
+      } as RequestInit).then(r => r.status, () => 0);
+      const url = `https://127.0.0.1:${server.port}${PATH}`;
+      expect(await ask(url, `node.test:${server.port}`)).toBe(200);
+      expect(await ask(url, `a.wild.test:${server.port}`)).toBe(200);
+      // Only what the certificate covers: not the bind address, not a loopback name it leaves out.
+      for (const host of ["other.test", "localhost", "127.0.0.1", "0.0.0.0", "[::1]"]) {
+        expect(await ask(url, `${host}:${server.port}`), host).toBe(403);
+      }
       // No plain port: a token sent in the clear is never answered.
       await expect(fetch(`http://127.0.0.1:${server.port}${PATH}`, { method: "POST", headers: { authorization: "Bearer alice-token" } })).rejects.toThrow();
     } finally { server.stop(true); }
+    // A Host with no port is on the scheme's own: 443 over TLS.
+    const on443 = makeAdminHandler(new Daemon(`http://127.0.0.1:${fake.port}`), { hostname: "0.0.0.0", port: 443, cert: cfg.cert });
+    const at = (host: string) => on443(new Request(`https://${host}${PATH}`, {
+      method: "POST", headers: { host, authorization: "Bearer alice-token", "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    })).then(r => r.status);
+    expect(await at("node.test")).toBe(200);
+    expect(await at("node.test:443")).toBe(200);
+    expect(await at("localhost")).toBe(403);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

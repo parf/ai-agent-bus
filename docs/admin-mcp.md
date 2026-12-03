@@ -41,7 +41,7 @@ Keep it in your environment as `AGENT_BUS_ADMIN_TOKEN`, then add the server to y
 | `AGENT_BUS_ADDR` | The daemon: the shared socket, an `https://` listener, or `http://` on loopback | `/run/agent-bus/bus.sock` |
 
 - 🏠 As installed it answers on loopback only, like the web face: the unit allows loopback addresses and nothing else ([the web face](08-processes.md#the-web-face)).
-- 🌐 Off loopback, a bind without `AGENT_BUS_ADMIN_MCP_TLS_DIR` refuses to start and names that setting. Over TLS it answers to the names its certificate covers. Reaching it from another host also needs a unit override of `IPAddressAllow`, which the web face does not document either.
+- 🌐 Off loopback, a bind without `AGENT_BUS_ADMIN_MCP_TLS_DIR` refuses to start and names that setting. Over TLS it answers only to the names and addresses its certificate covers, loopback names included. Reaching it from another host also needs a unit override of `IPAddressAllow`, which the web face does not document either.
 
 <details>
 <summary>The process</summary>
