@@ -711,6 +711,7 @@
           "mcp/ask-ai-native.test.ts",
           "launchers/local.test.ts",
           "launchers/held.test.ts",
+          "launchers/ask-ai.test.ts",
           "launchers/review-settings.test.ts",
           "mcp/pin.test.ts",
           "mcp/bigfile-fence.test.ts",
