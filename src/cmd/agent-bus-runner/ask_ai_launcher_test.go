@@ -162,6 +162,51 @@ func TestAskAIRunsAProgramOnlyByItsCheckedCanonicalPath(t *testing.T) {
 	}
 }
 
+// A Mac's Homebrew tmux may belong to the admin login that owns Homebrew,
+// as MacTmux accepts it; nothing else gains that allowance.
+func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
+	const me, admin = 502, 501
+	tmux := "/opt/homebrew/Cellar/tmux/3.5a/bin/tmux"
+	files := fakeDirs{
+		"/opt/homebrew":                      {admin, fs.ModeDir | 0o755},
+		"/opt/homebrew/bin":                  {admin, fs.ModeDir | 0o755},
+		"/opt/homebrew/Cellar":               {admin, fs.ModeDir | 0o755},
+		"/opt/homebrew/Cellar/tmux":          {admin, fs.ModeDir | 0o755},
+		"/opt/homebrew/Cellar/tmux/3.5a":     {admin, fs.ModeDir | 0o755},
+		"/opt/homebrew/Cellar/tmux/3.5a/bin": {admin, fs.ModeDir | 0o755},
+		tmux:                                 {admin, 0o755},
+		"/opt/homebrew/bin/other":            {503, 0o755},
+		"/opt/local/bin/tmux":                {admin, 0o755},
+	}
+	check := func(goos, path string, tree fakeDirs) error {
+		_, err := askAIProgramFor(path, me, askAIHomebrewOwner(goos, path, tree.stat), true, tree.resolver(nil), tree.stat)
+		return err
+	}
+	if err := check("darwin", tmux, files); err != nil {
+		t.Fatalf("the admin's Homebrew tmux was refused: %v", err)
+	}
+	for _, c := range []struct {
+		name, goos, path, want string
+		change                 fakeDirs
+	}{
+		{"off macOS", "linux", tmux, "is owned by uid 501", nil},
+		{"a writable Homebrew directory", "darwin", tmux, "/opt/homebrew/Cellar is writable by group or others",
+			fakeDirs{"/opt/homebrew/Cellar": {admin, fs.ModeDir | 0o775}}},
+		{"another login's program there", "darwin", "/opt/homebrew/bin/other", "is owned by uid 503", nil},
+		{"outside Homebrew", "darwin", "/opt/local/bin/tmux", "is owned by uid 501", nil},
+	} {
+		tree := maps.Clone(files)
+		maps.Copy(tree, c.change)
+		if err := check(c.goos, c.path, tree); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want a refusal naming %q", c.name, err, c.want)
+		}
+	}
+	// The allowance is the tmux's alone: the runtime keeps the root-or-you rule.
+	if _, err := askAIProgram(tmux, me, true, files.resolver(nil), files.stat); err == nil {
+		t.Fatal("a program owned by the Homebrew admin passed the runtime's check")
+	}
+}
+
 // The person's machine as askAILaunchFor sees it: a release and a checkout,
 // each with the ab-* scripts beside the launcher, and the runtimes.
 func askAILaunchTree(me int) (fakeDirs, map[string]string) {

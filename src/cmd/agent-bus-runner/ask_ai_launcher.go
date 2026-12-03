@@ -72,6 +72,11 @@ func askAIStatDir(dir string) (int, fs.FileMode, error) {
 // askAIUnsafeDir names the first directory, from / down to dir, that a login
 // other than the person or root could change, and why.
 func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
+	return askAIUnsafeDirFor(dir, uid, -1, stat)
+}
+
+// askAIUnsafeDirFor also accepts directories that also owns, when it is not -1.
+func askAIUnsafeDirFor(dir string, uid, also int, stat askAIDirStat) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("%s is not an absolute directory", dir)
 	}
@@ -89,7 +94,7 @@ func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
 			return fmt.Errorf("%s cannot be checked: %v", d, err)
 		case !mode.IsDir():
 			return fmt.Errorf("%s is not a directory", d)
-		case owner != 0 && owner != uid:
+		case owner != 0 && owner != uid && (also < 0 || owner != also):
 			return fmt.Errorf("%s is owned by uid %d, not by you or root", d, owner)
 		case mode.Perm()&0o022 != 0:
 			return fmt.Errorf("%s is writable by group or others (mode %#o)", d, mode.Perm())
@@ -104,6 +109,12 @@ func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
 // change, and executable by the person when it is run. The launch gets this
 // canonical path and runs it as given, so no link or name is followed later.
 func askAIProgram(path string, uid int, run bool, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
+	return askAIProgramFor(path, uid, -1, run, resolve, stat)
+}
+
+// askAIProgramFor also accepts a program, and its directories, that also
+// owns, when it is not -1: on macOS the admin login that owns Homebrew.
+func askAIProgramFor(path string, uid, also int, run bool, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("%s is not an absolute path", path)
 	}
@@ -118,19 +129,36 @@ func askAIProgram(path string, uid int, run bool, resolve func(string) (string, 
 		err = fmt.Errorf("%s cannot be checked: %v", canonical, err)
 	case !mode.IsRegular():
 		err = fmt.Errorf("%s is not a regular file", canonical)
-	case owner != 0 && owner != uid:
+	case owner != 0 && owner != uid && (also < 0 || owner != also):
 		err = fmt.Errorf("%s is owned by uid %d, not by you or root", canonical, owner)
 	case perm&0o022 != 0:
 		err = fmt.Errorf("%s is writable by group or others (mode %#o)", canonical, perm)
 	case run && (owner == uid && perm&0o100 == 0 || owner != uid && perm&0o011 == 0):
 		err = fmt.Errorf("%s is not executable by you", canonical)
 	default:
-		err = askAIUnsafeDir(filepath.Dir(canonical), uid, stat)
+		err = askAIUnsafeDirFor(filepath.Dir(canonical), uid, also, stat)
 	}
 	if err != nil {
 		return "", err
 	}
 	return canonical, nil
+}
+
+// askAIHomebrewOwner is the login a macOS tmux under a Homebrew prefix may
+// also belong to: the owner of that prefix's bin directory, as MacTmux
+// accepts it (docs/platforms/macos.md). Elsewhere there is none: -1.
+func askAIHomebrewOwner(goos, tmux string, stat askAIDirStat) int {
+	if goos != "darwin" {
+		return -1
+	}
+	for _, prefix := range []string{"/opt/homebrew", "/usr/local"} {
+		if strings.HasPrefix(tmux, prefix+"/") {
+			if owner, mode, err := stat(prefix + "/bin"); err == nil && mode.IsDir() {
+				return owner
+			}
+		}
+	}
+	return -1
 }
 
 // askAIFirst is the first candidate that exists, for the runner to resolve:
@@ -322,7 +350,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
-	tmux, err := askAIProgram(place.tmux, uid, true, filepath.EvalSymlinks, askAIStatDir)
+	tmux, err := askAIProgramFor(place.tmux, uid, askAIHomebrewOwner(goruntime.GOOS, place.tmux, askAIStatDir), true, filepath.EvalSymlinks, askAIStatDir)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}
