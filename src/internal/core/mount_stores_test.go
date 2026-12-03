@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,9 +208,12 @@ func TestAKVOperationHoldsASlotOnItsWay(t *testing.T) {
 		t.Fatal(err)
 	}
 	release, entered := make(chan struct{}), make(chan struct{}, 1)
+	var calls atomic.Int32
 	up.kv = func(ports.KVOp) (ports.KVReply, error) {
-		entered <- struct{}{}
-		<-release
+		if calls.Add(1) == 1 {
+			entered <- struct{}{}
+			<-release
+		}
 		return ports.KVReply{}, mountClasses["unknown"]
 	}
 	done := make(chan error, 1)
