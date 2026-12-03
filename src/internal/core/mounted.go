@@ -185,11 +185,11 @@ func (b *Bus) sayListing(prefix string, skipped map[string]int, hidden, unread i
 }
 
 // mountedReaders is a mounted record's reader count: its remote's, from the
-// last listing, while its mount is held and connected and the listing names
-// it; otherwise none, so a listing never says online when the connection is
-// down. Caller holds b.mu.
+// last listing, while its mount is connected and that listing names it;
+// otherwise none, so a listing never says online when the connection is down.
+// A mount no longer held has no listing (holdMounts). Caller holds b.mu.
 func (b *Bus) mountedReaders(prefix, name string) int {
-	if _, held := b.held[prefix]; !held || b.upstream == nil || b.upstream.State(prefix) != ports.MountOnline {
+	if b.upstream == nil || b.upstream.State(prefix) != ports.MountOnline {
 		return 0
 	}
 	return b.listed[prefix][name]
