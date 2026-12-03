@@ -22,24 +22,27 @@ ENV = {'PATH': '/opt/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'HOME
        'BUN_INSTALL_CACHE_DIR': '/bun-cache', 'CGO_ENABLED': '1', 'LANG': 'C.UTF-8'}
 
 
-def blocks(heading):
-    """The fenced sh blocks under `### heading`, in order, exactly as the document prints them."""
-    text = DOC.read_text()
-    start = re.search(rf'^### {re.escape(heading)}\n', text, re.M)
-    if not start:
-        raise AssertionError(f'INSTALL.md has no "### {heading}" section')
+def blocks(heading, text=None):
+    """The fenced sh blocks under the heading named `heading`, in order, exactly as the document prints them. The
+    heading is found by its words at whatever level the document gives it, and must be there once; its section ends
+    at the next heading of the same or a higher level."""
+    text = DOC.read_text() if text is None else text
+    starts = list(re.finditer(rf'^(#{{2,6}}) {re.escape(heading)}\n', text, re.M))
+    if len(starts) != 1:
+        raise AssertionError(f'INSTALL.md needs one "{heading}" heading; found {len(starts)}')
+    start = starts[0]
     rest = text[start.end():]
-    end = re.search(r'^#{2,3} ', rest, re.M)
+    end = re.search(rf'^#{{1,{len(start.group(1))}}} ', rest, re.M)
     section = rest[:end.start()] if end else rest
     found = re.findall(r'```sh\n(.*?)```', section, re.S)
     if not found:
-        raise AssertionError(f'"### {heading}" has no sh block')
+        raise AssertionError(f'"{heading}" has no sh block')
     return found
 
 
 def try_blocks(found):
     commands = [block for block in found if 'agent-bus' in block]
-    assert len(commands) == 2, f'INSTALL.md "### Try it" needs exactly two agent-bus sh blocks (serve, call); found {len(commands)}'
+    assert len(commands) == 2, f'INSTALL.md "Try it" needs exactly two agent-bus sh blocks (serve, call); found {len(commands)}'
     return commands
 
 
@@ -50,6 +53,20 @@ class DocumentBlocks(unittest.TestCase):
     def test_third_agent_bus_block_names_the_document_problem(self):
         with self.assertRaisesRegex(AssertionError, 'Try it.*exactly two agent-bus sh blocks.*found 3'):
             try_blocks(['agent-bus serve', 'agent-bus call', 'agent-bus status'])
+
+    def test_a_heading_is_found_at_its_own_level_and_ends_at_the_next_of_that_level(self):
+        # J161: the checkout's Install and Update are "####" under "### Contributor checkout"; Check is "###".
+        doc = ('### Check\n```sh\ncheck\n```\n### Contributor checkout\n'
+               '#### Install\n```sh\ninstall\n```\n#### Update\n```sh\nupdate\n```\n## Technical details\n```sh\nnot\n```\n')
+        self.assertEqual(blocks('Check', doc), ['check\n'])
+        self.assertEqual(blocks('Install', doc), ['install\n'])
+        self.assertEqual(blocks('Update', doc), ['update\n'])
+
+    def test_a_missing_or_repeated_heading_names_the_document_problem(self):
+        with self.assertRaisesRegex(AssertionError, 'one "Install" heading; found 0'):
+            blocks('Install', '### Update an installed release\n```sh\nx\n```\n')
+        with self.assertRaisesRegex(AssertionError, 'one "Install" heading; found 2'):
+            blocks('Install', '### Install\n```sh\na\n```\n#### Install\n```sh\nb\n```\n')
 
 
 def as_user(script, timeout=300):
