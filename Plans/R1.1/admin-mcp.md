@@ -42,7 +42,7 @@ Runner changes handed to the person use a Web Face action or a CLI command.
 | Daemon link | `/run/agent-bus/bus.sock`, as for the Web Face, or a daemon listener's address, `https://`, or `http://` on loopback only: each takes each request's own token, which never travels in the clear off loopback, nor follows a redirect: a 3xx answer is a refusal. Never an account's own socket, which answers as its account whatever token is sent ([local socket](../../docs/02-access.md#local-socket)); it refuses to start on a daemon that answers without a token |
 | Runner calls | A runner tool looks the runner up as the caller and sends only to a runner. A state read is the `status` ask, never a body |
 | Authority | Every HTTP request carries the caller's bus token. The daemon applies exactly that caller's ACL, with no additional admin role, connection gate or privileged fallback. The process holds no credential between requests. [Clients and auth](#clients-and-auth) |
-| Listen | `127.0.0.1:6782` by default, set by `AGENT_BUS_ADMIN_MCP_ADDR`, at the path `/mcp`. A non-loopback bind requires TLS with the node's certificate, as the Web Face uses; until AM5 brings TLS, it refuses to start off loopback |
+| Listen | Loopback by default, at the path `/mcp`; off loopback only over TLS. Current: [settings](../../docs/admin-mcp.md#settings) |
 | Protocol revision | Whatever the stdio MCP face serves, under one policy ([Q425](../R1.2/QUESTIONS.md#Q425)) |
 | Sessions | None: each request is answered alone, as its own token's caller |
 | Tool input | A read tool takes its route's existing query parameters as strings, by name ([daemon API](../../docs/09-daemon-api.md#every-route-and-its-class)); a change tool takes its route's existing JSON body, or a runner verb's `runner` and `args`; no tool has fields of its own, except that a destructive tool also takes `confirm`, its target's name repeated exactly |
@@ -53,7 +53,7 @@ The owner, 2026-12-03: the bus token in R1.1, OAuth later ([RD207](DECISIONS.md#
 
 | Client | In R1.1 |
 |---|---|
-| Claude Code, Codex, Cursor, Claude Desktop | The token goes in an `Authorization` header from the client's MCP configuration ([Claude Code][cc-mcp]). AM5 verifies each client's setting on that client |
+| Claude Code, Codex, Cursor, Claude Desktop | The token goes in an `Authorization` header from the client's MCP configuration ([Claude Code][cc-mcp]). AM5 verified Claude Code and Codex on the development node; Cursor and Claude Desktop are documented ([connect your client](../../docs/admin-mcp.md#connect-your-client)) |
 | claude.ai | Only through its header-token beta. An organization Owner enters one header for every member, so the token acts for the whole organization ([request headers][cl-headers]) |
 | ChatGPT | Not reachable. It takes OAuth or no authentication and cannot present a custom API key ([OpenAI auth][oa-auth]) |
 
