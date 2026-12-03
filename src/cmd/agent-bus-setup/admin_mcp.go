@@ -2,14 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -22,7 +27,7 @@ const adminMCPUnitName = "agent-bus-admin-mcp.service"
 var (
 	adminMCPUnitPath    = "/etc/systemd/system/agent-bus-admin-mcp.service"
 	adminMCPAppliedPath = "/etc/agent-bus/admin-mcp.applied"
-	adminMCPAddr        = regexp.MustCompile(`(?m)^Environment=AGENT_BUS_ADMIN_MCP_ADDR=(\S+)$`)
+	adminMCPEnv         = regexp.MustCompile(`(?m)^Environment=(AGENT_BUS_ADMIN_MCP_(?:ADDR|TLS_DIR))=(\S+)$`)
 	// adminMCPWait is how long it has to answer after a start.
 	adminMCPWait = 10 * time.Second
 )
@@ -95,11 +100,8 @@ func installAdminMCP(web string) error {
 			return err
 		}
 	}
-	addr := "127.0.0.1:6782"
-	if m := adminMCPAddr.FindSubmatch(unit); m != nil {
-		addr = string(m[1])
-	}
-	if err := waitAdminMCP(addr, adminMCPWait); err != nil {
+	addr, tlsDir := adminMCPSettings(unit)
+	if err := waitAdminMCP(addr, tlsDir, adminMCPWait); err != nil {
 		return err
 	}
 	if changed {
@@ -111,20 +113,93 @@ func installAdminMCP(web string) error {
 	return nil
 }
 
+// adminMCPSettings is where the admin MCP listens and its TLS directory, as
+// systemd runs it: the unit with any drop-in an operator added. The unit setup
+// wrote is the answer only where systemd cannot say.
+func adminMCPSettings(unit []byte) (addr, tlsDir string) {
+	addr = "127.0.0.1:6782"
+	set := func(key, value string) {
+		switch key {
+		case "AGENT_BUS_ADMIN_MCP_ADDR":
+			addr = value
+		case "AGENT_BUS_ADMIN_MCP_TLS_DIR":
+			tlsDir = value
+		}
+	}
+	for _, m := range adminMCPEnv.FindAllSubmatch(unit, -1) {
+		set(string(m[1]), string(m[2]))
+	}
+	out, err := exec.Command("systemctl", "show", "-p", "Environment", "--value", adminMCPUnitName).Output()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return addr, tlsDir
+	}
+	addr, tlsDir = "127.0.0.1:6782", ""
+	for _, field := range strings.Fields(string(out)) {
+		key, value, _ := strings.Cut(strings.Trim(field, `"`), "=")
+		set(key, value)
+	}
+	return addr, tlsDir
+}
+
+// adminMCPProbe is how setup asks the admin MCP: over plain HTTP on loopback;
+// over TLS by a name its certificate covers, since it answers no other, dialed
+// on loopback when it listens on every address. Nothing is sent that needs the
+// certificate checked.
+func adminMCPProbe(addr, tlsDir string) (string, *http.Client, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", nil, fmt.Errorf("AGENT_BUS_ADMIN_MCP_ADDR=%s: %w", addr, err)
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	dial := net.JoinHostPort(host, port)
+	if tlsDir == "" {
+		return "http://" + dial + "/mcp", &http.Client{Timeout: time.Second}, nil
+	}
+	data, err := os.ReadFile(filepath.Join(tlsDir, "cert.pem"))
+	if err != nil {
+		return "", nil, err
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return "", nil, fmt.Errorf("%s holds no certificate", filepath.Join(tlsDir, "cert.pem"))
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", nil, err
+	}
+	var name string
+	switch {
+	case len(cert.DNSNames) > 0:
+		name = strings.Replace(cert.DNSNames[0], "*", "setup-probe", 1)
+	case len(cert.IPAddresses) > 0:
+		name = cert.IPAddresses[0].String()
+	default:
+		return "", nil, errors.New("the admin MCP's certificate names no host or address")
+	}
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, dial)
+		},
+	}
+	return "https://" + net.JoinHostPort(name, port) + "/mcp", &http.Client{Timeout: time.Second, Transport: transport}, nil
+}
+
 // waitAdminMCP asks the admin MCP with no token, and takes its refusal, 401,
 // as the answer that it is up: setup holds no token to send, and needs none.
-// Plain HTTP first, as setup installs it on loopback; then TLS, where an
-// operator gave it a certificate, without checking it, since nothing is sent.
-func waitAdminMCP(addr string, timeout time.Duration) error {
+func waitAdminMCP(addr, tlsDir string, timeout time.Duration) error {
+	url, client, err := adminMCPProbe(addr, tlsDir)
+	if err != nil {
+		return err
+	}
 	deadline := time.Now().Add(timeout)
-	plain := &http.Client{Timeout: time.Second}
-	secure := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	for time.Now().Before(deadline) {
-		for scheme, client := range map[string]*http.Client{"http": plain, "https": secure} {
-			r, err := client.Post(scheme+"://"+addr+"/mcp", "application/json", nil)
-			if err != nil {
-				continue
-			}
+		if r, err := client.Post(url, "application/json", nil); err == nil {
 			r.Body.Close()
 			if r.StatusCode == http.StatusUnauthorized {
 				return nil
@@ -133,5 +208,5 @@ func waitAdminMCP(addr string, timeout time.Duration) error {
 		time.Sleep(200 * time.Millisecond)
 	}
 	out, _ := exec.Command("systemctl", "status", "--no-pager", adminMCPUnitName).CombinedOutput()
-	return errors.New("agent-bus-admin-mcp did not refuse a request with no token at " + addr + "/mcp:\n" + string(out))
+	return errors.New("agent-bus-admin-mcp did not refuse a request with no token at " + url + ":\n" + string(out))
 }

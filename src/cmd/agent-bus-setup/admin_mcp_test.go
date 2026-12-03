@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,5 +125,52 @@ func TestSetupRefusesAnAdminMCPThatAnswersWithoutAToken(t *testing.T) {
 	}
 	if _, err := os.Stat(adminMCPAppliedPath); !os.IsNotExist(err) {
 		t.Fatalf("a failed start was recorded as applied: %v", err)
+	}
+}
+
+// systemd's effective environment for the unit, as `systemctl show` gives it.
+func (r *adminRig) effective(env string) {
+	r.t.Helper()
+	show := filepath.Join(r.t.TempDir(), "show")
+	if err := os.WriteFile(show, []byte(env+"\n"), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Setenv("SYSTEMCTL_TEST_SHOW", show)
+}
+
+// An operator's drop-in moves the admin MCP: setup asks it where systemd runs
+// it, not where the unit it wrote says.
+func TestSetupAsksTheAdminMCPWhereADropInMovedIt(t *testing.T) {
+	r := newAdminRig(t)
+	r.template("127.0.0.1:1", "base address, nothing listens")
+	r.effective("AGENT_BUS_ADMIN_MCP_ADDR=" + mcpServer(t, http.StatusUnauthorized) + " AGENT_BUS_ADDR=/run/agent-bus/bus.sock")
+	if _, err := r.install(); err != nil {
+		t.Fatalf("the admin MCP moved by a drop-in was not found: %v", err)
+	}
+}
+
+// Over TLS, on every address, it answers only to its certificate's names: setup
+// asks by one, on loopback, and still sends no token.
+func TestSetupAsksTheAdminMCPOverTLSByItsCertificateName(t *testing.T) {
+	r := newAdminRig(t)
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, port, _ := strings.Cut(req.Host, ":")
+		if req.URL.Path != "/mcp" || req.Header.Get("Authorization") != "" || req.Host != "example.com:"+port {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	s.StartTLS()
+	t.Cleanup(s.Close)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cert.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := strings.Cut(strings.TrimPrefix(s.URL, "https://"), ":")
+	r.template("127.0.0.1:6782", "tls")
+	r.effective("AGENT_BUS_ADMIN_MCP_ADDR=0.0.0.0:" + port + " AGENT_BUS_ADMIN_MCP_TLS_DIR=" + dir)
+	if _, err := r.install(); err != nil {
+		t.Fatalf("the admin MCP over TLS was not found: %v", err)
 	}
 }

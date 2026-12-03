@@ -69,10 +69,23 @@ switch() { # release-dir
     # The admin MCP runs the same release; up is its refusal of a request with no token.
     if [ -f /etc/systemd/system/agent-bus-admin-mcp.service ]; then
         systemctl restart agent-bus-admin-mcp.service
-        addr=$(systemctl show agent-bus-admin-mcp.service -p Environment --value | tr ' ' '\n' | sed -n 's/^AGENT_BUS_ADMIN_MCP_ADDR=//p')
-        for _ in $(seq 1 50); do [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://${addr:-127.0.0.1:6782}/mcp")" = 401 ] && break; sleep 0.2; done
-        [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://${addr:-127.0.0.1:6782}/mcp")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on http://${addr:-127.0.0.1:6782}/mcp" \
-            || echo "admin MCP: agent-bus-admin-mcp did not answer; journalctl -u agent-bus-admin-mcp" >&2
+        env=$(systemctl show agent-bus-admin-mcp.service -p Environment --value | tr ' ' '\n')
+        addr=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_ADDR=//p')
+        tls=$(echo "$env" | sed -n 's/^AGENT_BUS_ADMIN_MCP_TLS_DIR=//p')
+        addr=${addr:-127.0.0.1:6782}
+        host=${addr%:*} port=${addr##*:}
+        case $host in 0.0.0.0|'') host=127.0.0.1 ;; '[::]') host='[::1]' ;; esac
+        url="http://$host:$port/mcp" probe=""
+        # Over TLS it answers only to its certificate's names: ask by one, dialed where it listens.
+        if [ -n "$tls" ]; then
+            name=$(openssl x509 -in "$tls/cert.pem" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p; s/^ *IP Address://p' | head -1 | sed 's/^\*/setup-probe/')
+            case $name in *:*) name="[$name]" ;; esac
+            url="https://$name:$port/mcp" probe="-k --resolve $name:$port:$(echo "$host" | tr -d '[]')"
+        fi
+        # No token is sent, so the certificate is not checked.
+        for _ in $(seq 1 50); do [ "$(curl -s $probe -o /dev/null -w '%{http_code}' -X POST "$url")" = 401 ] && break; sleep 0.2; done
+        [ "$(curl -s $probe -o /dev/null -w '%{http_code}' -X POST "$url")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on $url" \
+            || echo "admin MCP: agent-bus-admin-mcp did not answer at $url; journalctl -u agent-bus-admin-mcp" >&2
     fi
 }
 

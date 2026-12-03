@@ -35,7 +35,7 @@ func newWebRig(t *testing.T) *webRig {
 	if err := os.Mkdir(r.web, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fake := "#!/bin/sh\necho \"$1\" >> \"$SYSTEMCTL_TEST_LOG\"\ncase \"$1\" in\n  restart|start) echo active > \"$SYSTEMCTL_TEST_STATE\" ;;\n  stop) echo inactive > \"$SYSTEMCTL_TEST_STATE\" ;;\n  is-active) [ \"$(cat \"$SYSTEMCTL_TEST_STATE\" 2>/dev/null)\" = active ] ;;\nesac\n"
+	fake := "#!/bin/sh\necho \"$1\" >> \"$SYSTEMCTL_TEST_LOG\"\ncase \"$1\" in\n  restart|start) echo active > \"$SYSTEMCTL_TEST_STATE\" ;;\n  stop) echo inactive > \"$SYSTEMCTL_TEST_STATE\" ;;\n  is-active) [ \"$(cat \"$SYSTEMCTL_TEST_STATE\" 2>/dev/null)\" = active ] ;;\n  show) cat \"$SYSTEMCTL_TEST_SHOW\" 2>/dev/null ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
