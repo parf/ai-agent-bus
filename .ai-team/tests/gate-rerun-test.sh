@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # J120 rerun and quarantine in throwaway repositories with stub smoke and bus.
-# Run: bash .ai-team/tests/gate-rerun-test.sh [gate.sh]
+# Run: bash .ai-team/tests/gate-rerun-test.sh [gate.sh] [--j-ids-only]
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 GATE=${1:-$HERE/../gate.sh}
@@ -26,6 +26,7 @@ ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL 
 # title in a web shard, and a fast failure that names nothing.
 FIRST=$'[go_unit]   FAIL go race: exit 1\n[go_unit]     --- FAIL: TestCoreRace (0.10s)\n[go_unit]     FAIL\tgithub.com/parf/ai-agent-bus/internal/core\t1.0s\n[go_unit]     --- FAIL: TestCLIRestart (5.00s)\n[go_unit]     FAIL\tgithub.com/parf/ai-agent-bus/cmd/x\t6.0s\n[web_ts]   FAIL a web title: exit 1\n[agent_slack] FAIL fast command agent_slack (nonzero exit)\npassed 10, failed 4'
 RISKY=$'[go_unit]     --- FAIL: TestCoreRace (0.10s)\n[go_unit]     FAIL\tgithub.com/parf/ai-agent-bus/internal/core\t1.0s\npassed 10, failed 1'
+SAFE=$'[go_unit]     --- FAIL: TestCLIRestart (0.10s)\n[go_unit]     FAIL\tgithub.com/parf/ai-agent-bus/cmd/x\t1.0s\npassed 10, failed 1'
 
 repo() { # a fresh repository with main and branch feat; the stub smoke plays $@ in turn
   R=$SCRATCH/$1; shift
@@ -37,7 +38,8 @@ repo() { # a fresh repository with main and branch feat; the stub smoke plays $@
   : >"$R"/src/agents/smoke.sh
   printf 'package core\nimport "testing"\nfunc TestCoreRace(t *testing.T) {}\n' >"$R"/src/internal/core/core_test.go
   printf 'package x\nimport "testing"\nfunc TestCLIRestart(t *testing.T) {}\n' >"$R"/src/cmd/x/x_test.go
-  printf '# Issues — Nov 1, 2026\n\n## Old\n\n- ⚪ J130 an open item.\n' >"$R"/Plans/issues/2026-11/2026-11-01.md
+  printf '# Issues — Nov 1, 2026\n\n## Old\n\n' >"$R"/Plans/issues/2026-11/2026-11-01.md
+  [[ -z ${MAIN_J-J130} ]] || printf -- '- ⚪ %s an open item.\n' "${MAIN_J-J130}" >>"$R"/Plans/issues/2026-11/2026-11-01.md
   cat >"$R"/src/smoke-map.json <<'MAP'
 {
   "reverse": {},
@@ -90,6 +92,43 @@ gate() { # body: the receipt on stdout
 calls() { wc -l <"$R/.calls"; }
 qmap() { git -C "$R" show main:src/smoke-map.json | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("quarantine")))'; }
 issues() { git -C "$R" grep -h -E '^- ⚪ J13[1-4] |\.run1' main -- Plans/issues; }
+
+allocation_case() {
+  local label=$1 main_id=$2 worker_id=$3 want=$4 path out got
+  MAIN_J='' repo "$label" "$SAFE"
+  if [[ -n $main_id ]]; then
+    path=Plans/issues/2026-11/2026-11-01.md
+    printf -- '- ⚪ %s filed on main.\n' "$main_id" >>"$R/$path"
+    git -C "$R" add -- "$path"
+    git -C "$R" commit -qm 'File on main'
+  fi
+  if [[ -n $worker_id ]]; then
+    path=Plans/issues/2026-11/2026-11-02.md
+    git -C "$R" checkout -qb worker/fix
+    printf -- '- ⚪ %s filed on the worker branch.\n' "$worker_id" >"$R/$path"
+    git -C "$R" add -- "$path"
+    git -C "$R" commit -qm 'File on worker branch'
+    git -C "$R" checkout -q main
+  fi
+  out=$(gate 'feat T-6')
+  got=$(git -C "$R" show main:src/smoke-map.json | jq -r '.quarantine.go_unit.TestCLIRestart // "(none)"')
+  ok "$label: expected $want, got $got" '[[ $got == "$want" && $(tail -n 1 <<<"$out") == "gate landed:"* ]]'
+}
+
+allocation_cases() {
+  echo '== quarantine J IDs follow local branches'
+  allocation_case branch-only '' J1 J2
+  allocation_case main-only J130 '' J131
+  allocation_case branch-higher J99 J102 J103
+  allocation_case no-ids '' '' J1
+}
+
+results() { echo; echo "passed $pass, failed $fail"; [[ $fail == 0 ]]; }
+if [[ ${2:-} == --j-ids-only ]]; then
+  allocation_cases
+  results
+  exit
+fi
 
 echo "== red then green: names every shard, quarantines the safe tests, files every one, lands"
 repo a "$FIRST"
@@ -144,5 +183,5 @@ out=$(gate "rel stable -- tree x"); echo "$out" | sed 's/^/     | /'
 ok "refused, naming the quarantined tests" '[[ $out == "gate refused: rel rel — stable: src/smoke-map.json still quarantines go_unit/TestCLIRestart web_ts/a web title "* ]]'
 ok "the smoke did not run again" '[ "$(calls)" = 2 ]'
 
-echo; echo "passed $pass, failed $fail"
-[ "$fail" = 0 ]
+allocation_cases
+results

@@ -9,9 +9,11 @@ QUARANTINED and counts as skipped. Fast and normal runs honour it; slow ignores 
   list               shard<TAB>name<TAB>J, one per entry, for the smoke driver
   check              every entry names a real shard, a name the tree still holds and an
                      open J-item in Plans/issues/<month>/; prints each problem, exit 1
-  apply LOG BRANCH   after a red-then-green gate: read the first run's FAIL lines in LOG,
-                     file one J-item per failing test, quarantine those that may be, and
-                     print the receipt lines
+  apply LOG BRANCH [FIRST_J]
+                     after a red-then-green gate: read the first run's FAIL lines in LOG,
+                     file one J-item per failing test and print the receipt lines.
+                     FIRST_J is the first number allocated by the gate from local branches;
+                     without it, allocate from the checked-out Plans.
 """
 import json
 from pathlib import Path
@@ -226,7 +228,7 @@ def write_map(root, config):
     (root/'src/smoke-map.json').write_text(json.dumps(config, indent=2, ensure_ascii=False)+'\n')
 
 
-def apply(root, log, branch, today=None):
+def apply(root, log, branch, today=None, *, first_j=None):
     """Quarantine and file; returns (receipt lines, changed paths)."""
     text = first_run(Path(log).read_text(errors='replace'))
     items = failures(root, text)
@@ -235,7 +237,7 @@ def apply(root, log, branch, today=None):
     today = today or datetime.date.today()
     issues = root/'Plans/issues'/today.strftime('%Y-%m')/(today.isoformat()+'.md')
     config = load(root)
-    j = next_j(root)
+    j = next_j(root) if first_j is None else first_j
     entries_text, lines, shards = [], [], []
     for item in items:
         jid = f'J{j}'
@@ -281,8 +283,13 @@ if __name__ == '__main__':
         for p in problems:
             print(p)
         sys.exit(1 if problems else 0)
-    elif len(args) == 3 and args[0] == 'apply':
-        lines, paths = apply(ROOT, args[1], args[2])
+    elif len(args) in (3, 4) and args[0] == 'apply':
+        first_j = None
+        if len(args) == 4:
+            if not re.fullmatch(r'[1-9][0-9]*', args[3]):
+                sys.exit('FIRST_J must be a positive integer')
+            first_j = int(args[3])
+        lines, paths = apply(ROOT, args[1], args[2], first_j=first_j)
         print('\n'.join(lines))
         print('PATHS '+' '.join(paths), file=sys.stderr)
     else:
