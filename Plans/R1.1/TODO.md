@@ -34,7 +34,9 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
 - ☐ MAC.3 Sandbox: [proposal](macos.md#mac3-sandbox); deferred, built only if the owner asks.
   - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
 
-## Batch AI operations
+## R1.1.1 Batch AI operations
+
+Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)).
 
 - ☐ BAT1 Batch AI operations: [plan](batch.md#batch-ai-operations), owner 2026-12-02; waits on [Q427–Q431](QUESTIONS.md#batch-ai-operations).
   - Acceptance, against a fixture provider with no paid call:

@@ -221,3 +221,9 @@ The [archived register](decisions-register-before-doc-cleanup.md#settled) retain
 | Decision topic | Substance | Why |
 |---|---|---|
 | The agent pack keeps its own SemVer inside this one repository (Q331); revised 2026-11-06 | [agent versions](../R1.2/agent-versions.md#rules) | Owner, 2026-11-05: "we have one monorepo, we just use diff semvers for daemon and agent-pack" |
+
+## Batch AI operations
+
+| Decision topic | Substance | Why |
+|---|---|---|
+| RD196 R1.1 adds batch RAG and AI operations as its fifth item | [batch operations](../R1.1/batch.md#batch-ai-operations) | Owner, 2026-12-02; replaced by RD208 on 2026-12-03, which moves it to R1.1.1 |

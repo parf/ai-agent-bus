@@ -6,10 +6,15 @@
 2. [Streaming answers](streaming.md#streaming), paired with the assistant panel.
 3. [macOS as a first-class platform](../R1.0-Release/macos.md#macos), with [T-70 sockets](../R1.0-Release/macos.md#t-70-local-sockets-without-configuration), the [T-71 team agent on the Mac](../R1.0-Release/DONE.md#t-71-team-agent-on-the-mac), and the [MAC.3 sandbox plan](macos.md#mac3-sandbox).
 4. [Runner backups](backups.md#backing-it-up).
-5. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs.
-6. [Telegram inline buttons](../../docs/agents/telegram.md#buttons): a session asks with choices and the tap comes back to it ([TGB1](TODO.md#telegram-buttons)).
-7. [Linear](TODO.md#linear), a bundled agent for issue reads and writes.
-8. The [admin MCP](admin-mcp.md#admin-mcp): a person's AI client administers the bus by URL, with that person's rights (T-75).
+5. [Telegram inline buttons](../../docs/agents/telegram.md#buttons): a session asks with choices and the tap comes back to it ([TGB1](TODO.md#telegram-buttons)).
+6. [Linear](TODO.md#linear), a bundled agent for issue reads and writes.
+7. The [admin MCP](admin-mcp.md#admin-mcp): a person's AI client administers the bus by URL, with that person's rights (T-75).
+
+## R1.1.1
+
+After the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)):
+
+1. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#r111-batch-ai-operations)).
 
 ## Planning
 
