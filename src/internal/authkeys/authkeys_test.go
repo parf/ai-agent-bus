@@ -187,6 +187,18 @@ func TestWhoseReadsOnlyTheTwoFieldFormWeWrite(t *testing.T) {
 	if who, _ := Whose(`no-pty,from="10.0.0.1,10.0.0.2",` + ours + ` ` + key + ` alice@laptop`); who != "alice@h" {
 		t.Errorf("our command after other options read back as %q", who)
 	}
+	// Only \" is an escape, as sshd reads it: a run of backslashes before an
+	// escaped quote does not end another option's value early or late.
+	for _, value := range []string{`a\\\"b`, `a\\b`, `a\\\\\"b`, `a\\"x`} {
+		l := `from="` + value + `",` + ours + ` ` + key
+		if who, _ := Whose(l); who != "alice@h" {
+			t.Errorf("our command after from=%q read back as %q", value, who)
+		}
+	}
+	// A comment line is no entry, whatever it spells.
+	if who, _ := Whose(`#no-pty,` + ours + ` ` + key); who != "" {
+		t.Errorf("a comment line is attributed to %q", who)
+	}
 }
 
 // Whatever Line writes, Whose reads back: only the allowed programs are written.

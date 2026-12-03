@@ -136,10 +136,9 @@ func commandOption(line string) (string, bool) {
 		if len(opts) > len(`command="`) && strings.EqualFold(opts[:len(`command="`)], `command="`) {
 			rest := opts[len(`command="`):]
 			for i := 0; i < len(rest); i++ {
-				switch rest[i] {
-				case '\\':
+				if escapedQuote(rest, i) {
 					i++
-				case '"':
+				} else if rest[i] == '"' {
 					return rest[:i], true
 				}
 			}
@@ -148,7 +147,7 @@ func commandOption(line string) (string, bool) {
 		// Skip to the next option: past a comma outside quotes.
 		quoted, next := false, len(opts)
 		for i := 0; i < len(opts); i++ {
-			if c := opts[i]; c == '\\' && quoted {
+			if c := opts[i]; escapedQuote(opts, i) {
 				i++
 			} else if c == '"' {
 				quoted = !quoted
@@ -162,14 +161,25 @@ func commandOption(line string) (string, bool) {
 	return "", false
 }
 
+// escapedQuote is whether s[i] starts \", the one escape OpenSSH reads in an
+// options field (misc.c opt_dequote, sshkey_advance_past_options); any other
+// backslash is itself.
+func escapedQuote(s string, i int) bool {
+	return s[i] == '\\' && i+1 < len(s) && s[i+1] == '"'
+}
+
 // optionsField is a line's leading options, up to the first space or tab
-// outside double quotes; a line that starts with its key type has none.
+// outside double quotes; a line that starts with its key type, and a
+// comment line, have none.
 func optionsField(line string) string {
 	line = strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(line, "#") {
+		return ""
+	}
 	quoted := false
 	for i := 0; i < len(line); i++ {
 		switch c := line[i]; {
-		case c == '\\' && quoted:
+		case escapedQuote(line, i):
 			i++
 		case c == '"':
 			quoted = !quoted
