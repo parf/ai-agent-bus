@@ -646,7 +646,7 @@ func (r *runner) tokenFile(name string) string {
 	return filepath.Join(r.host, "tokens", url.PathEscape(name))
 }
 
-var errUnregisteredTemplate = errors.New("waiting for its Owner to register the agent and hand over its token")
+var errUnregisteredTemplate = errors.New("not registered, or not visible to this runner: register it, or have its owner hand this runner its token")
 
 // claim is the agent's token: the one kept since the runner created it, or the
 // one the creating register answers now. A name that exists with no token kept

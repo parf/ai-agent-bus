@@ -169,6 +169,7 @@ func TestInstalledSelfServingTemplateWithoutRegistrationIsUnconfigured(t *testin
 	r.reload()
 	await(t, filepath.Join(r.host, "work", "provisioned", "live", "j167-started"), "#provisioned/live@h", 2*time.Second)
 
+	const waiting = "not registered, or not visible to this runner: register it, or have its owner hand this runner its token"
 	for _, check := range []struct {
 		name string
 		st   statusAnswer
@@ -179,18 +180,22 @@ func TestInstalledSelfServingTemplateWithoutRegistrationIsUnconfigured(t *testin
 				rows[row.Key] = row
 			}
 			for _, want := range []struct{ key, state, reason string }{
-				{"template", "unconfigured", "register"},
+				{"template", "unconfigured", waiting},
 				{"disabled", "disabled", ""},
 				{"requested/main", "refused", "Owner registers it"},
 				{"empty", "refused", "Owner registers it"},
 				{"registered", "refused", "Owner registers it"},
-				{"private", "unconfigured", "register"}, // the daemon hides it from the runner
+				{"private", "unconfigured", waiting}, // the daemon hides it from the runner
 				{"broken", "refused", "unknown_option"},
 				{"broken-env", "refused", "env.dist"},
 				{"provisioned/live", "running", ""},
 			} {
 				row := rows[want.key]
-				if row.State != want.state || !strings.Contains(row.Reason, want.reason) {
+				reasonMatches := strings.Contains(row.Reason, want.reason)
+				if want.state == "unconfigured" {
+					reasonMatches = row.Reason == want.reason
+				}
+				if row.State != want.state || !reasonMatches {
 					t.Errorf("%s state/reason = %q / %q, want %q / %q", want.key, row.State, row.Reason, want.state, want.reason)
 				}
 			}
@@ -202,6 +207,30 @@ func TestInstalledSelfServingTemplateWithoutRegistrationIsUnconfigured(t *testin
 	if got := r.summary(); got != "10 installed, 5 refused, 2 unconfigured" {
 		t.Errorf("runner summary = %q, want 10 installed, 5 refused, 2 unconfigured", got)
 	}
+	t.Run("runs after registration and token handover", func(t *testing.T) {
+		const name = "#template@h"
+		started := filepath.Join(r.host, "work", "template", "j167-started")
+		if _, err := os.Stat(started); !os.IsNotExist(err) {
+			t.Fatalf("template must not have started before registration, stat: %v", err)
+		}
+		if _, err := b.Register(protocol.Record{Name: name, Kind: protocol.KindAgent, Owner: r.person, Allow: []string{"@owner"}}); err != nil {
+			t.Fatal(err)
+		}
+		tok, err := tokens.Issue(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(r.tokenFile(name), []byte(tok), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// The provisioned fixture uses the host's shell without requiring bubblewrap.
+		inventory["template"] = hostEntry{Sandbox: "off"}
+		if err := writeJSON(filepath.Join(r.host, "agents.json"), inventory); err != nil {
+			t.Fatal(err)
+		}
+		r.reload()
+		await(t, started, name, 2*time.Second)
+	})
 }
 
 func configurationReply(t *testing.T, b *core.Bus) protocol.Envelope {
