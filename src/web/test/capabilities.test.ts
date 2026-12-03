@@ -197,6 +197,11 @@ test("a change sends only the fields its allow list and marks name, a written bo
   }
   expect(withMarks(capability("record.register"), { name: "r@test", kind: "resource", resource: { uri: "file:///x", template: false } })).toBeDefined();
   expect(() => withMarks(capability("record.register"), { name: "r@test", kind: "resource", resource: { uri: "file:///x", size: 1 } })).toThrow(MarkRefused);
+  // A name the list does not hold is refused, an inherited one included.
+  for (const field of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    expect(() => withMarks(capability("user.save"), JSON.parse(`{"name":"bob","${field}":"x"}`)), field).toThrow(MarkRefused);
+    expect(() => withMarks(capability("record.unsubscribe"), JSON.parse(`{"channel":"n@test","${field}":"x"}`)), field).toThrow(MarkRefused);
+  }
   // An unsubscribe is always off: its mark, not the caller's choice.
   expect(withMarks(capability("record.unsubscribe"), { channel: "news@test" })).toEqual({ channel: "news@test", off: true });
   expect(() => withMarks(capability("record.unsubscribe"), { channel: "news@test", off: false })).toThrow(MarkRefused);

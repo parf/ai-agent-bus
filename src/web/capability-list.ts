@@ -79,7 +79,7 @@ export function withMarks(c: Capability, body: unknown): unknown {
   }
   const b: Record<string, unknown> = { ...(body as Record<string, unknown> | undefined) };
   const marks = c.marks ?? {};
-  admitted(c, b, "", field => field in marks);
+  admitted(c, b, "", field => Object.hasOwn(marks, field));
   for (const [field, value] of Object.entries(marks)) {
     if (value === null) {
       if (b[field] === undefined || b[field] === "") throw new MarkRefused(`${c.id} needs ${field}`);
