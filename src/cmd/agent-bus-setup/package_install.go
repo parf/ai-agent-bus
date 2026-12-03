@@ -22,7 +22,7 @@ var (
 
 var bundleFiles = []string{
 	"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", // includes the fixed SSH script, not another Go binary
-	"web/server.ts", "web/agent-bus-web.service",
+	"web/server.ts", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service",
 	".claude-plugin/marketplace.json", "plugin/.claude-plugin/plugin.json", "plugin/channel.ts", "mcp/tags.ts", "plugin/commands/ls.md", "plugin/commands/send.md",
 	"plugin/skills/add-agent/SKILL.md", "plugin/skills/create-mount/SKILL.md", "plugin/skills/diagnose-offline-agent/SKILL.md",
 	"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",

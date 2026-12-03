@@ -106,6 +106,8 @@ func upgradeBundle(b checkedBundle) error {
 	node := tlsChoice{dir: tlsdir.Installed()}
 	if err := installWeb(filepath.Join(installRoot, "current", "web"), node.enabled(), node.dir); err != nil {
 		fmt.Fprintf(os.Stderr, "web: %v; the daemon upgraded and serves without it\n", err)
+	} else if err := installAdminMCP(filepath.Join(installRoot, "current", "web")); err != nil {
+		fmt.Fprintf(os.Stderr, "admin MCP: %v; the daemon upgraded and serves without it\n", err)
 	}
 	unitAfter, err := os.ReadFile(unitPath)
 	if err != nil || bytesSHA256(unitAfter) != j.UnitSHA256 {

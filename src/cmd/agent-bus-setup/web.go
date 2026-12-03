@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
@@ -140,15 +139,9 @@ func installWeb(web string, tlsOn bool, daemonTLSDir string) error {
 	}
 	// A release runs its compiled face and needs no bun; a checkout runs
 	// the sources with the system bun.
-	runtime := bunPath
-	if compiled := filepath.Join(filepath.Dir(web), "agent-bus-ts"); bytes.Contains(unit, []byte("@ROOT@/agent-bus-ts")) {
-		runtime = compiled
-	}
-	if _, err := os.Stat(runtime); err != nil {
-		if runtime == bunPath {
-			return fmt.Errorf("%s is missing; install bun there and run setup again", bunPath)
-		}
-		return fmt.Errorf("the release's compiled web face is missing: %w", err)
+	runtime, err := faceRuntime(unit, web)
+	if err != nil {
+		return err
 	}
 	paths, err := hostExecPaths(runtime)
 	if err != nil {
@@ -245,9 +238,14 @@ var webAppliedPath = "/etc/agent-bus/web.applied"
 // state of its own), the runtime it executes, and the web code, each resolved
 // to the files they are now, so a switched `current` link is a change.
 func webState(web, runtime string) (string, error) {
+	return unitState([]string{webUnitPath, webTLSDropIn,
+		filepath.Join(webTLSDir, tlsdir.CertFile), filepath.Join(webTLSDir, tlsdir.ChainFile), filepath.Join(webTLSDir, tlsdir.KeyFile)}, runtime, web)
+}
+
+// unitState is the digest of a face's start: the files its unit reads, the
+// runtime it executes and each code directory, resolved as webState says.
+func unitState(files []string, runtime string, code ...string) (string, error) {
 	h := sha256.New()
-	files := []string{webUnitPath, webTLSDropIn,
-		filepath.Join(webTLSDir, tlsdir.CertFile), filepath.Join(webTLSDir, tlsdir.ChainFile), filepath.Join(webTLSDir, tlsdir.KeyFile)}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		fmt.Fprintf(h, "%s %v %d\n", f, err == nil, len(b))
@@ -261,35 +259,37 @@ func webState(web, runtime string) (string, error) {
 	if err := hashFileContent(h, exe); err != nil {
 		return "", err
 	}
-	code, err := filepath.EvalSymlinks(web)
-	if err != nil {
-		return "", err
-	}
-	fmt.Fprintf(h, "code %s\n", code)
-	// Contents, not sizes and times: sources copied with their times kept
-	// (tar, rsync -t) can change without either moving.
-	err = filepath.WalkDir(code, func(path string, d fs.DirEntry, err error) error {
+	for _, dir := range code {
+		resolved, err := filepath.EvalSymlinks(dir)
 		if err != nil {
-			return err
+			return "", err
 		}
-		fi, err := d.Info()
+		fmt.Fprintf(h, "code %s\n", resolved)
+		// Contents, not sizes and times: sources copied with their times kept
+		// (tar, rsync -t) can change without either moving.
+		err = filepath.WalkDir(resolved, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(resolved, path)
+			fmt.Fprintf(h, "%s %v\n", rel, fi.Mode())
+			switch {
+			case fi.Mode().IsRegular():
+				return hashFileContent(h, path)
+			case fi.Mode()&fs.ModeSymlink != 0:
+				target, err := os.Readlink(path)
+				fmt.Fprintf(h, "-> %s\n", target)
+				return err
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			return "", err
 		}
-		rel, _ := filepath.Rel(code, path)
-		fmt.Fprintf(h, "%s %v\n", rel, fi.Mode())
-		switch {
-		case fi.Mode().IsRegular():
-			return hashFileContent(h, path)
-		case fi.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			fmt.Fprintf(h, "-> %s\n", target)
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }

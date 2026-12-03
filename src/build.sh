@@ -61,6 +61,11 @@ if [ "$out" != . ]; then
         web/agent-bus-web.service >"$web_stage/agent-bus-web.service"
     grep -q '^ExecStart=@ROOT@/agent-bus-ts web$' "$web_stage/agent-bus-web.service"
     grep -q '^ExecPaths=@ROOT@/agent-bus-ts ' "$web_stage/agent-bus-web.service"
+    # The admin MCP's unit runs the same compiled binary (docs/admin-mcp.md).
+    sed 's|^ExecStart=/usr/bin/bun run @ROOT@/ts-main.ts admin-mcp$|ExecStart=@ROOT@/agent-bus-ts admin-mcp|; s|^ExecPaths=/usr/bin/bun |ExecPaths=@ROOT@/agent-bus-ts |' \
+        web/agent-bus-admin-mcp.service >"$web_stage/agent-bus-admin-mcp.service"
+    grep -q '^ExecStart=@ROOT@/agent-bus-ts admin-mcp$' "$web_stage/agent-bus-admin-mcp.service"
+    grep -q '^ExecPaths=@ROOT@/agent-bus-ts ' "$web_stage/agent-bus-admin-mcp.service"
     # Source files may themselves come from an archive unpacked with a private mask.
     # Normalize only the staged Web Face files before copying them to the output.
     find "$web_stage" -type d -exec chmod 0755 {} +

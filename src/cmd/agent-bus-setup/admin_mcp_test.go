@@ -1,0 +1,128 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// adminRig is the web rig's fake systemctl and runtime, with the admin MCP's
+// unit written beside the web code and a stand-in server that answers /mcp.
+type adminRig struct {
+	*webRig
+	unitPath string
+}
+
+func newAdminRig(t *testing.T) *adminRig {
+	t.Helper()
+	r := &adminRig{webRig: newWebRig(t)}
+	dir := filepath.Dir(r.web)
+	r.unitPath = filepath.Join(dir, adminMCPUnitName)
+	set := func(p *string, v string) { old := *p; *p = v; t.Cleanup(func() { *p = old }) }
+	set(&adminMCPUnitPath, r.unitPath)
+	set(&adminMCPAppliedPath, filepath.Join(dir, "admin-mcp.applied"))
+	old := adminMCPWait
+	adminMCPWait = time.Second
+	t.Cleanup(func() { adminMCPWait = old })
+	if err := os.Mkdir(filepath.Join(dir, "mcp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// mcpServer answers /mcp the way the admin MCP answers a request with no
+// token, or, when it is not that, with status.
+func mcpServer(t *testing.T, status int) string {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/mcp" || req.Method != http.MethodPost || req.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(s.Close)
+	return strings.TrimPrefix(s.URL, "http://")
+}
+
+func (r *adminRig) template(addr, comment string) {
+	r.t.Helper()
+	text := "# " + comment + "\n[Service]\nUser=agent-bus-web\nExecStart=/usr/bin/bun run @ROOT@/ts-main.ts admin-mcp\nWorkingDirectory=@WEB_DIR@\nEnvironment=AGENT_BUS_ADMIN_MCP_ADDR=" + addr + "\nExecPaths=/usr/bin/bun\n"
+	if err := os.WriteFile(filepath.Join(r.web, adminMCPUnitName), []byte(text), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// install is one setup run's admin MCP step, and answers how many restarts it made.
+func (r *adminRig) install() (int, error) {
+	r.t.Helper()
+	if err := os.WriteFile(r.log, nil, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	err := installAdminMCP(r.web)
+	got, _ := os.ReadFile(r.log)
+	return strings.Count(string(got), "restart\n"), err
+}
+
+// Setup writes the admin MCP's unit with the code paths filled, starts it once,
+// and again only when something it runs changed or it is not running; it is up
+// when it refuses a request that carries no token.
+func TestSetupInstallsTheAdminMCPBesideTheWebFace(t *testing.T) {
+	r := newAdminRig(t)
+	addr := mcpServer(t, http.StatusUnauthorized)
+	r.template(addr, "first")
+	if n, err := r.install(); err != nil || n != 1 {
+		t.Fatalf("a first install: %d restarts, %v; want exactly 1", n, err)
+	}
+	unit, err := os.ReadFile(r.unitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(r.web)
+	for _, want := range []string{"ExecStart=/usr/bin/bun run " + root + "/ts-main.ts admin-mcp", "WorkingDirectory=" + r.web, "ExecPaths=/bin/sh "} {
+		if !strings.Contains(string(unit), want) {
+			t.Errorf("the written unit lacks %q:\n%s", want, unit)
+		}
+	}
+	total := 0
+	for i := 0; i < 4; i++ {
+		n, err := r.install()
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	if total != 0 {
+		t.Fatalf("identical runs restarted a healthy admin MCP %d times, want 0", total)
+	}
+	// Its code changed: one start.
+	if err := os.WriteFile(filepath.Join(root, "mcp", "admin-mcp.ts"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.install(); err != nil || n != 1 {
+		t.Fatalf("a code change: %d restarts, %v; want exactly 1", n, err)
+	}
+	// Stopped: started though nothing changed.
+	if err := os.WriteFile(r.state, []byte("inactive\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.install(); err != nil || n != 1 {
+		t.Fatalf("a stopped admin MCP: %d restarts, %v; want exactly 1", n, err)
+	}
+}
+
+// An answer to a request with no token is not the admin MCP: setup reports it.
+func TestSetupRefusesAnAdminMCPThatAnswersWithoutAToken(t *testing.T) {
+	r := newAdminRig(t)
+	r.template(mcpServer(t, http.StatusOK), "open")
+	if _, err := r.install(); err == nil || !strings.Contains(err.Error(), "did not refuse a request with no token") {
+		t.Fatalf("an admin MCP answering without a token was taken as up: %v", err)
+	}
+	if _, err := os.Stat(adminMCPAppliedPath); !os.IsNotExist(err) {
+		t.Fatalf("a failed start was recorded as applied: %v", err)
+	}
+}

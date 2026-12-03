@@ -66,6 +66,14 @@ switch() { # release-dir
         curl -sf -o /dev/null "http://${addr:-127.0.0.1:6780}/healthz" && echo "web: agent-bus-web answers on http://${addr:-127.0.0.1:6780}/" \
             || echo "web: agent-bus-web did not answer; journalctl -u agent-bus-web" >&2
     fi
+    # The admin MCP runs the same release; up is its refusal of a request with no token.
+    if [ -f /etc/systemd/system/agent-bus-admin-mcp.service ]; then
+        systemctl restart agent-bus-admin-mcp.service
+        addr=$(systemctl show agent-bus-admin-mcp.service -p Environment --value | tr ' ' '\n' | sed -n 's/^AGENT_BUS_ADMIN_MCP_ADDR=//p')
+        for _ in $(seq 1 50); do [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://${addr:-127.0.0.1:6782}/mcp")" = 401 ] && break; sleep 0.2; done
+        [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://${addr:-127.0.0.1:6782}/mcp")" = 401 ] && echo "admin MCP: agent-bus-admin-mcp answers on http://${addr:-127.0.0.1:6782}/mcp" \
+            || echo "admin MCP: agent-bus-admin-mcp did not answer; journalctl -u agent-bus-admin-mcp" >&2
+    fi
 }
 
 if [ "${1:-}" = --rollback ]; then

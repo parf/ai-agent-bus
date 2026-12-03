@@ -1,19 +1,21 @@
 #!/bin/bash
 # Development install of the TypeScript web face (Plans/done/R0.8-MVP/web/README.md#process-and-account):
 # the agent-bus-web account with this checkout's web directory as home,
-# and the locked-down unit. Run with sudo. Idempotent; --remove undoes it.
+# and the locked-down unit; then the admin MCP (docs/admin-mcp.md), under the
+# same account and walls. Run with sudo. Idempotent; --remove undoes both.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 case "$here" in /home/*) echo "the checkout must sit outside /home (ProtectHome=yes): $here" >&2; exit 1 ;; esac
 unit=/etc/systemd/system/agent-bus-web.service
+admin=/etc/systemd/system/agent-bus-admin-mcp.service
 link=/var/lib/agent-bus/web
 
 if [ "${1:-}" = --remove ]; then
-  systemctl disable --now agent-bus-web.service 2>/dev/null || true
-  rm -f "$unit"; systemctl daemon-reload
+  systemctl disable --now agent-bus-admin-mcp.service agent-bus-web.service 2>/dev/null || true
+  rm -f "$admin" "$unit"; systemctl daemon-reload
   [ -L "$link" ] && rm -f "$link"
-  echo "removed the unit and any obsolete link; the agent-bus-web account is kept"
+  echo "removed the units and any obsolete link; the agent-bus-web account is kept"
   exit 0
 fi
 
@@ -32,6 +34,27 @@ fi
 # nothing else; where a distribution keeps them differs.
 paths="ExecPaths=/usr/bin/bun $(ldd /usr/bin/bun | grep -o '/[^ ]* (0x' | cut -d' ' -f1 | xargs -r -n1 readlink -f | tr '\n' ' ')"
 sed -e "s|@WEB_DIR@|$here|g" -e "s|^ExecPaths=.*|${paths% }|" "$here/agent-bus-web.service" > "$unit"; chmod 0644 "$unit"
+
+# The admin MCP runs ts-main.ts from the directory above the web code; up is
+# its refusal, 401, of a request with no token.
+install_admin_mcp() {
+  sed -e "s|@WEB_DIR@|$here|g" -e "s|@ROOT@|$(dirname "$here")|g" -e "s|^ExecPaths=.*|${paths% }|" "$here/agent-bus-admin-mcp.service" > "$admin"; chmod 0644 "$admin"
+  systemctl daemon-reload
+  systemctl enable agent-bus-admin-mcp.service >/dev/null
+  systemctl restart agent-bus-admin-mcp.service
+  local at
+  at=$(sed -n 's/^Environment=AGENT_BUS_ADMIN_MCP_ADDR=//p' "$admin")
+  for _ in $(seq 1 50); do
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$at/mcp")" = 401 ]; then
+      echo "agent-bus-admin-mcp answers on http://$at/mcp"
+      return 0
+    fi
+    sleep 0.2
+  done
+  echo "agent-bus-admin-mcp did not answer on $at; journalctl -u agent-bus-admin-mcp" >&2
+  systemctl status --no-pager agent-bus-admin-mcp.service | tail -15 >&2
+  exit 1
+}
 systemctl daemon-reload
 systemctl enable agent-bus-web.service >/dev/null
 systemctl restart agent-bus-web.service
@@ -40,6 +63,7 @@ for _ in $(seq 1 50); do
   if curl -sf -o /dev/null "http://$addr/healthz"; then
     [ ! -L "$link" ] || rm -f "$link"
     echo "agent-bus-web answers on http://$addr/"
+    install_admin_mcp
     exit 0
   fi
   sleep 0.2

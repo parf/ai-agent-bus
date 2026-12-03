@@ -280,6 +280,7 @@ func setup() (err error) {
 		fmt.Sprintf("write %s", unitPath),
 		"reload systemd and start agent-busd, restarting a running one whose unit, release or TLS changed, and wait until it reports the installed release")
 	steps = append(steps, webSteps(webDirFor(*exe))...)
+	steps = append(steps, adminMCPSteps(webDirFor(*exe))...)
 	if *keyF != "" {
 		steps = append(steps, fmt.Sprintf("make %s the first user, from %s", me, *keyF))
 	}
@@ -400,6 +401,8 @@ func setup() (err error) {
 	// other face, so a failure is reported and not fatal.
 	if err := installWeb(webDirFor(*exe), tlsC.enabled(), tlsC.dir); err != nil {
 		fmt.Fprintf(os.Stderr, "web: %v; agent-busd serves without its web face\n", err)
+	} else if err := installAdminMCP(webDirFor(*exe)); err != nil {
+		fmt.Fprintf(os.Stderr, "admin MCP: %v; agent-busd serves without it\n", err)
 	}
 	// The first user is the installer, and adding one is the admin program's
 	// job — setup does not learn a second way to do it.

@@ -181,6 +181,7 @@ systemctl(){ :; }
 curl(){ return "$HEALTH_RC"; }
 seq(){ printf '1\n'; }
 sleep(){ :; }
+install_admin_mcp(){ :; }
 link="$TEST_LINK"; unit="$TEST_UNIT"
 `
 			cmd := exec.Command("bash")

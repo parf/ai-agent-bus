@@ -46,6 +46,7 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 		"web/server.ts":                           "export {};\n",
 		"web/pages/page.ts":                       "export {};\n",
 		"web/agent-bus-web.service":               "ExecStart=/usr/bin/bun run @WEB_DIR@/server.ts\nExecPaths=/usr/bin/bun /usr/bin\n",
+		"web/agent-bus-admin-mcp.service":         "ExecStart=/usr/bin/bun run @ROOT@/ts-main.ts admin-mcp\nExecPaths=/usr/bin/bun /usr/bin\n",
 	} {
 		writeBuildFixture(t, filepath.Join(src, name), []byte(content), 0600)
 	}
@@ -88,7 +89,7 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", "internal/capabilities/capabilities.json", ".claude-plugin/marketplace.json",
 		"plugin/.claude-plugin/plugin.json", "mcp/tags.ts", "plugin/channel.ts", "plugin/commands/ls.md",
 		"plugin/commands/send.md", "launchers/review-settings.json.dist", "web/server.ts",
-		"web/pages/page.ts", "web/agent-bus-web.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"} {
+		"web/pages/page.ts", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"} {
 		checkBuildMode(t, output, name, 0644)
 	}
 	for _, source := range skills {
