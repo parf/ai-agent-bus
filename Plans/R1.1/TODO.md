@@ -46,6 +46,13 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
     - Bulk RAG, when built: a record whose vectors expired keeps its prior record, and `get` with `check:true` still shows the old head.
   - Mutants: matching by position fails the order check. Dropping the owner check fails the second-user check. Resubmitting on restart or on expiry fails the submit count.
 
+## Services, secrets and configs
+
+- ☐ SSC1 Rename the Web Face Services section to "Services, Secrets and Configs": a company-wide place for shared secrets and configuration, used by people and services as well as agents. Owner, 2026-12-02; discuss before building.
+  - Scope: the wording and an agreement on what such a record holds. A [service record](../../docs/03-records-service.md#what-a-service-is) already carries Configuration and Secret.
+  - Web Face: the register page accepts Configuration, as the settings page already does.
+  - Acceptance: set after the discussion.
+
 ## Web Face AI chat
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
