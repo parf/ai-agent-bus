@@ -688,4 +688,16 @@ func TestAListingIsOneArrayWithinItsByteLimit(t *testing.T) {
 			t.Errorf("%q: %q, want %q", body, got, want)
 		}
 	}
+	// Unset, the limit is the default.
+	u.Hold([]ports.Mount{{Prefix: "b", Addr: a.URL, Pin: a.pin(), Token: "sentinel-a"}})
+	for body, want := range map[string]failure{
+		"[" + strings.Repeat(" ", maxListing-2) + "]": "",
+		"[" + strings.Repeat(" ", maxListing-1) + "]": "listing over 8388608 bytes",
+	} {
+		a.listing.Store(body)
+		if got := probeOnce(u, "b"); got != want {
+			t.Errorf("%d bytes: %q, want %q", len(body), got, want)
+		}
+	}
+	a.listing.Store("[]")
 }

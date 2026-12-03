@@ -120,6 +120,27 @@ func TestMountedRecordsAreCappedCumulatively(t *testing.T) {
 	}
 }
 
+// Unset, each limit is its default.
+func TestAMountsLimitsHaveDefaults(t *testing.T) {
+	b, _, m, j := listedBus(t)
+	b.MountListed(m, agents(1001))
+	b.MountListed(m, []ports.Listed{{Name: "#d@a", Kind: protocol.KindAgent, Descr: strings.Repeat("d", 1025)}})
+	b.MountListed(m, agents(1000))
+	if got := mounted(b); len(got) != 1000 {
+		t.Fatalf("a listing of 1000 created %d", len(got))
+	}
+	b.MountListed(m, []ports.Listed{{Name: "#new@a", Kind: protocol.KindAgent}})
+	for _, want := range []string{
+		"mount g's listing is refused: 1001 records, over its max_rows 1000",
+		"mount g's listing is refused: 0 names over 64 characters, 1 descriptions over its max_descr 1024",
+		"mount g's listing is refused: 1000 mounted records and 1 new, over its max_records 1000",
+	} {
+		if !j.has(want) {
+			t.Errorf("not journalled: %q", want)
+		}
+	}
+}
+
 // A limit is a positive whole number, refused at the write otherwise; the
 // byte limit is the upstream's to apply.
 func TestAMountLimitIsAPositiveWholeNumber(t *testing.T) {
