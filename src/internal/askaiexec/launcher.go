@@ -5,13 +5,13 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 // An Ask AI session started through the bundled launcher (T-78): the person's
@@ -120,7 +120,7 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	// The server the link records may still be live: it is not this start's,
 	// so it is refused, unless Reset retires it. A dead one's socket goes.
 	dir := filepath.Dir(opts.TmuxSocket)
-	previous, err := recordedSocket(opts.TmuxSocket)
+	previous, err := askai.RecordedSocket(opts.TmuxSocket)
 	if err != nil {
 		return nil, err
 	}
@@ -192,33 +192,6 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	}()
 	return process, nil
 }
-
-// recordedSocket is the server socket the fixed name records: a link's
-// target in the same directory, the name itself when an older start left a
-// socket there, or "" when there is none.
-func recordedSocket(fixed string) (string, error) {
-	info, err := os.Lstat(fixed)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "", nil
-	case err != nil:
-		return "", err
-	case info.Mode()&os.ModeSocket != 0:
-		return fixed, nil
-	case info.Mode()&os.ModeSymlink == 0:
-		return "", fmt.Errorf("Ask AI tmux socket %s is neither a socket nor a link to one", fixed)
-	}
-	target, err := os.Readlink(fixed)
-	if err != nil {
-		return "", err
-	}
-	if filepath.Dir(target) != filepath.Dir(fixed) || !recordedName.MatchString(filepath.Base(target)) {
-		return "", fmt.Errorf("Ask AI tmux socket %s links outside its own directory", fixed)
-	}
-	return target, nil
-}
-
-var recordedName = regexp.MustCompile(`^tmux-[0-9a-f]{8}\.sock$`)
 
 // ErrSessionRunning: the Ask AI tmux socket already has a live server.
 var ErrSessionRunning = errors.New("an Ask AI session is already running; Reset ends it")

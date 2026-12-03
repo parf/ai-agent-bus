@@ -67,7 +67,15 @@ func askAICLI(args []string) error {
 	if err := openAskAI(ctx, person, name, wait); err != nil {
 		return err
 	}
-	cmd := exec.Command(terminal.tmux, "-f", "/dev/null", "-S", terminal.socket, "attach-session", "-t", "="+askai.TmuxSession)
+	// The server the fixed name records, checked as the runner checks it.
+	socket, err := askai.RecordedSocket(terminal.socket)
+	if err != nil {
+		return err
+	}
+	if socket == "" {
+		return errors.New("the Ask AI session has no tmux server to attach to")
+	}
+	cmd := exec.Command(terminal.tmux, "-f", "/dev/null", "-S", socket, "attach-session", "-t", "="+askai.TmuxSession)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + account.HomeDir, "TERM=" + os.Getenv("TERM"), "LANG=" + os.Getenv("LANG")}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()

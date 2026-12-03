@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -177,6 +179,41 @@ func TmuxSocket(uid int) string {
 func TmuxSocketIn(base string) string {
 	return filepath.Join(base, "agent-bus-ask-ai", "tmux.sock")
 }
+
+// RecordedSocket is the tmux server socket the fixed name records, for the
+// runner's start and Reset and for agent-bus cli alike: a link's target in the
+// same directory, named as a start names its own, which is a socket or gone;
+// the name itself when an older start left a socket there; or "" when there
+// is none. Anything else is refused, never followed.
+func RecordedSocket(fixed string) (string, error) {
+	info, err := os.Lstat(fixed)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", err
+	case info.Mode()&os.ModeSocket != 0:
+		return fixed, nil
+	case info.Mode()&os.ModeSymlink == 0:
+		return "", fmt.Errorf("Ask AI tmux socket %s is neither a socket nor a link to one", fixed)
+	}
+	target, err := os.Readlink(fixed)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Dir(target) != filepath.Dir(fixed) || !recordedName.MatchString(filepath.Base(target)) {
+		return "", fmt.Errorf("Ask AI tmux socket %s links outside its own directory", fixed)
+	}
+	// A dead start's socket may be gone; one that is there must be a socket.
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSocket == 0 {
+		return "", fmt.Errorf("Ask AI tmux socket %s links to %s, which is not a socket", fixed, target)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return target, nil
+}
+
+var recordedName = regexp.MustCompile(`^tmux-[0-9a-f]{8}\.sock$`)
 
 // FindRunner follows setup's existing-record rule, including a runner that
 // kept its name after the bus realm changed.
