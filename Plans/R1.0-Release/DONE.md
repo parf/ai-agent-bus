@@ -13,6 +13,7 @@ Built 2026-12-02 to 2026-12-03 by `#ab-w2a`, slices FED-S1 to FED-S7, each with 
 | S5 | sends, calls and asks forwarded with the caller's wait less a margin; `upstream`, `502`, in every client | `b131c6fb4` |
 | S6 | key-value and locks checked here, done there, as the mount's user | `893de4334` |
 | S5b | answers paired by a per-call reply topic, so an agent answers as it always does; a failed dial marks the mount offline at once | `5041435c5` |
+| S5c | each key a mount times has one heap node, so its deadlines stay within twice `max_calls`; each minute the bus forgets what is over of every mount, a gone one's included | FED-S5c branch |
 | S7 | the mounts page, the process boundary and module map; a smoke section in `tls_port`: two daemons over TLS, a real `agent-bus run` answer through the mount | `d95a0ecb7` |
 
 ## RT35 and RT36 schedules in the core
