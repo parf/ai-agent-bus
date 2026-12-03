@@ -84,6 +84,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - AM2: `agent-bus-ts admin-mcp` serves a read tool for every `aiOffered` read capability, each request as its bearer token's caller, on loopback only.
   - AM3: a change tool for every other `aiOffered` capability, so every one has a tool; a destructive tool needs its target's name in `confirm`; `marks` tell apart a shared route's capabilities in both faces; each change both faces offer is checked for parity. A plain capability `deny`s the lifecycle fields its handler would act on (`status`, `owner`, `rotate`), even when the owning destructive capability is on another route, so `user.save` cannot deactivate; `credential.rotate` is destructive and `credential.issue` refuses `rotate`.
   - ☐ AM3b: allow lists (default-deny body fields per non-destructive capability) plus the drift check against named request types; reason: a deny list misses the next lifecycle field.
+  - AM4: the [five skills](admin-mcp.md#skills) ship through the plugin and authenticated MCP prompts from the same files. The delivery fixtures and capability check pin their text and tool names.
   - ☐ AM5: the listener, setup, the unit and each client's setup. Gate: AM3b lands first; no MCP unit ships without it.
   - Depends on the [MCP revision choice](../R1.2/QUESTIONS.md#Q425).
 

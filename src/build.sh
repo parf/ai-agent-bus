@@ -45,6 +45,10 @@ if [ "$out" != . ]; then
     install -m 0644 mcp/tags.ts "$out/mcp/"
     install -m 0644 plugin/channel.ts "$out/plugin/"
     install -m 0644 plugin/commands/ls.md plugin/commands/send.md "$out/plugin/commands/"
+    for skill in plugin/skills/*/SKILL.md; do
+        install -d -m 0755 "$out/${skill%/*}"
+        install -m 0644 "$skill" "$out/$skill"
+    done
     # The web face is TypeScript run from source by the system bun, under its
     # own account and unit (docs/08-processes.md#the-web-face): its sources and
     # unit, without tests, development scripts or build tooling.

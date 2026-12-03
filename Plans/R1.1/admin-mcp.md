@@ -23,6 +23,8 @@ The owner added this on 2026-12-03 as R1.1 scope item 8 ([T-75](TODO.md#admin-mc
 ## Skills
 
 Each skill has one `SKILL.md` source. The plugin ships it as a skill and the admin MCP offers it as an MCP prompt.
+The prompts return the skill text under the caller's existing authentication.
+Runner changes handed to the person use a Web Face action or a CLI command.
 
 | Skill | What the person gets |
 |---|---|
@@ -137,6 +139,7 @@ Use fake principals and runners. No paid provider and no live connector are used
 | Secrets and tokens | An authorized caller supplies a fixture Secret and receives a newly issued fixture token, with neither operation showing a warning. Reading a stored Secret reports whether it is set. Tool answers expose no host file, and the runner's `read` and `write` are Web-Face-only capabilities, never MCP tools | Reject a valid Secret value, drop the issued token from the answer or expose the runner's `read` verb as a tool |
 | Destructive recheck | A destructive tool changes nothing unless the call repeats the target's name. With the name repeated, it changes the target once | Drop the repeated-name check |
 | Drift | A fixture route row, a renamed CLI command or a dropped runner verb makes the check fail and name it. So does a missing tool or form where the capability is meant to appear | Delete one capability, so the check must name its route. Test only that the list is a subset of the core, so the added fixture route must still fail |
+| Skills | The five packaged plugin files match the text returned by authenticated `prompts/get`. Each cited tool appears in the AI-offered capability list and `tools/list`. Listing or getting prompt text sends no admin action | Drop a packaged skill, omit a prompt or cite an unknown or Web-only tool |
 | Parity | For each capability exposed by both faces, its Web Face form and MCP tool reach the same core operation for the same caller | Point one tool at another route |
 | HTTPS off loopback | A bind to a non-loopback address without TLS refuses to start and names the setting | Allow plain HTTP on any address |
 | Ask AI (T-73 S3.2) | From the confined session, the admin MCP socket answers, while a fixture credential stays unreadable and a direct bus call fails. A change tool returns a proposal. Before the click and after replay the daemon sees zero mutations. One click makes one mutation. Removing a capability from AM1a's list removes its proposal action in every caller | Pass the credential into the sandbox. Execute the change at the tool call. Keep a local copy of the action list |

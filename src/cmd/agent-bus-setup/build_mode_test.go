@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,21 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 	} {
 		writeBuildFixture(t, filepath.Join(src, name), []byte(content), 0600)
 	}
+	skills, err := filepath.Glob("../../plugin/skills/*/SKILL.md")
+	if err != nil || len(skills) != 5 {
+		t.Fatalf("expected five plugin skill sources, got %v: %v", skills, err)
+	}
+	for _, source := range skills {
+		content, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, err := filepath.Rel("../..", source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeBuildFixture(t, filepath.Join(src, name), content, 0600)
+	}
 	launchers := []string{"ab-claude", "ab-codex", "ab-opencode", "ab-opencode1"}
 	for _, name := range launchers {
 		writeBuildFixture(t, filepath.Join(src, "launchers", name), []byte("#!/bin/sh\nexit 0\n"), 0700)
@@ -73,6 +89,23 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 		"plugin/.claude-plugin/plugin.json", "mcp/tags.ts", "plugin/channel.ts", "plugin/commands/ls.md",
 		"plugin/commands/send.md", "launchers/review-settings.json.dist", "web/server.ts",
 		"web/pages/page.ts", "web/agent-bus-web.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"} {
+		checkBuildMode(t, output, name, 0644)
+	}
+	for _, source := range skills {
+		name, err := filepath.Rel("../..", source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(output, name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("packaged skill %s differs from its source: %v", name, err)
+			continue
+		}
+		checkBuildMode(t, output, filepath.Dir(name), 0755)
 		checkBuildMode(t, output, name, 0644)
 	}
 }

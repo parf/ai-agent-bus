@@ -17,6 +17,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { aiOffered, capabilities, MarkRefused, withMarks, type Capability } from "../web/capability-list.ts";
 import { callAgent, isRunner } from "../web/agent-call.ts";
 import { Daemon, Refusal, type CallOptions } from "../web/daemon.ts";
+import { addAdminPrompts } from "./admin-skills.ts";
 import { version } from "./version.ts";
 
 export const PATH = "/mcp";
@@ -145,7 +146,8 @@ const answer = (text: string) => ({ content: [{ type: "text" as const, text }] }
 const failure = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 
 function mcpServer(bus: Bus, tools: Tool[]): Server {
-  const server = new Server({ name: "agent-bus-admin", version }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "agent-bus-admin", version }, { capabilities: { tools: {}, prompts: {} } });
+  addAdminPrompts(server);
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: inputSchemaOf(t) })),
   }));

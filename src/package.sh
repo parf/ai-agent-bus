@@ -40,6 +40,9 @@ required=(
   web/server.ts web/agent-bus-web.service
   .claude-plugin/marketplace.json plugin/.claude-plugin/plugin.json plugin/channel.ts mcp/tags.ts
   plugin/commands/ls.md plugin/commands/send.md
+  plugin/skills/add-agent/SKILL.md plugin/skills/create-mount/SKILL.md
+  plugin/skills/diagnose-offline-agent/SKILL.md plugin/skills/rotate-secret/SKILL.md
+  plugin/skills/set-up-bundled-agent/SKILL.md
   agent-bus-ts # the compiled MCP face, launcher and web face
   launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-opencode1
   internal/version/VERSION LICENSE.md licenses/NOTICE.md INSTALL.md

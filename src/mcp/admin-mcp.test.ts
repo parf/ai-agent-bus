@@ -83,6 +83,50 @@ test("every capability an AI may be offered is a tool, and every tool is one", a
   expect(readTools().some(t => t.capability.verb === "read")).toBe(false);
 });
 
+const skillNames = ["add-agent", "create-mount", "diagnose-offline-agent", "rotate-secret", "set-up-bundled-agent"];
+
+test("the MCP prompts deliver the five plugin skills and cite only offered tools", async () => {
+  const auth = { token: "alice-token" };
+  const listedTools = (await result(await rpc("tools/list", {}, auth))).tools as { name: string }[];
+  const offered = new Set(capabilities.filter(aiOffered).map(c => toolName(c.id)));
+  const from = seen.length;
+  const init = await result(await rpc("initialize", {
+    protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" },
+  }, auth));
+  expect(init.capabilities.prompts).toEqual({});
+  const listed = (await result(await rpc("prompts/list", {}, auth))).prompts as { name: string; description: string }[];
+  expect(listed.map(p => p.name).sort()).toEqual(skillNames);
+  for (const { name, description } of listed) {
+    const source = await Bun.file(new URL(`../plugin/skills/${name}/SKILL.md`, import.meta.url)).text();
+    expect(source, name).toContain(`\nname: ${name}\ndescription: ${description}\n`);
+    const prompt = await result(await rpc("prompts/get", { name }, auth));
+    expect(prompt, name).toEqual({ description, messages: [{ role: "user", content: { type: "text", text: source } }] });
+    // Inline code with a tool-shaped name is a tool reference. Web Face
+    // actions and CLI commands are prose or literals with spaces.
+    const cited = [...source.matchAll(/`([a-z][a-z0-9-]*(?:_[a-z0-9-]+)+)`/g)].map(m => m[1]!);
+    expect(cited.length, `${name} must cite a tool`).toBeGreaterThan(0);
+    for (const tool of cited) {
+      expect(offered.has(tool), `${name}: ${tool} is not offered to the admin MCP`).toBe(true);
+      expect(listedTools.some(t => t.name === tool), `${name}: ${tool} is missing from tools/list`).toBe(true);
+    }
+  }
+  expect(toolsAfter(from)).toEqual([]);
+});
+
+test("admin prompts require authentication and take no arguments", async () => {
+  for (const token of [undefined, "wrong-token", "revoked-token"]) {
+    expect((await rpc("prompts/list", {}, { token })).status).toBe(401);
+    expect((await rpc("prompts/get", { name: "add-agent" }, { token })).status).toBe(401);
+  }
+  const from = seen.length;
+  for (const params of [{ name: "unknown" }, { name: "add-agent", arguments: { name: "#injected@test" } }]) {
+    const response = await rpc("prompts/get", params, { token: "alice-token" });
+    expect(response.status).toBe(200);
+    expect((await response.json() as { error: { code: number } }).error.code).toBe(-32602);
+  }
+  expect(toolsAfter(from)).toEqual([]);
+});
+
 test("no token, a wrong one or a revoked one is refused before any MCP message, and reaches no tool", async () => {
   for (const token of [undefined, "wrong-token", "revoked-token"]) {
     for (const [method, params] of [["initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }], ["tools/list", {}], ["tools/call", { name: "record_list", arguments: {} }]] as const) {

@@ -26,6 +26,8 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", "web/server.ts", "web/agent-bus-web.service", ".claude-plugin/marketplace.json", "plugin/.claude-plugin/plugin.json", "plugin/channel.ts", "mcp/tags.ts", "plugin/commands/ls.md", "plugin/commands/send.md",
+		"plugin/skills/add-agent/SKILL.md", "plugin/skills/create-mount/SKILL.md", "plugin/skills/diagnose-offline-agent/SKILL.md",
+		"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",
 		"agent-bus-ts", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"}
 	files = append(files, []string{
 		"agents/slack/agent.json", "agents/slack/agent.webp",
@@ -334,7 +336,11 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("package: %v: %s", err, out)
 	}
-	archive := strings.Split(strings.TrimSpace(string(out)), "\n")[0]
+	outputs := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(outputs) != 4 {
+		t.Fatalf("expected both archives and their checksums: %q", outputs)
+	}
+	archive := outputs[0]
 	unpack := filepath.Join(root, "unpack")
 	if err = os.Mkdir(unpack, 0700); err != nil {
 		t.Fatal(err)
@@ -348,6 +354,17 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 	}
 	if _, err = checkBundleVersion(filepath.Join(unpack, entries[0].Name()), "0.0.1"); err != nil {
 		t.Fatalf("packager and installer disagree: %v", err)
+	}
+	client := outputs[2]
+	clientDir := strings.TrimSuffix(filepath.Base(client), ".tar.gz")
+	for _, name := range files {
+		if !strings.HasPrefix(name, "plugin/skills/") {
+			continue
+		}
+		body, err := exec.Command("tar", "-xOzf", client, clientDir+"/"+name).CombinedOutput()
+		if err != nil || string(body) != "fixture" {
+			t.Errorf("client archive skill %s: %v: %s", name, err, body)
+		}
 	}
 }
 

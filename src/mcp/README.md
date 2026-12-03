@@ -8,7 +8,7 @@ start with [Loading it](#loading-it); source contributors can edit the [tool des
 
 **Claude Code.** Use `ab-claude`; follow [plugin installation and Team/Enterprise policy](../../docs/06-launchers.md#claude-channel-plugin).
 The plugin supplies MCP tools and `/agent-bus:ls` and `/agent-bus:send`.
-The plugin lives in [`../plugin/`](../plugin/channel.ts), apart from this face, so Claude's per-account copy holds only its manifest, `channel.ts` and commands. Its cache-safe `channel.ts` imports `AGENT_BUS_MCP_ENTRY`, supplied by the
+The plugin lives in [`../plugin/`](../plugin/channel.ts), apart from this face. Claude's per-account copy holds the manifest, `channel.ts`, commands and skills. Its cache-safe `channel.ts` imports `AGENT_BUS_MCP_ENTRY`, supplied by the
 launcher; the private session environment carries identity and connection
 settings. No credentials are embedded in the plugin.
 
@@ -30,6 +30,14 @@ beside the App Server, below.
 MCP has no server-to-client push that Codex surfaces, so reaching a live
 Codex session means steering its turn through the App Server — and **which
 App Server** is the whole question.
+
+## Admin MCP prompts
+
+The separate admin MCP lists five workflows as prompts. The Claude plugin
+ships the same text as skills. Connect your client to the admin MCP with
+your own bus credential to use the tools named by a workflow. For runner
+changes handed to you by the workflow, use the Web Face action or run the
+CLI command it gives you. [Admin MCP skills](../../Plans/R1.1/admin-mcp.md#skills)
 
 ## Tools
 
