@@ -29,7 +29,7 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
 
 ## Batch AI operations
 
-- ☐ BAT1 Batch AI operations: [plan](batch.md#batch-ai-operations), owner 2026-12-02; waits on [Q427–Q430](QUESTIONS.md#batch-ai-operations).
+- ☐ BAT1 Batch AI operations: [plan](batch.md#batch-ai-operations), owner 2026-12-02; waits on [Q427–Q431](QUESTIONS.md#batch-ai-operations).
   - Acceptance, against a fixture provider with no paid call:
     - A job over N items gets its name at once and submits exactly one fixture batch. The fixture returns the results shuffled, and the final result still lists every item in the caller's order.
     - Updates follow [Ask AI job progress](streaming.md#ask-ai-job-progress): each names the job with an increasing sequence and carries the whole state. A reconnect gets the latest state without a second submit. A second user cannot read the job.

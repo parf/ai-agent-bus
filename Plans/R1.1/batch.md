@@ -2,7 +2,7 @@
 
 📌 **TL;DR:** This item runs one prompt over many items, and indexes many texts into RAG, through a provider's batch API. The requests go in at once and the answers come back within hours, at about half price.
 OpenRouter has a batch API, so `#ai`'s existing key can use it. Jev classification has no batch path. No agent today can keep a job for hours.
-A job reports back the same way as [Ask AI job progress](streaming.md#ask-ai-job-progress). The open choices are [Q427–Q430](QUESTIONS.md#batch-ai-operations).
+A job reports back the same way as [Ask AI job progress](streaming.md#ask-ai-job-progress). The open choices are [Q427–Q431](QUESTIONS.md#batch-ai-operations).
 
 ## Scope
 
@@ -59,7 +59,7 @@ What already fits:
 
 ## A batch job
 
-This is a proposal. Where the job lives, the first slice, unfinished items and the spend guard wait on [Q427–Q430](QUESTIONS.md#batch-ai-operations).
+This is a proposal. Where the job lives, the first slice, unfinished items, the spend guard and privacy wait on [Q427–Q431](QUESTIONS.md#batch-ai-operations).
 
 - **Accept:** the call is checked for caller, model, size and the spend cap, then answered at once with the job's name. A job over the cap is refused before any provider call.
 - **Submit:** one provider batch per job, more only when the provider's size cap forces a split, all under the job's one name. The job is recorded before the submit is sent. A restart between the send and the provider's batch id being recorded is an unknown outcome. The job says so and does not resend.
@@ -88,7 +88,7 @@ An update goes out only when the state changes, at most once per poll. The poll 
 - **Spend:** the money is committed at submit, and a cancel cannot be relied on to stop it (see the cancel row above). So the guard runs before the submit: a per-job cap on items and estimated cost ([Q430](QUESTIONS.md#Q430)).
 - **Size:** each provider caps one batch (the table above). A job over one batch is split into several batches under the same job.
 - **Time:** results can take the whole window: 24 h, 96 h on Google Vertex, 12 h at Voyage.
-- **Privacy:** at OpenRouter and OpenAI the texts stay at the provider for up to 30 days, and an OpenRouter batch cannot run under Zero Data Retention. `#ai`'s user doc must say so when this ships.
+- **Privacy:** at OpenRouter and OpenAI the texts stay at the provider for up to 30 days, and an OpenRouter batch cannot run under Zero Data Retention. Whether batch is on before the owner accepts that is [Q431](QUESTIONS.md#Q431); `#ai`'s user doc says so either way.
 
 ## When a batch expires or partly fails
 

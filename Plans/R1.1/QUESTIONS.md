@@ -56,3 +56,12 @@ Open choices for [BAT1](TODO.md#batch-ai-operations) and its [plan](batch.md#bat
   - ( ) Anyone `#ai`'s ACL admits, with the same cap ⭐
   - ( ) The Owner and Maintainers, with no cap
   > 💡👾 Owner and Maintainers with a cap: `image`, the other paid bulk method, is already theirs only ([images](../../docs/agents/ai.md#images)), and the cap is the only stop that works before the money is spent.
+
+<a id="Q431"></a>
+
+- ❓ Q431 Whether batch runs before the owner accepts its data retention
+  - Context: an OpenRouter batch keeps the requests and results for 30 days, cannot run where privacy settings require Zero Data Retention, and runs on US infrastructure; OpenAI keeps batch files 30 days by default ([what providers offer](batch.md#what-providers-offer)). OpenRouter's guide sends Zero Data Retention use to its sync API, which `#ai` uses today
+  - Settled by: the owner
+  - ( ) Off until the owner turns it on in `#ai`'s Configuration; the setting names the 30-day retention 🌟
+  - ( ) On for whoever may start a job ([Q430](#Q430)); `#ai`'s user doc names the retention ⭐
+  > 💡👾 Off until turned on: a batch keeps every text at the provider for a month, which a sync call need not, so the owner accepts that once, knowingly.
