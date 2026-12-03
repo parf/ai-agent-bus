@@ -24,6 +24,12 @@ import (
 )
 
 const Format = 1
+
+// A record export is "full" or "partial"; a runner backup is "runner".
+const KindRunner = "runner"
+
+func validKind(kind string) bool { return kind == "full" || kind == "partial" || kind == KindRunner }
+
 const MaxBytes int64 = 256 << 20
 const MaxFiles = 4096
 
@@ -72,7 +78,7 @@ func validName(name string) bool {
 }
 
 func Pack(info Info, files map[string][]byte) ([]byte, error) {
-	if info.Kind != "full" && info.Kind != "partial" {
+	if !validKind(info.Kind) {
 		return nil, errors.New("invalid backup kind")
 	}
 	if len(files) == 0 || len(files) > MaxFiles {
@@ -191,7 +197,7 @@ func Unpack(data []byte) (Manifest, map[string][]byte, error) {
 	if decoder.Decode(&manifest) != nil || decoder.Decode(new(any)) != io.EOF || manifest.Format != Format {
 		return bad()
 	}
-	if manifest.Info.Kind != "full" && manifest.Info.Kind != "partial" || len(manifest.Files) != len(files) || len(files) == 0 {
+	if !validKind(manifest.Info.Kind) || len(manifest.Files) != len(files) || len(files) == 0 {
 		return bad()
 	}
 	for name, sum := range manifest.Files {

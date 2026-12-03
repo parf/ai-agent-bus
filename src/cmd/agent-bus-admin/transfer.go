@@ -241,6 +241,9 @@ func recordTransfer(verb string, args []string) error {
 	if len(sidecar) == 0 {
 		fmt.Fprintln(os.Stderr, "no sidecar: using encrypted manifest")
 	}
+	if manifest.Info.Kind == backup.KindRunner {
+		return errors.New("a runner backup, not a record backup: restore it with agent-bus-runner restore")
+	}
 	if len(files) != 1 {
 		return errors.New("not a record backup")
 	}
