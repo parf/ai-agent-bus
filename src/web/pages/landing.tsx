@@ -5,6 +5,7 @@ import { Ctx, COOKIE, Refusal, Unreachable } from "../ctx.ts";
 import { respond, assets } from "../ui/frame.tsx";
 import { Icon, Help } from "../ui/kit.tsx";
 import { html, redirect, local, referer, cookie } from "../http.ts";
+import { stopAskAI } from "../ask-ai.ts";
 
 const FEATURES = [
   { icon: "id-card", title: "Registry", text: "Who and what is on the bus: users, agents, queues, services and groups. Every record has an owner and a list of who may reach it." },
@@ -80,6 +81,9 @@ export async function postSignIn(ctx: Ctx): Promise<Response> {
 }
 
 export async function postSignOut(ctx: Ctx): Promise<Response> {
-  if (ctx.session) await ctx.daemon.call("DELETE", "/session", { cred: ctx.session }).catch(() => {});
+  if (ctx.session) {
+    await stopAskAI(ctx).catch(() => {});
+    await ctx.daemon.call("DELETE", "/session", { cred: ctx.session }).catch(() => {});
+  }
   return redirect("/", 303, [cookie(COOKIE, "", ctx.tls, 0)]);
 }

@@ -26,7 +26,7 @@ export type AskAIJob = {
 };
 
 type RunnerRequest =
-  | { action: "open" | "status" | "reset" | "compact" }
+  | { action: "open" | "status" | "reset" | "compact" | "stop" }
   | { action: "take-proposal" | "dismiss-proposal"; proposal_id: string }
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
@@ -72,6 +72,13 @@ export async function askAI(ctx: Ctx): Promise<Response> {
     return json(failure("Enter a question of at most 4000 characters with its Ask AI job ID."), 400);
   }
   return json(await callRunner(ctx, { action: "prompt", prompt, job_id: id }));
+}
+
+// Signing out ends the person's Ask AI session with the sign-in, before the
+// face drops the credential that reaches the runner. It never blocks sign-out
+// for long: an absent or silent runner is left to its lease.
+export async function stopAskAI(ctx: Ctx): Promise<void> {
+  await callRunner(ctx, { action: "stop" }, AbortSignal.timeout(2000));
 }
 
 // A pull holds at most one current state. The browser can disappear or

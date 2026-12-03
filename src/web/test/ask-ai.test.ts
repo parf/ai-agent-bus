@@ -33,6 +33,7 @@ const acceptedJob: AskAIJob = {
 };
 let watchFrames: unknown[];
 let history: AskAIJob[];
+let ended: { owner: string; afterSends: number }[];
 
 beforeEach(() => {
   mkdirSync(data, { recursive: true });
@@ -48,6 +49,7 @@ beforeEach(() => {
   mutationStatus = 200;
   watchFrames = [];
   history = [];
+  ended = [];
   records = [
     { name: RUNNER, owner: "alice", kind: "agent" },
     { name: "#runner/alice-user@wrong", owner: "bob", kind: "agent" },
@@ -63,6 +65,10 @@ beforeEach(() => {
       if (!owner) return new Response("invalid fixture session", { status: 401 });
       switch (url.pathname) {
         case "/status": return Response.json({ you: owner, realm: "here" });
+        case "/session":
+          if (req.method !== "DELETE") return new Response("unexpected fixture request", { status: 404 });
+          ended.push({ owner, afterSends: sent.length });
+          return Response.json({ ended: true });
         case "/ls": return Response.json(records);
         case "/inactive":
         case "/activity": return Response.json([]);
@@ -448,4 +454,21 @@ test("Ask AI opens on a loopback forward or an HTTPS Web Face", async () => {
     expect(res.status, hostname).toBe(200);
     expect(sent).toMatchObject([{ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"open"}' }]);
   }
+});
+
+test("signing out stops the person's Ask AI session before the sign-in ends", async () => {
+  runnerReply = { state: "failed", message: "Ask AI stopped. Open Ask AI to start it again." };
+  const out = await request("/signout", ALICE, {});
+  expect(out.status).toBe(303);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ to: RUNNER, body: 'ask-ai {"action":"stop"}', owner: "alice" });
+  // The stop went out under the sign-in it ends.
+  expect(ended).toEqual([{ owner: "alice", afterSends: 1 }]);
+});
+
+test("signing out still ends the sign-in when the person has no runner", async () => {
+  records = [];
+  expect((await request("/signout", ALICE, {})).status).toBe(303);
+  expect(sent).toHaveLength(0);
+  expect(ended).toEqual([{ owner: "alice", afterSends: 0 }]);
 });

@@ -129,8 +129,8 @@ Claude profile.
 - The session lives on a lease as long as a web sign-in's idle timeout
   ([signing in](../05-discovery.md#signing-in)), renewed by each panel request.
   A panel following an answer and an attached terminal hold it, and it runs
-  again from when they stop. When it lapses, the session stops and a question
-  still in flight is marked interrupted.
+  again from when they stop. When it lapses, or you sign out of the Web Face,
+  the session stops and a question still in flight is marked interrupted.
 - **New conversation** starts a fresh session. After a failed start it is the only control, and it starts again.
 - **Compact** requests context compaction in the selected CLI.
 - The panel shows when the runner accepts your question, updates the preview
