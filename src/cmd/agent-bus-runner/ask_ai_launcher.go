@@ -115,21 +115,69 @@ func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
 
 // askAITrustedPath keeps the PATH directories that resolve to a directory
 // only the person or root can change: anything else would run another
-// login's program as the person.
+// login's program as the person. It keeps the checked, resolved directory,
+// so no link can be pointed elsewhere after the check.
 func askAITrustedPath(dirs []string, uid int, resolve func(string) (string, error), stat askAIDirStat) []string {
 	var kept []string
 	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
 		resolved, err := resolve(dir)
-		if err != nil || slices.Contains(kept, dir) {
+		if err != nil || slices.Contains(kept, resolved) {
 			continue
 		}
 		if err := askAIUnsafeDir(resolved, uid, stat); err != nil {
 			log.Printf("Ask AI leaves %s off the launcher's PATH: %v", dir, err)
 			continue
 		}
-		kept = append(kept, dir)
+		kept = append(kept, resolved)
 	}
 	return kept
+}
+
+// The programs a launcher start runs by name: the launcher script's own
+// tools, the launcher's, and the runtime.
+var askAILauncherTools = []string{"readlink", "dirname", "id", "git", "ps", "lsof"}
+
+// askAICheckTools finds each program as the launch will, the first
+// executable in dirs, and refuses one whose file or directory chain another
+// login could change: a trusted directory can still hold a link to anything.
+func askAICheckTools(dirs, names []string, uid int, resolve func(string) (string, error), stat askAIDirStat) error {
+	for _, name := range names {
+		for _, dir := range dirs {
+			candidate := filepath.Join(dir, name)
+			resolved, err := resolve(candidate)
+			if err != nil {
+				continue
+			}
+			owner, mode, err := stat(resolved)
+			if err != nil || !mode.IsRegular() || mode.Perm()&0o111 == 0 {
+				continue
+			}
+			switch {
+			case owner != 0 && owner != uid:
+				err = fmt.Errorf("%s is owned by uid %d, not by you or root", resolved, owner)
+			case mode.Perm()&0o022 != 0:
+				err = fmt.Errorf("%s is writable by group or others (mode %#o)", resolved, mode.Perm())
+			default:
+				err = askAIUnsafeDir(filepath.Dir(resolved), uid, stat)
+			}
+			if err != nil {
+				return fmt.Errorf("%s at %s: %v", name, candidate, err)
+			}
+			break
+		}
+	}
+	return nil
+}
+
+// A release runs its compiled agent-bus-ts; a checkout runs the source with bun.
+func askAILauncherNeedsBun(launcher string) bool {
+	release := filepath.Dir(filepath.Dir(launcher))
+	info, err := os.Stat(filepath.Join(release, "agent-bus-ts"))
+	_, checkout := os.Stat(filepath.Join(release, "go.mod"))
+	return err != nil || info.Mode().Perm()&0o111 == 0 || checkout == nil
 }
 
 // Process-manager variables that belong to the runner's own service.
@@ -145,7 +193,7 @@ func askAILauncherEnv(environ []string, home, login string, uid int, resolve fun
 	path := ""
 	for _, kv := range environ {
 		key, value, ok := strings.Cut(kv, "=")
-		if !ok || strings.HasPrefix(key, "AGENT_BUS_") || strings.HasPrefix(key, "ASK_AI_") || slices.Contains(askAIRunnerOnlyEnv, key) ||
+		if !ok || strings.HasPrefix(key, "AGENT_BUS_") || key == "CLAUDE_BIN" || key == "CODEX_BIN" || key == "OPENCODE_BIN" || strings.HasPrefix(key, "ASK_AI_") || slices.Contains(askAIRunnerOnlyEnv, key) ||
 			key == "HOME" || key == "USER" || key == "LOGNAME" || strings.ContainsRune(kv, 0) {
 			continue
 		}
@@ -206,8 +254,31 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
 	environ := os.Environ()
+	env := askAILauncherEnv(environ, home, login, uid, filepath.EvalSymlinks, askAIStatDir)
+	var path []string
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = filepath.SplitList(value)
+		}
+	}
+	tools := slices.Clip(askAILauncherTools)
+	if askAILauncherNeedsBun(launcher) {
+		tools = append(tools, "bun")
+	}
+	// OpenCode's launcher prefers the person's own wrapper wherever PATH is.
+	runtimeDirs := path
+	if runtime == "opencode" {
+		runtimeDirs = append([]string{filepath.Join(home, ".local", "bin")}, path...)
+	}
+	err = askAICheckTools(path, tools, uid, filepath.EvalSymlinks, askAIStatDir)
+	if err == nil {
+		err = askAICheckTools(runtimeDirs, []string{runtime}, uid, filepath.EvalSymlinks, askAIStatDir)
+	}
+	if err != nil {
+		return nil, &askai.Prerequisite{Hint: "Ask AI refuses a program the launch would run: " + err.Error()}
+	}
 	return launchLauncherAskAI(ctx, uid, place, runtime, askaiexec.LauncherOptions{
-		Launcher: launcher, Env: askAILauncherEnv(environ, home, login, uid, filepath.EvalSymlinks, askAIStatDir), BusAddress: bus, WorkDir: home, TmuxPath: place.tmux,
+		Launcher: launcher, Env: env, BusAddress: bus, WorkDir: home, TmuxPath: place.tmux,
 	}, askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 		proc, err := askaiexec.LaunchLauncher(ctx, opts)
 		if err != nil {
