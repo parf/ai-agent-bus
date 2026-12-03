@@ -207,6 +207,9 @@ ${COPYRIGHT}`);
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
+  // An outer Ask AI session's proposal endpoint and credential are its own; this launcher's Ask AI backend gets a fresh pair.
+  delete cleanEnv.ASK_AI_PROPOSAL_URL;
+  delete cleanEnv.ASK_AI_PROPOSAL_AUTH;
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
     cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
