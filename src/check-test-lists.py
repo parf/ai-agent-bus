@@ -35,12 +35,12 @@ DIRECTORY_RULES = (
 # A script the gate runs that itself runs the test: test -> script. Both must be commands, not mentions.
 VIA = {
     "acceptance/guard_liveness_test.py": "acceptance/guard.test.sh",
+    "acceptance/install_md_test.py": "acceptance/install-md-container.sh",
 }
 # Not run by the gate: (reason, the file where it does run). That file must run it in a command.
 EXEMPT = {
     "acceptance/test_fresh_install.py": ("stub-only; runs as a Go test of agent-bus-setup", "cmd/agent-bus-setup/fresh_install_test.go"),
     "acceptance/test_mac2_cleanup.py": ("stub-only; runs as a Go test of agent-bus-setup", "cmd/agent-bus-setup/darwin_test.go"),
-    "acceptance/install_md_test.py": ("runs inside the install-md container (podman); slow acceptance", "acceptance/install-md-container.sh"),
     "npm/container_test.py": ("runs only inside the disposable npm systemd fixture (podman)", "npm/container-check.sh"),
 }
 

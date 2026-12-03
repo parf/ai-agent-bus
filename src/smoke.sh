@@ -90,7 +90,7 @@ SHARDS=(core go_checks go_unit go_release agent_pack agent_packages process_titl
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
-  agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install agent_eventlog)
+  agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md agent_eventlog)
 if [ -n "$SHARD" ]; then
   case " ${SHARDS[*]} " in
     *" $SHARD "*) ;;
@@ -4234,6 +4234,19 @@ distro_install() {
     echo "$out" | sed 's/^/  /'
     ok_exit "curl | sh installs a node that passes check-deploy, refuses checksum and manifest mismatches and updates keeping its configuration" "$rc"
     has "the distro acceptance wrote nothing to the host journal" "$out" "^journal-quiet: no journal entry for agent-bus-distro-$"
+  else skipped=$((skipped+1)); fi
+}
+
+# Release packaging, selected only by the release run (smoke-map.json "release"): INSTALL.md's checkout commands,
+# read out of the document and run as printed in a disposable systemd container (J161).
+install_md() {
+  if slow; then
+    sec "INSTALL.md's checkout install, check, try it and update, run as printed in a clean container"
+    local out rc
+    out=$(timeout 960 ./journal-quiet.sh agent-bus-install-md- ./acceptance/install-md-container.sh 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "INSTALL.md's Install, Check, Try it and Update blocks build and set up a node, answer a call and update it" "$rc"
+    has "the install-md acceptance wrote nothing to the host journal" "$out" "^journal-quiet: no journal entry for agent-bus-install-md-$"
   else skipped=$((skipped+1)); fi
 }
 

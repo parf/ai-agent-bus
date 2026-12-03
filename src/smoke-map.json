@@ -380,6 +380,19 @@
         "src/check-deploy.sh"
       ]
     },
+    "install_md": {
+      "tags": "GM",
+      "paths": [
+        "src/INSTALL.md",
+        "src/acceptance/install-md-container.sh",
+        "src/acceptance/install_md_test.py",
+        "src/acceptance/install-md.Containerfile",
+        "src/acceptance/guard.sh",
+        "src/build.sh",
+        "src/git-install.sh",
+        "src/cmd/agent-bus-setup/"
+      ]
+    },
     "container_image": {
       "tags": "GQ",
       "paths": [
@@ -483,7 +496,8 @@
   "release": {
     "go_release": "release packaging: package.sh host and client archives, release-verify.real.test.sh, the npm tarballs, the GOOS=darwin cross-builds and package-darwin.test.sh; only the release run (--slow all) builds release bundles (owner, 2026-11-06)",
     "container_image": "release packaging: package.sh plus a podman image build and acceptance run only in the release run (--slow all); outside it the check is capped at its fast allowlist, the stubbed entry point, label and checksum tests (owner, 2026-11-06)",
-    "distro_install": "release packaging: installs from the release archive in three distro containers; only the release run (--slow all), even when src/build.sh or src/package.sh change (owner, 2026-11-06)"
+    "distro_install": "release packaging: installs from the release archive in three distro containers; only the release run (--slow all), even when src/build.sh or src/package.sh change (owner, 2026-11-06)",
+    "install_md": "release packaging: runs INSTALL.md's checkout Install, Check, Try it and Update blocks in a podman systemd container; only the release run (--slow all), never normal (J161, 2026-12-02)"
   },
   "fast": {
     "go_checks": [
