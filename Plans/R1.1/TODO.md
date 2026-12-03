@@ -53,6 +53,18 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - Web Face: the register page accepts Configuration, as the settings page already does.
   - Acceptance: set after the discussion.
 
+## Telegram buttons
+
+- ⏳ TGB1 [Telegram inline buttons](../../docs/agents/telegram.md#buttons), owner 2026-12-02, for memex's note, task, junk and research choices: built, in review.
+  - Acceptance, against a fake Bot API with no live send:
+    - A `post` with `buttons` sends them as the inline keyboard, and its reply link keeps them. Each limit, and an unknown key in a button, is refused by name with nothing sent.
+    - A listed person's tap reaches the posting session with the post's topic, tag and `re`, as `[<who> (TG button)] <data>`; the session's answer is posted as a reply to the post.
+    - An unlisted person's tap is refused in a plain chat (recorded in `refused`, no send) and reaches the session in an `anyone: true` chat on a session post there.
+    - An expired, evicted or unknown link, and data matching none of the post's buttons, each send nothing.
+    - A second tap, two concurrent taps and a resent callback make exactly one send per post. The accepted tap swaps the keyboard for its choice before the answer.
+    - Every path, success, each refusal, `drop` and a failed send, answers the tap exactly once, with a notice of at most 200 characters.
+  - Mutants: 65-byte data accepted fails the limit check; no keyboard edit fails the edit check; routing by the chat default, no listed-or-`anyone` check, ignoring expiry, no data check, no recorded choice and no answer on a refusal each fail their check.
+
 ## Linear
 
 - ✅ LIN1 Bundle [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes, owner 2026-12-02 ([RD199](DECISIONS.md#recorded-decisions)). [Done](DONE.md#linear).
