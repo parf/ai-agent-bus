@@ -31,6 +31,7 @@ Keep it in your environment as `AGENT_BUS_ADMIN_TOKEN`, then add the server to y
 | Cursor | In `~/.cursor/mcp.json`: `{"mcpServers": {"agent-bus": {"url": "http://127.0.0.1:6782/mcp", "headers": {"Authorization": "Bearer ${env:AGENT_BUS_ADMIN_TOKEN}"}}}}` |
 | Claude Desktop | In `claude_desktop_config.json`, through the `mcp-remote` bridge: `{"mcpServers": {"agent-bus": {"command": "npx", "args": ["-y", "mcp-remote", "http://127.0.0.1:6782/mcp", "--header", "Authorization: Bearer ${AGENT_BUS_ADMIN_TOKEN}"], "env": {"AGENT_BUS_ADMIN_TOKEN": "<your token>"}}}}` |
 
+- The Claude Code and Codex settings are tested. The Cursor and Claude Desktop settings follow each client's own documentation and are not tested here.
 - Check the connection: `claude mcp list` shows `agent-bus: … ✔ Connected`. A wrong token shows the bus's refusal instead.
 - A token never expires on its own ([token lifetime](02-access.md#token-lifetime)). Anyone who holds it acts as you, so keep it out of shared files.
 - Tool arguments and answers, including a secret you set or a token you issue, pass through your client and its model provider.
