@@ -84,9 +84,35 @@ export const adminTools = (list: readonly Capability[] = capabilities) => [...re
 /** Any string properties, no fields of its own: a route's existing query
  *  parameters, or a runner verb's runner and args, pass through as they are. */
 const stringArgs = { type: "object" as const, additionalProperties: { type: "string" } };
-/** A change route's arguments are its existing JSON body, whatever its values. */
-const bodyArgs = { type: "object" as const };
-export const inputSchemaOf = (t: Tool) => t.change && t.capability.route ? bodyArgs : stringArgs;
+type Schema = { type?: string; items?: Schema; properties?: Record<string, Schema>; required?: string[]; description?: string };
+const strings: Schema = { type: "array", items: { type: "string" } };
+/** A body field's JSON type, by name; any other field is a string. A client
+ *  reads these to send a list or an object as itself, never as a string of
+ *  JSON, which the daemon refuses. */
+export const FIELD_TYPES: Record<string, Schema> = {
+  tags: strings, allow: strings, maintainers: strings, subs: strings, roles: strings, members: strings,
+  bound: { type: "integer" },
+  profile_details_set: { type: "boolean" },
+  config: { description: "the configuration, any JSON value, sent as itself" },
+};
+const fieldSchema = (f: string): Schema => FIELD_TYPES[f] ?? { type: "string" };
+
+/** A change route's arguments: its JSON body's fields, a dotted name nested as
+ *  a field of its object, the marks the caller names, and confirm when destructive. */
+export function bodySchemaOf(c: Capability): Schema {
+  const properties: Record<string, Schema> = {};
+  for (const f of c.allow ?? []) {
+    const [head, field] = f.split(".") as [string, string?];
+    if (field === undefined) { properties[head] = fieldSchema(head); continue; }
+    const parent = properties[head] ??= { type: "object", properties: {} };
+    parent.properties![field] = fieldSchema(field);
+  }
+  const required = Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => k);
+  for (const k of required) properties[k] = fieldSchema(k);
+  if (c.destructive) properties[CONFIRM] = { type: "string", description: "the target's name again" };
+  return { type: "object", properties, ...(required.length || c.destructive ? { required: [...required, ...(c.destructive ? [CONFIRM] : [])] } : {}) };
+}
+export const inputSchemaOf = (t: Tool): Schema => t.change && t.capability.route ? bodySchemaOf(t.capability) : stringArgs;
 
 async function runChange(bus: Bus, tool: Tool, args: Record<string, unknown>) {
   const c = tool.capability;

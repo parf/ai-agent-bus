@@ -11,6 +11,7 @@
 
 - 🧰 A tool for every administrative read and change the [capability list](../src/internal/capabilities/capabilities.json) offers an AI. The web face offers the same changes, with the same rules.
 - ⚠️ A destructive tool, such as deactivating a user or replacing their SSH key, changes nothing unless the call repeats its target's name in `confirm`.
+- A change tool declares every field it takes with its JSON type, so your client sends a list as a list and `add`, `add_to_set` or `remove` as an object.
 - 📋 Five guided prompts: add an agent, create a mount, diagnose an offline agent, rotate a secret and set up a bundled agent.
 - 🚫 It holds no credential of its own. A request without your token is refused, and so is a token in the URL.
 

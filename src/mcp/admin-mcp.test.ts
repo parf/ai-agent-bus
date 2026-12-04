@@ -78,8 +78,29 @@ test("every capability an AI may be offered is a tool, and every tool is one", a
   for (const t of listed) {
     const c = capabilities.find(x => toolName(x.id) === t.name)!;
     const body = c.route && !c.route.startsWith("GET ");
-    expect(t.inputSchema, t.name).toEqual(body ? { type: "object" } : { type: "object", additionalProperties: { type: "string" } });
+    if (!body) { expect(t.inputSchema, t.name).toEqual({ type: "object", additionalProperties: { type: "string" } }); continue; }
+    // A body declares every field it takes, a dotted one inside its object, so no client has to guess a type.
+    expect(t.inputSchema.type, t.name).toBe("object");
+    expect(t.inputSchema.properties, t.name).toBeObject();
+    const fields = (c.allow ?? []).map(f => f.split(".")[0]!);
+    const marks = Object.entries(c.marks ?? {}).filter(([, v]) => v === null).map(([k]) => k);
+    expect(Object.keys(t.inputSchema.properties).sort(), t.name).toEqual([...new Set([...fields, ...marks, ...(c.destructive ? ["confirm"] : [])])].sort());
+    for (const f of c.allow ?? []) {
+      const [head, field] = f.split(".");
+      const s = field ? t.inputSchema.properties[head!].properties[field] : t.inputSchema.properties[head!];
+      expect(s, `${t.name} ${f}`).toBeDefined();
+      if (field) expect(t.inputSchema.properties[head!].type).toBe("object");
+    }
   }
+  // The list and object fields are typed as themselves: a string of JSON is what the daemon refused.
+  const save = listed.find(t => t.name === "record_save")!.inputSchema;
+  const list = { type: "array", items: { type: "string" } };
+  for (const op of ["add", "add_to_set", "remove"]) expect(save.properties[op]).toEqual({ type: "object", properties: { tags: list, allow: list, maintainers: list, subs: list } });
+  for (const f of ["tags", "allow", "roles", "subs", "maintainers"]) expect(save.properties[f]).toEqual(list);
+  expect(save.properties.bound).toEqual({ type: "integer" });
+  expect(save.properties.name).toEqual({ type: "string" });
+  expect(listed.find(t => t.name === "group_administrators")!.inputSchema.properties.members).toEqual(list);
+  expect(listed.find(t => t.name === "record_transfer")!.inputSchema.required).toEqual(["owner", "confirm"]);
   // Nothing that only the Web Face offers, and nothing that changes the bus.
   for (const t of readTools()) expect(t.capability.route?.startsWith("GET ") || t.capability.verb === "status").toBe(true);
   expect(readTools().some(t => t.capability.verb === "read")).toBe(false);
