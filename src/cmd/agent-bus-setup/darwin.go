@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,6 +43,10 @@ var darwinInstall = darwinLayout{
 // darwinCommand runs one system command for the macOS setup; a test records
 // them instead.
 var darwinCommand = runIn
+
+var daemonLaunchctl launchdControl = func(ctx context.Context, args ...string) error {
+	return runLaunchctl(ctx, append([]string{tool("launchctl")}, args...), args)
+}
 
 // Directory lookups are injectable alongside the command runner: tests never
 // read or modify a real role account.
@@ -279,10 +284,12 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if err := os.WriteFile(l.plist, []byte(job), 0o644); err != nil {
 		return err
 	}
-	// A loaded job keeps its old definition: take it out first. Not loaded
-	// is the first install, so that refusal is not an error.
-	_ = darwinCommand(nil, "launchctl", "bootout", "system/"+l.label)
-	return darwinCommand(nil, "launchctl", "bootstrap", "system", l.plist)
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
+	if err := unloadLaunchdJob(ctx, daemonLaunchctl, "system/"+l.label); err != nil {
+		return err
+	}
+	return bootstrapLaunchdJob(ctx, daemonLaunchctl, "system", l.plist)
 }
 
 // walkableParents makes the missing directories above dir, each 0755 whatever

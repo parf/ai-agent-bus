@@ -9,13 +9,11 @@ import (
 	"html"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 )
@@ -136,7 +134,9 @@ func darwinApplyUserRunner(verb string, u userRunner, ops hostUserOps, purge, dr
 	if exists && (record["kind"] != "agent" || record["owner"] != u.person) {
 		return fmt.Errorf("%s is not %s's agent; refusing to manage it as their user-account runner", u.name, u.person)
 	}
-	job := darwinRunnerJob{u: u, ctl: func(args ...string) error { return runDarwinLaunchctl(u, args...) }}
+	job := darwinRunnerJob{u: u, ctl: func(ctx context.Context, args ...string) error {
+		return runLaunchctl(ctx, darwinLaunchctlArgv(u, args...), args)
+	}}
 	helper := func(op string, stdin []byte, args ...string) error {
 		_, err := darwinCallUser(u, ops.self, op, stdin, args...)
 		return err
@@ -215,7 +215,7 @@ func darwinApplyUserRunner(verb string, u userRunner, ops hostUserOps, purge, dr
 
 type darwinRunnerJob struct {
 	u   userRunner
-	ctl func(args ...string) error
+	ctl launchdControl
 }
 
 func (j darwinRunnerJob) path() string   { return filepath.Join(j.u.home, darwinRunnerPlist) }
@@ -247,38 +247,30 @@ func (j darwinRunnerJob) plist(self string) string {
 	return b.String()
 }
 
-var errLaunchdAbsent = errors.New("launchd target is absent")
-
-func (j darwinRunnerJob) desktop() (bool, error) {
-	err := j.ctl("print", j.domain())
+func (j darwinRunnerJob) desktop(ctx context.Context) (bool, error) {
+	err := j.ctl(ctx, "print", j.domain())
 	if errors.Is(err, errLaunchdAbsent) {
 		return false, nil
 	}
 	return err == nil, err
 }
 
-func (j darwinRunnerJob) bootout() error {
-	err := j.ctl("bootout", j.target())
-	if errors.Is(err, errLaunchdAbsent) {
-		return nil
-	}
-	return err
-}
-
 func (j darwinRunnerJob) replace(write func() error) error {
 	if err := write(); err != nil {
 		return err
 	}
-	active, err := j.desktop()
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
+	active, err := j.desktop(ctx)
 	if err != nil || !active {
 		return err
 	}
-	if err := j.bootout(); err != nil {
+	if err := unloadLaunchdJob(ctx, j.ctl, j.target()); err != nil {
 		return err
 	}
-	if err := j.ctl("bootstrap", j.domain(), j.path()); err != nil {
+	if err := bootstrapLaunchdJob(ctx, j.ctl, j.domain(), j.path()); err != nil {
 		// Logout during setup leaves the plist ready for the next login.
-		if active, probeErr := j.desktop(); probeErr == nil && !active {
+		if active, probeErr := j.desktop(ctx); probeErr == nil && !active {
 			return nil
 		}
 		return err
@@ -292,11 +284,13 @@ func (j darwinRunnerJob) remove(removeFile func() error) error {
 	if err := removeFile(); err != nil {
 		return err
 	}
-	active, err := j.desktop()
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
+	active, err := j.desktop(ctx)
 	if err != nil || !active {
 		return err
 	}
-	return j.bootout()
+	return unloadLaunchdJob(ctx, j.ctl, j.target())
 }
 
 func darwinLaunchctlArgv(u userRunner, args ...string) []string {
@@ -307,33 +301,4 @@ func darwinLaunchctlArgv(u userRunner, args ...string) []string {
 	// asuser selects the bootstrap context. sudo also drops credentials,
 	// so launchctl reads the plist with only the person's access.
 	return append([]string{ctl, "asuser", strconv.Itoa(u.uid)}, darwinAsUserArgv(u, ctl, args...)...)
-}
-
-func runDarwinLaunchctl(u userRunner, args ...string) error {
-	argv := darwinLaunchctlArgv(u, args...)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"}
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		return nil
-	}
-	var exited *exec.ExitError
-	if errors.As(err, &exited) && missingLaunchdTarget(args[0], exited.ExitCode(), string(out)) {
-		return errLaunchdAbsent
-	}
-	return fmt.Errorf("launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-}
-
-func missingLaunchdTarget(verb string, code int, diagnostic string) bool {
-	switch verb {
-	case "print":
-		return code == int(syscall.ESRCH) || (code == 125 && strings.Contains(diagnostic, "Could not find domain for"))
-	case "bootout":
-		return code == int(syscall.ESRCH) || code == 113
-	default:
-		return false
-	}
 }

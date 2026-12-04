@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"flag"
@@ -241,11 +242,11 @@ type fakeRunnerLaunchd struct {
 	ops                  []string
 }
 
-func (f *fakeRunnerLaunchd) command(args ...string) error {
+func (f *fakeRunnerLaunchd) command(_ context.Context, args ...string) error {
 	f.ops = append(f.ops, strings.Join(args, " "))
 	switch args[0] {
 	case "print":
-		if !f.active {
+		if !f.active || (strings.Count(args[1], "/") == 2 && !f.loaded) {
 			return errLaunchdAbsent
 		}
 	case "bootout":
@@ -294,7 +295,7 @@ func TestDarwinRunnerReinstallBootsOutBeforeBootstrap(t *testing.T) {
 			t.Fatalf("install %d left no registered job", i+1)
 		}
 	}
-	want := []string{"write plist", "print gui/501", "bootout gui/501/org.agent-bus.user-runner", "bootstrap gui/501 /Users/alice/Library/LaunchAgents/org.agent-bus.user-runner.plist"}
+	want := []string{"write plist", "print gui/501", "bootout gui/501/org.agent-bus.user-runner", "print gui/501/org.agent-bus.user-runner", "bootstrap gui/501 /Users/alice/Library/LaunchAgents/org.agent-bus.user-runner.plist"}
 	want = append(want, want...)
 	if !slices.Equal(f.ops, want) {
 		t.Fatalf("install and reinstall calls:\n got %q\nwant %q", f.ops, want)
@@ -309,7 +310,7 @@ func TestDarwinRunnerUninstallBootsOutIdempotently(t *testing.T) {
 			t.Fatalf("uninstall %d left loaded=%v, plist=%v, error=%v", i+1, f.loaded, f.file, err)
 		}
 	}
-	want := []string{"remove plist", "print gui/501", "bootout gui/501/org.agent-bus.user-runner"}
+	want := []string{"remove plist", "print gui/501", "bootout gui/501/org.agent-bus.user-runner", "print gui/501/org.agent-bus.user-runner"}
 	want = append(want, want...)
 	if !slices.Equal(f.ops, want) {
 		t.Fatalf("uninstall calls:\n got %q\nwant %q", f.ops, want)
@@ -352,6 +353,8 @@ func TestDarwinLaunchctlOnlyTreatsKnownMissingTargetsAsAbsent(t *testing.T) {
 		{"print", 125, "Could not find domain for user gui: 501", true},
 		{"print", 125, "Domain does not support specified action", false},
 		{"print", int(syscall.ESRCH), "No such process", true},
+		{"print", 113, `Could not find service "agent-busd" in domain for system`, true},
+		{"print", 113, "another launchctl error", false},
 		{"bootout", int(syscall.ESRCH), "No such process", true},
 		{"bootout", 113, "Could not find specified service", true},
 		{"bootout", 5, "Input/output error", false},

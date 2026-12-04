@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
 	"flag"
 	"io"
@@ -43,7 +44,18 @@ func fakeDarwin(t *testing.T) (darwinLayout, *[]string) {
 		ran = append(ran, name+" "+strings.Join(args, " "))
 		return nil
 	}
-	t.Cleanup(func() { darwinCommand = saved })
+	savedLaunchctl := daemonLaunchctl
+	daemonLaunchctl = func(_ context.Context, args ...string) error {
+		ran = append(ran, "launchctl "+strings.Join(args, " "))
+		if args[0] == "print" {
+			return errLaunchdAbsent
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		darwinCommand = saved
+		daemonLaunchctl = savedLaunchctl
+	})
 	return l, &ran
 }
 
@@ -125,6 +137,7 @@ func TestDarwinInstallKeepsStoragePrivateToTheAccount(t *testing.T) {
 		"chown " + cur + ":" + cur + " " + l.run,
 		"sudo -u " + cur + " /x/agent-busd --owner alice --db " + filepath.Join(l.home, "agent-bus.db") + " --init",
 		"launchctl bootout system/agent-busd",
+		"launchctl print system/agent-busd",
 		"launchctl bootstrap system " + l.plist,
 	}
 	if strings.Join(*ran, "\n") != strings.Join(want, "\n") {
