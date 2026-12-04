@@ -131,9 +131,11 @@ func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, insta
 		steps = append(steps, fmt.Sprintf("on a fresh database, map %s to %s for its local socket", l.login, me))
 	}
 	if !installs {
-		return append(steps, "install no Web Face or admin MCP: "+darwinExecFaces)
+		steps = append(steps, "install no Web Face or admin MCP: "+darwinExecFaces)
+	} else {
+		steps = append(steps, darwinFaceSet.steps()...)
 	}
-	return append(steps, darwinFaceSet.steps()...)
+	return append(steps, desktopRunnerStep())
 }
 
 // The faces take every visitor's sign-in and bearer, so they come only from
@@ -248,7 +250,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 				addr, tlsdir.Fingerprint(cert), portOf(addr), tlsdir.Fingerprint(cert))
 		}
 	}
-	return l.installFaces(exe, explicitExe, darwinFaceSet)
+	return l.darwinAfterDaemon(exe, explicitExe)
 }
 
 // installFaces puts the Web Face and the admin MCP beside the daemon, from
