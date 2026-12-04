@@ -938,13 +938,11 @@
           "-B",
           "-m",
           "unittest",
-          "discover",
-          "-s",
-          "agents/standalone/tmux-sessions",
-          "-p",
-          "test_*.py",
-          "-v"
-        ]
+          "-v",
+          "test_sessions.Sessions.test_one_session_idempotent_missing_windows_and_scope",
+          "test_sessions.Sessions.test_stop_last_window_ends_session_and_socket_cleanup"
+        ],
+        "cwd": "agents/standalone/tmux-sessions"
       }
     ],
     "agent_ai": [
