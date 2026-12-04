@@ -876,7 +876,7 @@ test("Ask AI's settings file carries the person's auto mode and exactly the flag
 test("Ask AI's client face runs as the person from an empty environment with only the allowed paths; the admin MCP takes the token from the environment, never a value", () => {
   const env = { HOME: "/home/alice", PATH: "/usr/bin:/bin", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", AGENT_BUS_TOKEN: "t", OPENAI_API_KEY: "k" };
   const client = { type: "stdio", command: "/usr/bin/env", args: ["-i", "HOME=/home/alice", "PATH=/usr/bin:/bin", "AGENT_BUS_ADDR=/run/user/1/agent-bus/user-alice.sock",
-    "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
+    "LANG=C.UTF-8", "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
   expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false, env))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
   expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true, env))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
     "agent-bus-ask-ai-admin": { type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
@@ -888,26 +888,35 @@ test("no secret of the runtime's environment reaches the client face of any runt
   try {
     const dump = join(dir, "face");
     writeFileSync(dump, `#!/bin/sh\n/usr/bin/env > "$1"\n`, { mode: 0o755 });
-    const allowed = { HOME: dir, PATH: "/usr/bin:/bin", USER: "alice", LOGNAME: "alice", LANG: "C.UTF-8", TMPDIR: dir, XDG_RUNTIME_DIR: "/run/user/1",
-      AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock" };
+    const allowed = { HOME: dir, PATH: "/usr/bin:/bin", USER: "alice", LOGNAME: "alice", XDG_RUNTIME_DIR: "/run/user/1", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock" };
     const canaries = { OPENAI_API_KEY: "canary-1", ANTHROPIC_API_KEY: "canary-2", CLAUDE_CODE_MESSAGING_TOKEN: "canary-3", FOO_TOKEN: "canary-4",
       AGENT_BUS_TOKEN: "canary-5", AGENT_BUS_ADMIN_TOKEN: "canary-6", AGENT_BUS_SESSION_FILE: "canary-7", OPENCODE_SERVER_PASSWORD: "canary-8",
-      AGENT_BUS_CODEX_AUTH_TOKEN: "canary-9", AGENT_BUS_PUSH: "on", OPENCODE_CONFIG_CONTENT: '{"canary":10}', CLAUDE_CODE_SESSION_ID: "canary-11" };
+      AGENT_BUS_CODEX_AUTH_TOKEN: "canary-9", AGENT_BUS_PUSH: "canary-on", OPENCODE_CONFIG_CONTENT: '{"canary":10}', CLAUDE_CODE_SESSION_ID: "canary-11",
+      // Free-form values ride nowhere: not inherited, so not in the arguments either.
+      TMPDIR: "/tmp/canary-12", LANG: "canary-13", LC_ALL: "canary-14", LC_CTYPE: "canary-15" };
     const parent = { ...allowed, ...canaries };
-    const toml = codexFaceArgs(true, [dump], "/x", parent)[1]!;
+    const claudeConfig = askAIClaudeMcpConfig([dump], false, parent);
+    const codexArgs = codexFaceArgs(true, [dump], "/x", parent);
+    const opencodeConfig = opencodeFaceServers(true, [dump], "/x", false, parent);
+    // Everything the launcher hands a runtime, arguments and config alike, holds no canary.
+    const generated = JSON.stringify([claudeConfig, codexArgs, opencodeConfig]);
+    for (const [name, value] of Object.entries(canaries)) expect(generated, name).not.toContain(value);
+    const table = codexArgs[1] ?? "";
+    const codexCommand = table.match(/command=("[^"]*"),args=\[(.*?)\],enabled/);
     const commands: Record<string, string[]> = {
-      claude: (({ command, args }) => [command, ...args])(JSON.parse(askAIClaudeMcpConfig([dump], false, parent)).mcpServers["agent-bus-ask-ai-client"]),
-      codex: [JSON.parse(toml.match(/command=("[^"]*")/)![1]!), ...JSON.parse(`[${toml.match(/args=\[(.*?)\],enabled/)![1]}]`)],
-      opencode: (opencodeFaceServers(true, [dump], "/x", false, parent)["agent-bus-ask-ai-client"] as { command: string[] }).command,
+      claude: (({ command, args }) => [command, ...args])(JSON.parse(claudeConfig).mcpServers["agent-bus-ask-ai-client"]),
+      codex: codexCommand ? [JSON.parse(codexCommand[1]!), ...JSON.parse(`[${codexCommand[2]}]`)] : [],
+      opencode: (opencodeConfig["agent-bus-ask-ai-client"] as { command?: string[] } | undefined)?.command ?? [],
     };
     for (const [runtime, command] of Object.entries(commands)) {
+      expect(command[0], `${runtime} has a client command`).toBe("/usr/bin/env");
       const out = join(dir, `${runtime}.env`);
       // The runtime hands its whole environment on: the worst case, as Claude and OpenCode do.
       const r = spawnSync(command[0]!, [...command.slice(1), out], { env: parent, encoding: "utf8" });
       expect(r.status, `${runtime}: ${r.stderr}`).toBe(0);
       const got = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
       delete got.PWD; delete got.SHLVL; delete got._;
-      expect(got, runtime).toEqual({ ...allowed, AGENT_BUS_MCP_PERSON: "1" });
+      expect(got, runtime).toEqual({ ...allowed, LANG: "C.UTF-8", AGENT_BUS_MCP_PERSON: "1" });
       // Nothing that names a credential is taken, whatever its name's case.
       for (const name of Object.keys(got)) expect(name, runtime).not.toMatch(/KEY|TOKEN|SECRET|PASSWORD/i);
     }
@@ -1033,7 +1042,7 @@ test("an Ask AI Codex or OpenCode session gets the client face as the person ins
   const face = ["/opt/ab/agent-bus", "mcp"], file = "/run/user/1/ab/session.json";
   const env = { HOME: "/home/alice", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", XDG_RUNTIME_DIR: "/run/user/1", AGENT_BUS_TOKEN: "t", OPENAI_API_KEY: "k" };
   const client = askAIClientCommand(face, env);
-  expect(client).toEqual(["/usr/bin/env", "-i", "HOME=/home/alice", "XDG_RUNTIME_DIR=/run/user/1", "AGENT_BUS_ADDR=/run/user/1/agent-bus/user-alice.sock", "AGENT_BUS_MCP_PERSON=1", ...face]);
+  expect(client).toEqual(["/usr/bin/env", "-i", "HOME=/home/alice", "XDG_RUNTIME_DIR=/run/user/1", "AGENT_BUS_ADDR=/run/user/1/agent-bus/user-alice.sock", "LANG=C.UTF-8", "AGENT_BUS_MCP_PERSON=1", ...face]);
   const [askFlag, askTable] = codexFaceArgs(true, face, file, env);
   expect(askFlag).toBe("-c");
   expect(askTable).toBe(`mcp_servers.agent-bus-ask-ai-client={command="/usr/bin/env",args=[${client.slice(1).map(a => JSON.stringify(a)).join(",")}],` +

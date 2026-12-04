@@ -181,16 +181,16 @@ export function writeAskAISettings(stateHome: string): string {
 }
 
 export { ASK_AI_CLIENT_SERVER };
-// The client face starts from an empty environment and takes only these:
-// where it finds the account's socket and the account, its locale and scratch.
-// Paths, never a secret, since they ride in its arguments. Anything else the
-// runtime holds, a provider key or the runtime server's password included,
-// never reaches it (the runner passes the person's environment on).
-const ASK_AI_CLIENT_ENV = ["HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "XDG_RUNTIME_DIR", "AGENT_BUS_ADDR"];
+// The client face starts from an empty environment and takes only these of
+// the runtime's: where it finds the account and its socket. They ride in its
+// arguments, which any local account can read, so nothing free-form is taken:
+// no scratch or locale value, no provider key, no runtime server's password
+// (the runner passes the person's environment on). Its locale is fixed.
+const ASK_AI_CLIENT_ENV = ["HOME", "PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "AGENT_BUS_ADDR"];
 
 /** The client face as the person, for every runtime: the face under `env -i` with only the allowed variables of env. */
 export function askAIClientCommand(face: string[], env: NodeJS.ProcessEnv): string[] {
-  return ["/usr/bin/env", "-i", ...ASK_AI_CLIENT_ENV.filter(k => env[k]).map(k => `${k}=${env[k]}`), `${PERSON_ENV}=1`, ...face];
+  return ["/usr/bin/env", "-i", ...ASK_AI_CLIENT_ENV.filter(k => env[k]).map(k => `${k}=${env[k]}`), "LANG=C.UTF-8", `${PERSON_ENV}=1`, ...face];
 }
 
 /**
