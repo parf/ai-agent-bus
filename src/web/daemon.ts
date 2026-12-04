@@ -2,6 +2,8 @@
 // sentence; a transport failure never carries its text anywhere a visitor
 // sees, because that text names the socket or the address.
 
+import { pathOf } from "./capability-list.ts";
+
 // Every answer is parsed with `exact`: an integer past 2^53 arrives as its
 // digit string, not a rounded number, so code reading a daemon number that
 // may be that large must treat it as text.
@@ -67,4 +69,19 @@ export class Daemon {
  *  integer that does not fit is kept as its digits, never rounded. */
 function exact(_key: string, v: unknown, ctx?: { source?: string }): unknown {
   return typeof v === "number" && !Number.isSafeInteger(v) && ctx?.source && /^-?\d+$/.test(ctx.source) ? ctx.source : v;
+}
+
+/** Why the face must not serve from this daemon address, or undefined. Every
+ *  visitor's request carries that visitor's own session; an account socket
+ *  answers as its account whatever is sent (docs/02-access.md#local-socket),
+ *  so a daemon that answers a request with no credential would lend that
+ *  account to every visitor. Only that answer refuses: a daemon not up yet is
+ *  asked again by each request, as before. */
+export async function accountSocketRefusal(daemon: Daemon): Promise<string | undefined> {
+  try {
+    await daemon.call("GET", pathOf("node.status"), { timeoutMs: 5000 });
+  } catch (e) {
+    return undefined; // a 401 is a token-taking daemon; anything else is not proof either way
+  }
+  return `the daemon at ${daemon.addr} answers without a token, as an account socket does; it would lend that account's rights to every visitor. Use the shared socket`;
 }

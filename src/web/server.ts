@@ -2,7 +2,7 @@
 // Every page is built from daemon answers fetched for that request with the
 // visitor's own session; the face holds no credential, session map or cache.
 import { isLoopbackBind, load, type Config } from "./config.ts";
-import { Daemon } from "./daemon.ts";
+import { accountSocketRefusal, Daemon } from "./daemon.ts";
 import { InvalidTag } from "../mcp/tags.ts";
 import { canonicalInput } from "./canonical.ts";
 import { Ctx, LocalProblem, SignInRequired } from "./ctx.ts";
@@ -102,6 +102,11 @@ export async function main(): Promise<void> {
     process.exit(0);
   }
   const cfg = load();
+  const refusal = await accountSocketRefusal(new Daemon(cfg.daemon));
+  if (refusal) {
+    console.error(`agent-bus-web: ${refusal}`);
+    process.exit(2);
+  }
   const handler = makeHandler(cfg);
   const common = {
     fetch: handler,
