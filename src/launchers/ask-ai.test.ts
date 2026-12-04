@@ -585,9 +585,11 @@ const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "u
 const CLI = ["status", "ls", "help", "logs", "holders", "may-send", "register", "ack", "done", "unsubscribe", "group", "lock", "try-lock",
   "extend", "config", "schedule", "kv", "bigfile", "consume", "run", "cli"];
 
-// Claude's Bash rule check, as seen on claude 2.1.336: a deny matches the
-// command as written or past its env wrapper; an allow only as written.
-function autoRuns(command: string): boolean {
+// Claude's Bash rule check in auto mode, as seen on claude 2.1.336: a deny
+// matches the command as written or past its env wrapper; an allow only as
+// written; a command no rule names is unlisted, and auto mode may run it.
+type Ruling = "denied" | "allowed" | "unlisted";
+function ruling(command: string): Ruling {
   // `:*` is a prefix of whole words; any other `*` matches any text (both seen live).
   const matcher = (rule: string) => {
     const body = rule.slice("Bash(".length, -")".length);
@@ -597,8 +599,8 @@ function autoRuns(command: string): boolean {
   };
   const rules = (list: string[]) => list.filter(r => r.startsWith("Bash(")).map(matcher);
   const bare = command.replace(/^env( -u \S+)* /, "");
-  if (rules(askAIClaudeDenied()).some(m => m(command) || m(bare))) return false;
-  return rules(askAIClaudeAllowed()).some(m => m(command));
+  if (rules(askAIClaudeDenied()).some(m => m(command) || m(bare))) return "denied";
+  return rules(askAIClaudeAllowed()).some(m => m(command)) ? "allowed" : "unlisted";
 }
 
 test("Ask AI runs only commands that read or change as the person: none removes, stops or hands back a credential", () => {
@@ -610,17 +612,18 @@ test("Ask AI runs only commands that read or change as the person: none removes,
     "schedule add r '0 * * * *' '#runner/p@r' stop", "schedule in r 1m '#runner/p@r' stop", "schedule at r 12:00 '#runner/p@r' stop",
     "schedule edit 7 --body=stop", "schedule enable 7", "schedule run 7"];
   for (const c of refused) {
-    expect(autoRuns(`${PERSON} ${c}`), c).toBe(false);
-    expect(autoRuns(`agent-bus ${c}`), c).toBe(false);
+    // Denied by a rule of its own in both spellings: unlisted, auto mode would run it.
+    expect(ruling(`${PERSON} ${c}`), c).toBe("denied");
+    expect(ruling(`agent-bus ${c}`), c).toBe("denied");
   }
   const run = ["status", "ls --tag=x", "help kv", "logs '#a@r'", "holders r", "may-send '#a@r'", "register '#a@r'", "ack 1", "done 1", "unsubscribe c", "group @g", "lock r n", "try-lock r n",
     "extend r n", "config '#a@r'", "config '#a@r' '{}'", "schedule list", "schedule get 7", "schedule disable 7",
     "kv get r k", "kv set r k v", "kv inc r k", "bigfile ls r", "bigfile get r n -o f", "bigfile put r n f", "consume",
     "run '#a@r' x", "cli"];
   for (const c of run) {
-    expect(autoRuns(`${PERSON} ${c}`), c).toBe(true);
-    // A bare agent-bus may act as the session's own agent: never pre-approved.
-    expect(autoRuns(`agent-bus ${c}`), c).toBe(false);
+    expect(ruling(`${PERSON} ${c}`), c).toBe("allowed");
+    // A bare agent-bus may act as the session's own agent: never pre-approved, left to auto mode's judgement.
+    expect(ruling(`agent-bus ${c}`), c).toBe("unlisted");
   }
 });
 
@@ -639,7 +642,7 @@ test("every agent-bus verb and subcommand in the CLI's usage is either allowed o
   for (const [verb, subs] of Object.entries(ASK_AI_CLI_EFFECTS)) for (const [sub, effect] of Object.entries(subs)) {
     const command = `${PERSON} ${verb}${sub ? " " + sub : ""} x`;
     expect(["read", "change", "destructive", "credential", "message"], `${verb} ${sub}`).toContain(effect);
-    expect(autoRuns(command), `${verb} ${sub}`).toBe(effect === "read" || effect === "change");
+    expect(ruling(command), `${verb} ${sub}`).toBe(effect === "read" || effect === "change" ? "allowed" : "denied");
     if (effect !== "read" && effect !== "change") expect(askAIClaudeDenied(), `${verb} ${sub}`).toContain(`Bash(agent-bus ${verb}${sub ? " " + sub : ""}:*)`);
   }
 });

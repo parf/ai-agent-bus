@@ -49,6 +49,8 @@ async function personFace(env: Record<string, string> = {}) {
     seen.push({ path: url.pathname, auth: req.headers.get("authorization") });
     if (url.pathname === "/identity") return Response.json({ protocol: 1, protocol_min: 1 });
     if (url.pathname === "/ls") return Response.json([{ name: "#helper@test", kind: "agent", owner: account }]);
+    // Answered, so a face that registers is seen doing it rather than dying.
+    if (url.pathname === "/register") return Response.json({ name: "#helper@test" });
     return new Response("unexpected", { status: 500 });
   } });
   cleanup.push(() => daemon.stop(true));
