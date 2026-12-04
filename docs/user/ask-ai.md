@@ -40,7 +40,7 @@ Ask AI runs as you. It is not a sandbox.
 - It reads and writes what your login can: your files, your shell, your network.
 - On the bus it acts with your full rights, admin rights included, and nobody else's. The daemon checks every change as you.
 - It answers as you, from your own view of the bus.
-- On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, kept in its environment only. At each start the launcher checks that the admin MCP's own service account alone holds that port, and fetches your token. If either fails, the session starts without the admin MCP.
+- On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, which the launcher supplies in the runtime's environment. At each start the launcher checks that the admin MCP's own service account alone holds that port, and fetches your token. If either fails, the session starts without the admin MCP.
 - Without the admin MCP, which is always the case on macOS, it runs `agent-bus` as you, never as the session's own agent.
 - It also has the bus's own MCP as you, on your account's socket with no session identity: it lists records, reads, sets and deletes key-value entries, takes and releases locks, manages schedules and big values, and sends to or calls any agent, a runner included, as you. A call waits up to 75 seconds; an answer that comes later is collected in the session's next answer, and nothing else in your inbox is read.
 - It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
