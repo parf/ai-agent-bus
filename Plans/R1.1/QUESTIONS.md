@@ -167,7 +167,7 @@ Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS
   > 💬 👤parf (2026-12-04, asked by #ab-ceo on TG) "yes you have full control of AgentBus on mac; do whats need to be done; reinstall if needed"
   > 💬👾 → Remove and reinstall at 49e9f2de; the team runs it over ssh.
 
-### MACP1 web panel
+## MACP1 web panel
 
 <a id="Q461"></a>
 
