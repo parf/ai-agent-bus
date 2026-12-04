@@ -402,8 +402,9 @@ const server = new Server(
     capabilities: {
       tools: {},
       // 📚 cards the caller's ACL admits, read through their source
-      // (docs/03-records-resource.md#what-a-resource-is).
-      resources: {},
+      // (docs/03-records-resource.md#what-a-resource-is). Never in person
+      // mode: a read asks an Agent over the bus or forwards a Service's secret.
+      ...(person ? {} : { resources: {} }),
       // Claude Code only accepts notifications/claude/channel from a server
       // that declared it here — without this the session refuses the
       // connection outright, not just the notification.
@@ -416,18 +417,20 @@ const server = new Server(
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? tools.filter((t) => personOffers(t.name)) : tools }));
 
-server.setRequestHandler(ListResourcesRequestSchema, async () => {
-  await refreshSession();
-  return { resources: (await cards(bus)).filter((r) => !r.resource!.template).map(descriptor) as never };
-});
-server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
-  await refreshSession();
-  return { resourceTemplates: (await cards(bus)).filter((r) => r.resource!.template).map(descriptor) as never };
-});
-server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
-  await refreshSession();
-  return (await read(bus, req.params.uri, extra.signal)) as never;
-});
+if (!person) {
+  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    await refreshSession();
+    return { resources: (await cards(bus)).filter((r) => !r.resource!.template).map(descriptor) as never };
+  });
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
+    await refreshSession();
+    return { resourceTemplates: (await cards(bus)).filter((r) => r.resource!.template).map(descriptor) as never };
+  });
+  server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
+    await refreshSession();
+    return (await read(bus, req.params.uri, extra.signal)) as never;
+  });
+}
 
 const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal }): Promise<any> => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;

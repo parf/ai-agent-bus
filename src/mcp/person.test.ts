@@ -47,9 +47,13 @@ async function personFace(env: Record<string, string> = {}) {
   const socket = join(dir, `user-${account}.sock`);
   const daemon = Bun.serve({ unix: socket, fetch: (req) => {
     const url = new URL(req.url);
-    seen.push({ path: url.pathname, auth: req.headers.get("authorization") });
+    seen.push({ path: url.pathname, auth: req.headers.get("x-agent-bus-token") });
     if (url.pathname === "/identity") return Response.json({ protocol: 1, protocol_min: 1 });
-    if (url.pathname === "/ls") return Response.json([{ name: "#helper@test", kind: "agent", owner: account }]);
+    // An Agent-backed card, a Service-backed template and its Service: a resource read would send, consume or fetch a secret.
+    if (url.pathname === "/ls") return Response.json([{ name: "#helper@test", kind: "agent", owner: account },
+      { name: "docs@test", kind: "resource", owner: account, resource: { uri: "bus://docs/a", source: "#helper@test" } },
+      { name: "files@test", kind: "resource", owner: account, resource: { uri: "bus://files/{+p}", template: true, source: "svc@test" } },
+      { name: "svc@test", kind: "service", owner: account, protocol: "mcp", addr: "http://127.0.0.1:9/mcp" }]);
     // Answered, so a face that registers is seen doing it rather than dying.
     if (url.pathname === "/register") return Response.json({ name: "#helper@test" });
     return new Response("unexpected", { status: 500 });
@@ -79,9 +83,16 @@ test("the person-mode face lists and serves only its offered tools, as the accou
     expect(r.isError, name).toBe(true);
     expect(r.content[0]!.text).toBe(`${name} is not offered in Ask AI's person mode`);
   }
+  // No resources: a read would message an Agent or forward a Service's secret, outside the tool rules.
+  expect(client.getServerCapabilities()?.resources).toBeUndefined();
+  for (const ask of [() => client.listResources(), () => client.listResourceTemplates(), () => client.readResource({ uri: "bus://docs/a" }),
+    () => client.readResource({ uri: "bus://files/x" })]) {
+    expect(await ask().then(() => "answered", (e: Error) => e.message)).toContain("Method not found");
+  }
   await Bun.sleep(300);
+  expect(seen.filter(s => /^\/(send|consume|secret)/.test(s.path))).toEqual([]);
   // The account socket names the caller: no credential rides on any request, and nothing reads an inbox.
-  expect(seen.every(s => s.auth === null)).toBe(true);
+  expect(seen.every(s => !s.auth)).toBe(true);
   expect(seen.map(s => s.path).filter(p => p !== "/identity")).toEqual(["/ls"]);
 });
 
