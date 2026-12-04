@@ -282,3 +282,65 @@ test("a catch-up burst larger than the queue never drops a live event", async ()
   expect(x.sent.filter(t => t !== "m99")).toHaveLength(10);
   expect(x.f.dropped).toBe(0);
 });
+
+// The persisted state: its own key, bounded, never a crash.
+import { CatchupStore, parseCatchup } from "./catchup-store.ts";
+import { routeLifetimeMs } from "../shared/router.ts";
+
+function store(initial?: string, opts: { failSet?: boolean; failGet?: boolean } = {}) {
+  let value = initial, writes = 0, clock = NOW;
+  const logs: string[] = [];
+  const s = new CatchupStore({
+    get: async () => { if (opts.failGet) throw new Error("bus down"); return value; },
+    set: async v => { if (opts.failSet) throw new Error("bus down"); value = v; writes++; },
+    now: () => clock,
+    log: line => logs.push(line),
+  });
+  return { s, value: () => value, writes: () => writes, logs, tick: (ms: number) => { clock += ms; } };
+}
+
+test("the store has no marks before any is saved, keeps each channel's newest, and never moves one back", async () => {
+  const x = store();
+  expect(await x.s.loadTs()).toBeUndefined();
+  await x.s.saveTs("C1", ts(5));
+  await x.s.saveTs("C1", ts(3));
+  await x.s.saveTs("C1", ts(7));
+  expect(await x.s.loadTs()).toEqual({ C1: ts(7) });
+  expect(x.writes()).toBe(2);
+});
+
+test("a stored value that does not read is no state, so the next pass seeds from now; a corrupt mark is kept for the 24-hour window", async () => {
+  expect(await store("{not json").s.loadTs()).toBeUndefined();
+  expect(await store("[]").s.loadTs()).toBeUndefined();
+  expect(await store(JSON.stringify({ ts: { C1: "garbage" } })).s.loadTs()).toEqual({ C1: "garbage" });
+  expect(parseCatchup(JSON.stringify({ ts: {}, roots: { C1: [{ ts: "x", at: 1 }, { ts: ts(1), at: NOW }] } }))!.roots).toEqual({ C1: [{ ts: ts(1), at: NOW }] });
+});
+
+test("a read or write the bus refuses is logged, never thrown", async () => {
+  const down = store(undefined, { failSet: true });
+  await expect(down.s.saveTs("C1", ts(1))).resolves.toBeUndefined();
+  expect(down.logs.some(l => l.includes("could not be saved"))).toBe(true);
+  const unread = store(undefined, { failGet: true });
+  expect(await unread.s.loadTs()).toBeUndefined();
+  expect(unread.logs.some(l => l.includes("could not be read"))).toBe(true);
+});
+
+test("watched roots are bounded: newest 20 a channel, each kept for the route lifetime", async () => {
+  const x = store();
+  for (let i = 1; i <= 25; i++) await x.s.rememberRoot("C1", ts(i));
+  const roots = await x.s.loadRoots("C1");
+  expect(roots).toHaveLength(20);
+  expect(roots[0]).toBe(ts(25));
+  expect(roots).not.toContain(ts(5));
+  x.tick(routeLifetimeMs + 1);
+  expect(await x.s.loadRoots("C1")).toEqual([]);
+});
+
+test("only subscribed channels keep a mark or roots", async () => {
+  const x = store();
+  await x.s.saveTs("C1", ts(1)); await x.s.saveTs("C2", ts(1)); await x.s.rememberRoot("C2", ts(1));
+  await x.s.retain(["C1"]);
+  expect(await x.s.loadTs()).toEqual({ C1: ts(1) });
+  expect(await x.s.loadRoots("C2")).toEqual([]);
+  expect(JSON.parse(x.value()!)).toEqual({ ts: { C1: ts(1) }, roots: {} });
+});
