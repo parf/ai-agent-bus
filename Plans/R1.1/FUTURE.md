@@ -9,6 +9,11 @@
 - Extend the development Ask AI launcher's trust check to local TypeScript imports. The current check covers the launcher entry point.
 - Investigate a first-use Claude sign-in flow under the installing person's account, with their approval.
 
+## Linux Bun installation
+
+- Pin the Bun used by `src/build.sh` to the same version and SHA-256 as setup.
+- Verify the pinned hashes against Bun's signed `SHASUMS256.txt.asc`.
+
 ## Where each package came from
 
 - **What:** an origin record per `agent.d` package (a git URL and commit, written at install), so a [runner restore](../../docs/runner/operations.md#restoring-a-backup) could fetch each package again instead of naming it to reinstall.

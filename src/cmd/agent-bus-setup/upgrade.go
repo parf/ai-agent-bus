@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -44,7 +45,7 @@ func upgradeBundle(b checkedBundle) error {
 	if err != nil {
 		return err
 	}
-	if err := askHost.checkLinuxTmux(); err != nil {
+	if err := askHost.prepareLinux(linuxUpgrade, "", systemLinuxPrereqs(), bufio.NewReader(os.Stdin), linuxPrereqInteractive(os.Stdin)); err != nil {
 		return fmt.Errorf("upgrade %w", err)
 	}
 	if err := repairTLSDirectory(tlsdir.Installed()); err != nil {

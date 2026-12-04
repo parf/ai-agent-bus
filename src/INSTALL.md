@@ -27,8 +27,10 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 - Run these commands from your ordinary login, not a root shell; only setup uses `sudo`.
 - Put the full Linux archive for your CPU and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Do not mix it with the client archive.
 - Native bundled agents need Python 3. Their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The Agent Bus archive includes its compiled runtime.
-- On Linux, install `tmux` and `tar` for either layout. An active X11 or Wayland login for the installing account selects desktop. Other installs select headless. Override detection with `--layout=desktop` or `--layout=headless` on setup.
-- On Linux desktop, also install `kitty`, npm, and [Bun 1.4 or later](https://bun.com/docs/installation). Setup installs mdhouse with npm as the installing login and checks `mdhouse --help`. If the npm prefix is read-only, setup uses `$HOME/.local`. Add that prefix's `bin` directory to your login PATH if needed. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
+- An active X11 or Wayland session for the installing login selects desktop on Linux. Otherwise setup selects headless. Use `--layout=desktop` or `--layout=headless` to override.
+- Linux setup offers to install missing `/usr/bin/tmux` and `age` with the system's `dnf` or `apt-get`. Setup prints the commands and asks once for confirmation. In a non-interactive run, follow the printed steps before rerunning setup. If your RHEL or AlmaLinux repositories lack age or kitty, setup points to `sudo dnf install epel-release` for the administrator to run.
+- Linux desktop setup also installs missing kitty and, when mdhouse is absent, Node.js and npm. mdhouse needs Bun 1.4 or newer. If `/usr/bin/bun` is absent, setup downloads Bun 1.4.5, checks its pinned SHA-256 and installs it there. A headless release uses its compiled runtime without a system Bun install.
+- Setup installs mdhouse with npm as the installing login and checks `mdhouse --help`. If setup cannot use a writable npm prefix, it uses `$HOME/.local`. Add that prefix's `bin` directory to your login PATH if needed. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
 - On macOS, install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout. It runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and `oven-sh/bun/bun` as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later. Finish with `mdhouse --help` from that login. [macOS setup](../docs/platforms/macos.md#the-daemon)
 
 Check and unpack that archive, then install it:
@@ -84,6 +86,7 @@ agent-bus call '#hi' --wait 10s ping
 ### Update an installed release
 
 - Unpack the new archive into a new directory the same way, then run its `agent-bus-setup --upgrade` with `sudo`.
+- On Linux, upgrade offers to install missing tmux and age before it changes the node.
 - It keeps the node's configuration and TLS, backs up the state, and rolls back if the new release fails to start.
 - After an interrupted upgrade, run `--recover`, then `--upgrade` again; use the unpacked setup program for both commands.
 
@@ -101,7 +104,7 @@ agent-bus call '#hi' --wait 10s ping
 
 ### Contributor checkout
 
-- Development needs git, Go with gcc, and Bun at `/usr/bin/bun`.
+- The checkout build needs git, Go with gcc, and Bun. Linux `--exec` setup offers to install missing tmux and age, and installs the verified Bun at `/usr/bin/bun` if it is absent.
 - Keep the checkout outside `/home`: the daemon's account cannot see a home directory.
 - The in-place build clears group and other write on the checkout's launcher trust paths. The development Web Face installer sets up Git hooks in the main checkout to keep those paths safe after merges, checkouts, rewrites and index updates. If your checkout uses custom hooks, rerun `sh src/checkout-trust.sh .` from its root or rebuild.
 

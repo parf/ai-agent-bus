@@ -1,0 +1,209 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func linuxPrereqAnswer(reply string) *bufio.Reader {
+	return bufio.NewReader(strings.NewReader(reply + "\n"))
+}
+
+func TestLinuxPrerequisitesRequireTerminalConsent(t *testing.T) {
+	for _, test := range []struct {
+		name, response, reason string
+		interactive            bool
+	}{
+		{"piped yes", "y", "run the steps above", false},
+		{"default no", "", "were declined", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tar", "tmux")
+			f.script(f.bin, "apt-get", fmt.Sprintf("touch %q", f.log))
+			err := f.host.prepareLinux(linuxRelease, headlessLayout, f.linuxPrereq(), linuxPrereqAnswer(test.response), test.interactive)
+			if err == nil || !strings.Contains(err.Error(), test.reason) {
+				t.Fatalf("unapproved install: got %v, want %q", err, test.reason)
+			}
+			if _, err := os.Stat(f.log); !os.IsNotExist(err) {
+				t.Fatalf("unapproved install reached apt-get: %v", err)
+			}
+			out := f.output.String()
+			cmd := filepath.Join(f.bin, "apt-get") + " -y install age"
+			if !strings.Contains(out, cmd) || strings.Contains(out, "[y/N]") != test.interactive {
+				t.Fatalf("did not show the plan before asking or refusing: %q", out)
+			}
+		})
+	}
+}
+
+func TestLinuxPrerequisiteTTYRejectsNonTTYCharacterDevice(t *testing.T) {
+	input, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	if linuxPrereqInteractive(input) {
+		t.Fatal("a non-TTY character device was allowed to approve an install")
+	}
+}
+
+func TestLinuxPrerequisitesNeverFindManagerOnPATH(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.available("tmux", "tar")
+	f.script(f.tools, "dnf", fmt.Sprintf("touch %q", f.log))
+	t.Setenv("PATH", f.tools)
+	err := f.host.prepareLinux(linuxRelease, headlessLayout, f.linuxPrereq(), linuxPrereqAnswer("y"), true)
+	if err == nil || !strings.Contains(err.Error(), "no trusted system dnf or apt-get") {
+		t.Fatalf("PATH-injected dnf was not refused: %v", err)
+	}
+	if _, err := os.Stat(f.log); !os.IsNotExist(err) {
+		t.Fatalf("PATH-injected dnf ran: %v", err)
+	}
+}
+
+func TestLinuxPrerequisitesInstallOnceWithCleanEnv(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.available("tar")
+	f.script(f.tools, "tmux", "exit 0")
+	f.script(f.tools, "age", "exit 0")
+	t.Setenv("AGENT_BUS_TOKEN", "fixture-secret")
+	t.Setenv("APT_CONFIG", filepath.Join(f.tools, "injected-apt.conf"))
+	f.script(f.bin, "apt-get", fmt.Sprintf(`
+test "$*" = '-y install tmux age'
+test "${AGENT_BUS_TOKEN-unset}" = unset
+test "${APT_CONFIG-unset}" = unset
+test "$HOME" = /root
+test "$LC_ALL" = C
+test "$PATH" = /usr/sbin:/usr/bin:/sbin:/bin
+printf 'apt-get %%s\n' "$*" >> %q
+/bin/cp %q/tmux %q/tmux
+/bin/cp %q/age %q/age`, f.log, f.tools, f.bin, f.tools, f.bin))
+	if err := f.host.prepareLinux(linuxRelease, headlessLayout, f.linuxPrereq(), linuxPrereqAnswer("yes"), true); err != nil {
+		t.Fatal(err)
+	}
+	out := f.output.String()
+	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "Installed Linux prerequisites: tmux, age\n") {
+		t.Fatalf("want one prompt and a list of the verified tools, got %q", out)
+	}
+	if got := f.commandLog(); got != "apt-get -y install tmux age\n" {
+		t.Fatalf("apt-get calls: %q", got)
+	}
+}
+
+func TestLinuxPrerequisitesRefuseToolStillMissingAfterInstall(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.available("tmux", "dnf")
+	err := f.host.prepareLinux(linuxUpgrade, "", f.linuxPrereq(), linuxPrereqAnswer("y"), true)
+	want := "dnf did not provide usable age at " + filepath.Join(f.bin, "age")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("successful manager exit hid a missing executable: got %v, want %q", err, want)
+	}
+}
+
+func TestLinuxPrerequisitesSelectBunOnlyForDesktopAndCheckout(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mode   linuxPrereqMode
+		layout string
+		want   bool
+	}{
+		{"headless release", linuxRelease, headlessLayout, false},
+		{"desktop release", linuxRelease, desktopLayout, true},
+		{"checkout", linuxCheckout, "", true},
+		{"upgrade", linuxUpgrade, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tmux", "age", "tar", "kitty", "mdhouse")
+			err := f.host.prepareLinux(test.mode, test.layout, f.linuxPrereq(), nil, false)
+			out := f.output.String()
+			if !test.want {
+				if err != nil || strings.Contains(out, "/bun") {
+					t.Fatalf("unexpected Bun prerequisite: %v, output %q", err, out)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(out, "bun-v1.4.5/bun-linux-x64.zip") || !strings.Contains(out, filepath.Join(f.bin, "bun")) {
+				t.Fatalf("missing pinned Bun download in installation plan: %v, output %q", err, out)
+			}
+		})
+	}
+}
+
+func TestLinuxDesktopPlansNodeAndNPMOnlyForMissingMDHouse(t *testing.T) {
+	for _, test := range []struct {
+		name, manager, distro, version, wantNPM string
+	}{
+		{"dnf on AlmaLinux 10", "dnf", "almalinux", "10", "nodejs-npm"},
+		{"apt on Debian", "apt-get", "debian", "13", "npm"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tmux", "age", "tar", "kitty", test.manager)
+			f.script(f.bin, "bun", "printf '1.4.5\n'")
+			h := f.linuxPrereq()
+			h.distro, h.major = test.distro, test.version
+			err := f.host.prepareLinux(linuxRelease, desktopLayout, h, nil, false)
+			out := &f.output
+			plan := filepath.Join(f.bin, test.manager) + " -y install nodejs " + test.wantNPM + "\n"
+			if err == nil || !strings.Contains(out.String(), plan) || !strings.Contains(out.String(), "As installer: ") {
+				t.Fatalf("missing mdhouse dependency plan %q: %v, output %q", plan, err, out)
+			}
+			out.Reset()
+			f.available("mdhouse")
+			if err := f.host.prepareLinux(linuxRelease, desktopLayout, h, nil, false); err != nil {
+				t.Fatalf("a working mdhouse should skip node/npm installation: %v, output %q", err, out)
+			}
+		})
+	}
+}
+
+func TestLinuxPrerequisitesNameEPELWithoutEnablingIt(t *testing.T) {
+	for _, distro := range []string{"almalinux", "rhel", "fedora"} {
+		t.Run(distro, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tmux", "tar", "dnf")
+			h := f.linuxPrereq()
+			h.distro = distro
+			var calls [][]string
+			h.run = func(path string, args ...string) ([]byte, error) {
+				calls = append(calls, append([]string{path}, args...))
+				return []byte("No match for argument: age\n"), errors.New("exit status 1")
+			}
+			err := f.host.prepareLinux(linuxRelease, headlessLayout, h, linuxPrereqAnswer("y"), true)
+			want := []string{filepath.Join(f.bin, "dnf"), "-y", "install", "age"}
+			if len(calls) != 1 || !slices.Equal(calls[0], want) {
+				t.Fatalf("expected only the approved package install %q; ran %q", want, calls)
+			}
+			if err == nil || strings.Contains(err.Error(), "sudo dnf install epel-release") != (distro != "fedora") {
+				t.Fatalf("%s gave the wrong missing-package refusal: %v", distro, err)
+			}
+		})
+	}
+}
+
+func TestLinuxPrerequisitesNameAptUpdateWithoutRunningIt(t *testing.T) {
+	f := newSetupPrereqFixture(t)
+	f.available("tmux", "apt-get")
+	h := f.linuxPrereq()
+	var calls [][]string
+	h.run = func(path string, args ...string) ([]byte, error) {
+		calls = append(calls, append([]string{path}, args...))
+		return []byte("E: Unable to locate package age\n"), errors.New("exit status 100")
+	}
+	err := f.host.prepareLinux(linuxUpgrade, "", h, linuxPrereqAnswer("y"), true)
+	if err == nil || !strings.Contains(err.Error(), "sudo apt-get update") {
+		t.Fatalf("apt-get failure did not name the stale-list repair: %v", err)
+	}
+	want := []string{filepath.Join(f.bin, "apt-get"), "-y", "install", "age"}
+	if len(calls) != 1 || !slices.Equal(calls[0], want) {
+		t.Fatalf("expected only the approved package install %q; ran %q", want, calls)
+	}
+}

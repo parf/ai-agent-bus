@@ -1,15 +1,17 @@
 # A clean host of one supported distribution, booting systemd: what the
 # install.sh documentation says it needs, bubblewrap for the runner's default
-# sandbox, and no Go, bun or Node.
+# sandbox, and no Go, bun or Node. The fixture administrator supplies age from
+# EPEL on AlmaLinux before non-interactive setup.
 ARG BASE
 FROM ${BASE}
 RUN if command -v dnf >/dev/null; then \
-      dnf -y install systemd sudo openssh-clients python3 tar gzip curl ca-certificates procps-ng util-linux findutils bubblewrap tmux \
+      dnf -y install systemd sudo openssh-clients python3 tar gzip curl ca-certificates procps-ng util-linux findutils bubblewrap tmux epel-release \
+      && dnf -y install age \
       && dnf clean all; \
     else \
       apt-get update \
       && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-         systemd systemd-sysv sudo openssh-client python3 tar gzip curl ca-certificates procps util-linux findutils bubblewrap tmux \
+         systemd systemd-sysv sudo openssh-client python3 tar gzip curl ca-certificates procps util-linux findutils bubblewrap tmux age \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 STOPSIGNAL SIGRTMIN+3

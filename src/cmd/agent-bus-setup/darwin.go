@@ -184,7 +184,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		if err != nil {
 			return err
 		}
-		if err := setupPrerequisites("darwin", ""); err != nil {
+		if err := setupMacPrerequisites(); err != nil {
 			return err
 		}
 		installed, err := installBundle(bundle)

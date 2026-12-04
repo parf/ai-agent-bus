@@ -180,13 +180,16 @@ func TestSetupAskAIProvisioningUsesVerifiedDaemon(t *testing.T) {
 
 func TestSetupAskAIRequiresTmuxAtTheRunnersPath(t *testing.T) {
 	f := newSetupPrereqFixture(t)
-	f.available("tmux", "tar")
-	f.host.tmuxPath = filepath.Join(f.tools, "tmux")
-	if err := f.host.prepare("linux", headlessLayout); err == nil || !strings.Contains(err.Error(), f.host.tmuxPath) {
+	f.available("tmux", "dnf")
+	f.script(f.tools, "age", "exit 0")
+	host := f.linuxPrereq()
+	host.bin = f.tools
+	tmux := filepath.Join(f.tools, "tmux")
+	if err := f.host.prepareLinux(linuxUpgrade, "", host, nil, false); err == nil || !strings.Contains(f.output.String(), tmux) {
 		t.Fatalf("tmux found only through PATH: got %v; want the runner path named", err)
 	}
 	f.script(f.tools, "tmux", "exit 0")
-	if err := f.host.prepare("linux", headlessLayout); err != nil {
+	if err := f.host.prepareLinux(linuxUpgrade, "", host, nil, false); err != nil {
 		t.Fatalf("tmux available at the runner path: %v", err)
 	}
 }

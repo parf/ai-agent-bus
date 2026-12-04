@@ -31,14 +31,13 @@ func setupLayoutFlag(fs *flag.FlagSet, goos string) *string {
 	return &layout
 }
 
-// setupPrerequisites is called only for a verified full bundle, before
-// installing it. Package managers act as the installing login.
-func setupPrerequisites(goos, layout string) error {
+// A verified macOS bundle uses Homebrew as the installing login.
+func setupMacPrerequisites() error {
 	host, err := newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
 	if err != nil {
 		return err
 	}
-	return host.prepare(goos, layout)
+	return host.prepareMacDesktop()
 }
 
 func newSetupInstallHost(euid int, lookup func(string) (*user.User, error), installPath string) (setupInstallHost, error) {
@@ -101,11 +100,7 @@ func (h setupInstallHost) has(program string) bool {
 	return err == nil
 }
 
-func (h setupInstallHost) prepare(goos, layout string) error {
-	if goos == "darwin" {
-		fmt.Fprintf(h.stdout, "setup layout: %s\n", desktopLayout)
-		return h.prepareMacDesktop()
-	}
+func (h setupInstallHost) linuxLayout(layout string) string {
 	if layout == "" {
 		desktop, err := h.graphicalLogin()
 		if err != nil {
@@ -118,30 +113,7 @@ func (h setupInstallHost) prepare(goos, layout string) error {
 	}
 	fmt.Fprintf(h.stdout, "setup layout: %s\n", layout)
 
-	if err := h.checkLinuxTmux(); err != nil {
-		return fmt.Errorf("%s setup %w", layout, err)
-	}
-	if !h.has("tar") {
-		return fmt.Errorf("%s setup needs tar; %s", layout, h.linuxToolHint("tar"))
-	}
-	if layout == headlessLayout {
-		return nil
-	}
-	if !h.has("kitty") {
-		return fmt.Errorf("desktop setup needs kitty; %s", h.linuxToolHint("kitty"))
-	}
-	if !h.has("mdhouse") && !h.has("npm") {
-		return fmt.Errorf("desktop setup needs npm to install mdhouse; %s", h.linuxToolHint("npm"))
-	}
-	return h.installMDHouse()
-}
-
-// checkLinuxTmux tests the same absolute path that Ask AI actually launches.
-func (h setupInstallHost) checkLinuxTmux() error {
-	if _, err := h.asInstaller("/bin/sh", "-c", `[ -f "$1" ] && [ -x "$1" ]`, "setup", h.tmuxPath); err != nil {
-		return fmt.Errorf("needs tmux at %s; %s", h.tmuxPath, h.linuxToolHint("tmux"))
-	}
-	return nil
+	return layout
 }
 
 // logind's active X11 and Wayland sessions name the account, independently
@@ -174,17 +146,8 @@ func (h setupInstallHost) graphicalLogin() (bool, error) {
 	return false, nil
 }
 
-func (h setupInstallHost) linuxToolHint(program string) string {
-	switch {
-	case h.has("dnf"):
-		return "run sudo dnf install " + program + " (src/INSTALL.md)"
-	case h.has("apt"):
-		return "run sudo apt install " + program + " (src/INSTALL.md)"
-	}
-	return "install " + program + " with your distribution's package manager (src/INSTALL.md)"
-}
-
 func (h setupInstallHost) prepareMacDesktop() error {
+	fmt.Fprintf(h.stdout, "setup layout: %s\n", desktopLayout)
 	if !h.has("brew") {
 		return fmt.Errorf("macOS setup needs Homebrew; install it from https://brew.sh (src/INSTALL.md)")
 	}
@@ -233,28 +196,46 @@ func (h setupInstallHost) installMDHouse() error {
 	if h.has("mdhouse") {
 		return h.verifyMDHouse("mdhouse")
 	}
-	out, err = h.asInstaller("npm", "prefix", "--global")
+	command, err := h.planMDHouse("npm", true)
 	if err != nil {
-		return prerequisiteCommandError("npm prefix --global", out, err)
-	}
-	prefix := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(prefix) {
-		return fmt.Errorf("npm reported an invalid global prefix %q", prefix)
-	}
-	args := []string{"install", "--global", "mdhouse"}
-	if _, err := h.asInstaller("/bin/sh", "-c", `test -d "$1" && test -w "$1"`, "setup", prefix); err != nil {
-		prefix = filepath.Join(h.home, ".local")
-		args = append(args, "--prefix="+prefix)
-	}
-	if err := h.packageCommand("npm", args...); err != nil {
 		return err
 	}
-	executable := filepath.Join(prefix, "bin", "mdhouse")
-	if err := h.verifyMDHouse(executable); err != nil {
+	if err := h.packageCommand(command.tool, command.args...); err != nil {
 		return err
 	}
-	fmt.Fprintf(h.stdout, "mdhouse is installed at %s\n", executable)
+	if err := h.verifyMDHouse(command.resulting); err != nil {
+		return err
+	}
+	fmt.Fprintf(h.stdout, "mdhouse is installed at %s\n", command.resulting)
 	return nil
+}
+
+type mdhouseCommand struct {
+	tool, resulting string
+	args            []string
+}
+
+func (h setupInstallHost) planMDHouse(npm string, haveNpm bool) (mdhouseCommand, error) {
+	prefix := filepath.Join(h.home, ".local")
+	var args []string
+	if haveNpm {
+		out, err := h.asInstaller(npm, "prefix", "--global")
+		if err != nil {
+			return mdhouseCommand{}, prerequisiteCommandError("npm prefix --global", out, err)
+		}
+		reported := strings.TrimSpace(string(out))
+		if !filepath.IsAbs(reported) {
+			return mdhouseCommand{}, fmt.Errorf("npm reported an invalid global prefix %q", reported)
+		}
+		if _, err := h.asInstaller("/bin/sh", "-c", `test -d "$1" && test -w "$1"`, "setup", reported); err == nil {
+			prefix = reported
+			args = []string{"install", "--global", "mdhouse"}
+		}
+	}
+	if args == nil {
+		args = []string{"install", "--global", "mdhouse", "--prefix=" + prefix}
+	}
+	return mdhouseCommand{tool: npm, args: args, resulting: filepath.Join(prefix, "bin", "mdhouse")}, nil
 }
 
 func (h setupInstallHost) verifyMDHouse(executable string) error {

@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"flag"
@@ -213,6 +214,7 @@ func setup() (err error) {
 		users = append(list{who + "=" + me.String()}, users...)
 	}
 	explicitExe := *exe != ""
+	input := bufio.NewReader(os.Stdin)
 	var askHost setupInstallHost
 	if !*printUnit && !*dry && os.Geteuid() == 0 {
 		askHost, err = newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
@@ -220,8 +222,8 @@ func setup() (err error) {
 			return err
 		}
 		if explicitExe {
-			if err := askHost.checkLinuxTmux(); err != nil {
-				return fmt.Errorf("setup %w", err)
+			if err := askHost.prepareLinux(linuxCheckout, "", systemLinuxPrereqs(), input, linuxPrereqInteractive(os.Stdin)); err != nil {
+				return err
 			}
 		}
 	}
@@ -238,7 +240,7 @@ func setup() (err error) {
 			if err != nil {
 				return err
 			}
-			if err := askHost.prepare(runtime.GOOS, *layout); err != nil {
+			if err := askHost.prepareLinux(linuxRelease, *layout, systemLinuxPrereqs(), input, linuxPrereqInteractive(os.Stdin)); err != nil {
 				return err
 			}
 			installed, err := installBundle(bundle)
@@ -251,7 +253,7 @@ func setup() (err error) {
 	// TLS on the daemon's port: asked at a terminal, otherwise what the flags
 	// say, otherwise what the node already has (docs/07-setup.md#tls).
 	if tlsC.mode == "" && !*printUnit && !*dry && !*upgrade && !*recover && terminal() {
-		if err := tlsC.ask(os.Stdin, os.Stdout); err != nil {
+		if err := tlsC.ask(input, os.Stdout); err != nil {
 			return err
 		}
 	}
