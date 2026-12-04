@@ -60,7 +60,7 @@ agent-bus help '#slack@node.example'
 - `read` also accepts JSON, `{"method":"read","channel":"#alerts","limit":10}`, and then answers in JSON.
 - To select authors, put `from=@ann,U012AB3CDE4` before the filter; a bot is named by its bot id or @name. Names are checked before saving.
 - `mentions=<names>` forwards a message that @mentions one of those users or bots; `thread-reply=<names>` forwards a reply whose thread parent one of them posted. Either is combined with `from=` and the filter, and a name is checked and resolved at `sub add` like `from=`; a bot resolves to both its user id and bot id. An edited message, and a user-group (`<!subteam^…>`) mention, do not count. Every forwarded copy carries a `permalink`.
-- `thread-reply` works from live events only — it never polls history. The agent knows a parent from the event, or from the root messages it has already seen (remembered about a week), or from a single lookup the first time it meets an unseen thread; a lookup that fails is retried no sooner than ten minutes, so those replies are not forwarded meanwhile.
+- `thread-reply` works from live events and the [catch-up](#catching-up-after-a-disconnect); nothing polls history on a timer. The agent knows a parent from the event, or from the root messages it has already seen (remembered about a week), or from a single lookup the first time it meets an unseen thread; a lookup that fails is retried no sooner than ten minutes, so those replies are not forwarded meanwhile. The parent memory holds 2,000 threads, failed lookups included, so many failing threads can push out known parents.
 - An AI's posted question ends with its tag, such as `#b`. Your reply in that thread reaches the session only if your user id is listed; the answer comes back into the same thread.
 - `refused` is for the owner and maintainers only.
 
@@ -212,6 +212,7 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 | “we do not know you” | Owner adds your Slack user id to `users`; the notice comes at most once an hour |
 | “not understood” | Use a known tag, reply in the session's thread, or set a route |
 | Missing channel messages | Invite the bot; check scopes and event subscriptions |
+| `catch-up: <channel>: stopped at …` in the log | A catch-up hit a cap or a failed read; the messages past that point were not forwarded. See [catching up](#catching-up-after-a-disconnect) |
 | Only some events arrive | Give this agent its own app connection; another client on the same app token may receive the other events |
 | `starting: loading …` as its status | It is reading a large workspace's users and channels; wait. Messages you send meanwhile are kept and answered when it is ready |
 | `starting: waiting for Slack …` or `not ready: Slack has not said who the agent is yet` as its status | Slack's identity check is failing or slow (token, scopes or Slack itself); the agent keeps asking and takes events once it answers. An event it still could not place is logged as `warning` with its channel and time |
@@ -219,6 +220,23 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 | Repeated send or settings failures | Check the runner journal; transient failures are tried three times, then logged and skipped |
 
 ## Technical details
+
+### Catching up after a disconnect
+
+When the agent starts and each time its live connection to Slack opens again, it reads what each subscribed channel received while it was away and forwards it through the same filters, once. No timer reads history.
+
+| Rule | |
+|---|---|
+| Window | From the channel's last forwarded message, or the last 24 hours if that is older or unreadable |
+| First start | Marks each subscribed channel from now; nothing older is forwarded |
+| Threads | Replies in the window under a root it saw a reply-watched author post, or under a root in the window; at most 20 threads a channel |
+| Caps | 200 messages and 100 replies a thread, per channel and pass |
+| Gaps | A cap, a failed or rate-limited read, or a failed delivery stops that channel's pass; it is logged as `catch-up: <channel>: stopped at …`, and what lay beyond is not forwarded |
+| Duplicates | A message already forwarded live is not forwarded again. A crash between forwarding and saving the mark can forward one message twice |
+| Order | Oldest first within a pass; not kept against live messages that arrive during it |
+| Own posts | Every post in the bot's identity is skipped, including ones another client made with the same token |
+| State | A separate key on the agent's record: one mark per subscribed channel and at most 20 watched roots a channel, each for a week |
+| Limits | The forward queue drops its oldest event when full; a later delivery on that channel moves the mark past it, so the next pass does not re-read it. A catch-up over several full channels can outrun the duplicate check's memory of 5,000 messages (`SLACK_AGENT_DEDUP`) |
 
 <details>
 <summary>How Slack differs from Telegram's routing</summary>
