@@ -627,9 +627,9 @@ test("a runtime session that never binds is refused with its own text, not left 
 // Slice 5c: Ask AI acts as the person, through the admin MCP under its own
 // name; the safe tools and read verbs run unasked, the destructive ones are denied.
 const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
-// Destructive, or issuing a token; registration is allowed (Q451).
+// Destructive; registration (Q451) and issuing a token (Q456) are allowed.
 const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
-  "credential_issue", "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
+  "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
 
 test("Ask AI allows exactly the safe admin tools and the person's read verbs, by exact name and full prefix", () => {
   expect(ASK_AI_CLI_READS).toEqual(["ls", "status", "help", "logs", "holders", "register"]);
@@ -640,7 +640,7 @@ test("Ask AI allows exactly the safe admin tools and the person's read verbs, by
   ]);
   expect(askAIAdminAllowed).toContain("record_list");
   expect(askAIAdminAllowed).toContain("record_save");
-  for (const t of ["record_register", "group_register", "mount_create"]) expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
+  for (const t of ["record_register", "group_register", "mount_create", "credential_issue"]) expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
   // No bare prefix: every Bash rule is the full person form with one verb.
   for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z]+:\\*\\)$`));
 });
@@ -705,8 +705,10 @@ test("Ask AI attaches the admin MCP only while the unit's effective account alon
     // Another account's wildcard listener on the port also answers 127.0.0.1.
     expect(check(row(v4, "0A", 490) + row(any, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
     expect(check(row(any, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
-    // A ::1-only admin MCP proves nothing for the 127.0.0.1 address Claude is given.
+    // Only another port on 127.0.0.1: nothing holds the admin MCP's address.
     expect(check(row("0100007F:1A7F", "0A", 490))).toBe("nothing listens on 127.0.0.1:6782");
+    // A ::1-only admin MCP (its row in /proc/net/tcp6, which is never read) proves nothing for 127.0.0.1.
+    expect(check("")).toBe("nothing listens on 127.0.0.1:6782");
     // A drop-in that runs the unit as another account moves the check to it.
     expect(check(row(v4, "0A", 490), "other")).toBe("the admin MCP's port 6782 is not held by other alone");
     expect(check(row(v4, "0A", 490), null)).toBe("no User= for agent-bus-admin-mcp.service");
