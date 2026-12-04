@@ -38,23 +38,6 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
-// keepInode holds the socket file's inode in use, so the next socket made at
-// the path gets another one. The runner tells a replaced socket by its device
-// and inode, as a daemon's runtime directory on tmpfs gives it; a filesystem
-// on disk hands a freed inode number straight to the next file (J187).
-func keepInode(t *testing.T, sock string) {
-	t.Helper()
-	held, err := os.CreateTemp(filepath.Dir(sock), "held")
-	if err != nil {
-		t.Fatal(err)
-	}
-	held.Close()
-	os.Remove(held.Name())
-	if err := os.Link(sock, held.Name()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestSocketDirIsShortWhereverTMPDIRPoints(t *testing.T) {
 	long := filepath.Join(t.TempDir(), strings.Repeat("long-tmpdir-", 8))
 	if err := os.MkdirAll(long, 0700); err != nil {
@@ -70,33 +53,50 @@ func TestSocketDirIsShortWhereverTMPDIRPoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a socket could not be bound in %s: %v", dir, err)
 	}
-	keepInode(t, filepath.Join(dir, "bus.sock"))
-	dev, ino, _ := socketIdentity(filepath.Join(dir, "bus.sock"))
 	l.Close()
-	again, err := net.Listen("unix", filepath.Join(dir, "bus.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
-	if d, i, ok := socketIdentity(filepath.Join(dir, "bus.sock")); !ok || d == dev && i == ino {
-		t.Fatal("a socket made again at the path has the first one's device and inode")
-	}
 }
 
 // J30: a daemon restart makes a new socket at the same path. A kept sandboxed
 // process still holds the old one through its mount, so the runner restarts it
 // when the socket is replaced — and only then.
 func TestKeptSandboxedProcessIsRestartedWhenTheBusSocketIsReplaced(t *testing.T) {
+	restartedForAReplacedSocket(t, socketDir(t))
+}
+
+// J188: a filesystem on disk hands a freed inode number straight to the next
+// file, so the daemon's new socket can have the old one's device and inode.
+// The runner still sees it, by the change time. /var/tmp is on disk on most
+// hosts; where the new socket got another inode the test proved nothing new.
+func TestAReplacedBusSocketThatKeepsItsInodeIsStillSeen(t *testing.T) {
+	dir, err := os.MkdirTemp("/var/tmp", "abr")
+	if err != nil {
+		t.Skipf("no directory on disk: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	old, now := restartedForAReplacedSocket(t, dir)
+	if old.dev != now.dev || old.ino != now.ino {
+		t.Skipf("%s gave the new socket another inode (%d, then %d)", dir, old.ino, now.ino)
+	}
+	if old == now {
+		t.Fatal("the new socket has the old one's whole identity")
+	}
+}
+
+// restartedForAReplacedSocket runs a kept sandboxed process against a bus
+// socket in dir, replaces the socket as a daemon restart does, and gives the
+// identity of the old socket and of the new one.
+func restartedForAReplacedSocket(t *testing.T, dir string) (old, now socketID) {
+	t.Helper()
 	check, first := socketCheck, backoffFirst
 	socketCheck, backoffFirst = 10*time.Millisecond, 10*time.Millisecond
 	defer func() { socketCheck, backoffFirst = check, first }()
 
-	dir := socketDir(t)
 	sock := filepath.Join(dir, "bus.sock")
 	daemon, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
+	old, _ = socketIdentity(sock)
 	starts := filepath.Join(dir, "starts")
 	script := filepath.Join(dir, "agent.sh")
 	body := "echo start >> " + strconv.Quote(starts) + "\ntrap 'exit 0' TERM\nwhile :; do sleep .02; done\n"
@@ -130,7 +130,6 @@ func TestKeptSandboxedProcessIsRestartedWhenTheBusSocketIsReplaced(t *testing.T)
 		t.Fatalf("restarted %d time(s) while the socket was unchanged", n-1)
 	}
 	// The daemon stops: no socket at the path is waited out, not restarted for.
-	keepInode(t, sock)
 	daemon.Close()
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		t.Fatalf("the closed listener left its socket: %v", err)
@@ -145,11 +144,13 @@ func TestKeptSandboxedProcessIsRestartedWhenTheBusSocketIsReplaced(t *testing.T)
 		t.Fatal(err)
 	}
 	defer again.Close()
+	now, _ = socketIdentity(sock)
 	waitFor(2, "the kept process was not restarted onto the new socket")
 	time.Sleep(20 * socketCheck)
 	if n := count(); n != 2 {
 		t.Fatalf("restarted %d more time(s) after it reached the new socket", n-2)
 	}
+	return old, now
 }
 
 // With the sandbox off the process opens the path afresh on each connect, so
@@ -314,7 +315,8 @@ looked:
 			t.Fatal("the process never started")
 		}
 	}
-	keepInode(t, sock)
+	// A daemon restart is never faster than the filesystem's timestamp step.
+	time.Sleep(20 * time.Millisecond)
 	daemon.Close()
 	again, err := net.Listen("unix", sock)
 	if err != nil {

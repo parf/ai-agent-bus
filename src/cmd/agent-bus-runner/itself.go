@@ -17,6 +17,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/cgroup"
 	"github.com/parf/ai-agent-bus/internal/ports"
+	"golang.org/x/sys/unix"
 )
 
 // Agents that serve themselves, wave M.9
@@ -302,16 +303,31 @@ func (k *keeper) deadline() time.Duration {
 // The socket's directory is not mounted instead: it also holds the account
 // sockets, and the runner account's would hand the agent the runner's identity.
 type boundSocket struct {
-	path     string
-	dev, ino uint64
+	path string
+	id   socketID
 }
 
-func socketIdentity(path string) (dev, ino uint64, ok bool) {
-	var st syscall.Stat_t
-	if err := syscall.Stat(path, &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFSOCK {
-		return 0, 0, false
+// socketID tells one socket file from the next at the same path: its device,
+// its inode and its change time, all from one stat. The change time is there
+// because a filesystem on disk hands a freed inode number straight to the next
+// file, so a daemon's new socket can carry the old one's (J188). Nothing
+// changes mode or owner of a socket that is live, so the time moves only when
+// the file is made, with one window: the daemon binds a socket and then sets
+// its mode and owner, and an identity read between the two differs from the
+// next one. That costs one extra restart. A replacement that gets the same
+// inode within the filesystem's timestamp step would go unseen; a daemon does
+// not restart that fast.
+type socketID struct {
+	dev, ino    uint64
+	csec, cnsec int64
+}
+
+func socketIdentity(path string) (socketID, bool) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFSOCK {
+		return socketID{}, false
 	}
-	return uint64(st.Dev), st.Ino, true
+	return socketID{dev: uint64(st.Dev), ino: uint64(st.Ino), csec: int64(st.Ctim.Sec), cnsec: int64(st.Ctim.Nsec)}, true
 }
 
 // socketToWatch is the bus socket a process about to start gets mounted, or
@@ -319,18 +335,17 @@ func socketIdentity(path string) (dev, ino uint64, ok bool) {
 // It is read just before the start, so a socket replaced in between costs one
 // extra restart. With no socket at the path the start is refused, and the loop
 // retries with backoff: one that appeared before the mount would otherwise run
-// unwatched for good. A device and inode reused by a new socket, as tmpfs can,
-// would go unseen.
+// unwatched for good.
 func (k *keeper) socketToWatch() (*boundSocket, error) {
 	addr := k.r.addr
 	if !strings.HasPrefix(addr, "/") || k.r.launchSettings(k.s).box.Name() == "off" {
 		return nil, nil
 	}
-	dev, ino, ok := socketIdentity(addr)
+	id, ok := socketIdentity(addr)
 	if !ok {
 		return nil, fmt.Errorf("no bus socket at %s yet", addr)
 	}
-	return &boundSocket{path: addr, dev: dev, ino: ino}, nil
+	return &boundSocket{path: addr, id: id}, nil
 }
 
 // watchSocket stops one process, as stop does, once another socket is at the
@@ -347,8 +362,8 @@ func (k *keeper) watchSocket(cmd *exec.Cmd, j *jail, sock *boundSocket, exited <
 			return
 		case <-tick.C:
 		}
-		dev, ino, ok := socketIdentity(sock.path)
-		if !ok || (dev == sock.dev && ino == sock.ino) {
+		id, ok := socketIdentity(sock.path)
+		if !ok || id == sock.id {
 			continue
 		}
 		fmt.Fprintf(k.r.say, "%s: %s: the bus socket was replaced; restarting it\n", k.r.name, k.s.name)
