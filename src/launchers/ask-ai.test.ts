@@ -301,7 +301,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
 import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
-import { CODEX_UNBOUND, askAIBound, askAILogin, codexControls, opencodeControls } from "./ask-ai.ts";
+import { CODEX_UNBOUND, askAIBound, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
 const question = "Q".repeat(26);
@@ -831,4 +831,22 @@ test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's doe
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("Never message a runner (#runner/…)");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
   for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) expect(text).toContain("Issue no token here");
+});
+
+test("an Ask AI Codex or OpenCode session gets no bus face of its own, and an ordinary one keeps it (J178)", () => {
+  const face = ["/opt/ab/agent-bus", "mcp"], file = "/run/user/1/ab/session.json";
+  expect(codexFaceArgs(true, face, file)).toEqual([]);
+  expect(opencodeFaceServers(true, face, file, false)).toEqual({});
+  expect(opencodeFaceServers(true, face, file, true)).toEqual({});
+  const [flag, table] = codexFaceArgs(false, face, file);
+  expect(flag).toBe("-c");
+  expect(table).toStartWith('mcp_servers.agent-bus={command="/opt/ab/agent-bus",args=["mcp"],env={AGENT_BUS_SESSION_FILE="/run/user/1/ab/session.json"},enabled=true,');
+  expect(opencodeFaceServers(false, face, file, false)).toEqual({ "agent-bus": { type: "local", command: face, environment: { AGENT_BUS_SESSION_FILE: file } } });
+  expect(opencodeFaceServers(false, face, file, true)).toEqual({ "agent-bus": { type: "local", command: face, environment: { AGENT_BUS_SESSION_FILE: file }, enabled: true } });
+  // The launcher hands both its own Ask AI switch, and builds no face entry any other way.
+  const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
+  expect(launcher.match(/codexFaceArgs\([^)]*\)/g)).toEqual(["codexFaceArgs(!!askAI, faceCommand, envFile)"]);
+  expect(launcher.match(/opencodeFaceServers\([^)]*\)/g)).toEqual(["opencodeFaceServers(!!askAI, faceCommand, envFile, v1)"]);
+  expect(launcher).not.toContain("mcp_servers.agent-bus");
+  expect(launcher).not.toContain('"agent-bus": {');
 });

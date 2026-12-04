@@ -6,7 +6,7 @@ import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-nativ
 import { ASK_AI_ADMIN_SERVER, ASK_AI_CLIENT_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { PERSON_ENV, PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 import { aiOffered, capabilities } from "../web/capability-list.ts";
-import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
+import { CLAUDE_TOOL_PREFIX, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
 
 // An Ask AI start (Plans/R1.1/TODO.md T-78): the person's runner hands the
 // launcher its private bridge socket and the session id it chose, and the
@@ -215,7 +215,7 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean): string {
   return JSON.stringify({ mcpServers: servers });
 }
 
-/** Only Claude gets the admin MCP: Codex and OpenCode sessions still take bus delivery into the same thread. */
+/** Only Claude gets the admin MCP: Codex and OpenCode sessions have no allow or deny lists to keep its destructive tools out. */
 export const askAIAdminRuntime = (runtime: string) => runtime === "claude";
 
 /** The admin MCP's unit, whose effective User= is the only account allowed to hold its port. */
@@ -369,4 +369,26 @@ export function opencodeControls(opencode: { deliver(text: string, id: string): 
     },
     compact: () => opencode.compact(),
   };
+}
+
+/**
+ * Codex's -c argument for the session's own bus face: a TOML inline table,
+ * strings JSON-escaped and never read by a shell. None for an Ask AI session,
+ * which acts as the person and is no session agent another agent can reach (J178).
+ */
+export function codexFaceArgs(askAI: boolean, faceCommand: string[], envFile: string): string[] {
+  if (askAI) return [];
+  return ["-c", `mcp_servers.agent-bus={command=${JSON.stringify(faceCommand[0])},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`];
+}
+
+/**
+ * OpenCode's MCP servers for the session's own bus face: v2 spells them
+ * mcp.servers.<name> (enabled unless disabled), 1.x the flat mcp.<name> table
+ * with an explicit enabled flag. None for an Ask AI session (J178).
+ */
+export function opencodeFaceServers(askAI: boolean, faceCommand: string[], envFile: string, v1: boolean): Record<string, unknown> {
+  if (askAI) return {};
+  return { "agent-bus": v1
+    ? { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile }, enabled: true }
+    : { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile } } };
 }

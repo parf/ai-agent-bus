@@ -20,6 +20,8 @@ export type PushBinding = {
   codex?: { deliver(text: string, id: string): Promise<unknown> };
   opencode?: { bind(id: string): void; deliver(text: string, id: string): Promise<unknown> };
   setPush: (push: Push) => void;
+  // False for an Ask AI session, which acts as the person: the thread is still claimed, and no inbox is read into it (J178).
+  inbox?: boolean;
 };
 
 export function pushBinders(b: PushBinding) {
@@ -38,6 +40,7 @@ export function pushBinders(b: PushBinding) {
   };
   const bindThread = (thread: { id: string }, readerReleaseMs = 0) => {
     claim(thread.id);
+    if (b.inbox === false) return;
     b.setPush(pushInto(async e => {
       await b.codex!.deliver(sidecarMessage(e), e.message_id);
     }, readerReleaseMs));
@@ -45,6 +48,7 @@ export function pushBinders(b: PushBinding) {
   const bindSession = (id: string, readerReleaseMs = 0) => {
     claim(id);
     b.opencode!.bind(id);
+    if (b.inbox === false) return;
     b.setPush(pushInto(async e => {
       await b.opencode!.deliver(sidecarMessage(e), e.message_id);
     }, readerReleaseMs));

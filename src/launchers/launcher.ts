@@ -5,8 +5,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
-import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, writeAskAISettings } from "./ask-ai.ts";
+import { allowedTools } from "../mcp/tool-access.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -311,12 +311,7 @@ ${COPYRIGHT}`);
     // argument is world-readable in ps.
     const password = randomUUID();
     // The launcher's enforced mode, the same promise the other two make.
-    // v2 spells MCP servers mcp.servers.<name> (enabled unless disabled);
-    // 1.x used the flat mcp.<name> table with an explicit enabled flag.
-    const server = v1
-      ? { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile }, enabled: true }
-      : { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile } };
-    const servers: Record<string, unknown> = { "agent-bus": server };
+    const servers = opencodeFaceServers(!!askAI, faceCommand, envFile, v1);
     const serverConfig = {
       permission: "allow",
       mcp: v1 ? servers : { servers },
@@ -396,12 +391,7 @@ ${COPYRIGHT}`);
     const password = authentication.token;
     serverArgs.push(...authentication.args);
     tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = password;
-    const mcp = {
-      command: faceCommand[0], args: faceCommand.slice(1),
-      env: { AGENT_BUS_SESSION_FILE: envFile }, enabled: true,
-    };
-    // TOML inline table; strings are JSON-escaped, never interpreted by a shell.
-    serverArgs.push("-c", `mcp_servers.agent-bus={command=${JSON.stringify(mcp.command)},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`);
+    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -483,9 +473,10 @@ ${COPYRIGHT}`);
     renameSync(envFile + ".new", envFile);
   };
   saveEnv();
+  // An Ask AI thread acts as the person: no other agent's message is pushed into it (J178).
   const { bindThread, bindSession } = pushBinders({
     runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn,
-    codex, opencode, setPush: (p) => { push = p; },
+    codex, opencode, setPush: (p) => { push = p; }, inbox: !askAI,
   });
   if (codex) {
     const thread = fresh ? undefined : await codex.openThread(session.id);
@@ -629,7 +620,8 @@ ${COPYRIGHT}`);
       terminal?.setDeaf(false);
       if (!faceLost) note(`the agent-bus MCP server is running; bus delivery is open for ${name}`);
     }
-    if (event === "lost") {
+    // An Ask AI Codex or OpenCode session has no bus face to lose or reload (J178).
+    if (event === "lost" && !askAI) {
       const wasPushing = !!push?.running();
       push?.stop();
       await push?.done;
