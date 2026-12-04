@@ -233,6 +233,14 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 		users = append(list{who + "=" + me.String()}, users...)
 	}
 	explicitExe := *exe != ""
+	if explicitExe {
+		// Root runs the daemon by this path; a bare name would be searched.
+		abs, err := filepath.Abs(*exe)
+		if err != nil {
+			return err
+		}
+		*exe = abs
+	}
 	input := bufio.NewReader(os.Stdin)
 	var askHost setupInstallHost
 	if !*printUnit && !*dry && os.Geteuid() == 0 {

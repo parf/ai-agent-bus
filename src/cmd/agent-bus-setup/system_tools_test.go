@@ -1,11 +1,14 @@
 package main
 
 import (
+	"flag"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,5 +217,34 @@ func TestDarwinSetupToolsAreSystemTools(t *testing.T) {
 		if !inside || base != name {
 			t.Errorf("%s at %s is outside %v", name, path, realToolDirs)
 		}
+	}
+}
+
+// A relative --exec is named by its absolute path, so neither root nor
+// systemd searches for the daemon.
+func TestSetupNamesARelativeExecByItsAbsolutePath(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the systemd unit is Linux setup's")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	savedArgs, savedFlags, savedOut := os.Args, flag.CommandLine, os.Stdout
+	t.Cleanup(func() { os.Args, flag.CommandLine, os.Stdout = savedArgs, savedFlags, savedOut })
+	os.Args = []string{"agent-bus-setup", "--print-unit", "--owner", "fixture@h", "--exec", "bin/agent-busd", "--tls", "off"}
+	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = write
+	err = setupFromUnit(filepath.Join(dir, "none.service"), filepath.Join(dir, "tls"), nil)
+	write.Close()
+	os.Stdout = savedOut
+	unit, _ := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "ExecStart=" + filepath.Join(dir, "bin", "agent-busd") + " "; !strings.Contains(string(unit), want) {
+		t.Fatalf("the unit does not start the daemon by its absolute path %q:\n%s", want, unit)
 	}
 }
