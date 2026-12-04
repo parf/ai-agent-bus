@@ -179,7 +179,7 @@ export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<strin
         </main>
         <Footer id={id} at={ctx.started} />
       </div>
-      {showAskAI ? <AskAIPanel /> : null}
+      {status?.you ? <AskAIPanel principal={status.you} /> : null}
     </body>
   </html>;
   return "<!doctype html>" + render(doc);

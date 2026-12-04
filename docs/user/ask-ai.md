@@ -78,13 +78,16 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | **(?)** | Opens a popup with examples and the terminal command for this session, `agent-bus cli`, with a copy button |
 | **Include selected page text** | Sends the text you selected on the page with the question |
 | **Compact** | Asks Claude Code to compact the conversation |
+| **Clear history** | Clears this browser's Ask AI thread |
 | **Start again** | Shown after a failed start or a stopped session: ends the old session and starts a fresh one |
 
 - The question box stays in place and is disabled until the session is ready.
-- The thread is oldest first. It shows your question when the runner accepts it, a preview while Claude Code produces visible text, then the whole answer.
+- The thread is oldest first. It shows your question as soon as you send it, a preview while Claude Code produces visible text, then the whole answer.
 - The thread follows the newest answer until you scroll up.
 - A link in an answer is clickable when it is a Web Face page or an `http` or `https` address. An outside address opens in a new tab, and its host is shown beside a label that does not spell it out. Check the host before you follow it: an AI wrote the answer, and text on a page can steer it. Any other kind of link stays plain text.
-- Reopen or reload to see the thread again, with the questions saved for your account. If the runner restarts mid-answer, the thread keeps the saved preview and marks the question interrupted.
+- Your thread is saved per person in this browser. It holds up to 20 exchanges and 200 KB, survives reloads and restarts, and is cleared when you sign out or choose **Clear history**.
+- After a reload, the panel checks still-pending questions with the runner. If a job is missing, its reply is marked lost. The panel never sends the question again.
+- An answer can contain a secret, such as a token Ask AI issued. It stays in browser storage until you clear the history, sign out, or the exchange is dropped from the saved thread.
 - Nothing restarts on its own.
 - A question is at most 4,000 characters.
 

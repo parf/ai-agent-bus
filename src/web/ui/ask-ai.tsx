@@ -9,10 +9,11 @@ const ATTACH = "agent-bus cli";
 
 // One scrolling thread with the question box under it. The help is the web
 // face's own help button: its popup holds the examples and the terminal line.
-export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelledby="ask-ai-title">
+export const AskAIPanel = ({ principal }: { principal: string }) => <dialog id="ask-ai" class="ask-ai" aria-labelledby="ask-ai-title" data-ask-ai-principal={principal}>
   <div class="ask-ai-heading">
     <h2 id="ask-ai-title">Ask AI</h2>
     <div class="ask-ai-heading-buttons">
+      <button type="button" class="btn btn-ghost" data-ask-ai-clear-history>Clear history</button>
       <Help id="ask-ai-help" label="Help and examples" title="Ask AI" items={[
         "I act as you on the bus: I can look, explain this page and make changes for you.",
         <>Try: <em>List my agents.</em> <em>Why is this agent stopped?</em> <em>Configure Telegram for me.</em></>,

@@ -130,6 +130,8 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
 
   const signedIn = await (await request("/", ALICE)).text();
   expect(signedIn).toContain("data-ask-ai-open");
+  expect(signedIn).toContain('data-ask-ai-principal="alice"');
+  expect(signedIn).toMatch(/<button[^>]*data-ask-ai-clear-history[^>]*>Clear history<\/button>/);
   expect(signedIn).toContain("List my agents.");
   expect(signedIn).toContain("Configure Telegram for me.");
   expect(signedIn).toContain('data-ask-ai-status role="status"');

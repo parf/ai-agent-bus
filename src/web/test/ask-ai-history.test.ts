@@ -1,0 +1,200 @@
+import { expect, test } from "bun:test";
+import { initAskAI } from "../client/ask-ai.ts";
+
+const ALICE = "askai-history:alice";
+const BOB = "askai-history:bob";
+const id = (n: number) => `72300000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const entry = (n: number, status = "answer", answer = "Saved answer.") => (
+  { id: id(n), question: `Question ${n}`, answer, status, time: n }
+);
+
+class Element extends EventTarget {
+  readonly fields = new Map<string, Element>();
+  dataset: Record<string, string> = {};
+  children: (Element | string)[] = [];
+  textContent = "";
+  value = "";
+  open = false;
+  showModal() { this.open = true; }
+  focus() {}
+  querySelector(selector: string) { return this.fields.get(selector) ?? null; }
+  querySelectorAll() { return []; }
+  append(...children: (Element | string)[]) { this.children.push(...children); }
+  replaceChildren(...children: (Element | string)[]) { this.children = children; }
+  click() { this.dispatchEvent(new Event("click")); }
+  text(): string { return this.textContent + this.children.map(x => typeof x === "string" ? x : x.text()).join(""); }
+}
+
+async function panel(storage: Map<string, string>, run: (page: {
+  open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
+}) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] })) {
+  const doc = new Element(), dialog = new Element(), window = new EventTarget();
+  dialog.dataset.askAiPrincipal = "alice";
+  const button = new Element(), signout = new Element();
+  doc.fields.set("[data-ask-ai-open]", button);
+  doc.fields.set("#ask-ai", dialog);
+  doc.fields.set('form[action="/signout"]', signout);
+  for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history"]) {
+    dialog.fields.set(`[data-ask-ai-${field}]`, new Element());
+  }
+  const input = new Element();
+  dialog.fields.set("#ask-ai-prompt", input);
+  const calls: string[] = [];
+  const globals = {
+    document: Object.assign(doc, { createElement: () => new Element(), getElementById: () => null }),
+    window: Object.assign(window, { getSelection: () => null }),
+    navigator: { platform: "Linux" },
+    location: { pathname: "/agents", search: "" },
+    requestAnimationFrame: (callback: () => void) => callback(),
+    localStorage: {
+      get length() { return storage.size; },
+      key: (i: number) => [...storage.keys()][i] ?? null,
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, raw: string) => storage.set(key, raw),
+      removeItem: (key: string) => storage.delete(key),
+    },
+    fetch: async (_url: string, options: { body: URLSearchParams }) => {
+      const action = options.body.get("action")!;
+      calls.push(action);
+      if (action === "jobs") return (await jobs).clone();
+      if (action === "watch-job") return new Response('{"state":"watching"}\n', {
+        headers: { "content-type": "application/x-ndjson" },
+      });
+      if (action === "prompt") return Response.json({ state: "job", job: {
+        id: options.body.get("job_id"), question: options.body.get("prompt"), owner: "alice",
+        state: "answer", message: "The whole <b>answer</b>.", session: "fixture", sequence: 2, started: Date.now(),
+      } });
+      return Response.json({ state: "ready" });
+    },
+  };
+  const originals = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  try {
+    initAskAI();
+    await run({
+      open: () => button.click(),
+      submit: question => {
+        input.value = question;
+        dialog.querySelector("[data-ask-ai-form]")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      },
+      clear: () => dialog.querySelector("[data-ask-ai-clear-history]")!.click(),
+      signOut: () => signout.dispatchEvent(new Event("submit")),
+      text: () => dialog.querySelector("[data-ask-ai-thread]")!.text(),
+      calls,
+    });
+  } finally {
+    if (dialog.open) dialog.dispatchEvent(new Event("close"));
+    for (const [key, original] of originals) {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
+
+test("Ask AI restores the person's saved plain-text exchange on reload", async () => {
+  const storage = new Map([[ALICE, JSON.stringify([entry(1, "answer", "A <b>literal</b> answer.")])]]);
+  await panel(storage, page => {
+    page.open();
+    expect(page.text()).toContain("Question 1");
+    expect(page.text()).toContain("A <b>literal</b> answer.");
+    expect(page.calls).not.toContain("prompt");
+  });
+});
+
+test("a question and its whole answer are stored as text and reopen without a runner read", async () => {
+  const storage = new Map<string, string>();
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    page.submit("What can I do?");
+    expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
+    await Bun.sleep(0);
+    expect(JSON.parse(storage.get(ALICE)!)).toEqual([{
+      id: expect.any(String), question: "What can I do?", answer: "The whole <b>answer</b>.", status: "answer", time: expect.any(Number),
+    }]);
+  });
+  await panel(storage, page => {
+    page.open();
+    expect(page.text()).toContain("The whole <b>answer</b>.");
+    expect(page.calls).toEqual(["open"]);
+  });
+});
+
+test("Ask AI panel load purges another principal's history and keeps unrelated storage", async () => {
+  const storage = new Map([[ALICE, "[]"], [BOB, "[]"], ["theme", "dark"]]);
+  await panel(storage, () => {
+    expect(storage.has(BOB)).toBe(false);
+    expect(storage.get("theme")).toBe("dark");
+  });
+});
+
+test("Clear history wipes the panel without importing the runner journal", async () => {
+  const storage = new Map([[ALICE, JSON.stringify([entry(1, "pending", "")])]]);
+  const old = { id: id(1), owner: "alice", session: "old", started: 1, sequence: 2,
+    question: "Question 1", state: "answer", message: "Saved answer." };
+  const reply = Promise.withResolvers<Response>();
+  await panel(storage, async page => {
+    page.open();
+    expect(page.text()).toContain("Question 1");
+    expect(page.calls).toContain("jobs");
+    page.clear();
+    reply.resolve(Response.json({ state: "jobs", jobs: [old] }));
+    await Bun.sleep(0);
+    expect(page.text()).toBe("");
+    expect(storage.has(ALICE)).toBe(false);
+  }, reply.promise);
+});
+
+test("Web Face sign-out deletes every history key", async () => {
+  const storage = new Map([[ALICE, JSON.stringify([entry(1)])], ["theme", "dark"]]);
+  await panel(storage, page => {
+    storage.set(BOB, "[]");
+    page.signOut();
+    expect([...storage]).toEqual([["theme", "dark"]]);
+  });
+});
+
+test("Ask AI drops the oldest entries above either count or UTF-8 storage cap", async () => {
+  for (const answer of ["small", "é".repeat(9000)]) {
+    const storage = new Map([[ALICE, JSON.stringify(Array.from({ length: 25 }, (_, i) => entry(i + 1, "answer", answer)))]]);
+    await panel(storage, () => {
+      const raw = storage.get(ALICE)!;
+      const rows = JSON.parse(raw) as ReturnType<typeof entry>[];
+      expect(rows.length).toBeLessThanOrEqual(20);
+      expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(200_000);
+      expect(rows.at(-1)?.id).toBe(id(25));
+      expect(rows[0]?.id).not.toBe(id(1));
+    });
+  }
+});
+
+test("a missing saved job is marked lost on reload and is never submitted again", async () => {
+  for (const reply of [new Response(null, { status: 404 }), Response.json({ state: "jobs", jobs: [] })]) {
+    const storage = new Map([[ALICE, JSON.stringify([entry(1, "pending", "")])]]);
+    await panel(storage, async page => {
+      page.open();
+      await Bun.sleep(0);
+      expect(page.text()).toContain("lost");
+      expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("lost");
+      expect(page.calls.filter(action => action !== "open" && action !== "status")).toEqual(["jobs"]);
+    }, reply);
+  }
+});
+
+test("recovery records only the saved pending job owned by the signed-in person", async () => {
+  const storage = new Map([[ALICE, JSON.stringify([entry(1), entry(2, "pending", ""), entry(3, "pending", "")])]]);
+  const job = { id: id(2), owner: "alice", session: "old", started: 2, sequence: 2,
+    question: "Question 2", state: "answer", message: "Recovered <b>as text</b>." };
+  const jobs = [job,
+    { ...job, id: id(3), owner: "bob", message: "Another person's answer." },
+    { ...job, id: id(4), message: "A runner job this browser did not save." }];
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(JSON.parse(storage.get(ALICE)!)).toEqual([
+      entry(1), entry(2, "answer", "Recovered <b>as text</b>."), entry(3, "lost", ""),
+    ]);
+    expect(page.text()).toContain("Recovered <b>as text</b>.");
+    expect(page.calls).not.toContain("prompt");
+  }, Response.json({ state: "jobs", jobs }));
+});

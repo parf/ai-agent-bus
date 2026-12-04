@@ -1,6 +1,7 @@
 import { askAIMarkdownNodes } from "./ask-ai-markdown.ts";
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
 import { askAIAtNewest, askAIClock, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
@@ -25,9 +26,18 @@ function pageSelection(): { text: string; anchor: string } | undefined {
 }
 
 export function initAskAI() {
+  let discardHistory = () => {};
+  document.querySelector('form[action="/signout"]')?.addEventListener("submit", () => {
+    discardHistory();
+    purgeAskAIHistory();
+  });
   const button = document.querySelector<HTMLButtonElement>("[data-ask-ai-open]");
   const dialog = document.querySelector<HTMLDialogElement>("#ask-ai");
   if (!button || !dialog) return;
+  const principal = dialog.dataset.askAiPrincipal;
+  if (!principal) return;
+  const history = openAskAIHistory(principal);
+  let exchanges = history.change(rows => rows);
   const form = dialog.querySelector<HTMLFormElement>("[data-ask-ai-form]");
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
   const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");
@@ -48,6 +58,7 @@ export function initAskAI() {
   let current: Reply | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
+  let signingOut = false;
 
   function setHealth(reply: Reply) {
     if (!health) return;
@@ -85,7 +96,7 @@ export function initAskAI() {
   }
 
   function observe(action: "open" | "status", quiet = false) {
-    if (!form || !status || busy) return;
+    if (!form || !status || busy || signingOut) return;
     readiness?.abort();
     readiness = new AbortController();
     if (action === "open") {
@@ -101,15 +112,17 @@ export function initAskAI() {
   }
   button.addEventListener("click", () => {
     // The `a` key clicks this button, also while the panel is open.
-    if (dialog.open) return;
+    if (dialog.open || signingOut) return;
     selected = pageSelection() ?? selected;
     if (selectionLabel && includeSelection) {
       selectionLabel.hidden = !selected;
       includeSelection.checked = false;
     }
+    exchanges = history.read();
     dialog.showModal();
+    showThread();
     observe("open");
-    if (form) watchJobs();
+    if (form) void recoverJobs();
     toNewest(true);
     clock = setInterval(() => {
       if (current?.state === "ready" && !busy) observe("status", true);
@@ -123,25 +136,53 @@ export function initAskAI() {
   });
   if (!form || !status || !messages || !thread || !input || !send) return;
 
-  function watchJobs(id = "") {
+  function reportJobs(message: string) {
+    if (!streamStatus) return;
+    streamStatus.textContent = message;
+    streamStatus.hidden = !message;
+  }
+
+  function watchJobs(id: string) {
     watching?.abort();
     watching = new AbortController();
-    void followAskAIJobs(post, watching.signal, showJobs, message => {
-      if (streamStatus) {
-        streamStatus.textContent = message;
-        streamStatus.hidden = !message;
+    void followAskAIJobs(post, watching.signal, showJobs, reportJobs, id);
+  }
+
+  async function recoverJobs() {
+    const pending = new Set(exchanges.filter(row => row.status === "pending").map(row => row.id));
+    if (!pending.size) return;
+    watching?.abort();
+    watching = new AbortController();
+    const { signal } = watching;
+    try {
+      // The existing jobs read is scoped to the caller. Use it only to resolve
+      // saved IDs, so old runner history cannot come back after clearing.
+      const response = await post({ action: "jobs" }, signal);
+      const snapshot = response.ok ? await response.json() as Reply : undefined;
+      if (signal.aborted) return;
+      if (response.status !== 404 && (snapshot?.state !== "jobs" || !Array.isArray(snapshot.jobs))) {
+        reportJobs(snapshot?.message ?? "Ask AI job updates are unavailable. Reopen Ask AI to check again.");
+        return;
       }
-    }, id);
+      const found = (snapshot?.jobs ?? []).filter(job => job.owner === principal && pending.has(job.id));
+      const ids = new Set(found.map(job => job.id));
+      exchanges = history.change(rows => rows.map(row =>
+        row.status === "pending" && pending.has(row.id) && !ids.has(row.id) ? { ...row, status: "lost" } : row));
+      showJobs(found);
+      const active = exchanges.findLast(row => row.status === "pending" && ids.has(row.id));
+      if (active) watchJobs(active.id);
+    } catch {
+      if (!signal.aborted) reportJobs("Ask AI job updates are unavailable. Reopen Ask AI to check again.");
+    }
   }
 
   function jobPending() {
-    const latest = jobs.at(-1);
-    return latest?.state === "accepted" || latest?.state === "progress";
+    return exchanges.some(row => row.status === "pending");
   }
 
   function updateButtons() {
-    const disabled = busy || jobPending();
-    const asks = askAITakesQuestions(current?.state);
+    const disabled = signingOut || busy || jobPending();
+    const asks = !signingOut && askAITakesQuestions(current?.state);
     if (send) send.disabled = disabled || !asks;
     if (input && input.disabled === asks) {
       input.disabled = !asks;
@@ -175,14 +216,59 @@ export function initAskAI() {
     return item;
   }
 
-  function showJobs(updates: AskAIJob[]) {
-    const hadPending = jobPending();
-    jobs = mergeAskAIJobs(jobs, updates);
-    thread?.replaceChildren(...askAIThread(jobs).map(line => message(line.who, line.text, line.at)));
+  function showThread() {
+    thread?.replaceChildren(...askAIThread(exchanges.map(row => {
+      const job = jobs.find(job => job.id === row.id);
+      return {
+        question: row.question, started: row.time, session: job?.session,
+        state: row.status === "pending" ? "accepted" : row.status,
+        preview: row.status === "pending" ? job?.preview : undefined,
+        message: row.status === "lost" ? "This reply was lost." : row.answer,
+      };
+    })).map(line => message(line.who, line.text, line.at)));
     toNewest();
     updateButtons();
-    if (hadPending && !jobPending() && dialog?.open) observe("status", true);
   }
+
+  function showJobs(updates: AskAIJob[]) {
+    const hadPending = jobPending();
+    exchanges = history.change(rows => {
+      const known = new Set(rows.map(row => row.id));
+      jobs = mergeAskAIJobs(jobs, updates.filter(job => job.owner === principal && known.has(job.id)));
+      return rows.map(row => {
+        const job = jobs.find(job => job.id === row.id);
+        if (!job || (job.state !== "answer" && job.state !== "failed" && job.state !== "interrupted")) return row;
+        return { ...row, status: job.state, answer: job.message ?? "" };
+      });
+    });
+    showThread();
+    if (hadPending && !jobPending()) {
+      watching?.abort();
+      if (dialog?.open) observe("status", true);
+    }
+  }
+
+  function clearHistory() {
+    watching?.abort();
+    jobs = [];
+    exchanges = history.change(() => []);
+    reportJobs("");
+    showThread();
+  }
+  discardHistory = () => {
+    signingOut = true;
+    readiness?.abort();
+    clearInterval(clock);
+    clearHistory();
+  };
+  dialog.querySelector("[data-ask-ai-clear-history]")?.addEventListener("click", clearHistory);
+  window.addEventListener("storage", event => {
+    if (event.key !== history.key && event.key !== null) return;
+    exchanges = history.read();
+    jobs = jobs.filter(job => exchanges.some(row => row.id === job.id));
+    if (!jobPending()) watching?.abort();
+    if (dialog.open) showThread();
+  });
 
   for (const control of controlButtons) {
     control.addEventListener("click", async () => {
@@ -220,11 +306,14 @@ export function initAskAI() {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const prompt = input.value.trim();
-    if (!prompt || busy || jobPending() || current?.state !== "ready") return;
+    if (!prompt || busy || jobPending() || signingOut || current?.state !== "ready") return;
     setBusy(true);
     readiness?.abort();
     status.textContent = "Sending your question…";
     const id = newAskAIJobID();
+    exchanges = history.change(rows => [...rows, { id, question: prompt, answer: "", status: "pending", time: Date.now() }]);
+    following = true;
+    showThread();
     watchJobs(id);
     const page = location.pathname;
     const name = new URLSearchParams(location.search).get("name") ?? "";
@@ -234,6 +323,7 @@ export function initAskAI() {
         action: "prompt", job_id: id, prompt, page, name,
         selection: snippet?.text ?? "", anchor: snippet?.anchor ?? "",
       });
+      if (signingOut) return;
       if (reply.job) {
         // Their own question always comes into view.
         following = true;
