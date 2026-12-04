@@ -31,6 +31,8 @@ T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab
   > 💬 👤parf (in chat, 2026-12-03) "ok - show url - click here - and do it yourself"
   >
   > 💬👾 → a destructive change gets a clickable link to its Web Face page, where the person confirms; Ask AI does every other change itself. The proposal card goes.
+  >
+  > Revised 2026-12-03 by RD228: Ask AI makes a destructive change itself, after the person's explicit yes in the chat.
 
 <a id="Q451"></a>
 
@@ -84,6 +86,8 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
   > 💬 👤parf (2026-12-03) Allow issue
   >
   > Revised 2026-12-03 by RD225: denied again, since credential issue is the Owner's unchecked `/token`.
+  >
+  > Widened 2026-12-03 by RD228: Ask AI issues and rotates any token the person may, with their full admin rights.
 
 ## Scope
 

@@ -105,7 +105,7 @@ The check fails when:
 
 ## Ask AI uses it
 
-History: the owner's answer to [Q450](QUESTIONS.md#Q450) ended proposals (RD222). Ask AI makes ordinary changes itself, as the person, and answers a destructive one with a link to its Web Face page. The proposal store, the `propose` tool and the panel's confirm card are removed; what follows on proposals is the earlier design. Ask AI still reaches the admin MCP, as [its current section](ai-setup.md#admin-mcp-and-cli-fallback) says.
+History: the owner's answer to [Q450](QUESTIONS.md#Q450) ended proposals (RD222). Ask AI makes ordinary changes itself, as the person, and answers a destructive one with a link to its Web Face page. RD228 later let it make a destructive one too, after the person's yes in the chat. The proposal store, the `propose` tool and the panel's confirm card are removed; what follows on proposals is the earlier design. Ask AI still reaches the admin MCP, as [its current section](ai-setup.md#admin-mcp-and-cli-fallback) says.
 
 The owner, 2026-12-03: [Ask AI](ai-setup.md#web-face-chat) does admin work through the admin MCP and prefers it to the CLI. This slice belongs to T-73 and team 1. This section records the dependency.
 

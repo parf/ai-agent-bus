@@ -103,7 +103,6 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ✅ Slice 6 applies [Q450](QUESTIONS.md#Q450): Ask AI builds no proposals. [Verified](DONE.md#ask-ai)
   - ✅ Slice 7 writes the [Ask AI guide](../../docs/user/ask-ai.md#start); the CLI reference and the macOS note point at it. [Done](DONE.md#ask-ai)
     - ☐ When [Q449](QUESTIONS.md#ask-ai-on-the-persons-own-cli) settles, update the guide's sentence on the Claude Code profile ([what it can do](../../docs/user/ask-ai.md#what-it-can-do-and-what-that-means)).
-    - ☐ When Ask AI can issue an owned agent's token again, update the guide's token sentence ([changes](../../docs/user/ask-ai.md#changes-it-makes-and-changes-it-hands-back)).
     - ☐ When [Q452](QUESTIONS.md#Q452) settles, update the guide's sentence on previews ([the panel](../../docs/user/ask-ai.md#the-panel)).
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
