@@ -137,22 +137,23 @@ export class Codex {
   /** Subscribe to the bound thread's events and return it with its turns, so
    *  a caller can catch up on what it missed. A thread another client started
    *  has no rollout until its first turn begins, and cannot be resumed before
-   *  then: retry until `waitMs`, then give up. */
+   *  then: retry within `waitMs`, every request and pause bounded by what is left of it, then give up. */
   async subscribe(waitMs = 5_000): Promise<Thread | undefined> {
     if (!this.#thread) throw new Error("codex: no session bound yet");
     const until = Date.now() + waitMs;
+    const left = () => Math.max(0, until - Date.now());
     for (;;) {
       try {
-        const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread }, 60_000);
+        const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread }, Math.max(1, left()));
         this.#setThread(r.thread, true);
         return r.thread;
       } catch (err) {
-        if (!(err instanceof AppServerError) || Date.now() >= until) {
+        if (!(err instanceof AppServerError) || !left()) {
           this.#log(`codex: could not subscribe to thread ${this.#thread}: ${err}`);
           return undefined;
         }
       }
-      await sleepMs(100);
+      await sleepMs(Math.min(100, left()));
     }
   }
 

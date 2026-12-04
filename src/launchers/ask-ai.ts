@@ -338,6 +338,7 @@ export function codexControls(codex: {
         // A thread the TUI started sends this connection no turn events until
         // it subscribes, which the turn just started makes possible.
         if (!codex.subscribed) {
+          turns.hold();
           const thread = await codex.subscribe();
           if (thread) turns.catchUp(thread.turns);
           else turns.abort();

@@ -361,27 +361,34 @@ test("ab-codex answers a panel question from the turn its own connection started
 // D2: a fresh TUI starts its own thread; the launcher's connection, which only read it, gets none of its turn
 // events until it subscribes, and a thread cannot be subscribed before its first turn. The answer comes from the
 // turn as the subscription found it, finished or still running.
-for (const found of ["finished", "running"] as const) test(`ab-codex answers a panel question in a thread the TUI started, from a turn ${found} when it subscribes`, async () => {
+// Its events can reach the connection before the subscription's snapshot or after it: "ending" sends the rest of
+// the turn first, "running" after. "finished" ends before, behind another client's turn the answer must skip.
+for (const found of ["finished", "running", "ending"] as const) test(`ab-codex answers a panel question in a thread the TUI started, from a turn ${found} when it subscribes`, async () => {
   const turns = new CodexTurns();
   turns.thread = "thread-tui";
   const emit = (method: string, params: NativeEvent) => turns.observe({ method, params: { threadId: "thread-tui", turnId: "turn-1", ...params } });
-  let history: NativeEvent[] = [];
+  let history: NativeEvent[] = [], items: NativeEvent[] = [];
+  const rest = () => {
+    emit("item/started", { item: { type: "agentMessage", id: "a" } });
+    emit("item/completed", { item: items[1]! });
+    emit("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+  };
   const codex = {
     subscribed: false,
     async deliver(_text: string, id: string) {
-      const items = [{ type: "userMessage", id: "u", clientId: "agent-bus:" + id }, { type: "agentMessage", id: "a", text: "the answer", phase: "final_answer" }];
-      if (found === "finished") { history = [{ id: "turn-1", status: "completed", items }]; return; }
-      // Still running: the user item is not even written yet, and the rest streams to the new subscription.
-      history = [{ id: "turn-1", status: "inProgress", items: [] }];
-      setTimeout(() => {
-        emit("item/started", { item: items[0] });
-        emit("item/started", { item: { type: "agentMessage", id: "a" } });
-        emit("item/completed", { item: items[1] });
-        emit("turn/completed", { turn: { id: "turn-1", status: "completed" } });
-      }, 50);
+      items = [{ type: "userMessage", id: "u", clientId: "agent-bus:" + id }, { type: "agentMessage", id: "a", text: "the answer", phase: "final_answer" }];
+      const other = { id: "turn-0", status: "completed", items: [{ type: "userMessage", id: "o", clientId: "agent-bus:other" }, { type: "agentMessage", id: "w", text: "not this", phase: "final_answer" }] };
+      if (found === "finished") history = [other, { id: "turn-1", status: "completed", items }];
+      // Still running when it subscribes: its user item is written and the rest streams, before or after the snapshot.
+      else history = [{ id: "turn-1", status: "inProgress", items: [items[0]!] }];
+      if (found === "running") setTimeout(rest, 50);
     },
     async compact() {},
-    async subscribe() { this.subscribed = true; return { turns: history }; },
+    async subscribe() {
+      if (found === "ending") rest();
+      this.subscribed = true;
+      return { turns: history };
+    },
   };
   const r = await bridged(codexControls(codex, turns));
   try {

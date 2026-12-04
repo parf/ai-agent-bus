@@ -354,3 +354,36 @@ test("an ask kept from a stop race whose answer may have gone is answered once, 
   expect(sent).toEqual(["ask1"]); // one answer, however many pushes follow
   expect(slot(held)).toBeUndefined();
 });
+
+// J184: a thread the TUI started cannot be resumed before its first turn writes the rollout. subscribe() retries
+// until it can, within its budget, and every request and pause stays inside that budget.
+const NO_ROLLOUT = { code: -32600, message: "no rollout found for thread id t1" };
+test("subscribe retries a thread that has no rollout yet and returns it with its turns", async () => {
+  const f = fakeServer((method, _p, n) => method === "thread/resume" && n <= 2 ? { error: NO_ROLLOUT }
+    : method === "thread/resume" ? { result: { thread: { id: "t1", turns: [{ id: "turn-1", status: "completed" }] } } } : base(method));
+  const { c } = await codexOn(f);
+  try {
+    expect(c.subscribed).toBe(true); // openThread subscribes
+    const thread = await c.subscribe(2_000);
+    expect(thread?.turns).toEqual([{ id: "turn-1", status: "completed" }]);
+    expect(attempts(f, "thread/resume")).toHaveLength(3);
+  } finally { c.stop(); f.stop(); }
+});
+
+test("subscribe gives up within its budget when the App Server does not answer a resume", async () => {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1",
+    fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+    websocket: { message(ws, raw) {
+      const m = JSON.parse(String(raw));
+      if (m.id === undefined || m.method === "thread/resume") return; // never answered
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...base(m.method) }));
+    } } });
+  const c = new Codex("/tmp", () => {}, `ws://127.0.0.1:${server.port}`, "t", quick);
+  try {
+    await c.start();
+    await c.openThread();
+    // A resume bounded by its own 60 seconds, not the budget, is still waiting when the race ends.
+    expect(await Promise.race([c.subscribe(300), Bun.sleep(1_500).then(() => "still waiting")])).toBeUndefined();
+  } finally { c.stop(); server.stop(true); }
+});
+

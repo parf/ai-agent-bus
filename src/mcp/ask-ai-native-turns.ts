@@ -45,6 +45,7 @@ class AnswerText {
 export class CodexTurns {
   active = "";
   #job?: { sink: NativeJob; turn: string; matching: boolean; text: AnswerText; final: string };
+  #held?: NativeEvent[];
 
   constructor(public thread = "") {}
 
@@ -65,13 +66,27 @@ export class CodexTurns {
   abort() {
     const job = this.#job;
     this.#job = undefined;
+    this.#held = undefined;
     job?.sink.fail(unknownDelivery);
   }
 
   // A connection that subscribed after the job's turn began (a thread the TUI
   // started cannot be subscribed before its first turn) missed that turn's
   // events: replay them from the thread's turns, by the same client id rule.
+  // While the subscription is pending its events may arrive before its snapshot: hold them, apply the snapshot,
+  // then replay them over it. Replay is idempotent by item and turn id.
+  hold() {
+    this.#held = [];
+  }
+
   catchUp(turns: unknown) {
+    const held = this.#held ?? [];
+    this.#held = undefined;
+    this.#snapshot(turns);
+    for (const event of held) this.observe(event);
+  }
+
+  #snapshot(turns: unknown) {
     if (!Array.isArray(turns)) return;
     for (const value of turns) {
       const turn = record(value);
@@ -107,6 +122,10 @@ export class CodexTurns {
   }
 
   observe(event: NativeEvent) {
+    if (this.#held) {
+      this.#held.push(event);
+      return;
+    }
     const params = record(event.params);
     if (params.threadId !== this.thread || !this.thread) return;
     const turn = record(params.turn);
