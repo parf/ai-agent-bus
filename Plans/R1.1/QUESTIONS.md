@@ -61,13 +61,17 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
 
 <a id="Q454"></a>
 
-- ❓ Q454 Ask AI answers as plain text or as rendered markdown
+- ✅ Q454 Ask AI answers as plain text or as rendered markdown
   - Context: both panels print plain text today, with no HTML sink. The Web Face has no markdown renderer; adding one is a new dependency ([external tools](../../src/MODULES.md#external-tools)) plus a sanitizer, for text a model wrote from page content it does not control.
   - Settled by: the owner
   - ( ) Plain text, as mdhouse does 🌟
   - ( ) Plain text, with code blocks and links only, built by hand from text nodes ⭐
   - ( ) Sanitized markdown through a library
   > 💡👾 Plain text now. The lead's brief says markdown answers; the middle option gets most of the look with no HTML sink and no dependency, as a later slice.
+  >
+  > 💬 👤parf (in chat, 2026-12-03, on a raw-markdown answer) "add md visualiser"
+  >
+  > 💬👾 → Ask AI answers render as sanitized markdown.
 
 <a id="Q456"></a>
 
