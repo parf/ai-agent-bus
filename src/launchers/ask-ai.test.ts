@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIDocs, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -261,6 +261,11 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(args.slice(args.indexOf("--session-id"), args.indexOf("--session-id") + 2)).toEqual(["--session-id", session]);
     expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAIClaudeAllowed().join(","));
     expect(args[args.indexOf("--disallowedTools") + 1]).toBe(askAIClaudeDenied().join(","));
+    // The same rules as a settings file in the launcher's own state, with the person's auto mode.
+    const settings = args[args.indexOf("--settings") + 1]!;
+    expect(settings).toBe(join(dir, "ask", "state", "agent-bus", "ask-ai", "settings.json"));
+    expect(readFileSync(settings, "utf8")).toBe(askAIClaudeSettings());
+    expect(statSync(settings).mode & 0o777).toBe(0o600);
     // The scratch bus gives no token without one, so no admin MCP is attached and none is inherited.
     expect(args).not.toContain("--mcp-config");
     // The runner's checked CLI leads the session's PATH, for the instructions' person form.
@@ -665,6 +670,29 @@ test("Ask AI denies every destructive admin tool, issuing a token, and the destr
   }
   // No blanket deny: it would refuse every stripped verb as well.
   expect(denied).not.toContain("Bash(agent-bus:*)");
+});
+
+test("Ask AI's settings file carries the person's auto mode and exactly the flags' rules, written privately and whole", () => {
+  expect(JSON.parse(askAIClaudeSettings())).toEqual({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() } });
+  const dir = mkdtempSync(join(scratch, "settings-"));
+  try {
+    const file = writeAskAISettings(join(dir, "state"));
+    expect(file).toBe(join(dir, "state", "agent-bus", "ask-ai", "settings.json"));
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "state", "agent-bus", "ask-ai")).mode & 0o777).toBe(0o700);
+    // Each start rewrites it whole, and leaves no temporary file.
+    writeFileSync(file, "stale");
+    expect(readFileSync(writeAskAISettings(join(dir, "state")), "utf8")).toBe(askAIClaudeSettings());
+    expect(readdirSync(join(dir, "state", "agent-bus", "ask-ai"))).toEqual(["settings.json"]);
+    // A directory another can reach, or a link to one, is refused, and nothing is written there.
+    chmodSync(join(dir, "state", "agent-bus", "ask-ai"), 0o755);
+    expect(() => writeAskAISettings(join(dir, "state"))).toThrow("must be a private directory of this account");
+    mkdirSync(join(dir, "elsewhere"), { mode: 0o700 });
+    mkdirSync(join(dir, "linked", "agent-bus"), { recursive: true });
+    symlinkSync(join(dir, "elsewhere"), join(dir, "linked", "agent-bus", "ask-ai"));
+    expect(() => writeAskAISettings(join(dir, "linked"))).toThrow("must be a private directory of this account");
+    expect(readdirSync(join(dir, "elsewhere"))).toEqual([]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("Ask AI's admin MCP has its own name and takes the person's token from the environment, never a value", () => {
