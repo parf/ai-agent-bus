@@ -61,9 +61,10 @@ export class ChatPort implements Port {
       if (!Array.isArray(items)) throw Error("unsupported subscription state: listing");
       for (const item of items) {
         const name = item?.name;
-        // These string keys belong to the current chat history/reply router.
+        // These string keys belong to the current chat history/reply router,
+        // and catchup to the Slack catch-up's marks.
         if (kind === "string" && typeof name === "string" &&
-            (["reply_routes", "offset", "chats", "users"].includes(name) || /^seen:-?[0-9]+$/.test(name))) continue;
+            (["reply_routes", "offset", "chats", "users", "catchup"].includes(name) || /^seen:-?[0-9]+$/.test(name))) continue;
         if (kind !== "json" || typeof name !== "string" || !/^sub\.[0-9a-f]{12}$/.test(name))
           throw Error("unsupported subscription state: key");
         try {
@@ -157,6 +158,26 @@ export class ChatSubscriptions {
     return this.run(() => this.engine.add(caller, target, selector, filter));
   }
   list(caller: Caller) { return this.run(() => this.engine.list(caller)); }
+  /** Every channel a subscription names, resolved to its provider id, with the
+   *  author ids its thread-reply= rows watch there. A selector that does not
+   *  resolve is left out. */
+  channels(): Promise<Map<string, string[]>> {
+    return this.run(async () => {
+      const rows = this.engine.list({ from: this.port.source, roles: ["owner"] });
+      const out = new Map<string, string[]>();
+      for (const r of rows) {
+        if (!("selector" in r)) continue;
+        const selector = r.selector as Record<string, unknown>;
+        let id: string | undefined;
+        try { id = await this.options.resolve(String(selector.channel)); } catch { continue; }
+        if (!id) continue;
+        const watched = out.get(id) ?? [];
+        for (const a of Array.isArray(selector.thread_reply) ? selector.thread_reply : []) if (typeof a === "string" && !watched.includes(a)) watched.push(a);
+        out.set(id, watched);
+      }
+      return out;
+    });
+  }
   delete(caller: Caller, id: string) { return this.run(() => this.engine.delete(caller, id)); }
   deliver(channel: string, author: string, text: string, body: string, topic: string, facts: DeliveryFacts = {}) {
     return this.run(async () => {

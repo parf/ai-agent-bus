@@ -22,6 +22,8 @@ import { BusError, KVNotFound } from "../../clients/typescript/src/index.js";
 import { ChatPort, ChatSubscriptions, staff as mayChangeSubscriptions, subscriptionList } from "../shared/subscription-port.ts";
 import { Forwarder, Posted, identityGiveMs, identityRetry, type Identity, type IdentityFailure } from "./forward.js";
 import { SocketMode } from "./socket.js";
+import { Catchup } from "./catchup.ts";
+import { CATCHUP_KEY, CatchupStore } from "./catchup-store.ts";
 import { postAs } from "./postas.js";
 import { describe, imageAsk } from "./describe.js";
 import { SlackRouter, routingConfig, type RoutingConfig } from "./routing.ts";
@@ -507,6 +509,27 @@ async function eventChannelId(channel: string): Promise<string | undefined> {
     console.error(`slack: routing skipped unresolved channel ${channel}`);
     return undefined;
 }
+// The catch-up's marks and watched roots, in their own key (catchup-store.ts).
+const catchupStore = new CatchupStore({
+  get: async () => {
+    try { const v = (await bus.record(name).kv.get("string", CATCHUP_KEY)).value; return typeof v === "string" ? v : undefined; }
+    catch (e) { if (e instanceof KVNotFound) return undefined; throw e; }
+  },
+  set: async value => { await bus.record(name).kv.set("string", CATCHUP_KEY, value, { mode: "set" }); },
+  log: line => console.error(`slack: ${scrubKnown(line)}`),
+});
+/** The subscribed channels and the authors their thread-reply= rows watch,
+ *  read again at most once a minute and at every catch-up. */
+let audience: { at: number; map: Promise<Map<string, string[]>> } | undefined;
+function subscribedChannels(fresh = false): Promise<Map<string, string[]>> {
+  if (fresh || !audience || Date.now() - audience.at > 60_000) {
+    const map = subscriptions.channels();
+    audience = { at: Date.now(), map };
+    map.catch(() => { if (audience?.map === map) audience = undefined; });
+  }
+  return audience.map;
+}
+const subscribed = async (channel: string) => { try { return (await subscribedChannels()).has(channel); } catch { return false; } };
 const forwarder = new Forwarder({
   route: async (event, me) => {
     let title: string | undefined;
@@ -548,6 +571,26 @@ const forwarder = new Forwarder({
   posted: (channel, ts) => posted.mine(channel, ts),
   log: line => console.error(`slack: ${scrubKnown(line)}`),
   scrub: text => scrubKnown(text),
+  // Only a subscribed channel keeps a mark: the store stays one per subscription.
+  saveTs: async (channel, ts) => { if (await subscribed(channel)) await catchupStore.saveTs(channel, ts); },
+  watchedAuthors: async channel => { try { return (await subscribedChannels()).get(channel) ?? []; } catch { return []; } },
+  rememberRoot: (channel, ts) => catchupStore.rememberRoot(channel, ts),
+});
+// On start and each Socket Mode reconnect, what was missed is read once and fed
+// through the same intake (catchup.ts); nothing polls Slack on a timer.
+const catchup = new Catchup({
+  read: async (method, params) => web(await eventCtx(), "read", method, params, true),
+  channels: async () => {
+    const ids = [...(await subscribedChannels(true)).keys()];
+    await catchupStore.retain(ids);
+    return ids;
+  },
+  loadTs: () => catchupStore.loadTs(),
+  saveTs: (channel, ts) => catchupStore.saveTs(channel, ts),
+  loadRoots: channel => catchupStore.loadRoots(channel),
+  admit: (event, eventId) => forwarder.admit(event, eventId),
+  identity: () => ensureIdentity(),
+  log: line => console.error(`slack: ${scrubKnown(line)}`),
 });
 /** The tokens the agent last read, scrubbed from anything it logs. */
 function scrubKnown(text: string): string {
@@ -586,6 +629,7 @@ const socket = new SocketMode(
   },
   ({ event, eventId }) => { void forwarder.admit(event, eventId).catch(() => {}); }, // a live event's delivery failure is logged in the pump; nothing awaits it here
   line => console.error(`slack: ${scrubKnown(line)}`),
+  { onConnected: () => catchup.request() },
 );
 
 /** Who the agent is in Slack, so its own posts are never forwarded back:

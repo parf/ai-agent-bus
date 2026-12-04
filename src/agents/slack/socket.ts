@@ -19,6 +19,7 @@ export class SocketMode {
   private backoff: number;
   private readonly first: number;
   private readonly watchdogMs: number;
+  private readonly onConnected: (() => void) | undefined;
   private watchdog: ReturnType<typeof setTimeout> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
   /** How many connections were opened; tests read it. */
@@ -28,10 +29,12 @@ export class SocketMode {
     private readonly credentials: () => Promise<{ appToken?: string; api?: string }>,
     private readonly onEvent: (e: SocketEvent) => void,
     private readonly log: (line: string) => void,
-    timing: { backoffMs?: number; watchdogMs?: number } = {},
+    timing: { backoffMs?: number; watchdogMs?: number; onConnected?: () => void } = {},
   ) {
     this.first = this.backoff = timing.backoffMs ?? backoffFirstMs;
     this.watchdogMs = timing.watchdogMs ?? watchdogMs;
+    // Each connection, the first and every reconnect: the Slack catch-up runs from here.
+    this.onConnected = timing.onConnected;
   }
 
   /** Begin; the promise is the first connection attempt, which never rejects:
@@ -121,6 +124,7 @@ export class SocketMode {
       this.backoff = this.first;
       this.bump(ws);
       this.log("socket: connected");
+      this.onConnected?.();
     });
     ws.addEventListener("message", ev => {
       this.bump(ws);
