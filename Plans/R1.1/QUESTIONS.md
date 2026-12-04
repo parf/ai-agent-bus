@@ -38,6 +38,29 @@ T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab
   - ( ) Keep registration in the Web Face only
   > 💡👾 Hide the token: "add my agent" works, and a fresh bearer token never enters the model's context.
 
+## Ask AI as a Q&A chat
+
+T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
+
+<a id="Q452"></a>
+
+- ❓ Q452 Ask AI shows the whole answer only, with no live preview
+  - Context: RD195 settled that progress sends whole previews. Owner, 2026-12-03, on T-83: rebuild the chat mdhouse's way. mdhouse shows sent, read, answer.
+  - Settled by: the owner
+  - ( ) Whole answer only; the thread shows "working" until it arrives. Deletes the transcript tail and the progress path 🌟
+  - ( ) Keep previews as RD195 says ⭐
+  > 💡👾 Whole answer only. A turn ends within 90 s, and the preview code is the most fragile we have. The cost: a long turn shows only "working", and an interrupted question keeps no partial text. If chosen, RD195's row moves to the archive and RD220 replaces it.
+
+<a id="Q454"></a>
+
+- ❓ Q454 Ask AI answers as plain text or as rendered markdown
+  - Context: both panels print plain text today, with no HTML sink. The Web Face has no markdown renderer; adding one is a new dependency ([external tools](../../src/MODULES.md#external-tools)) plus a sanitizer, for text a model wrote from page content it does not control.
+  - Settled by: the owner
+  - ( ) Plain text, as mdhouse does 🌟
+  - ( ) Plain text, with code blocks and links only, built by hand from text nodes ⭐
+  - ( ) Sanitized markdown through a library
+  > 💡👾 Plain text now. The lead's brief says markdown answers; the middle option gets most of the look with no HTML sink and no dependency, as a later slice.
+
 ## Scope
 
 - ⏸️ Q136 Final R1.1 scope
