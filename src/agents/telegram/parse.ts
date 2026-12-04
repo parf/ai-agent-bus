@@ -221,6 +221,12 @@ function fromText(body: string): Call {
       case "add": {
         const [channel, target] = [word(2), word(3)];
         if (!channel || !target || !isChat(channel)) return helpCall;
+        // A leading selector token from the shared chat grammar that this agent
+        // does not offer is refused BY NAME, never folded into the filter. A
+        // filter that merely contains an = sign (x=y) is not one of these keys
+        // and stays a filter.
+        const selector = word(4) && /^(from|mentions|thread-reply)=/.exec(word(4)!);
+        if (selector) return { method: "help", why: `${selector[1]}= is not supported by this agent` };
         const filter = tail(4);
         return { method: "sub.add", channel, target, ...(filter !== "" ? { filter } : {}) };
       }

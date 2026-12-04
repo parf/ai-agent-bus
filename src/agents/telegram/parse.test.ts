@@ -130,3 +130,17 @@ test("post's buttons are JSON only, bounded, and refused by name", () => {
   // The text form has no buttons: the words are the message.
   expect(parseCall('post hi [[{"text":"Yes","data":"yes"}]]')).toEqual({ method: "post", text: 'hi [[{"text":"Yes","data":"yes"}]]' });
 });
+
+test("sub add refuses the shared chat selectors Telegram does not offer, by name, but keeps an =-filter", () => {
+  // Telegram supplies none of from=/mentions=/thread-reply= facts, so a leading
+  // one of those is refused BY NAME, never silently folded into the filter.
+  expect(parseCall("sub add #dev #target mentions=@ann")).toEqual({ method: "help", why: "mentions= is not supported by this agent" });
+  expect(parseCall("sub add #dev #target thread-reply=@bot")).toEqual({ method: "help", why: "thread-reply= is not supported by this agent" });
+  expect(parseCall("sub add #dev #target from=U1")).toEqual({ method: "help", why: "from= is not supported by this agent" });
+  // The JSON form already refuses unknown keys by name.
+  expect(parseCall(`{"method":"sub.add","channel":"#dev","target":"#target","mentions":["U9"]}`))
+    .toEqual({ method: "help", why: `sub.add takes no "mentions"` });
+  // A filter that merely contains an = sign (x=y) stays a filter.
+  expect(parseCall("sub add #dev #target a=b")).toEqual({ method: "sub.add", channel: "#dev", target: "#target", filter: "a=b" });
+  expect(parseCall("sub add #dev #target relay x=y")).toEqual({ method: "sub.add", channel: "#dev", target: "#target", filter: "relay x=y" });
+});
