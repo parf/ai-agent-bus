@@ -6,7 +6,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIRuntime, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIPersonToken, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeAdminConfig, askAICodexAdminConfig, askAIOpenCodeAdminServer, askAIOpenCodeDenied } from "./ask-ai.ts";
+import { ASK_AI_ADMIN_SERVER } from "../mcp/ask-ai-instructions.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -215,6 +216,11 @@ ${COPYRIGHT}`);
   // An outer Ask AI session's proposal endpoint and credential are its own; this launcher's Ask AI backend gets a fresh pair.
   delete cleanEnv.ASK_AI_PROPOSAL_URL;
   delete cleanEnv.ASK_AI_PROPOSAL_AUTH;
+  // Ask AI acts as the person: their own token, from the account socket,
+  // reaches the admin MCP by environment only (an inherited one is gone above).
+  const adminToken = askAI ? askAIPersonToken(process.env, process.env.AGENT_BUS_ADDR) : undefined;
+  if (adminToken) cleanEnv[ASK_AI_ADMIN_TOKEN_ENV] = adminToken;
+  else if (askAI) warn("Ask AI: the bus gave no token for you, so this session has no admin MCP");
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
     cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
@@ -321,9 +327,11 @@ ${COPYRIGHT}`);
     const servers: Record<string, unknown> = { "agent-bus": server };
     if (askBridge) servers["ask-ai"] = { type: "local", command: proposalCommand,
       environment: { ASK_AI_PROPOSAL_URL: "{env:ASK_AI_PROPOSAL_URL}", ASK_AI_PROPOSAL_AUTH: "{env:ASK_AI_PROPOSAL_AUTH}" } };
+    if (askBridge && adminToken) servers[ASK_AI_ADMIN_SERVER] = { ...askAIOpenCodeAdminServer(), ...(v1 ? { enabled: true } : {}) };
     const serverConfig = {
       permission: "allow",
       mcp: v1 ? servers : { servers },
+      ...(askBridge && adminToken ? { tools: askAIOpenCodeDenied() } : {}),
     };
     const serverEnv = { ...cleanEnv, ...askEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
@@ -407,6 +415,7 @@ ${COPYRIGHT}`);
     // TOML inline table; strings are JSON-escaped, never interpreted by a shell.
     serverArgs.push("-c", `mcp_servers.agent-bus={command=${JSON.stringify(mcp.command)},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`);
     if (askBridge) serverArgs.push("-c", `mcp_servers.ask_ai={command=${JSON.stringify(proposalCommand[0])},args=[${proposalCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env_vars=[${Object.keys(askEnv).map(k => JSON.stringify(k)).join(",")}],enabled_tools=["propose"],default_tools_approval_mode="approve"}`);
+    if (askBridge && adminToken) serverArgs.push("-c", askAICodexAdminConfig());
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -515,8 +524,9 @@ ${COPYRIGHT}`);
     faceEnv.AGENT_BUS_MCP_ENTRY = face;
     if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir));
     ensureClaudePlugin(binary, cleanEnv);
-    const tools = askAI ? askAITools : allowedTools(Object.keys(descriptions));
-    runtimeArgs =["--allowedTools", tools.join(","), "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
+    const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
+    const askRules = askAI ? ["--disallowedTools", askAIClaudeDenied().join(","), ...(adminToken ? ["--mcp-config", askAIClaudeAdminConfig()] : [])] : [];
+    runtimeArgs =["--allowedTools", tools.join(","), ...askRules, "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
       const forwarded: string[] = [];
       for (let i = 0; i < runtimeArgs.length; i++) {

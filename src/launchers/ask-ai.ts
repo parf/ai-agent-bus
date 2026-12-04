@@ -3,7 +3,8 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { ASK_AI_ADMIN_SERVER, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { aiOffered, capabilities } from "../web/capability-list.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 
 // An Ask AI start (Plans/R1.1/TODO.md T-78): the person's runner hands the
@@ -75,6 +76,69 @@ export function askAIFace(bridge: string, compiled: boolean, launchers: string):
 
 /** The bridge channel's tools: a detached session has nobody to answer a permission prompt. */
 export const askAITools = ["reply", "propose"].map(n => CLAUDE_TOOL_PREFIX + n);
+
+/** The admin MCP an Ask AI session reaches as the person (docs/admin-mcp.md). */
+export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
+/** The environment variable that carries the person's own token to the runtime, never its argv or a file. */
+export const ASK_AI_ADMIN_TOKEN_ENV = "AGENT_BUS_ADMIN_TOKEN";
+
+// The admin MCP's tools, by its own naming: a destructive one, or one that
+// shows a credential, is denied in the session; every other one runs unasked.
+const offered = capabilities.filter(aiOffered);
+const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive || c.id === "credential.issue";
+export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.id.replace(/\./g, "_"));
+export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
+
+/** CLI verbs that only read, run as the person without a prompt. */
+export const ASK_AI_CLI_READS = ["ls", "status", "help", "logs", "holders"];
+/** CLI verbs that can remove, stop, deactivate, transfer or rotate: denied, as the destructive tools are. */
+export const ASK_AI_CLI_DENIED = ["unregister", "stop", "manage", "token", "call", "enrol"];
+
+const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
+const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
+
+/** Claude's Ask AI rules, by flag: the channel and the safe admin tools and reads allowed, the rest denied. */
+export function askAIClaudeAllowed(): string[] {
+  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...ASK_AI_CLI_READS.map(personCLI)];
+}
+export function askAIClaudeDenied(): string[] {
+  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(personCLI), "Bash(agent-bus:*)"];
+}
+
+/** Claude's inline admin MCP: the header names the variable, which Claude expands; no file holds it. */
+export function askAIClaudeAdminConfig(): string {
+  return JSON.stringify({ mcpServers: { [ASK_AI_ADMIN_SERVER]: {
+    type: "http", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer \${${ASK_AI_ADMIN_TOKEN_ENV}}` },
+  } } });
+}
+
+/** Codex's admin MCP, one -c override: the token by variable name, the denied tools disabled. */
+export function askAICodexAdminConfig(): string {
+  return `mcp_servers.${ASK_AI_ADMIN_SERVER}={url=${JSON.stringify(ASK_AI_ADMIN_URL)},bearer_token_env_var=${JSON.stringify(ASK_AI_ADMIN_TOKEN_ENV)},disabled_tools=[${askAIAdminDenied.map(t => JSON.stringify(t)).join(",")}],default_tools_approval_mode="approve"}`;
+}
+
+/** OpenCode's admin MCP entry: OpenCode expands {env:…} in the header. */
+export function askAIOpenCodeAdminServer(): Record<string, unknown> {
+  return { type: "remote", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer {env:${ASK_AI_ADMIN_TOKEN_ENV}}` } };
+}
+/** OpenCode names a server's tool <server>_<tool>; the denied ones are switched off. */
+export function askAIOpenCodeDenied(): Record<string, false> {
+  return Object.fromEntries(askAIAdminDenied.map(t => [`${ASK_AI_ADMIN_SERVER}_${t}`, false]));
+}
+
+/**
+ * The person's own token, from the account socket the runner gave this
+ * launcher, with no session identity in the way. It never expires; `token`
+ * returns the existing one. Undefined when the bus refuses or is silent.
+ */
+export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefined): string | undefined {
+  if (!addr) return undefined;
+  const clean: NodeJS.ProcessEnv = { ...env, AGENT_BUS_ADDR: addr };
+  delete clean.AGENT_BUS_TOKEN; delete clean.AGENT_BUS_SESSION_FILE; delete clean.AGENT_BUS_NAME;
+  const r = spawnSync("agent-bus", ["token"], { env: clean, encoding: "utf8", timeout: 6000 });
+  const token = r.status === 0 ? r.stdout.trim() : "";
+  return token && !/\s/.test(token) ? token : undefined;
+}
 
 /** The command that serves the proposal tool to Codex or OpenCode, from a release or a checkout. */
 export function askAIProposalCommand(compiled: boolean, executable: string, launchers: string): string[] {
