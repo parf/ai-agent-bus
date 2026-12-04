@@ -18,14 +18,14 @@ export const ASK_AI_DESTRUCTIVE: AskAIDestructive[] = [
   { id: "record.deactivate", what: "deactivate a record", link: "/record-deactivate?name=<name>" },
   { id: "record.transfer", what: "transfer a record to another owner", link: "/record-danger?name=<name>" },
   { id: "record.remove", what: "remove a record", link: "/record-danger?name=<name>" },
-  { id: "user.replace-key", what: "replace a user's SSH key", link: "/user/edit?name=<user>" },
+  { id: "user.replace-key", what: "replace a user's SSH key", link: "/user?name=<user>" },
   { id: "user.deactivate", what: "deactivate a user", link: "/user-deactivate?name=<user>" },
   { id: "credential.remove", what: "remove a user's credential", link: "/credential-remove?name=<user>" },
   { id: "credential.rotate", what: "rotate a token", command: "agent-bus token <name> --rotate" },
-  { id: "group.transfer", what: "transfer a group", link: "/group/edit?name=<group>" },
+  { id: "group.transfer", what: "transfer a group", link: "/record-danger?name=<group>" },
   { id: "mount.remove", what: "remove a mount", command: "agent-bus unregister <name>" },
-  { id: "agent.stop", what: "stop a runner's agent", link: "/runner?name=<runner>&key=<agent>&danger=open" },
-  { id: "agent.disable", what: "disable a runner's agent", link: "/runner?name=<runner>&key=<agent>&danger=open" },
+  { id: "agent.stop", what: "stop a runner's agent", link: "/runner-settings?name=<runner>&key=<agent>&danger=open" },
+  { id: "agent.disable", what: "disable a runner's agent", link: "/runner-settings?name=<runner>&key=<agent>&danger=open" },
   { id: "instance.delete", what: "delete an agent instance", link: "/runner-instance-delete?name=<runner>&key=<agent>/<instance>" },
 ];
 
