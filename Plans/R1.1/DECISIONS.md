@@ -35,6 +35,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD216 Admin MCP capability inventories (Q441) | [How drift is caught](admin-mcp.md#how-drift-is-caught) | Owner, 2026-12-03 |
 | RD217 Admin MCP handling of Secrets and issued tokens (Q442) | [Secrets and tokens](admin-mcp.md#secrets-and-tokens) | Owner, 2026-12-03 |
 | RD218 Ask AI CLI fallback (Q443) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
+| RD219 Ask AI may register agents (Q451) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
 
 ## Open
 
