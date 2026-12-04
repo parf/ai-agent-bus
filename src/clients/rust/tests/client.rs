@@ -55,6 +55,22 @@ impl Fixture {
             .push_back(msg);
         self.notify.notify_waiters();
     }
+
+    async fn wait_for_unfiltered_read(&self, after: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if self.consume_filters.lock().unwrap()[after..]
+                    .iter()
+                    .any(|filter| !filter.contains_key("tag"))
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the fixture did not see an unfiltered read");
+    }
 }
 async fn status() -> Json<Value> {
     Json(json!({"you":"#worker"}))
@@ -75,8 +91,11 @@ async fn secret(State(s): State<Arc<Fixture>>) -> Response {
     }
 }
 async fn send(State(s): State<Arc<Fixture>>, Json(mut v): Json<Value>) -> Json<Value> {
-    s.sent.lock().unwrap().push(v.clone());
-    v["message_id"] = json!(format!("m{}", s.sent.lock().unwrap().len()));
+    {
+        let mut sent = s.sent.lock().unwrap();
+        v["message_id"] = json!(format!("m{}", sent.len() + 1));
+        sent.push(v.clone());
+    }
     v["from"] = json!("#worker");
     if v["to"] == "#echo" {
         let reply = v.get("reply_to");
@@ -625,19 +644,7 @@ async fn late_call_answers_never_become_new_work() {
     // Wait for the old filtered poll to finish: its late result can otherwise
     // be discarded by the vanished waiter before serving sees the response.
     let intake_count = s.consume_filters.lock().unwrap().len();
-    tokio::time::timeout(Duration::from_secs(1), async {
-        loop {
-            let unfiltered = s.consume_filters.lock().unwrap()[intake_count..]
-                .iter()
-                .any(|filter| !filter.contains_key("tag"));
-            if unfiltered {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    })
-    .await
-    .unwrap();
+    s.wait_for_unfiltered_read(intake_count).await;
     for re in [None, Some("old-original")] {
         let mut answer = json!({"message_id":"late","from":"#never","to":"#worker","topic":sent["topic"],"tag":sent["tag"],"body":"late answer"});
         if let Some(re) = re {
@@ -771,22 +778,31 @@ async fn node_identity_is_separate_from_authenticated_caller() {
 /// what the reply handler and the request handler saw and every response the Bus sent after the call.
 async fn serve_answers(with_reply: bool) -> (Vec<String>, Vec<String>, Vec<Value>) {
     let (bus, s) = fixture().await;
-    let timed_out = bus
-        .call(
+    let acknowledged = Arc::new(Notify::new());
+    {
+        let signal = acknowledged.clone();
+        let call = bus.call(
             "#ack-only",
             "never answered",
             CallOptions {
-                timeout: Duration::from_millis(100),
+                timeout: Duration::from_secs(5),
+                on_ack: Some(Arc::new(move |_| signal.notify_one())),
                 ..Default::default()
             },
-        )
-        .await;
-    assert!(timed_out.is_err());
+        );
+        tokio::pin!(call);
+        tokio::select! {
+            outcome = &mut call => panic!("call finished before the fixture ACK: {outcome:?}"),
+            () = acknowledged.notified() => {}
+        }
+        // Drop the acknowledged call. Its in-flight filtered poll may still finish.
+    }
     let call = s.sent.lock().unwrap().last().unwrap().clone();
+    let request_id = call["message_id"]
+        .as_str()
+        .expect("the fixture did not record the accepted request ID");
     let before = s.sent.lock().unwrap().len();
-    s.push("#worker", json!({"message_id":"answer","from":"#other","to":"#worker","topic":"long","tag":"q1","body":"deferred","re":"asked"}));
-    s.push("#worker", json!({"message_id":"late","from":"#ack-only","to":"#worker","topic":call["topic"],"tag":call["tag"],"body":"late","re":call["message_id"]}));
-    s.push("#worker", request("work", "w"));
+    let intake_count = s.consume_filters.lock().unwrap().len();
     let replies = Arc::new(Mutex::new(Vec::<String>::new()));
     let handled = Arc::new(Mutex::new(Vec::<String>::new()));
     let on_reply: Option<ReplyHandler> = if with_reply {
@@ -822,6 +838,11 @@ async fn serve_answers(with_reply: bool) -> (Vec<String>, Vec<String>, Vec<Value
         .await
         .unwrap()
     });
+    // An unfiltered read proves the vanished call's filtered poll has retired.
+    s.wait_for_unfiltered_read(intake_count).await;
+    s.push("#worker", json!({"message_id":"answer","from":"#other","to":"#worker","topic":"long","tag":"q1","body":"deferred","re":"asked"}));
+    s.push("#worker", json!({"message_id":"late","from":"#ack-only","to":"#worker","topic":call["topic"],"tag":call["tag"],"body":"late","re":request_id}));
+    s.push("#worker", request("work", "w"));
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if s.sent.lock().unwrap()[before..].iter().any(|v| v["receipt"] == "done") {
@@ -832,7 +853,6 @@ async fn serve_answers(with_reply: bool) -> (Vec<String>, Vec<String>, Vec<Value
     })
     .await
     .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
     cancel.cancel();
     server.await.unwrap();
     let sent = s.sent.lock().unwrap()[before..].to_vec();
