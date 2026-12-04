@@ -77,7 +77,7 @@ func TestCheckoutBuildDoesNotFollowLauncherSymlinks(t *testing.T) {
 			}
 			cmd := exec.Command("bash", filepath.Join(src, "build.sh"))
 			out, err := cmd.CombinedOutput()
-			if err == nil || !bytes.Contains(out, []byte("the Ask AI launcher must be inside this checkout")) {
+			if err == nil || !bytes.Contains(out, []byte("checkout trust: refusing a symbolic link")) {
 				t.Fatalf("the build did not refuse the launcher link: %v, %s", err, out)
 			}
 			checkBuildMode(t, filepath.Dir(outside), filepath.Base(outside), want)
@@ -211,6 +211,11 @@ func buildModeFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	writeBuildFixture(t, filepath.Join(src, "build.sh"), build, 0600)
+	helper, err := os.ReadFile("../../checkout-trust.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBuildFixture(t, filepath.Join(src, "checkout-trust.sh"), helper, 0600)
 	writeBuildFixture(t, filepath.Join(src, "go.mod"), []byte("module buildmode.test\n"), 0600)
 	for _, name := range []string{"agent-bus", "agent-busd"} {
 		writeBuildFixture(t, filepath.Join(src, "cmd", name, "main.go"), []byte("package main\nfunc main() {}\n"), 0600)

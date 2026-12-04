@@ -5,15 +5,9 @@ cd "$(dirname "$0")"
 # Build outputs are public code and data. Keep the caller's mask outside this script.
 umask 022
 out=${1:-.}
-# Ask AI runs the checkout by canonical paths. A shared checkout often
-# inherits group write; normalize the directories and the executable source
-# the runner checks.
+# An in-place development build and the Git hooks normalize the same paths.
 if [ "$out" = . ] && [ -e ../.git ]; then
-    if [ -L launchers ] || [ -L launchers/launcher.ts ]; then
-        echo "build: the Ask AI launcher must be inside this checkout" >&2
-        exit 1
-    fi
-    chmod g-w .. . launchers launchers/launcher.ts
+    sh ./checkout-trust.sh ..
 fi
 # Create public output directories without inheriting setgid from a shared
 # parent. Existing parents belong to the caller.

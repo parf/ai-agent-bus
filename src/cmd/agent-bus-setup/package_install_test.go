@@ -395,6 +395,22 @@ func TestIncomingBundleRequiresTheCurrentManifestInventory(t *testing.T) {
 	}
 }
 
+func TestReleaseRequiresExecutableChannelButOlderRollbackDoesNot(t *testing.T) {
+	const name = "agent-bus-mcp"
+	root := fixtureBundle(t, "channel-mode")
+	if err := os.Chmod(filepath.Join(root, name), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), "artifact "+name+" is not executable") {
+		t.Fatalf("incoming release with a non-executable channel: %v", err)
+	}
+	names := slices.DeleteFunc(slices.Clone(bundleFiles), func(file string) bool { return file == name })
+	root = fixtureBundleInventory(t, "0.5.68", "old-without-channel", names)
+	if _, err := validateBundle(root, "0.5.68", true); err != nil {
+		t.Fatalf("rollback of a release that predates the wrapper: %v", err)
+	}
+}
+
 func TestBundleRejectsDamagedAndNonExecutableArtifacts(t *testing.T) {
 	root := fixtureBundle(t, "damage")
 	if err := os.WriteFile(filepath.Join(root, "agent-bus-ts"), []byte("changed"), 0o755); err != nil {

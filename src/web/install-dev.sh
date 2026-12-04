@@ -19,6 +19,16 @@ if [ "${1:-}" = --remove ]; then
   exit 0
 fi
 
+# The hooks belong to the checkout owner. Never install them as a root Git job.
+checkout=$(cd "$here/../.." && pwd -P)
+if [ -d "$checkout/.git" ] && [ ! -L "$checkout/.git" ]; then
+  if runuser -u "$(stat -c %U -- "$checkout")" -- /bin/sh "$checkout/src/checkout-trust.sh" --install "$checkout"; then
+    echo "web install: Ask AI Git hooks installed with .git, .git/hooks and .git/config protected"
+  else
+    echo "web install: could not install this checkout's Ask AI Git hooks" >&2
+  fi
+fi
+
 [ -x /usr/bin/bun ] || { echo "the unit runs /usr/bin/bun; install bun there" >&2; exit 1; }
 # Its home is its code: it owns nothing and writes nowhere.
 if id agent-bus-web >/dev/null 2>&1; then

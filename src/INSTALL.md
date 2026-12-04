@@ -103,7 +103,7 @@ agent-bus call '#hi' --wait 10s ping
 
 - Development needs git, Go with gcc, and Bun at `/usr/bin/bun`.
 - Keep the checkout outside `/home`: the daemon's account cannot see a home directory.
-- The in-place build clears group write on the checkout root, `src`, `src/launchers`, and `src/launchers/launcher.ts`, which the Ask AI runner checks.
+- The in-place build clears group and other write on the checkout's launcher trust paths. The development Web Face installer sets up Git hooks in the main checkout to keep those paths safe after merges, checkouts and rewrites.
 
 #### Install
 
