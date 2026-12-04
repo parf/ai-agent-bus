@@ -1,6 +1,10 @@
 // What every Ask AI runtime is told: Claude through its channel's
 // instructions, Codex and OpenCode ahead of each question.
 
+/** ab_call's default wait as the person (mcp/person.ts): an agent driven by an AI can take a minute,
+ *  and the panel ends a turn at 90s (src/internal/askai/controller.go), so this leaves the turn's own steps room. */
+export const PERSON_CALL_WAIT = "75s";
+
 /** The command prefix that runs the agent-bus CLI as the signed-in person, not as the session's own agent. */
 export const ASK_AI_PERSON_CLI = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
 
@@ -57,7 +61,8 @@ export const ASK_AI_INSTRUCTIONS = [
   "Answer in the person's voice, for example \"As parf I see these agents: …\", using their name from `status` or the identity tool.",
   // RD227: messaging as the person, never to a runner.
   `Message any agent as the person when asked: to ask #mx/ceo for its status, call ab_call on the ${ASK_AI_CLIENT_SERVER} MCP with to \`#mx/ceo\` and text \`status\`, ` +
-    `or run \`${ASK_AI_PERSON_CLI} call '#mx/ceo' status\`; send, call and reply the same way.`,
+    `or run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
+    `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s.`,
   "Never message a runner (#runner/…): a runner verb can stop, disable or delete its agents. Give the Web Face link or the exact `agent-bus` command for the person's own terminal instead, and the same for `publish` or a schedule that sends.",
   ...TAIL,
 ].join(" ");

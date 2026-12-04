@@ -826,7 +826,8 @@ test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's doe
   // Claude messages as the person, never a runner (RD227); Codex and OpenCode, with no bus tools, give the command.
   expect(native).toContain("Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).not.toContain("Send no message here");
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call '#mx/ceo' status\``);
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("Never message a runner (#runner/…)");
   for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) expect(text).toContain("Issue no token here");
 });

@@ -26,7 +26,7 @@ import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
-import { PERSON_ENV, PERSON_INSTRUCTIONS, personOffers, personRefusal, personTargetRefusal } from "./person.ts";
+import { PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personOffers, personRefusal, personTargetRefusal } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -417,7 +417,10 @@ const server = new Server(
   },
 );
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? tools.filter((t) => personOffers(t.name)) : tools }));
+// Person mode says its own ab_call default.
+const personTool = (t: (typeof tools)[number]) => t.name !== "ab_call" ? t : { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties,
+  wait: { type: "string", description: `how long to wait for the answer, e.g. 30s (default ${PERSON_CALL_WAIT}, max ${CALL_MAX})` } } } };
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? tools.filter((t) => personOffers(t.name)).map(personTool) : tools }));
 
 if (!person) {
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
@@ -476,7 +479,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // for its caller only when both are set.
         const ask = askOf(args);
         const to = need(args, "to"), body = ask ? "" : need(args, "text");
-        const wait = maybe(args, "wait") ?? CALL_WAIT;
+        const wait = maybe(args, "wait") ?? (person ? PERSON_CALL_WAIT : CALL_WAIT);
         const ms = callWait(wait);
         const topic = maybe(args, "topic") ?? (ask ? `ask-${ask}` : "call"), tag = `call-${randomUUID()}`;
         const route = `topic ${topic}, tag ${tag}`;

@@ -5,6 +5,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isRunner } from "../web/agent-call.ts";
+import { PERSON_CALL_WAIT } from "./ask-ai-instructions.ts";
 import { accountName, BusError, clientSocket, socketDirs } from "./bus.ts";
 
 /** The switch the Ask AI launcher sets; refused beside any other identity. */
@@ -28,6 +29,8 @@ export const PERSON_TOOLS: Record<string, "offered" | "refused"> = {
 };
 
 export const personOffers = (tool: string) => PERSON_TOOLS[tool] === "offered";
+
+export { PERSON_CALL_WAIT };
 
 /**
  * Why person mode may not message target, or undefined: a runner, by the

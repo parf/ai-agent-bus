@@ -4,7 +4,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { accountName } from "./bus.ts";
-import { PERSON_TOOLS, personOffers, personRefusal, personSocketRefusal } from "./person.ts";
+import { PERSON_CALL_WAIT, PERSON_TOOLS, personOffers, personRefusal, personSocketRefusal } from "./person.ts";
 
 // Ask AI's client MCP: the face as the person, on the account's own socket,
 // with only the tools that read or change as them (T-78).
@@ -81,7 +81,7 @@ async function personFace(env: Record<string, string> = {}) {
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "agent-bus"), { mode: 0o700 });
   const seen: { path: string; auth: string | null }[] = [];
-  const sent: { to: string; reply_to?: { name: string } }[] = [];
+  const sent: { to: string; wait?: string; reply_to?: { name: string } }[] = [];
   // The login's runtime directory: the face finds the account's socket there as the CLI does.
   const socket = join(dir, "agent-bus", `user-${account}.sock`);
   const daemon = Bun.serve({ unix: socket, fetch: async (req) => {
@@ -98,7 +98,7 @@ async function personFace(env: Record<string, string> = {}) {
       return Response.json({ error: "not_found", message: `no such name: ${name}` }, { status: 404 });
     }
     if (url.pathname === "/send") {
-      const body = await req.json() as { to: string; reply_to?: { name: string } };
+      const body = await req.json() as { to: string; wait?: string; reply_to?: { name: string } };
       sent.push(body);
       return Response.json({ message_id: `m${sent.length}`, to: body.to });
     }
@@ -161,8 +161,10 @@ test("the person-mode face messages any agent as the account, and refuses a runn
   const call = await client.callTool({ name: "ab_call", arguments: { to: "#helper@test", text: "status?" } }) as Result;
   expect(call.isError).toBeFalsy();
   expect(call.content[0]!.text).toContain("pong");
-  // The answer comes back on the account's own route, not a session's.
-  expect(sent[0]).toMatchObject({ to: "#helper@test", reply_to: { name: account } });
+  // The answer comes back on the account's own route, not a session's, and the call waits a minute and more for an AI's answer.
+  expect(sent[0]).toMatchObject({ to: "#helper@test", wait: "75000ms", reply_to: { name: account } });
+  const listed = (await client.listTools()).tools.find(t => t.name === "ab_call")!;
+  expect((listed.inputSchema.properties as Record<string, { description: string }>).wait!.description).toContain("default 75s");
   const reply = await client.callTool({ name: "ab_reply", arguments: { message_id: "r1", text: "thanks" } }) as Result;
   expect(reply.isError).toBeFalsy();
   expect((await client.callTool({ name: "ab_send", arguments: { to: "#helper@test", text: "fyi" } }) as Result).isError).toBeFalsy();
@@ -180,6 +182,14 @@ test("the person-mode face messages any agent as the account, and refuses a runn
   expect(back.isError).toBe(true);
   expect(back.content[0]!.text).toMatch(new RegExp(`^#runner/${account}-user@test is a runner`));
   expect(sent.map(s => s.to)).toEqual(["#helper@test", "#helper@test", "#helper@test", "#relay@test"]);
+});
+
+test("person mode's call wait leaves the panel's turn ten seconds and more", () => {
+  const turn = readFileSync(join(import.meta.dir, "../internal/askai/controller.go"), "utf8").match(/WithTimeout\(c\.ctx, (\d+)\*time\.Second\)/);
+  expect(turn).not.toBeNull();
+  const wait = Number(PERSON_CALL_WAIT.replace(/s$/, ""));
+  expect(wait).toBeGreaterThanOrEqual(60);
+  expect(wait + 10).toBeLessThanOrEqual(Number(turn![1]));
 });
 
 test("the switch beside any other identity or a push stops the face before it serves", () => {
