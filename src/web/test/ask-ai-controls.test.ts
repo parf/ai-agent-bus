@@ -1,8 +1,55 @@
 import { expect, test } from "bun:test";
-import { askAIControls } from "../client/ask-ai-controls.ts";
+import { askAIControls, askAIOpensOn, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
-test("a failed start offers Reset as its only recovery, and no other state offers more than a ready one", () => {
-  expect(askAIControls("ready")).toEqual(["reset", "compact"]);
+test("Start again shows only when the session has failed or stopped; a running one offers Compact alone", () => {
+  expect(askAIControls("ready")).toEqual(["compact"]);
+  expect(askAIControls("ready")).not.toContain("reset");
+  // A stop or a lapse reports the session as failed, with the stop's reason.
   expect(askAIControls("failed")).toEqual(["reset"]);
   for (const state of ["starting", "disabled", undefined]) expect(askAIControls(state)).toEqual([]);
+});
+
+test("Ctrl+Enter sends, Cmd+Enter too on macOS, and plain Enter stays a newline", () => {
+  const key = (k: string, ctrlKey = false, metaKey = false, isComposing = false) => ({ key: k, ctrlKey, metaKey, isComposing });
+  for (const mac of [false, true]) {
+    expect(askAISendsOn(key("Enter", true), mac)).toBe(true);
+    expect(askAISendsOn(key("Enter"), mac)).toBe(false);
+    expect(askAISendsOn(key("a", true), mac)).toBe(false);
+    expect(askAISendsOn(key("Enter", true, false, true), mac)).toBe(false);
+  }
+  expect(askAISendsOn(key("Enter", false, true), true)).toBe(true);
+  expect(askAISendsOn(key("Enter", false, true), false)).toBe(false);
+});
+
+test("the a key opens Ask AI only alone, outside a field, and not as the end of a g chord", () => {
+  const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) =>
+    ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  expect(askAIOpensOn(key("a"), false, false)).toBe(true);
+  // Focus in an input, textarea, select or contenteditable.
+  expect(askAIOpensOn(key("a"), true, false)).toBe(false);
+  for (const mod of ["ctrlKey", "metaKey", "altKey", "shiftKey"] as const) expect(askAIOpensOn(key("a", { [mod]: true }), false, false)).toBe(false);
+  // `g a` stays the navigation chord.
+  expect(askAIOpensOn(key("a"), false, true)).toBe(false);
+  for (const other of ["A", "b", "Enter", "Escape"]) expect(askAIOpensOn(key(other), false, false)).toBe(false);
+});
+
+test("the question box takes text only while the session is ready", () => {
+  expect(askAITakesQuestions("ready")).toBe(true);
+  for (const state of ["starting", "failed", "disabled", undefined]) expect(askAITakesQuestions(state)).toBe(false);
+});
+
+test("the thread runs oldest first, shows Working until the answer, and marks where a new session began", () => {
+  const job = (session: string, question: string, state: string, message?: string) => ({ session, question, state, message });
+  expect(askAIThread([])).toEqual([]);
+  expect(askAIThread([
+    job("s1", "first", "answer", "one"),
+    job("s1", "second", "failed", "not delivered"),
+    job("s2", "third", "accepted"),
+  ])).toEqual([
+    { who: "You", text: "first" }, { who: "Ask AI", text: "one" },
+    { who: "You", text: "second" }, { who: "Ask AI", text: "not delivered" },
+    { who: "", text: "New session" },
+    { who: "You", text: "third" }, { who: "Ask AI", text: "Working…" },
+  ]);
+  expect(askAIThread([{ ...job("s1", "q", "progress"), preview: "so far" }]).at(-1)).toEqual({ who: "Ask AI", text: "so far\n\nWorking…" });
 });

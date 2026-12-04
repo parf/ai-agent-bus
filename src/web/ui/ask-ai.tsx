@@ -2,31 +2,36 @@ import { h } from "../jsx.ts";
 import { Icon } from "./kit.tsx";
 
 export const AskAIButton = () => <button type="button" class="btn btn-primary ask-ai-open" data-ask-ai-open
-  aria-haspopup="dialog" aria-controls="ask-ai"><Icon name="sparkles" />Ask AI</button>;
+  aria-haspopup="dialog" aria-controls="ask-ai" title="Ask AI (a)"><Icon name="sparkles" />Ask AI</button>;
 
+// One scrolling thread with the question box under it. The help is the
+// thread's first message and scrolls away with it; (i) brings it back.
 export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelledby="ask-ai-title">
   <div class="ask-ai-heading">
     <h2 id="ask-ai-title">Ask AI</h2>
-    <form method="dialog">
-      <button type="submit" class="icon-btn" aria-label="Close Ask AI"><Icon name="x" /></button>
-    </form>
+    <div class="ask-ai-heading-buttons">
+      <button type="button" class="icon-btn" data-ask-ai-help aria-label="Show help and examples" title="Help and examples">(i)</button>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" aria-label="Close Ask AI" title="Close (Esc)"><Icon name="x" /></button>
+      </form>
+    </div>
   </div>
-  <p>I can explain the current page and answer questions about AgentBus setup.</p>
-  <ul><li>Explain this page.</li><li>Why is this agent stopped?</li><li>How do I configure Telegram?</li></ul>
+  <div class="ask-ai-messages" data-ask-ai-messages>
+    <section class="ask-ai-msg ask-ai-help" data-ask-ai-help-message>
+      <strong>Ask AI</strong>
+      <p>I can explain the current page and answer questions about AgentBus setup.</p>
+      <ul><li>Explain this page.</li><li>Why is this agent stopped?</li><li>How do I configure Telegram?</li></ul>
+      <p>The same session in a terminal on the runner host: <code>agent-bus cli</code></p>
+      <button type="button" class="btn btn-ghost" data-ask-ai-control="compact" hidden>Compact</button>
+    </section>
+    <div data-ask-ai-thread aria-live="polite"></div>
+    <div data-ask-ai-proposal aria-live="polite"></div>
+    <p data-ask-ai-proposal-result role="status" hidden></p>
+  </div>
   <p class="ask-ai-status" data-ask-ai-health hidden></p>
-  <div class="ask-ai-controls" data-ask-ai-controls hidden>
-    <button type="button" class="btn btn-ghost" data-ask-ai-control="reset">New conversation</button>
-    <button type="button" class="btn btn-ghost" data-ask-ai-control="compact">Compact</button>
-  </div>
   <p class="ask-ai-status" data-ask-ai-status role="status"></p>
+  <button type="button" class="btn btn-ghost ask-ai-restart" data-ask-ai-control="reset" hidden>Start again</button>
   <p class="ask-ai-status" data-ask-ai-stream-status role="status" hidden></p>
-  <details data-ask-ai-audit-panel hidden>
-    <summary>Recent questions</summary>
-    <ul data-ask-ai-audit></ul>
-  </details>
-  <div class="ask-ai-messages" data-ask-ai-messages aria-live="polite"></div>
-  <div data-ask-ai-proposal aria-live="polite"></div>
-  <p data-ask-ai-proposal-result role="status" hidden></p>
   <template data-ask-ai-proposal-template>
     <section class="card ask-ai-proposal" aria-label="Proposed change">
       <p><strong data-ask-ai-proposal-title></strong> · <code data-ask-ai-proposal-target></code></p>
@@ -37,11 +42,11 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
       </div>
     </section>
   </template>
-  <form method="post" action="/ask-ai" data-ask-ai-form hidden>
-    <p>To attach from the runner host, use <code>agent-bus cli</code>.</p>
-    <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>
-    <label for="ask-ai-prompt">Your question</label>
-    <textarea id="ask-ai-prompt" name="prompt" rows="3" required maxlength="4000"></textarea>
-    <button type="submit" class="btn btn-primary" data-ask-ai-send>Send</button>
+  <form method="post" action="/ask-ai" data-ask-ai-form>
+    <textarea id="ask-ai-prompt" name="prompt" rows="3" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>
+    <div class="ask-ai-send-row">
+      <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>
+      <button type="submit" class="btn btn-primary" data-ask-ai-send title="Send (Ctrl+Enter, or ⌘+Enter on a Mac)" disabled>Send</button>
+    </div>
   </form>
 </dialog>;

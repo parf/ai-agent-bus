@@ -1,4 +1,5 @@
 import { initAskAI } from "./ask-ai.ts";
+import { askAIOpensOn } from "./ask-ai-controls.ts";
 import { rowsFor } from "../textarea.ts";
 import { normalizeTags } from "../tags.ts";
 // The browser side: icons, theme, sidebar, palette, shortcuts, copy, charts.
@@ -211,6 +212,8 @@ function initShortcuts() {
   document.addEventListener("keydown", e => {
     const typing = (e.target as Element).closest("input, textarea, select, [contenteditable]");
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); return; }
+    const ask = $<HTMLButtonElement>("[data-ask-ai-open]");
+    if (ask && askAIOpensOn(e, !!typing, Date.now() - g < 1200)) { e.preventDefault(); ask.click(); return; }
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "/") { const s = $<HTMLInputElement>("input[type=search]"); if (s) { e.preventDefault(); s.focus(); } return; }
     if (e.key === "?") { showKeys(); return; }
@@ -228,7 +231,7 @@ function showKeys() {
   if (!d) {
     d = document.createElement("dialog");
     d.className = "keys palette";
-    const rows = [["⌘K / Ctrl-K", "Jump to anything"], ["/", "Search this list"], ["?", "These shortcuts"], ...$$<HTMLAnchorElement>(".side-link").map(a => [a.dataset.keys ?? "", a.textContent!.trim()])];
+    const rows = [["⌘K / Ctrl-K", "Jump to anything"], ["/", "Search this list"], ["?", "These shortcuts"], ...($("[data-ask-ai-open]") ? [["a", "Ask AI"]] : []), ...$$<HTMLAnchorElement>(".side-link").map(a => [a.dataset.keys ?? "", a.textContent!.trim()])];
     d.innerHTML = `<div class="palette-box"><h2>Keyboard shortcuts</h2><dl class="keylist">${rows.map(([k, v]) => `<div><dt>${k!.split(" ").map(x => `<kbd>${x}</kbd>`).join(" ")}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`;
     d.addEventListener("click", e => { if (e.target === d) d!.close(); });
     document.body.appendChild(d);

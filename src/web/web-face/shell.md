@@ -150,13 +150,17 @@ bar with the brand, the theme toggle and **Ask AI**. It has no sidebar.
 | Top bar | drawer button (narrow screens), the palette button `Jump to… ⌘K`, theme toggle, the account link (avatar and `{you}`, `aria-current=page` on `/account`) → `/account`, and a sign-out button in `<form method=post action=/signout class=who>` | `/status` `you` |
 
 **Ask AI** opens a right-side panel, or a bottom sheet on a narrow screen.
-Signed-out visitors get a sign-in link. The signed-in panel shows its greeting
-and example questions while the runner reports readiness. The panel accepts a
-question when its Claude session is ready and can include selected page text.
-The panel shows acknowledgement as soon as the question is accepted and
-then shows the whole answer or a plain-language delivery failure. The panel
-shows the runtime, sign-in state and idle timer. **New conversation** starts a
-fresh session. **Compact** requests that Claude compact the current context.
+The `a` key opens it from any page, outside a field and with no modifier; Esc closes it.
+Signed-out visitors get neither the button nor the panel. The panel is one scrolling thread with the
+question box under it. The thread's first message is the greeting, the example
+questions and the `agent-bus cli` line; it scrolls away, and **(i)** brings it back.
+Each question and its answer follow, oldest first, with a line where a new session began.
+The question box is always shown and takes text when the session is ready; it can include selected page text.
+The thread shows the question as soon as it is accepted, then the whole answer or a
+plain-language delivery failure. A line above the box
+shows the runtime, sign-in state and idle timer. **Start again**, shown only after a
+failure or stop, starts a fresh session. **Compact** requests that Claude compact the current context.
+Ctrl+Enter, or Cmd+Enter on macOS, sends the question.
 The panel shows the install or sign-in hint for a missing prerequisite.
 
 | # | Entry | Path | Mark | Keys |
@@ -178,7 +182,7 @@ The current section gets `aria-current=page`; a user inbox marks Queues, and a
 problem page marks none. While a page has the Personal filter on, the Agents,
 Services, Queues, PubSub, Resources and Groups entries keep `?tag=personal` and show a lock.
 `⌘K` / `Ctrl-K` opens the command palette, `/` focuses the page's search and
-`?` lists the shortcuts ([interactive features](../../../Plans/done/R0.8-MVP/web/README.md#interactive-features)).
+`a` opens Ask AI and `?` lists the shortcuts ([interactive features](../../../Plans/done/R0.8-MVP/web/README.md#interactive-features)).
 
 ### Footer
 

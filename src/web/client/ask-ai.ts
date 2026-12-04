@@ -1,5 +1,5 @@
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
-import { askAIControls } from "./ask-ai-controls.ts";
+import { askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
@@ -30,14 +30,13 @@ export function initAskAI() {
   const form = dialog.querySelector<HTMLFormElement>("[data-ask-ai-form]");
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
   const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");
-  const controls = dialog.querySelector<HTMLElement>("[data-ask-ai-controls]");
   const controlButtons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-ask-ai-control]")];
   const messages = dialog.querySelector<HTMLElement>("[data-ask-ai-messages]");
+  const thread = dialog.querySelector<HTMLElement>("[data-ask-ai-thread]");
+  const help = dialog.querySelector<HTMLElement>("[data-ask-ai-help-message]");
   const proposalRegion = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal]");
   const proposalTemplate = dialog.querySelector<HTMLTemplateElement>("[data-ask-ai-proposal-template]");
   const proposalResult = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal-result]");
-  const audit = dialog.querySelector<HTMLElement>("[data-ask-ai-audit]");
-  const auditPanel = dialog.querySelector<HTMLElement>("[data-ask-ai-audit-panel]");
   const streamStatus = dialog.querySelector<HTMLElement>("[data-ask-ai-stream-status]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
@@ -49,7 +48,6 @@ export function initAskAI() {
   let readiness: AbortController | undefined;
   let watching: AbortController | undefined;
   let jobs: AskAIJob[] = [];
-  let hideThrough = 0;
   let current: Reply | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
@@ -87,6 +85,11 @@ export function initAskAI() {
       control.addEventListener("click", () => void finishProposal(control.dataset.askAiProposalAction!, proposal.id));
     }
     proposalRegion.append(card);
+    toNewest();
+  }
+
+  function toNewest() {
+    if (messages) messages.scrollTop = messages.scrollHeight;
   }
 
   async function finishProposal(action: string, id: string) {
@@ -111,11 +114,8 @@ export function initAskAI() {
 
   function showReady(reply: Reply) {
     setHealth(reply);
-    const ready = reply.state === "ready";
-    showProposal(ready ? reply.proposal : undefined);
-    if (form) form.hidden = !ready;
+    showProposal(reply.state === "ready" ? reply.proposal : undefined);
     const offered = askAIControls(reply.state);
-    if (controls) controls.hidden = !offered.length;
     for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
     updateButtons();
   }
@@ -131,11 +131,14 @@ export function initAskAI() {
     void checkReadiness(action, reply => {
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
-        status.textContent = reply.message ?? (reply.state === "ready" ? "Ask AI is ready." : "Waiting for Ask AI to start…");
+        status.textContent = reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…");
       }
     }, readiness.signal);
   }
+  dialog.querySelector("[data-ask-ai-help]")?.addEventListener("click", () => help?.scrollIntoView({ block: "start" }));
   button.addEventListener("click", () => {
+    // The `a` key clicks this button, also while the panel is open.
+    if (dialog.open) return;
     selected = pageSelection() ?? selected;
     if (selectionLabel && includeSelection) {
       selectionLabel.hidden = !selected;
@@ -144,6 +147,7 @@ export function initAskAI() {
     dialog.showModal();
     observe("open");
     if (form) watchJobs();
+    toNewest();
     clock = setInterval(() => {
       if (current?.state === "ready" && !busy) observe("status", true);
     }, 15_000);
@@ -155,7 +159,7 @@ export function initAskAI() {
     clearInterval(clock);
     selected = undefined;
   });
-  if (!form || !status || !messages || !input || !send) return;
+  if (!form || !status || !messages || !thread || !input || !send) return;
 
   function watchJobs(id = "") {
     watching?.abort();
@@ -175,7 +179,13 @@ export function initAskAI() {
 
   function updateButtons() {
     const disabled = busy || jobPending();
-    if (send) send.disabled = disabled;
+    const asks = askAITakesQuestions(current?.state);
+    if (send) send.disabled = disabled || !asks;
+    if (input && input.disabled === asks) {
+      input.disabled = !asks;
+      // The box takes the focus when it opens for questions, unless the person is elsewhere in the panel's fields.
+      if (asks && dialog?.open && !dialog.querySelector("textarea:focus, input:focus")) input.focus();
+    }
     for (const control of controlButtons) control.disabled = disabled || !!current?.attached;
     for (const control of proposalRegion?.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]") ?? []) control.disabled = disabled;
   }
@@ -187,33 +197,20 @@ export function initAskAI() {
 
   function message(who: string, text: string) {
     const item = document.createElement("p");
-    const label = document.createElement("strong");
-    label.textContent = who;
-    item.append(label, document.createTextNode("\n" + text));
+    item.className = who ? "ask-ai-msg" : "ask-ai-msg ask-ai-status";
+    if (who) {
+      const label = document.createElement("strong");
+      label.textContent = who;
+      item.append(label, document.createTextNode("\n" + text));
+    } else item.textContent = text;
     return item;
   }
 
   function showJobs(updates: AskAIJob[]) {
     const hadPending = jobPending();
     jobs = mergeAskAIJobs(jobs, updates);
-    const chat = document.createDocumentFragment();
-    const recent = document.createDocumentFragment();
-    for (const job of jobs) {
-      const summary = document.createElement("li");
-      summary.textContent = job.owner + " · " + job.question;
-      recent.append(summary);
-      if (job.started <= hideThrough) continue;
-      chat.append(message("You", job.question));
-      const working = job.state === "progress" || job.state === "accepted";
-      const text = working
-        ? [job.preview, "Accepted by the runner. Ask AI is working…"].filter(Boolean).join("\n\n")
-        : [job.preview, job.message].filter(Boolean).join("\n\n");
-      chat.append(message("Ask AI", text));
-    }
-    messages?.replaceChildren(chat);
-    if (messages) messages.scrollTop = messages.scrollHeight;
-    audit?.replaceChildren(recent);
-    if (auditPanel) auditPanel.hidden = !jobs.length;
+    thread?.replaceChildren(...askAIThread(jobs).map(line => message(line.who, line.text)));
+    toNewest();
     updateButtons();
     if (hadPending && !jobPending() && dialog?.open) observe("status", true);
   }
@@ -223,7 +220,7 @@ export function initAskAI() {
       const action = control.dataset.askAiControl!;
       if (busy || jobPending() || !askAIControls(current?.state).includes(action)) return;
       setBusy(true);
-      status.textContent = action === "reset" ? "Starting a new conversation…" : "Requesting compaction…";
+      status.textContent = action === "reset" ? "Starting again…" : "Requesting compaction…";
       try {
         const reply = await request({ action });
         if (reply.state === "failed") {
@@ -233,8 +230,6 @@ export function initAskAI() {
         showReady(reply);
         status.textContent = reply.message ?? "Waiting for Ask AI to start…";
         if (action === "reset" && reply.state === "starting") {
-          hideThrough = jobs.at(-1)?.started ?? 0;
-          messages.replaceChildren();
           setBusy(false);
           if (dialog.open) observe("status");
         }
@@ -245,6 +240,13 @@ export function initAskAI() {
       }
     });
   }
+
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  input.addEventListener("keydown", event => {
+    if (!askAISendsOn(event, mac)) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
@@ -266,13 +268,13 @@ export function initAskAI() {
       if (reply.job) {
         showJobs([reply.job]);
         if (input.value.trim() === prompt) input.value = "";
-        status.textContent = "Ask AI is ready.";
+        status.textContent = "";
       } else {
-        status.textContent = reply.message ?? "The runner did not confirm the question. Check recent Ask AI jobs for its result.";
+        status.textContent = reply.message ?? "The runner did not confirm the question. Reopen Ask AI to see its result.";
         if (reply.state === "disabled") showReady(reply);
       }
     } catch {
-      status.textContent = "The runner did not confirm the question. Check recent Ask AI jobs for its result.";
+      status.textContent = "The runner did not confirm the question. Reopen Ask AI to see its result.";
     } finally {
       setBusy(false);
       if (dialog.open && current?.state === "ready") observe("status", true);
