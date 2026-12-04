@@ -97,17 +97,17 @@ Ask AI in the Web Face starts only when the face serves TLS or listens on loopba
 - `ab-claude` loads its [channel plugin](../06-launchers.md#claude-channel-plugin), so the same channel policy applies.
 - The session lives on a lease as long as a web sign-in's idle timeout
   ([signing in](../05-discovery.md#signing-in)).
-  - Opening the panel, asking, and the session controls renew it. Checking status or recent questions does not.
+  - Opening the panel, asking, and the session controls renew it. Checking status or reading the thread does not.
   - A panel following an answer and an attached terminal hold it. It runs again from when they stop.
   - When it lapses, or you sign out of the Web Face, the session stops. A question still in flight is marked interrupted.
 - **Start again** appears only when the session has failed or stopped, beside the reason. It retires a leftover session and starts a fresh one. Nothing restarts on its own.
 - In the question box, Ctrl+Enter sends, or Cmd+Enter on macOS. Enter starts a new line.
-- **Compact** requests context compaction in the selected CLI.
-- The panel shows when the runner accepts your question, updates the preview
+- The panel is one thread, oldest first, with the question box under it. Its first message is the help and examples; **(i)** scrolls back to it.
+- **Compact**, in the help message, requests context compaction in the selected CLI.
+- The thread shows your question when the runner accepts it, updates the preview
   as the selected CLI produces visible text, and replaces it with the whole answer.
-  Reopen or reload to resume viewing the job. **Recent questions** shows the
-  questions saved for your account. If the runner restarts mid-answer, the
-  panel shows the saved preview and marks the job interrupted.
+  Reopen or reload to see the thread again, with the questions saved for your account.
+  If the runner restarts mid-answer, the thread shows the saved preview and marks the question interrupted.
 - Ask from the panel or attached terminal for an agent description, group
   membership, or user status change. Review the exact target and effect in
   **Ask AI**, then choose **Confirm change** or **Dismiss**. The daemon checks

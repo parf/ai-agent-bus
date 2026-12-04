@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askAIControls, askAISendsOn } from "../client/ask-ai-controls.ts";
+import { askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
 test("Start again shows only when the session has failed or stopped; a running one offers Compact alone", () => {
   expect(askAIControls("ready")).toEqual(["compact"]);
@@ -19,4 +19,25 @@ test("Ctrl+Enter sends, Cmd+Enter too on macOS, and plain Enter stays a newline"
   }
   expect(askAISendsOn(key("Enter", false, true), true)).toBe(true);
   expect(askAISendsOn(key("Enter", false, true), false)).toBe(false);
+});
+
+test("the question box takes text only while the session is ready", () => {
+  expect(askAITakesQuestions("ready")).toBe(true);
+  for (const state of ["starting", "failed", "disabled", undefined]) expect(askAITakesQuestions(state)).toBe(false);
+});
+
+test("the thread runs oldest first, shows Working until the answer, and marks where a new session began", () => {
+  const job = (session: string, question: string, state: string, message?: string) => ({ session, question, state, message });
+  expect(askAIThread([])).toEqual([]);
+  expect(askAIThread([
+    job("s1", "first", "answer", "one"),
+    job("s1", "second", "failed", "not delivered"),
+    job("s2", "third", "accepted"),
+  ])).toEqual([
+    { who: "You", text: "first" }, { who: "Ask AI", text: "one" },
+    { who: "You", text: "second" }, { who: "Ask AI", text: "not delivered" },
+    { who: "", text: "New session" },
+    { who: "You", text: "third" }, { who: "Ask AI", text: "Working…" },
+  ]);
+  expect(askAIThread([{ ...job("s1", "q", "progress"), preview: "so far" }]).at(-1)).toEqual({ who: "Ask AI", text: "so far\n\nWorking…" });
 });
