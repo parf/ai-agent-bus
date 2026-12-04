@@ -1,0 +1,3 @@
+#!/bin/sh
+# Claude's packaged channel starts beside the compiled face under its fixed PATH.
+exec "${0%/*}/agent-bus-ts" mcp "$@"

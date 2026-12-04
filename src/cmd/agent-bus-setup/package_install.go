@@ -26,7 +26,8 @@ var bundleFiles = []string{
 	".claude-plugin/marketplace.json", "plugin/.claude-plugin/plugin.json", "plugin/channel.ts", "mcp/tags.ts", "plugin/commands/ls.md", "plugin/commands/send.md",
 	"plugin/skills/add-agent/SKILL.md", "plugin/skills/create-mount/SKILL.md", "plugin/skills/diagnose-offline-agent/SKILL.md",
 	"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",
-	"agent-bus-ts", // the compiled MCP face, launcher and web face (src/ts-main.ts)
+	"agent-bus-ts",  // the compiled MCP face, launcher and web face (src/ts-main.ts)
+	"agent-bus-mcp", // starts the compiled face beside the release binaries
 	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1",
 	"internal/version/VERSION", "internal/capabilities/capabilities.json", "agents/VERSION", "agents/protocol.json", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
 	"agents/slack/agent.json", "agents/slack/agent.webp",
@@ -354,6 +355,7 @@ var executableFiles = map[string]bool{
 	"agent-bus-setup":     true,
 	"agent-bus-token":     true, // fixed SSH shell entry; the sibling CLI carries build evidence
 	"agent-bus-ts":        true, // the compiled TypeScript faces
+	"agent-bus-mcp":       true,
 	"launchers/ab-claude": true, "launchers/ab-codex": true, "launchers/ab-opencode": true, "launchers/ab-opencode1": true,
 }
 

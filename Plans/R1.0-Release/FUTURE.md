@@ -2,6 +2,10 @@
 
 📌 **TL;DR:** Follow-up the owner has decided is not part of R1. Each entry names the decision that deferred it and what would start it.
 
+## Install a missing admin MCP unit during a development release switch
+
+- Future: make `src/release.sh` install the admin MCP unit when absent. The release switch currently restarts an existing unit.
+
 ## Race-free open of an MCP bigfile path
 
 - **What:** `fencedInput` in `src/mcp/bigfile-fence.ts` checks the real path and then opens it, a window in which a same-account local process could swap a link. Opening with `O_NOFOLLOW` on the real path would close it.

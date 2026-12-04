@@ -44,6 +44,7 @@ required=(
   plugin/skills/diagnose-offline-agent/SKILL.md plugin/skills/rotate-secret/SKILL.md
   plugin/skills/set-up-bundled-agent/SKILL.md
   agent-bus-ts # the compiled MCP face, launcher and web face
+  agent-bus-mcp # starts that binary when Claude uses the release directory as PATH
   launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-opencode1
   internal/version/VERSION LICENSE.md licenses/NOTICE.md INSTALL.md
   internal/capabilities/capabilities.json # the admin capability list the web face imports
@@ -68,7 +69,7 @@ croot="$work/$client"
 mkdir "$croot"
 (
   cd "$root"
-  tar -cf - agent-bus agent-bus-runner agent-bus-ts launchers .claude-plugin plugin \
+  tar -cf - agent-bus agent-bus-runner agent-bus-ts agent-bus-mcp launchers .claude-plugin plugin \
     agents clients internal/version/VERSION LICENSE.md licenses/NOTICE.md | tar -xf - -C "$croot"
 )
 (

@@ -27,6 +27,64 @@ func TestCheckoutBuildWritesExecutableModeRegardlessOfUmask(t *testing.T) {
 	})
 }
 
+func TestCheckoutBuildRemovesGroupWriteOnlyInsideTheCheckout(t *testing.T) {
+	src := buildModeFixture(t)
+	checkout := filepath.Dir(src)
+	parent := filepath.Dir(checkout)
+	writeBuildFixture(t, filepath.Join(checkout, ".git"), []byte("gitdir: fixture\n"), 0600)
+	launchers := filepath.Join(src, "launchers")
+	if err := os.Mkdir(launchers, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeBuildFixture(t, filepath.Join(launchers, "launcher.ts"), nil, 0o644)
+	if err := os.Chmod(filepath.Join(launchers, "launcher.ts"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{parent, checkout, src, launchers} {
+		if err := os.Chmod(dir, os.ModeSetgid|0o775); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buildUnderPrivateMask(t, src, "./cmd/agent-busd", "")
+	for _, dir := range []string{checkout, src, launchers} {
+		checkBuildMode(t, dir, ".", os.ModeSetgid|0o755)
+	}
+	checkBuildMode(t, launchers, "launcher.ts", 0o644)
+	checkBuildMode(t, parent, ".", os.ModeSetgid|0o775)
+}
+
+func TestCheckoutBuildDoesNotFollowLauncherSymlinks(t *testing.T) {
+	for _, name := range []string{"launchers", "launchers/launcher.ts"} {
+		t.Run(filepath.Base(name), func(t *testing.T) {
+			src := buildModeFixture(t)
+			writeBuildFixture(t, filepath.Join(src, "../.git"), []byte("gitdir: fixture\n"), 0600)
+			link := filepath.Join(src, name)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			want := os.FileMode(0o775)
+			if name != "launchers" {
+				outside = filepath.Join(outside, "launcher.ts")
+				writeBuildFixture(t, outside, nil, 0o644)
+				want = 0o664
+			}
+			if err := os.Chmod(outside, want); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", filepath.Join(src, "build.sh"))
+			out, err := cmd.CombinedOutput()
+			if err == nil || !bytes.Contains(out, []byte("the Ask AI launcher must be inside this checkout")) {
+				t.Fatalf("the build did not refuse the launcher link: %v, %s", err, out)
+			}
+			checkBuildMode(t, filepath.Dir(outside), filepath.Base(outside), want)
+		})
+	}
+}
+
 func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 	src := buildModeFixture(t)
 	for name, content := range map[string]string{
@@ -41,7 +99,7 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 		"plugin/channel.ts":                       "export {};\n",
 		"plugin/commands/ls.md":                   "test ls\n",
 		"plugin/commands/send.md":                 "test send\n",
-		"ts-main.ts":                              "console.log('fixture');\n",
+		"ts-main.ts":                              "console.log(JSON.stringify(process.argv.slice(2)));\n",
 		"launchers/review-settings.json.dist":     "{}\n",
 		"web/server.ts":                           "export {};\n",
 		"web/pages/page.ts":                       "export {};\n",
@@ -50,6 +108,11 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 	} {
 		writeBuildFixture(t, filepath.Join(src, name), []byte(content), 0600)
 	}
+	channel, err := os.ReadFile("../../launchers/agent-bus-mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBuildFixture(t, filepath.Join(src, "launchers/agent-bus-mcp"), channel, 0600)
 	skills, err := filepath.Glob("../../plugin/skills/*/SKILL.md")
 	if err != nil || len(skills) != 5 {
 		t.Fatalf("expected five plugin skill sources, got %v: %v", skills, err)
@@ -91,9 +154,17 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 		"plugin", "plugin/.claude-plugin", "plugin/commands", "licenses", "web", "web/pages"} {
 		checkBuildMode(t, output, name, 0755)
 	}
-	for _, name := range append([]string{"agent-busd", "agent-bus-ts", "agent-bus-token"}, launchers...) {
+	for _, name := range append([]string{"agent-busd", "agent-bus-ts", "agent-bus-mcp", "agent-bus-token"}, launchers...) {
 		checkBuildMode(t, output, name, 0755)
 	}
+	t.Run("channel starts the compiled face on the release PATH alone", func(t *testing.T) {
+		cmd := exec.Command("/usr/bin/env", "PATH="+output, "agent-bus-mcp", "channel")
+		cmd.Env = []string{}
+		got, err := cmd.CombinedOutput()
+		if err != nil || string(got) != "[\"mcp\",\"channel\"]\n" {
+			t.Fatalf("channel could not start its sibling without Bun or /usr/local/bin: %v, %s", err, got)
+		}
+	})
 	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", "internal/capabilities/capabilities.json", ".claude-plugin/marketplace.json",
 		"plugin/.claude-plugin/plugin.json", "mcp/tags.ts", "plugin/channel.ts", "plugin/commands/ls.md",
 		"plugin/commands/send.md", "launchers/review-settings.json.dist", "web/server.ts",

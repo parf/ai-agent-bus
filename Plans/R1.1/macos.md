@@ -11,3 +11,7 @@ Deferred ([RD166](../R1.0-Release/DECISIONS.md#recorded-decisions)). When the ow
 ## Runner backups on macOS
 
 A runner's `backup` needs `age`, which macOS does not ship; without it the call is refused by name ([future](FUTURE.md#runner-backups-on-macos-need-age)).
+
+## Ask AI Web Face and admin MCP on macOS
+
+- Future: install the local Web Face and admin MCP on macOS and verify the service before attaching it to Ask AI.

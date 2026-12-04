@@ -28,7 +28,7 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 	files := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", "web/server.ts", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service", ".claude-plugin/marketplace.json", "plugin/.claude-plugin/plugin.json", "plugin/channel.ts", "mcp/tags.ts", "plugin/commands/ls.md", "plugin/commands/send.md",
 		"plugin/skills/add-agent/SKILL.md", "plugin/skills/create-mount/SKILL.md", "plugin/skills/diagnose-offline-agent/SKILL.md",
 		"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",
-		"agent-bus-ts", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"}
+		"agent-bus-ts", "agent-bus-mcp", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"}
 	files = append(files, []string{
 		"agents/slack/agent.json", "agents/slack/agent.webp",
 		"agents/slack/licenses/NOTICE.md",
@@ -357,6 +357,10 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 	}
 	client := outputs[2]
 	clientDir := strings.TrimSuffix(filepath.Base(client), ".tar.gz")
+	channel, err := exec.Command("tar", "-xOzf", client, clientDir+"/agent-bus-mcp").CombinedOutput()
+	if err != nil || string(channel) != "fixture" {
+		t.Fatalf("client archive channel executable: %v: %s", err, channel)
+	}
 	for _, name := range files {
 		if !strings.HasPrefix(name, "plugin/skills/") {
 			continue

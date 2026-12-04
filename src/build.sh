@@ -5,6 +5,16 @@ cd "$(dirname "$0")"
 # Build outputs are public code and data. Keep the caller's mask outside this script.
 umask 022
 out=${1:-.}
+# Ask AI runs the checkout by canonical paths. A shared checkout often
+# inherits group write; normalize the directories and the executable source
+# the runner checks.
+if [ "$out" = . ] && [ -e ../.git ]; then
+    if [ -L launchers ] || [ -L launchers/launcher.ts ]; then
+        echo "build: the Ask AI launcher must be inside this checkout" >&2
+        exit 1
+    fi
+    chmod g-w .. . launchers launchers/launcher.ts
+fi
 # Create public output directories without inheriting setgid from a shared
 # parent. Existing parents belong to the caller.
 make_output_dir() {
@@ -48,6 +58,7 @@ if [ "$out" != . ]; then
     AGENT_BUS_BUILD_VERSION=$(cat internal/version/VERSION) AGENT_BUS_BUILD_INFO="$build_info" \
         bun build --compile --target="${BUN_TARGET:-bun}" ts-main.ts --outfile "$out/agent-bus-ts" --env 'AGENT_BUS_BUILD_*' >/dev/null
     chmod 0755 -- "$out/agent-bus-ts"
+    install -m 0755 launchers/agent-bus-mcp "$out/agent-bus-mcp"
     install -m 0644 internal/version/VERSION "$out/internal/version/VERSION"
     # The admin capability list: the web face imports it from ../internal, as it reads VERSION.
     install -m 0644 internal/capabilities/capabilities.json "$out/internal/capabilities/capabilities.json"

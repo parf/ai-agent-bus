@@ -15,9 +15,9 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 
 ## What you get
 
-- ✅ **A running daemon and web panel** at <http://127.0.0.1:6780/>.
+- ✅ **A running daemon and web panel** at <http://127.0.0.1:6780/>, with the [admin MCP](https://github.com/parf/ai-agent-bus/blob/main/docs/admin-mcp.md#what-you-get) beside the panel.
 - ✅ **The CLI** linked into `/usr/local/bin`.
-- ✅ **Your own bus account**, reached from your ordinary local login.
+- ✅ **Your own bus account**, reached from your ordinary local login. The Linux release also enables [your user-account runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner) when your login and node Owner are the same plain name.
 
 ## How to start
 
@@ -43,9 +43,16 @@ sudo ./agent-bus-install/agent-bus-setup --owner "$USER"
 For a locally packaged archive supplied with an individual `.sha256` sidecar,
 use `sha256sum -c agent-bus-*.tar.gz.sha256` for the checksum step instead.
 
-- The plain local user name also works with the [person's runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-runner). A qualified bus identity is a separate choice, not needed for this local installation.
+- Use your plain login name for Ask AI. A different or qualified node Owner leaves automatic runner installation off and is named in setup's readiness line.
 - Setup uses your SSH public key when present. To create one first, run `ssh-keygen -t ed25519`, or add it later with `agent-bus-admin user add`.
 - The installed release includes `agents/` and its shared Python helpers and client.
+
+### Get Ask AI ready
+
+- Install Claude Code as your own login. After setup, run `ab-claude` once in a terminal on the runner host and finish sign-in.
+- Your effective [Claude channel policy](https://github.com/parf/ai-agent-bus/blob/main/docs/06-launchers.md#allowlist-warning) must allow the Agent Bus plugin. Setup checks for the grant in the base managed settings or local remote-policy cache. Your Claude administrator manages the policy.
+- Claude's executable, its interpreter if it has one, and their parent directories must belong to you or root, with group and other write access disabled. Setup names the first unsafe path and prints the command when you need to remove group write.
+- On Linux, Ask AI uses `/usr/bin/tmux` and the admin MCP at `http://127.0.0.1:6782/mcp`. The packaged channel runs from the installed program directory.
 
 ### Check
 
@@ -53,6 +60,8 @@ use `sha256sum -c agent-bus-*.tar.gz.sha256` for the checksum step instead.
 agent-bus status
 systemctl is-active agent-busd agent-bus-web
 ```
+
+- Setup reports **Ask AI ready (not checked: TLS rule for remote access, managed-settings drop-ins)** once its local checks pass. If it prints **Ask AI not ready**, follow the reason and run setup again.
 
 ### Try it
 
@@ -94,6 +103,7 @@ agent-bus call '#hi' --wait 10s ping
 
 - Development needs git, Go with gcc, and Bun at `/usr/bin/bun`.
 - Keep the checkout outside `/home`: the daemon's account cannot see a home directory.
+- The in-place build clears group write on the checkout root, `src`, `src/launchers`, and `src/launchers/launcher.ts`, which the Ask AI runner checks.
 
 #### Install
 
