@@ -92,35 +92,56 @@ export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.
 export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
 
 /**
- * CLI verbs that run as the person without a prompt, in the stripped form only
- * (ASK_AI_PERSON_CLI): an explicit list, so a new verb starts out prompted.
- * Claude refuses a compound command or a nested `$(…)` unless every part is
- * approved on its own.
+ * What each `agent-bus` command does, by verb and subcommand ("" for a verb
+ * with none), from the CLI's own usage (src/cmd/agent-bus/usage.go):
+ * - read and change run as the person without a prompt;
+ * - destructive (Q450) and credential (hands back a token or a Secret's bytes) are denied;
+ * - prompted is neither: the session has nobody to answer, so it does not run.
  */
-export const ASK_AI_CLI_ALLOWED = ["status", "ls", "help", "logs", "holders", "register", "call", "send", "reply", "ack", "done",
-  "publish", "unsubscribe", "may-send", "config", "secret", "group", "schedule", "kv", "bigfile", "lock", "try-lock", "release", "extend"];
-/**
- * CLI verbs denied in the session: the Q450 destructive ones answer with a
- * link instead. `manage` names its target before the change, so no prefix can
- * keep out a deactivation or a transfer: the admin MCP's record_save makes
- * its other changes. `token` issues any principal's token to the Owner, and
- * rotates.
- */
-export const ASK_AI_CLI_DENIED = ["unregister", "stop", "manage", "token", "enrol"];
+export type AskAIEffect = "read" | "change" | "destructive" | "credential" | "prompted";
+export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
+  status: { "": "read" }, ls: { "": "read" }, help: { "": "read" }, logs: { "": "read" }, holders: { "": "read" }, "may-send": { "": "read" },
+  register: { "": "change" }, call: { "": "change" }, send: { "": "change" }, reply: { "": "change" }, ack: { "": "change" }, done: { "": "change" },
+  publish: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
+  // Reads or sets Configuration, which holds no credential (docs/03-records-agent.md#configuring-a-template).
+  config: { "": "change" },
+  schedule: { add: "change", in: "change", at: "change", list: "read", get: "read", edit: "change", enable: "change", disable: "change", run: "change", delete: "destructive" },
+  // json applies key operations, a delete among them.
+  kv: { get: "read", set: "change", inc: "change", delete: "destructive", json: "destructive" },
+  bigfile: { put: "change", get: "read", ls: "read", rm: "destructive" },
+  // --force releases another holder's lock, and a prefix rule cannot keep out a later flag.
+  release: { "": "destructive" },
+  // `manage` names its target before the change, so no prefix keeps out a deactivation or a transfer: the admin MCP's record_save makes its other changes.
+  manage: { "": "destructive" }, unregister: { "": "destructive" }, stop: { "": "destructive" },
+  // The Owner's `token` issues any principal's token, and rotates; `secret` prints a Secret's bytes, which the admin MCP withholds.
+  token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
+  consume: { "": "prompted" }, run: { "": "prompted" }, cli: { "": "prompted" },
+};
+const runs = (e: AskAIEffect) => e === "read" || e === "change";
+const refused = (e: AskAIEffect) => e === "destructive" || e === "credential";
+
+/** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): any verb not listed stays prompted. */
+export const ASK_AI_CLI_ALLOWED = Object.entries(ASK_AI_CLI_EFFECTS).filter(([, subs]) => Object.values(subs).some(runs)).map(([verb]) => verb);
+/** Commands denied in either spelling: a refused verb whole, or a verb's refused subcommand. */
+export const ASK_AI_CLI_DENIED = Object.entries(ASK_AI_CLI_EFFECTS).flatMap(([verb, subs]) =>
+  Object.entries(subs).filter(([, e]) => refused(e)).map(([sub]) => sub ? `${verb} ${sub}` : verb));
+/** The global option that comes before the verb, so no verb rule reads past it: denied whole. */
+export const ASK_AI_CLI_GLOBAL = "--addr";
 
 const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
 const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
 // Claude matches a deny rule past an `env` wrapper, so the bare form denies
-// the verb in either spelling. A bare `agent-bus` is never allowed, only left
-// to the session's own judgement, and the instructions forbid it.
-const anyCLI = (verb: string) => `Bash(agent-bus ${verb}:*)`;
+// the command in either spelling. A bare `agent-bus` is never allowed, only
+// left to the session's own judgement, and the instructions forbid it. Claude
+// refuses a compound command or a nested `$(…)` unless every part is approved.
+const anyCLI = (command: string) => `Bash(agent-bus ${command}:*)`;
 
 /** Claude's Ask AI rules, by flag: the channel, the safe admin tools and the listed verbs allowed; the destructive ones denied. */
 export function askAIClaudeAllowed(): string[] {
   return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
-  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI)];
+  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI), anyCLI(ASK_AI_CLI_GLOBAL)];
 }
 
 /** Claude's inline admin MCP: the header names the variable, which Claude expands; no file holds it. */

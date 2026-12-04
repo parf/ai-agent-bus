@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -570,8 +570,51 @@ const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NA
 // Destructive, and credential_issue (the Owner's /token issues any principal's bearer); registration (Q451) is allowed.
 const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
   "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
-const CLI = ["status", "ls", "help", "logs", "holders", "register", "call", "send", "reply", "ack", "done",
-  "publish", "unsubscribe", "may-send", "config", "secret", "group", "schedule", "kv", "bigfile", "lock", "try-lock", "release", "extend"];
+const CLI = ["status", "ls", "help", "logs", "holders", "may-send", "register", "call", "send", "reply", "ack", "done",
+  "publish", "unsubscribe", "group", "lock", "try-lock", "extend", "config", "schedule", "kv", "bigfile"];
+
+// Claude's Bash rule check, as seen on claude 2.1.336: a deny matches the
+// command as written or past its env wrapper; an allow only as written.
+function autoRuns(command: string): boolean {
+  const prefixes = (rules: string[]) => rules.filter(r => r.startsWith("Bash(")).map(r => r.slice("Bash(".length, -":*)".length));
+  const bare = command.replace(/^env( -u \S+)* /, "");
+  const hits = (p: string, c: string) => c === p || c.startsWith(p + " ") || c.startsWith(p + "=");
+  if (prefixes(askAIClaudeDenied()).some(p => hits(p, command) || hits(p, bare))) return false;
+  return prefixes(askAIClaudeAllowed()).some(p => hits(p, command));
+}
+
+test("Ask AI runs only commands that read or change as the person: none removes, stops or hands back a credential", () => {
+  const refused = ["secret '#a@r'", "secret '#a@r' value", "kv delete r k", "kv json r k '[]'", "schedule delete 7", "bigfile rm r n",
+    "release r n --force", "token '#a@r'", "token '#a@r' --rotate", "manage '#a@r' --status=inactive", "manage '#a@r' --owner=bob",
+    "unregister '#a@r'", "stop '#a@r'", "enrol bob", "--addr=/run/x.sock token '#a@r'", "--addr /run/x.sock secret '#a@r'",
+    "--addr=/run/x.sock status", "consume", "run '#a@r' x"];
+  for (const c of refused) {
+    expect(autoRuns(`${PERSON} ${c}`), c).toBe(false);
+    expect(autoRuns(`agent-bus ${c}`), c).toBe(false);
+  }
+  const run = ["status", "ls --tag=x", "help kv", "logs '#a@r'", "holders r", "may-send '#a@r'", "register '#a@r'", "call '#a@r' hi",
+    "send '#a@r' hi", "reply 1 ok", "ack 1", "done 1", "publish --channel=c hi", "unsubscribe c", "group @g", "lock r n", "try-lock r n",
+    "extend r n", "config '#a@r'", "config '#a@r' '{}'", "schedule list", "schedule add r '0 * * * *' '#a@r' hi", "schedule disable 7",
+    "kv get r k", "kv set r k v", "kv inc r k", "bigfile get r n", "bigfile ls r", "bigfile put r n f"];
+  for (const c of run) {
+    expect(autoRuns(`${PERSON} ${c}`), c).toBe(true);
+    // A bare agent-bus may act as the session's own agent: never pre-approved.
+    expect(autoRuns(`agent-bus ${c}`), c).toBe(false);
+  }
+});
+
+test("every agent-bus verb and subcommand in the CLI's usage has an Ask AI effect class", () => {
+  const usage = readFileSync(join(import.meta.dir, "../cmd/agent-bus/usage.go"), "utf8");
+  const found: Record<string, string[]> = {};
+  for (const [, verb, synopsis] of usage.matchAll(/\{"([a-z-]+)", "([^"]*)",/g)) {
+    const subs = synopsis!.split("\\n").map(l => l.replace(/^\s*(agent-bus )?/, "").split(" ")).filter(w => w[0] === verb)
+      .flatMap(w => /^[a-z|-]+$/.test(w[1] ?? "") && !w[1]!.startsWith("-") ? w[1]!.split("|") : [""]);
+    found[verb!] = [...new Set(subs)].sort();
+  }
+  expect(Object.keys(found).length).toBeGreaterThan(30);
+  for (const [verb, subs] of Object.entries(found)) expect(Object.keys(ASK_AI_CLI_EFFECTS[verb] ?? {}).sort(), verb).toEqual(subs);
+  for (const verb of Object.keys(ASK_AI_CLI_EFFECTS)) if (verb !== "help") expect(found[verb], verb).toBeDefined();
+});
 
 test("Ask AI allows exactly the safe admin tools and the person's listed verbs, by exact name and full prefix", () => {
   expect(ASK_AI_CLI_ALLOWED).toEqual(CLI);
@@ -595,8 +638,9 @@ test("Ask AI denies every destructive admin tool, issuing a token, and the destr
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-admin__" + t);
     expect(askAIAdminAllowed).not.toContain(t);
   }
-  expect(ASK_AI_CLI_DENIED).toEqual(["unregister", "stop", "manage", "token", "enrol"]);
-  for (const v of ASK_AI_CLI_DENIED) {
+  expect(ASK_AI_CLI_DENIED).toEqual(["schedule delete", "kv delete", "kv json", "bigfile rm", "release", "manage", "unregister", "stop",
+    "token", "secret", "enrol"]);
+  for (const v of [...ASK_AI_CLI_DENIED, "--addr"]) {
     // Claude matches a deny past the env wrapper: the bare form denies the stripped one too.
     expect(denied).toContain(`Bash(agent-bus ${v}:*)`);
     expect(ASK_AI_CLI_ALLOWED).not.toContain(v);
