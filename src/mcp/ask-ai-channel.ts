@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ASK_AI_CHANNEL_INSTRUCTIONS } from "./ask-ai-instructions.ts";
+import { ASK_AI_DOCS_ENV, askAIChannelInstructions } from "./ask-ai-instructions.ts";
 import { version } from "./version.ts";
 
 const path = process.env.AGENT_BUS_ASK_AI_BRIDGE;
@@ -17,7 +17,7 @@ await once(bridge, "connect");
 const server = new Server({ name: "agent-bus", version }, {
   // The SDK negotiates the legacy handshake Claude requires for channels.
   capabilities: { experimental: { "claude/channel": {} }, tools: {} },
-  instructions: ASK_AI_CHANNEL_INSTRUCTIONS,
+  instructions: askAIChannelInstructions(process.env[ASK_AI_DOCS_ENV]),
 });
 
 function send(packet: object): Promise<void> {

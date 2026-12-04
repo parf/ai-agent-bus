@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize } from "node:path";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_ADMIN_SERVER, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { ASK_AI_ADMIN_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { aiOffered, capabilities } from "../web/capability-list.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 
@@ -68,10 +68,19 @@ function askAIPath(name: string, env: NodeJS.ProcessEnv): string {
  * environment: the bridge, and in a checkout the bridge channel as its entry.
  * A release's channel entry switches on the variable itself (src/ts-main.ts).
  */
-export function askAIFace(bridge: string, compiled: boolean, launchers: string): Record<string, string> {
+export function askAIFace(bridge: string, compiled: boolean, launchers: string, cli?: string): Record<string, string> {
   const env: Record<string, string> = { AGENT_BUS_ASK_AI_BRIDGE: bridge };
   if (!compiled) env.AGENT_BUS_MCP_ENTRY = realpathSync(join(launchers, "../mcp/ask-ai-channel.ts"));
+  const docs = cli && askAIDocs(cli);
+  if (docs) env[ASK_AI_DOCS_ENV] = docs;
   return env;
+}
+
+/** The installed documentation beside the runner's CLI: a checkout install's
+ *  docs/ next to its src/. A release ships none, and the instructions link the published copy. */
+export function askAIDocs(cli: string): string | undefined {
+  const docs = resolve(dirname(cli), "../docs");
+  return existsSync(join(docs, "00-overview.md")) ? docs : undefined;
 }
 
 /** The bridge channel's tools: a detached session has nobody to answer a permission prompt. */
@@ -95,17 +104,22 @@ export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace
  * What each `agent-bus` command does, by verb and subcommand ("" for a verb
  * with none), from the CLI's own usage (src/cmd/agent-bus/usage.go):
  * - read and change run as the person without a prompt;
- * - destructive (Q450) and credential (hands back a token or a Secret's bytes) are denied;
- * - prompted is neither: the session has nobody to answer, so it does not run.
+ * - destructive (Q450), credential (hands back a token or a Secret's bytes)
+ *   and message (reaches another agent, the person's runner among them: Q457)
+ *   are denied; for those the session gives the command for the person's own
+ *   terminal. The session is otherwise the person's own, with their tools.
+ * Every command is one or the other: in Claude's auto mode an unlisted
+ * command may run unasked, so only a deny rule fences it.
  */
-export type AskAIEffect = "read" | "change" | "destructive" | "credential" | "prompted";
+export type AskAIEffect = "read" | "change" | "destructive" | "credential" | "message";
 export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   status: { "": "read" }, ls: { "": "read" }, help: { "": "read" }, logs: { "": "read" }, holders: { "": "read" }, "may-send": { "": "read" },
-  register: { "": "change" }, call: { "": "change" }, send: { "": "change" }, reply: { "": "change" }, ack: { "": "change" }, done: { "": "change" },
-  publish: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
+  register: { "": "change" }, ack: { "": "change" }, done: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
   // Reads or sets Configuration, which holds no credential (docs/03-records-agent.md#configuring-a-template).
   config: { "": "change" },
-  schedule: { add: "change", in: "change", at: "change", list: "read", get: "read", edit: "change", enable: "change", disable: "change", run: "change", delete: "destructive" },
+  // A message can make the person's runner stop, disable or delete its agents, and a scheduled one is sent with its creator's roles (Q457).
+  call: { "": "message" }, send: { "": "message" }, reply: { "": "message" }, publish: { "": "message" },
+  schedule: { add: "message", in: "message", at: "message", list: "read", get: "read", edit: "message", enable: "message", disable: "change", run: "message", delete: "destructive" },
   // json applies key operations, a delete among them.
   kv: { get: "read", set: "change", inc: "change", delete: "destructive", json: "destructive" },
   bigfile: { put: "change", get: "read", ls: "read", rm: "destructive" },
@@ -115,18 +129,19 @@ export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   manage: { "": "destructive" }, unregister: { "": "destructive" }, stop: { "": "destructive" },
   // The Owner's `token` issues any principal's token, and rotates; `secret` prints a Secret's bytes, which the admin MCP withholds.
   token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
-  consume: { "": "prompted" }, run: { "": "prompted" }, cli: { "": "prompted" },
+  consume: { "": "change" }, run: { "": "change" }, cli: { "": "change" },
 };
 const runs = (e: AskAIEffect) => e === "read" || e === "change";
-const refused = (e: AskAIEffect) => e === "destructive" || e === "credential";
+const refused = (e: AskAIEffect) => e === "destructive" || e === "credential" || e === "message";
 
 /** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): any verb not listed stays prompted. */
 export const ASK_AI_CLI_ALLOWED = Object.entries(ASK_AI_CLI_EFFECTS).filter(([, subs]) => Object.values(subs).some(runs)).map(([verb]) => verb);
 /** Commands denied in either spelling: a refused verb whole, or a verb's refused subcommand. */
 export const ASK_AI_CLI_DENIED = Object.entries(ASK_AI_CLI_EFFECTS).flatMap(([verb, subs]) =>
   Object.entries(subs).filter(([, e]) => refused(e)).map(([sub]) => sub ? `${verb} ${sub}` : verb));
-/** The global option that comes before the verb, so no verb rule reads past it: denied whole. */
-export const ASK_AI_CLI_GLOBAL = "--addr";
+/** The global option that comes before the verb, so no verb rule reads past it: denied whole, in
+ *  both spellings. Claude matches a `:*` prefix word by word, so `--addr=<x>` needs its own pattern. */
+export const ASK_AI_CLI_GLOBAL = ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"];
 
 const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
 const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
@@ -141,7 +156,7 @@ export function askAIClaudeAllowed(): string[] {
   return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
-  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI), anyCLI(ASK_AI_CLI_GLOBAL)];
+  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL];
 }
 
 /** Claude's inline admin MCP: the header names the variable, which Claude expands; no file holds it. */
