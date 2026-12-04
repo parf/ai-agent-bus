@@ -38,6 +38,7 @@ Ask AI runs as you. It is not a sandbox.
 | A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
 | A token rotation or a mount removal | Answers with the command for your own terminal |
 
+- Its admin MCP reads and non-destructive changes run without asking.
 - It registers as you, so a registration returns no token. In the same chat it can issue the new agent's token.
 - The session refuses the admin MCP's destructive tools and the matching `agent-bus` commands, `token` among them.
 - These rules cover the bus tools only. The link is a seat belt against a mistaken or steered removal, not a boundary: the session otherwise has your own access on the host.
@@ -45,14 +46,14 @@ Ask AI runs as you. It is not a sandbox.
 ## Start
 
 1. Have a [user-account runner](../runner/setup.md#a-persons-user-account-runner) for your login. On a Mac it is the [desktop runner](../runner/setup.md#macos-desktop-runner).
-2. Install Claude Code and tmux as yourself. Run `ab-claude` once in a terminal on the runner's host and follow its sign-in.
+2. Install Claude Code as yourself, and have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Run `ab-claude` once in a terminal on the runner's host and follow its sign-in.
 3. Open **Ask AI** in the Web Face, or press `a`, and ask. Or attach from a terminal on the runner's host:
 
    `agent-bus cli`
 
 The Web Face starts Ask AI only when it serves HTTPS or listens on loopback. To reach a plain-HTTP face from another machine, bind it to loopback and connect through `ssh -L`.
 
-[Ask AI on macOS](../platforms/macos.md#ask-ai) lists what differs on a Mac.
+On a Mac, start it with `agent-bus cli`: [Ask AI on macOS](../platforms/macos.md#ask-ai) has no Web Face panel.
 
 ## The panel
 
@@ -138,14 +139,16 @@ A refusal names the program and the first unsafe path:
 | `Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents.` | The same: clear the setting or set it to `claude` |
 | `Install Claude Code (claude) on your user-account runner to use Ask AI.` | Install Claude Code as the person |
 | `Install bun to run the Ask AI launcher from this checkout.` | A runner run from a source checkout needs `bun` for the launcher; install it as the person |
-| `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run |
+| `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run, for the launcher, Claude Code, tmux, the `agent-bus` CLI and the runner's own installation |
+| `Ask AI requires the Linux login's private runtime directory at /run/user/<uid>.` | The directory exists while that person has a login session or lingering enabled (`loginctl enable-linger`). A second form names a directory another login owns |
+| `Ask AI requires your private macOS temporary directory, and it is not usable: …` | Run the runner in the person's desktop login. `agent-bus cli` reports the same |
 | `Ask AI requires tmux, and none is installed. …` | Install tmux; on a Mac, `brew install tmux` |
 | ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI.`` | Run `ab-claude` as the person and finish its sign-in |
 | `Claude's sign-in check did not answer in <time>; try again.` | Open Ask AI again. If it repeats, run `ab-claude` in a terminal to see what it waits on |
 | `Your Claude Code session did not connect to Ask AI. Run ab-claude once in a terminal to see why.` | Run `ab-claude` as the person. The usual cause is a channel policy that does not allow the plugin |
 | `Ask AI could not find your own bus socket: …` | Check that the daemon is running and maps this login to its User |
 | `Ask AI could not start your session: an Ask AI session is already running; Start again ends it` | Choose **Start again** |
-| `The Ask AI session closed. Open Ask AI to start a new session.` | Claude Code lost its channel for 30 seconds. Open Ask AI again |
+| `The Ask AI session closed. Open Ask AI to start a new session.` | Claude Code's connection to Ask AI ended. Open Ask AI again |
 | `Ask AI did not become ready. Reopen Ask AI to check again.` | The start took longer than the panel waits. Open Ask AI again |
 | `The Ask AI session stopped after being idle. Open Ask AI to start it again.` | The lease lapsed. Open Ask AI again |
 | `Ask AI stopped. Open Ask AI to start it again.` | You signed out. Sign in and open it again |
