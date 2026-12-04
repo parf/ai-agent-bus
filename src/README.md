@@ -9,7 +9,7 @@
 
 - 🗺️ **One map.** Every program and package, with the one thing it owns.
 - 🧪 **A private node.** Build it, run it under a scratch directory and call it, without touching an installed node.
-- ✅ **A known gate.** `smoke.sh --normal` is the landing gate for changed subsystems.
+- ✅ **A known gate.** `smoke.sh --fast` checks changed subsystems for landings.
 
 ## What you get
 
@@ -99,10 +99,10 @@ bash ./build.sh       # build every Go program with build information
 bash ./package.sh     # self-contained Linux archive under ../tmp/dist
 go test -race ./...
 ./smoke.sh             # touched fast checks for landings
-./smoke.sh --normal    # changed subsystems normal, all others fast
-./smoke.sh --normal A,F # explicit subsystem override
-./smoke.sh --slow L    # huge agent change: agents slow, others fast
-./smoke.sh --slow all  # release/STABLE: every subsystem slow
+AB_RELEASE=1 ./smoke.sh --normal     # before release: changed subsystems normal
+AB_RELEASE=1 ./smoke.sh --normal A,F # before release: explicit subsystem override
+AB_RELEASE=1 ./smoke.sh --slow L    # before release: agents slow, others fast
+AB_RELEASE=1 ./smoke.sh --slow all  # release/STABLE: every subsystem slow
 ```
 
 - `smoke.sh` needs `bun` for the MCP and web shards. It builds once and runs its shards in parallel, each with a temporary socket, token and daemon of its own, so it never touches a daemon you are running.

@@ -29,7 +29,6 @@ d=$(mktemp -d "$(cd .. && pwd)/tmp/smoke-lock-test.XXXXXX")
 trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/src/clients" "$d/src/agents" "$d/bin"
 cp ./smoke.sh ./smoke-options.sh "$d/src/"
-: >"$d/src/clients/cargo-target.sh"
 printf '%s\n' 'echo reached-port >>"$PROBE_MARKER"; exit 77' >"$d/src/smoke-port.sh"
 cat >"$d/src/smoke-select.py" <<'SELECT'
 import pathlib,re,sys
@@ -56,6 +55,30 @@ chmod +x "$d/bin/agent-bus"
 export PATH="$d/bin:$PATH" PROBE_MARKER="$d/marker" AGENT_BUS_NAME='#worker@test'
 export PROBE_HOLDER='' PROBE_STATUS_ERROR=0 PROBE_HOLDER_ERROR=0 PROBE_BAD_JSON=0
 export SMOKE_CPU_PERCENT=0   # the probes below start no systemd scope each; the CPU cap has its own checks at the end
+(
+  unset AB_RELEASE MODE TARGETS
+  # The only code available beyond the guard is this sentinel. Even a
+  # missing guard cannot reach a real port reservation, build or shard.
+  printf '%s\n' 'echo reached-setup >>"$PROBE_MARKER"; exit 76' >"$d/src/clients/cargo-target.sh"
+  release_refusal() {
+    local label=$1 rc=0 output
+    shift
+    output=$(timeout 2s bash "$d/src/smoke.sh" "$@" 2>&1) || rc=$?
+    if [ "$rc" != 2 ] || [[ $output != *'normal and slow runs are for releases only; set AB_RELEASE=1'* ]] ||
+        [ -e "$PROBE_MARKER" ]; then
+      echo "$label: expected release refusal before setup, got rc=$rc: $output"
+      exit 1
+    fi
+  }
+  PROBE_HOLDER='#worker@test' release_refusal no-release-normal --normal
+  PROBE_HOLDER='#worker@test' release_refusal no-release-subsystems --normal A,F
+  PROBE_HOLDER='#worker@test' release_refusal no-release-slow --slow all
+  AB_RELEASE=0 PROBE_HOLDER='#worker@test' release_refusal non-release-normal --normal
+  MODE=normal PROBE_HOLDER='#worker@test' release_refusal no-release-inherited-driver
+)
+: >"$d/src/clients/cargo-target.sh"
+echo 'normal, slow and inherited driver modes require AB_RELEASE=1 before setup: green'
+
 probe() {
   local label=$1 want=$2; shift 2
   rm -f "$PROBE_MARKER"
@@ -70,6 +93,15 @@ probe() {
   fi
   PROBE_OUTPUT=$output
 }
+(
+  unset AB_RELEASE
+  PROBE_HOLDER='#worker@test' probe no-release-normal-shard 77 --normal --shard agent_db
+  PROBE_HOLDER='#worker@test' probe no-release-slow-shard 77 --slow --shard agent_db
+  PROBE_HOLDER='' probe no-lock-normal-shard 2 --normal --shard agent_db
+)
+echo 'explicit shards skip the release opt-in and still require the slow lock: green'
+
+export AB_RELEASE=1
 probe no-lock-normal 2 --normal
 [[ $PROBE_OUTPUT == *"A Claude worker: run smoke from your session shell (do not unset AGENT_BUS_SESSION_FILE) after taking the lock under your own name. A Codex worker: normal and slow runs are the gate's."* ]] || { echo 'no-lock-normal: missing actionable session-shell guidance'; exit 1; }
 [[ $PROBE_OUTPUT == *'holder: none'* ]]

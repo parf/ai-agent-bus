@@ -14,7 +14,7 @@
 #   SMOKE_GO_PROCS=N / SMOKE_GO_P=N   GOMAXPROCS (default cores/4) and go -p (default 4) for every Go command
 #   CARGO_BUILD_JOBS=N    cargo's jobs (default 4, set in clients/cargo-target.sh)
 #
-# Landings use the fast set. Normal and slow sets run before a release.
+# Landings use the fast set. Normal and slow runs without --shard require AB_RELEASE=1.
 # Mutants run only their owning check.
 #
 # A shard is a function below and SHARDS lists them. Its sections run in file
@@ -29,6 +29,10 @@ cd "$(dirname "$0")"
 # Modes are parsed separately so their contract is checked without a build.
 source ./smoke-options.sh
 smoke_options "$@" || exit $?
+if [ -z "$SHARD" ] && [[ "$MODE" = normal || "$MODE" = slow ]] && [ "${AB_RELEASE:-}" != 1 ]; then
+  echo 'smoke: normal and slow runs are for releases only; set AB_RELEASE=1' >&2
+  exit 2
+fi
 smoke_require_gate_lock || exit $?
 declare -A LEVELS
 load_plan() { while IFS=$'\t' read -r check level; do LEVELS[$check]=$level; done <"$SMOKE_PLAN"; }
