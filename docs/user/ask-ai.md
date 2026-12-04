@@ -36,40 +36,33 @@ On a Mac, start it with `agent-bus cli`: [Ask AI on macOS](../platforms/macos.md
 Ask AI runs as you. It is not a sandbox.
 
 - It reads and writes what your login can: your files, your shell, your network.
-- On the bus it acts with your rights and nobody else's. The daemon checks every change as you.
+- On the bus it acts with your full rights, admin rights included, and nobody else's. The daemon checks every change as you.
 - It answers as you, from your own view of the bus.
 - On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, kept in its environment only. At each start the launcher checks that the admin MCP's own service account alone holds that port, and fetches your token. If either fails, the session starts without the admin MCP.
 - Without the admin MCP, which is always the case on macOS, it runs `agent-bus` as you, never as the session's own agent.
-- It also has the bus's own MCP as you, on your account's socket with no session identity: it lists records, reads and sets key-value stores, takes locks and reads schedules, and sends to or calls any agent but a runner, as you. A call waits up to 75 seconds; an answer that comes later is collected in the session's next answer, and nothing else in your inbox is read.
+- It also has the bus's own MCP as you, on your account's socket with no session identity: it lists records, reads, sets and deletes key-value entries, takes and releases locks, manages schedules and big values, and sends to or calls any agent, a runner included, as you. A call waits up to 75 seconds; an answer that comes later is collected in the session's next answer, and nothing else in your inbox is read.
 - It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
 - Text on a page or in a record can steer an AI. Treat an Ask AI session like a terminal you left open as yourself.
 
-### Changes it makes, and changes it hands back
+### Changes it makes, and what it confirms first
 
-Ask AI is your own Claude Code, with all your tools, started in Claude Code's auto mode. The session refuses four things.
+Ask AI acts with your full admin rights. It is your own Claude Code, with all your tools, started in Claude Code's auto mode.
 
 | You ask for | Ask AI |
 |---|---|
 | A look: agents, logs, status, why something failed | Answers from your live view |
-| A change: register an agent, edit a record, configure an agent | Makes it, and says what it did |
-| A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
-| A message to an agent: "ask #mx/ceo for its status" | Sends it as you, and shows the answer |
-| A message to a runner, a `publish`, or a schedule that sends one | Answers with the Web Face link or the exact `agent-bus` command for your own terminal |
-| A token, new or rotated, a Secret's value, or a mount removal | Answers with the command for your own terminal |
+| A change: register an agent, edit a record, configure an agent, issue a token | Makes it, and says what it did |
+| A destructive change: delete, deactivate, unregister, stop, rotate a key, drop, overwrite | Says exactly what it will do and asks you to confirm in the chat; acts only after your explicit yes |
+| A message to any agent, a runner included, a `publish` or a schedule | Sends it as you, and shows the answer |
 
-What the session refuses:
+The one thing the session refuses is an `agent-bus` command that starts with `--addr`, which would point it at another bus.
 
-- **Destructive actions:** the admin MCP's destructive tools, and `agent-bus` `unregister`, `stop`, `manage`, `release`, `kv delete`, `kv json`, `bigfile rm` and `schedule delete`.
-- **Messages to a runner, and messages sent later or to many:** `agent-bus` `call`, `send` or `reply` naming a `#runner/` agent, `publish`, and `schedule` `add`, `in`, `at`, `edit`, `enable` and `run`. A message can make your own runner stop or delete an agent. For `agent-bus` this is best effort: it sees a runner's name written in the command, not one the shell builds nor a reply by message id. The bus's own MCP refuses a runner by the record its name resolves to.
-- **Credentials:** the admin MCP's credential issue, and `agent-bus` `token`, `secret` and `enrol`. A registration returns no token, since it registers as you; for an agent's token it gives you `agent-bus token <name>` ([getting a token](../02-access.md#getting-a-token)).
-- **Another bus:** an `agent-bus` command that starts with `--addr`.
-
-These refusals are guardrails, not a security boundary. They stop Claude Code's own attempts at those `agent-bus` commands and admin MCP tools. The session still runs as you, with your tools and your access, so another program, script or MCP server it uses can do whatever you can, these four things included.
+The confirmation is an instruction to the AI, not a security boundary: text on a page or in a record can steer it. A registration returns no token, since it registers as you; Ask AI issues one through the admin MCP or `agent-bus token <name>` ([getting a token](../02-access.md#getting-a-token)).
 
 What that leaves:
 
-- The admin MCP's other tools, and the other `agent-bus` commands run as you, are approved in advance.
-- The session runs in auto mode: anything not refused may run without asking you. Your other Claude Code settings, hooks and plugins apply as usual.
+- Every admin MCP tool, and every `agent-bus` command run as you, is approved in advance.
+- The session runs in auto mode: anything not refused may run without asking you, other than the destructive steps it confirms in the chat. Your other Claude Code settings, hooks and plugins apply as usual.
 - The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The allow and deny lists also go as launch flags, so a start that cannot write the file keeps them. Auto mode goes as a launch flag too, so without the file the session still starts in auto mode, with the allow and deny lists as launch flags. No permission rule is written to your own Claude Code profile.
 - If Claude Code still asks a permission question, it shows in the terminal, not in the panel: answer it from `agent-bus cli`.
 
