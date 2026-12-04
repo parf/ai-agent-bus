@@ -361,7 +361,7 @@ func TestDarwinFacesRefuseALinkedOrForeignHome(t *testing.T) {
 		if info, err := os.Stat(elsewhere); err != nil || info.Mode().Perm() != 0o700 {
 			t.Fatalf("setup changed the mode through the link: %v %v", info.Mode(), err)
 		}
-		if err == nil || !strings.Contains(err.Error(), parent+" is missing") || strings.Contains(strings.Join(*ran, "\n"), "chown") {
+		if err == nil || !strings.Contains(err.Error(), above+" is not a directory but a link") || strings.Contains(strings.Join(*ran, "\n"), "chown") {
 			t.Fatalf("err = %v, ran %v", err, *ran)
 		}
 	})

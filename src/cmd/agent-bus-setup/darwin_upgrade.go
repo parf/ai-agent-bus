@@ -354,13 +354,8 @@ func (ops darwinUpgradeOps) verifyRelease(addr, id string) error {
 }
 
 func (ops darwinUpgradeOps) checkPaths(l darwinLayout) error {
-	for _, leaf := range []string{
-		filepath.Join(installRoot, "releases", ".guard"),
-		filepath.Join(installBin, "agent-bus"), l.plist, l.home,
-	} {
-		if err := ops.protectedParents(leaf); err != nil {
-			return fmt.Errorf("unsafe macOS setup path: %w", err)
-		}
+	if err := l.checkSetupParents(true, ops.protectedParents); err != nil {
+		return err
 	}
 	return ops.checkDaemonHome(l.account, l.home)
 }
@@ -379,6 +374,9 @@ func (ops darwinUpgradeOps) protectedReleaseExe(id string) (string, error) {
 		info.Mode().Perm()&0o022 != 0 || info.Mode().Perm()&0o111 == 0 ||
 		info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return "", fmt.Errorf("%s must be a protected setup-owned executable without setuid or setgid", exe)
+	}
+	if err := checkDarwinPathACL(exe); err != nil {
+		return "", err
 	}
 	return exe, nil
 }
@@ -408,7 +406,7 @@ func (ops darwinUpgradeOps) checkDaemonHome(account, home string) error {
 	if !ok || st.Uid != uid || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		return fmt.Errorf("%s must be a real 0700 directory owned by the daemon uid %d", home, uid)
 	}
-	return nil
+	return checkDarwinPathACL(home)
 }
 
 func restoreDarwinUpgradeHome(backup, home string, exchange func(string, string) error) error {
@@ -534,6 +532,9 @@ func readDarwinUpgradeJob(path string) ([]byte, error) {
 	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
 		return nil, fmt.Errorf("%s is not a protected launchd job file", path)
 	}
+	if err := checkDarwinPathACL(path); err != nil {
+		return nil, err
+	}
 	return os.ReadFile(path)
 }
 
@@ -612,7 +613,7 @@ func checkDarwinBackupRoot(root string) error {
 	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		return fmt.Errorf("%s must be a real, private setup-owned directory", root)
 	}
-	return nil
+	return checkDarwinPathACL(root)
 }
 
 func checkDarwinSnapshot(l darwinLayout, path string) error {

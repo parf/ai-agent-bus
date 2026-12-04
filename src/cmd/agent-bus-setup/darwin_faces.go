@@ -149,6 +149,9 @@ func (fl darwinFacesLayout) installFaces(ts, socket string) error {
 	if info, err := os.Lstat(fl.home); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s must be a directory, not a link or a file: %v", fl.home, err)
 	}
+	if err := checkDarwinPathACL(fl.home); err != nil {
+		return err
+	}
 	if err := darwinCommand(nil, "chown", fl.account+":"+fl.account, fl.home); err != nil {
 		return err
 	}
@@ -212,32 +215,40 @@ func (fl darwinFacesLayout) installFace(f darwinFace, job string) error {
 // tests point it at their own directory and owner.
 var darwinHomeChain = func(dir string) error { return rootOwnedChain(dir, "/", 0) }
 
-// rootOwnedChain refuses a dir whose every ancestor up to top is not a real
-// directory owned by owner and writable by it alone, so no other account can
-// put a link where setup will write.
+// rootOwnedChain checks every ancestor up to top before setup writes by path.
 func rootOwnedChain(dir, top string, owner uint32) error {
-	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
-		info, err := os.Lstat(p)
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%s is missing; the daemon's install makes it; refusing to prepare %s", p, dir)
-		}
-		if err != nil {
+	return darwinProtectedParents(dir, top, owner, false)
+}
+
+// Fresh installs may create missing directories below a protected parent.
+func darwinProtectedParents(dir, top string, owner uint32, allowMissing bool) error {
+	p := filepath.Dir(dir)
+	if p != top && p != filepath.Dir(p) {
+		if err := darwinProtectedParents(p, top, owner, allowMissing); err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("%s is not a directory but a link or a file; refusing to prepare %s under it", p, dir)
-		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("cannot read the owner of %s; refusing to prepare %s under it", p, dir)
-		}
-		if st.Uid != owner || info.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("%s can be changed by an account other than root (owner %d, mode %04o); refusing to prepare %s under it", p, st.Uid, info.Mode().Perm(), dir)
-		}
-		if p == top || p == filepath.Dir(p) {
+	}
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		if allowMissing {
 			return nil
 		}
+		return fmt.Errorf("%s is missing; the daemon's install makes it; refusing to prepare %s", p, dir)
 	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory but a link or a file; refusing to prepare %s under it", p, dir)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot read the owner of %s; refusing to prepare %s under it", p, dir)
+	}
+	if st.Uid != owner || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s can be changed by an account other than root (owner %d, mode %04o); refusing to prepare %s under it", p, st.Uid, info.Mode().Perm(), dir)
+	}
+	return checkDarwinPathACL(p)
 }
 
 // removeFaces unloads both faces and deletes their jobs; the role account,

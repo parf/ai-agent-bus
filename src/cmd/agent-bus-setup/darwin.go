@@ -142,10 +142,37 @@ func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, insta
 // the root-controlled release setup installs, never from an --exec path.
 const darwinExecFaces = "they run only from the installed release, not from --exec"
 
+// Both install and upgrade use these protected parent paths. An --exec
+// install leaves release directories and command links alone.
+func (l darwinLayout) checkSetupParents(archive bool, check func(string) error) error {
+	paths := []string{l.plist, l.home, l.run}
+	if archive {
+		paths = append(paths, filepath.Join(installRoot, "releases", ".guard"), filepath.Join(installBin, "agent-bus"))
+	}
+	for _, path := range paths {
+		if err := check(path); err != nil {
+			return fmt.Errorf("unsafe macOS setup path: %w", err)
+		}
+	}
+	return nil
+}
+
+func (l darwinLayout) checkInstallParents(archive bool) error {
+	return l.checkSetupParents(archive, func(path string) error {
+		return darwinProtectedParents(path, "/", 0, true)
+	})
+}
+
 // darwinSetup is setup on macOS, from the parsed flags.
 func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string, printJob, dry bool, tlsC *tlsChoice) error {
 	if err := darwinRefusesFlags(fs); err != nil {
 		return err
+	}
+	explicitExe := exe != ""
+	if !printJob {
+		if err := l.checkInstallParents(!explicitExe); err != nil {
+			return err
+		}
 	}
 	priorJob, err := readDaemonJob(l.plist)
 	if err != nil {
@@ -162,7 +189,6 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		return fmt.Errorf("--owner: %w", err)
 	}
 	l.login = invoker()
-	explicitExe := exe != ""
 	if !explicitExe {
 		self, err := os.Executable()
 		if err != nil {
@@ -212,6 +238,9 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			return err
 		}
 		if err := setupMacPrerequisites(); err != nil {
+			return err
+		}
+		if err := l.checkInstallParents(true); err != nil {
 			return err
 		}
 		installed, err := installBundle(bundle)

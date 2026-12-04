@@ -54,9 +54,10 @@ A failure in steps 1–3 leaves the old release serving and no journal; a staged
 |---|---|---|
 | steps 1–2 | the old release, with its own state | no journal exists; `--upgrade` simply runs again |
 | steps 3–5 | the old release, with its own state | `--upgrade` refuses and names `--recover`, which confirms the old release and clears the journal |
-| steps 6–8 | the new release, staged and checked, on the same state | `--recover` returns to the old release and the snapshot |
+| steps 6–8 | the staged new release, with the live state | `--recover` returns to the old release and the snapshot |
+| rollback before publishing the old selector | the staged new release, with the live or restored state | `--recover` finishes rollback |
 
-- Limit: after a reboot in steps 6–8 the new release may serve for a while before `--recover` runs, and `--recover` drops what was written in that time. Linux has the same limit. Completing the upgrade from the journal instead is a possible later refinement, not part of this task.
+- Limit: after a reboot in steps 6–8 or during rollback while the new release is still selected, the new daemon may fail to start and need `--recover`. If it serves until recovery, `--recover` drops any writes accepted in that time. Linux has the same write-loss limit. A [boot-time journal check](FUTURE.md#mac-setup-upgrade) could finish or recover the upgrade automatically in a later task.
 
 ### launchd order
 
@@ -100,7 +101,8 @@ Each refusal comes before the daemon stops, and names the next step.
 | Too little free space for the snapshot | the space needed |
 | Any other flag with `--upgrade` or `--recover`; both together; not root | as on Linux |
 | A missing Mac prerequisite setup cannot install | fix the prerequisite named by setup |
-| A writable or redirected setup path, or an executable whose owner or mode is unsafe | fix the named path before upgrading. Setup runs the version probe as the daemon account |
+| A writable or redirected setup path, including ACL grants that permit changes by non-root accounts, or an executable whose owner or mode is unsafe | fix the named path before upgrading. Setup runs the version probe as the daemon account |
+| An Intel Homebrew directory along the managed install paths is brew-owned or group-writable, such as `/usr/local/bin`, `/usr/local/lib` or `/usr/local/var` at mode 0775 | install and upgrade both name the directory, its owner and its mode. The Mac administrator must provide root-owned, protected directories for the managed installation |
 | During recovery, the job no longer matches the journal digest, or the recorded snapshot is unavailable after selection | preserve the current installation and investigate the recovery marker |
 
 The same version from a different build is another release, and is accepted.

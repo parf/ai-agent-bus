@@ -46,9 +46,11 @@ Unpack the new full archive and run `sudo ./agent-bus-setup --upgrade` from it. 
 
 Setup stops the loaded desktop runners, then the daemon. It snapshots the daemon's state in a private directory on the same volume and switches `current` in one rename. The daemon keeps its launchd job and TLS configuration. Setup verifies the new build before restarting those runners. Logged-out users get the new runner at their next graphical login.
 
-After an interruption, run `sudo agent-bus-setup --recover`. If the selection moved, recovery returns to the previous release and its snapshot. Writes accepted by the new daemon after an interruption are lost when that snapshot is restored. Recovery refuses if the installed daemon job changed after the upgrade began.
+A reboot after selecting the new release and before verifying it, or during rollback while the new release is still selected, can leave the daemon unable to start. After an interruption, run `sudo agent-bus-setup --recover`. If the selection moved, recovery returns to the previous release and its snapshot. Writes accepted by the new daemon after an interruption are lost when that snapshot is restored. Recovery refuses if the installed daemon job changed after the upgrade began.
 
 ### Homebrew executable paths
+Setup and upgrade require root-owned directories without group or other write access along the managed installation paths. On Intel Macs, Homebrew may own `/usr/local/bin`, `/usr/local/lib` or `/usr/local/var` and give them mode 0775. Setup names the offending directory, its owner and its mode. Ask the Mac administrator to provide a root-owned, protected layout for the managed installation before continuing.
+
 
 For Ask AI's tmux and Claude, and for backup and restore's age, `/opt/homebrew`, `/usr/local` and their subdirectories may be writable by the `admin` group (GID 80) if the directory has the same owner as that prefix's verified `bin` directory. This trusts every administrator of the Mac with those programs. The directory must have no other-write permission. The executable itself must have no group or other write permission.
 
