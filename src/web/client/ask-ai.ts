@@ -331,7 +331,13 @@ export function initAskAI() {
         if (input.value.trim() === prompt) input.value = "";
         status.textContent = "";
       } else {
-        status.textContent = reply.message ?? "The runner did not confirm the question. Reopen Ask AI to see its result.";
+        // A reply without a job: the question was not taken. It is no longer pending, so the next one can be sent.
+        // Should the runner have taken it after all, the watch above still brings its result.
+        const refusal = reply.message ?? "The question was not accepted.";
+        exchanges = history.change(rows => rows.map(row =>
+          row.id === id && row.status === "pending" ? { ...row, status: "failed", answer: refusal } : row));
+        showThread();
+        status.textContent = refusal;
         if (reply.state === "disabled") showReady(reply);
       }
     } catch {

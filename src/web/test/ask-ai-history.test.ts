@@ -27,7 +27,9 @@ class Element extends EventTarget {
 
 async function panel(storage: Map<string, string>, run: (page: {
   open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
-}) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] })) {
+  status(): string; sendDisabled(): boolean;
+}) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] }),
+  prompt?: () => Response | Promise<Response>) {
   const doc = new Element(), dialog = new Element(), window = new EventTarget();
   dialog.dataset.askAiPrincipal = "alice";
   const button = new Element(), signout = new Element();
@@ -60,6 +62,7 @@ async function panel(storage: Map<string, string>, run: (page: {
       if (action === "watch-job") return new Response('{"state":"watching"}\n', {
         headers: { "content-type": "application/x-ndjson" },
       });
+      if (action === "prompt" && prompt) return prompt();
       if (action === "prompt") return Response.json({ state: "job", job: {
         id: options.body.get("job_id"), question: options.body.get("prompt"), owner: "alice",
         state: "answer", message: "The whole <b>answer</b>.", session: "fixture", sequence: 2, started: Date.now(),
@@ -80,6 +83,8 @@ async function panel(storage: Map<string, string>, run: (page: {
       clear: () => dialog.querySelector("[data-ask-ai-clear-history]")!.click(),
       signOut: () => signout.dispatchEvent(new Event("submit")),
       text: () => dialog.querySelector("[data-ask-ai-thread]")!.text(),
+      status: () => dialog.querySelector("[data-ask-ai-status]")!.textContent,
+      sendDisabled: () => (dialog.querySelector("[data-ask-ai-send]") as unknown as { disabled: boolean }).disabled,
       calls,
     });
   } finally {
@@ -166,6 +171,46 @@ test("Ask AI drops the oldest entries above either count or UTF-8 storage cap", 
       expect(rows[0]?.id).not.toBe(id(1));
     });
   }
+});
+
+// The runner answered without a job: it did not take the question. Nothing is pending, so the next one can be sent.
+for (const state of ["failed", "disabled"]) test(`a question refused as ${state} is saved as failed with the refusal, and no longer blocks Send`, async () => {
+  const storage = new Map<string, string>();
+  const refusal = "The Ask AI session is busy.";
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(page.sendDisabled()).toBe(false);
+    page.submit("What can I do?");
+    expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
+    await Bun.sleep(5);
+    expect(JSON.parse(storage.get(ALICE)!)).toEqual([{
+      id: expect.any(String), question: "What can I do?", answer: refusal, status: "failed", time: expect.any(Number),
+    }]);
+    expect(page.text()).toContain(refusal);
+    expect(page.text()).not.toContain("Working…");
+    // A disabled Ask AI takes no questions at all; a refusal alone leaves Send usable.
+    expect(page.sendDisabled()).toBe(state === "disabled");
+  }, undefined, () => Response.json({ state, message: refusal }));
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(page.text()).toContain(refusal);
+    expect(page.calls, "nothing is pending, so nothing is recovered").not.toContain("jobs");
+  });
+});
+
+test("a question with no reply at all stays pending, since the runner may have taken it", async () => {
+  const storage = new Map<string, string>();
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    page.submit("What can I do?");
+    await Bun.sleep(5);
+    expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
+    expect(page.status()).toContain("did not confirm");
+    expect(page.sendDisabled()).toBe(true);
+  }, undefined, () => { throw new Error("connection lost"); });
 });
 
 test("a missing saved job is marked lost on reload and is never submitted again", async () => {
