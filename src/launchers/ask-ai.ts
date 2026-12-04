@@ -112,17 +112,17 @@ export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   register: { "": "change" }, ack: { "": "change" }, done: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
   // Reads or sets Configuration, which holds no credential (docs/03-records-agent.md#configuring-a-template).
   config: { "": "change" },
-  // A message to a runner can make it stop, disable or delete its agents (RD227); a scheduled one is sent with its creator's roles.
+  // A message to a runner can make it stop, disable or delete its agents; a scheduled one is sent with its creator's roles.
   call: { "": "send" }, send: { "": "send" }, reply: { "": "send" }, publish: { "": "message" },
   schedule: { add: "message", in: "message", at: "message", list: "read", get: "read", edit: "message", enable: "message", disable: "change", run: "message", delete: "destructive" },
   // json applies key operations, a delete among them.
   kv: { get: "read", set: "change", inc: "change", delete: "destructive", json: "destructive" },
   bigfile: { put: "change", get: "read", ls: "read", rm: "destructive" },
-  // --force releases another holder's lock, and a prefix rule cannot keep out a later flag.
+  // --force releases another holder's lock.
   release: { "": "destructive" },
-  // `manage` names its target before the change, so no prefix keeps out a deactivation or a transfer: the admin MCP's record_save makes its other changes.
+  // `manage` can deactivate or transfer a record.
   manage: { "": "destructive" }, unregister: { "": "destructive" }, stop: { "": "destructive" },
-  // The Owner's `token` issues any principal's token, and rotates; `secret` prints a Secret's bytes, which the admin MCP withholds.
+  // The Owner's `token` issues any principal's token, and rotates; `secret` prints a Secret's bytes.
   token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
   consume: { "": "change" }, run: { "": "change" }, cli: { "": "change" },
 };
@@ -198,7 +198,7 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean): string {
   return JSON.stringify({ mcpServers: servers });
 }
 
-/** Only Claude gets the admin MCP: Codex and OpenCode sessions have no allow or deny lists to keep its destructive tools out. */
+/** Only Claude gets the admin MCP: the launcher hands the person's token to Claude's environment alone. */
 export const askAIAdminRuntime = (runtime: string) => runtime === "claude";
 
 /** The admin MCP's unit, whose effective User= is the only account allowed to hold its port. */

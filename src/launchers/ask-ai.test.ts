@@ -646,7 +646,7 @@ test("every agent-bus verb and subcommand in the CLI's usage is classified and a
 });
 
 test("Ask AI allows every admin tool, every offered client tool and every verb, by exact name and full prefix", () => {
-  expect(ASK_AI_CLI_ALLOWED.sort()).toEqual([...CLI].sort());
+  expect([...ASK_AI_CLI_ALLOWED].sort()).toEqual([...CLI].sort());
   expect(askAIClaudeAllowed()).toEqual([
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
