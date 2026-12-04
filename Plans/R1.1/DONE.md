@@ -25,6 +25,10 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-77 The Web Face shows Ask AI only for a daemon-verified session. The anonymous route inventory checks refusal before any daemon command and permits only a credential-free identity read. Sign-in accepts the visitor's login credential, and sign-out can clear the browser cookie without a session.
   - Verification: signed-in and signed-out frames, every registered route, and every Ask AI action including job streaming and proposal confirmation. Removing a route's sign-in guard fails the permission test for that route.
 
+- ✅ Ask AI builds no proposals (Q450, RD222; T-78 slice 6 and T-83). The runner's proposal store and its take and dismiss actions, the channel's `propose` tool, the Codex and OpenCode proposal server with its environment pair, and the panel's confirm card are removed.
+  - The retired forms fail and are not answered: a `propose` packet ends the session's read, the runner refuses `take-proposal` and `dismiss-proposal` as unknown, the channel answers `propose` as an unknown tool, and the Web Face refuses `confirm-proposal` and `dismiss-proposal` with no runner call and no write. Accepting the `propose` packet again fails the session check.
+  - The web-only gate shard now runs the runner's Ask AI inbox test, since the proposal authority test it ran is gone.
+
 - ✅ T-83 slice 1 makes the Ask AI panel one chat thread, landed as main `ed52dcdc9` on the owner's order.
   - Pure checks pin the `a` key (alone, outside a field, not ending a `g` chord), the thread order with its new-session line, the box that takes text only when ready, and following the newest message only from the bottom. Rendered-page checks pin the help and terminal line inside the thread, the always-shown box and both tooltips.
   - A headless browser run of the built script against a stubbed server opened the panel on `a`, focused the box and showed the thread. Esc, the failed state and the narrow sheet were not exercised there.

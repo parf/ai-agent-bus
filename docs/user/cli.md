@@ -111,11 +111,7 @@ Ask AI in the Web Face starts only when the face serves TLS or listens on loopba
   as the selected CLI produces visible text, and replaces it with the whole answer.
   Reopen or reload to see the thread again, with the questions saved for your account.
   If the runner restarts mid-answer, the thread shows the saved preview and marks the question interrupted.
-- Ask from the panel or attached terminal for an agent description, group
-  membership, or user status change. Review the exact target and effect in
-  **Ask AI**, then choose **Confirm change** or **Dismiss**. The daemon checks
-  your current permissions and the panel reports the result. A proposal expires
-  after five minutes or when the session ends.
+- The panel has no change to confirm: Ask AI either makes a change itself, as you, or links the Web Face page where you make it.
 
 ## Option spelling
 

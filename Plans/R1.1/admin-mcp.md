@@ -82,7 +82,6 @@ The owner, 2026-12-03: the Web Face and the admin MCP share one capability list 
 - Each capability is one admin action. It names the core operation it calls: a daemon route or a runner verb. It also says whether the action is destructive.
 - Both faces draw from the list. Each Web Face admin form and each MCP tool names its capability. Neither face makes an admin change outside the list.
 - A capability that one face alone offers names that face and says why. An AI is offered only what the MCP face offers, so the runner's `read` and `write`, which carry the host's files, stay with the person's own browser.
-- Ask AI's proposal actions also come from the list ([Ask AI uses it](#ask-ai-uses-it)).
 - Every core operation the list does not expose is listed with its reason, for example messaging, which the MCP face serves.
 - Capabilities that share a route and differ in danger are told apart by `marks`, body fields applied in one place both faces call, so a plain save cannot deactivate or transfer.
 - Each capability with a body names the fields it may send in `allow`; both faces refuse any other field in the same place they apply marks. A lifecycle field (`status`, `owner`, `rotate`) is sent only by the destructive capability that marks it, even across routes, so `user.save` on `/user` cannot deactivate as `user.deactivate` on `/user/state` does. Rotating a credential is `credential.rotate`, destructive; `credential.issue` only issues.
@@ -105,6 +104,8 @@ The check fails when:
 - a capability lacks a Web Face form or an MCP tool where that face is meant to expose it. See [Secrets and tokens](#secrets-and-tokens) for token issuance.
 
 ## Ask AI uses it
+
+History: the owner's answer to [Q450](QUESTIONS.md#Q450) ended proposals (RD222). Ask AI makes ordinary changes itself, as the person, and answers a destructive one with a link to its Web Face page. The proposal store, the `propose` tool and the panel's confirm card are removed; what follows on proposals is the earlier design. Ask AI still reaches the admin MCP, as [its current section](ai-setup.md#admin-mcp-and-cli-fallback) says.
 
 The owner, 2026-12-03: [Ask AI](ai-setup.md#web-face-chat) does admin work through the admin MCP and prefers it to the CLI. This slice belongs to T-73 and team 1. This section records the dependency.
 

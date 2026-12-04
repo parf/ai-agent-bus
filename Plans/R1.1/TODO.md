@@ -81,8 +81,8 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ✅ Slice 1: one thread with the question box under it, help as the first message, **(i)**, the `a` key, Start again only after a failure, Ctrl or Cmd+Enter. [Verified](DONE.md#ask-ai)
   - ☐ Whole answers only, with the preview stream removed. Waits on the owner.
   - ☐ The thread keeps 20 questions in the runner's journal.
-  - ☐ The proposal card moves into the thread or goes, per [Q450](QUESTIONS.md#Q450).
-  - ☐ Plain text or markdown answers. Waits on the owner.
+  - ✅ The proposal card, the runner's proposal store and the session's `propose` tool are removed, per [Q450](QUESTIONS.md#Q450). [Verified](DONE.md#ask-ai)
+  - ✅ Answers render as markdown from elements and text nodes, with only face-relative links clickable ([Q454](QUESTIONS.md#Q454)).
 
 - ☐ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli)
   - ✅ Slice 1 pins the request guard. [Verified](DONE.md#ask-ai)
@@ -100,7 +100,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ☐ Slice 5 makes the launcher the only path and removes the confined start with its docs. It removes `AGENT_BUS_ASK_AI_LAUNCHER`; acceptance: the name is gone from `src/` and `docs/`.
     - Slice 5b: Open always starts the launcher, on Linux and macOS. The Linux sandbox, its native adapter and Codex relay, the dedicated profiles, their provisioning, trust record and guide, and the macOS dedicated-profile start are gone, with their tests and docs. `mac-ask-ai.sh` runs the launcher session's tests. A grep for every removed name, file and test has no hit in `src/`, `docs/`, `.claude/` or `README.md`.
   - ☐ Slice 5c: Ask AI acts as the person. The channel's instructions answer from the person's own view, through the admin MCP or the CLI stripped of the session identity. Only Claude's session gets the admin MCP: under its own server name, with the person's token in Claude's environment alone, and only while the unit's own account holds its port. Safe tools and read verbs are allowed by flag; destructive and credential-answering ones are denied. The runner refuses Codex and OpenCode until [J178](../issues/2026-12/2026-12-03.md#launchers) closes their sessions to other agents. Acceptance: on this node, a branch launcher answered "list active agents" as parf from the admin MCP.
-  - ☐ Slice 6 applies [Q450](QUESTIONS.md#Q450) to proposals.
+  - ✅ Slice 6 applies [Q450](QUESTIONS.md#Q450): Ask AI builds no proposals. [Verified](DONE.md#ask-ai)
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
   - Home: [Web Face chat](ai-setup.md#web-face-chat), [the backing session](ai-setup.md#the-backing-session).
@@ -109,7 +109,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, job progress, confirmation and runtime adapters.
   - S2.1 acceptance exercises the [whole-preview contract](streaming.md#ask-ai-job-progress) with the Claude transcript reader, durable owner-only jobs and reconnect without resubmission.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
-  - ☐ S3.2 After AM3, [Ask AI uses the admin MCP](admin-mcp.md#ask-ai-uses-it). AM1a's shared capability list is the sole source of proposal actions. Proposals draw only from capabilities `aiOffered` (Go `Capability.AIOffered`, TS `aiOffered`): a Web-Face-only one, such as reading the host's files, is never proposed, even though the Web Face executes proposals. Use the acceptance and mutants in the [Ask AI (T-73 S3.2) row](admin-mcp.md#acceptance).
+  - S3.2 is superseded by RD222 ([Q450](QUESTIONS.md#Q450)): there are no proposals to draw from the list. The earlier plan: After AM3, [Ask AI uses the admin MCP](admin-mcp.md#ask-ai-uses-it). AM1a's shared capability list is the sole source of proposal actions. Proposals draw only from capabilities `aiOffered` (Go `Capability.AIOffered`, TS `aiOffered`): a Web-Face-only one, such as reading the host's files, is never proposed, even though the Web Face executes proposals. Use the acceptance and mutants in the [Ask AI (T-73 S3.2) row](admin-mcp.md#acceptance).
   - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-preview contract](streaming.md#ask-ai-job-progress) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.

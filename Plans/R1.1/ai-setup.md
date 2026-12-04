@@ -72,6 +72,8 @@ status polling.
 
 ## Authority and confirmation
 
+History: the owner's answer to [Q450](QUESTIONS.md#Q450) ended proposals (RD222). Ask AI makes ordinary changes itself, as the person, and answers a destructive one with a link to its Web Face page. The proposal store, the `propose` tool and the panel's confirm card are removed; what follows on proposals is the earlier design.
+
 | Change gate | Effect |
 |---|---|
 | 🌟 A. Propose in the session and execute in the Web Face after the user's click. | The runtime handles the conversation. The trusted Web Face binds the confirmation to the exact proposal and calls as the signed-in user. |
