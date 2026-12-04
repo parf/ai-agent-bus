@@ -224,7 +224,7 @@ ${COPYRIGHT}`);
   // Ask AI acts as the person: their own token, from the account socket,
   // reaches the admin MCP through the environment of the process that holds
   // the MCP servers and nothing else's (an inherited one is gone above):
-  // Claude itself, or the Codex or OpenCode server, never their terminal client.
+  // Claude itself, or the Codex or OpenCode server, not their terminal client.
   const admin = askAI ? askAIAdminToken(runtime, process.env, process.env.AGENT_BUS_ADDR) : {};
   const adminToken = admin.token;
   if (askAI && !adminToken) warn(`Ask AI has no admin MCP: ${admin.reason}`);

@@ -209,9 +209,11 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean, env: NodeJS
 export const ASK_AI_NO_NAME = ASK_AI_LABEL;
 
 /**
- * Every Ask AI runtime gets the admin MCP. The launcher hands the person's token
- * to the process that holds the MCP servers alone: Claude itself, or the Codex
- * or OpenCode server, never their terminal client.
+ * Every Ask AI runtime gets the admin MCP. The launcher puts the person's token
+ * only in the environment of the process that holds the MCP servers: Claude
+ * itself, or the Codex or OpenCode server, not their terminal client. The
+ * session runs as the person, so it can read its own token: none of this is a
+ * boundary against it, only against other accounts.
  */
 export const askAIAdminRuntime = (runtime: string) => runtime === "claude" || runtime === "codex" || runtime === "opencode";
 
@@ -222,11 +224,11 @@ export function askAIAdminEnv(token: string, env: NodeJS.ProcessEnv): Record<str
 
 /**
  * Codex's admin MCP: the bearer named by its variable, never its value, since
- * an argument is world-readable in ps; and that variable blanked in every
- * command the model runs, which Codex otherwise passes on. One key of the
- * command policy's `set` table: the person's own policy, its excludes and
- * other settings included, stays as it was. The server's own environment
- * keeps the token, so the bearer still goes out.
+ * an argument is world-readable in ps. As hygiene, not a boundary, that
+ * variable is blanked in the commands the model runs, which Codex otherwise
+ * passes on: one key of the command policy's `set` table, so the person's own
+ * policy, its excludes included, stays as it was. The server's own
+ * environment keeps the token, so the bearer still goes out.
  */
 export function codexAdminArgs(admin: boolean): string[] {
   if (!admin) return [];
@@ -237,7 +239,8 @@ export function codexAdminArgs(admin: boolean): string[] {
 /**
  * OpenCode's admin MCP: a header OpenCode fills from the server's environment
  * when it reads its config, so the config the launcher passes never holds the
- * token. No admin MCP rather than an inlined token.
+ * token. No admin MCP rather than an inlined token. The server reports its
+ * resolved config, token included, to a client holding its password.
  */
 export function opencodeAdminServers(admin: boolean, v1: boolean): Record<string, unknown> {
   if (!admin) return {};

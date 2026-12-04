@@ -923,7 +923,7 @@ test("no secret of the runtime's environment reaches the client face of any runt
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Codex's and OpenCode's admin MCP name the token's variable and never its value, and Codex keeps it from the model's commands", () => {
+test("Codex's and OpenCode's admin MCP name the token's variable and never its value, and Codex blanks it in the model's commands", () => {
   const token = "person-token-value";
   process.env.AGENT_BUS_ADMIN_TOKEN = token;
   try {
@@ -942,7 +942,7 @@ test("Codex's and OpenCode's admin MCP name the token's variable and never its v
     // An argument is world-readable and the config is handed on: neither holds the value.
     expect(JSON.stringify([codex, opencodeAdminServers(true, false), opencodeAdminServers(true, true)])).not.toContain(token);
   } finally { delete process.env.AGENT_BUS_ADMIN_TOKEN; }
-  // The launcher gives the token to the MCP holder alone: Claude, or the Codex or OpenCode server, never their terminal client.
+  // The launcher puts the token only in the MCP holder's environment: Claude, or the Codex or OpenCode server, not their terminal client.
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
   expect(launcher.match(/adminEnv\b/g)?.length).toBe(4);
   expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password,");
