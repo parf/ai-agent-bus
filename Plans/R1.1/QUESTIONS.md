@@ -65,6 +65,16 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
   - ( ) Sanitized markdown through a library
   > 💡👾 Plain text now. The lead's brief says markdown answers; the middle option gets most of the look with no HTML sink and no dependency, as a later slice.
 
+<a id="Q456"></a>
+
+- ✅ Q456 Whether Ask AI may issue a token for an agent the person owns
+  - Context: a person's registration returns no token; only an agent registering an agent gets one. So "add my agent" from Ask AI needs a separate token issue, which passes through the model, as №Q451 accepted
+  - ( ) Allow Ask AI to issue a token for an agent the person owns; rotation stays denied 🌟
+  - ( ) Keep it out: the person fetches it in the Web Face or the CLI
+  > 💡👾 Allow: "add my agent" completes in one conversation.
+  >
+  > 💬 👤parf (2026-12-03) Allow issue
+
 ## Scope
 
 - ⏸️ Q136 Final R1.1 scope
