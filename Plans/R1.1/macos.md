@@ -78,12 +78,12 @@ A failure in steps 1–3 leaves the old release serving and no journal; a staged
 
 ### State snapshot
 
-- Taken only after launchd reports the daemon job gone, so no process holds the database.
+- Taken after launchd reports the daemon job gone. Snapshot and rollback assume only `agent-busd` runs as the daemon account. Other processes under that account could write to the database or WAL during the copy or modify the home after the exchange.
 - Before the stop, setup records the size of the database, its write-ahead log and its shared-memory file, without opening the database. After the stop it records them again. Both sets go into the upgrade's output.
 - The copy is the whole daemon home: the database with its log and shared-memory files as they are after the stop, the daemon's credentials and its logs. It is root-only, outside the daemon home, on the same volume, and made under a temporary name and renamed when complete.
-- Snapshot and restore copy into a private setup-owned staging directory. Files and directories are opened without following symlinks. Symlinks are copied as links, and a directory takes the original owner and mode after its children are copied.
+- Setup strips inherited ACLs from new private staging and backup roots and verifies empty ACLs before use. Snapshot and restore copy into the private staging directory. Files and directories are opened without following symlinks. Symlinks are copied as links, and a directory takes the original owner and mode after its children are copied.
 - Free space for the copy is checked in preflight, and again after the stop with the measured sizes.
-- A non-empty write-ahead log after the stop is reported, not refused: with no process on the database the copied set is still consistent.
+- A non-empty write-ahead log after the stop is reported, not refused: with the daemon stopped and no other writer, the copied set is still consistent.
 
 ### What it refuses
 

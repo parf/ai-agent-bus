@@ -83,6 +83,9 @@ func TestSetupCarriesTLSFromTheInstalledDaemonJob(t *testing.T) {
 		}
 		t.Run(filepath.Ext(job), func(t *testing.T) {
 			dir := t.TempDir()
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			tls := filepath.Join(dir, "node-tls")
 			carryTLSFixture(t, tls)
 			path := filepath.Join(dir, job)

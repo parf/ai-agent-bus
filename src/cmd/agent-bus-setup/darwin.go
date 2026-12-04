@@ -11,12 +11,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/tlsdir"
+	"golang.org/x/sys/unix"
 )
 
 // The reduced setup on macOS (docs/07-setup.md#macos): one dedicated account,
@@ -331,7 +331,7 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if err := walkableParents(l.home); err != nil {
 		return err
 	}
-	home, err := prepareDarwinRoleDir(l.home, uid, gid, 0o700)
+	home, err := prepareDarwinRoleDir(l.home, uid, gid, 0o700, darwinInstallParentChain)
 	if err != nil {
 		return err
 	}
@@ -348,19 +348,21 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if err := walkableParents(l.run); err != nil {
 		return err
 	}
-	run, err := prepareDarwinRoleDir(l.run, uid, gid, 0o711)
+	run, err := prepareDarwinRoleDir(l.run, uid, gid, 0o711, darwinInstallParentChain)
 	if err != nil {
 		return err
 	}
 	run.Close()
 
 	db := filepath.Join(l.home, "agent-bus.db")
-	if _, err := os.Stat(db); errors.Is(err, os.ErrNotExist) {
+	if info, err := darwinEntryInfo(home, "agent-bus.db"); errors.Is(err, os.ErrNotExist) {
 		if err := darwinCommand(nil, "sudo", "-u", l.account, exe, "--owner", me.String(), "--db", db, "--init"); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
+	} else if info.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%s is not a regular database file", db)
 	}
 	if _, err := tlsC.install(l.account, os.Stderr); err != nil {
 		return fmt.Errorf("TLS: %w", err)
@@ -368,12 +370,12 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if err := darwinInstallParentChain(l.plist); err != nil {
 		return err
 	}
-	staged, err := stageDarwinSetupJob(l.plist, job)
+	staged, err := stageDarwinSetupJob(l.plist, job, darwinInstallParentChain)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(staged)
-	if err := publishDarwinSetupJob(staged, l.plist); err != nil {
+	defer removeDarwinSetupJob(staged, darwinInstallParentChain)
+	if err := publishDarwinSetupJob(staged, l.plist, darwinInstallParentChain); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
@@ -382,42 +384,6 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 		return err
 	}
 	return bootstrapLaunchdJob(ctx, daemonLaunchctl, "system", l.plist)
-}
-
-// walkableParents makes the missing directories above dir, each 0755 whatever
-// the umask, so another account can pass through them.
-func walkableParents(dir string) error {
-	var missing []string
-	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
-		if _, err := os.Stat(p); err == nil {
-			break
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		missing = append(missing, p)
-		if p == filepath.Dir(p) {
-			break
-		}
-	}
-	for i := len(missing) - 1; i >= 0; i-- {
-		path := missing[i]
-		if err := darwinInstallParentChain(path); err != nil {
-			return err
-		}
-		if err := os.Mkdir(path, 0o700); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if err != nil {
-			return err
-		}
-		err = validateDarwinInstallDir(f, os.Geteuid(), os.Getegid(), 0o755, true)
-		f.Close()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // ensureAccount creates the daemon's hidden role account and its group.

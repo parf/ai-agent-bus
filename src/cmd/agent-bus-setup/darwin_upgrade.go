@@ -375,10 +375,12 @@ func (ops darwinUpgradeOps) protectedReleaseExe(id string) (string, error) {
 
 func protectedDarwinReleaseExe(id string, checkParents func(string) error) (string, error) {
 	exe := filepath.Join(installRoot, "releases", id, "agent-busd")
-	if err := checkParents(exe); err != nil {
+	f, err := openDarwinProtectedExecutable(exe, checkParents)
+	if err != nil {
 		return "", fmt.Errorf("unsafe daemon executable path: %w", err)
 	}
-	info, err := os.Lstat(exe)
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return "", err
 	}
@@ -388,7 +390,7 @@ func protectedDarwinReleaseExe(id string, checkParents func(string) error) (stri
 		info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return "", fmt.Errorf("%s must be a protected setup-owned executable without setuid or setgid", exe)
 	}
-	if err := checkDarwinPathACL(exe); err != nil {
+	if err := checkDarwinRootACL(f); err != nil {
 		return "", err
 	}
 	return exe, nil
@@ -411,7 +413,12 @@ func (ops darwinUpgradeOps) checkDaemonHome(account, home string) error {
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(home)
+	f, err := openDarwinDirectory(home)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
@@ -419,7 +426,7 @@ func (ops darwinUpgradeOps) checkDaemonHome(account, home string) error {
 	if !ok || st.Uid != uid || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		return fmt.Errorf("%s must be a real 0700 directory owned by the daemon uid %d", home, uid)
 	}
-	return checkDarwinPathACL(home)
+	return checkDarwinRootACL(f)
 }
 
 func restoreDarwinUpgradeHome(backup, home string, exchange func(string, string) error) error {
@@ -432,7 +439,7 @@ func restoreDarwinUpgradeHome(backup, home string, exchange func(string, string)
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.RemoveAll(private)
+			_ = removeDarwinStateStage(private)
 		}
 	}()
 	cleanup = false
@@ -440,10 +447,10 @@ func restoreDarwinUpgradeHome(backup, home string, exchange func(string, string)
 		cleanup = true
 		return fmt.Errorf("atomically exchange daemon homes: %w", err)
 	}
-	if err := syncDir(private); err != nil {
+	if err := syncDarwinStage(private); err != nil {
 		return err
 	}
-	if err := syncDir(parent); err != nil {
+	if err := syncDarwinSetupDirectory(parent); err != nil {
 		return err
 	}
 	cleanup = true
@@ -588,38 +595,37 @@ func darwinBackupRoot(l darwinLayout) string {
 
 func makeDarwinBackupRoot(l darwinLayout) error {
 	root := darwinBackupRoot(l)
-	if err := os.Mkdir(root, 0o700); err == nil {
-		if err := os.Chmod(root, 0o700); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrExist) {
+	parent, err := openDarwinSetupDirectory(filepath.Dir(root))
+	if err != nil {
 		return err
 	}
-	if err := checkDarwinBackupRoot(root); err != nil {
+	defer parent.Close()
+	private, err := createDarwinPrivateRoot(parent, filepath.Base(root), true)
+	if err != nil {
 		return err
 	}
-	var source, destination syscall.Stat_t
-	if err := syscall.Stat(l.home, &source); err != nil {
+	defer private.Close()
+	home, err := openDarwinDirectory(l.home)
+	if err != nil {
 		return err
 	}
-	if err := syscall.Stat(root, &destination); err != nil {
+	defer home.Close()
+	homeInfo, err := home.Stat()
+	if err != nil {
 		return err
 	}
-	if source.Dev != destination.Dev {
+	privateInfo, err := private.Stat()
+	if err != nil {
+		return err
+	}
+	if homeInfo.Sys().(*syscall.Stat_t).Dev != privateInfo.Sys().(*syscall.Stat_t).Dev {
 		return fmt.Errorf("%s must be on the daemon home's volume", root)
 	}
 	return nil
 }
 
 func checkDarwinBackupRoot(root string) error {
-	info, err := os.Lstat(root)
-	if err != nil {
-		return err
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm() != 0o700 {
-		return fmt.Errorf("%s must be a real, private setup-owned directory", root)
-	}
-	return checkDarwinPathACL(root)
+	return verifyDarwinPrivateRoot(root)
 }
 
 func checkDarwinSnapshot(l darwinLayout, path string) error {

@@ -44,8 +44,8 @@ func TestDarwinProtectedChainRefusesWritableACL(t *testing.T) {
 	binary.NativeEndian.PutUint32(deny[72:], 2)
 	empty := make([]byte, 12)
 	binary.NativeEndian.PutUint32(empty, uint32(len(empty)))
-	saved := readDarwinPathACL
-	t.Cleanup(func() { readDarwinPathACL = saved })
+	saved := readDarwinFileACL
+	t.Cleanup(func() { readDarwinFileACL = saved })
 	for _, tc := range []struct {
 		name string
 		path string
@@ -56,7 +56,7 @@ func TestDarwinProtectedChainRefusesWritableACL(t *testing.T) {
 		{"no ACL", parent, empty, nil, ""},
 		{"root can write", parent, rootPermit, nil, ""},
 		{"deny write", parent, deny, nil, ""},
-		{"read only", parent, fixtureDarwinACL(1 << 1), nil, ""},
+		{"read only", parent, fixtureDarwinACL(1 << 1), nil, "ACL grants access"},
 		{"write", parent, fixtureDarwinACL(1 << 2), nil, "ACL grants"},
 		{"add directory", root, fixtureDarwinACL(1 << 5), nil, "ACL grants"},
 		{"delete child", root, fixtureDarwinACL(1 << 6), nil, "ACL grants"},
@@ -65,8 +65,8 @@ func TestDarwinProtectedChainRefusesWritableACL(t *testing.T) {
 		{"unknown ACL", root, nil, errors.New("not available"), "cannot verify macOS ACL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			readDarwinPathACL = func(path string) ([]byte, error) {
-				if path == tc.path {
+			readDarwinFileACL = func(f *os.File) ([]byte, error) {
+				if f.Name() == tc.path {
 					return tc.raw, tc.err
 				}
 				return nil, nil
@@ -149,7 +149,7 @@ func TestDarwinFacesRefuseWritableHomeACLBeforeChown(t *testing.T) {
 		return nil, nil
 	}
 	err := fl.installFaces(ts, testSharedSocket)
-	if err == nil || !strings.Contains(err.Error(), fl.home+": macOS ACL grants changes") ||
+	if err == nil || !strings.Contains(err.Error(), fl.home+": macOS ACL grants access") ||
 		strings.Contains(strings.Join(*ran, "\n"), "chown") {
 		t.Fatalf("install = %v, commands = %v", err, *ran)
 	}
@@ -194,7 +194,7 @@ func TestDarwinInstallRefusesWritableLeafACL(t *testing.T) {
 				return nil, nil
 			}
 			got := l.install("/x/agent-busd", mustName(t, "alice"), &tlsChoice{mode: "off", dir: filepath.Join(t.TempDir(), "tls")}, "new job")
-			if got == nil || !strings.Contains(got.Error(), path+": macOS ACL grants changes") {
+			if got == nil || !strings.Contains(got.Error(), path+": macOS ACL grants access") {
 				t.Fatalf("install = %v, want ACL refusal naming %s", got, path)
 			}
 			saved, err := os.ReadFile(l.plist)
@@ -249,17 +249,17 @@ func TestDarwinInstallRefusesLinkedLogs(t *testing.T) {
 
 func TestDarwinArchiveInstallAndProbeRefuseWritableExecutableACL(t *testing.T) {
 	f := newDarwinUpgradeFixture(t)
-	savedParents, savedACL := darwinInstallParentChain, readDarwinPathACL
-	t.Cleanup(func() { darwinInstallParentChain, readDarwinPathACL = savedParents, savedACL })
+	savedParents, savedACL := darwinInstallParentChain, readDarwinFileACL
+	t.Cleanup(func() { darwinInstallParentChain, readDarwinFileACL = savedParents, savedACL })
 	darwinInstallParentChain = f.ops().protectedParents
 	exe := filepath.Join(installRoot, "releases", f.old.releaseID, "agent-busd")
-	readDarwinPathACL = func(path string) ([]byte, error) {
-		if path == exe {
+	readDarwinFileACL = func(f *os.File) ([]byte, error) {
+		if f.Name() == exe {
 			return fixtureDarwinACL(1 << 2), nil
 		}
 		return nil, nil
 	}
-	want := exe + ": macOS ACL grants changes"
+	want := exe + ": macOS ACL grants access"
 	if _, err := installDarwinBundle(f.old); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("reused archive install = %v, want ACL refusal", err)
 	}
@@ -279,7 +279,7 @@ func TestDarwinArchiveInstallAndProbeRefuseWritableExecutableACL(t *testing.T) {
 		!strings.Contains(err.Error(), want) || called {
 		t.Fatalf("archive version probe ran before ACL refusal: called = %v, err = %v", called, err)
 	}
-	readDarwinPathACL = func(string) ([]byte, error) { return nil, nil }
+	readDarwinFileACL = func(*os.File) ([]byte, error) { return nil, nil }
 	if _, _, err := darwinInstallProgramVersion(f.layout.account, proxy, f.old.releaseID, probe); err != nil || !called {
 		t.Fatalf("protected archive version probe: called = %v, err = %v", called, err)
 	}

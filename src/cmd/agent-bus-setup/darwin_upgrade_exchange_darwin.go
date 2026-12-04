@@ -2,6 +2,6 @@ package main
 
 import "golang.org/x/sys/unix"
 
-func exchangeDarwinUpgradeHome(stage, home string) error {
-	return unix.RenamexNp(stage, home, unix.RENAME_SWAP)
+func exchangeDarwinEntries(from int, stage string, to int, home string) error {
+	return unix.RenameatxNp(from, stage, to, home, unix.RENAME_SWAP)
 }
