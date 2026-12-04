@@ -537,7 +537,7 @@ func stageBundle(b checkedBundle) (string, error) {
 			return "", err
 		}
 	}
-	if _, err := os.Stat(final); os.IsNotExist(err) {
+	if info, err := os.Lstat(final); os.IsNotExist(err) {
 		stage, err := os.MkdirTemp(releases, ".stage-")
 		if err != nil {
 			return "", err
@@ -576,8 +576,17 @@ func stageBundle(b checkedBundle) (string, error) {
 		keep = true
 	} else if err != nil {
 		return "", err
-	} else if _, err := checkBundle(final); err != nil {
-		return "", fmt.Errorf("installed release %s is damaged: %w", b.releaseID, err)
+	} else {
+		if !info.IsDir() {
+			return "", fmt.Errorf("installed release path %s is not a directory", final)
+		}
+		staged, err := checkBundle(final)
+		if err != nil {
+			return "", fmt.Errorf("installed release %s is damaged: %w", b.releaseID, err)
+		}
+		if staged.releaseID != b.releaseID {
+			return "", fmt.Errorf("installed release %s has a different manifest: %s", b.releaseID, staged.releaseID)
+		}
 	}
 
 	return final, nil

@@ -34,11 +34,19 @@ Install Homebrew first. The desktop layout also needs tmux, age and kitty. Setup
 Setup reuses an existing role user only with its matching group. A missing or mismatched group, or a failed lookup, refuses setup without changing the account.
 
 - The [desktop runner](../runner/setup.md#macos-desktop-runner) runs under the person's own graphical login.
-- Setup refuses per-role accounts, cgroup limits, logrotate, the separate-account runner and `--upgrade` on macOS.
+- Setup refuses per-role accounts, cgroup limits, logrotate and the separate-account runner on macOS.
 - Run `agent-bus status` as the mapped login. The daemon owns the account socket at mode 0600 and gives that login a `read,write` ACL. For an existing install, use the [account map](../administration.md#administering-the-account-map) to add a login. The daemon creates its socket at the next start.
 - A hand-started daemon puts `bus.sock` and its login's socket in a private mode-0700 `agent-bus` directory under `getconf DARWIN_USER_TEMP_DIR`. The path is the same from a login shell or SSH, even with `TMPDIR` absent. Discovery skips the temp candidate when the native directory cannot be determined.
 - If the native temp path starts with `/var`, the daemon and discovery use `/private/var` after verifying that `/var` is a root-owned symlink to that exact directory. Discovery checks every component of the resulting path. A refusal for a directory owned by another user names the directory and its owner.
 - Outside Linux the bus child stops itself when its supervisor is gone, where Linux has the kernel's death signal ([how a child is started](../08-processes.md#how-a-child-is-started)).
+
+### Upgrading a Mac node
+
+Unpack the new full archive and run `sudo ./agent-bus-setup --upgrade` from it. Upgrade needs a running, archive-installed daemon and refuses an older bundle. A daemon started from a checkout with `--exec` needs an archive install first. Supply no other options with `--upgrade` or `--recover`.
+
+Setup stops the loaded desktop runners, then the daemon. It snapshots the daemon's state in a private directory on the same volume and switches `current` in one rename. The daemon keeps its launchd job and TLS configuration. Setup verifies the new build before restarting those runners. Logged-out users get the new runner at their next graphical login.
+
+After an interruption, run `sudo agent-bus-setup --recover`. If the selection moved, recovery returns to the previous release and its snapshot. Writes accepted by the new daemon after an interruption are lost when that snapshot is restored. Recovery refuses if the installed daemon job changed after the upgrade began.
 
 ### Homebrew executable paths
 

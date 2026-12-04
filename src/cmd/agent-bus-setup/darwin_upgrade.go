@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -311,6 +312,9 @@ func darwinInstalledUpgradeJob(l darwinLayout) ([]byte, string, tlsChoice, error
 		return nil, "", tls, err
 	}
 	want := filepath.Join(installRoot, "current", "agent-busd")
+	if err := checkDarwinUpgradeJobIdentity(job, l, want); err != nil {
+		return nil, "", tls, fmt.Errorf("refusing upgrade: %s is not the managed daemon job: %w", l.plist, err)
+	}
 	if len(args) == 0 || args[0] != want || darwinJobValue(args[1:], "db") != filepath.Join(l.home, "agent-bus.db") {
 		return nil, "", tls, fmt.Errorf("refusing upgrade: %s does not start the managed current release and its database", l.plist)
 	}
@@ -331,6 +335,39 @@ func darwinInstalledUpgradeJob(l darwinLayout) ([]byte, string, tlsChoice, error
 	}
 	tls.dir, tls.carried = dir, dir != ""
 	return job, addr, tls, nil
+}
+
+func checkDarwinUpgradeJobIdentity(data []byte, l darwinLayout, exe string) error {
+	var plist struct {
+		Dict struct {
+			Entries []struct {
+				XMLName xml.Name
+				Text    string `xml:",chardata"`
+			} `xml:",any"`
+		} `xml:"dict"`
+	}
+	if err := xml.Unmarshal(data, &plist); err != nil {
+		return err
+	}
+	want := map[string]string{"Label": l.label, "UserName": l.account, "GroupName": l.account, "Program": exe}
+	seen := make(map[string]bool)
+	for i, entry := range plist.Dict.Entries {
+		expect, checked := want[entry.Text]
+		if entry.XMLName.Local != "key" || !checked {
+			continue
+		}
+		entries := plist.Dict.Entries
+		if seen[entry.Text] || i+1 == len(entries) || entries[i+1].XMLName.Local != "string" || entries[i+1].Text != expect {
+			return fmt.Errorf("expected %s to name %q", entry.Text, expect)
+		}
+		seen[entry.Text] = true
+	}
+	for _, key := range []string{"Label", "UserName", "GroupName"} {
+		if !seen[key] {
+			return fmt.Errorf("missing %s", key)
+		}
+	}
+	return nil
 }
 
 func darwinJobValue(args []string, key string) string {

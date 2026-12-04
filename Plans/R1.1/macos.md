@@ -23,7 +23,7 @@ A design note for `setup --upgrade` and `--recover` on macOS. The owner approved
 
 ### Why
 
-- A Mac moves to a newer bundle only by remove and reinstall: setup refuses another bundle while `current` points at the installed one, and the macOS setup refuses `--upgrade` and `--recover` as Linux-only flags.
+- Before this upgrade path, a Mac moved to a newer bundle by remove and reinstall. The regular install still refuses a different bundle while `current` names an installed one.
 - A reinstall by hand moves `current` aside first, so for a time there is no `current`. The 2026-12-04 rerun stopped after its snapshot, and the Mac rebooted before the switch.
 - Linux already upgrades this way ([update](../../docs/07-setup.md#update-or-configure)). The Mac path reuses its staging, selection, journal, state copy and rollback (`src/cmd/agent-bus-setup/upgrade.go`, `package_install.go`), and replaces only the service control: launchd for systemd.
 
@@ -67,7 +67,7 @@ A failure in steps 1–3 leaves the old release serving and no journal; a staged
 - A user-account runner is a launch agent in its person's desktop login domain, which exists only while that person is signed in at the desktop. Its job starts the installed command link, which follows `current` (`src/cmd/agent-bus-setup/user_runner_launchd.go`).
 - Order, as the 2026-12-04 reinstall on the Mac ran it: runner jobs out, daemon job out, daemon job in, verify, runner jobs in. A runner whose person is signed out has no job loaded and nothing to stop; it starts on the new release at the next login.
 - The rollback bootstraps the same runner jobs after the old daemon verifies.
-- The macOS runner verbs have no refresh today; stopping and starting the loaded runner jobs is new work inside the task.
+- Upgrade probes each ordinary account's launchd GUI target by UID. It records the loaded runners in the recovery marker and uses the existing per-user launchd commands to stop and start them.
 
 ### TLS
 
@@ -94,19 +94,20 @@ Each refusal comes before the daemon stops, and names the next step.
 | The same release | already current; run setup without `--upgrade` to repair |
 | An older version | `--upgrade` never moves a node back; the way back is the rollback ([RD231](DECISIONS.md#recorded-decisions)). Linux refuses it the same way |
 | A journal is present | an upgrade was interrupted; run `--recover` |
-| The job file is missing, or does not start `current/agent-busd` (a node set up with `--exec`) | not a managed installation |
+| The job file is missing, is writable by other accounts, or does not start `current/agent-busd` with its managed database (including a node set up with `--exec`) | not a managed archive installation |
 | The daemon job is not loaded or not running | start the node first; an upgrade needs a serving daemon to verify against |
 | TLS that would not load, or that the daemon's account cannot read | fix it, as setup says today |
 | Too little free space for the snapshot | the space needed |
 | Any other flag with `--upgrade` or `--recover`; both together; not root | as on Linux |
-| A missing Mac prerequisite | as the install says today |
+| A missing Mac prerequisite setup cannot install | fix the prerequisite named by setup |
+| During recovery, the job no longer matches the journal digest, or the recorded snapshot is unavailable after selection | preserve the current installation and investigate the recovery marker |
 
 The same version from a different build is another release, and is accepted.
 
 ### Rollback
 
 - Runs by itself when steps 4–8 fail, and by `--recover` after an interruption. Both read the journal.
-- Order: boot out the daemon job if launchd knows it, select the old release by the same rename, restore the snapshot if the journal names one, bootstrap, verify the old release's version on the daemon's address, remove the journal.
+- Order: stop any loaded desktop runners, then boot out the daemon job. If the new release was selected, record that restoration is pending, select the old release by the same rename and restore the snapshot. Verify the old daemon's version and build before clearing the journal and restarting the runners. If selection never moved, keep the old daemon's state.
 - `--recover` refuses when the job file no longer has the journal's hash: somebody changed the node's configuration after the upgrade began, and the file is not put back by guesswork.
 - The old release is re-checked against its manifest before it is selected.
 - A rollback that fails keeps the journal and the snapshot and says to run `--recover`.
