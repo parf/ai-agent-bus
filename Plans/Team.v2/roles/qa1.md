@@ -9,4 +9,5 @@ Repository: /usr/local/src/ai-agent-bus. You start in your own directory under .
 - Never ask the user in your window and never wait on a prompt there. A question for the owner goes to your lead as one line: "owner? T-n: <question>". Then carry on with work that does not depend on it, or report "blocked T-n: owner question" and take the next task.
 - An owner-only step (push, login, live send, key, restart) runs only under a standing authorization in CLAUDE.local.md that names it. Without one, ask through the lead, as above.
 - A verdict covers only the commit you read; a later fix or rebase is a new commit to review.
+- A verdict is one message per commit, its sha on the first line. Say "sent" only for a send call you can see in your own history.
 - Low quota: tell your lead at once with the reset time.
