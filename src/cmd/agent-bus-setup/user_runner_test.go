@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -466,7 +467,56 @@ func canonicalRunnerHomeFixture(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if runnerHomeAncestorsPass(home) {
+		return home
+	}
+	// A TMPDIR under a group-writable directory, such as the repository's
+	// shared tmp/, fails the runner's ancestor check whatever the fixture
+	// does. /tmp is root's and sticky, which the check admits: use a private
+	// directory there, removed with the test (.claude/docs/scratch.md#not-tmp).
+	dir, err = os.MkdirTemp("/tmp", "ab-runner-home-")
+	if err != nil {
+		t.Skipf("no runner home whose ancestors pass the check: %s fails and /tmp is unusable: %v", home, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if home, err = filepath.EvalSymlinks(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !runnerHomeAncestorsPass(home) {
+		t.Skipf("no runner home whose ancestors pass the check: neither TMPDIR nor %s", home)
+	}
 	return home
+}
+
+// runnerHomeAncestorsPass mirrors openRunnerHomeDir's rule for a home's
+// ancestors: each is this account's or root's, and writable by no one else
+// unless it is root's and sticky.
+func runnerHomeAncestorsPass(home string) bool {
+	uid := os.Geteuid()
+	for p := filepath.Dir(home); ; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return false
+		}
+		owner := int(st.Uid)
+		if owner != uid && owner != 0 {
+			return false
+		}
+		sticky := owner == 0 && info.Mode()&os.ModeSticky != 0
+		if info.Mode().Perm()&0o022 != 0 && !sticky {
+			return false
+		}
+		if p == "/" {
+			return true
+		}
+	}
 }
 
 func TestUserRunnerRefusesUnsafeHomeAncestor(t *testing.T) {

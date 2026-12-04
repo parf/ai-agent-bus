@@ -25,4 +25,4 @@ On 2026-10-19 `tmp/` reached 164 GB and filled the root disk: 430 worktrees, non
 
 `/tmp` is shared with every other process on the box, it is not cleaned up on any schedule anybody controls, and a name collision there is somebody else's afternoon.
 
-Exception: the smoke driver and shards use private mktemp directories with EXIT cleanup traps. A sandbox-isolation fixture whose home must sit outside the sandbox's read-only binds (/usr) likewise uses a private mktemp directory with a cleanup trap.
+Exception: the smoke driver and shards use private mktemp directories with EXIT cleanup traps. A sandbox-isolation fixture whose home must sit outside the sandbox's read-only binds (/usr) likewise uses a private mktemp directory with a cleanup trap, as does a Go test fixture that needs a root-owned ancestor chain (the user-runner home), removed by `t.Cleanup`.
