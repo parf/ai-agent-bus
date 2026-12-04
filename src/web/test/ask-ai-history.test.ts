@@ -29,13 +29,16 @@ async function panel(storage: Map<string, string>, run: (page: {
   open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
   status(): string; sendDisabled(): boolean;
 }) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] }),
-  prompt?: () => Response | Promise<Response>) {
+  prompt?: () => Response | Promise<Response>, shape: "panel" | "signed out" | "no panel" = "panel") {
   const doc = new Element(), dialog = new Element(), window = new EventTarget();
   dialog.dataset.askAiPrincipal = "alice";
   const button = new Element(), signout = new Element();
-  doc.fields.set("[data-ask-ai-open]", button);
-  doc.fields.set("#ask-ai", dialog);
-  doc.fields.set('form[action="/signout"]', signout);
+  // A signed-out page has no sign-out form and no panel; a signed-in page whose status read failed has only the form.
+  if (shape === "panel") {
+    doc.fields.set("[data-ask-ai-open]", button);
+    doc.fields.set("#ask-ai", dialog);
+  }
+  if (shape !== "signed out") doc.fields.set('form[action="/signout"]', signout);
   for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history"]) {
     dialog.fields.set(`[data-ask-ai-${field}]`, new Element());
   }
@@ -157,6 +160,17 @@ test("Web Face sign-out deletes every history key", async () => {
     page.signOut();
     expect([...storage]).toEqual([["theme", "dark"]]);
   });
+});
+
+test("a page that loads signed out deletes every history key, as a sign-out does", async () => {
+  const saved = () => new Map([[ALICE, JSON.stringify([entry(1)])], [BOB, JSON.stringify([entry(2)])], ["theme", "dark"]]);
+  const expired = saved();
+  await panel(expired, () => {}, undefined, undefined, "signed out");
+  expect([...expired.keys()]).toEqual(["theme"]);
+  // Signed in, but the page could not show the panel (the status read failed): nothing is cleared.
+  const hiccup = saved();
+  await panel(hiccup, () => {}, undefined, undefined, "no panel");
+  expect([...hiccup.keys()]).toEqual([ALICE, BOB, "theme"]);
 });
 
 test("Ask AI drops the oldest entries above either count or UTF-8 storage cap", async () => {

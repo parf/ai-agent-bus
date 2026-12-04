@@ -27,7 +27,11 @@ function pageSelection(): { text: string; anchor: string } | undefined {
 
 export function initAskAI() {
   let discardHistory = () => {};
-  document.querySelector('form[action="/signout"]')?.addEventListener("submit", () => {
+  const signout = document.querySelector('form[action="/signout"]');
+  // A page that loads signed out, as after a session expired, clears what a sign-out would have. A signed-in page
+  // always carries the sign-out form, also when it could not show the panel.
+  if (!signout) purgeAskAIHistory();
+  signout?.addEventListener("submit", () => {
     discardHistory();
     purgeAskAIHistory();
   });

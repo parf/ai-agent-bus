@@ -125,12 +125,19 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
       const signedOut = await (await request(path, cookie)).text();
       expect(signedOut).not.toContain("data-ask-ai-open");
       expect(signedOut).not.toContain('id="ask-ai"');
+      // The client clears saved threads on a page with no sign-out form, and every page loads it. A page that
+      // checks the session has none once the session is gone; an unknown address shown under a stale cookie is
+      // framed from a well-formed cookie alone and keeps the form, so it clears nothing until the next page.
+      expect(signedOut).toMatch(/<script defer src="[^"]+\.js"/);
+      const staleOnUnknown = path === "/not-a-page" && cookie === "deadbeef";
+      expect(signedOut.includes('action="/signout"')).toBe(staleOnUnknown);
     }
   }
 
   const signedIn = await (await request("/", ALICE)).text();
   expect(signedIn).toContain("data-ask-ai-open");
   expect(signedIn).toContain('data-ask-ai-principal="alice"');
+  expect(signedIn).toContain('action="/signout"');
   expect(signedIn).toMatch(/<button[^>]*data-ask-ai-clear-history[^>]*>Clear history<\/button>/);
   expect(signedIn).toContain("List my agents.");
   expect(signedIn).toContain("Configure Telegram for me.");
