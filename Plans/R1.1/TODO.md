@@ -77,6 +77,13 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 - ✅ T-77 Ask AI visibility and anonymous-route permissions → [done](DONE.md#ask-ai).
 
+- ☐ T-83 Rebuild the Ask AI panel as a Q&A chat thread (owner, 2026-12-03). The runner stays the transport and keeps the durable questions (`#ab-dir`, 2026-12-03).
+  - ✅ Slice 1: one thread with the question box under it, help as the first message, **(i)**, the `a` key, Start again only after a failure, Ctrl or Cmd+Enter. [Verified](DONE.md#ask-ai)
+  - ☐ Whole answers only, with the preview stream removed. Waits on the owner.
+  - ☐ The thread keeps 20 questions in the runner's journal.
+  - ☐ The proposal card moves into the thread or goes, per [Q450](QUESTIONS.md#Q450).
+  - ☐ Plain text or markdown answers. Waits on the owner.
+
 - ☐ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli)
   - ✅ Slice 1 pins the request guard. [Verified](DONE.md#ask-ai)
   - ✅ Slice 2 requires TLS or a loopback Web Face bind for Ask AI. [Verified](DONE.md#ask-ai)

@@ -25,6 +25,10 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-77 The Web Face shows Ask AI only for a daemon-verified session. The anonymous route inventory checks refusal before any daemon command and permits only a credential-free identity read. Sign-in accepts the visitor's login credential, and sign-out can clear the browser cookie without a session.
   - Verification: signed-in and signed-out frames, every registered route, and every Ask AI action including job streaming and proposal confirmation. Removing a route's sign-in guard fails the permission test for that route.
 
+- ✅ T-83 slice 1 makes the Ask AI panel one chat thread, landed as main `ed52dcdc9` on the owner's order.
+  - Pure checks pin the `a` key (alone, outside a field, not ending a `g` chord), the thread order with its new-session line, the box that takes text only when ready, and following the newest message only from the bottom. Rendered-page checks pin the help and terminal line inside the thread, the always-shown box and both tooltips.
+  - A headless browser run of the built script against a stubbed server opened the panel on `a`, focused the box and showed the thread. Esc, the failed state and the narrow sheet were not exercised there.
+
 - ✅ T-78 slice 1 pins the same-origin check before Ask AI can reach a runner.
   - An authenticated fixture sends one same-origin open. Wrong scheme, host or port, missing or opaque Origin, and cross-site fetch metadata all return 403 with no runner call. The only registered route is `POST /ask-ai`, and GET and HEAD return 405. Removing the same-origin guard fails on 200 where the fixture expects 403.
   - The browser cookie has `HttpOnly`, `SameSite=Strict` and `Secure` on TLS, with no persistent lifetime. The daemon expires a web session after 30 minutes without use. A daemon restart drops its memory-only sessions. [Sign-in](../../docs/05-discovery.md#signing-in)
