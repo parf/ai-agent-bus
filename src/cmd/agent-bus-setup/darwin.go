@@ -130,8 +130,15 @@ func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, insta
 	if l.login != "" && l.login != l.account {
 		steps = append(steps, fmt.Sprintf("on a fresh database, map %s to %s for its local socket", l.login, me))
 	}
+	if !installs {
+		return append(steps, "install no Web Face or admin MCP: "+darwinExecFaces)
+	}
 	return append(steps, darwinFaceSet.steps()...)
 }
+
+// The faces take every visitor's sign-in and bearer, so they come only from
+// the root-controlled release setup installs, never from an --exec path.
+const darwinExecFaces = "they run only from the installed release, not from --exec"
 
 // darwinSetup is setup on macOS, from the parsed flags.
 func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string, printJob, dry bool, tlsC *tlsChoice) error {
@@ -247,14 +254,14 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 // installFaces puts the Web Face and the admin MCP beside the daemon, from
 // the release the daemon runs. A face that fails is named; the daemon and the
 // CLI are already up and stay so.
-// An --exec daemon without the compiled faces beside it, such as a checkout's,
-// skips them with a note; a release always carries them.
+// An --exec daemon, such as a checkout's, gets no faces, whatever lies
+// beside it; the installed release always carries them.
 func (l darwinLayout) installFaces(exe string, explicitExe bool, fl darwinFacesLayout) error {
-	ts := filepath.Join(filepath.Dir(exe), "agent-bus-ts")
-	if _, err := os.Stat(ts); err != nil && explicitExe {
-		fmt.Printf("The Web Face and the admin MCP were not installed: no %s beside --exec.\n", ts)
+	if explicitExe {
+		fmt.Printf("The Web Face and the admin MCP were not installed: %s.\n", darwinExecFaces)
 		return nil
 	}
+	ts := filepath.Join(filepath.Dir(exe), "agent-bus-ts")
 	if err := fl.installFaces(ts, filepath.Join(l.run, "bus.sock")); err != nil {
 		return fmt.Errorf("the daemon runs and the CLI works, but %w", err)
 	}
