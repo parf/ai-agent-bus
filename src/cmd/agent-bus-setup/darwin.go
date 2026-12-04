@@ -330,24 +330,30 @@ func walkableParents(dir string) error {
 	return nil
 }
 
-// ensureAccount creates the hidden role account and its group, under the
-// first id from 200 that neither a user nor a group holds.
+// ensureAccount creates the daemon's hidden role account and its group.
 func (l darwinLayout) ensureAccount() error {
-	existing, lookupErr := darwinLookupUser(l.account)
+	return ensureRoleAccount(l.account, l.home, "agent-bus daemon")
+}
+
+// ensureRoleAccount creates a hidden role account and its group, under the
+// first id from 200 that neither a user nor a group holds; an existing one is
+// kept only with its matching group.
+func ensureRoleAccount(account, home, realName string) error {
+	existing, lookupErr := darwinLookupUser(account)
 	if lookupErr == nil {
-		return l.checkExistingRoleGroup(existing)
+		return checkExistingRoleGroup(account, existing)
 	}
 	var unknownUser user.UnknownUserError
 	if !errors.As(lookupErr, &unknownUser) {
-		return fmt.Errorf("cannot inspect user %s: %w", l.account, lookupErr)
+		return fmt.Errorf("cannot inspect user %s: %w", account, lookupErr)
 	}
-	id, err := freeRoleID()
+	id, err := freeRoleID(account)
 	if err != nil {
 		return err
 	}
 	ids := strconv.Itoa(id)
-	group := "/Groups/" + l.account
-	u := "/Users/" + l.account
+	group := "/Groups/" + account
+	u := "/Users/" + account
 	for _, c := range [][]string{
 		{"-create", group},
 		{"-create", group, "PrimaryGroupID", ids},
@@ -356,8 +362,8 @@ func (l darwinLayout) ensureAccount() error {
 		{"-create", u, "UniqueID", ids},
 		{"-create", u, "PrimaryGroupID", ids},
 		{"-create", u, "UserShell", "/usr/bin/false"},
-		{"-create", u, "NFSHomeDirectory", l.home},
-		{"-create", u, "RealName", "agent-bus daemon"},
+		{"-create", u, "NFSHomeDirectory", home},
+		{"-create", u, "RealName", realName},
 		{"-create", u, "Password", "*"},
 		{"-create", u, "IsHidden", "1"},
 	} {
@@ -369,24 +375,24 @@ func (l darwinLayout) ensureAccount() error {
 }
 
 // Existing role accounts are reusable only with their matching existing group.
-func (l darwinLayout) checkExistingRoleGroup(existing *user.User) error {
+func checkExistingRoleGroup(account string, existing *user.User) error {
 	gid := existing.Gid
 	if _, err := strconv.ParseUint(gid, 10, 32); err != nil {
-		return fmt.Errorf("user %s has invalid PrimaryGroupID %q", l.account, gid)
+		return fmt.Errorf("user %s has invalid PrimaryGroupID %q", account, gid)
 	}
-	group, err := darwinLookupGroup(l.account)
+	group, err := darwinLookupGroup(account)
 	if err == nil {
 		if group.Gid != gid {
-			return fmt.Errorf("group %s has gid %s, but user %s has PrimaryGroupID %s", group.Name, group.Gid, l.account, gid)
+			return fmt.Errorf("group %s has gid %s, but user %s has PrimaryGroupID %s", group.Name, group.Gid, account, gid)
 		}
 		return nil
 	}
-	return fmt.Errorf("existing role account %s requires its existing group with gid %s: %w", l.account, gid, err)
+	return fmt.Errorf("existing role account %s requires its existing group with gid %s: %w", account, gid, err)
 }
 
 // freeRoleID is the first id in macOS's role-account range that no user or
 // group holds.
-func freeRoleID() (int, error) {
+func freeRoleID(account string) (int, error) {
 	for id := 200; id < 400; id++ {
 		s := strconv.Itoa(id)
 		_, uErr := user.LookupId(s)
@@ -395,7 +401,7 @@ func freeRoleID() (int, error) {
 			return id, nil
 		}
 	}
-	return 0, errors.New("no free id from 200 to 399 for the daemon's account")
+	return 0, fmt.Errorf("no free id from 200 to 399 for the account %s", account)
 }
 
 // firstUser makes the installer the first user, as on Linux: the admin
