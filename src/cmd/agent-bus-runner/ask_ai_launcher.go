@@ -22,7 +22,6 @@ import (
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
-	"github.com/parf/ai-agent-bus/internal/execpath"
 )
 
 // T-78: the person's own runner starts the bundled launcher (ab-claude,
@@ -89,10 +88,17 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 	if found == "" {
 		return askAILaunch{}, &askai.Prerequisite{Hint: "Install " + name + " (" + runtime + ") on your user-account runner to use Ask AI.", Runtime: name}
 	}
-	if launch.runtime, err = askai.CheckProgram(found, uid, true, resolve, stat); err != nil {
+	checkInterpreter := askai.ScriptInterpreter
+	if runtime == "claude" {
+		launch.runtime, err = askai.CheckHomebrewProgram(found, uid, false, resolve, stat)
+		checkInterpreter = askai.ClaudeInterpreter
+	} else {
+		launch.runtime, err = askai.CheckProgram(found, uid, true, resolve, stat)
+	}
+	if err != nil {
 		return refuse(name, err)
 	}
-	if launch.interpreter, err = askai.ScriptInterpreter(launch.runtime, uid, head, lookPath, resolve, stat); err != nil {
+	if launch.interpreter, err = checkInterpreter(launch.runtime, uid, head, lookPath, resolve, stat); err != nil {
 		return refuse(name+"'s interpreter", err)
 	}
 	return launch, nil
@@ -182,7 +188,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
-	tmux, err := askai.CheckProgramFor(place.tmux, uid, execpath.HomebrewOwner(goruntime.GOOS, place.tmux, askai.StatProgram), true, filepath.EvalSymlinks, askai.StatProgram)
+	tmux, err := askai.CheckHomebrewProgram(place.tmux, uid, true, filepath.EvalSymlinks, askai.StatProgram)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 )
@@ -14,18 +15,18 @@ import (
 // FindTrusted looks in absolute PATH directories, then the known package
 // directories. It returns the resolved executable path. A package directory
 // may vouch for its owner's programs and directories. Other entries must
-// belong to root or uid. CheckProgramDirFor checks the canonical directory
-// chain's ownership and write permissions.
+// belong to root or uid. For personal tools such as age, this lookup uses the
+// macOS Homebrew rule when it checks the canonical directory chain.
 func FindTrusted(name string, pathDirs, packaged []string, uid int) (string, error) {
-	return findTrusted(name, pathDirs, packaged, uid, StatProgram)
+	return findTrusted(name, pathDirs, packaged, uid, StatProgram, lstatProgramWithGroup)
 }
 
-func findTrusted(name string, pathDirs, packaged []string, uid int, stat ProgramStat) (string, error) {
-	resolved, also, err := findTrustedFile(name, pathDirs, packaged, uid)
+func findTrusted(name string, pathDirs, packaged []string, uid int, stat ProgramStat, lstat programGroupStat) (string, error) {
+	resolved, also, err := findTrustedFile(runtime.GOOS, name, pathDirs, packaged, uid, lstat)
 	if err != nil {
 		return "", err
 	}
-	if err := CheckProgramDirFor(filepath.Dir(resolved), uid, also, stat); err != nil {
+	if err := checkHomebrewProgramDirFor(runtime.GOOS, filepath.Dir(resolved), uid, also, stat, lstat); err != nil {
 		return "", fmt.Errorf("will not run %s at %s: %w", name, resolved, err)
 	}
 	return resolved, nil
@@ -34,11 +35,18 @@ func findTrusted(name string, pathDirs, packaged []string, uid int, stat Program
 // FindTrustedFile checks the resolved executable's own mode and ownership.
 // The caller checks the directory chain before running it.
 func FindTrustedFile(name string, pathDirs, packaged []string, uid int) (string, error) {
-	resolved, _, err := findTrustedFile(name, pathDirs, packaged, uid)
+	resolved, _, err := findTrustedFile("", name, pathDirs, packaged, uid, lstatProgramWithGroup)
 	return resolved, err
 }
 
-func findTrustedFile(name string, pathDirs, packaged []string, uid int) (string, int, error) {
+// FindHomebrewFile is FindTrustedFile with the macOS Homebrew rule for the
+// package owner check. The caller still checks the canonical program's chain.
+func FindHomebrewFile(name string, pathDirs, packaged []string, uid int) (string, error) {
+	resolved, _, err := findTrustedFile(runtime.GOOS, name, pathDirs, packaged, uid, lstatProgramWithGroup)
+	return resolved, err
+}
+
+func findTrustedFile(goos, name string, pathDirs, packaged []string, uid int, lstat programGroupStat) (string, int, error) {
 	var own []string
 	for _, dir := range pathDirs {
 		if filepath.IsAbs(dir) && !slices.Contains(packaged, filepath.Clean(dir)) {
@@ -67,12 +75,14 @@ func findTrustedFile(name string, pathDirs, packaged []string, uid int) (string,
 				"with no write permission for group or others.", name, resolved)
 		}
 		also := -1
+		var packageErr error
 		if i >= len(own) {
-			if owner, mode, err := StatProgram(dir); err == nil && mode.IsDir() {
-				also = owner
-			}
+			also, packageErr = packageDirectoryOwner(goos, dir, uid, lstat)
 		}
 		if owner := int(stat.Uid); owner != 0 && owner != uid && owner != also {
+			if packageErr != nil {
+				return "", -1, fmt.Errorf("will not run %s at %s: unsafe package directory: %w", name, resolved, packageErr)
+			}
 			return "", -1, fmt.Errorf("will not run %s at %s: it belongs to user ID %d, not to root, to you "+
 				"or to the owner of a package directory.", name, resolved, stat.Uid)
 		}

@@ -133,7 +133,7 @@ Claude Code's own `PATH` is that one with the directory of the checked `agent-bu
 The runner checks every program the start runs: its own installation, the launcher, the CLI, a script's interpreter and tmux.
 
 - The program is followed through links to its real file, and that file is what runs.
-- The file and every directory above it belong to root or to the person, with no group or other write permission. On a Mac, the [Homebrew directory rule](../platforms/macos.md#homebrew-executable-paths) allows some group-writable directories.
+- The file and every directory above it belong to root or to the person, with no group or other write permission. On a Mac, tmux and Claude use the [Homebrew directory rule](../platforms/macos.md#homebrew-executable-paths).
 - On a Mac, a Homebrew tmux may also belong to the administrator who owns Homebrew.
 - A CLI that is a script runs under the interpreter its first line names. Only `#!/absolute/path` and `#!/usr/bin/env NAME` are accepted.
 

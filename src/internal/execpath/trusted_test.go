@@ -58,7 +58,7 @@ func TestFindTrustedChecksResolvedFileAndStopsOnUnsafeFirstMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(root, "missing")
-	if got, err := findTrusted(name, []string{missing, first}, nil, owner, protectedFixtureAncestors(t, root)); err != nil || got != target {
+	if got, err := findTrusted(name, []string{missing, first}, nil, owner, protectedFixtureAncestors(t, root), lstatProgramWithGroup); err != nil || got != target {
 		t.Fatalf("caller-owned candidate after a missing one = %q, %v, want %q", got, err, target)
 	}
 	if got, err := FindTrusted(name, []string{missing, later}, nil, owner); err != nil || got != rootTool {
@@ -95,7 +95,7 @@ func TestFindTrustedSkipsRelativePathEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := findTrusted("age", []string{"relative", absolute}, nil, os.Geteuid(), protectedFixtureAncestors(t, root))
+	got, err := findTrusted("age", []string{"relative", absolute}, nil, os.Geteuid(), protectedFixtureAncestors(t, root), lstatProgramWithGroup)
 	if want := filepath.Join(absolute, "age"); err != nil || got != want {
 		t.Fatalf("relative PATH entry was not skipped: got %q, %v, want %q", got, err, want)
 	}
@@ -139,7 +139,7 @@ func TestFindTrustedRefusesWritableCanonicalAncestors(t *testing.T) {
 				}
 			}
 
-			got, err := findTrusted("age", []string{pathDir, "/usr/bin"}, nil, os.Geteuid(), protectedFixtureAncestors(t, root))
+			got, err := findTrusted("age", []string{pathDir, "/usr/bin"}, nil, os.Geteuid(), protectedFixtureAncestors(t, root), lstatProgramWithGroup)
 			if got != "" || err == nil || !strings.Contains(err.Error(), unsafe+" is writable by group or others") {
 				t.Fatalf("unsafe age ancestor should be refused by name; got %q, %v", got, err)
 			}
@@ -180,11 +180,25 @@ func TestFindTrustedAcceptsCallersAgeUnderProtectedHomeChain(t *testing.T) {
 	}
 	stat := protectedFixtureAncestors(t, root)
 	path := []string{bin}
-	if got, err := findTrusted("age", path, nil, caller, stat); err != nil || got != target {
+	if got, err := findTrusted("age", path, nil, caller, stat, lstatProgramWithGroup); err != nil || got != target {
 		t.Fatalf("caller's own age = %q, %v; want %s", got, err, target)
 	}
-	if got, err := findTrusted("age", nil, path, caller+1, stat); err != nil || got != target {
+	lstat := func(dir string) (int, int, fs.FileMode, error) {
+		if dir == "/" || strings.HasPrefix(root, dir+"/") {
+			return 0, 0, fs.ModeDir | 0o755, nil
+		}
+		return lstatProgramWithGroup(dir)
+	}
+	if got, err := findTrusted("age", path, path, caller+1, stat, lstat); err != nil || got != target {
 		t.Fatalf("package directory owner's age = %q, %v; want %s", got, err, target)
+	}
+	link := filepath.Join(home, "linked-bin")
+	if err := os.Symlink(bin, link); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := findTrusted("age", nil, []string{link}, caller+1, stat, lstat); got != "" || err == nil ||
+		!strings.Contains(err.Error(), link+" is not a directory") {
+		t.Fatalf("symlinked package directory vouched for its owner: %q, %v", got, err)
 	}
 	foreignHome := func(path string) (int, fs.FileMode, error) {
 		if path == home {
@@ -192,7 +206,7 @@ func TestFindTrustedAcceptsCallersAgeUnderProtectedHomeChain(t *testing.T) {
 		}
 		return stat(path)
 	}
-	if got, err := findTrusted("age", path, nil, caller, foreignHome); got != "" || err == nil ||
+	if got, err := findTrusted("age", path, nil, caller, foreignHome, lstatProgramWithGroup); got != "" || err == nil ||
 		!strings.Contains(err.Error(), home+" is owned by uid") {
 		t.Fatalf("foreign home directory not refused by name: %q, %v", got, err)
 	}

@@ -91,6 +91,7 @@ func TestSetupAskAIRefusesPersonWritableSharedRunnerProgram(t *testing.T) {
 		{"foreign file", filepath.Join(installRoot, "current", name), releasePath, releasePath, 0o755, "owned by uid 1000"},
 		{"writable ancestor", filepath.Join(installRoot, "current", name), releasePath, filepath.Dir(releasePath), 0o755, "owned by uid 1000"},
 		{"writable binary", filepath.Join(installRoot, "current", name), releasePath, "", 0o775, "writable by group"},
+		{"admin group writable bin", filepath.Join(installRoot, "current", name), releasePath, "", 0o755, installBin + " is writable by group or others"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolve := func(path string) (string, error) {
@@ -116,6 +117,9 @@ func TestSetupAskAIRefusesPersonWritableSharedRunnerProgram(t *testing.T) {
 				}
 				if path == tc.canonical {
 					return uid, tc.mode, nil
+				}
+				if path == installBin && tc.name == "admin group writable bin" {
+					return 0, fs.ModeDir | 0o775, nil
 				}
 				return uid, 0o755 | fs.ModeDir, nil
 			}

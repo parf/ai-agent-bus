@@ -57,14 +57,16 @@ func TestMacTmuxComesOnlyFromATrustedInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Another login's tmux: this test's user stands for the administrator who
-	// installed Homebrew, and the person is somebody else.
+	// A writable package directory cannot vouch for another login's tmux.
 	person := uid + 1
 	if uid == 0 {
 		t.Skip("root owns the fixture, and root's tmux is always trusted")
 	}
-	if got, err := findTmux(nil, dirs, person); err != nil || got != real {
-		t.Errorf("tmux owned by the owner of its package directory = %q, %v; want %s", got, err, real)
+	if err := os.Chmod(dirs[1], 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := findTmux(nil, dirs, person); err == nil || got != "" || !strings.Contains(err.Error(), "unsafe package directory") {
+		t.Errorf("another login's tmux from an unsafe package directory = %q, %v; want refusal", got, err)
 	}
 	got, err := findTmux(dirs, nil, person)
 	if err == nil || !strings.Contains(err.Error(), real) || !strings.Contains(err.Error(), fmt.Sprintf("user ID %d", uid)) {
@@ -73,8 +75,8 @@ func TestMacTmuxComesOnlyFromATrustedInstall(t *testing.T) {
 	// PATH entries come first and are the person's own; package directories keep their rule.
 	t.Cleanup(func(old []string) func() { return func() { macTmuxDirs = old } }(macTmuxDirs))
 	macTmuxDirs = []string{dirs[1]}
-	if got, err := MacTmux(person, "relative:"+dirs[1]); err != nil || got != real {
-		t.Errorf("a package directory repeated on PATH lost its owner rule: %q, %v", got, err)
+	if got, err := MacTmux(person, "relative:"+dirs[1]); err == nil || got != "" || !strings.Contains(err.Error(), "unsafe package directory") {
+		t.Errorf("a package directory repeated on PATH bypassed its owner check: %q, %v", got, err)
 	}
 	if got, err := MacTmux(person, dirs[2]); err == nil {
 		t.Errorf("PATH did not come before the package directories: %q", got)

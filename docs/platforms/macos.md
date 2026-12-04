@@ -40,7 +40,7 @@ Setup reuses an existing role user only with its matching group. A missing or mi
 
 ### Homebrew executable paths
 
-For Ask AI, backup and restore, `/opt/homebrew`, `/usr/local` and their subdirectories may be writable by the `admin` group (GID 80) if the directory has the same owner as that prefix's `bin` directory. The directory must have no other-write permission. The executable itself must have no group or other write permission.
+For Ask AI's tmux and Claude, and for backup and restore's age, `/opt/homebrew`, `/usr/local` and their subdirectories may be writable by the `admin` group (GID 80) if the directory has the same owner as that prefix's verified `bin` directory. This trusts every administrator of the Mac with those programs. The directory must have no other-write permission. The executable itself must have no group or other write permission.
 
 ### Ask AI
 

@@ -29,7 +29,7 @@ func MacTmux(uid int, path string) (string, error) {
 func findTmux(own, packaged []string, uid int) (string, error) {
 	// The Ask AI launcher checks the directory chain with its Homebrew owner
 	// rule after discovery.
-	resolved, err := execpath.FindTrustedFile("tmux", own, packaged, uid)
+	resolved, err := execpath.FindHomebrewFile("tmux", own, packaged, uid)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", errors.New("Ask AI requires tmux, and none is installed. Install it, for example with `brew install tmux`, then try again.")
 	}

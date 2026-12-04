@@ -41,12 +41,33 @@ func CheckProgram(path string, uid int, run bool, resolve func(string) (string, 
 // CheckProgramFor also accepts a program, and its directories, that also
 // owns, when it is not -1: on macOS the admin login that owns Homebrew.
 func CheckProgramFor(path string, uid, also int, run bool, resolve func(string) (string, error), stat ProgramStat) (string, error) {
+	return checkProgram(path, uid, also, run, resolve, stat, CheckProgramDirFor, nil)
+}
+
+// CheckHomebrewProgram checks a personal tmux or Claude program. For tmux,
+// allowPackageOwner also permits a file owned by the verified Homebrew owner.
+func CheckHomebrewProgram(path string, uid int, allowPackageOwner bool, resolve func(string) (string, error), stat ProgramStat) (string, error) {
+	var packageOwner func(string) (int, error)
+	if allowPackageOwner {
+		packageOwner = execpath.HomebrewOwner
+	}
+	return checkProgram(path, uid, -1, true, resolve, stat, execpath.CheckHomebrewProgramDirFor, packageOwner)
+}
+
+func checkProgram(path string, uid, also int, run bool, resolve func(string) (string, error), stat ProgramStat,
+	checkDir func(string, int, int, ProgramStat) error, packageOwner func(string) (int, error)) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("%s is not an absolute path", path)
 	}
 	canonical, err := resolve(path)
 	if err != nil {
 		return "", fmt.Errorf("%s cannot be resolved: %v", path, err)
+	}
+	if packageOwner != nil {
+		also, err = packageOwner(canonical)
+		if err != nil {
+			return "", err
+		}
 	}
 	owner, mode, err := stat(canonical)
 	perm := mode.Perm()
@@ -62,7 +83,7 @@ func CheckProgramFor(path string, uid, also int, run bool, resolve func(string) 
 	case run && (owner == uid && perm&0o100 == 0 || owner != uid && perm&0o011 == 0):
 		err = fmt.Errorf("%s is not executable by you", canonical)
 	default:
-		err = CheckProgramDirFor(filepath.Dir(canonical), uid, also, stat)
+		err = checkDir(filepath.Dir(canonical), uid, also, stat)
 	}
 	if err != nil {
 		return "", err
@@ -108,6 +129,21 @@ func ReadProgramHead(path string) ([]byte, error) {
 // none; any other first line is refused.
 func ScriptInterpreter(script string, uid int, head func(string) ([]byte, error), lookPath func(string) (string, error),
 	resolve func(string) (string, error), stat ProgramStat) (string, error) {
+	return scriptInterpreter(script, head, lookPath, func(path string) (string, error) {
+		return CheckProgram(path, uid, true, resolve, stat)
+	})
+}
+
+// ClaudeInterpreter applies the same Homebrew directory rule as Claude.
+func ClaudeInterpreter(script string, uid int, head func(string) ([]byte, error), lookPath func(string) (string, error),
+	resolve func(string) (string, error), stat ProgramStat) (string, error) {
+	return scriptInterpreter(script, head, lookPath, func(path string) (string, error) {
+		return CheckHomebrewProgram(path, uid, false, resolve, stat)
+	})
+}
+
+func scriptInterpreter(script string, head func(string) ([]byte, error), lookPath func(string) (string, error),
+	check func(string) (string, error)) (string, error) {
 	start, err := head(script)
 	if err != nil {
 		return "", fmt.Errorf("%s cannot be read: %v", script, err)
@@ -133,5 +169,5 @@ func ScriptInterpreter(script string, uid int, head func(string) ([]byte, error)
 	if err != nil {
 		return "", err
 	}
-	return CheckProgram(named, uid, true, resolve, stat)
+	return check(named)
 }

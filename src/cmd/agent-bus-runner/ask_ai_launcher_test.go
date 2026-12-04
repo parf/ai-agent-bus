@@ -24,7 +24,6 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
-	"github.com/parf/ai-agent-bus/internal/execpath"
 )
 
 // The launcher is Ask AI's only start: no setting of the runner's Ask AI
@@ -187,9 +186,8 @@ func TestAskAIRunsAProgramOnlyByItsCheckedCanonicalPath(t *testing.T) {
 	}
 }
 
-// A Mac's Homebrew tmux may belong to the admin login that owns Homebrew,
-// as MacTmux accepts it; nothing else gains that allowance.
-func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
+// The tmux-only allowance is applied after verifying the package owner.
+func TestAskAIAcceptsATmuxOwnedByItsVerifiedPackageOwner(t *testing.T) {
 	const me, admin = 502, 501
 	tmux := "/opt/homebrew/Cellar/tmux/3.5a/bin/tmux"
 	files := fakeDirs{
@@ -201,28 +199,25 @@ func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
 		"/opt/homebrew/Cellar/tmux/3.5a/bin": {admin, fs.ModeDir | 0o755},
 		tmux:                                 {admin, 0o755},
 		"/opt/homebrew/bin/other":            {503, 0o755},
-		"/opt/local/bin/tmux":                {admin, 0o755},
 	}
-	check := func(goos, path string, tree fakeDirs) error {
-		_, err := askai.CheckProgramFor(path, me, execpath.HomebrewOwner(goos, path, tree.stat), true, tree.resolver(nil), tree.stat)
+	check := func(path string, tree fakeDirs) error {
+		_, err := askai.CheckProgramFor(path, me, admin, true, tree.resolver(nil), tree.stat)
 		return err
 	}
-	if err := check("darwin", tmux, files); err != nil {
+	if err := check(tmux, files); err != nil {
 		t.Fatalf("the admin's Homebrew tmux was refused: %v", err)
 	}
 	for _, c := range []struct {
-		name, goos, path, want string
-		change                 fakeDirs
+		name, path, want string
+		change           fakeDirs
 	}{
-		{"off macOS", "linux", tmux, "is owned by uid 501", nil},
-		{"an other-writable Homebrew directory", "darwin", tmux, "/opt/homebrew/Cellar is writable by group or others",
+		{"an other-writable Homebrew directory", tmux, "/opt/homebrew/Cellar is writable by group or others",
 			fakeDirs{"/opt/homebrew/Cellar": {admin, fs.ModeDir | 0o777}}},
-		{"another login's program there", "darwin", "/opt/homebrew/bin/other", "is owned by uid 503", nil},
-		{"outside Homebrew", "darwin", "/opt/local/bin/tmux", "is owned by uid 501", nil},
+		{"another login's program there", "/opt/homebrew/bin/other", "is owned by uid 503", nil},
 	} {
 		tree := maps.Clone(files)
 		maps.Copy(tree, c.change)
-		if err := check(c.goos, c.path, tree); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := check(c.path, tree); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal naming %q", c.name, err, c.want)
 		}
 	}
