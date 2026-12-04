@@ -350,7 +350,7 @@ func startDaemon() error {
 func (b checkedBundle) releaseIDVersion() string { return releaseVersion(b.releaseID) }
 
 func releaseVersion(releaseID string) string {
-	if i := strings.IndexByte(releaseID, '-'); i >= 0 {
+	if i := strings.LastIndexByte(releaseID, '-'); i >= 0 {
 		return releaseID[:i]
 	}
 	return releaseID

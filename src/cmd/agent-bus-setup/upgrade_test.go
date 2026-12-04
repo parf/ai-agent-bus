@@ -435,6 +435,8 @@ func TestUpgradeRefusesAnOlderBundleBeforeAnyEffect(t *testing.T) {
 		{"0.9.99-aaaa", "older than the installed 1.0.55"},
 		{"1.0-aaaa", "not MAJOR.MINOR.PATCH"},
 		{"1.0.055-aaaa", "not MAJOR.MINOR.PATCH"},
+		{"1.0.55-rc-" + strings.Repeat("a", 64), `version "1.0.55-rc" is not MAJOR.MINOR.PATCH`},
+		{"1.0.55-" + strings.Repeat("a", 64), ""},
 		{"1.0.55-anotherbuild", ""},
 		{"1.0.56-aaaa", ""},
 		{"1.0.100-aaaa", ""}, // numbers, not text
