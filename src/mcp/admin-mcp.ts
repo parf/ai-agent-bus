@@ -93,6 +93,8 @@ export const FIELD_TYPES: Record<string, Schema> = {
   tags: strings, allow: strings, maintainers: strings, subs: strings, roles: strings, members: strings,
   bound: { type: "integer" },
   profile_details_set: { type: "boolean" },
+  // resource.template: whether the resource URI is a template (protocol.ResourceCard).
+  template: { type: "boolean" },
   config: { description: "the configuration, any JSON value, sent as itself" },
 };
 const fieldSchema = (f: string): Schema => FIELD_TYPES[f] ?? { type: "string" };

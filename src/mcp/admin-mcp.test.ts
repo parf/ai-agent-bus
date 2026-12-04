@@ -99,6 +99,10 @@ test("every capability an AI may be offered is a tool, and every tool is one", a
   for (const f of ["tags", "allow", "roles", "subs", "maintainers"]) expect(save.properties[f]).toEqual(list);
   expect(save.properties.bound).toEqual({ type: "integer" });
   expect(save.properties.name).toEqual({ type: "string" });
+  const resource = listed.find(t => t.name === "record_register")!.inputSchema.properties.resource;
+  expect(resource.type).toBe("object");
+  expect(resource.properties.template).toEqual({ type: "boolean" });
+  for (const f of ["uri", "name", "title", "mimeType", "source"]) expect(resource.properties[f]).toEqual({ type: "string" });
   expect(listed.find(t => t.name === "group_administrators")!.inputSchema.properties.members).toEqual(list);
   expect(listed.find(t => t.name === "record_transfer")!.inputSchema.required).toEqual(["owner", "confirm"]);
   // Nothing that only the Web Face offers, and nothing that changes the bus.
