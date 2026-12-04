@@ -20,8 +20,8 @@ export const capabilities: readonly Capability[] = list.capabilities as Capabili
 /** Whether a face offers the capability: both, unless it names one. */
 export const offered = (c: Capability, face: Face) => !c.faces?.length || c.faces.includes(face);
 
-/** Whether an AI may be offered the capability, as an admin MCP tool or an Ask
- *  AI proposal the Web Face executes: only when the MCP face offers it. A
+/** Whether an AI may be offered the capability, as an admin MCP tool: only
+ *  when the MCP face offers it. A
  *  web-only capability, such as reading the host's files, never reaches an AI.
  *  The same rule as Capability.AIOffered in Go. */
 export const aiOffered = (c: Capability) => offered(c, "mcp");

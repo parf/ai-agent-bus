@@ -21,12 +21,7 @@ let records: { name: string; owner: string; kind: string }[];
 let decoy: boolean;
 let refuse: string | undefined;
 let silent: boolean;
-type Draft = { id: string; action: string; target: string; value: unknown };
-let pendingProposal: Draft | undefined;
-let proposeDuringPrompt: Draft | undefined;
 let mutations: { owner: string; path: string; body: unknown }[];
-let mutationStatus: number;
-const proposalID = "A".repeat(26);
 const jobID = "72300000-0000-4000-8000-000000000001";
 const acceptedJob: AskAIJob = {
   id: jobID, owner: "alice", session: "test-session", started: 1, sequence: 1,
@@ -46,10 +41,7 @@ beforeEach(() => {
   decoy = false;
   refuse = undefined;
   silent = false;
-  pendingProposal = undefined;
-  proposeDuringPrompt = undefined;
   mutations = [];
-  mutationStatus = 200;
   watchFrames = [];
   history = [];
   ended = [];
@@ -90,7 +82,7 @@ beforeEach(() => {
         case "/manage":
         case "/user/state":
           mutations.push({ owner, path: url.pathname, body: await req.json() });
-          return mutationStatus === 200 ? Response.json({}) : Response.json({ error: "group membership is not yours to change" }, { status: mutationStatus });
+          return Response.json({});
         case "/consume": {
           const call = sent.find(row => row.tag === url.searchParams.get("tag") && row.owner === owner);
           if (!call || silent) return new Response(null, { status: 204 });
@@ -98,23 +90,12 @@ beforeEach(() => {
             decoy = false;
             return Response.json({ from: "#attacker@here", body: JSON.stringify({ state: "answer", message: "wrong session" }) });
           }
-          const { action, proposal_id: id } = JSON.parse(call.body.slice("ask-ai ".length));
+          const { action } = JSON.parse(call.body.slice("ask-ai ".length));
           let answer: unknown = runnerReply;
-          if (action === "take-proposal" || action === "dismiss-proposal") {
-            if (pendingProposal && pendingProposal.id === id) {
-              answer = action === "take-proposal" ? { state: "taken", proposal: pendingProposal } : { state: "dismissed" };
-              pendingProposal = undefined;
-            } else {
-              answer = { state: "failed", message: "This Ask AI proposal is no longer available." };
-            }
-          } else if (action === "watch-job") {
+          if (action === "watch-job") {
             answer = watchFrames.shift() ?? { state: "watching" };
           } else if (action === "jobs") {
             answer = { state: "jobs", jobs: history };
-          } else if (action === "status" && pendingProposal) {
-            answer = { state: "ready", proposal: pendingProposal };
-          } else if (action === "prompt" && proposeDuringPrompt) {
-            pendingProposal = proposeDuringPrompt;
           }
           return Response.json({ from: call.to, body: JSON.stringify(answer) });
         }
@@ -297,84 +278,6 @@ test("session health and controls stay bound to the owner's existing runner", as
   }
 });
 
-test("quoted page injection can leave a proposal but cannot dispatch it without confirmation", async () => {
-  proposeDuringPrompt = { id: proposalID, action: "agent-description", target: "#subject@here", value: "<img src=x> reviewed text" };
-  runnerReply = { state: "job", job: acceptedJob };
-  const prompt = await request("/ask-ai", ALICE, {
-    action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/agent", name: "#subject@here",
-  });
-  expect(await prompt.json()).toEqual(runnerReply);
-  expect(lookupOwner).toBe("alice");
-  const status = await request("/ask-ai", ALICE, { action: "status" });
-  expect(await status.json()).toEqual({
-    state: "ready", proposal: {
-      id: proposalID, title: "Set agent description", target: "#subject@here", effect: "<img src=x> reviewed text",
-    },
-  });
-  expect(mutations, "proposal intake and review must never write").toHaveLength(0);
-
-  const form = { action: "confirm-proposal", proposal_id: proposalID };
-  expect((await request("/ask-ai", ALICE, form, "http://unrelated.test")).status).toBe(403);
-  expect((await request("/ask-ai", undefined, form)).status).toBe(401);
-  expect(await (await request("/ask-ai", BOB, { action: "status" })).json()).not.toHaveProperty("proposal");
-  expect((await request("/ask-ai", BOB, form)).status).toBe(409);
-  expect((await request("/ask-ai", ALICE, { ...form, proposal_id: "B".repeat(26) })).status).toBe(409);
-  expect(mutations).toHaveLength(0);
-
-  const click = await request("/ask-ai", ALICE, { ...form, target: "#other", value: "browser change", cred: BOB });
-  expect(await click.json()).toEqual({ state: "applied", message: "Change applied." });
-  expect(mutations).toEqual([{
-    owner: "alice", path: "/manage", body: { name: "#subject@here", descr: "<img src=x> reviewed text" },
-  }]);
-  expect((await request("/ask-ai", ALICE, form)).status).toBe(409);
-  expect(mutations).toHaveLength(1);
-});
-
-test("dismissal and unsupported operations send no change", async () => {
-  const form = { action: "confirm-proposal", proposal_id: proposalID };
-  pendingProposal = { id: proposalID, action: "user-status", target: "alice", value: "inactive" };
-  const reviewed = await request("/ask-ai", ALICE, { action: "status" });
-  expect(await reviewed.json()).toMatchObject({ proposal: { title: "Deactivate user", target: "alice" } });
-
-  const dismiss = await request("/ask-ai", ALICE, { ...form, action: "dismiss-proposal" });
-  expect(await dismiss.json()).toMatchObject({ state: "dismissed" });
-  expect((await request("/ask-ai", ALICE, form)).status).toBe(409);
-
-  pendingProposal = { id: proposalID, action: "call", target: "#ai@fixture", value: "do work" };
-  const unsupported = await request("/ask-ai", ALICE, { action: "status" });
-  expect(await unsupported.json()).toMatchObject({ message: expect.stringContaining("does not support") });
-  expect((await request("/ask-ai", ALICE, form)).status).toBe(409);
-  expect(mutations).toHaveLength(0);
-});
-
-test("confirming a user status proposal uses the existing user state operation", async () => {
-  pendingProposal = { id: proposalID, action: "user-status", target: "bob", value: "inactive" };
-  const click = await request("/ask-ai", ALICE, { action: "confirm-proposal", proposal_id: proposalID });
-  expect(await click.json()).toMatchObject({ state: "applied" });
-  expect(mutations).toEqual([{ owner: "alice", path: "/user/state", body: { name: "bob", status: "inactive" } }]);
-});
-
-test("confirmed writes show the daemon refusal or unknown outcome and are never retried", async () => {
-  const form = { action: "confirm-proposal", proposal_id: proposalID };
-  const draft = { id: proposalID, action: "group-members", target: "@ops", value: ["alice", "bob"] };
-  pendingProposal = draft;
-  mutationStatus = 403;
-  const refused = await request("/ask-ai", ALICE, form);
-  expect(refused.status).toBe(403);
-  expect(await refused.json()).toEqual({ state: "failed", message: "group membership is not yours to change" });
-
-  const next = "B".repeat(26);
-  pendingProposal = { ...draft, id: next };
-  mutationStatus = 503;
-  const lost = await request("/ask-ai", ALICE, { ...form, proposal_id: next });
-  expect(lost.status).toBe(502);
-  expect(await lost.json()).toMatchObject({ state: "failed", message: expect.stringContaining("outcome is unknown") });
-  expect((await request("/ask-ai", ALICE, { ...form, proposal_id: next })).status).toBe(409);
-  expect(mutations).toEqual(Array.from({ length: 2 }, () => ({
-    owner: "alice", path: "/manage", body: { name: "@ops", allow: ["alice", "bob"] },
-  })));
-});
-
 test("the Web Face serves numbered whole previews and audit as the authenticated owner", async () => {
   const latest = { ...acceptedJob, sequence: 4, state: "progress", preview: "The complete preview." };
   watchFrames = [{ state: "job", job: latest }];
@@ -431,31 +334,27 @@ test("a stalled Ask AI subscription fetches no backlog and another viewer still 
   }
 });
 
-test("a mounted name is never a proposal's subject, and never the user's runner", async () => {
-  // Ask AI changes local records only: a mounted name (prefix ":" remote name)
-  // in a target or a member is not offered for review and changes nothing.
+test("Ask AI builds no proposals: the retired confirm and dismiss actions reach no runner and write nothing", async () => {
+  for (const action of ["confirm-proposal", "dismiss-proposal"]) {
+    const response = await request("/ask-ai", ALICE, { action, proposal_id: "A".repeat(26), prompt: "Explain this page", job_id: jobID });
+    expect(response.status, action).toBe(400);
+    expect((await response.json()).state, action).toBe("failed");
+  }
+  expect(sent).toHaveLength(0);
+  expect(mutations).toHaveLength(0);
+  // A runner that still reports a proposal is not passed on to the panel.
+  runnerReply = { state: "ready", proposal: { id: "A".repeat(26), action: "user-status", target: "bob", value: "inactive" } } as typeof runnerReply;
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual({ state: "ready" });
+  expect(mutations).toHaveLength(0);
+});
+
+test("a mounted runner name is never taken for the person's runner", async () => {
   records.push(
     { name: "#g:runner/alice-user@previous", owner: "alice", kind: "agent" },
     { name: "#runner/alice-user@g:previous", owner: "alice", kind: "agent" },
   );
-  const form = { action: "confirm-proposal", proposal_id: proposalID };
-  for (const [action, target, value] of [
-    ["agent-description", "#g:subject@here", "mounted"],
-    ["group-members", "@g:ops@here", ["alice"]],
-    ["group-members", "@ops", ["g:alice@here"]],
-    ["group-members", "@ops", ["#g:helper@here"]],
-    ["group-members", "@alice/g:team", ["alice"]],
-    ["group-members", "@g:alice@here/team", ["alice"]],
-    ["user-status", "g:alice@here", "inactive"],
-  ] as const) {
-    pendingProposal = { id: proposalID, action, target, value };
-    const reviewed = await (await request("/ask-ai", ALICE, { action: "status" })).json();
-    expect(reviewed, `${action} ${target}`).not.toHaveProperty("proposal");
-    expect(reviewed.message, `${action} ${target}`).toContain("does not support");
-    expect((await request("/ask-ai", ALICE, form)).status, `${action} ${target}`).toBe(409);
-  }
-  expect(mutations).toHaveLength(0);
-  expect(new Set(sent.map(row => row.to))).toEqual(new Set([RUNNER]));
+  expect((await request("/ask-ai", ALICE, { action: "open" })).status).toBe(200);
+  expect(sent.map(row => row.to)).toEqual([RUNNER]);
 });
 
 test("Ask AI refuses plaintext on a non-loopback Web Face bind", async () => {

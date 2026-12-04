@@ -25,23 +25,11 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
       <button type="button" class="btn btn-ghost" data-ask-ai-control="compact" hidden>Compact</button>
     </section>
     <div class="ask-ai-thread" data-ask-ai-thread aria-live="polite"></div>
-    <div data-ask-ai-proposal aria-live="polite"></div>
-    <p data-ask-ai-proposal-result role="status" hidden></p>
   </div>
   <p class="ask-ai-status" data-ask-ai-health hidden></p>
   <p class="ask-ai-status" data-ask-ai-status role="status"></p>
   <button type="button" class="btn btn-ghost ask-ai-restart" data-ask-ai-control="reset" hidden>Start again</button>
   <p class="ask-ai-status" data-ask-ai-stream-status role="status" hidden></p>
-  <template data-ask-ai-proposal-template>
-    <section class="card ask-ai-proposal" aria-label="Proposed change">
-      <p><strong data-ask-ai-proposal-title></strong> · <code data-ask-ai-proposal-target></code></p>
-      <p data-ask-ai-proposal-effect hidden></p>
-      <div class="actions">
-        <button type="button" class="btn btn-primary" data-ask-ai-proposal-action="confirm-proposal">Confirm change</button>
-        <button type="button" class="btn btn-ghost" data-ask-ai-proposal-action="dismiss-proposal">Dismiss</button>
-      </div>
-    </section>
-  </template>
   <form method="post" action="/ask-ai" data-ask-ai-form>
     <textarea id="ask-ai-prompt" name="prompt" rows="2" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>
     <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>

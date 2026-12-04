@@ -47,7 +47,7 @@ const protectedRequests = [
   ...protectedRoutes,
   ...privateGets.map(path => ({ method: "HEAD", path })),
 ];
-const askAIActions = ["open", "status", "prompt", "compact", "reset", "jobs", "watch-job", "confirm-proposal", "dismiss-proposal"];
+const askAIActions = ["open", "status", "prompt", "compact", "reset", "jobs", "watch-job"];
 
 let dir: string;
 let stop: () => void;
@@ -121,7 +121,7 @@ test.each(protectedRequests.map(({ method, path }) => [method, path] as const))(
 test.each(askAIActions)("Ask AI anonymous %s is refused without a daemon call", async action => {
   daemonCalls.length = 0;
   const response = await request("POST", "/ask-ai", {
-    action, job_id: "72300000-0000-4000-8000-000000000001", prompt: "Explain this page", proposal_id: "A".repeat(26),
+    action, job_id: "72300000-0000-4000-8000-000000000001", prompt: "Explain this page",
   });
   expect(response.status).toBe(401);
   expect(await response.json()).toEqual({ state: "failed", message: "Sign in to use Ask AI." });

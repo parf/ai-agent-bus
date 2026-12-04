@@ -35,9 +35,6 @@ export function initAskAI() {
   const messages = dialog.querySelector<HTMLElement>("[data-ask-ai-messages]");
   const thread = dialog.querySelector<HTMLElement>("[data-ask-ai-thread]");
   const help = dialog.querySelector<HTMLElement>("[data-ask-ai-help-message]");
-  const proposalRegion = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal]");
-  const proposalTemplate = dialog.querySelector<HTMLTemplateElement>("[data-ask-ai-proposal-template]");
-  const proposalResult = dialog.querySelector<HTMLElement>("[data-ask-ai-proposal-result]");
   const streamStatus = dialog.querySelector<HTMLElement>("[data-ask-ai-stream-status]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
@@ -52,7 +49,6 @@ export function initAskAI() {
   let current: Reply | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
-  let shownProposal: string | undefined;
 
   function setHealth(reply: Reply) {
     if (!health) return;
@@ -65,28 +61,6 @@ export function initAskAI() {
     }
     health.textContent = info.filter(Boolean).join(" · ");
     health.hidden = !health.textContent;
-  }
-
-  function showProposal(proposal?: Reply["proposal"]) {
-    if (!proposalRegion || !proposalTemplate || shownProposal === proposal?.id) return;
-    shownProposal = proposal?.id;
-    proposalRegion.replaceChildren();
-    if (!proposal) return;
-
-    // Each card's buttons close over the ID that was actually rendered. If a
-    // replacement arrives, the old buttons are removed with the old preview.
-    const card = proposalTemplate.content.cloneNode(true) as DocumentFragment;
-    card.querySelector("[data-ask-ai-proposal-title]")!.textContent = proposal.title;
-    card.querySelector("[data-ask-ai-proposal-target]")!.textContent = proposal.target;
-    const effect = card.querySelector<HTMLElement>("[data-ask-ai-proposal-effect]")!;
-    effect.textContent = proposal.effect ?? "";
-    effect.hidden = !effect.textContent;
-    for (const control of card.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]")) {
-      control.disabled = busy || jobPending();
-      control.addEventListener("click", () => void finishProposal(control.dataset.askAiProposalAction!, proposal.id));
-    }
-    proposalRegion.append(card);
-    toNewest();
   }
 
   // The thread follows its newest message while the person is at the bottom.
@@ -103,29 +77,8 @@ export function initAskAI() {
     requestAnimationFrame(down);
   }
 
-  async function finishProposal(action: string, id: string) {
-    if (busy || jobPending() || shownProposal !== id || !proposalResult) return;
-    setBusy(true);
-    readiness?.abort();
-    proposalResult.hidden = false;
-    proposalResult.textContent = action === "confirm-proposal" ? "Applying the confirmed change…" : "Dismissing proposal…";
-    try {
-      const reply = await request({ action, proposal_id: id });
-      proposalResult.textContent = reply.message ?? "The proposal is no longer available.";
-    } catch {
-      proposalResult.textContent = action === "confirm-proposal"
-        ? "The outcome is unknown. Check the current state before proposing the change again."
-        : "Could not confirm the dismissal.";
-    } finally {
-      showProposal();
-      setBusy(false);
-      if (dialog?.open) observe("status", true);
-    }
-  }
-
   function showReady(reply: Reply) {
     setHealth(reply);
-    showProposal(reply.state === "ready" ? reply.proposal : undefined);
     const offered = askAIControls(reply.state);
     for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
     updateButtons();
@@ -167,7 +120,6 @@ export function initAskAI() {
   dialog.addEventListener("close", () => {
     readiness?.abort();
     watching?.abort();
-    showProposal();
     clearInterval(clock);
     selected = undefined;
   });
@@ -199,7 +151,6 @@ export function initAskAI() {
       if (asks && dialog?.open && !dialog.querySelector("textarea:focus, input:focus")) input.focus();
     }
     for (const control of controlButtons) control.disabled = disabled || !!current?.attached;
-    for (const control of proposalRegion?.querySelectorAll<HTMLButtonElement>("[data-ask-ai-proposal-action]") ?? []) control.disabled = disabled;
   }
 
   function setBusy(value: boolean) {

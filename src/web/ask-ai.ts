@@ -1,4 +1,3 @@
-import { proposalID, proposalUnavailable, proposedChange, unsupportedProposal, type AskAIProposal } from "./ask-ai-proposal.ts";
 import { Refusal, type Ctx } from "./ctx.ts";
 import { json } from "./http.ts";
 
@@ -6,7 +5,6 @@ const disabled = "Ask AI is not enabled yet.";
 const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub/channel", "/resource"]);
 const runtimes = new Set(["Claude Code", "Codex", "OpenCode"]);
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
-const proposalStates = new Set(["taken", "dismissed", "disabled", "failed"]);
 const jobStates = new Set(["disabled", "job", "failed"]);
 const historyStates = new Set(["disabled", "jobs", "failed"]);
 const watchStates = new Set([...jobStates, "watching"]);
@@ -27,14 +25,13 @@ export type AskAIJob = {
 
 type RunnerRequest =
   | { action: "open" | "status" | "reset" | "compact" | "stop" }
-  | { action: "take-proposal" | "dismiss-proposal"; proposal_id: string }
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
 type SessionReply = { state: string; message?: string; runtime?: string; login?: string; idle_until?: number; attached?: boolean };
 type JobReply = { job?: AskAIJob; jobs?: AskAIJob[] };
-type RunnerReply = SessionReply & JobReply & { proposal?: unknown };
-export type AskAIReply = SessionReply & JobReply & { proposal?: AskAIProposal };
+export type AskAIReply = SessionReply & JobReply;
+type RunnerReply = AskAIReply;
 
 function failure(message: string): AskAIReply {
   return { state: "failed", message };
@@ -51,13 +48,7 @@ export async function askAI(ctx: Ctx): Promise<Response> {
   if (!ctx.askAITransport) return json(failure("Ask AI requires HTTPS or a loopback Web Face bind."), 403);
   const action = ctx.f("action");
   if (action === "open" || action === "status" || action === "reset" || action === "compact") {
-    const { proposal, ...reply } = await callRunner(ctx, { action });
-    if (reply.state !== "ready" || proposal === undefined) return json(reply);
-    const change = proposedChange(proposal);
-    return json(change ? { ...reply, proposal: change.preview } : { ...reply, message: unsupportedProposal });
-  }
-  if (action === "confirm-proposal" || action === "dismiss-proposal") {
-    return finishProposal(ctx, action === "confirm-proposal");
+    return json(await callRunner(ctx, { action }));
   }
   if (action === "jobs") return json(await callRunner(ctx, { action }));
   if (action === "watch-job") {
@@ -128,34 +119,11 @@ function decodeJob(value: unknown, owner: string): AskAIJob | undefined {
   };
 }
 
-async function finishProposal(ctx: Ctx, confirm: boolean): Promise<Response> {
-  const id = ctx.f("proposal_id");
-  if (!proposalID.test(id)) return json(failure(proposalUnavailable), 400);
-
-  // The runner checks its owner and live session and consumes the proposal
-  // before returning its immutable contents. A duplicate POST gets no action.
-  const reply = await callRunner(ctx, { action: confirm ? "take-proposal" : "dismiss-proposal", proposal_id: id });
-  if (reply.state === "dismissed" && !confirm) return json({ state: "dismissed", message: "Proposal dismissed." });
-  if (reply.state !== "taken" || !confirm) return json(failure(words(reply.message, proposalUnavailable)), 409);
-  const change = proposedChange(reply.proposal);
-  if (!change || change.preview.id !== id) return json(failure(unsupportedProposal), 409);
-  try {
-    await ctx.bus("POST", change.path, { body: change.body });
-    return json({ state: "applied", message: "Change applied." });
-  } catch (error) {
-    if (error instanceof Refusal && error.status < 500) {
-      return json(failure(words(error.detail, "The daemon refused this change.")), error.status);
-    }
-    return json(failure("The outcome is unknown. Check the current state before proposing the change again."), 502);
-  }
-}
-
 // discover, when set, bounds finding the runner too; a watch stream instead
 // reuses the page's shared lookups on every pull.
 async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal, discover?: AbortSignal): Promise<RunnerReply> {
   const { action } = request;
   const opening = action !== "prompt";
-  const changing = action === "take-proposal" || action === "dismiss-proposal";
   const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Ask AI session.";
   try {
     const { you } = await ctx.status(discover);
@@ -174,7 +142,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       expectedFrom: runner.name, signal,
     });
     if (result.kind !== "answer") {
-      const noAnswer = changing ? proposalUnavailable : action === "prompt"
+      const noAnswer = action === "prompt"
         ? "The runner did not confirm the question. Reopen Ask AI to see its result."
         : "The user-account runner did not answer.";
       return failure(words(result.kind === "lost" ? result.why : undefined, noAnswer));
@@ -185,7 +153,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
         failure("The runner did not confirm delivery to the Ask AI session.");
     }
     const allowed = action === "prompt" ? jobStates : action === "jobs" ? historyStates :
-      action === "watch-job" ? watchStates : changing ? proposalStates : openStates;
+      action === "watch-job" ? watchStates : openStates;
     if (!reply || typeof reply.state !== "string" || !allowed.has(reply.state) ||
         ((reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
       return failure("The user-account runner returned an invalid Ask AI response.");
@@ -211,7 +179,6 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       login: typeof reply.login === "string" ? reply.login : undefined,
       idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
       attached: reply.attached === true ? true : undefined,
-      proposal: reply.state === "ready" || reply.state === "taken" ? reply.proposal : undefined,
     };
   } catch (error) {
     if (error instanceof Refusal) {

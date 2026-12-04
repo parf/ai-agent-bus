@@ -71,7 +71,6 @@ test("no page reaches an admin route or runner verb except through the list", ()
  *  not_exposed routes can vouch for them. Each is named with its reason; any
  *  other variable-route write fails the check below. */
 const VARIABLE_WRITES: Record<string, string> = {
-  "ask-ai.ts: change.path": "an Ask AI proposal the visitor confirmed, from its own action table (ask-ai-proposal.ts); S3.2 moves that table onto the capability list",
 };
 
 /** The routes a route expression can be: one literal, or a condition whose

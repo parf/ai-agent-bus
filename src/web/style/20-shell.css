@@ -140,9 +140,6 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 .ask-ai-divider { align-self: center; font: .72rem var(--mono); color: var(--text-3); }
 .ask-ai-help { display: grid; gap: .4rem; justify-items: start; }
 .ask-ai-help ul { padding-left: 1.2rem; }
-.ask-ai-proposal { padding: .7rem; }
-.ask-ai-proposal [data-ask-ai-proposal-effect] { max-height: 9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ask-ai-proposal .actions { margin-top: .5rem; }
 .ask-ai [data-ask-ai-form] { display: grid; gap: .55rem; }
 /* A button's own display would otherwise show a hidden control. */
 .ask-ai [hidden], .ask-ai-status:empty { display: none; }
