@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Bus, BusError, defaultName } from "../mcp/bus.ts";
 import { hash } from "./sessions.ts";
+import { rowsIn } from "./smoke-rows.ts";
 import { startPush } from "../mcp/push.ts";
 
 const { releaseIdle } = await import(process.env.AB_RENAME_IDENTITY_MODULE || "./identity.ts");
@@ -34,9 +35,7 @@ const until = async (ready: () => boolean, ms: number) => {
   while (!ready() && performance.now() < deadline) await Bun.sleep(10);
   return ready();
 };
-// Ignore an incomplete trailing append until the writer finishes its line.
-const readEvents = (file: string): { kind: string; data: any }[] => existsSync(file)
-  ? readFileSync(file, "utf8").split("\n").slice(0, -1).map(s => JSON.parse(s)) : [];
+const readEvents = (file: string): { kind: string; data: any }[] => rowsIn(file);
 
 // Keep partial output too: a descendant can hold a pipe open after its
 // launcher exits. Neither collecting a diagnostic nor waiting for exit may

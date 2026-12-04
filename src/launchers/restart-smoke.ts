@@ -1,10 +1,11 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Bus } from "../mcp/bus.ts";
+import { rowsIn } from "./smoke-rows.ts";
 
 export async function restartChecks(launcher: string, cwd: string, env: NodeJS.ProcessEnv, check: (name: string, ok: boolean) => void) {
  const runtime = env.TEST_RUNTIME!;
- const rows = (file: string): any[] => existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean).map(l=>JSON.parse(l)) : [];
+ const rows = rowsIn;
  const until = async (f:()=>boolean, ms=12000) => { const end=Date.now()+ms; while(!f() && Date.now()<end) await Bun.sleep(20); return f(); };
  const launch = (suffix:string, flags:string[], extra:NodeJS.ProcessEnv={}) => {
   const file=env.TEST_EVENTS+"-restart-"+suffix;

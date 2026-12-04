@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdi
 import { basename, dirname, join, resolve } from "node:path";
 import { Bus, defaultName } from "../mcp/bus.ts";
 import { hash } from "./sessions.ts";
+import { rowsIn } from "./smoke-rows.ts";
 import { version } from "../mcp/version.ts";
 import { glyph } from "./terminal.ts";
 
@@ -37,7 +38,6 @@ const restoredTitle = (out: string) => {
   const after = at < 0 ? "" : out.slice(at + RESTORE.length);
   return out.startsWith("\x1b[22;0t") && at >= 0 && !after.includes("\x1b]0;") && !after.includes("\x1b[22;");
 };
-const rowsIn = (file: string): any[] => existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).filter(Boolean).map(s => JSON.parse(s)) : [];
 const processes: ReturnType<typeof Bun.spawn>[] = [];
 async function collisions(launcher: string, cwd: string, env: NodeJS.ProcessEnv) {
   const title = `Collision-${process.pid}`;

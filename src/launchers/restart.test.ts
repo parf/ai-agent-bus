@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { restartOption, RestartBackoff } from "./restart.ts";
+import { rowsOf } from "./smoke-rows.ts";
 test("restart accepts only bounded seconds or minutes and removes its flag", () => {
  expect(restartOption(["a"])).toEqual({args:["a"],delay:undefined});
  expect(restartOption(["--restart","a"])).toEqual({args:["a"],delay:30000});
@@ -26,4 +27,11 @@ test("crash backoff doubles, caps, stops at ten, and resets only after a stable 
  const started = policy.started(); now += 60_000;
  expect(policy.failed(started)).toEqual({delay:30_000,attempt:1});
  expect(new RestartBackoff(600_000).failed(performance.now())).toEqual({delay:300_000,attempt:1});
+});
+test("smoke event rows leave a torn last append for the next read and keep every finished row (J189)", () => {
+ const a = JSON.stringify({kind:"identity",data:{name:"#x"}}), b = JSON.stringify({kind:"argv",data:["y"]});
+ expect(() => rowsOf(`${a}\n${b}\n${b.slice(0, 12)}`)).not.toThrow();
+ expect(rowsOf(`${a}\n${b}\n${b.slice(0, 12)}`)).toEqual([JSON.parse(a), JSON.parse(b)]);
+ expect(rowsOf(`${a}\n${b}\n`)).toEqual([JSON.parse(a), JSON.parse(b)]);
+ expect(rowsOf("")).toEqual([]);
 });
