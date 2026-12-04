@@ -9,11 +9,14 @@ import (
 	"html"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 )
@@ -301,4 +304,136 @@ func darwinLaunchctlArgv(u userRunner, args ...string) []string {
 	// asuser selects the bootstrap context. sudo also drops credentials,
 	// so launchctl reads the plist with only the person's access.
 	return append([]string{ctl, "asuser", strconv.Itoa(u.uid)}, darwinAsUserArgv(u, ctl, args...)...)
+}
+
+// The upgrade journal records identities rather than paths to user-owned
+// plists. On recovery, resolve the current account and verify the same UID.
+type darwinUpgradeUser struct {
+	Login string `json:"login"`
+	UID   int    `json:"uid"`
+}
+
+func darwinUpgradeRunnerJob(who darwinUpgradeUser) (darwinRunnerJob, error) {
+	u, err := darwinUserRunnerFor(who.Login, "")
+	if err != nil {
+		return darwinRunnerJob{}, err
+	}
+	if u.uid != who.UID {
+		return darwinRunnerJob{}, fmt.Errorf("%s's macOS UID changed since the upgrade", who.Login)
+	}
+	return darwinRunnerJob{u: u, ctl: func(ctx context.Context, args ...string) error {
+		return runLaunchctl(ctx, darwinLaunchctlArgv(u, args...), args)
+	}}, nil
+}
+
+func loadedDarwinUpgradeRunners() ([]darwinRunnerJob, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
+	// Probe each ordinary account's exact GUI target, including sessions
+	// behind fast user switching. Do not parse launchctl's debug output.
+	cmd := exec.CommandContext(ctx, "/usr/bin/dscl", "/Search", "-list", "/Users", "UniqueID")
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"}
+	cmd.WaitDelay = time.Second
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("enumerate macOS accounts for runner jobs: %w", err)
+	}
+	users, err := darwinUpgradeUsers(string(data))
+	if err != nil {
+		return nil, err
+	}
+	return loadedDarwinRunners(ctx, users, daemonLaunchctl, darwinUpgradeRunnerJob)
+}
+
+func darwinUpgradeUsers(data string) ([]darwinUpgradeUser, error) {
+	var users []darwinUpgradeUser
+	for line := range strings.SplitSeq(strings.TrimSpace(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 {
+			return nil, fmt.Errorf("cannot read macOS account listing row %q", line)
+		}
+		uid, err := strconv.ParseInt(fields[1], 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid macOS UID in account listing row %q", line)
+		}
+		if uid >= 501 && askai.LoginName("darwin", fields[0]) {
+			users = append(users, darwinUpgradeUser{Login: fields[0], UID: int(uid)})
+		}
+	}
+	slices.SortFunc(users, func(a, b darwinUpgradeUser) int { return strings.Compare(a.Login, b.Login) })
+	return users, nil
+}
+
+func loadedDarwinRunners(ctx context.Context, users []darwinUpgradeUser, control launchdControl, resolve func(darwinUpgradeUser) (darwinRunnerJob, error)) ([]darwinRunnerJob, error) {
+	var jobs []darwinRunnerJob
+	seen := make(map[int]bool)
+	for _, who := range users {
+		if seen[who.UID] {
+			continue
+		}
+		target := "gui/" + strconv.Itoa(who.UID) + "/" + darwinRunnerLabel
+		if err := control(ctx, "print", target); errors.Is(err, errLaunchdAbsent) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("inspect %s's runner job: %w", who.Login, err)
+		}
+		job, err := resolve(who)
+		if err != nil {
+			return nil, err
+		}
+		seen[who.UID] = true
+		jobs = append(jobs, job)
+	}
+	return jobs, nil
+}
+
+func (ops darwinUpgradeOps) restoreRunnerList(jobs []darwinRunnerJob, saved []darwinUpgradeUser) []darwinRunnerJob {
+	seen := make(map[int]bool)
+	for _, job := range jobs {
+		seen[job.u.uid] = true
+	}
+	for _, who := range saved {
+		if seen[who.UID] {
+			continue
+		}
+		job, err := ops.runnerJob(who)
+		if err != nil {
+			fmt.Fprintf(ops.warnings, "warning: cannot find %s's previous runner: %v\n", who.Login, err)
+			continue
+		}
+		jobs = append(jobs, job)
+		seen[who.UID] = true
+	}
+	return jobs
+}
+
+func (ops darwinUpgradeOps) startRunners(jobs []darwinRunnerJob) {
+	for _, job := range jobs {
+		ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+		err := job.resumeUpgrade(ctx)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(ops.warnings, "warning: cannot restart %s's runner: %v\n", job.u.person, err)
+		}
+	}
+}
+
+func (j darwinRunnerJob) resumeUpgrade(ctx context.Context) error {
+	active, err := j.desktop(ctx)
+	if err != nil || !active {
+		return err
+	}
+	if err := j.ctl(ctx, "print", j.target()); err == nil || !errors.Is(err, errLaunchdAbsent) {
+		return err
+	}
+	if err := bootstrapLaunchdJob(ctx, j.ctl, j.domain(), j.path()); err != nil {
+		if active, probeErr := j.desktop(ctx); probeErr == nil && !active {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

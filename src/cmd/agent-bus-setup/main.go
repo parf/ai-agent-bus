@@ -138,6 +138,41 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
+	if tlsC.mode != "" && (*upgrade || *recover) {
+		return fmt.Errorf("--tls is set by setup; --upgrade keeps the node's TLS as it is")
+	}
+	if *upgrade || *recover {
+		if *upgrade && *recover {
+			return fmt.Errorf("choose one of --upgrade or --recover")
+		}
+		var contrary []string
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name != "upgrade" && f.Name != "recover" {
+				contrary = append(contrary, "--"+f.Name)
+			}
+		})
+		if len(contrary) != 0 {
+			return fmt.Errorf("%s cannot be combined with %s", map[bool]string{true: "--upgrade", false: "--recover"}[*upgrade], strings.Join(contrary, ", "))
+		}
+		if os.Geteuid() != 0 {
+			return fmt.Errorf("%s needs root; run %s", map[bool]string{true: "--upgrade", false: "--recover"}[*upgrade], sudoLine())
+		}
+		if runtime.GOOS == "darwin" {
+			return darwinUpgradeCommand(*recover)
+		}
+		if *recover {
+			return recoverUpgrade(unitFile)
+		}
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		bundle, err := checkBundle(filepath.Dir(self))
+		if err != nil {
+			return err
+		}
+		return upgradeBundle(bundle)
+	}
 	if runtime.GOOS == "darwin" {
 		return darwinSetupWithRunner(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
 	}
@@ -173,38 +208,6 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 			return addSamples()
 		}
 		return removeSamples()
-	}
-	if tlsC.mode != "" && (*upgrade || *recover) {
-		return fmt.Errorf("--tls is set by setup; --upgrade keeps the node's TLS as it is")
-	}
-	if *upgrade || *recover {
-		if *upgrade && *recover {
-			return fmt.Errorf("choose one of --upgrade or --recover")
-		}
-		var contrary []string
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name != "upgrade" && f.Name != "recover" {
-				contrary = append(contrary, "--"+f.Name)
-			}
-		})
-		if len(contrary) != 0 {
-			return fmt.Errorf("%s cannot be combined with %s", map[bool]string{true: "--upgrade", false: "--recover"}[*upgrade], strings.Join(contrary, ", "))
-		}
-		if os.Geteuid() != 0 {
-			return fmt.Errorf("%s needs root; run %s", map[bool]string{true: "--upgrade", false: "--recover"}[*upgrade], sudoLine())
-		}
-		if *recover {
-			return recoverUpgrade(unitFile)
-		}
-		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		bundle, err := checkBundle(filepath.Dir(self))
-		if err != nil {
-			return err
-		}
-		return upgradeBundle(bundle)
 	}
 	priorUnit, err := readDaemonJob(unitFile)
 	if err != nil {

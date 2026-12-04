@@ -26,10 +26,12 @@ import (
 const upgradeJournalName = "upgrade.json"
 
 type upgradeJournal struct {
-	OldRelease string `json:"old_release"`
-	NewRelease string `json:"new_release"`
-	Backup     string `json:"backup,omitempty"`
-	UnitSHA256 string `json:"unit_sha256"`
+	OldRelease string              `json:"old_release"`
+	NewRelease string              `json:"new_release"`
+	Backup     string              `json:"backup,omitempty"`
+	UnitSHA256 string              `json:"unit_sha256"`
+	MacRunners []darwinUpgradeUser `json:"mac_runners,omitempty"`
+	MacRestore bool                `json:"mac_restore_pending,omitempty"`
 }
 
 func upgradeBundle(b checkedBundle) error {
@@ -63,9 +65,6 @@ func upgradeBundle(b checkedBundle) error {
 	}
 	if err := node.repairExisting(svcAccount); err != nil {
 		return fmt.Errorf("TLS directory permissions: %w", err)
-	}
-	if oldID == b.releaseID {
-		return fmt.Errorf("release %s is already current; use setup without --upgrade to repair it", oldID)
 	}
 	if err := recordBackupDirectory(); err != nil {
 		return err
@@ -197,18 +196,8 @@ func recoverUpgrade(unitFile string) error {
 // upgradePreflight checks, before any effect, that the installed release can
 // be upgraded to the incoming one and rolled back to.
 func upgradePreflight(unitFile, incoming string) (string, checkedBundle, []byte, string, error) {
-	oldID, err := currentReleaseID()
+	oldID, old, err := upgradeReleasePreflight(incoming)
 	if err != nil {
-		return "", checkedBundle{}, nil, "", fmt.Errorf("read current release: %w", err)
-	}
-	if err := refuseOlderRelease(oldID, incoming); err != nil {
-		return "", checkedBundle{}, nil, "", err
-	}
-	old, err := validateRollbackRelease(oldID)
-	if err != nil {
-		return "", checkedBundle{}, nil, "", fmt.Errorf("current release is not a valid rollback target: %w", err)
-	}
-	if err := preflightCommandLinks(); err != nil {
 		return "", checkedBundle{}, nil, "", err
 	}
 	unit, err := os.ReadFile(unitFile)
@@ -227,6 +216,27 @@ func upgradePreflight(unitFile, incoming string) (string, checkedBundle, []byte,
 		return "", checkedBundle{}, nil, "", fmt.Errorf("refusing upgrade: agent-busd is not active: %w", err)
 	}
 	return oldID, old, unit, addr, nil
+}
+
+func upgradeReleasePreflight(incoming string) (string, checkedBundle, error) {
+	oldID, err := currentReleaseID()
+	if err != nil {
+		return "", checkedBundle{}, fmt.Errorf("read current release: %w", err)
+	}
+	if err := refuseOlderRelease(oldID, incoming); err != nil {
+		return "", checkedBundle{}, err
+	}
+	old, err := validateRollbackRelease(oldID)
+	if err != nil {
+		return "", checkedBundle{}, fmt.Errorf("current release is not a valid rollback target: %w", err)
+	}
+	if err := preflightCommandLinks(); err != nil {
+		return "", checkedBundle{}, err
+	}
+	if oldID == incoming {
+		return "", checkedBundle{}, fmt.Errorf("release %s is already current; use setup without --upgrade to repair it", oldID)
+	}
+	return oldID, old, nil
 }
 
 // refuseOlderRelease refuses an upgrade to a version below the installed one:

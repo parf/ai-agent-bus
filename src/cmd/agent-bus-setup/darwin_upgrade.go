@@ -1,0 +1,471 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
+)
+
+type darwinUpgradeOps struct {
+	launchd       launchdControl
+	loadedRunners func() ([]darwinRunnerJob, error)
+	runnerJob     func(darwinUpgradeUser) (darwinRunnerJob, error)
+	version       func(string) (string, string, error)
+	space         func(string, string) error
+	identity      func(string, string, string, time.Duration) (protocol.NodeIdentity, error)
+	prerequisites func() error
+	out, warnings io.Writer
+}
+
+func darwinUpgradeCommand(recovering bool) error {
+	// Serialize recovery and upgrades across setup processes. Closing the
+	// descriptor releases the lock even if setup is interrupted.
+	lock, err := os.OpenFile("/var/run/agent-bus-setup-upgrade.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("another agent-bus upgrade or recovery holds the setup lock: %w", err)
+	}
+	ops := darwinUpgradeOps{
+		launchd: daemonLaunchctl, loadedRunners: loadedDarwinUpgradeRunners, runnerJob: darwinUpgradeRunnerJob,
+		version: programVersion, space: enoughBackupSpace, identity: waitNodeIdentity, prerequisites: setupMacPrerequisites,
+		out: os.Stdout, warnings: os.Stderr,
+	}
+	if recovering {
+		return recoverDarwinUpgrade(darwinInstall, ops)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	bundle, err := checkBundle(filepath.Dir(self))
+	if err != nil {
+		return err
+	}
+	return upgradeDarwinBundle(darwinInstall, bundle, ops)
+}
+
+func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgradeOps) error {
+	if _, err := os.Lstat(upgradeJournalPath()); err == nil {
+		return fmt.Errorf("an interrupted upgrade is recorded; run agent-bus-setup --recover first")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	oldID, old, err := upgradeReleasePreflight(bundle.releaseID)
+	if err != nil {
+		return err
+	}
+	job, addr, tls, err := darwinInstalledUpgradeJob(l)
+	if err != nil {
+		return err
+	}
+	if tls.carried {
+		if err := tls.check(); err != nil {
+			return err
+		}
+		if err := tls.checkDaemonAccess(l.account); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	err = ops.launchd(ctx, "print", "system/"+l.label)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("refusing upgrade: launchd job %s is not loaded: %w", l.label, err)
+	}
+	if err := ops.verifyRelease(addr, oldID); err != nil {
+		return fmt.Errorf("refusing upgrade: the installed daemon is not serving: %w", err)
+	}
+	stateRoot := filepath.Dir(l.home)
+	if err := ops.space(l.home, stateRoot); err != nil {
+		return err
+	}
+	if err := darwinStateSizes(ops.out, l.home, "before stop"); err != nil {
+		return err
+	}
+	if err := ops.prerequisites(); err != nil {
+		return fmt.Errorf("upgrade prerequisites: %w", err)
+	}
+	if _, err := stageBundle(bundle); err != nil {
+		return fmt.Errorf("stage release: %w", err)
+	}
+	if err := installCommandLinks(); err != nil {
+		return err
+	}
+	if err := makeDarwinBackupRoot(l); err != nil {
+		return err
+	}
+	runners, err := ops.loadedRunners()
+	if err != nil {
+		return err
+	}
+	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job)}
+	for _, runner := range runners {
+		j.MacRunners = append(j.MacRunners, darwinUpgradeUser{Login: runner.u.person, UID: runner.u.uid})
+	}
+	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+		return err
+	}
+	if err := writeUpgradeJournal(j); err != nil {
+		return err
+	}
+
+	if err := switchDarwinUpgrade(l, bundle, ops, addr, runners, &j); err != nil {
+		restored, rollbackErr := rollbackDarwinUpgrade(l, ops, j, addr)
+		if rollbackErr != nil {
+			return fmt.Errorf("%v; rollback failed: %w; run agent-bus-setup --recover", err, rollbackErr)
+		}
+		return fmt.Errorf("%v; rolled back to %s (%s)", err, old.releaseIDVersion(), darwinRestoreResult(restored))
+	}
+	if err := completeDarwinUpgrade(); err != nil {
+		return err
+	}
+	ops.startRunners(runners)
+	fmt.Fprintf(ops.out, "upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), bundle.releaseIDVersion(), j.Backup)
+	return nil
+}
+
+func switchDarwinUpgrade(l darwinLayout, bundle checkedBundle, ops darwinUpgradeOps, addr string, runners []darwinRunnerJob, j *upgradeJournal) error {
+	if err := stopDarwinUpgradeJobs(l, ops, runners); err != nil {
+		return fmt.Errorf("stop old release: %w", err)
+	}
+	if err := darwinStateSizes(ops.out, l.home, "after stop"); err != nil {
+		return err
+	}
+	if err := ops.space(l.home, darwinBackupRoot(l)); err != nil {
+		return err
+	}
+	backup := filepath.Join(darwinBackupRoot(l), fmt.Sprintf("%s-%d-%s", time.Now().UTC().Format("20060102T150405Z"), os.Getpid(), j.OldRelease))
+	if err := copyTreeAtomic(l.home, backup); err != nil {
+		return fmt.Errorf("back up stopped daemon state: %w", err)
+	}
+	j.Backup = backup
+	if err := writeUpgradeJournal(*j); err != nil {
+		return err
+	}
+	if err := verifyDarwinUpgradeJob(l, *j); err != nil {
+		return err
+	}
+	if _, err := selectBundle(bundle.releaseID); err != nil {
+		return fmt.Errorf("select new release: %w", err)
+	}
+	if err := startDarwinUpgradeDaemon(l, ops, bundle.releaseID, addr); err != nil {
+		return err
+	}
+	return verifyDarwinUpgradeJob(l, *j)
+}
+
+func recoverDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps) error {
+	data, err := os.ReadFile(upgradeJournalPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no interrupted upgrade is recorded")
+	}
+	if err != nil {
+		return err
+	}
+	j, err := decodeUpgradeJournal(data)
+	if err != nil {
+		return err
+	}
+	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+		return fmt.Errorf("refusing recovery: %w", err)
+	}
+	_, addr, _, err := darwinInstalledUpgradeJob(l)
+	if err != nil {
+		return err
+	}
+	restored, err := rollbackDarwinUpgrade(l, ops, j, addr)
+	if err != nil {
+		return fmt.Errorf("recover Mac upgrade: %w; recovery marker retained", err)
+	}
+	fmt.Fprintf(ops.out, "recovered interrupted upgrade; agent-bus %s serves (%s)\n", releaseVersion(j.OldRelease), darwinRestoreResult(restored))
+	return nil
+}
+
+func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJournal, addr string) (bool, error) {
+	if _, err := validateRollbackRelease(j.OldRelease); err != nil {
+		return false, fmt.Errorf("invalid rollback target: %w", err)
+	}
+	current, err := currentReleaseID()
+	if err != nil {
+		return false, err
+	}
+	if current != j.OldRelease && current != j.NewRelease {
+		return false, fmt.Errorf("current release %s is outside the recorded upgrade", current)
+	}
+	// A reboot before selection still boots the old release. Keep any
+	// writes it accepted since the snapshot. Once selection occurred, record
+	// that restoration is owed before changing the selector back.
+	restored := current == j.NewRelease || j.MacRestore
+	if restored && j.Backup == "" {
+		return false, fmt.Errorf("no state backup is recorded for the selected new release")
+	}
+	if restored {
+		if err := checkDarwinSnapshot(l, j.Backup); err != nil {
+			return false, err
+		}
+	}
+	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+		return false, err
+	}
+	runners, err := ops.loadedRunners()
+	if err != nil {
+		return false, err
+	}
+	if err := stopDarwinUpgradeJobs(l, ops, runners); err != nil {
+		return false, err
+	}
+	if restored && !j.MacRestore {
+		j.MacRestore = true
+		if err := writeUpgradeJournal(j); err != nil {
+			return false, err
+		}
+	}
+	if _, err := selectBundle(j.OldRelease); err != nil {
+		return false, err
+	}
+	if restored {
+		if err := restoreTreeAtomic(j.Backup, l.home); err != nil {
+			return false, fmt.Errorf("restore stopped daemon state: %w", err)
+		}
+	}
+	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+		return false, err
+	}
+	if err := startDarwinUpgradeDaemon(l, ops, j.OldRelease, addr); err != nil {
+		return false, err
+	}
+	if err := completeDarwinUpgrade(); err != nil {
+		return false, err
+	}
+	runners = ops.restoreRunnerList(runners, j.MacRunners)
+	ops.startRunners(runners)
+	return restored, nil
+}
+
+func stopDarwinUpgradeJobs(l darwinLayout, ops darwinUpgradeOps, runners []darwinRunnerJob) error {
+	for _, runner := range runners {
+		ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+		err := unloadLaunchdJob(ctx, runner.ctl, runner.target())
+		cancel()
+		if err != nil {
+			// A logout removes the entire GUI domain and its runner.
+			ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+			desktop, probeErr := runner.desktop(ctx)
+			cancel()
+			if desktop || probeErr != nil {
+				return fmt.Errorf("stop %s's runner: %w", runner.u.person, err)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
+	return unloadLaunchdJob(ctx, ops.launchd, "system/"+l.label)
+}
+
+func startDarwinUpgradeDaemon(l darwinLayout, ops darwinUpgradeOps, id, addr string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	err := bootstrapLaunchdJob(ctx, ops.launchd, "system", l.plist)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("start release %s: %w", id, err)
+	}
+	if err := ops.verifyRelease(addr, id); err != nil {
+		return fmt.Errorf("verify release %s: %w", id, err)
+	}
+	return nil
+}
+
+func (ops darwinUpgradeOps) verifyRelease(addr, id string) error {
+	exe := filepath.Join(installRoot, "releases", id, "agent-busd")
+	version, build, err := ops.version(exe)
+	if err != nil {
+		return err
+	}
+	if version != releaseVersion(id) || build == "" {
+		return fmt.Errorf("%s reports %q (%s), want release %s with a build stamp", exe, version, build, releaseVersion(id))
+	}
+	_, err = ops.identity(addr, version, build, 20*time.Second)
+	return err
+}
+
+func darwinInstalledUpgradeJob(l darwinLayout) ([]byte, string, tlsChoice, error) {
+	var tls tlsChoice
+	job, err := readDarwinUpgradeJob(l.plist)
+	if err != nil {
+		return nil, "", tls, fmt.Errorf("read installed launchd job: %w", err)
+	}
+	args, err := plistDaemonArgs(job)
+	if err != nil {
+		return nil, "", tls, err
+	}
+	want := filepath.Join(installRoot, "current", "agent-busd")
+	if len(args) == 0 || args[0] != want || darwinJobValue(args[1:], "db") != filepath.Join(l.home, "agent-bus.db") {
+		return nil, "", tls, fmt.Errorf("refusing upgrade: %s does not start the managed current release and its database", l.plist)
+	}
+	addr := darwinJobValue(args[1:], "addr")
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return nil, "", tls, fmt.Errorf("installed launchd job does not name a valid --addr")
+	}
+	switch host {
+	case "", "0.0.0.0":
+		addr = net.JoinHostPort("127.0.0.1", port)
+	case "::":
+		addr = net.JoinHostPort("::1", port)
+	}
+	dir, err := daemonTLSArg(args)
+	if err != nil {
+		return nil, "", tls, fmt.Errorf("cannot read installed daemon TLS settings from %s: %w", l.plist, err)
+	}
+	tls.dir, tls.carried = dir, dir != ""
+	return job, addr, tls, nil
+}
+
+func darwinJobValue(args []string, key string) string {
+	var value string
+	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-") && args[i] != "--"; i++ {
+		name, arg, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(args[i], "-"), "-"), "=")
+		// All switches emitted by the managed daemon job take a value.
+		if !inline && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			i++
+			arg = args[i]
+		}
+		if name == key {
+			value = arg
+		}
+	}
+	return value
+}
+
+func readDarwinUpgradeJob(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%s is not a protected launchd job file", path)
+	}
+	return os.ReadFile(path)
+}
+
+func verifyDarwinUpgradeJob(l darwinLayout, j upgradeJournal) error {
+	job, err := readDarwinUpgradeJob(l.plist)
+	if err != nil {
+		return err
+	}
+	if !upgradeUnitMatches(j, job) {
+		return fmt.Errorf("%s changed after the upgrade began", l.plist)
+	}
+	return nil
+}
+
+func darwinStateSizes(out io.Writer, home, phase string) error {
+	root, err := os.Lstat(home)
+	if err != nil {
+		return err
+	}
+	if !root.IsDir() || root.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("daemon home %s is not a real private directory", home)
+	}
+	sizes := [3]int64{}
+	for i, name := range []string{"agent-bus.db", "agent-bus.db-wal", "agent-bus.db-shm"} {
+		path := filepath.Join(home, name)
+		info, err := os.Lstat(path)
+		if i > 0 && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("database file %s is not a regular file", path)
+		}
+		sizes[i] = info.Size()
+	}
+	fmt.Fprintf(out, "daemon state %s: DB %d bytes, WAL %d bytes, SHM %d bytes\n", phase, sizes[0], sizes[1], sizes[2])
+	return nil
+}
+
+func darwinBackupRoot(l darwinLayout) string {
+	return filepath.Join(filepath.Dir(l.home), "upgrade-backups")
+}
+
+func makeDarwinBackupRoot(l darwinLayout) error {
+	root := darwinBackupRoot(l)
+	if err := os.Mkdir(root, 0o700); err == nil {
+		if err := os.Chmod(root, 0o700); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := checkDarwinBackupRoot(root); err != nil {
+		return err
+	}
+	var source, destination syscall.Stat_t
+	if err := syscall.Stat(l.home, &source); err != nil {
+		return err
+	}
+	if err := syscall.Stat(root, &destination); err != nil {
+		return err
+	}
+	if source.Dev != destination.Dev {
+		return fmt.Errorf("%s must be on the daemon home's volume", root)
+	}
+	return nil
+}
+
+func checkDarwinBackupRoot(root string) error {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		return fmt.Errorf("%s must be a real, private setup-owned directory", root)
+	}
+	return nil
+}
+
+func checkDarwinSnapshot(l darwinLayout, path string) error {
+	root := darwinBackupRoot(l)
+	if filepath.Dir(path) != root || filepath.Clean(path) != path {
+		return fmt.Errorf("recorded snapshot %q is outside %s", path, root)
+	}
+	if err := checkDarwinBackupRoot(root); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("recorded snapshot %s is not a directory", path)
+	}
+	return nil
+}
+
+func completeDarwinUpgrade() error {
+	if err := os.Remove(upgradeJournalPath()); err != nil {
+		return fmt.Errorf("release is serving, but could not clear the recovery marker: %w", err)
+	}
+	return syncDir(installRoot)
+}
+
+func darwinRestoreResult(restored bool) string {
+	if restored {
+		return "state snapshot restored"
+	}
+	return "existing state kept"
+}
