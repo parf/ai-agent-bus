@@ -5,6 +5,7 @@
 - Optional configured list of extra denied names and IP addresses for [Ask AI egress](ai-setup.md#network-egress).
 - Ask AI's admin MCP over a peer-checked transport (a unix socket with SO_PEERCRED) or with a per-session short-lived token replaces the launch-time check of who holds its loopback port; that check is not repeated when Claude reconnects ([J179](../issues/2026-12/2026-12-03.md#launchers)).
 - A narrow admin MCP tool that issues a token only for an Agent the caller owns, checked server-side with no Owner exemption, so Ask AI can finish "add my agent" again ([RD225](DECISIONS.md#recorded-decisions)).
+- Ask AI denies `manage` and `release` whole, though most of their uses are safe; releasing one's own lock hold has no MCP twin, so the session hands it back as a command.
 - Runner-side confirmation of a runner verb lets Ask AI send messages again ([RD226](DECISIONS.md#recorded-decisions), [J180](../issues/2026-12/2026-12-03.md#launchers)).
 
 ## Where each package came from
