@@ -49,6 +49,19 @@ func TestSetupInstallsTheLogrotateRule(t *testing.T) {
 			t.Errorf("the rule lacks %q:\n%s", line, body)
 		}
 	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installLogrotate(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Errorf("reinstalled rule is mode %o, not 644", info.Mode().Perm())
+	}
 }
 
 // One rule for one log set: what setup writes is the tracked rule on the shelf

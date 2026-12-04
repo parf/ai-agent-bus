@@ -55,7 +55,11 @@ func installLogrotate(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(logrotateConf), 0o644)
+	const mode = 0o644
+	if err := os.WriteFile(path, []byte(logrotateConf), mode); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
 }
 
 // dirs is the layout, and the mode is the design rather than a default: the
