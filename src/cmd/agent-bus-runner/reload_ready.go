@@ -44,8 +44,21 @@ func (r *runner) reloadStatusThen(parent context.Context, wait time.Duration, ap
 	if applied != nil {
 		applied()
 	}
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
+	r.waitForReaders(ctx, pending)
+	st := r.status()
+	for i := range st.Agents {
+		a := &st.Agents[i]
+		if pending[a.Name] && (a.State == "running" || a.State == "idle" || a.State == "starting") {
+			a.State, a.Reason = "starting", "replacement reader has not attached yet"
+		}
+	}
+	return st
+}
+
+// waitForReaders clears each pending name once its replacement has attached
+// or the runner no longer serves it. Probe immediately, then back off.
+func (r *runner) waitForReaders(ctx context.Context, pending map[string]bool) {
+	delay := 20 * time.Millisecond
 	for len(pending) > 0 && ctx.Err() == nil {
 		for name := range pending {
 			r.mu.Lock()
@@ -72,19 +85,13 @@ func (r *runner) reloadStatusThen(parent context.Context, wait time.Duration, ap
 			}
 		}
 		if len(pending) == 0 {
-			break
+			return
 		}
 		select {
-		case <-tick.C:
+		case <-time.After(delay):
+			delay = min(delay*2, 250*time.Millisecond)
 		case <-ctx.Done():
+			return
 		}
 	}
-	st := r.status()
-	for i := range st.Agents {
-		a := &st.Agents[i]
-		if pending[a.Name] && (a.State == "running" || a.State == "idle" || a.State == "starting") {
-			a.State, a.Reason = "starting", "replacement reader has not attached yet"
-		}
-	}
-	return st
 }

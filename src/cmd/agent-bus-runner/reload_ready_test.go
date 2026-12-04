@@ -3,9 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -112,4 +119,117 @@ func TestReloadReportsStartingAtReadinessBound(t *testing.T) {
 	if status.Agents[0].State != "starting" || status.Agents[0].Reason == "" {
 		t.Fatalf("unattached reader reported ready: %+v", status)
 	}
+}
+
+type reloadReaderBus struct {
+	started time.Time
+	readers map[string]int
+	lookups map[string][]time.Duration
+}
+
+func (b *reloadReaderBus) RoundTrip(q *http.Request) (*http.Response, error) {
+	name := q.URL.Query().Get("name")
+	readers, exists := b.readers[name]
+	if q.Method != http.MethodGet || q.URL.Path != "/lookup" || !exists {
+		return nil, fmt.Errorf("unexpected readiness request: %s %s", q.Method, q.URL)
+	}
+	b.lookups[name] = append(b.lookups[name], time.Since(b.started))
+	body := fmt.Sprintf(`{"readers":%d}`, readers)
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func reloadReaderFixture(readers map[string]int) (*runner, *reloadReaderBus, map[string]bool) {
+	bus := &reloadReaderBus{started: time.Now(), readers: readers, lookups: make(map[string][]time.Duration)}
+	r := &runner{served: make(map[string]*served), retiring: make(map[string]chan struct{})}
+	pending := make(map[string]bool)
+	c := &client{http: &http.Client{Transport: bus}, base: "http://fixture"}
+	for name := range readers {
+		r.served[name] = &served{
+			in:   installed{Key: name, Agent: agentFile{Serves: "itself"}},
+			bus:  c,
+			kept: &keeper{running: map[*exec.Cmd]keptProcess{new(exec.Cmd): {}}},
+		}
+		pending[name] = true
+	}
+	return r, bus, pending
+}
+
+func TestReloadReaderLookupsBackOffWithinDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const ready, slow = "#ready@h", "#slow@h"
+		r, bus, pending := reloadReaderFixture(map[string]int{ready: 1, slow: 0})
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+
+		r.waitForReaders(ctx, pending)
+
+		if pending[ready] || !pending[slow] || len(pending) != 1 {
+			t.Fatalf("pending after timeout = %v, want only %s", pending, slow)
+		}
+		if elapsed := time.Since(bus.started); elapsed != 15*time.Second {
+			t.Fatalf("wait took %s in fake time, want 15s", elapsed)
+		}
+		if got := bus.lookups[ready]; !slices.Equal(got, []time.Duration{0}) {
+			t.Fatalf("ready agent lookups = %v, want only the immediate probe", got)
+		}
+
+		got := bus.lookups[slow]
+		initial := []time.Duration{0, 20 * time.Millisecond, 60 * time.Millisecond, 140 * time.Millisecond, 300 * time.Millisecond}
+		if len(got) < len(initial) || !slices.Equal(got[:len(initial)], initial) {
+			t.Fatalf("lookups did not start with backoff %v: got %v", initial, got[:min(len(got), len(initial))])
+		}
+		for i := len(initial); i < len(got); i++ {
+			if gap := got[i] - got[i-1]; gap != 250*time.Millisecond {
+				t.Fatalf("lookup gap after reaching cap = %s, want 250ms", gap)
+			}
+		}
+		if len(got) != 63 {
+			t.Fatalf("got %d lookups in 15s, want 63", len(got))
+		}
+	})
+}
+
+func TestReloadReaderLookupWaitsForOldKeeperToRetire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const name = "#retiring@h"
+		r, bus, pending := reloadReaderFixture(map[string]int{name: 1})
+		// The daemon sees a reader even while the old keeper is retiring.
+		// A readiness probe must wait until the retirement is cleared.
+		r.retiring[name] = make(chan struct{})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		time.AfterFunc(45*time.Millisecond, func() {
+			r.mu.Lock()
+			delete(r.retiring, name)
+			r.mu.Unlock()
+		})
+
+		r.waitForReaders(ctx, pending)
+
+		if len(pending) != 0 {
+			t.Fatalf("replacement reader was never acknowledged: %v", pending)
+		}
+		if got := bus.lookups[name]; !slices.Equal(got, []time.Duration{60 * time.Millisecond}) {
+			t.Fatalf("lookup did not wait for the old keeper to retire: got %v, want [60ms]", got)
+		}
+	})
+}
+
+func TestReloadReaderLookupStopsOnCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const name = "#pending@h"
+		r, bus, pending := reloadReaderFixture(map[string]int{name: 0})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(45*time.Millisecond, cancel)
+
+		r.waitForReaders(ctx, pending)
+
+		if !pending[name] || time.Since(bus.started) != 45*time.Millisecond {
+			t.Fatalf("cancellation returned at %s with pending %v", time.Since(bus.started), pending)
+		}
+		if got := bus.lookups[name]; !slices.Equal(got, []time.Duration{0, 20 * time.Millisecond}) {
+			t.Fatalf("lookups on cancellation = %v, want [0s 20ms]", got)
+		}
+	})
 }
