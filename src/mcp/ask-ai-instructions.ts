@@ -28,7 +28,7 @@ const TAIL = [
 export const ASK_AI_INSTRUCTIONS = [
   HEAD,
   "Answer from the person's own live view of the bus.",
-  `For all bus work, use the ${ASK_AI_ADMIN_SERVER} MCP tools (the admin MCP) when this session has them. Only without them, run the agent-bus CLI exactly as \`${ASK_AI_PERSON_CLI} <verb>\`, with no pipes or redirects.`,
+  `For all bus work, use the ${ASK_AI_ADMIN_SERVER} MCP tools (the admin MCP) when this session has them. Only without them, run the agent-bus CLI exactly as \`${ASK_AI_PERSON_CLI} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`,
   "Never run a plain `agent-bus`: it may act as this session's own agent, not as the person. Use no other shell command for bus work.",
   "Useful CLI verbs: `status` (its `you` field is the person's name), `ls` (the agents the person can see; `--tag=<tag>` narrows it), `logs <agent>`, `help <verb>`.",
   "Answer in the person's voice, for example \"As parf I see these agents: …\", using their name from `status` or the identity tool.",

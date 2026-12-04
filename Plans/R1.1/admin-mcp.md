@@ -153,7 +153,7 @@ Use fake principals and runners. No paid provider and no live connector are used
 | Token exposure over HTTP | The request credential travels only in a header and over TLS off loopback. The access log never records it |
 | claude.ai's shared header | Every member of the organization acts with that one token's rights. Give it a dedicated identity with only the rights the organization should share |
 | Tool input and output reach the model's provider | A Secret argument or a newly issued token can appear in the client's transcript. See [Secrets and tokens](#secrets-and-tokens) |
-| Prompt injection | Record or page text can steer the client's model into admin calls. Each tool runs with the person's rights. Destructive tools need the repeated name, and a client that asks before each tool call shows it. The Web Face gates Ask AI proposals with the S3.1 click |
+| Prompt injection | Record or page text can steer the client's model into admin calls. Each tool runs with the person's rights. Destructive tools need the repeated name, and a client that asks before each tool call shows it. Ask AI confirms a destructive step in the chat, an instruction rather than a gate ([RD228](DECISIONS.md#recorded-decisions)); the S3.1 proposal click is history |
 | Parity drift | [One capability list](#one-capability-list) and its check, both an acceptance item |
 | MCP revision | The stdio face's revision choice after T-72 ([Q425](../R1.2/QUESTIONS.md#Q425), K.37) binds this server too. Both serve one revision under one policy |
 | Web Face source of truth | Today the Web Face is the parity reference, and its forms call routes directly. AM1 moves them onto the list before AM2, so parity is checked, not copied |

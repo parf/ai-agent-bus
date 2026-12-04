@@ -48,6 +48,8 @@ test("the intended Claude session observes the pushed question and answers with 
     const cli = instructions.indexOf("Only without them, run the agent-bus CLI exactly as `env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus <verb>`");
     expect(admin).toBeGreaterThan(-1);
     expect(cli).toBeGreaterThan(admin);
+    // Claude runs a chain of approved commands unasked, so the session keeps to one per call.
+    expect(instructions).toContain("one simple command per tool call, with no pipes, redirects or chains.");
     expect(instructions).toContain("Never run a plain `agent-bus`: it may act as this session's own agent, not as the person. Use no other shell command for bus work.");
     // The person's full admin rights: a destructive step only after their yes in the chat, and no refusal list.
     expect(instructions).toContain("Before any destructive action (delete, deactivate, unregister, stop, rotate key, drop, overwrite), state exactly what you will do and ask the person to confirm in the chat; act only after an explicit yes.");
