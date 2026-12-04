@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { accountName } from "./bus.ts";
 import { PERSON_TOOLS, personOffers, personRefusal } from "./person.ts";
@@ -40,6 +40,7 @@ test("person mode starts only as the account itself: never beside a token, a ses
 });
 
 async function personFace(env: Record<string, string> = {}) {
+  mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "face-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const seen: { path: string; auth: string | null }[] = [];
