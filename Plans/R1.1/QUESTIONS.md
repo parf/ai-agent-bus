@@ -28,6 +28,16 @@ T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab
   - ( ) Drop it: the session makes changes directly. Cost: none; nothing shows the person a destructive change before it happens
   > 💡👾 Keep it for destructive changes (`#ab-dir` leans to keep). It is a seat belt against a mistaken or steered deactivate or remove, not a boundary, and the plan should say so in the docs.
 
+<a id="Q451"></a>
+
+- ❓ Q451 Whether Ask AI may register agents, whose answer carries a new agent token
+  - Context: register, group register and mount create return a new agent token in their answer. Through Ask AI, that token would pass through the model and its provider. Until this is settled, those three are refused in the Ask AI session; editing existing agents works
+  - Settled by: the owner
+  - ( ) Allow registration, but hide the new token from the Ask AI answer; the person fetches it in the Web Face 🌟
+  - ( ) Allow it as is, as the admin MCP docs already accept for any MCP client ⭐
+  - ( ) Keep registration in the Web Face only
+  > 💡👾 Hide the token: "add my agent" works, and a fresh bearer token never enters the model's context.
+
 ## Scope
 
 - ⏸️ Q136 Final R1.1 scope
