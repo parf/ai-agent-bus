@@ -546,7 +546,7 @@ try {
       await started(mode, `#${runtime}/mode@fixture`);
       if (live) {
         const a = tuiArgv(mode);
-        check(a.includes("--enable-auto-mode") && !a.includes("plan") && !a.includes("--permission-mode"), `the runtime gets the enforced mode, not the contrary one (${a.filter(x => /mode/.test(x))})`);
+        check(a.filter(x => x.startsWith("--permission-mode")).length === 1 && a[a.indexOf("--permission-mode") + 1] === "auto" && !a.includes("plan") && !a.includes("--enable-auto-mode"), `the runtime gets the enforced mode, not the contrary one (${a.filter(x => /mode/.test(x))})`);
         await Bun.sleep(2000);
         check(mode.said("auto mode on") && !mode.said("plan mode on"), "the session runs in auto mode despite --permission-mode plan");
       } else {

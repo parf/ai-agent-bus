@@ -69,7 +69,7 @@ What that leaves:
 
 - The admin MCP's other tools, and the other `agent-bus` commands run as you, are approved in advance.
 - The session runs in auto mode: anything not refused may run without asking you. Your other Claude Code settings, hooks and plugins apply as usual.
-- The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The allow and deny lists also go as launch flags, so a start that cannot write the file keeps them. Auto mode comes only from the file: without it the session uses your own Claude Code permission mode. No permission rule is written to your own Claude Code profile.
+- The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The allow and deny lists also go as launch flags, so a start that cannot write the file keeps them. Auto mode goes as a launch flag too, so without the file the session still starts in auto mode, with the allow and deny lists as launch flags. No permission rule is written to your own Claude Code profile.
 - If Claude Code still asks a permission question, it shows in the terminal, not in the panel: answer it from `agent-bus cli`.
 
 It reads the AgentBus documentation installed with a source checkout, or else the published copy.

@@ -30,6 +30,11 @@ import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
 import { ownedListener, startRuntimeServer } from "./runtime-listener.ts";
 
+// Claude's auto mode, always: the person's own --permission-mode is stripped,
+// so a start without Ask AI's settings file still runs in auto (Claude dropped
+// the old --enable-auto-mode, and ignoring it starts in manual mode).
+const CLAUDE_AUTO = ["--permission-mode", "auto"];
+
 const runtime = process.argv[2];
 let args = process.argv.slice(3);
 // A release binary (bun build --compile) runs from its embedded file system.
@@ -235,7 +240,7 @@ ${COPYRIGHT}`);
     if (runtime === "claude") {
       // Each start, a restart too, continues the directory's newest transcript
       // once one exists: the first session may have written it since.
-      const plain = async () => [...binary, ...claudeArgs(args), "--enable-auto-mode", ...((await claudeSessions(claudeHome(), cwd)).length ? ["--continue"] : [])];
+      const plain = async () => [...binary, ...claudeArgs(args), ...CLAUDE_AUTO, ...((await claudeSessions(claudeHome(), cwd)).length ? ["--continue"] : [])];
       const sessions = await claudeSessions(claudeHome(), cwd);
       terminal.set(option(["-n", "--name"]) || sessions[0]?.name || undefined);
       return await foreground(await plain(), cleanEnv, () => runtime, plain);
@@ -286,7 +291,7 @@ ${COPYRIGHT}`);
       // Resolve continue ourselves so a simultaneous launch cannot select the same session.
       else if (has("-c", "--continue")) runtimeArgs = [...claudeStart(session), ...args.filter(a => a !== "-c" && a !== "--continue")];
     }
-    runtimeArgs = [...claudeArgs(runtimeArgs), "--enable-auto-mode"];
+    runtimeArgs = [...claudeArgs(runtimeArgs), ...CLAUDE_AUTO];
     session.name = option(["-n", "--name"]) || session.name;
     session.file ||= join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${session.id}.jsonl`);
   } else if (runtime === "opencode" || runtime === "opencode1") {

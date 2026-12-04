@@ -225,7 +225,7 @@ function reap(pids: string) {
   }
 }
 
-async function launch(dir: string, bus: string, bridge: string | undefined) {
+async function launch(dir: string, bus: string, bridge: string | undefined, extra: string[] = []) {
   const record = join(dir, "claude.json"), claude = join(dir, "claude"), work = join(dir, "work");
   mkdirSync(work, { recursive: true });
   writeFileSync(claude, standIn(record), { mode: 0o700 });
@@ -233,7 +233,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined) {
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
   if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus" });
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session, ...extra], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
     // A hung handshake leaves the launcher, the stand-in and its channel: reap them all.
@@ -254,11 +254,15 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
   try {
     await once(listener, "listening");
     const rows = once(listener, "connection").then(([s]) => createInterface({ input: s as Socket })[Symbol.asyncIterator]().next());
-    const ran = launch(join(dir, "ask"), bus.addr, bridge);
+    const ran = launch(join(dir, "ask"), bus.addr, bridge, ["--permission-mode", "plan", "--enable-auto-mode"]);
     const ready = await within(rows, 20_000);
     expect(ready && JSON.parse(ready.value!)).toEqual({ kind: "ready" });
     const { args, env } = await ran;
     expect(args.slice(args.indexOf("--session-id"), args.indexOf("--session-id") + 2)).toEqual(["--session-id", session]);
+    // Auto mode by flag, the person's contrary mode stripped: a start without the settings file still runs in auto.
+    expect(args.filter(a => a.includes("permission-mode") || a.includes("auto-mode"))).toEqual(["--permission-mode"]);
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("auto");
+    expect(args).not.toContain("plan");
     expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAIClaudeAllowed().join(","));
     expect(args[args.indexOf("--disallowedTools") + 1]).toBe(askAIClaudeDenied().join(","));
     // The same rules as a settings file in the launcher's own state, with the person's auto mode.
@@ -282,6 +286,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     // An ordinary start is unchanged: the bus face, the bus tools, no bridge.
     const plain = await launch(join(dir, "plain"), bus.addr, undefined);
     expect(plain.env.AGENT_BUS_ASK_AI_BRIDGE).toBeUndefined();
+    expect(plain.args.slice(plain.args.indexOf("--permission-mode"), plain.args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "auto"]);
     expect(plain.env.AGENT_BUS_MCP_ENTRY).toEndWith("/mcp/server.ts");
     expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
     expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
