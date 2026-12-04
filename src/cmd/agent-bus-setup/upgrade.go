@@ -26,7 +26,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const upgradeJournalName = "upgrade.json"
+const (
+	upgradeJournalName       = "upgrade.json"
+	linuxStateBeforeSelector = "state-before-selector"
+)
 
 type upgradeJournal struct {
 	OldRelease string              `json:"old_release"`
@@ -34,6 +37,7 @@ type upgradeJournal struct {
 	Backup     string              `json:"backup,omitempty"`
 	UnitSHA256 string              `json:"unit_sha256"`
 	MacRunners []darwinUpgradeUser `json:"mac_runners,omitempty"`
+	LinuxOrder string              `json:"linux_order,omitempty"`
 }
 
 func upgradeBundle(b checkedBundle) error {
@@ -110,7 +114,10 @@ func upgradeBundle(b checkedBundle) error {
 	if err := enoughBackupSpace(svcHome, stateRoot); err != nil {
 		return err
 	}
-	j := upgradeJournal{OldRelease: oldID, NewRelease: b.releaseID, UnitSHA256: bytesSHA256(unit)}
+	j := upgradeJournal{
+		OldRelease: oldID, NewRelease: b.releaseID, UnitSHA256: bytesSHA256(unit),
+		LinuxOrder: linuxStateBeforeSelector,
+	}
 	if err := writeUpgradeJournal(j); err != nil {
 		return err
 	}
@@ -201,6 +208,19 @@ func decodeUpgradeJournal(data []byte) (upgradeJournal, error) {
 	return j, nil
 }
 
+func decodeLinuxUpgradeJournal(data []byte, path string) (upgradeJournal, error) {
+	j, err := decodeUpgradeJournal(data)
+	if err != nil {
+		return j, err
+	}
+	if j.LinuxOrder != linuxStateBeforeSelector {
+		return j, fmt.Errorf("refusing Linux recovery: %s has a missing or unknown state ordering marker. "+
+			"To recover by hand under administrator supervision, keep the journal and state and verify the recorded "+
+			"snapshot and matching release offline before starting the daemon", path)
+	}
+	return j, nil
+}
+
 func recoverUpgrade(unitFile string) error {
 	lock, err := openLinuxUpgradeLock()
 	if err != nil {
@@ -224,7 +244,7 @@ func recoverUpgradeWith(unitFile string, rollback func(upgradeJournal, string) e
 		}
 		return err
 	}
-	j, err := decodeUpgradeJournal(b)
+	j, err := decodeLinuxUpgradeJournal(b, upgradeJournalPath())
 	if err != nil {
 		return err
 	}
@@ -677,6 +697,7 @@ func treeBytes(root string) (int64, error) {
 type linuxUpgradeState struct {
 	top, home, backups  string
 	setupUID, daemonUID uint32
+	mountID             func(*os.File) (string, error)
 }
 
 func hostLinuxUpgradeState() (linuxUpgradeState, error) {
@@ -688,7 +709,10 @@ func hostLinuxUpgradeState() (linuxUpgradeState, error) {
 	if err != nil || uid == 0 {
 		return linuxUpgradeState{}, fmt.Errorf("invalid uid for daemon account %s", svcAccount)
 	}
-	return linuxUpgradeState{top: "/", home: svcHome, backups: filepath.Join(stateRoot, "backups"), daemonUID: uint32(uid)}, nil
+	return linuxUpgradeState{
+		top: "/", home: svcHome, backups: filepath.Join(stateRoot, "backups"),
+		daemonUID: uint32(uid), mountID: linuxMountID,
+	}, nil
 }
 
 func openLinuxUpgradeAt(parent *os.File, name string, flags int, mode uint32) (*os.File, error) {
@@ -923,15 +947,19 @@ func newLinuxStateStage(parent *os.File, owner uint32) (*os.File, error) {
 	return dir, nil
 }
 
-func removeLinuxStateStage(stage *os.File, parent *os.File) {
-	stage.Close()
-	// The parent was opened through protected ancestors, and the private
-	// stage has a fresh name. RemoveAll on a Root never escapes via links.
-	root, err := os.OpenRoot(parent.Name())
+func removeLinuxStateStage(stage, parent *os.File, mountID func(*os.File) (string, error)) error {
+	defer stage.Close()
+	checkMount, err := linuxMountGuard(parent, mountID)
 	if err == nil {
-		defer root.Close()
-		_ = root.RemoveAll(filepath.Base(stage.Name()))
+		err = walkLinuxStateMounts(stage, checkMount, true)
 	}
+	if err == nil {
+		err = unix.Unlinkat(int(parent.Fd()), filepath.Base(stage.Name()), unix.AT_REMOVEDIR)
+	}
+	if err != nil {
+		return fmt.Errorf("kept upgrade stage %s: %w", stage.Name(), err)
+	}
+	return nil
 }
 
 type linuxStateExchange func(from int, stage string, to int, home string) error
@@ -960,22 +988,82 @@ func linuxMountID(dir *os.File) (string, error) {
 	return "", fmt.Errorf("no mount ID for %s", dir.Name())
 }
 
+func linuxMountGuard(parent *os.File, mountID func(*os.File) (string, error)) (func(*os.File) error, error) {
+	want, err := mountID(parent)
+	if err != nil {
+		return nil, fmt.Errorf("verify mount ID for %s: %w", parent.Name(), err)
+	}
+	return func(file *os.File) error {
+		got, err := mountID(file)
+		if err != nil {
+			return fmt.Errorf("verify mount ID for %s: %w", file.Name(), err)
+		}
+		if got != want {
+			return fmt.Errorf("%s is on a separate mount from %s", file.Name(), parent.Name())
+		}
+		return nil
+	}, nil
+}
+
+// Inspect the same descriptor we will traverse. A bind mount can have the
+// same device number as its parent, so device comparisons alone are unsafe.
+func walkLinuxStateMounts(dir *os.File, checkMount func(*os.File) error, remove bool) error {
+	if err := checkMount(dir); err != nil {
+		return err
+	}
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		flags := unix.O_RDONLY | unix.O_NONBLOCK
+		if entry.IsDir() {
+			flags |= unix.O_DIRECTORY
+		}
+		if entry.IsDir() || entry.Type().IsRegular() {
+			child, err := openLinuxUpgradeAt(dir, name, flags, 0)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				err = walkLinuxStateMounts(child, checkMount, remove)
+			} else {
+				err = checkMount(child)
+			}
+			child.Close()
+			if err != nil {
+				return err
+			}
+		}
+		if remove {
+			flags := 0
+			if entry.IsDir() {
+				flags = unix.AT_REMOVEDIR
+			}
+			if err := unix.Unlinkat(int(dir.Fd()), name, flags); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove %s: %w", filepath.Join(dir.Name(), name), err)
+			}
+		}
+	}
+	return nil
+}
+
 func (s linuxUpgradeState) checkHomeMount(parent *os.File) error {
 	home, err := s.openHome(parent, filepath.Base(s.home))
 	if err != nil {
 		return err
 	}
 	defer home.Close()
-	homeMount, err := linuxMountID(home)
+	checkMount, err := linuxMountGuard(parent, s.mountID)
 	if err != nil {
 		return err
 	}
-	parentMount, err := linuxMountID(parent)
-	if err != nil {
-		return err
-	}
-	if homeMount != parentMount {
-		return fmt.Errorf("cannot atomically exchange daemon state: %s is on a separate mount from %s", home.Name(), parent.Name())
+	if err := walkLinuxStateMounts(home, checkMount, false); err != nil {
+		return fmt.Errorf("cannot atomically exchange daemon state: %w", err)
 	}
 	return nil
 }
@@ -992,7 +1080,7 @@ func (s linuxUpgradeState) preflight(exchange linuxStateExchange) error {
 	return nil
 }
 
-func (s linuxUpgradeState) probeExchange(exchange linuxStateExchange) error {
+func (s linuxUpgradeState) probeExchange(exchange linuxStateExchange) (result error) {
 	parent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(s.home), s.setupUID)
 	if err != nil {
 		return err
@@ -1005,12 +1093,12 @@ func (s linuxUpgradeState) probeExchange(exchange linuxStateExchange) error {
 	if err != nil {
 		return err
 	}
-	defer removeLinuxStateStage(from, parent)
+	defer func() { result = errors.Join(result, removeLinuxStateStage(from, parent, s.mountID)) }()
 	to, err := newLinuxStateStage(parent, s.setupUID)
 	if err != nil {
 		return err
 	}
-	defer removeLinuxStateStage(to, parent)
+	defer func() { result = errors.Join(result, removeLinuxStateStage(to, parent, s.mountID)) }()
 	for _, dir := range []*os.File{from, to} {
 		if err := unix.Mkdirat(int(dir.Fd()), "home", 0o700); err != nil {
 			return fmt.Errorf("prepare atomic exchange probe in %s: %w", dir.Name(), err)
@@ -1019,7 +1107,7 @@ func (s linuxUpgradeState) probeExchange(exchange linuxStateExchange) error {
 	return exchangeLinuxState(exchange, from, "home", to, "home")
 }
 
-func (s linuxUpgradeState) copyTreeAtomic(destination string) error {
+func (s linuxUpgradeState) copyTreeAtomic(destination string) (result error) {
 	if filepath.Dir(destination) != s.backups {
 		return fmt.Errorf("upgrade snapshot %s is outside %s", destination, s.backups)
 	}
@@ -1033,6 +1121,10 @@ func (s linuxUpgradeState) copyTreeAtomic(destination string) error {
 		return err
 	}
 	defer source.Close()
+	checkMount, err := linuxMountGuard(srcParent, s.mountID)
+	if err != nil {
+		return err
+	}
 	parent, err := s.openBackups(true)
 	if err != nil {
 		return err
@@ -1042,8 +1134,8 @@ func (s linuxUpgradeState) copyTreeAtomic(destination string) error {
 	if err != nil {
 		return err
 	}
-	defer removeLinuxStateStage(stage, parent)
-	if err := copyTree(source, stage, finishLinuxStateCopy); err != nil {
+	defer func() { result = errors.Join(result, removeLinuxStateStage(stage, parent, s.mountID)) }()
+	if err := copyTree(source, stage, checkMount, finishLinuxStateCopy); err != nil {
 		return err
 	}
 	if err := renameNoReplace(int(stage.Fd()), "home", int(parent.Fd()), filepath.Base(destination)); err != nil {
@@ -1068,7 +1160,7 @@ func (s linuxUpgradeState) checkRollbackBackup(path string) error {
 	return home.Close()
 }
 
-func (s linuxUpgradeState) restoreTreeAtomic(backup string, exchange linuxStateExchange) error {
+func (s linuxUpgradeState) restoreTreeAtomic(backup string, exchange linuxStateExchange) (result error) {
 	if filepath.Dir(backup) != s.backups {
 		return fmt.Errorf("upgrade snapshot %s is outside %s", backup, s.backups)
 	}
@@ -1082,6 +1174,10 @@ func (s linuxUpgradeState) restoreTreeAtomic(backup string, exchange linuxStateE
 		return err
 	}
 	defer source.Close()
+	checkMount, err := linuxMountGuard(backups, s.mountID)
+	if err != nil {
+		return err
+	}
 	parent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(s.home), s.setupUID)
 	if err != nil {
 		return err
@@ -1097,12 +1193,12 @@ func (s linuxUpgradeState) restoreTreeAtomic(backup string, exchange linuxStateE
 	removeStage := true
 	defer func() {
 		if removeStage {
-			removeLinuxStateStage(stage, parent)
+			result = errors.Join(result, removeLinuxStateStage(stage, parent, s.mountID))
 		} else {
 			stage.Close()
 		}
 	}()
-	if err := copyTree(source, stage, finishLinuxStateCopy); err != nil {
+	if err := copyTree(source, stage, checkMount, finishLinuxStateCopy); err != nil {
 		return err
 	}
 	if err := exchangeLinuxState(exchange, stage, "home", parent, filepath.Base(s.home)); err != nil {
@@ -1118,7 +1214,7 @@ func (s linuxUpgradeState) restoreTreeAtomic(backup string, exchange linuxStateE
 	return nil
 }
 
-func copyTree(source, stage *os.File, finish func(src, dst *os.File) error) error {
+func copyTree(source, stage *os.File, checkMount func(*os.File) error, finish func(src, dst *os.File) error) error {
 	stageFD := int(stage.Fd())
 	if err := unix.Mkdirat(stageFD, "home", 0o700); err != nil {
 		return fmt.Errorf("create upgrade staging home: %w", err)
@@ -1128,26 +1224,29 @@ func copyTree(source, stage *os.File, finish func(src, dst *os.File) error) erro
 		return err
 	}
 	defer home.Close()
-	if err := copyLinuxStateDir(source, home, finish); err != nil {
+	if err := copyLinuxStateDir(source, home, checkMount, finish); err != nil {
 		return err
 	}
 	return stage.Sync()
 }
 
-func copyLinuxStateDir(src, dst *os.File, finish func(src, dst *os.File) error) error {
+func copyLinuxStateDir(src, dst *os.File, checkMount func(*os.File) error, finish func(src, dst *os.File) error) error {
+	if err := checkMount(src); err != nil {
+		return err
+	}
 	entries, err := src.ReadDir(-1)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if err := copyLinuxStateEntry(src, dst, entry.Name(), finish); err != nil {
+		if err := copyLinuxStateEntry(src, dst, entry.Name(), checkMount, finish); err != nil {
 			return fmt.Errorf("copy daemon state %s: %w", filepath.Join(src.Name(), entry.Name()), err)
 		}
 	}
 	return finish(src, dst)
 }
 
-func copyLinuxStateEntry(src, dst *os.File, name string, finish func(src, dst *os.File) error) error {
+func copyLinuxStateEntry(src, dst *os.File, name string, checkMount func(*os.File) error, finish func(src, dst *os.File) error) error {
 	srcFD, dstFD := int(src.Fd()), int(dst.Fd())
 	var info unix.Stat_t
 	if err := unix.Fstatat(srcFD, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -1196,7 +1295,10 @@ func copyLinuxStateEntry(src, dst *os.File, name string, finish func(src, dst *o
 			return err
 		}
 		defer out.Close()
-		return copyLinuxStateDir(in, out, finish)
+		return copyLinuxStateDir(in, out, checkMount, finish)
+	}
+	if err := checkMount(in); err != nil {
+		return err
 	}
 	out, err := openLinuxUpgradeAt(dst, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0o600)
 	if err != nil {

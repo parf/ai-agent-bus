@@ -160,7 +160,10 @@ func testLinuxUpgradeState(t *testing.T) linuxUpgradeState {
 		t.Fatal(err)
 	}
 	uid := uint32(os.Geteuid())
-	return linuxUpgradeState{top: base, home: home, backups: filepath.Join(stateDir, "backups"), setupUID: uid, daemonUID: uid}
+	return linuxUpgradeState{
+		top: base, home: home, backups: filepath.Join(stateDir, "backups"),
+		setupUID: uid, daemonUID: uid, mountID: linuxMountID,
+	}
 }
 
 func writeLinuxUpgradeFixture(t *testing.T, name, value string) {
@@ -324,12 +327,16 @@ func TestLinuxCopyTreeRejectsPlantedLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer removeLinuxStateStage(stage, parent)
+	defer removeLinuxStateStage(stage, parent, state.mountID)
+	checkMount, err := linuxMountGuard(parent, state.mountID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	target := t.TempDir()
 	if err := os.Symlink(target, filepath.Join(stage.Name(), "home")); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyTree(source, stage, finishLinuxStateCopy); !errors.Is(err, os.ErrExist) {
+	if err := copyTree(source, stage, checkMount, finishLinuxStateCopy); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("planted staging home was not refused: %v", err)
 	}
 	if files, err := os.ReadDir(target); err != nil || len(files) != 0 {
@@ -362,9 +369,13 @@ func TestLinuxCopyTreePublishesDirectoryMetadataLast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer removeLinuxStateStage(stage, parent)
+	defer removeLinuxStateStage(stage, parent, state.mountID)
+	checkMount, err := linuxMountGuard(parent, state.mountID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var order []string
-	if err := copyTree(source, stage, func(src, dst *os.File) error {
+	if err := copyTree(source, stage, checkMount, func(src, dst *os.File) error {
 		order = append(order, filepath.Base(dst.Name()))
 		if filepath.Base(dst.Name()) == "nested" {
 			f, err := openLinuxUpgradeAt(dst, "data", unix.O_RDONLY, 0)
@@ -387,6 +398,169 @@ func TestLinuxCopyTreePublishesDirectoryMetadataLast(t *testing.T) {
 	}
 	if info, err := os.Stat(copied); err != nil || info.Mode().Perm() != 0o500 {
 		t.Fatalf("copied directory info=%v, err=%v", info, err)
+	}
+}
+
+// Fake only the mount identity. All descriptors point into the test's
+// scratch directory, so the fixture needs neither mount nor root.
+func linuxForeignMount(path string) func(*os.File) (string, error) {
+	return func(file *os.File) (string, error) {
+		if file.Name() == path {
+			return "foreign mount", nil
+		}
+		return "fixture mount", nil
+	}
+}
+
+func TestLinuxUpgradeRefusesNestedMounts(t *testing.T) {
+	for _, bindDirectory := range []bool{true, false} {
+		name := "bind file"
+		if bindDirectory {
+			name = "bind directory"
+		}
+		t.Run(name, func(t *testing.T) {
+			state := testLinuxUpgradeState(t)
+			nested := filepath.Join(state.home, "sub")
+			if err := os.Mkdir(nested, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			sentinel := filepath.Join(nested, "private")
+			writeLinuxUpgradeFixture(t, sentinel, "outside state")
+			mount := sentinel
+			if bindDirectory {
+				mount = nested
+			}
+			state.mountID = linuxForeignMount(mount)
+			err := state.preflight(func(int, string, int, string) error {
+				t.Fatal("a state tree with a nested mount reached the exchange probe")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), mount) || !strings.Contains(err.Error(), "separate mount") {
+				t.Fatalf("preflight did not refuse the nested mount: %v", err)
+			}
+		})
+	}
+}
+
+func TestLinuxSnapshotRefusesNestedMounts(t *testing.T) {
+	state := testLinuxUpgradeState(t)
+	nested := filepath.Join(state.home, "sub")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(nested, "private")
+	writeLinuxUpgradeFixture(t, sentinel, "outside state")
+	state.mountID = linuxForeignMount(nested)
+	snapshot := filepath.Join(state.backups, "saved")
+	err := state.copyTreeAtomic(snapshot)
+	if err == nil || !strings.Contains(err.Error(), nested) || !strings.Contains(err.Error(), "separate mount") {
+		t.Fatalf("snapshot did not refuse the nested mount: %v", err)
+	}
+	if _, err := os.Lstat(snapshot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial snapshot was published: %v", err)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "outside state" {
+		t.Fatalf("snapshot changed the nested mount: %q, %v", data, err)
+	}
+}
+
+func TestLinuxCleanupPreservesForeignMount(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "different mount", want: "separate mount"},
+		{name: "unreadable mount ID", err: os.ErrPermission, want: "verify mount ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := testLinuxUpgradeState(t)
+			parent, err := openLinuxUpgradeDirectory(state.top, filepath.Dir(state.home), state.setupUID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer parent.Close()
+			stage, err := newLinuxStateStage(parent, state.setupUID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nested := filepath.Join(stage.Name(), "home", "sub")
+			if err := os.MkdirAll(nested, 0o700); err != nil {
+				stage.Close()
+				t.Fatal(err)
+			}
+			sentinel := filepath.Join(nested, "private")
+			writeLinuxUpgradeFixture(t, sentinel, "outside state")
+			err = removeLinuxStateStage(stage, parent, func(file *os.File) (string, error) {
+				if file.Name() == nested && tc.err != nil {
+					return "", tc.err
+				}
+				return linuxForeignMount(nested)(file)
+			})
+			if data, err := os.ReadFile(sentinel); err != nil || string(data) != "outside state" {
+				t.Fatalf("cleanup changed the foreign subtree: %q, %v", data, err)
+			}
+			if err == nil || !strings.Contains(err.Error(), nested) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("cleanup did not name the retained stage and mount: %v", err)
+			}
+			stage, err = openLinuxUpgradeAt(parent, filepath.Base(stage.Name()), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := removeLinuxStateStage(stage, parent, state.mountID); err != nil {
+				t.Fatalf("same-mount stage could not be removed: %v", err)
+			}
+		})
+	}
+}
+
+func TestLinuxRecoveryRefusesLegacyOrdering(t *testing.T) {
+	for _, tc := range []struct{ name, marker string }{
+		{name: "missing"},
+		{name: "unknown", marker: "selector-before-state"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := testLinuxUpgradeState(t)
+			withInstallPaths(t)
+			j := upgradeJournal{
+				OldRelease: "1.0.1-old", NewRelease: "1.0.2-new",
+				Backup: filepath.Join(state.backups, "saved"), LinuxOrder: tc.marker,
+			}
+			if _, err := selectBundle(j.OldRelease); err != nil {
+				t.Fatal(err)
+			}
+			data := filepath.Join(state.home, "data")
+			writeLinuxUpgradeFixture(t, data, "new state behind old selector")
+			unit := filepath.Join(state.top, "daemon.service")
+			unitText := "ExecStart=/fixture/current/agent-busd --addr 127.0.0.1:7777\n"
+			j.UnitSHA256 = bytesSHA256([]byte(unitText))
+			writeLinuxUpgradeFixture(t, unit, unitText)
+			if err := writeUpgradeJournal(j); err != nil {
+				t.Fatal(err)
+			}
+			journal := upgradeJournalPath()
+			before, err := os.ReadFile(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			err = recoverUpgradeWith(unit, func(upgradeJournal, string) error {
+				called = true
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), journal) || !strings.Contains(err.Error(), "recover by hand") || called {
+				t.Fatalf("legacy journal did not refuse before calling rollback: called=%v, err=%v", called, err)
+			}
+			if selected, err := currentReleaseID(); err != nil || selected != j.OldRelease {
+				t.Fatalf("legacy recovery changed selector: %q, %v", selected, err)
+			}
+			if got, err := os.ReadFile(data); err != nil || string(got) != "new state behind old selector" {
+				t.Fatalf("legacy recovery changed state: %q, %v", got, err)
+			}
+			if got, err := os.ReadFile(journal); err != nil || string(got) != string(before) {
+				t.Fatalf("legacy recovery changed the journal: %q, %v", got, err)
+			}
+		})
 	}
 }
 
@@ -637,7 +811,10 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 			if _, err := selectBundle(next); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeUpgradeJournal(upgradeJournal{OldRelease: id, NewRelease: next, UnitSHA256: bytesSHA256(unit)}); err != nil {
+			if err := writeUpgradeJournal(upgradeJournal{
+				OldRelease: id, NewRelease: next, UnitSHA256: bytesSHA256(unit),
+				LinuxOrder: linuxStateBeforeSelector,
+			}); err != nil {
 				t.Fatal(err)
 			}
 			err = recoverUpgradeWith(unitFile, func(j upgradeJournal, addr string) error {
