@@ -136,7 +136,7 @@ for (let i = 0; status.state === "starting" && i < 40; i++) {
 console.log(JSON.stringify({ open, status, jobs: await post("jobs") }));
 `)
 	cmd.Dir = "../../web"
-	cmd.Env = []string{"HOME=" + dir, "FIXTURE_BUS=" + socket, "FIXTURE_VISITOR=" + visitor}
+	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + t.TempDir(), "FIXTURE_BUS=" + socket, "FIXTURE_VISITOR=" + visitor}
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
