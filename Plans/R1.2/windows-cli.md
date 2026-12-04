@@ -59,7 +59,7 @@ Owner, 2026-10-30: `ab-claude`, `ab-codex` and `ab-opencode` on Windows, in R1.1
 |---|---|---|---|
 | Claude Code | native, Windows 10 1809+ or Server 2019+, x64 and ARM64; Git for Windows optional | [Claude Code setup](https://code.claude.com/docs/en/setup#set-up-on-windows) | yes: `ab-claude` |
 | Codex | native Windows support with its own Windows sandbox; WSL2 stays an option; Windows 10 is best effort | [Codex on Windows](https://developers.openai.com/codex/windows) | yes: `ab-codex` |
-| OpenCode | runs directly on Windows; WSL is recommended, not required | [OpenCode on Windows](https://opencode.ai/docs/windows-wsl/) | yes: `ab-opencode` (not the archived `ab-opencode1`) |
+| OpenCode | runs directly on Windows; WSL is recommended, not required | [OpenCode on Windows](https://opencode.ai/docs/windows-wsl/) | yes: `ab-opencode` |
 
 Checked 2026-10-30 against the vendors' pages; the Windows server will show what each does in practice.
 
@@ -117,7 +117,6 @@ Linux and macOS keep bun until then. The switch is R1.2 work, [Go-only client on
 | Daemon, setup, admin | Linux services and accounts; macOS gets a reduced one in [MAC.2](../R1.0-Release/macos.md#mac2-daemon-with-a-reduced-setup), Windows none |
 | Runner and sandbox | cgroups and bubblewrap; a sandbox request would be refused anyway |
 | `agent` (keeper) and `run` | owner, 2026-10-30; refused with a message naming them |
-| `ab-opencode1` (the archived OpenCode 1.x launcher) | archived; `ab-opencode` is in |
 | `install.sh` | POSIX; Windows installs from the zip, or later through the npm wrapper |
 | Code signing and SmartScreen | the binary is unsigned, so SmartScreen warns, as Gatekeeper does on the Mac |
 
