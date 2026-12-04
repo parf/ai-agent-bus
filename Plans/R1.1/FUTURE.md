@@ -3,6 +3,7 @@
 📌 **TL;DR:** Follow-up not part of R1.1. The runner-backup entries name the decision that deferred them and what would start them.
 
 - Optional configured list of extra denied names and IP addresses for [Ask AI egress](ai-setup.md#network-egress).
+- The admin MCP over a unix socket, peer-checked, replaces Ask AI's check of who holds its loopback port, and closes the window between that check and the connect.
 
 ## Where each package came from
 

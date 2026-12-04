@@ -92,10 +92,11 @@ host. It attaches to the same session as **Ask AI** in the Web Face.
 Ask AI in the Web Face starts only when the face serves TLS or listens on loopback. For remote access to a plain-HTTP face, bind it to loopback and connect through `ssh -L`.
 
 - The runner starts your own [launcher](../06-launchers.md#smart-launchers) in tmux, as you, with your own sign-in and access.
-- It runs `ab-claude` unless `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner names `codex` or `opencode`.
+- It runs `ab-claude`. An `AGENT_BUS_ASK_AI_RUNTIME` of `codex` or `opencode` on your user-account runner is refused for now: their sessions still take messages from your other agents.
 - Sign in by running that launcher once yourself in a terminal on the runner host. A signed-out Claude start says so.
 - `ab-claude` loads its [channel plugin](../06-launchers.md#claude-channel-plugin), so the same channel policy applies.
-- The assistant answers as you, from your own view of the bus: through the admin MCP when its session has it, otherwise through `agent-bus` run as you rather than as the session's own agent.
+- The assistant answers as you, from your own view of the bus. It uses the [admin MCP](../admin-mcp.md#admin-mcp) with your own token, kept in its environment only, when the admin MCP's port is held by its own service account; otherwise it runs `agent-bus` as you rather than as the session's own agent.
+- Its reads and non-destructive changes run without asking. Destructive changes, and tools whose answer carries a credential, are refused in the session: make those in the Web Face.
 - The session lives on a lease as long as a web sign-in's idle timeout
   ([signing in](../05-discovery.md#signing-in)).
   - Opening the panel, asking, and the session controls renew it. Checking status or reading the thread does not.
