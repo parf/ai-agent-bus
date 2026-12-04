@@ -6,9 +6,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeAdminConfig } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeAdminConfig } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
-import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
@@ -131,8 +130,8 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv, name: () =>
 let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | Opencode1 | undefined, push: Push | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 let terminal: Terminal | undefined;
-// Codex and OpenCode serve an Ask AI start's bridge here, with the proposal tool's listener.
-let askBridge: AskAIBridge | undefined, askListener: ReturnType<typeof nativeProposalListener> | undefined;
+// Codex and OpenCode serve an Ask AI start's bridge here.
+let askBridge: AskAIBridge | undefined;
 let control: ReturnType<typeof serveControl> | undefined;
 let stopping = false;
 let cleanupPromise: Promise<void> | undefined;
@@ -142,7 +141,6 @@ function cleanup(): Promise<void> {
   clearInterval(poll);
   control?.stop();
   askBridge?.stop.abort();
-  askListener?.stop();
   push?.stop();
   codex?.stop();
   opencode?.stop();
@@ -212,9 +210,6 @@ ${COPYRIGHT}`);
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
-  // An outer Ask AI session's proposal endpoint and credential are its own; this launcher's Ask AI backend gets a fresh pair.
-  delete cleanEnv.ASK_AI_PROPOSAL_URL;
-  delete cleanEnv.ASK_AI_PROPOSAL_AUTH;
   // Ask AI acts as the person: their own token, from the account socket,
   // reaches Claude's admin MCP through Claude's own environment and nothing
   // else's (an inherited one is gone above).
@@ -255,19 +250,7 @@ ${COPYRIGHT}`);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
-  // Codex and OpenCode take the proposal tool from the launcher, which holds
-  // the bridge; its address and credential reach the server by environment.
-  const askEnv: Record<string, string> = {};
-  if (askAI && runtime !== "claude") {
-    askBridge = new AskAIBridge(askAI);
-    const bridge = askBridge;
-    askListener = nativeProposalListener(bridge.proposals, () => bridge.ready);
-    askEnv.ASK_AI_PROPOSAL_URL = askListener.url;
-    askEnv.ASK_AI_PROPOSAL_AUTH = askListener.token;
-    // The proposal tool calls the launcher on loopback, past any proxy the person set.
-    Object.assign(askEnv, loopbackNoProxy(process.env));
-  }
-  const proposalCommand = askAIProposalCommand(compiled, process.execPath, import.meta.dir);
+  if (askAI && runtime !== "claude") askBridge = new AskAIBridge(askAI);
   const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-bus/sessions");
   bindings = new Bindings(state, runtime);
   const runs = join(state, "runs");
@@ -329,13 +312,11 @@ ${COPYRIGHT}`);
       ? { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile }, enabled: true }
       : { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile } };
     const servers: Record<string, unknown> = { "agent-bus": server };
-    if (askBridge) servers["ask-ai"] = { type: "local", command: proposalCommand,
-      environment: { ASK_AI_PROPOSAL_URL: "{env:ASK_AI_PROPOSAL_URL}", ASK_AI_PROPOSAL_AUTH: "{env:ASK_AI_PROPOSAL_AUTH}" } };
     const serverConfig = {
       permission: "allow",
       mcp: v1 ? servers : { servers },
     };
-    const serverEnv = { ...cleanEnv, ...askEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
+    const serverEnv = { ...cleanEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -416,11 +397,10 @@ ${COPYRIGHT}`);
     };
     // TOML inline table; strings are JSON-escaped, never interpreted by a shell.
     serverArgs.push("-c", `mcp_servers.agent-bus={command=${JSON.stringify(mcp.command)},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`);
-    if (askBridge) serverArgs.push("-c", `mcp_servers.ask_ai={command=${JSON.stringify(proposalCommand[0])},args=[${proposalCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env_vars=[${Object.keys(askEnv).map(k => JSON.stringify(k)).join(",")}],enabled_tools=["propose"],default_tools_approval_mode="approve"}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askEnv }, fd), stop,
+      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop,
         () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;

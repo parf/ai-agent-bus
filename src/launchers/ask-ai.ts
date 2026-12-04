@@ -75,7 +75,7 @@ export function askAIFace(bridge: string, compiled: boolean, launchers: string):
 }
 
 /** The bridge channel's tools: a detached session has nobody to answer a permission prompt. */
-export const askAITools = ["reply", "propose"].map(n => CLAUDE_TOOL_PREFIX + n);
+export const askAITools = ["reply"].map(n => CLAUDE_TOOL_PREFIX + n);
 
 /** The admin MCP an Ask AI session reaches as the person (docs/admin-mcp.md). */
 export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
@@ -215,10 +215,6 @@ export function askAIAdminToken(runtime: string, env: NodeJS.ProcessEnv, addr: s
   return token ? { token } : { reason: "the bus gave no token for you" };
 }
 
-/** The command that serves the proposal tool to Codex or OpenCode, from a release or a checkout. */
-export function askAIProposalCommand(compiled: boolean, executable: string, launchers: string): string[] {
-  return compiled ? [executable, "mcp", "ask-ai-proposal"] : [executable, realpathSync(join(launchers, "../ts-main.ts")), "mcp", "ask-ai-proposal"];
-}
 
 /** The person's own login, checked before ready: without one, the panel says how to sign in. */
 export function askAILogin(runtime: "codex" | "opencode", binary: string[], env: NodeJS.ProcessEnv): void {

@@ -1,5 +1,5 @@
-// Claude's allowlisted channel for Ask AI: it answers questions and submits
-// proposals through its private runner socket. Claude itself reaches the bus
+// Claude's allowlisted channel for Ask AI: it answers questions through its
+// private runner socket. Claude itself reaches the bus
 // as the signed-in person, as its instructions say.
 import { once } from "node:events";
 import { createConnection } from "node:net";
@@ -8,7 +8,6 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { ASK_AI_CHANNEL_INSTRUCTIONS } from "./ask-ai-instructions.ts";
-import { ProposalForwarder, proposalTool, toolError } from "./ask-ai-propose.ts";
 import { version } from "./version.ts";
 
 const path = process.env.AGENT_BUS_ASK_AI_BRIDGE;
@@ -30,7 +29,10 @@ function send(packet: object): Promise<void> {
 let initialized = false;
 let ready = false;
 let pending = "";
-const proposals = new ProposalForwarder(send);
+
+function toolError(text: string) {
+  return { isError: true, content: [{ type: "text" as const, text }] };
+}
 
 server.oninitialized = () => { initialized = true; };
 server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -46,13 +48,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       properties: { reply_id: { type: "string" }, text: { type: "string" } },
       required: ["reply_id", "text"],
     },
-  }, proposalTool] };
+  }] };
 });
 server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   const args = params.arguments ?? {};
-  if (params.name === "propose") {
-    return ready ? proposals.propose(args) : toolError("The Ask AI channel is not ready.");
-  }
   if (params.name !== "reply") return toolError("Unknown Ask AI tool.");
   const { reply_id, text } = args;
   if (!pending || reply_id !== pending || typeof text !== "string" ||
@@ -70,10 +69,6 @@ await server.connect(new StdioServerTransport());
 try {
   for await (const line of createInterface({ input: bridge, crlfDelay: Infinity })) {
     const packet = JSON.parse(line);
-    if (packet.kind === "proposal-result") {
-      proposals.accept(packet.id, packet.text);
-      continue;
-    }
     if (packet.kind !== "prompt" || typeof packet.id !== "string" || !packet.id || typeof packet.text !== "string" || !ready) {
       throw new Error("Unexpected question on the Ask AI bridge.");
     }

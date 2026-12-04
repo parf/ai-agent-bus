@@ -6,7 +6,6 @@ import { once } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { boundedText, record, unknownDelivery, type NativeJob } from "./ask-ai-native-turns.ts";
-import { ProposalForwarder } from "./ask-ai-propose.ts";
 
 export type Controls = {
   deliver(job: NativeJob, text: string): Promise<void>;
@@ -25,14 +24,12 @@ export class Refusal extends Error {
 export class AskAIBridge {
   ready = false;
   readonly stop = new AbortController();
-  readonly proposals: ProposalForwarder;
   #socket: Socket;
 
   constructor(path: string) {
     this.#socket = createConnection(path);
     this.#socket.on("error", () => this.stop.abort());
     this.#socket.once("close", () => this.stop.abort());
-    this.proposals = new ProposalForwarder(packet => this.send(packet));
   }
 
   send(packet: object): Promise<void> {
@@ -64,10 +61,6 @@ export class AskAIBridge {
         if (line.done) break;
         const packet = record(JSON.parse(line.value));
         const { id, kind, text } = packet;
-        if (kind === "proposal-result") {
-          this.proposals.accept(id, text);
-          continue;
-        }
         if (typeof id !== "string" || !/^[A-Z2-7]{26}$/.test(id)) throw new Error("Invalid Ask AI request identifier.");
         if (kind === "compact") {
           const compact = async () => {
