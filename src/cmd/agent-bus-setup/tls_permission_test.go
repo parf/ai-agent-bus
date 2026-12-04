@@ -21,7 +21,7 @@ func TestTLSSetupPermissionFixture(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		darwinInstall.plist = filepath.Join(filepath.Dir(dir), "no-installed-daemon.plist")
 	}
-	if err := setupFromUnit(filepath.Join(filepath.Dir(dir), "no-installed-daemon.service"), dir); err != nil {
+	if err := setupFromUnit(filepath.Join(filepath.Dir(dir), "no-installed-daemon.service"), dir, nil); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -93,9 +93,9 @@ func main() {
 	}
 }
 
-func setup() error { return setupFromUnit(unitPath, tlsdir.Installed()) }
+func setup() error { return setupFromUnit(unitPath, tlsdir.Installed(), linuxDaemonTLSMasks) }
 
-func setupFromUnit(unitFile, defaultTLSDir string) (err error) {
+func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (err error) {
 	fs := flag.CommandLine
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "agent-bus-setup %s — install, upgrade and maintain this node\n\nUsage of agent-bus-setup:\n", version.String)
@@ -210,6 +210,9 @@ func setupFromUnit(unitFile, defaultTLSDir string) (err error) {
 		return err
 	}
 	if err := tlsC.check(); err != nil {
+		return err
+	}
+	if err := tlsC.checkTLSUnitPaths(tlsMasks); err != nil {
 		return err
 	}
 	me, err := protocol.ParseName(*owner)

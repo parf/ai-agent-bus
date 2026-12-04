@@ -39,18 +39,25 @@ func (c *tlsChoice) checkDaemonAccess(account string) error {
 	if !c.carried {
 		return nil
 	}
-	for _, name := range []string{tlsdir.CertFile, tlsdir.KeyFile, tlsdir.ChainFile} {
-		path := filepath.Join(c.dir, name)
-		if name == tlsdir.ChainFile {
-			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-				continue
-			} else if err != nil {
-				return err
-			}
-		}
+	paths, err := tlsReadPaths(c.dir)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
 		if err := readTLSAsDaemon(account, path); err != nil {
 			return fmt.Errorf("cannot keep TLS: daemon account %q cannot read %s: %w", account, path, err)
 		}
 	}
 	return nil
+}
+
+func tlsReadPaths(dir string) ([]string, error) {
+	paths := []string{filepath.Join(dir, tlsdir.CertFile), filepath.Join(dir, tlsdir.KeyFile)}
+	chain := filepath.Join(dir, tlsdir.ChainFile)
+	if _, err := os.Stat(chain); err == nil {
+		paths = append(paths, chain)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return paths, nil
 }

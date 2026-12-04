@@ -35,7 +35,11 @@ func TestSetupTLSJobFixture(t *testing.T) {
 	switch filepath.Ext(job) {
 	case ".service":
 		os.Args = append([]string{"agent-bus-setup"}, flags...)
-		err = setupFromUnit(job, defaultDir)
+		var masks []daemonTLSMask
+		if root := os.Getenv("AB_SETUP_TLS_MASK"); root != "" {
+			masks = []daemonTLSMask{{root, "PrivateTmp=yes"}}
+		}
+		err = setupFromUnit(job, defaultDir, masks)
 	case ".plist":
 		c := tlsFlags(fs, defaultDir)
 		fs.Bool("print-unit", false, "")
@@ -94,7 +98,7 @@ func TestSetupCarriesTLSFromTheInstalledDaemonJob(t *testing.T) {
 			}
 			run := func(envDir, mode string) (string, error) {
 				c := exec.Command(os.Args[0], "-test.run=^TestSetupTLSJobFixture$")
-				c.Env = append(os.Environ(), "AB_SETUP_TLS_JOB="+path, "AB_SETUP_TLS_MODE="+mode, "AGENT_BUS_TLS_DIR="+envDir)
+				c.Env = append(os.Environ(), "AB_SETUP_TLS_JOB="+path, "AB_SETUP_TLS_MODE="+mode, "AB_SETUP_TLS_MASK=", "AGENT_BUS_TLS_DIR="+envDir)
 				out, err := c.CombinedOutput()
 				return string(out), err
 			}
