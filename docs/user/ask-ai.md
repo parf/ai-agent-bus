@@ -178,6 +178,7 @@ A refusal names the program and the first unsafe path:
 | ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel.`` | Run `ab-claude` as the person, finish signing in, then select **Start** or **Start again** |
 | `Claude's sign-in check did not answer in <time>; try again.` | Select **Start** or **Start again**. If it repeats, run `ab-claude` in a terminal to see what it waits on |
 | `Your Claude Code session did not connect to Ask AI. Run ab-claude once in a terminal to see why.` | Run `ab-claude` as the person. The usual cause is a channel policy that does not allow the plugin |
+| `Your Claude Code session connected but did not get ready for Ask AI. Run ab-claude once in a terminal to see why.` | The channel connected but its tools did not start within 90 seconds, for example on a full `/tmp`; the session was stopped. Run `ab-claude` as the person, fix what it reports, then select **Start again** |
 | `Ask AI could not find your own bus socket: …` | Check that the daemon is running and maps this login to its User |
 | `Ask AI could not start your session: an Ask AI session is already running; Start again ends it` | Choose **Start again** |
 | `The Ask AI session closed. Select Start or Start again in the Ask AI panel.` | The runtime's connection to Ask AI ended. Select **Start again** |
