@@ -110,11 +110,23 @@ test("a bare URL ends before sentence punctuation and an unmatched bracket, and 
     ["(see https://a.example/x).", "https://a.example/x"],
     ["https://en.wikipedia.org/wiki/Bus_(computing)", "https://en.wikipedia.org/wiki/Bus_(computing)"],
     ["(https://en.wikipedia.org/wiki/Bus_(computing)).", "https://en.wikipedia.org/wiki/Bus_(computing)"],
+    ["https://a.example/x)_(y)", "https://a.example/x)_(y)"],
+    ["(https://a.example/x)_(y)).", "https://a.example/x)_(y)"],
+    ["https://a.example/(x", "https://a.example/(x"],
     ["<https://a.example/x>", undefined],
     ["HTTPS://A.example/x", "HTTPS://A.example/x"],
   ] as const) expect([text, links(text)]).toEqual([text, href === undefined ? [] : [href]]);
   expect(links("[a page](https://en.wikipedia.org/wiki/Bus_(computing))")).toEqual(["https://en.wikipedia.org/wiki/Bus_(computing)"]);
 });
+
+// A bare URL is trimmed on the long-line path too, where a line can be a whole answer.
+test("trimming a bare URL is one pass, however many brackets close it", () => {
+  const url = "https://a.example/x";
+  const started = performance.now();
+  expect(links(url + ")".repeat(400_000))).toEqual([url]);
+  expect(links(url + "(" + ").".repeat(200_000))).toEqual([url + "()"]);
+  expect(performance.now() - started).toBeLessThan(1_500);
+}, 4_000);
 
 test("a quote line renders as a blockquote with its own blocks, and deep nesting stays text", () => {
   expect(askAIMarkdown("He said:\n> quote one\n> - item\n\nafter")).toEqual([

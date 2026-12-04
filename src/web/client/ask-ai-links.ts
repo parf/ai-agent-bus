@@ -31,22 +31,20 @@ export function askAIExternalHost(href: string): string | undefined {
 }
 
 // A bare URL ends before sentence punctuation and before a ")" that closes a
-// bracket opened outside it; a ")" that balances a "(" inside the URL stays.
+// bracket opened outside it; a ")" that closes a "(" inside the URL stays.
+// One pass: the URL ends after the last character that is neither.
 function bareURL(token: string): string {
-  let end = token.search(/[<>"'`]/);
-  if (end < 0) end = token.length;
-  for (;;) {
-    const last = token[end - 1];
-    if (last !== undefined && URL_END.includes(last)) end--;
-    else if (last === ")") {
-      let open = 0, close = 0;
-      for (let i = 0; i < end; i++) {
-        if (token[i] === "(") open++;
-        else if (token[i] === ")") close++;
-      }
-      if (close <= open) break;
-      end--;
-    } else break;
+  let open = 0, end = 0;
+  for (let i = 0; i < token.length; i++) {
+    const c = token[i]!;
+    if (`<>"'\``.includes(c)) break;
+    if (c === ")") {
+      // Closes a bracket of the sentence, unless one is open inside the URL.
+      if (open === 0) continue;
+      open--;
+    } else if (URL_END.includes(c)) continue;
+    else if (c === "(") open++;
+    end = i + 1;
   }
   return token.slice(0, end);
 }
