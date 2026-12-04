@@ -68,6 +68,44 @@ export class CodexTurns {
     job?.sink.fail(unknownDelivery);
   }
 
+  // A connection that subscribed after the job's turn began (a thread the TUI
+  // started cannot be subscribed before its first turn) missed that turn's
+  // events: replay them from the thread's turns, by the same client id rule.
+  catchUp(turns: unknown) {
+    if (!Array.isArray(turns)) return;
+    for (const value of turns) {
+      const turn = record(value);
+      if (turn.status === "inProgress" && typeof turn.id === "string") this.active = turn.id;
+    }
+    const job = this.#job;
+    if (!job) return;
+    for (const value of turns) {
+      const turn = record(value);
+      const items = Array.isArray(turn.items) ? turn.items.map(record) : [];
+      const at = items.findIndex(item => item.type === "userMessage" && item.clientId === job.sink.id);
+      if (at < 0 || typeof turn.id !== "string" || (job.turn && job.turn !== turn.id)) continue;
+      const after = items.slice(at + 1);
+      if (after.some(item => item.type === "userMessage")) {
+        this.abort();
+        return;
+      }
+      job.turn = turn.id;
+      job.matching = true;
+      for (const item of after) {
+        if (item.type !== "agentMessage" || typeof item.id !== "string" || typeof item.text !== "string") continue;
+        job.text.update(item.id, item.text, true);
+        if (item.phase === "final_answer") job.final = boundedText(item.text);
+      }
+      if (job.text.whole()) job.sink.preview(job.text.whole());
+      if (turn.status === "inProgress") return;
+      const answer = job.final || job.text.whole(true);
+      this.#job = undefined;
+      if (turn.status === "completed" && answer.trim()) job.sink.answer(answer);
+      else job.sink.fail(unknownDelivery);
+      return;
+    }
+  }
+
   observe(event: NativeEvent) {
     const params = record(event.params);
     if (params.threadId !== this.thread || !this.thread) return;

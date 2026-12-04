@@ -324,14 +324,25 @@ export function hasOpenCodeAccount(stdout: string): boolean {
 }
 
 /** Ask AI turns on the launcher's Codex connection, in the thread the person's TUI is in. */
-export function codexControls(codex: { deliver(text: string, id: string): Promise<unknown>; compact(): Promise<void> }, turns: CodexTurns): Controls {
+export function codexControls(codex: {
+  deliver(text: string, id: string): Promise<unknown>; compact(): Promise<void>;
+  readonly subscribed: boolean; subscribe(): Promise<{ turns?: unknown[] } | undefined>;
+}, turns: CodexTurns): Controls {
   return {
     id: turns.thread,
     async deliver(job, text) {
       // The adapter marks the turn's user item with the id under its own prefix.
       turns.begin({ ...job, id: "agent-bus:" + job.id }, turns.active);
-      try { await codex.deliver(askAITurnText(text), job.id); }
-      catch { turns.abort(); }
+      try {
+        await codex.deliver(askAITurnText(text), job.id);
+        // A thread the TUI started sends this connection no turn events until
+        // it subscribes, which the turn just started makes possible.
+        if (!codex.subscribed) {
+          const thread = await codex.subscribe();
+          if (thread) turns.catchUp(thread.turns);
+          else turns.abort();
+        }
+      } catch { turns.abort(); }
     },
     async compact() {
       if (turns.active) throw new Error("The Codex session is already active.");

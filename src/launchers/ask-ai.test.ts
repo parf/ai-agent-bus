@@ -344,6 +344,8 @@ test("ab-codex answers a panel question from the turn its own connection started
       emit("turn/completed", { turn: { id: "turn-1", status: "completed" } });
     },
     async compact() {},
+    subscribed: true,
+    async subscribe() { throw new Error("a subscribed connection does not subscribe again"); },
   };
   const r = await bridged(codexControls(codex, turns));
   try {
@@ -353,6 +355,41 @@ test("ab-codex answers a panel question from the turn its own connection started
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
     expect(delivered).toEqual([[askAITurnText("how?"), question]]);
     expect(delivered[0]![0]).toStartWith("Ask AI instructions: You are the person's AgentBus assistant");
+  } finally { await r.close(); }
+}, 20_000);
+
+// D2: a fresh TUI starts its own thread; the launcher's connection, which only read it, gets none of its turn
+// events until it subscribes, and a thread cannot be subscribed before its first turn. The answer comes from the
+// turn as the subscription found it, finished or still running.
+for (const found of ["finished", "running"] as const) test(`ab-codex answers a panel question in a thread the TUI started, from a turn ${found} when it subscribes`, async () => {
+  const turns = new CodexTurns();
+  turns.thread = "thread-tui";
+  const emit = (method: string, params: NativeEvent) => turns.observe({ method, params: { threadId: "thread-tui", turnId: "turn-1", ...params } });
+  let history: NativeEvent[] = [];
+  const codex = {
+    subscribed: false,
+    async deliver(_text: string, id: string) {
+      const items = [{ type: "userMessage", id: "u", clientId: "agent-bus:" + id }, { type: "agentMessage", id: "a", text: "the answer", phase: "final_answer" }];
+      if (found === "finished") { history = [{ id: "turn-1", status: "completed", items }]; return; }
+      // Still running: the user item is not even written yet, and the rest streams to the new subscription.
+      history = [{ id: "turn-1", status: "inProgress", items: [] }];
+      setTimeout(() => {
+        emit("item/started", { item: items[0] });
+        emit("item/started", { item: { type: "agentMessage", id: "a" } });
+        emit("item/completed", { item: items[1] });
+        emit("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      }, 50);
+    },
+    async compact() {},
+    async subscribe() { this.subscribed = true; return { turns: history }; },
+  };
+  const r = await bridged(codexControls(codex, turns));
+  try {
+    expect(await r.next()).toEqual({ kind: "ready", id: "thread-tui" });
+    r.write({ kind: "prompt", id: question, text: "how?" });
+    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
+    expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
+    expect(codex.subscribed).toBe(true);
   } finally { await r.close(); }
 }, 20_000);
 
@@ -413,25 +450,35 @@ if (args[0] === "app-server") {
   writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
     admin: config.some(c => c.includes("agent-bus-ask-ai-admin")) || !!process.env.AGENT_BUS_ADMIN_TOKEN,
     bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH }));
+  // As Codex does: turn and item events reach only a connection that started or resumed the thread, and a
+  // thread the TUI started has no rollout to resume until its first turn begins.
   const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
-  const clients = new Set();
+  const clients = new Set(), subscribed = new Set();
+  let rollout = !!process.env.TEST_EXISTING;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
     fetch: (req, s) => s.upgrade(req) ? undefined : new Response("ready"),
-    websocket: { open: ws => clients.add(ws), close: ws => clients.delete(ws), message(ws, data) {
+    websocket: { open: ws => clients.add(ws), close: ws => { clients.delete(ws); subscribed.delete(ws); }, message(ws, data) {
       const m = JSON.parse(String(data));
-      const notify = (method, params) => { for (const c of clients) c.send(JSON.stringify({ method, params: { threadId: thread.id, turnId: "turn-1", ...params } })); };
-      let result = {};
+      const turnId = "turn-" + (thread.turns.length + 1);
+      const notify = (method, params) => { for (const c of subscribed) c.send(JSON.stringify({ method, params: { threadId: thread.id, turnId, ...params } })); };
+      let result = {}, error;
       if (m.method === "thread/list") result = { data: process.env.TEST_EXISTING ? [thread] : [] };
       if (m.method === "thread/loaded/list") result = { data: existsSync(dir + "/tui-ready") ? [thread.id] : [] };
-      if (["thread/resume", "thread/start", "thread/read"].includes(m.method)) result = { thread };
-      if (m.method === "turn/start") result = { turn: { id: "turn-1" } };
-      if (m.id !== undefined) ws.send(JSON.stringify({ id: m.id, result }));
+      if (m.method === "thread/read") result = { thread };
+      if (m.method === "thread/start" || (m.method === "thread/resume" && rollout)) { subscribed.add(ws); result = { thread }; }
+      else if (m.method === "thread/resume") error = { code: -32600, message: "no rollout found for thread id " + thread.id };
+      if (m.method === "turn/start") result = { turn: { id: turnId } };
+      if (m.id !== undefined) ws.send(JSON.stringify(error ? { id: m.id, error } : { id: m.id, result }));
       if (m.method === "turn/start") {
-        notify("turn/started", { turn: { id: "turn-1" } });
-        notify("item/started", { item: { type: "userMessage", id: "u", clientId: m.params.clientUserMessageId } });
+        rollout = true;
+        const items = [{ type: "userMessage", id: "u", clientId: m.params.clientUserMessageId },
+          { type: "agentMessage", id: "a", phase: "final_answer", text: "answer to: " + m.params.input[0].text }];
+        notify("turn/started", { turn: { id: turnId } });
+        notify("item/started", { item: items[0] });
         notify("item/started", { item: { type: "agentMessage", id: "a" } });
-        notify("item/completed", { item: { type: "agentMessage", id: "a", phase: "final_answer", text: "answer to: " + m.params.input[0].text } });
-        notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+        notify("item/completed", { item: items[1] });
+        notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+        thread.turns.push({ id: turnId, status: "completed", items });
       }
     } } });
   console.log("  listening on: ws://127.0.0.1:" + server.port);

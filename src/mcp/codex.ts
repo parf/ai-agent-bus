@@ -40,7 +40,7 @@ type Rpc = {
   result?: any;
   error?: { code: number; message: string; data?: unknown };
 };
-type Turn = { id: string; status?: unknown };
+type Turn = { id: string; status?: unknown; items?: unknown[] };
 export type Thread = { id: string; cwd?: string; name?: string | null; turns?: Turn[] };
 
 export class AppServerError extends Error {
@@ -88,6 +88,7 @@ export class Codex {
   #proc?: ReturnType<typeof Bun.spawn>;
   #pending = new Pending();
   #thread?: string;
+  #subscribed = false;
   #activeTurn?: string;
   // Bumped by every notification that changes the active turn, so a slow RPC
   // response cannot resurrect a turn that has already completed.
@@ -126,6 +127,35 @@ export class Codex {
     return this.#thread;
   }
 
+  // Only thread/start and thread/resume subscribe a connection to a thread's
+  // turn and item events. A thread found with thread/read, such as one a
+  // fresh TUI started, sends this connection its status changes and no more.
+  get subscribed(): boolean {
+    return this.#subscribed;
+  }
+
+  /** Subscribe to the bound thread's events and return it with its turns, so
+   *  a caller can catch up on what it missed. A thread another client started
+   *  has no rollout until its first turn begins, and cannot be resumed before
+   *  then: retry until `waitMs`, then give up. */
+  async subscribe(waitMs = 5_000): Promise<Thread | undefined> {
+    if (!this.#thread) throw new Error("codex: no session bound yet");
+    const until = Date.now() + waitMs;
+    for (;;) {
+      try {
+        const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread }, 60_000);
+        this.#setThread(r.thread, true);
+        return r.thread;
+      } catch (err) {
+        if (!(err instanceof AppServerError) || Date.now() >= until) {
+          this.#log(`codex: could not subscribe to thread ${this.#thread}: ${err}`);
+          return undefined;
+        }
+      }
+      await sleepMs(100);
+    }
+  }
+
   get shared(): boolean {
     return !!this.#url;
   }
@@ -144,7 +174,7 @@ export class Codex {
     this.#policy = {};
     const result = await this.#request<{ thread: Thread }>(id ? "thread/resume" : "thread/start",
       id ? { threadId: id } : { cwd: this.#cwd }, 60_000);
-    this.#setThread(result.thread);
+    this.#setThread(result.thread, true);
     return result.thread;
   }
 
@@ -178,7 +208,7 @@ export class Codex {
       const result = await this.#request<{ thread: Thread }>("thread/read", { threadId: id });
       if (result.thread.cwd && resolve(result.thread.cwd) === this.#cwd) {
         this.#policy = {};
-        this.#setThread(result.thread);
+        this.#setThread(result.thread, false);
         return result.thread;
       }
     }
@@ -229,7 +259,7 @@ export class Codex {
     const res = found
       ? await this.#request<{ thread: Thread }>("thread/resume", { threadId: found.id, ...this.#policy }, 60_000)
       : await this.#request<{ thread: Thread }>("thread/start", { cwd: this.#cwd, ...this.#policy });
-    this.#setThread(res.thread);
+    this.#setThread(res.thread, true);
     this.#log(
       `codex: ${found ? "attached to the session's thread" : "no session here yet, started a thread"} ` +
         `${this.#thread} in ${this.#cwd}${this.#activeTurn ? `, turn ${this.#activeTurn} already running` : ""}`,
@@ -321,14 +351,15 @@ export class Codex {
   async #refresh(): Promise<void> {
     try {
       const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread, ...this.#policy }, 60_000);
-      this.#setThread(r.thread);
+      this.#setThread(r.thread, true);
     } catch (err) {
       this.#log(`codex: could not refresh the thread: ${err}`);
     }
   }
 
-  #setThread(thread: Thread): void {
+  #setThread(thread: Thread, subscribed: boolean): void {
     this.#thread = thread.id;
+    this.#subscribed = subscribed;
     // A resumed thread may already be mid-turn; treating it as idle would
     // start a second one.
     this.#turnEpoch++;
