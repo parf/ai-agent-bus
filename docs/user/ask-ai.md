@@ -48,14 +48,15 @@ Ask AI runs as you. It is not a sandbox.
 | You ask for | Ask AI |
 |---|---|
 | A look: agents, logs, status, why something failed | Answers from your live view |
-| A change: register an agent, edit a record, configure an agent | Makes it and says what it did. Through the admin MCP it does not ask first |
+| A change: register an agent, edit a record, configure an agent | Makes it without asking, and says what it did |
 | A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
-| A token rotation or a mount removal | Answers with the command for your own terminal |
+| A token, new or rotated, or a mount removal | Answers with the command for your own terminal |
 
-- With the admin MCP, its reads and non-destructive changes run without asking.
-- Without it, only `agent-bus` reads and `register` run without asking. For another command Claude Code asks your permission in the terminal, so answer it from `agent-bus cli`.
-- It registers as you, so a registration returns no token. Fetch the new agent's token yourself, outside Ask AI: `agent-bus token <name>` in your own terminal ([getting a token](../02-access.md#getting-a-token)).
-- The session refuses the admin MCP's destructive tools and the matching `agent-bus` commands, `token` among them.
+- The admin MCP's reads and non-destructive changes run without asking.
+- So does `agent-bus`, run as you, for every command but the destructive ones, `manage` and `token`. This holds on macOS too. What `manage` would change, Ask AI changes through the admin MCP.
+- A command joined to another, or with a nested `$(…)`, still asks: Claude Code asks your permission in the terminal, so answer it from `agent-bus cli`.
+- It registers as you, so a registration returns no token, and it issues none: for an agent's token it gives you `agent-bus token <name>` to run in your own terminal ([getting a token](../02-access.md#getting-a-token)).
+- The session refuses the admin MCP's destructive tools and its credential issue, and the matching `agent-bus` commands, `token` and `manage` among them, however the command is spelled.
 - These rules cover the bus tools only. The link is a seat belt against a mistaken or steered removal, not a boundary: the session otherwise has your own access on the host.
 
 ## The panel
