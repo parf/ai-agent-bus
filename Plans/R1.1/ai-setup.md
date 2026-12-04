@@ -124,7 +124,7 @@ S3.2 makes the [admin MCP](admin-mcp.md#ask-ai-uses-it) the preferred path
 for admin work. When Ask AI falls back to the CLI, the confined Linux session
 shows the command for the person to run. On macOS the unconfined session
 runs the CLI itself as the signed-in OS user, with that user's daemon rights.
-Ask AI may also register agents, group agents and mounts, through the admin MCP or the CLI. It registers as the person, a User, whose registration returns no token; it issues the agent's token in the same chat with the admin MCP's credential issue (Q456). Rotation stays denied.
+Ask AI may also register agents, group agents and mounts, through the admin MCP or the CLI. It registers as the person, a User, whose registration returns no token; it issues no token: the admin MCP's credential issue is the generic `/token`, and the Owner's token passes no ownership check there, so it could issue any principal's bearer. The person runs `agent-bus token <name>` themselves (RD225, replacing RD221; a narrow owned-agent issue tool is [future work](FUTURE.md)). Rotation stays denied.
 Claude's flags pre-approve every `agent-bus` verb in the person form but the destructive ones, `manage` (its target comes before its change, so no prefix keeps out a deactivation) and `token`; a compound command still asks (T-78 s5g).
 For a destructive change (delete, deactivate, unregister, rotate a key) Ask AI answers with a link to that action's Web Face page, where the person confirms; it makes every other change itself.
 

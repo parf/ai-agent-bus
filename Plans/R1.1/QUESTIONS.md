@@ -82,6 +82,8 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
   > 💡👾 Allow: "add my agent" completes in one conversation.
   >
   > 💬 👤parf (2026-12-03) Allow issue
+  >
+  > Revised 2026-12-03 by RD225: denied again, since credential issue is the Owner's unchecked `/token`.
 
 ## Scope
 

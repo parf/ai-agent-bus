@@ -83,10 +83,11 @@ export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
 export const ASK_AI_ADMIN_TOKEN_ENV = "AGENT_BUS_ADMIN_TOKEN";
 
 // The admin MCP's tools, by its own naming: a destructive one is denied in
-// the session; every other one runs unasked, registration (Q451) and issuing
-// an owned agent's token (Q456) included.
+// the session; every other one runs unasked, registration (Q451) included.
+// credential.issue is denied too: it is the generic /token, and the Owner's
+// token passes no ownership check, so it could issue any principal's bearer.
 const offered = capabilities.filter(aiOffered);
-const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive;
+const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive || c.id === "credential.issue";
 export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.id.replace(/\./g, "_"));
 export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
 
@@ -102,8 +103,8 @@ export const ASK_AI_CLI_ALLOWED = ["status", "ls", "help", "logs", "holders", "r
  * CLI verbs denied in the session: the Q450 destructive ones answer with a
  * link instead. `manage` names its target before the change, so no prefix can
  * keep out a deactivation or a transfer: the admin MCP's record_save makes
- * its other changes. `token` cannot keep out `--rotate`: the admin MCP's
- * credential_issue issues one.
+ * its other changes. `token` issues any principal's token to the Owner, and
+ * rotates.
  */
 export const ASK_AI_CLI_DENIED = ["unregister", "stop", "manage", "token", "enrol"];
 

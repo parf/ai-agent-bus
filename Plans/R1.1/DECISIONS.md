@@ -36,8 +36,8 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD217 Admin MCP handling of Secrets and issued tokens (Q442) | [Secrets and tokens](admin-mcp.md#secrets-and-tokens) | Owner, 2026-12-03 |
 | RD218 Ask AI CLI fallback (Q443) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
 | RD219 Ask AI may register agents (Q451) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
-| RD221 Ask AI may issue a token for an owned agent (Q456) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
 | RD222 Ask AI links destructive changes to the Web Face (Q450) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
+| RD225 Ask AI issues no token: credential issue is denied, its CLI `token` too; replaces RD221 | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | #ab-dir, 2026-12-03, on W2C's finding that the Owner's `/token` skips ownership checks. [RD221](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
 | RD223 Ask AI answers render as sanitized markdown (Q454) | [Ask AI as a Q&A chat](QUESTIONS.md#Q454) | Owner, 2026-12-03 |
 
 ## Open

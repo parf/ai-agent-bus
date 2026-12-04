@@ -567,7 +567,7 @@ test("a runtime session that never binds is refused with its own text, not left 
 // Slice 5c: Ask AI acts as the person, through the admin MCP under its own
 // name; the safe tools and read verbs run unasked, the destructive ones are denied.
 const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
-// Destructive; registration (Q451) and issuing a token (Q456) are allowed.
+// Destructive, and credential_issue (the Owner's /token issues any principal's bearer); registration (Q451) is allowed.
 const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
   "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
 const CLI = ["status", "ls", "help", "logs", "holders", "register", "call", "send", "reply", "ack", "done",
@@ -582,15 +582,15 @@ test("Ask AI allows exactly the safe admin tools and the person's listed verbs, 
   ]);
   expect(askAIAdminAllowed).toContain("record_list");
   expect(askAIAdminAllowed).toContain("record_save");
-  for (const t of ["record_register", "group_register", "mount_create", "credential_issue"]) expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
+  for (const t of ["record_register", "group_register", "mount_create"]) expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
   // No bare prefix: every Bash rule is the full person form with one verb.
   for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z-]+:\\*\\)$`));
 });
 
-test("Ask AI denies every destructive admin tool and the destructive CLI verbs in either spelling", () => {
-  expect(askAIAdminDenied).toEqual(DESTRUCTIVE);
+test("Ask AI denies every destructive admin tool, issuing a token, and the destructive CLI verbs in either spelling", () => {
+  expect([...askAIAdminDenied].sort()).toEqual([...DESTRUCTIVE, "credential_issue"].sort());
   const allowed = askAIClaudeAllowed(), denied = askAIClaudeDenied();
-  for (const t of DESTRUCTIVE) {
+  for (const t of [...DESTRUCTIVE, "credential_issue"]) {
     expect(denied).toContain("mcp__agent-bus-ask-ai-admin__" + t);
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-admin__" + t);
     expect(askAIAdminAllowed).not.toContain(t);
