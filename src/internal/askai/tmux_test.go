@@ -10,7 +10,10 @@ import (
 
 func TestMacTmuxComesOnlyFromATrustedInstall(t *testing.T) {
 	uid := os.Geteuid()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dirs := []string{filepath.Join(root, "missing"), filepath.Join(root, "brew"), filepath.Join(root, "local")}
 	if _, err := findTmux(dirs[:1], dirs[1:], uid); err == nil || !strings.Contains(err.Error(), "requires tmux") || !strings.Contains(err.Error(), "brew install tmux") {
 		t.Fatalf("a Mac with no tmux was not refused by name with an install hint: %v", err)
