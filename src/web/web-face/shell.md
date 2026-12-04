@@ -150,6 +150,7 @@ bar with the brand, the theme toggle and **Ask AI**. It has no sidebar.
 | Top bar | drawer button (narrow screens), the palette button `Jump to… ⌘K`, theme toggle, the account link (avatar and `{you}`, `aria-current=page` on `/account`) → `/account`, and a sign-out button in `<form method=post action=/signout class=who>` | `/status` `you` |
 
 **Ask AI** opens a right-side panel, or a bottom sheet on a narrow screen.
+The `a` key opens it from any page, outside a field and with no modifier; Esc closes it.
 Signed-out visitors get a sign-in link. The panel is one scrolling thread with the
 question box under it. The thread's first message is the greeting, the example
 questions and the `agent-bus cli` line; it scrolls away, and **(i)** brings it back.
@@ -181,7 +182,7 @@ The current section gets `aria-current=page`; a user inbox marks Queues, and a
 problem page marks none. While a page has the Personal filter on, the Agents,
 Services, Queues, PubSub, Resources and Groups entries keep `?tag=personal` and show a lock.
 `⌘K` / `Ctrl-K` opens the command palette, `/` focuses the page's search and
-`?` lists the shortcuts ([interactive features](../../../Plans/done/R0.8-MVP/web/README.md#interactive-features)).
+`a` opens Ask AI and `?` lists the shortcuts ([interactive features](../../../Plans/done/R0.8-MVP/web/README.md#interactive-features)).
 
 ### Footer
 

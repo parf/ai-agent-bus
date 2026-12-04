@@ -15,6 +15,12 @@ export function askAISendsOn(key: { key: string; ctrlKey: boolean; metaKey: bool
   return key.ctrlKey || (mac && key.metaKey);
 }
 
+// The `a` key opens Ask AI from anywhere in the Web Face: alone, outside a
+// field being typed in, and not as the second key of a `g` chord (`g a`).
+export function askAIOpensOn(key: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }, typing: boolean, chord: boolean): boolean {
+  return key.key === "a" && !typing && !chord && !key.ctrlKey && !key.metaKey && !key.altKey && !key.shiftKey;
+}
+
 // The question box is always shown and takes text only while the session is ready.
 export function askAITakesQuestions(state: string | undefined): boolean {
   return state === "ready";

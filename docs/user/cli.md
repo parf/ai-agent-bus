@@ -101,6 +101,7 @@ Ask AI in the Web Face starts only when the face serves TLS or listens on loopba
   - A panel following an answer and an attached terminal hold it. It runs again from when they stop.
   - When it lapses, or you sign out of the Web Face, the session stops. A question still in flight is marked interrupted.
 - **Start again** appears only when the session has failed or stopped, beside the reason. It retires a leftover session and starts a fresh one. Nothing restarts on its own.
+- Press `a` on any Web Face page to open the panel, and Esc to close it.
 - In the question box, Ctrl+Enter sends, or Cmd+Enter on macOS. Enter starts a new line.
 - The panel is one thread, oldest first, with the question box under it. Its first message is the help and examples; **(i)** scrolls back to it.
 - **Compact**, in the help message, requests context compaction in the selected CLI.

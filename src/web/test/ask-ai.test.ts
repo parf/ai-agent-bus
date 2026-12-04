@@ -176,6 +176,12 @@ test("the panel is one thread: the help and its terminal line are the first mess
   for (const control of ["reset", "compact"]) expect(panel).toMatch(new RegExp(`<button[^>]*data-ask-ai-control="${control}"[^>]*hidden`));
 });
 
+test("the Ask AI button and Send name their shortcuts", async () => {
+  const page = await (await request("/", ALICE)).text();
+  expect(page).toMatch(/<button[^>]*data-ask-ai-open[^>]*title="Ask AI \(a\)"/);
+  expect(page).toMatch(/<button[^>]*data-ask-ai-send[^>]*title="Send \(Ctrl\+Enter, or ⌘\+Enter on a Mac\)"/);
+});
+
 test("POST /ask-ai requires a same-origin request even with a session", async () => {
   const form = { action: "open" };
   const blocked = [

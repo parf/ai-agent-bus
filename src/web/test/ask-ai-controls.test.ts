@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
+import { askAIControls, askAIOpensOn, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
 test("Start again shows only when the session has failed or stopped; a running one offers Compact alone", () => {
   expect(askAIControls("ready")).toEqual(["compact"]);
@@ -19,6 +19,18 @@ test("Ctrl+Enter sends, Cmd+Enter too on macOS, and plain Enter stays a newline"
   }
   expect(askAISendsOn(key("Enter", false, true), true)).toBe(true);
   expect(askAISendsOn(key("Enter", false, true), false)).toBe(false);
+});
+
+test("the a key opens Ask AI only alone, outside a field, and not as the end of a g chord", () => {
+  const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) =>
+    ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  expect(askAIOpensOn(key("a"), false, false)).toBe(true);
+  // Focus in an input, textarea, select or contenteditable.
+  expect(askAIOpensOn(key("a"), true, false)).toBe(false);
+  for (const mod of ["ctrlKey", "metaKey", "altKey", "shiftKey"] as const) expect(askAIOpensOn(key("a", { [mod]: true }), false, false)).toBe(false);
+  // `g a` stays the navigation chord.
+  expect(askAIOpensOn(key("a"), false, true)).toBe(false);
+  for (const other of ["A", "b", "Enter", "Escape"]) expect(askAIOpensOn(key(other), false, false)).toBe(false);
 });
 
 test("the question box takes text only while the session is ready", () => {

@@ -2,7 +2,7 @@ import { h } from "../jsx.ts";
 import { Icon } from "./kit.tsx";
 
 export const AskAIButton = () => <button type="button" class="btn btn-primary ask-ai-open" data-ask-ai-open
-  aria-haspopup="dialog" aria-controls="ask-ai"><Icon name="sparkles" />Ask AI</button>;
+  aria-haspopup="dialog" aria-controls="ask-ai" title="Ask AI (a)"><Icon name="sparkles" />Ask AI</button>;
 
 // One scrolling thread with the question box under it. The help is the
 // thread's first message and scrolls away with it; (i) brings it back.
@@ -46,7 +46,7 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
     <textarea id="ask-ai-prompt" name="prompt" rows="3" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>
     <div class="ask-ai-send-row">
       <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>
-      <button type="submit" class="btn btn-primary" data-ask-ai-send disabled>Send</button>
+      <button type="submit" class="btn btn-primary" data-ask-ai-send title="Send (Ctrl+Enter, or ⌘+Enter on a Mac)" disabled>Send</button>
     </div>
   </form>
 </dialog>;
