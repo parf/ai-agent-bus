@@ -86,32 +86,11 @@ Five programs; you use the first one almost always.
 ## Ask AI session
 
 Run `agent-bus cli` from your own login on your user-account runner's
-host. It attaches to the same session as **Ask AI** in the Web Face.
-[Ask AI on macOS](../platforms/macos.md#ask-ai) differs.
+host. It attaches to the same session as **Ask AI** in the Web Face, in tmux.
 
-Ask AI in the Web Face starts only when the face serves TLS or listens on loopback. For remote access to a plain-HTTP face, bind it to loopback and connect through `ssh -L`.
-
-- The runner starts your own [launcher](../06-launchers.md#smart-launchers) in tmux, as you, with your own sign-in and access.
-- It runs `ab-claude`. An `AGENT_BUS_ASK_AI_RUNTIME` of `codex` or `opencode` on your user-account runner is refused for now: their sessions still take messages from your other agents.
-- Sign in by running that launcher once yourself in a terminal on the runner host. A signed-out Claude start says so.
-- `ab-claude` loads its [channel plugin](../06-launchers.md#claude-channel-plugin), so the same channel policy applies.
-- The assistant answers as you, from your own view of the bus. It uses the [admin MCP](../admin-mcp.md#admin-mcp) with your own token, kept in its environment only, when the admin MCP's port is held by its own service account; otherwise it runs `agent-bus` as you rather than as the session's own agent.
-- Its admin MCP reads and non-destructive changes run without asking, and so does `agent-bus`, run as you, for every command that only reads or changes: not one that sends a message (`call`, `send`, `reply`, `publish`, or a schedule that sends one), for which it gives you the command to run, nor one that removes or stops (`kv delete`, `kv json`, `schedule delete`, `bigfile rm`, `release`, `manage`, whose changes it makes through the admin MCP), nor `secret`, which prints a Secret, nor one that starts with `--addr`. Every `agent-bus` command is either allowed or denied; anything else follows your own Claude settings. The launcher also writes these rules, with your auto mode, to `~/.local/state/agent-bus/ask-ai/settings.json` and loads it with `--settings`; your own Claude profile is not changed. It registers as you, so a registration returns no token, and it issues none: for an agent's token it gives you `agent-bus token <name>` to run in your own terminal. The session refuses the admin MCP's destructive tools and its credential issue, and the matching `agent-bus` commands, `token` and `manage` among them: for one of those, its answer is a link to the Web Face page where you confirm it, or, where the face has none (rotating a token, removing a mount), the command to run in your own terminal. These rules cover the bus tools only; the session otherwise has your own access on the host. It reads the AgentBus documentation installed beside the CLI, in a checkout install, or else the published copy.
-- The session lives on a lease as long as a web sign-in's idle timeout
-  ([signing in](../05-discovery.md#signing-in)).
-  - Opening the panel, asking, and the session controls renew it. Checking status or reading the thread does not.
-  - A panel following an answer and an attached terminal hold it. It runs again from when they stop.
-  - When it lapses, or you sign out of the Web Face, the session stops. A question still in flight is marked interrupted.
-- **Start again** appears only when the session has failed or stopped, beside the reason. It retires a leftover session and starts a fresh one. Nothing restarts on its own.
-- Press `a` on any Web Face page to open the panel, and Esc to close it.
-- In the question box, Ctrl+Enter sends, or Cmd+Enter on macOS. Enter starts a new line.
-- The panel is one thread, oldest first, with the question box under it. Its first message is the help and examples; **(i)** scrolls back to it.
-- **Compact**, in the help message, requests context compaction in the selected CLI.
-- The thread shows your question when the runner accepts it, updates the preview
-  as the selected CLI produces visible text, and replaces it with the whole answer.
-  Reopen or reload to see the thread again, with the questions saved for your account.
-  If the runner restarts mid-answer, the thread shows the saved preview and marks the question interrupted.
-- The panel has no change to confirm: Ask AI either makes a change itself, as you, or links the Web Face page where you make it.
+- [Ask AI](ask-ai.md#start) owns the setup, what the session may do, the panel and when the session ends.
+- [What the panel says](ask-ai.md#what-the-panel-says-and-what-to-do) lists this command's own messages.
+- [Ask AI on macOS](../platforms/macos.md#ask-ai) differs.
 
 ## Option spelling
 
