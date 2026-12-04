@@ -538,6 +538,8 @@ const forwarder = new Forwarder({
   async replyParent(channel, thread_ts) {
     try {
       const page: any = await web(await eventCtx(), "read", "conversations.replies", { channel, ts: thread_ts, limit: 1 }, true);
+      const status = httpStatusOf(page);
+      if (status !== undefined && status >= 300) return undefined; // a 429/5xx body can still say ok:true; the status is the truth
       const m = page?.ok === true && Array.isArray(page.messages) ? page.messages[0] : undefined;
       if (!m || String(m.ts) !== thread_ts) return undefined;
       return { user: typeof m.user === "string" ? m.user : undefined, bot_id: typeof m.bot_id === "string" ? m.bot_id : undefined };
@@ -582,7 +584,7 @@ const socket = new SocketMode(
     const env = await secrets();
     return { appToken: env.SLACK_APP_TOKEN, api: env.SLACK_API_URL };
   },
-  ({ event, eventId }) => forwarder.admit(event, eventId),
+  ({ event, eventId }) => { void forwarder.admit(event, eventId).catch(() => {}); }, // a live event's delivery failure is logged in the pump; nothing awaits it here
   line => console.error(`slack: ${scrubKnown(line)}`),
 );
 

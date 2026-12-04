@@ -145,7 +145,10 @@ afterEach(async () => {
   for (const who of [target, r1, r2, closed]) await drain(who, 100);
 });
 
-const msg = (over: Record<string, unknown>) => ({ type: "message", channel: "C1", user: "U1", text: "hello", ts: `${Date.now() / 1000}`, ...over });
+// A unique, increasing ts per message (real Slack ts are unique per channel): the
+// intake dedupes by channel+ts, so distinct messages must not share one.
+let tsSeq = 0;
+const msg = (over: Record<string, unknown>) => ({ type: "message", channel: "C1", user: "U1", text: "hello", ts: `${(1_000_000 + ++tsSeq) / 1000}`, ...over });
 
 t("a matching event reaches its target as JSON, topic slack, tag the channel; a filtered-out one does not", async () => {
   const id = await addSub(`#dev ${target} ^agent: `);

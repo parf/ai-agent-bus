@@ -3,7 +3,10 @@
 import type { ChatSubscriptions } from "../shared/subscription-port.ts";
 import { SendUncertain, routeLifetimeMs } from "../shared/router.ts";
 const queueMax = Number(process.env.SLACK_AGENT_QUEUE ?? "1000");
-const dedupMax = 1000;
+// The dedupe ring must outlast a full catch-up (up to perChannel + threads ×
+// repliesPerThread keys for one channel) so a burst of caught-up events never
+// rolls live keys out and double-delivers.
+const dedupMax = Number(process.env.SLACK_AGENT_DEDUP ?? "5000");
 const forwardedSubtypes = new Set([undefined, "thread_broadcast", "bot_message"]);
 
 /** The user ids a message @mentions: the `<@U…>` (and `<@U…|label>`) tokens in
@@ -106,9 +109,19 @@ export type ForwardDeps = {
   scrub(text: string): string;
   /** A pre-built parent cache, for tests that need a small bound; the default is a fresh one. */
   parentCache?: ParentCache;
+  /** Persist the channel's last-delivered ts, after a message is delivered (the
+   *  catch-up starts from it on the next start or reconnect). Monotonic: it never
+   *  moves back. Absent where no catch-up is wired. */
+  saveTs?(channel: string, ts: string): Promise<void>;
+  /** The ids a thread-reply= subscription on this channel names, so a root by one
+   *  of them is remembered for later catch-up. Absent disables root tracking. */
+  watchedAuthors?(channel: string): Promise<string[]>;
+  /** Remember a root authored by a watched id, for catch-up of its late replies. */
+  rememberRoot?(channel: string, ts: string): Promise<void>;
 };
+type Queued = { event: any; key: string; resolve: () => void; reject: (e: unknown) => void };
 export class Forwarder {
-  private queue: { event: any; eventId: string }[] = [];
+  private queue: Queued[] = [];
   private seen: string[] = [];
   private seenSet = new Set<string>();
   private pumping: Promise<void> | undefined;
@@ -120,29 +133,45 @@ export class Forwarder {
   private readonly parents: ParentCache;
   private loggedNoUrl = false;
   constructor(private readonly deps: ForwardDeps) { this.parents = deps.parentCache ?? new ParentCache(); }
-  /** Take one event from the socket: dedup, queue, and let the pump run. */
-  admit(event: any, eventId: string): void {
-    if (this.stopping) return;
-    if (eventId !== "") {
-      if (this.seenSet.has(eventId)) return;
-      this.seenSet.add(eventId);
-      this.seen.push(eventId);
+  /** Take one event: dedup by channel+ts (the same key live and caught-up, so an
+   *  overlap is delivered once), queue, and let the pump run. The promise resolves
+   *  once the event has left the pump and rejects if its delivery failed; the live
+   *  socket caller ignores it, a catch-up awaits it to pace and to count gaps. */
+  admit(event: any, eventId = ""): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    const channel = typeof event?.channel === "string" ? event.channel : "";
+    const ts = typeof event?.ts === "string" ? event.ts : "";
+    const key = channel && ts ? `${channel}:${ts}` : eventId;
+    if (key !== "") {
+      if (this.seenSet.has(key)) return Promise.resolve(); // already delivered (overlap or a Slack resend)
+      this.seenSet.add(key);
+      this.seen.push(key);
       if (this.seen.length > dedupMax) this.seenSet.delete(this.seen.shift()!);
     }
-    if (this.queue.length >= queueMax) {
-      this.queue.shift();
-      this.dropped++;
-      this.deps.log(`forward: the queue is full; the oldest event was dropped (${this.dropped} so far)`);
-    }
-    this.queue.push({ event, eventId });
-    this.pumping ??= this.pump().finally(() => (this.pumping = undefined));
+    return new Promise<void>((resolve, reject) => {
+      if (this.queue.length >= queueMax) {
+        const old = this.queue.shift()!;
+        this.dropped++;
+        this.deps.log(`forward: the queue is full; the oldest event was dropped (${this.dropped} so far)`);
+        old.resolve(); // it left the queue; its mark was never advanced, so it is caught up next time
+      }
+      this.queue.push({ event, key, resolve, reject });
+      this.pumping ??= this.pump().finally(() => (this.pumping = undefined));
+    });
   }
 
   private async pump(): Promise<void> {
     while (this.queue.length > 0) {
-      const { event } = this.queue.shift()!;
-      try { await this.handle(event); }
-      catch { this.deps.log("forward: subscription handling unavailable; event not replayed"); }
+      const item = this.queue.shift()!;
+      try { await this.handle(item.event); item.resolve(); }
+      catch (e) {
+        // A failed delivery is un-seen so a later reconnect retries it, and its
+        // mark was not advanced (the save is after delivery), so it is not lost.
+        this.seenSet.delete(item.key);
+        const i = this.seen.lastIndexOf(item.key); if (i >= 0) this.seen.splice(i, 1);
+        this.deps.log("forward: subscription handling unavailable; event not replayed");
+        item.reject(e);
+      }
     }
   }
   /** The agent's identity, asked again after each wait in identityRetryMs while it is unknown and the
@@ -176,11 +205,23 @@ export class Forwarder {
     // parent, and recording replies would let a busy thread evict its own root
     // from the bounded map), so a later reply finds its parent's author without
     // any lookup. Done before the self-echo and routing skips, own roots too.
+    const rootUser = typeof event.user === "string" ? event.user : undefined;
+    const rootBot = typeof event.bot_id === "string" ? event.bot_id : undefined;
     if (thread_ts === "" || thread_ts === ts) {
-      this.parents.record(channel, ts, typeof event.user === "string" ? event.user : undefined, typeof event.bot_id === "string" ? event.bot_id : undefined);
+      this.parents.record(channel, ts, rootUser, rootBot);
+      // A root by an author a thread-reply= row names is remembered, so a reply
+      // that lands while the agent is down is still caught up next reconnect.
+      if (this.deps.rememberRoot && this.deps.watchedAuthors) {
+        const watched = await this.deps.watchedAuthors(channel);
+        if (watched.length > 0 && ((rootUser && watched.includes(rootUser)) || (rootBot && watched.includes(rootBot)))) await this.deps.rememberRoot(channel, ts);
+      }
     }
     const bots = (me.botUser && event.user === me.botUser) || (me.botId && event.bot_id === me.botId) || (me.appId && event.app_id === me.appId);
-    if (bots && (await this.deps.posted(channel, ts))) return;
+    // Its own posts are not forwarded. Live, only the ones this process posted are
+    // suppressed (Posted); a catch-up cannot know which it sent after a restart, so
+    // it suppresses every post in its own identity (a known limit when the bot
+    // identity posts from elsewhere). Either way the mark advances past it.
+    if (bots && (event.__catchup === true || (await this.deps.posted(channel, ts)))) { await this.deps.saveTs?.(channel, ts); return; }
     if (this.deps.route) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try { if (await this.deps.route(event, me) === false) return; break; }
@@ -218,6 +259,9 @@ export class Forwarder {
     let parentsMemo: Promise<string[] | undefined> | undefined;
     const parents = () => (parentsMemo ??= this.parentAuthors(event, channel, ts, thread_ts, isReply));
     await this.deps.subscriptions.deliver(channel, event.bot_id ?? event.user ?? "", text, body, "slack", { mentioned: mentionedIds(text), parents });
+    // Advance the channel's mark only now the message is delivered: a failure above
+    // throws before this, leaving the mark for the next catch-up to retry from.
+    await this.deps.saveTs?.(channel, ts);
   }
   /** The thread parent's author ids: parent_user_id first, then the cache of
    *  roots seen, then at most one one-attempt lookup for a never-seen thread.
