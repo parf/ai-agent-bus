@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.4
+
+Subscriptions gain mentions and thread-reply selectors, with a cached one-lookup thread parent.
+
 ## 1.0.3
 
 Ships updated shared media, reply routing and mount-prefixed names.

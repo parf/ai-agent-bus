@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.14 — 2026-12-04
+
+Slack, Discord and Telegram subscriptions gain mentions and thread-reply selectors; Slack copies carry a permalink.
+
 ## 1.0.13 — 2026-12-03
 
 Code comments point at the testing doc sections that own their rules.

@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.4
+
+Subscriptions forward by mentions= (any @bot or user) and thread-reply= (replies under threads a given author started), event driven, with a permalink on every copy.
+
 ## 1.0.3
 
 Stops forwarding retries when the send outcome is uncertain and ships the updated shared reply router.
