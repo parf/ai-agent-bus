@@ -46,6 +46,7 @@ export function fixture(initial: Record<string, any> = {}) {
     },
   } as unknown as Bus;
   const port = new ChatPort(bus, source);
-  const make = () => new ChatSubscriptions(port, { resolve: async channel => channel === "#dev" ? "C1" : channel, warning: (code, id) => warnings.push(`${id}:${code}`) });
+  const make = (selectors: { mentions?: boolean; thread_reply?: boolean } = { mentions: true, thread_reply: true }) =>
+    new ChatSubscriptions(port, { resolve: async channel => channel === "#dev" ? "C1" : channel, warning: (code, id) => warnings.push(`${id}:${code}`), selectors });
   return { values, sent, warnings, checks, state, kv, port, make, bus, writes: () => writes };
 }

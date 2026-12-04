@@ -3,15 +3,39 @@
 import { Bus, BusError, KVNotFound } from "../../clients/typescript/src/index.js";
 import { Subscriptions, SubscriptionError, FIELDS, type Caller, type Port, type Row, type WarningCode } from "./subscriptions.ts";
 const validAuthors = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 100 && value.every(u => typeof u === "string" && /^[A-Z][A-Z0-9]*$/.test(u));
+// mentions/thread-reply ids are never empty: an empty audience is no selector.
+const validAudience = (value: unknown): value is string[] => Array.isArray(value) && value.length >= 1 && value.length <= 100 && value.every(u => typeof u === "string" && /^[A-Z][A-Z0-9]*$/.test(u));
 
 export const staff = (e: Caller, source: string) => (!e.original_to || e.original_to.toLowerCase() === source.toLowerCase()) && e.roles.some(r => r === "owner" || r === "maintainer");
 
-export function validateSelector(selector: Record<string, unknown>): void {
-  const keys = Object.keys(selector).sort().join();
-  if (keys !== "channel" && keys !== "channel,from_users") throw Error("invalid selector");
-  if (typeof selector.channel !== "string" || !selector.channel || selector.channel.length > 256 || /[\x00-\x20\x7f]/.test(selector.channel)) throw Error("invalid channel");
-  if (selector.from_users !== undefined && !validAuthors(selector.from_users)) throw Error("invalid authors");
+/** Which optional audience selectors an agent can actually supply facts for.
+ *  A selector naming one the agent does not offer is refused BY NAME, never
+ *  silently ignored: only the agent that delivers the facts may store it. */
+export type SelectorCaps = { mentions?: boolean; thread_reply?: boolean };
+const AUDIENCE_LABEL = { mentions: "mentions", thread_reply: "thread-reply" } as const;
+
+/** The chat selector validator for an agent with these capabilities. `channel`
+ *  is always required; `from_users` always optional; `mentions`/`thread_reply`
+ *  only where the agent can supply them, and named when it cannot. */
+export function makeValidateSelector(caps: SelectorCaps = {}): (selector: Record<string, unknown>) => void {
+  return selector => {
+    // An unsupported audience key is named before the generic unknown-key check,
+    // so a non-supporting agent refuses it by name, not as "invalid selector".
+    for (const key of ["mentions", "thread_reply"] as const) {
+      if (Object.hasOwn(selector, key) && !caps[key]) throw Error(`${AUDIENCE_LABEL[key]}= is not supported by this agent`);
+    }
+    const allowed = new Set(["channel", "from_users", ...(caps.mentions ? ["mentions"] : []), ...(caps.thread_reply ? ["thread_reply"] : [])]);
+    for (const key of Object.keys(selector)) if (!allowed.has(key)) throw Error("invalid selector");
+    if (typeof selector.channel !== "string" || !selector.channel || selector.channel.length > 256 || /[\x00-\x20\x7f]/.test(selector.channel)) throw Error("invalid channel");
+    if (selector.from_users !== undefined && !validAuthors(selector.from_users)) throw Error("invalid authors");
+    for (const key of ["mentions", "thread_reply"] as const) {
+      if (selector[key] !== undefined && !validAudience(selector[key])) throw Error(`invalid ${AUDIENCE_LABEL[key]}`);
+    }
+  };
 }
+
+/** The legacy channel/from_users validator, for callers with no audience selectors. */
+export const validateSelector = makeValidateSelector();
 
 export class ChatPort implements Port {
   deadline = Infinity;
@@ -79,15 +103,36 @@ export class ChatPort implements Port {
 export type ChatOptions = {
   resolve: (channel: string) => Promise<string | undefined>;
   warning: (code: WarningCode, id?: string) => void;
+  /** The audience selectors this agent supplies facts for; absent means none. */
+  selectors?: SelectorCaps;
 };
+/** The facts an audience selector matches against, supplied by the delivering
+ *  agent. `parents` is a lazy, memoized supplier: it is asked only when a row
+ *  for this channel carries a thread_reply selector, so a channel with none
+ *  never pays for a parent lookup. undefined from it means the parent could not
+ *  be learned (no match, counted by the agent), never a guess. */
+export type DeliveryFacts = { mentioned?: string[]; parents?: () => Promise<string[] | undefined> };
 export class ChatSubscriptions {
   readonly engine: Subscriptions;
+  private readonly validate: (selector: Record<string, unknown>) => void;
   private tail: Promise<unknown> = Promise.resolve();
   constructor(readonly port: ChatPort, private options: ChatOptions) {
+    this.validate = makeValidateSelector(options.selectors);
     this.engine = new Subscriptions(port, port.source, {
-      validateSelector,
-      selectorMatches: (selector, event) => Array.isArray(event.channels) && event.channels.includes(selector.channel) &&
-        (!Array.isArray(selector.from_users) || selector.from_users.length === 0 || selector.from_users.includes(event.author)),
+      validateSelector: this.validate,
+      // Generic over both audience selectors: channel and from= AND the OR of
+      // mentions and thread-reply. A row only carries an audience key its agent
+      // supports, so this stays inert for agents that supply no such facts.
+      selectorMatches: (selector, event) => {
+        if (!(Array.isArray(event.channels) && event.channels.includes(selector.channel))) return false;
+        if (Array.isArray(selector.from_users) && selector.from_users.length > 0 && !selector.from_users.includes(event.author)) return false;
+        const mentions = Array.isArray(selector.mentions) && selector.mentions.length > 0 ? (selector.mentions as string[]) : undefined;
+        const threads = Array.isArray(selector.thread_reply) && selector.thread_reply.length > 0 ? (selector.thread_reply as string[]) : undefined;
+        if (!mentions && !threads) return true;
+        const mentioned = Array.isArray(event.mentioned) ? (event.mentioned as string[]) : [];
+        const parents = Array.isArray(event.parent_authors) ? (event.parent_authors as string[]) : [];
+        return Boolean((mentions && mentions.some(id => mentioned.includes(id))) || (threads && threads.some(id => parents.includes(id))));
+      },
       warning: options.warning,
     });
   }
@@ -103,12 +148,17 @@ export class ChatSubscriptions {
     return next;
   }
   ready() { return this.run(() => undefined); }
-  add(caller: Caller, channel: string, target: string, filter = "", from_users?: string[]) {
-    return this.run(() => this.engine.add(caller, target, { channel, ...(from_users?.length ? { from_users } : {}) }, filter));
+  add(caller: Caller, channel: string, target: string, filter = "", from_users?: string[], mentions?: string[], thread_reply?: string[]) {
+    const selector = { channel, ...(from_users?.length ? { from_users } : {}), ...(mentions?.length ? { mentions } : {}), ...(thread_reply?.length ? { thread_reply } : {}) };
+    // Validate here too: the engine masks a validator message as invalid_selector,
+    // so a by-name refusal (an unsupported audience selector) must surface first,
+    // as a rejection so callers handle it like any other add failure.
+    try { this.validate(selector); } catch (e) { return Promise.reject(e); }
+    return this.run(() => this.engine.add(caller, target, selector, filter));
   }
   list(caller: Caller) { return this.run(() => this.engine.list(caller)); }
   delete(caller: Caller, id: string) { return this.run(() => this.engine.delete(caller, id)); }
-  deliver(channel: string, author: string, text: string, body: string, topic: string) {
+  deliver(channel: string, author: string, text: string, body: string, topic: string, facts: DeliveryFacts = {}) {
     return this.run(async () => {
       // Internal enumeration supplies selector resolution, never user-facing
       // visibility. A user's list always uses their authenticated caller.
@@ -118,15 +168,21 @@ export class ChatSubscriptions {
         try { if (await this.options.resolve(selector) === channel) channels.push(selector); }
         catch { /* one unresolved provider selector cannot stop the others */ }
       }
-      return this.engine.deliver({ channels, author }, text, body, { topic, tag: channel, deadline: this.port.deadline });
+      // Ask for parent authors only when a row for this channel needs them.
+      const needParents = !!facts.parents && rows.some(r => "selector" in r && channels.includes(String(r.selector.channel)) &&
+        Array.isArray((r.selector as Record<string, unknown>).thread_reply) && ((r.selector as Record<string, unknown>).thread_reply as unknown[]).length > 0);
+      const parent_authors = needParents ? (await facts.parents!()) ?? [] : [];
+      return this.engine.deliver({ channels, author, mentioned: facts.mentioned ?? [], parent_authors }, text, body, { topic, tag: channel, deadline: this.port.deadline });
     });
   }
   close() { this.engine.close(); }
 }
 
 export function subscriptionList(rows: Awaited<ReturnType<ChatSubscriptions["list"]>>) {
+  const audience = (sel: Record<string, unknown>, key: "mentions" | "thread_reply", label: string) =>
+    Array.isArray(sel[key]) && (sel[key] as unknown[]).length ? ` ${label}=${(sel[key] as string[]).join(",")}` : "";
   const text = rows.map(r => "selector" in r
-    ? `${r.id} ${r.selector.channel} ${r.target}${Array.isArray(r.selector.from_users) && r.selector.from_users.length ? ` from=${r.selector.from_users.join(",")}` : ""} filter=${JSON.stringify(r.filter)} by=${r.created_by} at=${r.created_at} sent=${r.sent} dropped=${r.dropped}${r.reason ? ` reason=${r.reason}` : ""}`
+    ? `${r.id} ${r.selector.channel} ${r.target}${Array.isArray(r.selector.from_users) && r.selector.from_users.length ? ` from=${r.selector.from_users.join(",")}` : ""}${audience(r.selector, "mentions", "mentions")}${audience(r.selector, "thread_reply", "thread-reply")} filter=${JSON.stringify(r.filter)} by=${r.created_by} at=${r.created_at} sent=${r.sent} dropped=${r.dropped}${r.reason ? ` reason=${r.reason}` : ""}`
     : `${r.id} reason=${r.reason}`).join("\n") || "(no subscriptions)";
   return { ok: true as const, text, fields: { subs: rows } };
 }
