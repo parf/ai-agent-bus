@@ -377,3 +377,31 @@ func TestDarwinFacesRefuseALinkedOrForeignHome(t *testing.T) {
 		}
 	})
 }
+
+// A face's job holds no credential: its environment is these names alone,
+// and setup leaves nothing in the role home, so every daemon call carries
+// its own caller's token and that caller's authority alone.
+func TestDarwinFaceJobsCarryNoCredential(t *testing.T) {
+	fl, ts, _ := fakeFaces(t)
+	if err := fl.installFaces(ts, testSharedSocket); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fl.faces {
+		job, _ := os.ReadFile(fl.plist(f))
+		env := string(job)[strings.Index(string(job), "<key>EnvironmentVariables</key>"):]
+		env = env[:strings.Index(env, "</dict>")]
+		var keys []string
+		for _, part := range strings.Split(env, "<key>")[2:] {
+			keys = append(keys, part[:strings.Index(part, "</key>")])
+		}
+		if got, want := strings.Join(keys, " "), "AGENT_BUS_ADDR "+f.env+" BUN_RUNTIME_TRANSPILER_CACHE_PATH HOME PATH"; got != want {
+			t.Fatalf("%s's environment is %s, want %s", f.label, got, want)
+		}
+		if strings.Contains(strings.ToLower(string(job)), "token") || strings.Contains(string(job), "Secret") {
+			t.Fatalf("%s carries a credential:\n%s", f.label, job)
+		}
+	}
+	if left, _ := os.ReadDir(fl.home); len(left) != 0 {
+		t.Fatalf("setup left %v in the role home", left)
+	}
+}
