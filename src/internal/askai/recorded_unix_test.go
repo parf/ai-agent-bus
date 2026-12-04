@@ -87,13 +87,15 @@ func TestAskAIRecordedSocketFollowsOnlyALinkToAStartsOwnSocket(t *testing.T) {
 	}
 }
 
-// Socket fixtures cannot inherit TMPDIR: a temp root under a deep checkout
-// exceeds sun_path.
+// Socket fixtures live under TMPDIR when its socket paths fit sun_path (103
+// bytes on BSD and macOS, less on none), and under /var/tmp when a deep
+// checkout's temp root would not; never /tmp, which may be out of inodes.
 func shortSocketDir(t *testing.T) string {
 	t.Helper()
-	base, err := filepath.EvalSymlinks("/tmp")
-	if err != nil {
-		t.Fatal(err)
+	base := os.TempDir()
+	// The longest fixture path: "<base>/ab-go-<10 digits>/tmux-0123abcd.sock".
+	if len(base)+len("/ab-go-0123456789/tmux-0123abcd.sock") > 103 {
+		base = "/var/tmp"
 	}
 	dir, err := os.MkdirTemp(base, "ab-go-")
 	if err != nil {
