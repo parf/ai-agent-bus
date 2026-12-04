@@ -576,18 +576,25 @@ const CLI = ["status", "ls", "help", "logs", "holders", "may-send", "register", 
 // Claude's Bash rule check, as seen on claude 2.1.336: a deny matches the
 // command as written or past its env wrapper; an allow only as written.
 function autoRuns(command: string): boolean {
-  const prefixes = (rules: string[]) => rules.filter(r => r.startsWith("Bash(")).map(r => r.slice("Bash(".length, -":*)".length));
+  // `:*` is a prefix of whole words; any other `*` matches any text (both seen live).
+  const matcher = (rule: string) => {
+    const body = rule.slice("Bash(".length, -")".length);
+    if (body.endsWith(":*")) { const p = body.slice(0, -2); return (c: string) => c === p || c.startsWith(p + " "); }
+    const re = new RegExp("^" + body.split("*").map(s => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+    return (c: string) => re.test(c);
+  };
+  const rules = (list: string[]) => list.filter(r => r.startsWith("Bash(")).map(matcher);
   const bare = command.replace(/^env( -u \S+)* /, "");
-  const hits = (p: string, c: string) => c === p || c.startsWith(p + " ") || c.startsWith(p + "=");
-  if (prefixes(askAIClaudeDenied()).some(p => hits(p, command) || hits(p, bare))) return false;
-  return prefixes(askAIClaudeAllowed()).some(p => hits(p, command));
+  if (rules(askAIClaudeDenied()).some(m => m(command) || m(bare))) return false;
+  return rules(askAIClaudeAllowed()).some(m => m(command));
 }
 
 test("Ask AI runs only commands that read or change as the person: none removes, stops or hands back a credential", () => {
   const refused = ["secret '#a@r'", "secret '#a@r' value", "kv delete r k", "kv json r k '[]'", "schedule delete 7", "bigfile rm r n",
     "release r n --force", "token '#a@r'", "token '#a@r' --rotate", "manage '#a@r' --status=inactive", "manage '#a@r' --owner=bob",
     "unregister '#a@r'", "stop '#a@r'", "enrol bob", "--addr=/run/x.sock token '#a@r'", "--addr /run/x.sock secret '#a@r'",
-    "--addr=/run/x.sock status", "consume", "run '#a@r' x"];
+    "--addr=/run/x.sock status", "consume", "run '#a@r' x",
+    "bigfile put r n /home/p/.ssh/id_ed25519", "bigfile put r n -", "bigfile get r n", "bigfile get r n -o /home/p/.bashrc"];
   for (const c of refused) {
     expect(autoRuns(`${PERSON} ${c}`), c).toBe(false);
     expect(autoRuns(`agent-bus ${c}`), c).toBe(false);
@@ -595,7 +602,7 @@ test("Ask AI runs only commands that read or change as the person: none removes,
   const run = ["status", "ls --tag=x", "help kv", "logs '#a@r'", "holders r", "may-send '#a@r'", "register '#a@r'", "call '#a@r' hi",
     "send '#a@r' hi", "reply 1 ok", "ack 1", "done 1", "publish --channel=c hi", "unsubscribe c", "group @g", "lock r n", "try-lock r n",
     "extend r n", "config '#a@r'", "config '#a@r' '{}'", "schedule list", "schedule add r '0 * * * *' '#a@r' hi", "schedule disable 7",
-    "kv get r k", "kv set r k v", "kv inc r k", "bigfile get r n", "bigfile ls r", "bigfile put r n f"];
+    "kv get r k", "kv set r k v", "kv inc r k", "bigfile ls r"];
   for (const c of run) {
     expect(autoRuns(`${PERSON} ${c}`), c).toBe(true);
     // A bare agent-bus may act as the session's own agent: never pre-approved.
@@ -603,7 +610,7 @@ test("Ask AI runs only commands that read or change as the person: none removes,
   }
 });
 
-test("every agent-bus verb and subcommand in the CLI's usage has an Ask AI effect class", () => {
+test("every agent-bus verb and subcommand in the CLI's usage is either allowed or denied, never left to a prompt", () => {
   const usage = readFileSync(join(import.meta.dir, "../cmd/agent-bus/usage.go"), "utf8");
   const found: Record<string, string[]> = {};
   for (const [, verb, synopsis] of usage.matchAll(/\{"([a-z-]+)", "([^"]*)",/g)) {
@@ -614,6 +621,13 @@ test("every agent-bus verb and subcommand in the CLI's usage has an Ask AI effec
   expect(Object.keys(found).length).toBeGreaterThan(30);
   for (const [verb, subs] of Object.entries(found)) expect(Object.keys(ASK_AI_CLI_EFFECTS[verb] ?? {}).sort(), verb).toEqual(subs);
   for (const verb of Object.keys(ASK_AI_CLI_EFFECTS)) if (verb !== "help") expect(found[verb], verb).toBeDefined();
+  // Auto mode may run what no rule names, so each command is allowed or denied by a rule of its own.
+  for (const [verb, subs] of Object.entries(ASK_AI_CLI_EFFECTS)) for (const [sub, effect] of Object.entries(subs)) {
+    const command = `${PERSON} ${verb}${sub ? " " + sub : ""} x`;
+    expect(["read", "change", "destructive", "credential", "host"], `${verb} ${sub}`).toContain(effect);
+    expect(autoRuns(command), `${verb} ${sub}`).toBe(effect === "read" || effect === "change");
+    if (effect !== "read" && effect !== "change") expect(askAIClaudeDenied(), `${verb} ${sub}`).toContain(`Bash(agent-bus ${verb}${sub ? " " + sub : ""}:*)`);
+  }
 });
 
 test("Ask AI allows exactly the safe admin tools and the person's listed verbs, by exact name and full prefix", () => {
@@ -638,9 +652,10 @@ test("Ask AI denies every destructive admin tool, issuing a token, and the destr
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-admin__" + t);
     expect(askAIAdminAllowed).not.toContain(t);
   }
-  expect(ASK_AI_CLI_DENIED).toEqual(["schedule delete", "kv delete", "kv json", "bigfile rm", "release", "manage", "unregister", "stop",
-    "token", "secret", "enrol"]);
-  for (const v of [...ASK_AI_CLI_DENIED, "--addr"]) {
+  expect(ASK_AI_CLI_DENIED).toEqual(["schedule delete", "kv delete", "kv json", "bigfile put", "bigfile get", "bigfile rm", "release", "manage", "unregister", "stop",
+    "token", "secret", "enrol", "consume", "run", "cli"]);
+  for (const rule of ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"]) expect(denied).toContain(rule);
+  for (const v of ASK_AI_CLI_DENIED) {
     // Claude matches a deny past the env wrapper: the bare form denies the stripped one too.
     expect(denied).toContain(`Bash(agent-bus ${v}:*)`);
     expect(ASK_AI_CLI_ALLOWED).not.toContain(v);
