@@ -3,6 +3,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
+import { askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 
 // An Ask AI start (Plans/R1.1/TODO.md T-78): the person's runner hands the
@@ -107,7 +108,7 @@ export function codexControls(codex: { deliver(text: string, id: string): Promis
     async deliver(job, text) {
       // The adapter marks the turn's user item with the id under its own prefix.
       turns.begin({ ...job, id: "agent-bus:" + job.id }, turns.active);
-      try { await codex.deliver(text, job.id); }
+      try { await codex.deliver(askAITurnText(text), job.id); }
       catch { turns.abort(); }
     },
     async compact() {
@@ -127,7 +128,7 @@ export function opencodeControls(opencode: { deliver(text: string, id: string): 
         return;
       }
       turns.begin(job);
-      try { await opencode.deliver(text, job.id); }
+      try { await opencode.deliver(askAITurnText(text), job.id); }
       catch { turns.abort(); }
     },
     compact: () => opencode.compact(),

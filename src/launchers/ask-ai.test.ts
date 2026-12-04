@@ -282,6 +282,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
+import { askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_UNBOUND, askAIBound, askAILogin, askAIProposalCommand, codexControls, opencodeControls } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
@@ -329,7 +330,8 @@ test("ab-codex answers a panel question from the turn its own connection started
     r.write({ kind: "prompt", id: question, text: "how?" });
     expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
-    expect(delivered).toEqual([["how?", question]]);
+    expect(delivered).toEqual([[askAITurnText("how?"), question]]);
+    expect(delivered[0]![0]).toStartWith("Ask AI instructions: You are the person's AgentBus assistant");
   } finally { await r.close(); }
 }, 20_000);
 
@@ -536,8 +538,10 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       try {
         expect(await r.next()).toEqual({ kind: "ready", id });
         r.write({ kind: "prompt", id: question, text: "how?" });
-        expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer to: how?" });
-        expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer to: how?" });
+        // The fixture echoes the turn it got: the person-mode instructions, then the question.
+        const turn = "answer to: " + askAITurnText("how?");
+        expect(await r.next()).toEqual({ kind: "progress", id: question, text: turn });
+        expect(await r.next()).toEqual({ kind: "answer", id: question, text: turn });
       } finally { expect(await r.finish()).toBe(0); }
       // The proposal tool is configured, its credential by environment; the bridge itself stays with the launcher.
       const server = await r.server();

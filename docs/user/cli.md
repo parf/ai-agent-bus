@@ -95,6 +95,7 @@ Ask AI in the Web Face starts only when the face serves TLS or listens on loopba
 - It runs `ab-claude` unless `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner names `codex` or `opencode`.
 - Sign in by running that launcher once yourself in a terminal on the runner host. A signed-out Claude start says so.
 - `ab-claude` loads its [channel plugin](../06-launchers.md#claude-channel-plugin), so the same channel policy applies.
+- The assistant answers as you, from your own view of the bus: through the admin MCP when its session has it, otherwise through `agent-bus` run as you rather than as the session's own agent.
 - The session lives on a lease as long as a web sign-in's idle timeout
   ([signing in](../05-discovery.md#signing-in)).
   - Opening the panel, asking, and the session controls renew it. Checking status or reading the thread does not.
