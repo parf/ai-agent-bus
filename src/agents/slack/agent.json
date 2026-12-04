@@ -211,13 +211,21 @@
           "optional": true
         },
         {
+          "name": "mentions",
+          "optional": true
+        },
+        {
+          "name": "thread_reply",
+          "optional": true
+        },
+        {
           "name": "filter",
           "optional": true,
           "rest": true
         }
       ],
       "returns": "Subscription ID",
-      "text": "sub add <channel> <target> [from=user,…] [filter]"
+      "text": "sub add <channel> <target> [from=user,…] [mentions=user,…] [thread-reply=user,…] [filter]"
     },
     "sub.list": {
       "help": "See your subscriptions and their sent and dropped counts; this agent’s direct Owner and Maintainers see all.",
@@ -292,6 +300,14 @@
     "from_users": {
       "type": "list",
       "help": "Author IDs, emails, @names or bot IDs; text uses from= before filter"
+    },
+    "mentions": {
+      "type": "list",
+      "help": "Forward when the message @mentions one of these users or bots; text uses mentions= before filter"
+    },
+    "thread_reply": {
+      "type": "list",
+      "help": "Forward a thread reply whose parent was posted by one of these users or bots; text uses thread-reply= before filter"
     },
     "ts": {
       "type": "string",

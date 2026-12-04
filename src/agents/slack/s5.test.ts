@@ -167,6 +167,41 @@ t("its own posts are dropped, even ahead of their answer; others in the same bot
   await call(`sub delete ${id}`);
 });
 
+t("thread-reply= and mentions= resolve a bot name to both its user id and bot id, checked at save", async () => {
+  const id = await addSub(`C1 ${target} thread-reply=@buildbot`);
+  expect(await call("sub list")).toContain("thread-reply=UBUILD,BBUILD");
+  await call(`sub delete ${id}`);
+  const id2 = await addSub(`C1 ${target} mentions=@buildbot`);
+  expect(await call("sub list")).toContain("mentions=UBUILD,BBUILD");
+  await call(`sub delete ${id2}`);
+});
+
+t("a message that @mentions a subscribed user forwards with channel, ts and a permalink", async () => {
+  const id = await addSub(`C1 ${target} mentions=@buildbot`); // buildbot's user id is UBUILD
+  push(msg({ text: "hey <@UBUILD> look", ts: "1700.5" }));
+  push(msg({ text: "no mention here", ts: "1700.6" }));
+  const got = await drain(target, 1500, 1);
+  expect(got).toHaveLength(1);
+  const body = JSON.parse(got[0]!.body);
+  expect(body).toMatchObject({ channel: "C1", ts: "1700.5", text: "hey <@UBUILD> look", permalink: "https://t/archives/C1/p17005" });
+  expect(body.thread_ts).toBeUndefined();
+  await call(`sub delete ${id}`);
+});
+
+t("a reply under a foreign bot's parent forwards by thread-reply with thread_ts and the thread permalink, event-driven", async () => {
+  const id = await addSub(`C1 ${target} thread-reply=@buildbot`);
+  // The agent sees the foreign bot's root post (bot_id only); it is recorded,
+  // so the reply needs no conversations.replies lookup.
+  push(msg({ user: undefined, bot_id: "BBUILD", subtype: "bot_message", text: "root by bot", ts: "1600.1" }));
+  push(msg({ text: "a human reply", ts: "1700.9", thread_ts: "1600.1" }));
+  push(msg({ text: "reply in another thread", ts: "1700.8", thread_ts: "1600.2" })); // parent never seen → not matched
+  const got = await drain(target, 1500, 1);
+  expect(got).toHaveLength(1);
+  const body = JSON.parse(got[0]!.body);
+  expect(body).toMatchObject({ channel: "C1", ts: "1700.9", thread_ts: "1600.1", text: "a human reply", permalink: "https://t/archives/C1/p17009?thread_ts=1600.1&cid=C1" });
+  await call(`sub delete ${id}`);
+});
+
 t("shared subscriptions refuse a pubsub target rather than silently fan out", async () => {
   expect(await call(`sub add C1 ${news}`)).toContain("invalid_target");
   push(msg({ text: "not subscribed" }));

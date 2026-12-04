@@ -44,6 +44,7 @@ agent-bus help '#slack@node.example'
 | Tell the team a deploy finished | `agent-bus call '#slack@node.example' 'post #dev Deploy finished; checks passed.'` |
 | Read the last 10 alerts | `agent-bus call '#slack@node.example' 'read #alerts 10'` |
 | Forward errors to my session | `agent-bus call '#slack@node.example' 'sub add #alerts #claude/main@node.example /error/i'` |
+| Forward when a bot is @mentioned | `agent-bus call '#slack@node.example' 'sub add #dev #claude/main@node.example mentions=@claude-watch'` |
 | Answer my AI | Reply in its Slack thread, or DM the bot `#b <your answer>` |
 | See who was refused | `agent-bus call '#slack@node.example' refused` |
 
@@ -57,6 +58,7 @@ agent-bus help '#slack@node.example'
 
 - `read` also accepts JSON, `{"method":"read","channel":"#alerts","limit":10}`, and then answers in JSON.
 - To select authors, put `from=@ann,U012AB3CDE4` before the filter; a bot is named by its bot id or @name. Names are checked before saving.
+- `mentions=<names>` forwards a message that @mentions one of those users or bots; `thread-reply=<names>` forwards a reply whose thread parent one of them posted. Either is combined with `from=` and the filter, and a name is checked and resolved at `sub add` like `from=`; a bot resolves to both its user id and bot id. An edited message, and a user-group (`<!subteam^…>`) mention, do not count. Every forwarded copy carries a `permalink`.
 - An AI's posted question ends with its tag, such as `#b`. Your reply in that thread reaches the session only if your user id is listed; the answer comes back into the same thread.
 - `refused` is for the owner and maintainers only.
 

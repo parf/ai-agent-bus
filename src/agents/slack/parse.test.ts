@@ -96,6 +96,26 @@ test("subscription authors have equivalent text and JSON forms, without local ed
   for (const from_users of [null, 'U1', [1], [''], ['U1,U2']]) expect(parseCall(JSON.stringify({method:'sub.add',channel:'C1',target:'#t@h',from_users})).method).toBe('help');
 });
 
+test("mentions= and thread-reply= parse in text and JSON, in any order, before the filter", () => {
+  expect(parseCall('sub add #dev #w mentions=@ann,U9 /ping/')).toEqual({ method: 'sub.add', channel: '#dev', target: '#w', mentions: ['@ann', 'U9'], filter: '/ping/' });
+  expect(parseCall('sub add #dev #w thread-reply=@bot /ping/')).toEqual({ method: 'sub.add', channel: '#dev', target: '#w', thread_reply: ['@bot'], filter: '/ping/' });
+  // any order, once each, then the filter
+  expect(parseCall('sub add #dev #w thread-reply=@bot from=U2 mentions=U9 keep')).toEqual({ method: 'sub.add', channel: '#dev', target: '#w', from_users: ['U2'], mentions: ['U9'], thread_reply: ['@bot'], filter: 'keep' });
+  // JSON twin
+  expect(parseCall(JSON.stringify({ method: 'sub.add', channel: '#dev', target: '#w', mentions: ['@ann', 'U9'], filter: '/ping/' })))
+    .toEqual(parseCall('sub add #dev #w mentions=@ann,U9 /ping/'));
+});
+
+test("a filter that merely contains an = sign stays a filter; an empty or repeated audience is help", () => {
+  expect(parseCall('sub add #dev #w a=b')).toEqual({ method: 'sub.add', channel: '#dev', target: '#w', filter: 'a=b' });
+  expect(parseCall('sub add #dev #w mentions=U9 key=value rest')).toEqual({ method: 'sub.add', channel: '#dev', target: '#w', mentions: ['U9'], filter: 'key=value rest' });
+  for (const bad of ['sub add #dev #w mentions=', 'sub add #dev #w thread-reply=', 'sub add #dev #w mentions=U1,', 'sub add #dev #w mentions=U1 mentions=U2']) expect(parseCall(bad).method).toBe('help');
+  for (const sel of [[1], [''], ['U1,U2'], []]) {
+    expect(parseCall(JSON.stringify({ method: 'sub.add', channel: 'C1', target: '#t@h', mentions: sel })).method).toBe('help');
+    expect(parseCall(JSON.stringify({ method: 'sub.add', channel: 'C1', target: '#t@h', thread_reply: sel })).method).toBe('help');
+  }
+});
+
 
 test("unknown subscription methods do not produce operations", () => {
   for (const body of ['sub edit abc target=#other', '{"method":"sub.edit","id":"abc","target":"#other"}']) {

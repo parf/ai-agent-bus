@@ -28,6 +28,7 @@ Enable the chosen helper using its guide below. Replace example helper and targe
 | Get new log errors in my inbox | `agent-bus call '#logwatch@node.example' 'sub add #claude/oncall@node.example ERROR'` |
 | Get future invoices into a queue | `agent-bus call '#imap/work@node.example' 'sub add invoices@node.example /invoice/i'` |
 | Forward Slack errors to my session | `agent-bus call '#slack@node.example' 'sub add #alerts #claude/main@node.example /error/i'` |
+| Forward Slack replies under a bot's thread | `agent-bus call '#slack@node.example' 'sub add #dev #claude/main@node.example thread-reply=@claude-watch'` |
 | Forward a Telegram group's errors | `agent-bus call '#telegram/ann@node.example' 'sub add #dev #claude/main@node.example /error/i'` |
 | See mine and their counts | `agent-bus call '#logwatch@node.example' 'sub list'` |
 | Stop one | `agent-bus call '#logwatch@node.example' 'sub delete <id from sub list>'` |
@@ -69,7 +70,7 @@ says. Telegram works like Slack.
 
 | Rule | [IMAP](imap.md#what-it-does) | [Logwatch](logwatch.md#what-it-does) | [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing) |
 |---|---|---|---|
-| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors before the filter |
+| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors, and `mentions=<names>` / `thread-reply=<names>` (ORed, then ANDed with `from=` and the filter), before the filter |
 | Delivery | each copy is tagged with its subscription id; the mail body is fetched once for all of them | every matching arrival is sent, repeated lines included | one copy per match |
 | Start | from the mailbox's next message at `sub add` | from now; history read at start is not sent | from now; Telegram after a restart still sends what arrived while it was down |
 | Listing | shows the first UID in place of a selector, and `from=` with its `rejected` count when set | the shared row | adds the channel, and the reason for an invalid filter |

@@ -10,7 +10,7 @@ function fixture(over: any = {}) {
   const sent: string[] = [], logs: string[] = [];
   let closed = 0;
   const subscriptions = { deliver: async (_channel: string, _author: string, _text: string, body: string) => { sent.push(JSON.parse(body).text); return { matched: 1, sent: 1, dropped: 0 }; }, close: () => { closed++; } };
-  const f = new Forwarder({ subscriptions, userName: async () => "Ada", channelName: async () => "#dev", identity: async () => ({}), posted: async () => false, log: s => logs.push(s), scrub: s => s, ...over });
+  const f = new Forwarder({ subscriptions, userName: async () => "Ada", channelName: async () => "#dev", identity: async () => ({ url: "https://t" }), posted: async () => false, log: s => logs.push(s), scrub: s => s, ...over });
   return { f, sent, logs, closed: () => closed };
 }
 
@@ -143,4 +143,99 @@ test("the start-up identity wait takes only a positive whole number; anything el
   for (const bad of ["abc", "", "-5", "0", "1.5", "1e3", " 7", "99999999999"]) {
     expect(identityGiveMs(bad)).toEqual({ error: "SLACK_AGENT_IDENTITY_GIVE_MS must be a positive whole number of milliseconds" });
   }
+});
+
+// --- T-87: mentions, thread-reply permalink, and the event-driven parent cache ---
+const { mentionedIds, permalinkOf } = await import("./forward.ts?queue-fixture");
+
+// A forwarder whose mock subscriptions behaves like a thread-reply subscription
+// on channel C1: it always consults the parents supplier and records the facts
+// and body each copy carries, plus how many times the one bounded lookup ran.
+function audienceFixture(over: any = {}) {
+  const facts: any[] = [], logs: string[] = [];
+  let replyCalls = 0;
+  const subscriptions = {
+    deliver: async (_c: string, _a: string, _t: string, body: string, _topic: string, f: any) => {
+      const parents = f?.parents ? await f.parents() : undefined;
+      facts.push({ mentioned: f?.mentioned, parents, body: JSON.parse(body) });
+      return { matched: 0, sent: 0, dropped: 0 };
+    },
+    close: () => {},
+  };
+  const replyParent = async (_c: string, _thread_ts: string) => { replyCalls++; return { user: "UPARENT" }; };
+  const f = new Forwarder({ subscriptions, userName: async () => "", channelName: async () => "#dev",
+    identity: async () => ({ botUser: "UBOT", url: "https://t" }), posted: async () => false,
+    replyParent, log: (s: string) => logs.push(s), scrub: (s: string) => s, ...over });
+  return { f, facts, logs, replyCalls: () => replyCalls };
+}
+
+test("mentionedIds reads <@U…> tokens, with or without a label, once each", () => {
+  expect(mentionedIds("hi <@U9> and <@U9|ada> and <@W7>")).toEqual(["U9", "W7"]);
+  expect(mentionedIds("no mentions here, user@example.com")).toEqual([]);
+});
+
+test("permalinkOf builds the archive link locally, with the thread query for a reply", () => {
+  expect(permalinkOf("https://t", "C1", "1700.5")).toBe("https://t/archives/C1/p17005");
+  expect(permalinkOf("https://t/", "C1", "1700.5", "1600.1")).toBe("https://t/archives/C1/p17005?thread_ts=1600.1&cid=C1");
+  expect(permalinkOf(undefined, "C1", "1700.5")).toBeUndefined();
+  expect(permalinkOf("not a url", "C1", "1700.5")).toBeUndefined();
+});
+
+test("a forwarded copy carries the message mentions and a permalink", async () => {
+  const x = audienceFixture();
+  x.f.admit(event("hi <@U9>", { ts: "1700.5" }), "e1");
+  await x.f.stop(1000);
+  expect(x.facts[0].mentioned).toEqual(["U9"]);
+  expect(x.facts[0].body.permalink).toBe("https://t/archives/C1/p17005");
+});
+
+test("a reply's copy carries thread_ts and the thread permalink", async () => {
+  const x = audienceFixture();
+  x.f.admit(event("re", { ts: "1700.9", thread_ts: "1600.1", parent_user_id: "UPAR" }), "e1");
+  await x.f.stop(1000);
+  expect(x.facts[0].body.thread_ts).toBe("1600.1");
+  expect(x.facts[0].body.permalink).toBe("https://t/archives/C1/p17009?thread_ts=1600.1&cid=C1");
+});
+
+test("the workspace URL being unknown drops the permalink and is logged once", async () => {
+  const x = audienceFixture({ identity: async () => ({ botUser: "UBOT" }) });
+  x.f.admit(event("a", { ts: "1.1" }), "e1"); x.f.admit(event("b", { ts: "2.2" }), "e2");
+  await x.f.stop(1000);
+  expect(x.facts.every(f => f.body.permalink === undefined)).toBe(true);
+  expect(x.logs.filter(l => l.includes("workspace URL is unknown"))).toHaveLength(1);
+});
+
+test("event-driven parent: parent_user_id needs no lookup", async () => {
+  const x = audienceFixture();
+  x.f.admit(event("re", { ts: "r1", thread_ts: "t1", parent_user_id: "UPAR" }), "e1");
+  await x.f.stop(1000);
+  expect(x.facts[0].parents).toEqual(["UPAR"]);
+  expect(x.replyCalls()).toBe(0);
+});
+
+test("event-driven parent: a reply after a seen root needs no lookup", async () => {
+  const x = audienceFixture();
+  x.f.admit(event("root", { ts: "t1", user: "UROOT" }), "root"); // recorded by ts as it is seen
+  x.f.admit(event("re", { ts: "r1", thread_ts: "t1" }), "re");
+  await x.f.stop(1000);
+  expect(x.facts.find(f => f.body.ts === "r1").parents).toEqual(["UROOT"]);
+  expect(x.replyCalls()).toBe(0);
+});
+
+test("event-driven parent: an unseen thread is looked up exactly once, then cached", async () => {
+  const x = audienceFixture();
+  x.f.admit(event("re1", { ts: "r1", thread_ts: "t9" }), "re1");
+  x.f.admit(event("re2", { ts: "r2", thread_ts: "t9" }), "re2");
+  await x.f.stop(1000);
+  expect(x.replyCalls()).toBe(1);
+  expect(x.facts.map(f => f.parents)).toEqual([["UPARENT"], ["UPARENT"]]);
+});
+
+test("event-driven parent: a lookup failure is counted and logged, and forwards no parent", async () => {
+  const x = audienceFixture({ replyParent: async () => undefined });
+  x.f.admit(event("re", { ts: "r1", thread_ts: "t9" }), "re");
+  await x.f.stop(1000);
+  expect(x.facts[0].parents).toBeUndefined(); // the supplier signals failure; the engine coalesces to [] (audience.test)
+  expect(x.f.parentFailures).toBe(1);
+  expect(x.logs.filter(l => l.includes("could not be read"))).toHaveLength(1);
 });

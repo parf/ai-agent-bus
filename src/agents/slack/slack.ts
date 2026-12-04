@@ -36,6 +36,8 @@ const bus = Bus.connect({ expectName: name });
 const subscriptions = new ChatSubscriptions(new ChatPort(bus, name), {
   resolve: eventChannelId,
   warning: (code, id) => console.error(`slack: subscription ${id ?? "store"}: ${code}`),
+  // Slack delivers both audience facts (mentioned ids and thread-parent authors).
+  selectors: { mentions: true, thread_reply: true },
 });
 const help = describe(name, false);
 const helpFor = (e: Message) => describe(name, mayChangeSubscriptions(e, name));
@@ -235,6 +237,33 @@ async function resolveAuthors(ctx: Ctx, names: string[]): Promise<{ ids: string[
   return { ids };
 }
 
+/** Every id a mentions= or thread-reply= name may appear as in a Slack fact:
+ *  a user's user id, and a bot's user id AND its bot id. A mention token carries
+ *  the user id; a bot-posted thread parent may carry only the bot id, so both
+ *  are stored and either one matches. Checked at save, like from=. */
+async function resolveMentionables(ctx: Ctx, names: string[]): Promise<{ ids: string[] } | { error: string }> {
+  const ids: string[] = [];
+  for (const who of names) {
+    const got: string[] = [];
+    const add = (id: unknown) => { if (typeof id === "string" && /^[BUW][A-Z0-9]+$/.test(id) && !got.includes(id)) got.push(id); };
+    if (/^B[A-Z0-9]+$/.test(who)) {
+      const one: any = await web(ctx, "read", "bots.info", { bot: who });
+      if (one.ok !== true || one.bot?.id !== who || one.bot.deleted) return { error: `${who}: ${one.error ?? "no such bot"}` };
+      add(one.bot.id); add(one.bot.user_id);
+    } else {
+      const resolved = await resolveUser(ctx, who);
+      if ("error" in resolved) return resolved;
+      const one: any = await web(ctx, "read", "users.info", { user: resolved.id });
+      if (one.ok !== true || one.user?.id !== resolved.id || one.user.deleted) return { error: `${who}: ${one.error ?? "no such user"}` };
+      add(one.user.id);
+      if (one.user.is_bot) add(one.user.profile?.bot_id);
+    }
+    if (got.length === 0) return { error: `${who}: no author ID` };
+    for (const id of got) if (!ids.includes(id)) ids.push(id);
+  }
+  return { ids };
+}
+
 type Line = { ts: string; user?: string; user_name?: string; text?: string; thread_ts?: string };
 // A bot's post has no user: it is shown by the name it posted under, else its bot id.
 const authorOf = (m: any): string | undefined => [m.user, m.username, m.bot_id].find(v => typeof v === "string" && v !== "");
@@ -393,7 +422,11 @@ async function run(ctx: Ctx, e: Message, call: Call): Promise<Result> {
     case "sub.add": {
       const authors = call.from_users === undefined ? undefined : await resolveAuthors(ctx, call.from_users);
       if (authors && "error" in authors) return fail(authors.error);
-      const row = await subscriptions.add(e, call.channel, call.target, call.filter, authors?.ids);
+      const mentions = call.mentions === undefined ? undefined : await resolveMentionables(ctx, call.mentions);
+      if (mentions && "error" in mentions) return fail(mentions.error);
+      const threads = call.thread_reply === undefined ? undefined : await resolveMentionables(ctx, call.thread_reply);
+      if (threads && "error" in threads) return fail(threads.error);
+      const row = await subscriptions.add(e, call.channel, call.target, call.filter, authors?.ids, mentions?.ids, threads?.ids);
       return ok(JSON.stringify({ id: row.id }), { id: row.id });
     }
     case "sub.delete":
@@ -498,6 +531,17 @@ const forwarder = new Forwarder({
   },
   identity: () => ensureIdentity(),
   identityRetryable: () => identityEventRetryable,
+  // One bounded lookup for a thread this agent never saw a root for; its result
+  // is cached by the forwarder. The parent is messages[0] and its ts must be
+  // the thread's. No history or replies polling anywhere.
+  async replyParent(channel, thread_ts) {
+    try {
+      const page: any = await web(await eventCtx(), "read", "conversations.replies", { channel, ts: thread_ts, limit: 1 });
+      const m = page?.ok === true && Array.isArray(page.messages) ? page.messages[0] : undefined;
+      if (!m || String(m.ts) !== thread_ts) return undefined;
+      return { user: typeof m.user === "string" ? m.user : undefined, bot_id: typeof m.bot_id === "string" ? m.bot_id : undefined };
+    } catch { return undefined; }
+  },
   posted: (channel, ts) => posted.mine(channel, ts),
   log: line => console.error(`slack: ${scrubKnown(line)}`),
   scrub: text => scrubKnown(text),
@@ -566,7 +610,7 @@ async function ensureIdentity(): Promise<Identity | undefined> {
     const again = http === 429 || (http !== undefined && http >= 500) || ((http === undefined || http < 300) && transientSlack.test(code));
     return lost(again ? "slack-transient" : "refused", code || (http !== undefined ? `HTTP ${http}` : "Slack's answer had no user id"));
   }
-  identity = { botUser: me.user_id, botId: me.bot_id, appId: me.app_id };
+  identity = { botUser: me.user_id, botId: me.bot_id, appId: me.app_id, url: typeof me.url === "string" ? me.url : undefined };
   identityFor = ctx.key;
   return identity;
 }

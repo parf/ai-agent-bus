@@ -44,7 +44,7 @@ test("human help groups arguments and uses actual text syntax", () => {
   const text = describe("#fixture@t", true, "help", false);
   expect(text.match(/Slack #channel, channel ID or user email for a DM/g)).toHaveLength(1);
   expect(text).toContain("post <channel> <text...>:");
-  expect(text).toContain("sub add <channel> <target> [from=user,…] [filter]:");
+  expect(text).toContain("sub add <channel> <target> [from=user,…] [mentions=user,…] [thread-reply=user,…] [filter]:");
   expect(text).not.toContain("[thread_ts]");
   expect(text).not.toContain("[member_only]");
   expect(text).not.toContain("\nhelp:");

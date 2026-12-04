@@ -5,6 +5,54 @@ import { SendUncertain } from "../shared/router.ts";
 const queueMax = Number(process.env.SLACK_AGENT_QUEUE ?? "1000");
 const dedupMax = 1000;
 const forwardedSubtypes = new Set([undefined, "thread_broadcast", "bot_message"]);
+
+/** The user ids a message @mentions: the `<@U…>` (and `<@U…|label>`) tokens in
+ *  its text, in order, once each. A bot is mentioned by its user id, so a
+ *  foreign app's bot is covered without any lookup. */
+const MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
+export function mentionedIds(text: string): string[] {
+  const ids: string[] = [];
+  for (const [, id] of text.matchAll(MENTION)) if (id && !ids.includes(id)) ids.push(id);
+  return ids;
+}
+
+/** A message's Slack permalink, built locally from the workspace URL learned at
+ *  identity (auth.test): `<url>archives/<channel>/p<ts without the dot>`, plus
+ *  the thread query for a reply. undefined when the URL is not a web URL. */
+export function permalinkOf(url: string | undefined, channel: string, ts: string, parent?: string): string | undefined {
+  if (typeof url !== "string" || !/^https?:\/\//.test(url) || !channel || !ts) return undefined;
+  const base = (url.endsWith("/") ? url : url + "/") + `archives/${channel}/p${ts.replace(".", "")}`;
+  return parent ? `${base}?thread_ts=${encodeURIComponent(parent)}&cid=${encodeURIComponent(channel)}` : base;
+}
+
+/** Thread-parent authors by channel+thread_ts, filled from every root message
+ *  the agent sees and from at most one lookup per unseen thread: a bounded map
+ *  with expiry, so no history or replies polling is ever needed. */
+export class ParentCache {
+  private at = new Map<string, { ids: string[]; when: number }>();
+  constructor(private readonly keepMs = 10 * 60_000, private readonly most = 2000) {}
+  /** Record the author ids (user and/or bot) of the message at this ts. */
+  record(channel: string, ts: string, user?: string, bot_id?: string): string[] {
+    const ids = [user, bot_id].filter((x): x is string => typeof x === "string" && x !== "");
+    if (!ts) return ids;
+    const k = `${channel} ${ts}`;
+    this.at.delete(k);
+    this.at.set(k, { ids, when: Date.now() });
+    const old = Date.now() - this.keepMs;
+    for (const [key, v] of this.at) {
+      if (this.at.size <= this.most && v.when >= old) break;
+      this.at.delete(key);
+    }
+    return ids;
+  }
+  /** The recorded parent authors for a thread, or undefined when unseen/expired. */
+  get(channel: string, thread_ts: string): string[] | undefined {
+    const hit = this.at.get(`${channel} ${thread_ts}`);
+    if (!hit) return undefined;
+    if (Date.now() - hit.when > this.keepMs) { this.at.delete(`${channel} ${thread_ts}`); return undefined; }
+    return hit.ids;
+  }
+}
 /** How long start-up asks Slack who the agent is: 20 s. SLACK_AGENT_IDENTITY_GIVE_MS is a hook for
  *  the tests, not a setting (and not in the user docs): unset is the default, anything but a
  *  positive whole number of milliseconds is an `error` and the agent refuses to start. */
@@ -24,13 +72,18 @@ export function identityRetry(cause: IdentityFailure): { atStart: boolean; perEv
     default: return { atStart: false, perEvent: false };
   }
 }
-export type Identity = { botUser?: string; botId?: string; appId?: string };
+export type Identity = { botUser?: string; botId?: string; appId?: string; url?: string };
 export type ForwardDeps = {
   route?(event: any, identity: Identity): Promise<void | false>;
   subscriptions: Pick<ChatSubscriptions, "deliver" | "close">;
   userName(id: string): Promise<string>;
   channelName(id: string): Promise<string>;
   identity(): Promise<Identity | undefined>;
+  /** The author ids of a thread's parent, by one bounded conversations.replies
+   *  lookup, only for a thread this agent never saw a root for. undefined on any
+   *  failure, rate limit, or a first message whose ts is not the parent's.
+   *  Absent where no thread-reply subscription needs it. */
+  replyParent?(channel: string, thread_ts: string): Promise<{ user?: string; bot_id?: string } | undefined>;
   /** Whether the failure of the last identity() is worth asking again after a wait: false after a
    *  definitive refusal such as a bad token. Absent means yes. */
   identityRetryable?(): boolean;
@@ -47,6 +100,11 @@ export class Forwarder {
   private pumping: Promise<void> | undefined;
   private stopping = false;
   dropped = 0;
+  /** A thread parent could not be learned this many times: each is a reply not
+   *  forwarded by thread-reply=, counted and logged, never guessed. */
+  parentFailures = 0;
+  private readonly parents = new ParentCache();
+  private loggedNoUrl = false;
   constructor(private readonly deps: ForwardDeps) {}
   /** Take one event from the socket: dedup, queue, and let the pump run. */
   admit(event: any, eventId: string): void {
@@ -98,8 +156,14 @@ export class Forwarder {
       return;
     }
     if (!channel) return;
+    const ts = typeof event.ts === "string" ? event.ts : "";
+    const thread_ts = typeof event.thread_ts === "string" ? event.thread_ts : "";
+    // Event-driven parent cache: record every message the agent sees (its own
+    // roots included) by channel+ts, so a later reply finds its parent's author
+    // without any lookup. Done before the self-echo and routing skips.
+    this.parents.record(channel, ts, typeof event.user === "string" ? event.user : undefined, typeof event.bot_id === "string" ? event.bot_id : undefined);
     const bots = (me.botUser && event.user === me.botUser) || (me.botId && event.bot_id === me.botId) || (me.appId && event.app_id === me.appId);
-    if (bots && (await this.deps.posted(channel, typeof event.ts === "string" ? event.ts : ""))) return;
+    if (bots && (await this.deps.posted(channel, ts))) return;
     if (this.deps.route) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try { if (await this.deps.route(event, me) === false) return; break; }
@@ -118,14 +182,42 @@ export class Forwarder {
     }
     const text = typeof event.text === "string" ? event.text : "";
     const who = typeof event.user === "string" ? await this.deps.userName(event.user) : "";
+    const isReply = thread_ts !== "" && thread_ts !== ts;
+    const permalink = permalinkOf(me.url, channel, ts, isReply ? thread_ts : undefined);
+    if (!permalink && !this.loggedNoUrl) {
+      this.loggedNoUrl = true;
+      this.deps.log("forward: the workspace URL is unknown; forwarded copies carry no permalink");
+    }
     const body = JSON.stringify({
       channel, channel_name: await this.deps.channelName(channel),
       user: typeof event.user === "string" ? event.user : typeof event.bot_id === "string" ? event.bot_id : "",
       ...(who ? { user_name: who } : {}), text,
-      ts: typeof event.ts === "string" ? event.ts : "",
-      ...(typeof event.thread_ts === "string" ? { thread_ts: event.thread_ts } : {}),
+      ts,
+      ...(thread_ts !== "" ? { thread_ts } : {}),
+      ...(permalink ? { permalink } : {}),
     });
-    await this.deps.subscriptions.deliver(channel, event.bot_id ?? event.user ?? "", text, body, "slack");
+    // The parent authors are read lazily and at most once: the engine asks only
+    // when a row for this channel carries thread-reply=.
+    let parentsMemo: Promise<string[] | undefined> | undefined;
+    const parents = () => (parentsMemo ??= this.parentAuthors(event, channel, ts, thread_ts, isReply));
+    await this.deps.subscriptions.deliver(channel, event.bot_id ?? event.user ?? "", text, body, "slack", { mentioned: mentionedIds(text), parents });
+  }
+  /** The thread parent's author ids: parent_user_id first, then the cache of
+   *  roots seen, then at most one lookup for a never-seen thread. undefined
+   *  (counted, logged) when it cannot be learned; [] when not a reply. */
+  private async parentAuthors(event: any, channel: string, ts: string, thread_ts: string, isReply: boolean): Promise<string[] | undefined> {
+    if (!isReply) return [];
+    if (typeof event.parent_user_id === "string" && event.parent_user_id) return [event.parent_user_id];
+    const cached = this.parents.get(channel, thread_ts);
+    if (cached) return cached;
+    if (!this.deps.replyParent) return undefined;
+    const parent = await this.deps.replyParent(channel, thread_ts).catch(() => undefined);
+    if (!parent) {
+      this.parentFailures++;
+      this.deps.log(`forward: thread-reply: the parent of ${channel}:${thread_ts} could not be read; not forwarded (${this.parentFailures} so far)`);
+      return undefined;
+    }
+    return this.parents.record(channel, thread_ts, parent.user, parent.bot_id);
   }
   async stop(drainMs = 5000): Promise<void> {
     this.stopping = true;

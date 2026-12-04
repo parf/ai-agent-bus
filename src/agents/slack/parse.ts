@@ -13,7 +13,7 @@ export type Call =
   | { method: "post"; channel: string; text: string; thread_ts?: string; username?: string; icon?: string }
   | { method: "read"; channel: string; limit: number }
   | { method: "sub.list" }
-  | { method: "sub.add"; channel: string; target: string; filter?: string; from_users?: string[] }
+  | { method: "sub.add"; channel: string; target: string; filter?: string; from_users?: string[]; mentions?: string[]; thread_reply?: string[] }
   | { method: "sub.delete"; id: string }
   | { method: "channels"; filter?: string; member_only?: boolean }
   | { method: "users"; filter?: string }
@@ -51,7 +51,7 @@ export const KEYS: Record<string, string[]> = {
   help: [], whoami: [], refused: [], "sub.list": [],
   post: ["channel", "text", "thread_ts", "username", "icon"],
   read: ["channel", "limit"],
-  "sub.add": ["channel", "target", "filter", "from_users"],
+  "sub.add": ["channel", "target", "filter", "from_users", "mentions", "thread_reply"],
   "sub.delete": ["id"],
   channels: ["filter", "member_only"],
   users: ["filter"],
@@ -79,6 +79,8 @@ function fromJSON(body: string): Call {
   const limit = (k: string): Field<number> => (!has(k) ? undefined : Number.isSafeInteger(p[k]) && p[k] >= 1 && p[k] <= maxLimit ? p[k] : BAD);
   const filter = (k: string): Field<string> => (!has(k) ? undefined : typeof p[k] === "string" ? p[k] : BAD);
   const authors = (): Field<string[]> => !has("from_users") ? undefined : Array.isArray(p.from_users) && p.from_users.every((v: unknown) => typeof v === "string" && /^[^\s,]+$/.test(v)) ? p.from_users : BAD;
+  // mentions/thread_reply name an audience; an empty list is no restriction, so it is rejected, never ignored.
+  const audience = (k: string): Field<string[]> => !has(k) ? undefined : Array.isArray(p[k]) && p[k].length >= 1 && p[k].every((v: unknown) => typeof v === "string" && /^[^\s,]+$/.test(v)) ? p[k] : BAD;
   const need = <T,>(v: Field<T>): v is T => v !== undefined && v !== BAD;
   const fine = (...vs: Field<unknown>[]) => vs.every(v => v !== BAD);
   const m = p.method;
@@ -104,9 +106,9 @@ function fromJSON(body: string): Call {
       return { method: m, channel: c, limit: (l as number | undefined) ?? 20 };
     }
     case "sub.add": {
-      const [c, t, f, a] = [str("channel"), str("target"), filter("filter"), authors()];
-      if (!need(c) || !need(t) || !fine(f, a)) return helpCall;
-      return { method: m, channel: c, target: t, ...(a !== undefined ? { from_users: a as string[] } : {}), ...(f !== undefined && f !== "" ? { filter: f as string } : {}) };
+      const [c, t, f, a, mn, tr] = [str("channel"), str("target"), filter("filter"), authors(), audience("mentions"), audience("thread_reply")];
+      if (!need(c) || !need(t) || !fine(f, a, mn, tr)) return helpCall;
+      return { method: m, channel: c, target: t, ...(a !== undefined ? { from_users: a as string[] } : {}), ...(mn !== undefined ? { mentions: mn as string[] } : {}), ...(tr !== undefined ? { thread_reply: tr as string[] } : {}), ...(f !== undefined && f !== "" ? { filter: f as string } : {}) };
     }
     case "sub.delete": {
       const id = str("id");
@@ -178,11 +180,26 @@ function fromText(body: string): Call {
       case "add": {
         const [channel, target] = [word(2), word(3)];
         if (!channel || !target) return helpCall;
-        const from = word(4)?.startsWith("from=") ? word(4)!.slice(5) : undefined;
-        const from_users = from === undefined ? undefined : from === "" ? [] : from.split(",");
-        if (from_users?.some(v => !v)) return helpCall;
-        const filter = tail(from === undefined ? 4 : 5);
-        return { method: "sub.add", channel, target, ...(from_users !== undefined ? { from_users } : {}), ...(filter !== "" ? { filter } : {}) };
+        // from=, mentions= and thread-reply= are leading selector tokens, in any
+        // order, each at most once; the filter is everything from the first token
+        // that is none of them. An empty mentions=/thread-reply= is no selector.
+        let from_users: string[] | undefined, mentions: string[] | undefined, thread_reply: string[] | undefined, i = 4;
+        const list = (v: string): string[] | undefined => v === "" || v.split(",").some(x => !x) ? undefined : v.split(",");
+        for (; i < n; i++) {
+          const w = word(i)!;
+          if (w.startsWith("from=")) {
+            if (from_users !== undefined) return helpCall;
+            const v = w.slice(5);
+            from_users = v === "" ? [] : v.split(",");
+            if (from_users.some(x => !x)) return helpCall;
+          } else if (w.startsWith("mentions=")) {
+            if (mentions !== undefined || !(mentions = list(w.slice(9)))) return helpCall;
+          } else if (w.startsWith("thread-reply=")) {
+            if (thread_reply !== undefined || !(thread_reply = list(w.slice(13)))) return helpCall;
+          } else break;
+        }
+        const filter = tail(i);
+        return { method: "sub.add", channel, target, ...(from_users !== undefined ? { from_users } : {}), ...(mentions !== undefined ? { mentions } : {}), ...(thread_reply !== undefined ? { thread_reply } : {}), ...(filter !== "" ? { filter } : {}) };
       }
       case "delete":
         return n === 3 ? { method: "sub.delete", id: word(2)! } : helpCall;
