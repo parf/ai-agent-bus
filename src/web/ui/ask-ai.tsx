@@ -1,29 +1,31 @@
-import { h } from "../jsx.ts";
-import { Icon } from "./kit.tsx";
+import { h, Fragment } from "../jsx.ts";
+import { Help, Icon } from "./kit.tsx";
 
 export const AskAIButton = () => <button type="button" class="btn btn-primary ask-ai-open" data-ask-ai-open
   aria-haspopup="dialog" aria-controls="ask-ai" title="Ask AI (a)"><Icon name="sparkles" />Ask AI</button>;
 
-// One scrolling thread with the question box under it. The help is the
-// thread's first message and scrolls away with it; (i) brings it back.
+// The command that starts or joins the person's own session in a terminal.
+const ATTACH = "agent-bus cli";
+
+// One scrolling thread with the question box under it. The help is the web
+// face's own help button: its popup holds the examples and the terminal line.
 export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelledby="ask-ai-title">
   <div class="ask-ai-heading">
     <h2 id="ask-ai-title">Ask AI</h2>
     <div class="ask-ai-heading-buttons">
-      <button type="button" class="icon-btn" data-ask-ai-help aria-label="Show help and examples" title="Help and examples">(i)</button>
+      <Help id="ask-ai-help" label="Help and examples" title="Ask AI" items={[
+        "I act as you on the bus: I can look, explain this page and make changes for you.",
+        <>Try: <em>List my agents.</em> <em>Why is this agent stopped?</em> <em>Configure Telegram for me.</em></>,
+        <>Start or join this session in a terminal on the runner host: <span class="name-copy"><code>{ATTACH}</code><button type="button"
+          class="copy-btn" data-copy={ATTACH} aria-label="Copy the terminal command"><Icon name="copy" /></button></span></>,
+        <button type="button" class="btn btn-ghost" data-ask-ai-control="compact" hidden>Compact</button>,
+      ]} />
       <form method="dialog">
         <button type="submit" class="icon-btn" aria-label="Close Ask AI" title="Close (Esc)"><Icon name="x" /></button>
       </form>
     </div>
   </div>
   <div class="ask-ai-messages" data-ask-ai-messages>
-    <section class="ask-ai-msg agent ask-ai-help" data-ask-ai-help-message>
-      <div class="ask-ai-msg-head">Ask AI</div>
-      <p>I act as you on the bus: I can look, explain this page and make changes for you.</p>
-      <ul><li>List my agents.</li><li>Why is this agent stopped?</li><li>Configure Telegram for me.</li></ul>
-      <p>Start or join this session in a terminal on the runner host: <code>agent-bus cli</code></p>
-      <button type="button" class="btn btn-ghost" data-ask-ai-control="compact" hidden>Compact</button>
-    </section>
     <div class="ask-ai-thread" data-ask-ai-thread aria-live="polite"></div>
   </div>
   <p class="ask-ai-status" data-ask-ai-health hidden></p>

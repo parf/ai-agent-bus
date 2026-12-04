@@ -136,26 +136,26 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
   expect(sent).toHaveLength(0);
 });
 
-test("the panel is one thread: the help and its terminal line are the first message, and the question box is under it", async () => {
+test("the panel is one thread, and its help is the web face's own help popup with the examples and the copyable terminal line", async () => {
   const page = await (await request("/", ALICE)).text();
   const panel = page.slice(page.indexOf('<dialog id="ask-ai"'), page.indexOf("</dialog>", page.indexOf('<dialog id="ask-ai"')));
   const at = (mark: string) => { const i = panel.indexOf(mark); expect(i, mark).toBeGreaterThan(-1); return i; };
-  // The help scrolls with the thread: it sits inside the scrolling area, ahead of the questions.
-  expect(at("data-ask-ai-messages")).toBeLessThan(at("data-ask-ai-help-message"));
-  expect(at("data-ask-ai-help-message")).toBeLessThan(at("List my agents."));
-  expect(at("List my agents.")).toBeLessThan(at("data-ask-ai-thread"));
-  // The terminal line is part of the help, so it shows in every session state, not only with a ready form.
-  expect(at("<code>agent-bus cli</code>")).toBeGreaterThan(at("data-ask-ai-help-message"));
-  expect(at("<code>agent-bus cli</code>")).toBeLessThan(at("data-ask-ai-thread"));
-  expect(panel.match(/agent-bus cli/g)).toHaveLength(1);
-  // agent-bus cli starts the session too, so the line holds before one exists and after a failure.
-  expect(panel).toContain("Start or join this session in a terminal on the runner host: <code>agent-bus cli</code>");
+  // The same help button as every other page: it opens the popup by its id, with no script of the panel's own.
+  expect(panel).toMatch(/<button[^>]*class="help-button"[^>]*popovertarget="ask-ai-help"/);
+  expect(panel).toMatch(/<div popover[^>]*id="ask-ai-help"[^>]*class="context-help"/);
+  const popup = panel.slice(at('id="ask-ai-help"'), at("data-ask-ai-messages"));
+  for (const example of ["List my agents.", "Why is this agent stopped?", "Configure Telegram for me."]) expect(popup).toContain(example);
+  // agent-bus cli starts the session too, so the line holds before one exists and after a failure; its button copies it.
+  expect(popup).toContain("Start or join this session in a terminal on the runner host:");
+  expect(popup).toMatch(/<code>agent-bus cli<\/code><button[^>]*class="copy-btn"[^>]*data-copy="agent-bus cli"/);
+  // Nothing of the help is inline in the thread any more.
+  const threadArea = panel.slice(at("data-ask-ai-messages"), at("data-ask-ai-form"));
+  for (const gone of ["List my agents.", "agent-bus cli", "data-ask-ai-help-message"]) expect(threadArea).not.toContain(gone);
   // The question box closes the panel and is never hidden; it starts disabled until the session is ready.
   expect(at("data-ask-ai-thread")).toBeLessThan(at("data-ask-ai-form"));
   expect(panel).toMatch(/<form[^>]*data-ask-ai-form[^>]*>/);
   expect(panel.match(/<form[^>]*data-ask-ai-form[^>]*>/)![0]).not.toContain("hidden");
   expect(panel).toMatch(/<textarea[^>]*disabled/);
-  expect(at("data-ask-ai-help ")).toBeLessThan(at("data-ask-ai-messages"));
   for (const gone of ["Recent questions", "New conversation", "data-ask-ai-audit"]) expect(panel).not.toContain(gone);
   // Start again and Compact start hidden; the session state shows them.
   for (const control of ["reset", "compact"]) expect(panel).toMatch(new RegExp(`<button[^>]*data-ask-ai-control="${control}"[^>]*hidden`));

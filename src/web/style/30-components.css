@@ -111,6 +111,7 @@ dl.pairs dd { margin: 0; overflow-wrap: anywhere; }
 .context-help { max-width: min(460px, 92vw); margin: auto; padding: 1.2rem 1.35rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); box-shadow: var(--shadow-lg); }
 .context-help::backdrop { background: rgba(0, 0, 0, .35); backdrop-filter: blur(2px); }
 .context-help h2 { margin-bottom: .6rem; }
+.context-help li:has(> [hidden]:only-child) { display: none; }
 .context-help ul { margin: 0; padding-left: 1.1rem; color: var(--text-2); display: grid; gap: .4rem; }
 
 /* tabs, segmented, chips */

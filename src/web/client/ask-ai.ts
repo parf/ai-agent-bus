@@ -34,7 +34,6 @@ export function initAskAI() {
   const controlButtons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-ask-ai-control]")];
   const messages = dialog.querySelector<HTMLElement>("[data-ask-ai-messages]");
   const thread = dialog.querySelector<HTMLElement>("[data-ask-ai-thread]");
-  const help = dialog.querySelector<HTMLElement>("[data-ask-ai-help-message]");
   const streamStatus = dialog.querySelector<HTMLElement>("[data-ask-ai-stream-status]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
@@ -100,7 +99,6 @@ export function initAskAI() {
       }
     }, readiness.signal);
   }
-  dialog.querySelector("[data-ask-ai-help]")?.addEventListener("click", () => help?.scrollIntoView({ block: "start" }));
   button.addEventListener("click", () => {
     // The `a` key clicks this button, also while the panel is open.
     if (dialog.open) return;
