@@ -164,6 +164,8 @@ export function initAskAI() {
       const response = await post({ action: "jobs" }, signal);
       const snapshot = response.ok ? await response.json() as Reply : undefined;
       if (signal.aborted) return;
+      // This Web Face answers the jobs read with 200, or 401 and 403 with a message. A 404 comes only from a Web Face
+      // that has no Ask AI route, where no saved job can still exist: it reads as an empty list.
       if (response.status !== 404 && (snapshot?.state !== "jobs" || !Array.isArray(snapshot.jobs))) {
         reportJobs(snapshot?.message ?? "Ask AI job updates are unavailable. Reopen Ask AI to check again.");
         return;
