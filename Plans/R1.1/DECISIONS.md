@@ -17,7 +17,6 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RBK1 on macOS refuses by name without `age`; no new dependency | [macOS](FUTURE.md#runner-backups-on-macos-need-age) | `#ab-lead1` (interim dir), 2026-12-02 |
 | Scope | [definition](README.md#scope) | D69 |
 | R1.1 narrowed to four items on 2026-12-02 | [R1.2 decisions](../R1.2/DECISIONS.md#recorded-decisions) | Owner, 2026-12-02 |
-| RD194 macOS Ask AI confinement and S5 scope (Q424, Q435) | [Session confinement](ai-setup.md#session-confinement), [S5 macOS session](ai-setup.md#s5-macos-session) | Owner, 2026-12-02, revised 2026-12-03. [Earlier row](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
 | RD195 Ask AI progress sends whole previews (Q426) | [Ask AI job progress](streaming.md#ask-ai-job-progress) | Owner, 2026-12-02 |
 | RD197 R1.1 adds Telegram inline buttons | [Buttons](../../docs/agents/telegram.md#buttons) | Owner, 2026-12-02 |
 | RD198 macOS Ask AI requires tmux (Q433) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-02 |
@@ -40,6 +39,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD225 Ask AI issues no token: credential issue is denied, its CLI `token` too; replaces RD221 | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | #ab-dir, 2026-12-03, on W2C's finding that the Owner's `/token` skips ownership checks. [RD221](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
 | RD226 Ask AI sends no message: call, send, reply, publish and sending schedules are denied, the command given instead (Q457) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03, via #ab-dir: a message can make the person's runner stop, disable or delete its agents |
 | RD223 Ask AI answers render as sanitized markdown (Q454) | [Ask AI as a Q&A chat](QUESTIONS.md#Q454) | Owner, 2026-12-03 |
+| RD224 Ask AI runs the person's own Claude Code through the bundled launcher, as that person, on Linux and macOS; replaces RD194 (T-78) | [How a session is started](../../docs/user/ask-ai.md#how-a-session-is-started), [owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli) | Owner, 2026-12-03. [RD194](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
 
 ## Open
 

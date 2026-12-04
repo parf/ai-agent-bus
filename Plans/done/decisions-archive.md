@@ -138,7 +138,8 @@ History only; these rows are never a current contract. See [current decisions](.
 
 | Decision topic | Substance | Why |
 |---|---|---|
-| RD194 macOS Ask AI runs as the user's ordinary process (Q424) | The panel and CLI warn before starting the unconfined session. [Earlier context](../R1.1/resolved.md#Q435) | Owner, 2026-12-02. The owner removed the warning on 2026-12-03 in Q435. See [revised RD194](../R1.1/DECISIONS.md#recorded-decisions). |
+| RD194 macOS Ask AI runs as the user's ordinary process (Q424) | The panel and CLI warn before starting the unconfined session. [Earlier context](../R1.1/resolved.md#Q435) | Owner, 2026-12-02. The owner removed the warning on 2026-12-03 in Q435. The revised row follows. |
+| RD194 macOS Ask AI confinement and S5 scope (Q424, Q435) | [Session confinement](../R1.1/ai-setup.md#session-confinement), [S5 macOS session](../R1.1/ai-setup.md#s5-macos-session), both history | Owner, 2026-12-02, revised 2026-12-03; replaced the same day by [RD224](../R1.1/DECISIONS.md#recorded-decisions), when T-78 removed the dedicated profile and the sandbox. |
 | RD221 Ask AI may issue a token for an owned agent (Q456) | [Q456](../R1.1/QUESTIONS.md#Q456) | Owner, 2026-12-03; replaced the same day by [RD225](../R1.1/DECISIONS.md#recorded-decisions): the Owner's `/token` checks no ownership, so the tool could issue any principal's bearer. |
 | A web-face edit carries no client IP in MVP; forwarding the visitor's IP is R1.1 work (Q128) | [constitution § logs](../../docs/constitution.md#logs) | 2026-09-30 owner agreement |
 | The web face gets TLS through its own copy of the node's certificate and a setup drop-in (0.8.62) | [setup § TLS](../../docs/administration.md#tls), [the web face](../../docs/08-processes.md#the-web-face) | 2026-09-29; neither account reads the other's key |
