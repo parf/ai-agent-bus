@@ -34,7 +34,13 @@ func newDarwinUpgradeFixture(t *testing.T) *darwinUpgradeFixture {
 
 func darwinUpgradeFixtureWithVersion(t *testing.T, installedVersion string) *darwinUpgradeFixture {
 	t.Helper()
-	root, _ := withInstallPaths(t)
+	root, bin := withInstallPaths(t)
+	if err := os.Chmod(filepath.Dir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	base := filepath.Dir(root)
 	l := darwinLayout{
 		home: filepath.Join(base, "state", "daemon"), account: "_agentbusd",
@@ -44,6 +50,9 @@ func darwinUpgradeFixtureWithVersion(t *testing.T, installedVersion string) *dar
 	f := &darwinUpgradeFixture{t: t, layout: l, loaded: map[int]bool{501: true, 502: true}}
 	var err error
 	oldTree := fixtureBundleVersion(t, installedVersion, "old")
+	if err := os.Chmod(oldTree, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.old, err = checkBundleVersion(oldTree, "")
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +161,12 @@ func (f *darwinUpgradeFixture) runnerControl(u userRunner) launchdControl {
 
 func (f *darwinUpgradeFixture) ops() darwinUpgradeOps {
 	return darwinUpgradeOps{
-		launchd: f.daemonControl,
+		protectedParents: func(path string) error {
+			return rootOwnedChain(path, filepath.Dir(installRoot), uint32(os.Geteuid()))
+		},
+		daemonUID:     func(string) (uint32, error) { return uint32(os.Geteuid()), nil },
+		exchangeState: exchangeDarwinUpgradeHome,
+		launchd:       f.daemonControl,
 		loadedRunners: func() ([]darwinRunnerJob, error) {
 			var out []darwinRunnerJob
 			for _, job := range f.jobs {
@@ -264,8 +278,7 @@ func TestDarwinUpgradeFailedSelectorKeepsCurrentLink(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "select new release") {
 		t.Fatalf("failed selector returned %v", err)
 	}
-	f.assertCurrent(f.old.releaseID)
-	f.journal()
+	f.assertFinished(f.old.releaseID)
 }
 
 func TestDarwinUpgradeRollsBackAnUnhealthyNewRelease(t *testing.T) {
@@ -479,6 +492,9 @@ func TestDarwinUpgradeRefusesBeforeStoppingTheOldRelease(t *testing.T) {
 		}, false},
 		{"wrong staged manifest", "has a different manifest", func(f *darwinUpgradeFixture, _ *darwinUpgradeOps) {
 			other := fixtureBundle(f.t, "different contents, same version")
+			if err := os.Chmod(other, 0o755); err != nil {
+				f.t.Fatal(err)
+			}
 			if err := os.Rename(other, filepath.Join(installRoot, "releases", f.next.releaseID)); err != nil {
 				f.t.Fatal(err)
 			}

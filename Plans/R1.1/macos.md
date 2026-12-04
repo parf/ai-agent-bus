@@ -100,6 +100,7 @@ Each refusal comes before the daemon stops, and names the next step.
 | Too little free space for the snapshot | the space needed |
 | Any other flag with `--upgrade` or `--recover`; both together; not root | as on Linux |
 | A missing Mac prerequisite setup cannot install | fix the prerequisite named by setup |
+| A writable or redirected setup path, or an executable whose owner or mode is unsafe | fix the named path before upgrading. Setup runs the version probe as the daemon account |
 | During recovery, the job no longer matches the journal digest, or the recorded snapshot is unavailable after selection | preserve the current installation and investigate the recovery marker |
 
 The same version from a different build is another release, and is accepted.
@@ -107,7 +108,7 @@ The same version from a different build is another release, and is accepted.
 ### Rollback
 
 - Runs by itself when steps 4–8 fail, and by `--recover` after an interruption. Both read the journal.
-- Order: stop any loaded desktop runners, then boot out the daemon job. If the new release was selected, record that restoration is pending, select the old release by the same rename and restore the snapshot. Verify the old daemon's version and build before clearing the journal and restarting the runners. If selection never moved, keep the old daemon's state.
+- Order: stop any loaded desktop runners, then boot out the daemon job. If the new release was selected, exchange the live daemon home with a synced copy of the snapshot in one rename. Keep the new release selected until that exchange and its directory sync succeed. A reboot before the old selector is published uses the new release, which can read either state. Once the old selector is published, it opens only the restored state. Verify the old daemon's version and build before clearing the journal and restarting the runners. If selection never moved, keep the old daemon's state.
 - `--recover` refuses when the job file no longer has the journal's hash: somebody changed the node's configuration after the upgrade began, and the file is not put back by guesswork.
 - The old release is re-checked against its manifest before it is selected.
 - A rollback that fails keeps the journal and the snapshot and says to run `--recover`.

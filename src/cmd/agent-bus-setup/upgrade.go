@@ -31,7 +31,6 @@ type upgradeJournal struct {
 	Backup     string              `json:"backup,omitempty"`
 	UnitSHA256 string              `json:"unit_sha256"`
 	MacRunners []darwinUpgradeUser `json:"mac_runners,omitempty"`
-	MacRestore bool                `json:"mac_restore_pending,omitempty"`
 }
 
 func upgradeBundle(b checkedBundle) error {

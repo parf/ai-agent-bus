@@ -575,6 +575,10 @@ func systemdSeconds(text string) (int, bool) {
 // build_info stamp.
 func programVersion(exe string) (string, string, error) {
 	out, err := exec.Command(exe, "--version").Output()
+	return decodeProgramVersion(exe, out, err)
+}
+
+func decodeProgramVersion(exe string, out []byte, err error) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("%s --version: %w", exe, err)
 	}
