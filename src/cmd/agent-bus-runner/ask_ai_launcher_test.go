@@ -839,3 +839,20 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		t.Fatalf("a Codex start asked Claude's sign-in (%v) or did not launch (%d)", asked, launched)
 	}
 }
+
+// Codex and OpenCode sessions take pushed messages from every same-owner
+// agent, so an Ask AI start acting as the person runs only on Claude for now.
+func TestAskAIRefusesCodexAndOpenCodeAndStartsClaude(t *testing.T) {
+	for _, selected := range []string{"", "claude"} {
+		if got, err := askAILauncherRuntime(selected); err != nil || got != "claude" {
+			t.Fatalf("%q: got %q, %v; want claude", selected, got, err)
+		}
+	}
+	for _, selected := range []string{"codex", "opencode"} {
+		got, err := askAILauncherRuntime(selected)
+		var refusal *askai.Prerequisite
+		if got != "" || !errors.As(err, &refusal) || refusal.Hint != "Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents." {
+			t.Fatalf("%q: got %q, %v; want the closed refusal", selected, got, err)
+		}
+	}
+}

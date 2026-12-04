@@ -37,12 +37,17 @@ var askAIStartLauncher = startLauncherAskAI
 // the runtime and, for Claude, the channel inside it.
 const askAILauncherConnect = 30 * time.Second
 
+// askAINativeClosed is the panel's answer to a Codex or OpenCode Ask AI start.
+const askAINativeClosed = "Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents."
+
 func askAILauncherRuntime(selected string) (string, error) {
 	switch selected {
 	case "", "claude":
 		return "claude", nil
 	case "codex", "opencode":
-		return selected, nil
+		// Their session agent takes pushed messages from every same-owner
+		// agent, so a session acting as the person stays closed for now.
+		return "", &askai.Prerequisite{Hint: askAINativeClosed}
 	}
 	return "", &askai.Prerequisite{Hint: "Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode."}
 }
