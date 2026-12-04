@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,6 +88,11 @@ func ClientSocketFor(hasToken bool) string {
 	dirs := []string{}
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
 		dirs = append(dirs, filepath.Join(dir, "agent-bus"))
+	}
+	if runtime.GOOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, ".agent-bus", "run"))
+		}
 	}
 	dirs = append(dirs, SystemRuntimeDir)
 	account := ""

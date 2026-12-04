@@ -39,6 +39,7 @@ Follow each link for the full behavior and limits.
 
 ### Daemon and storage
 
+- [User-local macOS installation](platforms/macos.md#install-a-user-local-node)
 - [Queue checkpoints](04-messaging.md#durability) trade per-message persistence for throughput. An unclean stop can lose recent traffic or redeliver a consumed message.
 - [Administrative changes](04-messaging.md#administrative-crash-recovery) commit before success: a crash must not silently lift an acknowledged restriction.
 - The daemon runs a fixed signature verifier, but [never user-supplied programs](08-processes.md#nothing-the-daemon-runs-may-exec). Execution belongs outside the state-serving process.

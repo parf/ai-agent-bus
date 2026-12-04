@@ -44,7 +44,7 @@ func TestCurrentReleaseRejectsTargetsOutsideReleaseDirectory(t *testing.T) {
 	if err := os.Symlink("../elsewhere", filepath.Join(root, "current")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := currentReleaseID(); err == nil || !strings.Contains(err.Error(), "unsafe") {
+	if _, err := systemPackage().currentReleaseID(); err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Fatalf("unsafe current target: %v", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestCurrentReleaseLinkRefusesForeignTargets(t *testing.T) {
 	if err := os.Symlink("/elsewhere", filepath.Join(root, "current")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := currentReleaseID(); err == nil {
+	if _, err := systemPackage().currentReleaseID(); err == nil {
 		t.Fatal("foreign current link accepted")
 	}
 }
@@ -192,10 +192,10 @@ func TestRollbackRefusesInvalidTargetBeforeEffects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := stageBundle(bundle); err != nil {
+			if _, err := systemPackage().stageBundle(bundle); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := selectBundle(bundle.releaseID); err != nil {
+			if _, err := systemPackage().selectBundle(bundle.releaseID); err != nil {
 				t.Fatal(err)
 			}
 			old := bundle.releaseID

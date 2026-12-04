@@ -53,7 +53,7 @@ func main() {
 		return
 	}
 	var c config
-	flag.StringVar(&c.addr, "addr", "127.0.0.1:6767", "TCP listen address, any interface; plain HTTP, so off loopback tokens and bodies cross the network unencrypted. AGENT_BUS_ADDR is the CLI's socket, never this")
+	flag.StringVar(&c.addr, "addr", "127.0.0.1:6767", "TCP listen address, any interface (empty disables TCP); plain HTTP, so off loopback tokens and bodies cross the network unencrypted. AGENT_BUS_ADDR is the CLI's socket, never this")
 	flag.StringVar(&c.sock, "socket", env("AGENT_BUS_SOCKET", api.DefaultSocket()), "unix socket path")
 	flag.StringVar(&c.owner, "owner", env("AGENT_BUS_OWNER", ""), "initial daemon owner (required; later transfers are durable)")
 	flag.StringVar(&c.db, "db", env("AGENT_BUS_DB", defaultDB()), "the SQLite database holding every durable entity, credential and queue")

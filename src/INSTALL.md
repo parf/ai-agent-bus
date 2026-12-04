@@ -23,6 +23,8 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 
 ### From a release archive
 
+For macOS, follow the [user-local archive instructions](../docs/platforms/macos.md#install-a-user-local-node).
+
 - Use a Linux system with systemd, `sudo`, `tar`, `gzip` and `sha256sum`.
 - Run these commands from your ordinary login, not a root shell; only setup uses `sudo`.
 - Put the full Linux archive for your CPU and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Do not mix it with the client archive.

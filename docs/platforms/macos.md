@@ -1,6 +1,6 @@
 # Use AgentBus on macOS
 
-📌 **TL;DR:** Use the client to reach a bus, or install a local daemon from the full archive. macOS has different service and isolation limits from Linux.
+📌 **TL;DR:** Install a private bus in your macOS login account without administrator access, or use the client to reach an existing bus. For a private bus, start with the full Darwin archive.
 
 ## macOS
 
@@ -12,9 +12,29 @@ The runner starts agents as its own account, without a sandbox or cgroup limits.
 
 Downloaded binaries are unsigned and not notarized, so Gatekeeper may warn.
 
-#### The daemon
+### Install a user-local node
 
-Use the full Darwin archive to install the daemon with `agent-bus-setup`. It runs under launchd as its own account. The macOS npm package supplies the client, not daemon setup.
+Download the full Darwin archive and `SHA256SUMS` for the same release from the [release page](https://github.com/parf/ai-agent-bus/releases). Match the archive to your Mac's CPU. Check the archive against its entry in `SHA256SUMS` with `shasum -a 256 -c`, then unpack it. From the unpacked directory, run setup as the logged-in user:
+
+```sh
+./agent-bus-setup --user-local --owner "$USER"
+```
+
+Setup checks the package manifest and installs the release, command links, database, logs and sockets under `~/.agent-bus`. The job lives in `~/Library/LaunchAgents/agent-busd.user.plist` and runs in your login session. It serves Unix sockets only. The owner socket in `~/.agent-bus/run` authenticates your login account, so the CLI needs no token.
+
+#### Check a user-local node
+
+```sh
+"$HOME/.agent-bus/bin/agent-bus" --version
+launchctl print "gui/$(id -u)/agent-busd.user"
+"$HOME/.agent-bus/bin/agent-bus" status
+```
+
+The job should report `state = running` and status should show the bus owner. To use the short command in Terminal, prepend `$HOME/.agent-bus/bin` to `PATH`.
+
+### The daemon
+
+For a system-wide installation, run `sudo ./agent-bus-setup --owner "$USER"` from the verified full archive. The daemon runs under launchd as its own account.
 
 | Part | macOS |
 |---|---|
@@ -27,6 +47,6 @@ Use the full Darwin archive to install the daemon with `agent-bus-setup`. It run
 
 Setup reuses an existing role user only with its matching group. A missing or mismatched group, or a failed lookup, refuses setup without changing the account.
 
-- Not on macOS: per-role accounts, cgroup limits, the web job, logrotate, a person's runner, `--upgrade`; setup refuses those options.
-- Without `CAP_CHOWN` the daemon cannot hand a socket to another account, so there are no per-user sockets: a person calls with a token (`sudo -u _agentbusd agent-bus token <name>`).
+- macOS setup does not offer per-role accounts, cgroup limits, the web job, logrotate, a person's runner or `--upgrade`.
+- For a system-wide node, the shared socket requires a token. Get it as the service account with `sudo -u _agentbusd agent-bus token <name>`.
 - Outside Linux the bus child stops itself when its supervisor is gone, where Linux has the kernel's death signal ([how a child is started](../08-processes.md#how-a-child-is-started)).

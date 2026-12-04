@@ -2,7 +2,7 @@ import "./restart.test.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Bus, BusError, clientSocket, defaultSocket, runtimeTags, SYSTEM_RUNTIME_DIR } from "../mcp/bus.ts";
+import { Bus, BusError, clientSocket, defaultSocket, runtimeTags, socketDirectories, SYSTEM_RUNTIME_DIR } from "../mcp/bus.ts";
 import { channelRegistered, gitRoot, localAddress, runtimeBinary } from "./local.ts";
 
 test("OpenCode uses the user wrapper ahead of PATH, with explicit executable overrides authoritative", () => {
@@ -42,10 +42,10 @@ test("local discovery prefers the login socket, falls back to the system socket,
     expect(localAddress({}, system)).toBeUndefined();
     rmSync(systemPath);
     listen(systemPath);
-    expect(localAddress({ XDG_RUNTIME_DIR: login }, system)).toBe(systemPath);
+    expect(localAddress({ HOME: dir, XDG_RUNTIME_DIR: login }, system)).toBe(systemPath);
     listen(loginPath);
-    expect(localAddress({ XDG_RUNTIME_DIR: login }, system)).toBe(loginPath);
-    expect(localAddress({ XDG_RUNTIME_DIR: login, AGENT_BUS_ADDR: "/missing/explicit.sock" }, system)).toBe("/missing/explicit.sock");
+    expect(localAddress({ HOME: dir, XDG_RUNTIME_DIR: login }, system)).toBe(loginPath);
+    expect(localAddress({ HOME: dir, XDG_RUNTIME_DIR: login, AGENT_BUS_ADDR: "/missing/explicit.sock" }, system)).toBe("/missing/explicit.sock");
     // A token must not be replaced by the mapped socket's owner identity.
     expect(localAddress({ AGENT_BUS_TOKEN: "session-token" }, system)).toBeUndefined();
     const shared = join(system, "bus.sock");
@@ -112,6 +112,14 @@ test("runtime identity labels name the actual launcher",()=>{
  expect(runtimeTags(undefined)).toEqual([]);
 });
 
+test("the macOS home runtime comes before the system install", () => {
+  const login = "/example/runtime";
+  const home = "/example/home";
+  const dirs = [join(login, "agent-bus")];
+  if (process.platform === "darwin") dirs.push(join(home, ".agent-bus", "run"));
+  expect(socketDirectories({ XDG_RUNTIME_DIR: login, HOME: home })).toEqual([...dirs, SYSTEM_RUNTIME_DIR]);
+});
+
 // The face finds the daemon as the Go CLI does, and with nothing listening it
 // names the installed path: never a guess in /tmp, which anyone may plant a
 // socket in to be handed the token.
@@ -127,9 +135,9 @@ test("the face's socket discovery falls back to the installed path, never /tmp",
     expect(clientSocket([login, system], "me")).toBe(join(system, "user-me.sock"));
     expect(clientSocket([login, system], "you")).toBe(join(system, "user-you.sock"));
     expect(clientSocket([login, SYSTEM_RUNTIME_DIR])).toBe(SYSTEM_RUNTIME_DIR + "/bus.sock");
-    expect(SYSTEM_RUNTIME_DIR).toBe("/run/agent-bus");
-    expect(defaultSocket({ AGENT_BUS_TOKEN: "t" })).toBe("/run/agent-bus/bus.sock");
-    expect(defaultSocket({ AGENT_BUS_TOKEN: "t", XDG_RUNTIME_DIR: login })).toBe("/run/agent-bus/bus.sock");
+    const env = { AGENT_BUS_TOKEN: "t", HOME: dir };
+    expect(defaultSocket(env)).toBe(join(SYSTEM_RUNTIME_DIR, "bus.sock"));
+    expect(defaultSocket({ ...env, XDG_RUNTIME_DIR: login })).toBe(join(SYSTEM_RUNTIME_DIR, "bus.sock"));
   } finally {
     listener.stop(true);
     rmSync(dir, { recursive: true, force: true });

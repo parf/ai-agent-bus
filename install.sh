@@ -1,15 +1,14 @@
 #!/bin/sh
 # agent-bus installer: curl -fsSL https://raw.githubusercontent.com/parf/ai-agent-bus/main/install.sh | sh
 #
-#   sh install.sh                 the full node: needs root (asks for sudo), then agent-bus-setup
+#   sh install.sh                 full node: user-local on macOS, system-wide on Linux
 #   sh install.sh --client        the client edition into ~/.local, no root
 #   sh install.sh --version <MAJOR.MINOR.PATCH> a given release instead of the latest; also the only way to go back
 #   sh install.sh --client --rollback   switch the client edition back to its previous release
 #   sh install.sh -- <setup args> everything after -- goes to agent-bus-setup (full node)
 #
-# Nothing is unpacked before the release archive's SHA256SUMS hash is verified; a full node verifies again as root. Running it
-# again updates, keeping configuration and data and the previous release for
-# rollback. Docs: docs/07-setup.md#simple-install
+# Nothing is unpacked before the release archive's SHA256SUMS hash is verified.
+# A full Linux node verifies again as root. See docs/07-setup.md#install.
 #
 # The whole script is functions, and main is called on its last line, so a
 # download cut short runs nothing.
@@ -137,7 +136,9 @@ main() {
         Darwin) os=darwin ;;
         *) die "Linux and macOS only, not $(uname -s)" ;;
     esac
-    [ "$os" = linux ] || [ "$edition" = client ] || die "on macOS only the client edition installs: use --client"
+    if [ "$os" = darwin ] && [ "$edition" = full ] && [ "$(id -u)" = 0 ]; then
+        die "run the macOS node installer as your login user, without sudo"
+    fi
     case $(uname -m) in
         x86_64|amd64) arch=x86_64 ;;
         aarch64|arm64) arch=aarch64 ;;
@@ -178,6 +179,8 @@ main() {
     installed=""
     if [ "$edition" = client ]; then
         installed=$(basename "$(readlink "$croot/current" 2>/dev/null || true)")
+    elif [ "$os" = darwin ]; then
+        installed=$(cat "$HOME/.agent-bus/current/internal/version/VERSION" 2>/dev/null || true)
     else
         current=$(readlink /usr/local/lib/agent-bus/current 2>/dev/null || true)
         [ -z "$current" ] || installed=$(cat "/usr/local/lib/agent-bus/$current/internal/version/VERSION" 2>/dev/null || true)
@@ -194,7 +197,7 @@ main() {
     got=$(sha256 "$work/$archive" | cut -d' ' -f1)
     [ "$got" = "$want" ] || die "$archive does not match its SHA256SUMS checksum: nothing installed"
 
-    if [ "$edition" = full ]; then
+    if [ "$edition" = full ] && [ "$os" = linux ]; then
         upgrade=""
         [ -z "$installed" ] || upgrade=--upgrade
         if [ "$(id -u)" = 0 ]; then
@@ -211,6 +214,10 @@ main() {
     tar -xzf "$work/$archive" -C "$work/x" --no-same-owner
     [ "$(ls -A "$work/x")" = "$name" ] || die "$archive does not hold exactly $name"
     (cd "$work/x/$name" && sha256_ok MANIFEST.sha256) || die "$archive does not match its own manifest"
+    if [ "$edition" = full ]; then
+        "$work/x/$name/agent-bus-setup" --user-local "$@"
+        return
+    fi
     # Every command client_switch links must be in the release and its manifest, as setup requires of the full node.
     for p in $client_files; do
         grep -qxE "[0-9a-f]{64}  $p" "$work/x/$name/MANIFEST.sha256" && [ -f "$work/x/$name/$p" ] && [ -x "$work/x/$name/$p" ] ||

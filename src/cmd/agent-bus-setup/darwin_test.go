@@ -73,6 +73,33 @@ func TestDarwinJobRunsTheDaemonAsItsAccount(t *testing.T) {
 	}
 }
 
+func TestDarwinUserJobUsesLoginAccountAndUnixSocketsOnly(t *testing.T) {
+	layout := darwinLayout{
+		home:  "/Users/alice/.agent-bus/state",
+		run:   "/Users/alice/.agent-bus/run",
+		label: userLaunchLabel,
+	}
+	job := layout.launchdJob("/Users/alice/.agent-bus/current/agent-busd", "", "alice", "")
+	if err := xml.Unmarshal([]byte(job), new(struct{})); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<string>agent-busd.user</string>",
+		"<string>--addr</string>\n\t\t<string></string>",
+		"<string>/Users/alice/.agent-bus/run/bus.sock</string>",
+		"<string>/Users/alice/.agent-bus/state/agent-bus.db</string>",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("job lacks %q:\n%s", want, job)
+		}
+	}
+	for _, unwanted := range []string{"<key>UserName</key>", "<key>GroupName</key>", "/usr/local", "--tls-dir"} {
+		if strings.Contains(job, unwanted) {
+			t.Errorf("job contains %q:\n%s", unwanted, job)
+		}
+	}
+}
+
 // install makes the home private and the socket directory walkable, both the
 // account's; initializes the database as that account; writes the job before
 // loading it into launchd.

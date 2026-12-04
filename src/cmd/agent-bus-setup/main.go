@@ -103,6 +103,7 @@ func setup() (err error) {
 	addr := fs.String("addr", "127.0.0.1:6767", "the daemon's TCP `address`; any interface, plain HTTP")
 	exe := fs.String("exec", "", "source-build or package-less acceptance `path` to agent-busd; bypasses package installation")
 	keyF := fs.String("key", "", "the installer's public `key`, to be the first user; defaults to their id_ed25519.pub")
+	userLocal := fs.Bool("user-local", false, "install a private macOS node in the current account (the default without sudo)")
 	printUnit := fs.Bool("print-unit", false, "write the unit to stdout and change nothing")
 	dry := fs.Bool("dry-run", false, "say what would be done and change nothing")
 	upgrade := fs.Bool("upgrade", false, "upgrade an existing packaged installation, preserving configuration and state")
@@ -131,7 +132,13 @@ func setup() (err error) {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
 	if runtime.GOOS == "darwin" {
+		if *userLocal || os.Geteuid() != 0 {
+			return darwinUserSetup(fs, *owner, *exe, *printUnit, *dry)
+		}
 		return darwinSetup(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
+	}
+	if *userLocal {
+		return fmt.Errorf("--user-local is available on macOS")
 	}
 	if *runnerV != "" {
 		var contrary []string
@@ -225,7 +232,7 @@ func setup() (err error) {
 			if err != nil {
 				return err
 			}
-			installed, err := installBundle(bundle)
+			installed, err := systemPackage().installBundle(bundle)
 			if err != nil {
 				return fmt.Errorf("install package: %w", err)
 			}

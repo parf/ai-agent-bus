@@ -62,14 +62,14 @@ func TestReleaseRootsIgnoreRestrictiveUmask(t *testing.T) {
 	}
 	old := syscall.Umask(027)
 	defer syscall.Umask(old)
-	final, err := stageBundle(bundle)
+	final, err := systemPackage().stageBundle(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selectBundle(bundle.releaseID); err != nil {
+	if _, err := systemPackage().selectBundle(bundle.releaseID); err != nil {
 		t.Fatal(err)
 	}
-	if err := installCommandLinks(); err != nil {
+	if err := systemPackage().installCommandLinks(); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{installRoot, filepath.Join(installRoot, "releases"), final, installBin} {

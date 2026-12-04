@@ -297,10 +297,10 @@ never performs cleanup.
 | `/run/agent-bus/bus.sock` | Shared, mode `666`; does not supply an identity |
 | `/run/agent-bus/` | Mode `711`: traversable, not listable by other users |
 
-That directory is `/run/agent-bus` on Linux and `/usr/local/var/run/agent-bus` on macOS, where only the daemon account’s own socket exists ([macOS](platforms/macos.md#the-daemon)).
+For macOS paths and account access, see [user-local nodes](platforms/macos.md#install-a-user-local-node) and [system-wide nodes](platforms/macos.md#the-daemon).
 
 - The CLI chooses global `--addr`, then `AGENT_BUS_ADDR`, then discovery.
-- Discovery checks the login runtime directory before the installed directory; without a token it chooses the account socket, with one the shared socket.
+- Discovery checks the login runtime directory, then the macOS home runtime directory, then the system installation. Without a token it chooses the account socket. With a token it chooses the shared socket.
 - An explicit address failure never falls back to another bus.
 - The token helper uses discovery when its address is unset; daemon bind defaults are separate from discovery.
 

@@ -607,17 +607,18 @@ func TestInstallShClientInstallsUpdatesAndRollsBackOnMacOS(t *testing.T) {
 	}
 }
 
-// The full node is Linux's: on macOS it is refused before anything is written.
-func TestInstallShFullNodeIsRefusedOnMacOS(t *testing.T) {
+func TestInstallShFullNodeRunsUserLocalSetupOnMacOS(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("macOS user-local setup is run without sudo")
+	}
 	f := newInstallFixture(t)
 	f.os, f.arch = "darwin", "aarch64"
-	f.publishEdition("agent-bus-client", "1.0.0", true, nil)
-	out, err := f.runMac("--version", "1.0.0")
-	if err == nil || !strings.Contains(out, "on macOS only the client edition installs") {
-		t.Fatalf("the full node was not refused: %v %s", err, out)
-	}
-	if entries, _ := os.ReadDir(f.home); len(entries) != 0 {
-		t.Fatalf("the refusal wrote into HOME: %v", entries)
+	f.publishEdition("agent-bus", "1.0.0", true, map[string]string{
+		"agent-bus-setup": "#!/bin/sh\nprintf 'setup argument: %s\\n' \"$@\"\n",
+	})
+	out, err := f.runMac("--version", "1.0.0", "--", "--owner", "alice")
+	if err != nil || !strings.Contains(out, "setup argument: --user-local\nsetup argument: --owner\nsetup argument: alice") {
+		t.Fatalf("user-local setup: %v %s", err, out)
 	}
 }
 

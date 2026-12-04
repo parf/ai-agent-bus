@@ -40,12 +40,16 @@ func runSupervisor(c config) {
 	// can reach it. It speaks plain HTTP: off loopback, tokens and bodies
 	// cross that network unencrypted, which is said once at start.
 	// See docs/02-access.md#trust-boundary.
-	public, err := offLoopback(c.addr)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if public {
-		log.Printf("listening on %s, which is not loopback: tokens and message bodies cross that network as plain HTTP", c.addr)
+	if c.addr != "" {
+		public, err := offLoopback(c.addr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if public {
+			log.Printf("listening on %s, which is not loopback: tokens and message bodies cross that network as plain HTTP", c.addr)
+		}
+	} else if c.tlsDir != "" {
+		log.Fatal("--tls-dir requires a TCP --addr")
 	}
 	// A TLS directory is checked before anything is bound: a pair that does
 	// not load refuses the start, rather than serving plain HTTP alone.
@@ -69,9 +73,12 @@ func runSupervisor(c config) {
 		reportStartupFailure(c, fmt.Sprintf("local accounts: %v", err))
 		log.Fatalf("local accounts: %v", err)
 	}
-	tcp, err := net.Listen("tcp", c.addr)
-	if err != nil {
-		log.Fatalf("listen %s: %v", c.addr, err)
+	var tcp net.Listener
+	if c.addr != "" {
+		tcp, err = net.Listen("tcp", c.addr)
+		if err != nil {
+			log.Fatalf("listen %s: %v", c.addr, err)
+		}
 	}
 	// 0711: it holds one socket per account, so everyone must be able to
 	// walk through it to their own. Nobody can list it, and each socket is
@@ -114,8 +121,14 @@ func runSupervisor(c config) {
 		log.Fatalf("retired local account socket: %v", err)
 	}
 	paths := []string{c.sock}
-	names := []string{"tcp", "shared"}
-	ls := []net.Listener{tcp, shared}
+	var names []string
+	var ls []net.Listener
+	if tcp != nil {
+		names = append(names, "tcp")
+		ls = append(ls, tcp)
+	}
+	names = append(names, "shared")
+	ls = append(ls, shared)
 	for _, u := range c.users.list() {
 		path := filepath.Join(dir, "user-"+u.account+".sock")
 		l, err := u.listen(path)
@@ -140,8 +153,11 @@ func runSupervisor(c config) {
 		}
 		fds[i] = f
 	}
-	log.Printf("agent-busd on http://%s and %s for %s, %d user sockets",
-		c.addr, c.sock, me, len(c.users.list()))
+	if tcp != nil {
+		log.Printf("agent-busd on http://%s and %s for %s, %d user sockets", c.addr, c.sock, me, len(c.users.list()))
+	} else {
+		log.Printf("agent-busd on %s for %s, %d user sockets", c.sock, me, len(c.users.list()))
+	}
 
 	exe, err := os.Executable()
 	if err != nil {

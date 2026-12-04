@@ -30,7 +30,7 @@ Give your AI this instruction: **Read AI-SETUP.md, inspect this computer, and he
 ### 2. Inspect; choose the existing or fresh path
 
 - Inspect the operating system, CPU, current login, available administrative access and installed command locations. Do not install packages, change profiles or start services during inspection.
-- If `agent-bus` exists, query its version and status using the [read-only checks](docs/07-setup.md#check-an-existing-installation). Inspect its installed release path and service state as needed. A failed status may mean a stopped service, missing credential or unreachable remote bus; it does not prove the software is absent.
+- Query the installed version and status using the [read-only checks](docs/07-setup.md#check-an-existing-installation). On macOS check the [user-local command and LaunchAgent](docs/platforms/macos.md#check-a-user-local-node) even if the command is missing from PATH, and also check for a system installation. A failed status may mean a stopped service, missing credential or unreachable remote bus.
 - A client, an installed release tree or existing service/state files also counts as an existing installation, even when the command is not on PATH. Do not overwrite it to make discovery easier.
 - **Existing installation:** summarize what is present and perform the requested tuning or diagnosis. Ask for an outcome only when the request leaves it unclear. Do not reinstall, upgrade, reset credentials or replace configuration as the default action. Continue at step 4 for tuning; step 5 applies only when the user requests an update.
 - **Fresh computer:** ask whether it should join an existing bus or run its own, unless the request already answers that. Ask for the intended local owner and selected agents. For a remote bus, obtain the address and verified certificate fingerprint or documented SSH connection; use an existing credential without displaying it.
@@ -43,7 +43,7 @@ Give your AI this instruction: **Read AI-SETUP.md, inspect this computer, and he
 - Execute the chosen guide's installation steps yourself where access permits. Request the needed host-change approval once, or give the exact privileged command for the user to run when interactive authorization cannot be delegated. Do not ask the user to repeat work you can perform.
 - Verify checksums, manifests and build information as that installation path requires. Do not bypass a refused integrity check. A checksum error is an incomplete install, not a reason to continue with unchecked bytes.
 - Check the resulting command and running service. Use the installed version/status commands and check the selected service. If debug is enabled, run its [selftest](docs/agents/debug.md#check-the-bus-in-a-minute). For a client, prove connection to its chosen bus.
-- On macOS follow the [Mac limits](docs/platforms/macos.md#macos): reduced launchd setup differs from Linux, and sandboxing and a person's system runner are not available. Do not translate systemd commands into guessed launchd commands or weaken a requested sandbox silently.
+- For a fresh macOS node, use the full Darwin archive and follow [user-local setup](docs/platforms/macos.md#install-a-user-local-node). Run setup as the logged-in user. Choose a release whose setup supports `--user-local`. If no such release is available, report that and ask for a verified candidate. A system-wide installation requires an explicit request.
 
 ### 4. Offer and perform agent tuning
 

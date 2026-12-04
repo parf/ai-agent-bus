@@ -88,8 +88,10 @@ func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 	}
 	b.WriteString("\t</array>\n")
 	// The account, never root and never whoever ran setup.
-	str("UserName", l.account)
-	str("GroupName", l.account)
+	if l.account != "" {
+		str("UserName", l.account)
+		str("GroupName", l.account)
+	}
 	str("WorkingDirectory", l.home)
 	str("StandardErrorPath", filepath.Join(l.home, "logs", "stderr.log"))
 	fmt.Fprintf(&b, "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>%s</string>\n\t</dict>\n", html.EscapeString(l.home))
@@ -176,7 +178,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		if err != nil {
 			return err
 		}
-		installed, err := installBundle(bundle)
+		installed, err := systemPackage().installBundle(bundle)
 		if err != nil {
 			return fmt.Errorf("install package: %w", err)
 		}

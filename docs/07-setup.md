@@ -25,7 +25,7 @@ Already installed? Use the same instruction to **update AgentBus or configure th
 | Client for an existing bus | `npm install -g ai-agent-bus-client` |
 | Linux node | `npm install -g ai-agent-bus`, then run its `agent-bus-setup --owner <user>` with sudo |
 | Checked archive | Follow [archive installation](../src/INSTALL.md#from-a-release-archive) |
-| macOS node | Use the full archive and the [macOS instructions](platforms/macos.md#the-daemon) |
+| macOS node | [Install a user-local node](platforms/macos.md#install-a-user-local-node) from the full archive |
 
 The npm wrapper needs Node 18 or newer. Full Linux setup requires a **root-owned Node executable and global prefix**, with no group/other write access, including parent directories. Do not run setup with sudo through nvm or another user-owned Node installation. Client-only use needs no root.
 

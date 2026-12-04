@@ -316,7 +316,15 @@ function exact(_key: string, v: unknown, ctx?: { source?: string }): unknown {
 }
 
 // SystemRuntimeDir in the Go CLI: where a daemon installed for the host listens.
-export const SYSTEM_RUNTIME_DIR = "/run/agent-bus";
+export const SYSTEM_RUNTIME_DIR = process.platform === "darwin" ? "/usr/local/var/run/agent-bus" : "/run/agent-bus";
+
+export function socketDirectories(env: NodeJS.ProcessEnv, systemDir = SYSTEM_RUNTIME_DIR): string[] {
+  const dirs = env.XDG_RUNTIME_DIR ? [join(env.XDG_RUNTIME_DIR, "agent-bus")] : [];
+  if (process.platform === "darwin") {
+    dirs.push(join(env.HOME || os.homedir(), ".agent-bus", "run"));
+  }
+  return [...dirs, systemDir];
+}
 
 // The account this process runs as, from its uid, as the daemon names its
 // socket and the Go CLI finds it. Bun's userInfo() reports $USER instead, or
@@ -327,13 +335,13 @@ export function accountName(uid = process.getuid!()): string | undefined {
 }
 
 // The Go CLI's discovery (docs/02-access.md#local-socket): the login's
-// directory, then the installed one; bus.sock with a token, the account's own
+// directory, the macOS home directory, then the system installation. Use
+// bus.sock with a token and the account's own
 // socket without. With nothing listening it answers the installed path, never
 // a guess in world-writable /tmp, where a socket anyone made would be handed
 // the token; the call then fails naming that path.
 export function defaultSocket(env: NodeJS.ProcessEnv): string {
-  const dirs = [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), SYSTEM_RUNTIME_DIR];
-  return clientSocket(dirs, env.AGENT_BUS_TOKEN ? undefined : accountName());
+  return clientSocket(socketDirectories(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
 }
 export function clientSocket(dirs: string[], account?: string): string {
   const paths = dirs.map(dir => `${dir}/${account ? `user-${account}.sock` : "bus.sock"}`);

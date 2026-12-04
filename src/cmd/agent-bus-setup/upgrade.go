@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/jsonshape"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/tlsdir"
@@ -51,10 +52,10 @@ func upgradeBundle(b checkedBundle) error {
 	if err := run("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	if _, err := stageBundle(b); err != nil {
+	if _, err := systemPackage().stageBundle(b); err != nil {
 		return fmt.Errorf("stage release: %w", err)
 	}
-	if err := installCommandLinks(); err != nil {
+	if err := systemPackage().installCommandLinks(); err != nil {
 		return err
 	}
 	if err := enoughBackupSpace(svcHome, stateRoot); err != nil {
@@ -88,7 +89,7 @@ func upgradeBundle(b checkedBundle) error {
 		}
 		return err
 	}
-	if _, err := selectBundle(b.releaseID); err != nil {
+	if _, err := systemPackage().selectBundle(b.releaseID); err != nil {
 		return rollbackUpgrade(j, addr, fmt.Errorf("select new release: %w", err))
 	}
 	if err := startDaemon(); err != nil {
@@ -167,7 +168,7 @@ func recoverUpgrade() error {
 }
 
 func upgradePreflight(next checkedBundle) (string, checkedBundle, []byte, string, error) {
-	oldID, err := currentReleaseID()
+	oldID, err := systemPackage().currentReleaseID()
 	if err != nil {
 		return "", checkedBundle{}, nil, "", fmt.Errorf("read current release: %w", err)
 	}
@@ -179,7 +180,7 @@ func upgradePreflight(next checkedBundle) (string, checkedBundle, []byte, string
 	if old.releaseID != oldID {
 		return "", checkedBundle{}, nil, "", fmt.Errorf("current release name %s does not match its manifest %s", oldID, old.releaseID)
 	}
-	if err := preflightCommandLinks(); err != nil {
+	if err := systemPackage().preflightCommandLinks(); err != nil {
 		return "", checkedBundle{}, nil, "", err
 	}
 	unit, err := os.ReadFile(unitPath)
@@ -227,7 +228,7 @@ func performRollback(j upgradeJournal, addr string) error {
 		return err
 	}
 	_ = run("systemctl", "stop", "agent-busd")
-	if _, err := selectBundle(j.OldRelease); err != nil {
+	if _, err := systemPackage().selectBundle(j.OldRelease); err != nil {
 		return fmt.Errorf("could not select %s: %w", j.OldRelease, err)
 	}
 	if j.Backup != "" {
@@ -299,9 +300,15 @@ func waitIdentity(addr, wantVersion string, timeout time.Duration) error {
 func waitNodeIdentity(addr, wantVersion, wantBuild string, timeout time.Duration) (protocol.NodeIdentity, error) {
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 500 * time.Millisecond}
+	base := "http://" + addr
+	if filepath.IsAbs(addr) {
+		client, base = api.Dial(addr)
+		client.Timeout = 500 * time.Millisecond
+		defer client.CloseIdleConnections()
+	}
 	var last error
 	for time.Now().Before(deadline) {
-		resp, err := client.Get("http://" + addr + "/identity")
+		resp, err := client.Get(base + "/identity")
 		if err == nil {
 			var got protocol.NodeIdentity
 			err = json.NewDecoder(resp.Body).Decode(&got)

@@ -407,7 +407,7 @@ func TestWebSourcesAreInstalledAndChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	installed, err := installBundle(b)
+	installed, err := systemPackage().installBundle(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestInstallBundleSwitchesOneCompleteReleaseAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := installBundle(b)
+	current, err := systemPackage().installBundle(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,18 +446,45 @@ func TestInstallBundleSwitchesOneCompleteReleaseAndIsIdempotent(t *testing.T) {
 	if info.Mode().Perm() != 0o755 {
 		t.Fatalf("release mode=%v", info.Mode().Perm())
 	}
-	for name, want := range commandLinks() {
+	for name, want := range systemPackage().commandLinks() {
 		got, err := os.Readlink(filepath.Join(bin, name))
 		if err != nil || got != want {
 			t.Errorf("%s target=%q want=%q err=%v", name, got, want, err)
 		}
 	}
-	if _, err := installBundle(b); err != nil {
+	if _, err := systemPackage().installBundle(b); err != nil {
 		t.Fatalf("identical current-format setup: %v", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "releases"))
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("release entries=%d err=%v", len(entries), err)
+	}
+}
+
+func TestInstallBundleKeepsTheUserLocalPackagePrivate(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".agent-bus")
+	layout := packageLayout{root: root, bin: filepath.Join(root, "bin")}
+	b, err := checkBundle(fixtureBundle(t, "user-local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := layout.installBundle(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{root, layout.bin} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Errorf("%s: got %o, want 0700", path, info.Mode().Perm())
+		}
+	}
+	link, err := os.Readlink(filepath.Join(layout.bin, "agent-bus"))
+	if err != nil || link != filepath.Join(root, "current", "agent-bus") {
+		t.Fatalf("CLI link: %q, %v", link, err)
 	}
 }
 
@@ -474,20 +501,20 @@ func TestDifferentBundleRequiresExplicitUpgradeSelection(t *testing.T) {
 	if first.releaseID == second.releaseID {
 		t.Fatal("different bundle got the same release id")
 	}
-	if _, err := installBundle(first); err != nil {
+	if _, err := systemPackage().installBundle(first); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installBundle(second); err == nil || !strings.Contains(err.Error(), "--upgrade") {
+	if _, err := systemPackage().installBundle(second); err == nil || !strings.Contains(err.Error(), "--upgrade") {
 		t.Fatalf("ordinary setup selected a different release: %v", err)
 	}
 	target, err := os.Readlink(filepath.Join(root, "current"))
 	if err != nil || target != filepath.Join("releases", first.releaseID) {
 		t.Fatalf("current target=%q err=%v", target, err)
 	}
-	if _, err := stageBundle(second); err != nil {
+	if _, err := systemPackage().stageBundle(second); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selectBundle(second.releaseID); err != nil {
+	if _, err := systemPackage().selectBundle(second.releaseID); err != nil {
 		t.Fatal(err)
 	}
 	target, err = os.Readlink(filepath.Join(root, "current"))
@@ -502,14 +529,14 @@ func TestDamagedExistingReleaseIsNeverSelectedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installBundle(b); err != nil {
+	if _, err := systemPackage().installBundle(b); err != nil {
 		t.Fatal(err)
 	}
 	damaged := filepath.Join(root, "releases", b.releaseID, "agent-bus-ts")
 	if err := os.WriteFile(damaged, []byte("damaged\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installBundle(b); err == nil || !strings.Contains(err.Error(), "damaged") {
+	if _, err := systemPackage().installBundle(b); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Fatalf("damaged installed release: %v", err)
 	}
 }
@@ -526,7 +553,7 @@ func TestCommandCollisionLeavesReleaseUnselected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installBundle(b); err == nil || !strings.Contains(err.Error(), "unrelated command") {
+	if _, err := systemPackage().installBundle(b); err == nil || !strings.Contains(err.Error(), "unrelated command") {
 		t.Fatalf("collision err=%v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(root, "current")); !os.IsNotExist(err) {
