@@ -60,19 +60,21 @@ test("every mapped page renders the control for its destructive action", async (
       return answer === undefined ? new Response("unexpected path or query", { status: 404 }) : Response.json(answer);
     },
   });
-  const transfer = 'form[action="/record-confirm"] input[name="action"][value="transfer"]';
-  const runnerControl = 'details[data-danger-zone][open] form[action="/runner-control"] button[name="verb"]';
-  const controls: Record<string, string> = {
-    "record.deactivate": 'form[action="/record"] button[name="action"][value="deactivate"]',
-    "record.transfer": transfer,
-    "record.remove": 'form[action="/record-confirm"] input[name="action"][value="delete"]',
-    "user.replace-key": 'form#form-ssh-key[action="/user"] textarea[name="ssh_key"]',
-    "user.deactivate": 'form[action="/user"] button[name="action"][value="inactive"]',
-    "credential.remove": 'form[action="/user"] button[name="action"][value="remove-credential"]',
-    "group.transfer": transfer,
-    "agent.stop": runnerControl + '[value="stop"]',
-    "agent.disable": runnerControl + '[value="disable"]',
-    "instance.delete": 'form[action="/runner-instance"] input[name="verb"][value="delete"]',
+  const confirm = 'form[action="/record-confirm"]';
+  const userForm = 'form[action="/user"]';
+  const runnerControl = 'details[data-danger-zone][open] form[action="/runner-control"]';
+  const runnerFields = { name: runner, agent };
+  const controls: Record<string, { form: string; control: string; fields: Record<string, string> }> = {
+    "record.deactivate": { form: 'form[action="/record"]', control: 'button[name="action"][value="deactivate"]', fields: { name } },
+    "record.transfer": { form: confirm, control: 'input[name="action"][value="transfer"]', fields: { name } },
+    "record.remove": { form: confirm, control: 'input[name="action"][value="delete"]', fields: { name } },
+    "user.replace-key": { form: 'form#form-ssh-key[action="/user"]', control: 'textarea[name="ssh_key"]', fields: { name: user } },
+    "user.deactivate": { form: userForm, control: 'button[name="action"][value="inactive"]', fields: { name: user } },
+    "credential.remove": { form: userForm, control: 'button[name="action"][value="remove-credential"]', fields: { name: orphan } },
+    "group.transfer": { form: confirm, control: 'input[name="action"][value="transfer"]', fields: { name: group } },
+    "agent.stop": { form: runnerControl, control: 'button[name="verb"][value="stop"]', fields: runnerFields },
+    "agent.disable": { form: runnerControl, control: 'button[name="verb"][value="disable"]', fields: runnerFields },
+    "instance.delete": { form: 'form[action="/runner-instance"]', control: 'input[name="verb"][value="delete"]', fields: { name: runner, key: `${agent}/work` } },
   };
   try {
     const handle = makeHandler({ daemon: daemon.url.toString(), listen: { hostname: "127.0.0.1", port: 0 }, dev: false });
@@ -83,10 +85,27 @@ test("every mapped page renders the control for its destructive action", async (
       const path = link!.replace(/<([a-z]+)>/g, (_, key: string) => encodeURIComponent(values[key]!));
       const response = await handle(new Request(`http://web.fixture${path}`, { headers: { cookie: "agent_bus_session=deadbeef" } }));
       expect(response.status, `${id} at ${path}`).toBe(200);
-      let present = false;
-      const selector = controls[id]!;
-      await new HTMLRewriter().on(selector, { element() { present = true; } }).transform(response).text();
-      expect(present, `${id} at ${path} must render ${selector}`).toBe(true);
+      const expected = controls[id]!;
+      type Form = { hasControl: boolean; fields: Record<string, string | null> };
+      const forms: Form[] = [];
+      let current: Form | undefined;
+      await new HTMLRewriter()
+        .on(expected.form, { element(form) {
+          current = { hasControl: false, fields: {} };
+          forms.push(current);
+          form.onEndTag(() => { current = undefined; });
+        } })
+        .on(`${expected.form} ${expected.control}`, { element() {
+          if (current) current.hasControl = true;
+        } })
+        .on(`${expected.form} input[type="hidden"][name]`, { element(input) {
+          const field = input.getAttribute("name")!;
+          if (current && Object.hasOwn(expected.fields, field)) current.fields[field] = input.getAttribute("value");
+        } })
+        .transform(response).text();
+      const matched = forms.filter(form => form.hasControl);
+      expect(matched, `${id} at ${path} must render ${expected.control}`).toHaveLength(1);
+      expect(matched[0]!.fields, `${id} at ${path} must submit the requested target`).toEqual(expected.fields);
     }
   } finally {
     daemon.stop(true);

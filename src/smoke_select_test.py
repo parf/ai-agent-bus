@@ -282,7 +282,7 @@ class Selection(unittest.TestCase):
         shard = re.search(r'^runner_web\(\) \{\n(.*?)^\}', smoke, re.M | re.S)
         self.assertIsNotNone(shard)
         self.assertIn('./cmd/agent-bus-runner', shard.group(1))
-        self.assertIn('TestAskAIOnTheRunnerInbox', shard.group(1))
+        self.assertIn('TestAskAIWebFaceOnTheRunnerInbox', shard.group(1))
 
     def test_daemon_api_doc_selects_the_go_route_contract(self):
         # api/route_contract_test.go reads docs/09-daemon-api.md; an edit there ran no Go test (J111).
