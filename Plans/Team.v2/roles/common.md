@@ -17,7 +17,7 @@ Every owner choice is an item in the owning plan's QUESTIONS.md, in [mdhouse's a
 
 ## Light on the host
 
-Owner, 2026-11-05: "do not run heavy tests unless really needed". Run focused tests by default. A normal gate runs only for a landing, through `#ab-gate`. No `--slow`, repeat or load loops, or podman runs unless the task truly needs one and the lead approves it. Never run suites concurrently. Kill what you started by pid before you stop.
+Owner, 2026-11-05: "do not run heavy tests unless really needed". Run focused tests by default. A landing runs the light set through `#ab-gate` ([gate sets](../../../.claude/docs/testing.md#gate-sets)); normal and slow run only before a release. No `--slow`, repeat or load loops, or podman runs unless the task truly needs one and the lead approves it. Never run suites concurrently. Kill what you started by pid before you stop.
 
 Owner, 2026-11-06: "do not run tests for minor changes, do not build release bundles - we are not close to release". A minor change (docs, plans, comments, wording, metadata) gets no test runs and no gate of its own: a link check at most, or it rides the next real landing. Whether a small code fix counts as minor is the lead's call; when in doubt, ask #ab-dir. No release bundles, container images, release.sh or podman matrix builds until the owner opens the release.
 

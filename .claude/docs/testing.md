@@ -4,13 +4,17 @@
 
 ## Gate sets
 
-| Run | Does | Landing gate |
+Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before release", "ideally minor tests ONLY touching system we are changing". Until a release opens, nobody runs `--normal` or `--slow`; `#ab-gate` runs `src/smoke.sh --fast`.
+
+| Run | Does | When |
 |---|---|---|
-| `--normal` | normal checks for changed subsystems, fast checks for every other subsystem, in parallel; target under 60 seconds, two-minute ceiling | yes |
-| no flag (alias `--fast`) | fast checks for touched subsystems | NOT A LANDING GATE |
-| bare `--slow` | derives the changed subsystems for a huge change, runs those at slow and the rest at fast | yes |
-| `--slow all` | every subsystem at slow; a release or STABLE commit uses it | yes |
-| `--normal A,F`, `--slow L` | explicit overrides | yes |
+| `--fast` (also no flag) | fast checks for touched subsystems only | every landing, with the change's focused tests and mutants |
+| `--normal` | normal checks for changed subsystems, fast checks for every other subsystem, in parallel; target under 60 seconds, two-minute ceiling | before a release only |
+| bare `--slow` | derives the changed subsystems for a huge change, runs those at slow and the rest at fast | before a release only |
+| `--slow all` | every subsystem at slow; a release or STABLE commit uses it | the release |
+| `--normal A,F`, `--slow L` | explicit overrides | before a release only |
+
+- Mutants still run as focused tests under [the gate lock](#the-gate-lock).
 
 - Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install) are selected only by `--slow all`.
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
@@ -75,7 +79,7 @@ A check that goes green only on the gate's rerun is quarantined in the `quaranti
 | Any other behaviour fix | the check fails on the code before the fix and passes after; no mutant |
 | Docs, text or Configuration only | none |
 
-A mutant runs only the test that owns its check, never a whole gate; one normal gate on the final tree follows.
+A mutant runs only the test that owns its check, never a whole gate; the landing's light set on the final tree follows.
 
 ### Shapes found here
 
