@@ -94,7 +94,8 @@ func shortSocketDir(t *testing.T) string {
 	t.Helper()
 	base := os.TempDir()
 	// The longest fixture path: "<base>/ab-go-<10 digits>/tmux-0123abcd.sock".
-	if len(base)+len("/ab-go-0123456789/tmux-0123abcd.sock") > 103 {
+	// os.TempDir is /tmp when TMPDIR is unset.
+	if base == "/tmp" || len(base)+len("/ab-go-0123456789/tmux-0123abcd.sock") > 103 {
 		base = "/var/tmp"
 	}
 	dir, err := os.MkdirTemp(base, "ab-go-")
