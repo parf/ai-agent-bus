@@ -20,19 +20,23 @@ func TestLinuxPrerequisitesRequireTerminalConsent(t *testing.T) {
 		name, response, reason string
 		interactive            bool
 	}{
-		{"piped yes", "y", "run the steps above", false},
-		{"default no", "", "were declined", true},
+		{"piped yes", "y\n", "run the steps above", false},
+		{"default no", "\n", "were declined", true},
+		{"empty EOF", "", "were declined", true},
+		{"partial y at EOF", "y", "were declined", true},
+		{"partial yes at EOF", "yes", "were declined", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSetupPrereqFixture(t)
 			f.available("tar", "tmux")
 			f.script(f.bin, "apt-get", fmt.Sprintf("touch %q", f.log))
-			err := f.host.prepareLinux(linuxRelease, headlessLayout, f.linuxPrereq(), linuxPrereqAnswer(test.response), test.interactive)
-			if err == nil || !strings.Contains(err.Error(), test.reason) {
-				t.Fatalf("unapproved install: got %v, want %q", err, test.reason)
-			}
+			input := bufio.NewReader(strings.NewReader(test.response))
+			err := f.host.prepareLinux(linuxRelease, headlessLayout, f.linuxPrereq(), input, test.interactive)
 			if _, err := os.Stat(f.log); !os.IsNotExist(err) {
 				t.Fatalf("unapproved install reached apt-get: %v", err)
+			}
+			if err == nil || !strings.Contains(err.Error(), test.reason) {
+				t.Fatalf("unapproved install: got %v, want %q", err, test.reason)
 			}
 			out := f.output.String()
 			cmd := filepath.Join(f.bin, "apt-get") + " -y install age"

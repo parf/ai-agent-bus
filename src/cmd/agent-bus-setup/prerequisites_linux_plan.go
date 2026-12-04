@@ -145,7 +145,10 @@ func (h setupInstallHost) confirmLinuxPrereqs(in *bufio.Reader, interactive bool
 	}
 	fmt.Fprint(h.stdout, "Install these Linux prerequisites? [y/N] ")
 	line, err := in.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) {
+		return errors.New("Linux prerequisites were declined before a complete answer; rerun setup after installing them")
+	}
+	if err != nil {
 		return fmt.Errorf("read prerequisite confirmation: %w", err)
 	}
 	switch strings.ToLower(strings.TrimSpace(line)) {

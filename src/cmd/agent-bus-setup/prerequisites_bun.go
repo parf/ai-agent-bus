@@ -64,6 +64,8 @@ func downloadLinuxBun(address string) (io.ReadCloser, error) {
 			if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.User != nil {
 				return errors.New("refusing unsafe Bun download redirect")
 			}
+			// GitHub releases redirect to these asset hosts. The pinned SHA-256
+			// still has to match before setup unpacks the archive.
 			switch req.URL.Host {
 			case "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
 				return nil
