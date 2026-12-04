@@ -137,10 +137,29 @@ func CheckProgramDirFor(dir string, uid, also int, stat ProgramStat) error {
 	return checkProgramDirFor(dir, uid, also, stat, nil)
 }
 
+// ProgramDirectoryPolicy supplies the platform and optional no-follow
+// metadata lookup for callers that must choose a directory trust rule.
+type ProgramDirectoryPolicy struct {
+	GOOS  string
+	Lstat func(string) (owner, gid int, mode fs.FileMode, err error)
+}
+
+func (p ProgramDirectoryPolicy) CheckStrict(dir string, uid, also int, stat ProgramStat) error {
+	return CheckProgramDirFor(dir, uid, also, stat)
+}
+
+func (p ProgramDirectoryPolicy) CheckHomebrew(dir string, uid, also int, stat ProgramStat) error {
+	lstat := p.Lstat
+	if lstat == nil {
+		lstat = lstatProgramWithGroup
+	}
+	return checkHomebrewProgramDirFor(p.GOOS, dir, uid, also, stat, lstat)
+}
+
 // CheckHomebrewProgramDirFor opts a personal program into the macOS
 // Homebrew admin-group directory rule. Shared programs use CheckProgramDirFor.
 func CheckHomebrewProgramDirFor(dir string, uid, also int, stat ProgramStat) error {
-	return checkHomebrewProgramDirFor(runtime.GOOS, dir, uid, also, stat, lstatProgramWithGroup)
+	return (ProgramDirectoryPolicy{GOOS: runtime.GOOS}).CheckHomebrew(dir, uid, also, stat)
 }
 
 func checkHomebrewProgramDirFor(goos, dir string, uid, also int, stat ProgramStat, lstat programGroupStat) error {

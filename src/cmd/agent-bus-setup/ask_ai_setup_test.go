@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/execpath"
 )
 
 func TestSetupAskAIInstallsOnlyTheVerifiedInstallingLogin(t *testing.T) {
@@ -123,7 +124,14 @@ func TestSetupAskAIRefusesPersonWritableSharedRunnerProgram(t *testing.T) {
 				}
 				return uid, 0o755 | fs.ModeDir, nil
 			}
-			err := sharedRunnerProgram(name, release, resolve, readlink, stat)
+			dirs := execpath.ProgramDirectoryPolicy{
+				GOOS: "darwin",
+				Lstat: func(path string) (int, int, fs.FileMode, error) {
+					uid, mode, err := stat(path)
+					return uid, 80, mode, err
+				},
+			}
+			err := sharedRunnerProgram(name, release, resolve, readlink, stat, dirs)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("shared runner program got %v, expected %q", err, tc.want)
 			}

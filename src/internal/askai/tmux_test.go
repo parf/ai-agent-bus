@@ -2,6 +2,7 @@ package askai
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,5 +91,45 @@ func TestMacTmuxComesOnlyFromATrustedInstall(t *testing.T) {
 	}
 	if TmuxSocket(1001) != "/run/user/1001/agent-bus-ask-ai/tmux.sock" {
 		t.Errorf("the Linux control socket moved: %s", TmuxSocket(1001))
+	}
+}
+
+func TestMacTmuxUsesStrictTrustWithoutHomebrewOwner(t *testing.T) {
+	const path = "/usr/local/sbin/tmux"
+	const uid = 1001
+	for _, tc := range []struct {
+		name string
+		mode fs.FileMode
+		want string
+	}{
+		{"protected chain", 0o755, ""},
+		{"writable chain", 0o775, "/usr/local/sbin is writable by group or others"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolve := func(path string) (string, error) { return path, nil }
+			stat := func(name string) (int, fs.FileMode, error) {
+				switch name {
+				case path:
+					return uid, 0o755, nil
+				case "/usr/local/sbin":
+					return uid, fs.ModeDir | tc.mode, nil
+				default:
+					return 0, fs.ModeDir | 0o755, nil
+				}
+			}
+			homebrewOwner := func(string) (int, error) { return -1, os.ErrNotExist }
+			homebrewDir := func(string, int, int, ProgramStat) error {
+				t.Fatal("used the Homebrew directory rule without a verified owner")
+				return nil
+			}
+			got, err := checkProgram(path, uid, -1, true, resolve, stat, homebrewDir, homebrewOwner)
+			if tc.want == "" {
+				if err != nil || got != path {
+					t.Fatalf("strict-safe tmux = %q, %v; want %s", got, err, path)
+				}
+			} else if err == nil || got != "" || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("writable tmux chain = %q, %v; want %q", got, err, tc.want)
+			}
+		})
 	}
 }

@@ -12,12 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
+	"github.com/parf/ai-agent-bus/internal/execpath"
 )
 
 // provisionAskAIRunner first proves the login's identity on the account
@@ -229,7 +231,8 @@ func reportAskAI(w io.Writer, err error) {
 
 // sharedRunnerProgram pins every link in the release layout whose stable
 // command name may be written into a unit or run as another account.
-func sharedRunnerProgram(name, release string, resolve, readlink func(string) (string, error), stat askai.ProgramStat) error {
+func sharedRunnerProgram(name, release string, resolve, readlink func(string) (string, error), stat askai.ProgramStat,
+	dirs execpath.ProgramDirectoryPolicy) error {
 	link := filepath.Join(installBin, name)
 	target, err := readlink(link)
 	if want := filepath.Join(installRoot, "current", name); err != nil || target != want {
@@ -243,7 +246,7 @@ func sharedRunnerProgram(name, release string, resolve, readlink func(string) (s
 		if real, err := resolve(dir); err != nil || real != dir {
 			return fmt.Errorf("shared runner installation requires a canonical directory at %s", dir)
 		}
-		if err := askai.CheckProgramDir(dir, 0, stat); err != nil {
+		if err := dirs.CheckStrict(dir, 0, -1, stat); err != nil {
 			return err
 		}
 		if err := sharedRunnerReachable(dir, stat); err != nil {
@@ -326,7 +329,8 @@ func setupReleaseAskAI(owner string, host setupInstallHost, faceErr error, provi
 			return err
 		}
 		for _, name := range []string{"agent-bus-runner", "agent-bus-setup"} {
-			if err := sharedRunnerProgram(name, release, filepath.EvalSymlinks, os.Readlink, askai.StatProgram); err != nil {
+			if err := sharedRunnerProgram(name, release, filepath.EvalSymlinks, os.Readlink, askai.StatProgram,
+				execpath.ProgramDirectoryPolicy{GOOS: runtime.GOOS}); err != nil {
 				return fmt.Errorf("the shared user-runner installation requires a root-owned release: %w", err)
 			}
 		}

@@ -66,7 +66,10 @@ func checkProgram(path string, uid, also int, run bool, resolve func(string) (st
 	if packageOwner != nil {
 		also, err = packageOwner(canonical)
 		if err != nil {
-			return "", err
+			// A personal tmux can pass on its own when Homebrew cannot
+			// vouch for it. Keep both ownership and directory checks strict.
+			also = -1
+			checkDir = CheckProgramDirFor
 		}
 	}
 	owner, mode, err := stat(canonical)
