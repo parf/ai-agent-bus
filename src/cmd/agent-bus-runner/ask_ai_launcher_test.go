@@ -422,7 +422,7 @@ func TestAskAILaunchRunsAScriptRuntimeUnderItsCheckedInterpreter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := askAILauncherOptions(t.Context(), got, "codex", []string{"CODEX_INTERPRETER=/srv/bob/node"}, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux")
+	opts := askAILauncherOptions(t.Context(), got, "codex", []string{"CODEX_INTERPRETER=/srv/bob/node"}, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux", "/opt/agent-bus/bin/agent-bus")
 	if !slices.Contains(opts.Env, "CODEX_INTERPRETER=/usr/bin/node-22") || !slices.Contains(opts.Env, "CODEX_BIN=/usr/lib/node_modules/codex/bin/codex.js") ||
 		slices.Contains(opts.Env, "CODEX_INTERPRETER=/srv/bob/node") {
 		t.Fatalf("launch environment %q", opts.Env)
@@ -665,7 +665,7 @@ func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"}, runtime: "/opt/claude/claude"}
 	retire := make(chan askaiexec.LauncherOptions, 2)
 	controller := askai.NewController(ctx, askAILease, func(start context.Context) (*askai.Session, error) {
-		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux")
+		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux", "/opt/agent-bus/bin/agent-bus")
 		return nil, &askai.Prerequisite{Hint: askaiexec.ErrSessionRunning.Error()}
 	}, nil)
 	defer controller.Close()
@@ -853,6 +853,46 @@ func TestAskAIRefusesCodexAndOpenCodeAndStartsClaude(t *testing.T) {
 		var refusal *askai.Prerequisite
 		if got != "" || !errors.As(err, &refusal) || refusal.Hint != "Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents." {
 			t.Fatalf("%q: got %q, %v; want the closed refusal", selected, got, err)
+		}
+	}
+}
+
+// The fixed PATH holds no agent-bus, so the launch gets the CLI beside the
+// runner, resolved through the installed link and checked like any program.
+func TestAskAIHandsTheLauncherTheCheckedCLIBesideTheRunner(t *testing.T) {
+	const me = 1000
+	files := fakeDirs{
+		"/srv/ab/src/agent-bus-runner":    {0, 0o755},
+		"/srv/ab/src/agent-bus":           {0, 0o755},
+		"/usr/local/bin/agent-bus-runner": {0, 0o755},
+	}
+	links := map[string]string{"/usr/local/bin/agent-bus-runner": "/srv/ab/src/agent-bus-runner"}
+	cli, err := askAICLIFor("/usr/local/bin/agent-bus-runner", me, files.resolver(links), files.stat)
+	if err != nil || cli != "/srv/ab/src/agent-bus" {
+		t.Fatalf("got %q, %v; want the CLI beside the runner", cli, err)
+	}
+	opts := askAILauncherOptions(t.Context(), askAILaunch{runtime: "/usr/bin/claude"}, "claude", nil, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux", cli)
+	if !slices.Contains(opts.Env, "ASK_AI_CLI=/srv/ab/src/agent-bus") || !slices.Contains(opts.Env, "PATH=/usr/bin:/bin") {
+		t.Fatalf("launch environment %q", opts.Env)
+	}
+	for name, change := range map[string]fakeDirs{
+		"missing":          {"/srv/ab/src/agent-bus": {-1, 0}},
+		"another's":        {"/srv/ab/src/agent-bus": {1001, 0o755}},
+		"group-writable":   {"/srv/ab/src/agent-bus": {0, 0o775}},
+		"unsafe directory": {"/srv/ab/src": {1001, fs.ModeDir | 0o755}},
+	} {
+		tree := maps.Clone(files)
+		for k, v := range change {
+			if v.owner == -1 {
+				delete(tree, k)
+			} else {
+				tree[k] = v
+			}
+		}
+		_, err := askAICLIFor("/usr/local/bin/agent-bus-runner", me, tree.resolver(links), tree.stat)
+		var refusal *askai.Prerequisite
+		if !errors.As(err, &refusal) || !strings.HasPrefix(refusal.Hint, "Ask AI refuses the agent-bus CLI: ") {
+			t.Errorf("%s CLI: %v, want the CLI refused", name, err)
 		}
 	}
 }

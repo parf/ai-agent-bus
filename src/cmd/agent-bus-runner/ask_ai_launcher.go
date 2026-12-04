@@ -353,8 +353,12 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}
 	place.tmux = tmux
+	cli, err := askAICLIFor(exe, uid, filepath.EvalSymlinks, askAIStatDir)
+	if err != nil {
+		return nil, err
+	}
 	environ := os.Environ()
-	return launchLauncherAskAI(ctx, uid, place, runtime, askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux),
+	return launchLauncherAskAI(ctx, uid, place, runtime, askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux, cli),
 		askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 			proc, err := askaiexec.LaunchLauncher(ctx, opts)
 			if err != nil {
@@ -424,10 +428,27 @@ func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIR
 	return nil
 }
 
+// askAICLIFor is this installation's own agent-bus CLI, beside the runner in
+// a checkout and in a release's program directory alike, resolved and checked
+// as every other program a launch runs. The fixed PATH has no copy of it, so
+// the launcher fetches the person's token, and the session runs the CLI, by
+// this canonical path (ASK_AI_CLI).
+func askAICLIFor(exe string, uid int, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
+	runner, err := resolve(exe)
+	if err != nil {
+		return "", &askai.Prerequisite{Hint: "Ask AI refuses this runner's own installation: " + err.Error()}
+	}
+	cli, err := askAIProgram(filepath.Join(filepath.Dir(runner), "agent-bus"), uid, true, resolve, stat)
+	if err != nil {
+		return "", &askai.Prerequisite{Hint: "Ask AI refuses the agent-bus CLI: " + err.Error()}
+	}
+	return cli, nil
+}
+
 // The launch as the runner hands it over: the launcher runs the runtime as
 // given (launchers/ask-ai.ts), and only Reset's start retires a surviving server.
-func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux string) askaiexec.LauncherOptions {
-	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime)
+func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux, cli string) askaiexec.LauncherOptions {
+	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime, "ASK_AI_CLI="+cli)
 	if launch.interpreter != "" {
 		env = append(env, strings.ToUpper(runtime)+"_INTERPRETER="+launch.interpreter)
 	}
