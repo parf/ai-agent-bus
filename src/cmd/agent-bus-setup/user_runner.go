@@ -174,9 +174,10 @@ WantedBy=default.target
 
 // userSeen is the person's side, as the helper reports it.
 type userSeen struct {
-	State  string `json:"state"`  // missing, dir or other
-	Agents string `json:"agents"` // missing, dir or other
-	Token  string `json:"token"`  // runner.env's token, "" when absent; never printed
+	DirProblem string `json:"dir_problem"`
+	State      string `json:"state"`  // missing, dir or other
+	Agents     string `json:"agents"` // missing, dir or other
+	Token      string `json:"token"`  // runner.env's token, "" when absent; never printed
 }
 
 // userState is the host and the bus as one verb finds them.
@@ -278,6 +279,9 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 			return nil, fmt.Errorf("%s exists and is not a directory; move it away first", d.what)
 		}
 	}
+	if (verb == "install" || verb == "enable") && st.seen.DirProblem != "" {
+		return nil, errors.New(st.seen.DirProblem)
+	}
 	var plan []action
 	add := func(say string, do func() error) { plan = append(plan, action{say, do}) }
 	installed := st.unit != "" && st.record && st.tokenValid
@@ -292,7 +296,7 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 			add("write "+userTemplatePath, func() error { return ops.writeTemplate(want) })
 		}
 		if st.seen.State != "dir" || st.seen.Agents != "dir" {
-			add("make "+u.state()+" and "+u.agents()+" as "+u.person+", 0700", func() error {
+			add("create missing directories "+u.state()+" and "+u.agents()+" as "+u.person+", 0700", func() error {
 				_, err := ops.helper(u, "mkdirs", nil)
 				return err
 			})
@@ -381,11 +385,10 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 
 // userRunnerVerb runs one verb for one person, or refresh for every person.
 func userRunnerVerb(verb, person string, purge, dry bool) error {
-	return userRunnerVerbFrom(verb, person, purge, dry, installBin)
+	return userRunnerVerbOn(verb, person, purge, dry, newOwnerClient())
 }
 
-// programs is the source installation when node setup was given --exec.
-func userRunnerVerbFrom(verb, person string, purge, dry bool, programs string) error {
+func userRunnerVerbOn(verb, person string, purge, dry bool, bus *ownerClient) error {
 	if verb != "refresh" && !runnerVerbs[verb] {
 		return fmt.Errorf("--runner %q: the verbs are install, uninstall, enable, disable and refresh", verb)
 	}
@@ -404,7 +407,7 @@ func userRunnerVerbFrom(verb, person string, purge, dry bool, programs string) e
 	}
 	// The helper runs as the person, so it is the installed setup every
 	// account can reach, never a copy unpacked somewhere private.
-	self := filepath.Join(programs, "agent-bus-setup")
+	self := filepath.Join(installBin, "agent-bus-setup")
 	if err := reachableByAll(self); err != nil {
 		return fmt.Errorf("the person must be able to run %s: %w; install the node first", self, err)
 	}
@@ -413,11 +416,11 @@ func userRunnerVerbFrom(verb, person string, purge, dry bool, programs string) e
 	}
 	// The person runs it, so it must be the installed program every account can
 	// reach (/usr/local/bin), not a copy beside a setup unpacked under /root.
-	exe := filepath.Join(programs, "agent-bus-runner")
+	exe := filepath.Join(installBin, "agent-bus-runner")
 	if _, err := os.Stat(exe); err != nil && verb != "uninstall" {
 		return fmt.Errorf("no installed %s; install the node first: %w", exe, err)
 	}
-	ops := hostUserOps{bus: newOwnerClient(), self: self}
+	ops := hostUserOps{bus: bus, self: self}
 	if verb == "refresh" {
 		return userRefresh(host, userTemplate(exe), ops, dry)
 	}
@@ -849,23 +852,18 @@ func userHelper(args []string) error {
 	switch args[0] {
 	case "observe":
 		seen := userSeen{State: kindOf(state), Agents: kindOf(agents)}
-		if seen.State == "dir" {
+		for _, dir := range []string{state, agents} {
+			if _, err := missingPrivateRunnerDir(dir); err != nil {
+				seen.DirProblem = err.Error()
+				break
+			}
+		}
+		if seen.State == "dir" && seen.DirProblem == "" {
 			seen.Token = envToken(filepath.Join(state, "runner.env"))
 		}
 		return json.NewEncoder(os.Stdout).Encode(seen)
 	case "mkdirs":
-		for _, d := range []string{state, agents} {
-			if err := os.MkdirAll(d, 0o700); err != nil {
-				return err
-			}
-			if kindOf(d) != "dir" {
-				return fmt.Errorf("%s is not a directory", d)
-			}
-			if err := os.Chmod(d, 0o700); err != nil {
-				return err
-			}
-		}
-		return nil
+		return mkdirPrivateRunnerDirs(state, agents)
 	case "write-env":
 		token, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
 		if err != nil {
@@ -901,6 +899,46 @@ func userHelper(args []string) error {
 		return os.RemoveAll(target)
 	}
 	return platformUserHelper(home, args[0])
+}
+
+// missingPrivateRunnerDir checks the final component without following links.
+func missingPrivateRunnerDir(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || int(stat.Uid) != os.Geteuid() || info.Mode().Perm()&0o022 != 0 {
+		return false, fmt.Errorf("unsafe runner directory %s: need a directory owned by the login and writable only by its owner", path)
+	}
+	return false, nil
+}
+
+// Check both before creating anything. MkdirAll leaves existing directories
+// alone, including an existing safe directory when its sibling is missing.
+func mkdirPrivateRunnerDirs(state, agents string) error {
+	var missing []string
+	for _, dir := range []string{state, agents} {
+		absent, err := missingPrivateRunnerDir(dir)
+		if err != nil {
+			return err
+		}
+		if absent {
+			missing = append(missing, dir)
+		}
+	}
+	for _, dir := range missing {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if _, err := missingPrivateRunnerDir(dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // kindOf names a path without following a final link.

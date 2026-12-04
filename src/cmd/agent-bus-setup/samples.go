@@ -107,6 +107,10 @@ func ownerSocket() (string, bool) {
 
 func newOwnerClient() *ownerClient {
 	sock, _ := ownerSocket()
+	return newOwnerClientAt(sock)
+}
+
+func newOwnerClientAt(sock string) *ownerClient {
 	over := func(path string) http.Client {
 		return http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

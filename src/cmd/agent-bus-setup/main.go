@@ -459,11 +459,7 @@ func setup() (err error) {
 	// transfer since then is what the node answers to.
 	fmt.Printf("agent-busd %s (%s) runs as %s, owned by %s, state in %s\n",
 		node.Version, node.Build, svcAccount, node.Owner, svcHome)
-	programs := installBin
-	if explicitExe {
-		programs = filepath.Dir(*exe)
-	}
-	readyErr := setupNodeAskAI(node.Owner, askHost, programs, faceErr, true)
+	readyErr := setupNodeAskAI(node.Owner, askHost, faceErr, true, explicitExe)
 	// What a client elsewhere sets to reach the port over TLS; the same
 	// fingerprint is on offer as `ssh agent-busd@<node> token --fingerprint`.
 	if tlsC.enabled() {

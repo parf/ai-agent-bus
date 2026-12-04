@@ -136,7 +136,7 @@ func upgradeBundle(b checkedBundle) error {
 	}
 	fmt.Printf("upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), b.releaseIDVersion(), backup)
 	refreshUserRunners()
-	reportAskAI(os.Stdout, setupNodeAskAI(askHost.login, askHost, installBin, faceErr, false))
+	reportAskAI(os.Stdout, setupNodeAskAI(askHost.login, askHost, faceErr, false, false))
 	return nil
 }
 

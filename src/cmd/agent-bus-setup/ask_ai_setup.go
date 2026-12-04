@@ -22,42 +22,55 @@ import (
 
 // provisionAskAIRunner first proves the login's identity on the account
 // socket, then uses the same install as --runner install --user-runner.
-func provisionAskAIRunner(owner, login string, socketStatus func() (string, error), install func() error) error {
+func provisionAskAIRunner(owner, login string, socketStatus func() (askAIAccount, error), install func(*ownerClient) error) error {
 	if !askai.LoginName("linux", login) || login == "root" {
 		return fmt.Errorf("installer %q is not an eligible non-root Ask AI login", login)
 	}
 	if owner != login {
 		return fmt.Errorf("Ask AI needs the installer %q and node Owner %q to be the same unqualified name", login, owner)
 	}
-	you, err := socketStatus()
+	account, err := socketStatus()
 	if err != nil {
 		return fmt.Errorf("cannot verify the account socket for %s: %w", login, err)
 	}
-	if you != login {
-		return fmt.Errorf("the account socket for %s answers as %q; map it to the same-named Bus User", login, you)
+	if account.you != login {
+		return fmt.Errorf("the account socket for %s answers as %q; map it to the same-named Bus User", login, account.you)
 	}
-	return install()
+	// The trusted account socket and the daemon Owner's socket share the
+	// listener directory. Carry that address through without rediscovery.
+	ownerSocket := api.UserSocket(filepath.Dir(account.socket), setupDaemonAccount())
+	return install(newOwnerClientAt(ownerSocket))
 }
 
-func (h setupInstallHost) askAIAccountStatus(programs string, uid int) (string, error) {
+type askAIAccount struct {
+	you, socket string
+}
+
+func (h setupInstallHost) askAIAccountStatus(uid int) (askAIAccount, error) {
 	dirs := api.SocketDirs("linux", func(string) string { return "" }, uid)
 	socket, err := api.AccountSocket(dirs, h.login, uid)
 	if err != nil {
-		return "", fmt.Errorf("check the daemon's account map for this login: %w", err)
+		return askAIAccount{}, fmt.Errorf("check the daemon's account map for this login: %w", err)
 	}
-	cli, err := askai.CheckProgram(filepath.Join(programs, "agent-bus"), uid, true, filepath.EvalSymlinks, askai.StatProgram)
+	cli, err := askai.CheckProgram(filepath.Join(installBin, "agent-bus"), uid, true, filepath.EvalSymlinks, askai.StatProgram)
 	if err != nil {
-		return "", err
+		return askAIAccount{}, err
 	}
-	out, err := h.runAskAIProbe(cli, "--addr="+socket, "status")
+	return askAIAccountStatusAt(socket, func(socket string) ([]byte, error) {
+		return h.runAskAIProbe(cli, "--addr="+socket, "status")
+	})
+}
+
+func askAIAccountStatusAt(socket string, statusAt func(string) ([]byte, error)) (askAIAccount, error) {
+	out, err := statusAt(socket)
 	if err != nil {
-		return "", fmt.Errorf("agent-bus status on %s: %w", socket, err)
+		return askAIAccount{}, fmt.Errorf("agent-bus status on %s: %w", socket, err)
 	}
 	var status struct{ You string }
 	if err := json.Unmarshal(out, &status); err != nil {
-		return "", fmt.Errorf("invalid status on %s: %w", socket, err)
+		return askAIAccount{}, fmt.Errorf("invalid status on %s: %w", socket, err)
 	}
-	return status.You, nil
+	return askAIAccount{you: status.You, socket: socket}, nil
 }
 
 // runAskAIProbe uses the same clean, non-root environment as the T-74 checks.
@@ -211,19 +224,79 @@ func reportAskAI(w io.Writer, err error) {
 		fmt.Fprintf(w, "Ask AI not ready: %v\n", err)
 		return
 	}
-	fmt.Fprintln(w, "Ask AI ready")
+	fmt.Fprintln(w, "Ask AI ready (not checked: TLS rule for remote access, managed-settings drop-ins)")
 }
 
-func setupNodeAskAI(owner string, host setupInstallHost, programs string, faceErr error, provision bool) error {
+// sharedRunnerProgram pins every link in the release layout whose stable
+// command name may be written into a unit or run as another account.
+func sharedRunnerProgram(name, release string, resolve, readlink func(string) (string, error), stat askai.ProgramStat) error {
+	link := filepath.Join(installBin, name)
+	target, err := readlink(link)
+	if want := filepath.Join(installRoot, "current", name); err != nil || target != want {
+		return fmt.Errorf("%s must be the installed release link to %s", link, want)
+	}
+	current := filepath.Join(installRoot, "current")
+	if target, err := readlink(current); err != nil || target != filepath.Join("releases", release) {
+		return fmt.Errorf("%s must link directly to the selected release", current)
+	}
+	for _, dir := range []string{installBin, installRoot} {
+		if real, err := resolve(dir); err != nil || real != dir {
+			return fmt.Errorf("shared runner installation requires a canonical directory at %s", dir)
+		}
+		if err := askai.CheckProgramDir(dir, 0, stat); err != nil {
+			return err
+		}
+		if err := sharedRunnerReachable(dir, stat); err != nil {
+			return err
+		}
+	}
+	real, err := askai.CheckProgram(link, 0, true, resolve, stat)
+	if err != nil {
+		return err
+	}
+	want := filepath.Join(installRoot, "releases", release, name)
+	if real != want {
+		return fmt.Errorf("%s must resolve to the selected release program %s", link, want)
+	}
+	return sharedRunnerReachable(real, stat)
+}
+
+func sharedRunnerReachable(path string, stat askai.ProgramStat) error {
+	for ; ; path = filepath.Dir(path) {
+		_, mode, err := stat(path)
+		if err != nil || mode.Perm()&0o001 == 0 {
+			return fmt.Errorf("%s must be accessible to every runner account", path)
+		}
+		if path == "/" {
+			return nil
+		}
+	}
+}
+
+func setupAskAIRunnerForLayout(explicitExe bool, login string, install func() error) error {
+	if explicitExe {
+		return fmt.Errorf("--exec skips automatic user-runner installation: the shared unit requires a root-owned release; after installing one, run sudo %s --runner install --user-runner --for %s",
+			filepath.Join(installBin, "agent-bus-setup"), "'"+strings.ReplaceAll(login, "'", "'\\''")+"'")
+	}
+	return install()
+}
+
+func setupNodeAskAI(owner string, host setupInstallHost, faceErr error, provision, explicitExe bool) error {
+	return setupAskAIRunnerForLayout(explicitExe, host.login, func() error {
+		return setupReleaseAskAI(owner, host, faceErr, provision)
+	})
+}
+
+func setupReleaseAskAI(owner string, host setupInstallHost, faceErr error, provision bool) error {
 	uid, err := strconv.Atoi(host.loginUID)
 	if err != nil {
 		return fmt.Errorf("invalid UID for the installing login %s", host.login)
 	}
-	if err := provisionAskAIRunner(owner, host.login, func() (string, error) {
-		return host.askAIAccountStatus(programs, uid)
-	}, func() error {
+	if err := provisionAskAIRunner(owner, host.login, func() (askAIAccount, error) {
+		return host.askAIAccountStatus(uid)
+	}, func(bus *ownerClient) error {
 		if !provision {
-			ops := hostUserOps{bus: newOwnerClient(), self: filepath.Join(programs, "agent-bus-setup")}
+			ops := hostUserOps{bus: bus, self: filepath.Join(installBin, "agent-bus-setup")}
 			u, err := namedUserRunner(ops.bus, host.login)
 			if err != nil {
 				return err
@@ -233,7 +306,16 @@ func setupNodeAskAI(owner string, host setupInstallHost, programs string, faceEr
 			}
 			return nil
 		}
-		if err := userRunnerVerbFrom("install", host.login, false, false, programs); err != nil {
+		release, err := currentReleaseID()
+		if err != nil {
+			return err
+		}
+		for _, name := range []string{"agent-bus-runner", "agent-bus-setup"} {
+			if err := sharedRunnerProgram(name, release, filepath.EvalSymlinks, os.Readlink, askai.StatProgram); err != nil {
+				return fmt.Errorf("the shared user-runner installation requires a root-owned release: %w", err)
+			}
+		}
+		if err := userRunnerVerbOn("install", host.login, false, false, bus); err != nil {
 			return fmt.Errorf("install %s's user-account runner: %w", host.login, err)
 		}
 		fmt.Fprintf(host.stdout, "Ask AI user-account runner for %s is installed and enabled\n", host.login)
@@ -247,7 +329,7 @@ func setupNodeAskAI(owner string, host setupInstallHost, programs string, faceEr
 	if err := host.askAIPreflight(uid); err != nil {
 		return err
 	}
-	if err := checkAskAIChannelExecutable(programs, uid, filepath.EvalSymlinks, askai.StatProgram); err != nil {
+	if err := checkAskAIChannelExecutable(installBin, uid, filepath.EvalSymlinks, askai.StatProgram); err != nil {
 		return err
 	}
 	unit, err := os.ReadFile(adminMCPUnitPath)

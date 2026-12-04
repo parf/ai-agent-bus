@@ -401,6 +401,74 @@ func TestUserHelperStaysInsideTheHomeAndFollowsNoLink(t *testing.T) {
 	}
 }
 
+func TestUserRunnerCreatesOnlyMissingHomeDirs(t *testing.T) {
+	for _, existing := range []string{"state", "agents"} {
+		t.Run(existing, func(t *testing.T) {
+			root := t.TempDir()
+			state, agents := filepath.Join(root, "state"), filepath.Join(root, "agents")
+			present, missing := state, agents
+			if existing == "agents" {
+				present, missing = agents, state
+			}
+			if err := os.Mkdir(present, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(present, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := mkdirPrivateRunnerDirs(state, agents); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range map[string]os.FileMode{present: 0o750, missing: 0o700} {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != want {
+					t.Errorf("home dir %s mode = %#o, want %#o", path, info.Mode().Perm(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestUserRunnerRefusesUnsafeExistingHomeDir(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	agents := filepath.Join(filepath.Dir(state), "agents")
+	if err := os.Mkdir(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(agents, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	err := mkdirPrivateRunnerDirs(state, agents)
+	if err == nil || !strings.Contains(err.Error(), "unsafe runner directory "+agents) {
+		t.Fatalf("got %v; want the unsafe directory named", err)
+	}
+	if _, err := os.Lstat(state); !os.IsNotExist(err) {
+		t.Fatalf("sibling was created after an unsafe directory: %v", err)
+	}
+	info, err := os.Stat(agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o770 {
+		t.Errorf("unsafe dir was remoded to %#o", info.Mode().Perm())
+	}
+}
+
+func TestUserRunnerPlanRefusesUnsafeHomeBeforeWriting(t *testing.T) {
+	u := userRunner{person: "alice", home: filepath.Join(t.TempDir(), "alice")}
+	problem := "unsafe runner directory " + u.agents()
+	st := userState{user: true, seen: userSeen{State: "dir", Agents: "dir", DirProblem: problem}}
+	for _, verb := range []string{"install", "enable"} {
+		plan, err := userPlan(verb, u, st, "template", false, nil)
+		if len(plan) != 0 || err == nil || !strings.Contains(err.Error(), problem) {
+			t.Fatalf("%s has %d actions and error %v; want the unsafe directory named before planning changes", verb, len(plan), err)
+		}
+	}
+}
+
 func captureStdout(t *testing.T, f func() error) []byte {
 	t.Helper()
 	r, w, err := os.Pipe()

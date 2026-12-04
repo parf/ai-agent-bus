@@ -2,13 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/api"
 )
 
 func TestSetupAskAIInstallsOnlyTheVerifiedInstallingLogin(t *testing.T) {
@@ -25,10 +31,10 @@ func TestSetupAskAIInstallsOnlyTheVerifiedInstallingLogin(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var steps []string
-			err := provisionAskAIRunner(tc.owner, tc.login, func() (string, error) {
+			err := provisionAskAIRunner(tc.owner, tc.login, func() (askAIAccount, error) {
 				steps = append(steps, "socket")
-				return tc.you, tc.socketErr
-			}, func() error {
+				return askAIAccount{you: tc.you, socket: "/fixture/user-alice.sock"}, tc.socketErr
+			}, func(*ownerClient) error {
 				steps = append(steps, "install")
 				return nil
 			})
@@ -40,6 +46,121 @@ func TestSetupAskAIInstallsOnlyTheVerifiedInstallingLogin(t *testing.T) {
 				t.Fatalf("got steps %q, %v; want refusal %q before installing", steps, err, tc.refusal)
 			}
 		})
+	}
+}
+
+func TestSetupAskAIExecNeverInstallsTheSharedRunner(t *testing.T) {
+	installed := false
+	install := func() error { installed = true; return nil }
+	err := setupAskAIRunnerForLayout(true, "alice", install)
+	want := "--exec skips automatic user-runner installation"
+	manual := "sudo /usr/local/bin/agent-bus-setup --runner install --user-runner --for 'alice'"
+	if installed || err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), manual) {
+		t.Fatalf("checkout installed shared runner=%t, got %v; expected %q and %q", installed, err, want, manual)
+	}
+	host := setupInstallHost{login: "alice", loginUID: "unavailable"}
+	if err := setupNodeAskAI("alice", host, nil, true, true); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("node setup with --exec reached release checks: %v", err)
+	}
+	if err := setupAskAIRunnerForLayout(false, "alice", install); err != nil || !installed {
+		t.Fatalf("the release did not reach provisioning: installed=%t, %v", installed, err)
+	}
+}
+
+func TestSetupAskAIRefusesPersonWritableSharedRunnerProgram(t *testing.T) {
+	const name, release = "agent-bus-runner", "release-test"
+	link := filepath.Join(installBin, name)
+	releasePath := filepath.Join(installRoot, "releases", release, name)
+	for _, tc := range []struct {
+		name, linkTarget, canonical, foreign string
+		mode                                 fs.FileMode
+		want                                 string
+	}{
+		{"checked release", filepath.Join(installRoot, "current", name), releasePath, "", 0o755, ""},
+		{"checkout link", "/home/alice/checkout/" + name, "/home/alice/checkout/" + name, "", 0o755, "installed release link"},
+		{"foreign file", filepath.Join(installRoot, "current", name), releasePath, releasePath, 0o755, "owned by uid 1000"},
+		{"writable ancestor", filepath.Join(installRoot, "current", name), releasePath, filepath.Dir(releasePath), 0o755, "owned by uid 1000"},
+		{"writable binary", filepath.Join(installRoot, "current", name), releasePath, "", 0o775, "writable by group"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolve := func(path string) (string, error) {
+				if path == link {
+					return tc.canonical, nil
+				}
+				return path, nil
+			}
+			readlink := func(path string) (string, error) {
+				switch path {
+				case link:
+					return tc.linkTarget, nil
+				case filepath.Join(installRoot, "current"):
+					return filepath.Join("releases", release), nil
+				default:
+					return "", os.ErrNotExist
+				}
+			}
+			stat := func(path string) (int, fs.FileMode, error) {
+				uid := 0
+				if path == tc.foreign {
+					uid = 1000
+				}
+				if path == tc.canonical {
+					return uid, tc.mode, nil
+				}
+				return uid, 0o755 | fs.ModeDir, nil
+			}
+			err := sharedRunnerProgram(name, release, resolve, readlink, stat)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("shared runner program got %v, expected %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSetupAskAIProvisioningUsesVerifiedDaemon(t *testing.T) {
+	dir := t.TempDir()
+	accountSocket := api.UserSocket(dir, "alice")
+	pinned := api.UserSocket(dir, setupDaemonAccount())
+	wrong := filepath.Join(t.TempDir(), "other.sock")
+	serve := func(socket string, handler http.HandlerFunc) {
+		t.Helper()
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &http.Server{Handler: handler}
+		done := make(chan struct{})
+		go func() { defer close(done); _ = server.Serve(listener) }()
+		t.Cleanup(func() { _ = server.Close(); <-done })
+	}
+	serve(accountSocket, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"you":"alice"}`) })
+	serve(pinned, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "verified-daemon") })
+	serve(wrong, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ambient-daemon") })
+	t.Setenv("AGENT_BUS_ADDR", wrong)
+
+	err := provisionAskAIRunner("alice", "alice", func() (askAIAccount, error) {
+		return askAIAccountStatusAt(accountSocket, func(socket string) ([]byte, error) {
+			client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			}}}
+			defer client.CloseIdleConnections()
+			response, err := client.Get("http://unix/status")
+			if err != nil {
+				return nil, err
+			}
+			defer response.Body.Close()
+			return io.ReadAll(response.Body)
+		})
+	}, func(bus *ownerClient) error {
+		defer bus.http.CloseIdleConnections()
+		code, body, err := bus.call("GET", "/accounts", nil)
+		if err != nil || code != 200 || string(body) != "verified-daemon" {
+			t.Fatalf("provisioning went to %q (HTTP %d, %v); expected the verified daemon", body, code, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -145,7 +266,7 @@ func TestSetupAskAIReportsSignInAndReadiness(t *testing.T) {
 		err    error
 		want   string
 	}{
-		{`{"loggedIn":true}`, nil, "Ask AI ready\n"},
+		{`{"loggedIn":true}`, nil, "Ask AI ready (not checked: TLS rule for remote access, managed-settings drop-ins)\n"},
 		{`{"loggedIn":false}`, nil, "Ask AI not ready: sign in to Claude: run ab-claude once"},
 		{"private output", errors.New("private error"), "Ask AI not ready: sign in to Claude: run ab-claude once"},
 	} {
