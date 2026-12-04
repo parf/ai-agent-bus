@@ -1,8 +1,10 @@
 // Ask AI's client MCP (T-78): this face as the signed-in person, on the
-// account's own peer-checked socket, offering only the tools that read or
-// change as the person. Never a session agent, an inbox, a push or a message.
+// account's own socket, offering only the tools that read, change or message
+// as the person. Never a session agent, an inbox, a push, a resource, or a
+// message to a runner (RD227).
 import { basename } from "node:path";
-import { accountName } from "./bus.ts";
+import { isRunner } from "../web/agent-call.ts";
+import { accountName, BusError } from "./bus.ts";
 
 /** The switch the Ask AI launcher sets; refused beside any other identity. */
 export const PERSON_ENV = "AGENT_BUS_MCP_PERSON";
@@ -12,8 +14,9 @@ export const PERSON_TOOLS: Record<string, "offered" | "refused"> = {
   ab_ls: "offered", ab_lock: "offered", ab_lock_holders: "offered", ab_lock_extend: "offered",
   ab_kv_get: "offered", ab_kv_set: "offered", ab_kv_inc: "offered",
   ab_bigfile_ls: "offered", ab_schedule_list: "offered", ab_schedule_get: "offered",
-  // A message, sent now or by schedule, can reach the person's runner (Q457).
-  ab_send: "refused", ab_call: "refused", ab_reply: "refused", ab_receipt: "refused", ab_consume: "refused",
+  // A message as the person, to any agent but a runner (RD227); no inbox to read or acknowledge.
+  ab_send: "offered", ab_call: "offered", ab_reply: "offered", ab_receipt: "refused", ab_consume: "refused",
+  // A schedule is sent later with its creator's roles.
   ab_schedule_add: "refused", ab_schedule_edit: "refused", ab_schedule_enable: "refused", ab_schedule_disable: "refused",
   ab_schedule_run: "refused", ab_schedule_delete: "refused",
   // A session's own name and title: person mode has no session.
@@ -24,6 +27,24 @@ export const PERSON_TOOLS: Record<string, "offered" | "refused"> = {
 };
 
 export const personOffers = (tool: string) => PERSON_TOOLS[tool] === "offered";
+
+/**
+ * Why person mode may not message target, or undefined: a runner, by the
+ * record the registry resolves the name to, so a short, cased or other
+ * spelling of a runner's name is still one. An unknown name is the daemon's
+ * to refuse; a failed check refuses.
+ */
+export async function personTargetRefusal(lookup: (name: string) => Promise<{ name: string; kind: string }>, target: string): Promise<string | undefined> {
+  let rec: { name: string; kind: string };
+  try {
+    rec = await lookup(target);
+  } catch (err) {
+    if (err instanceof BusError && err.status === 404) return undefined;
+    return `could not check whether ${target} is a runner (${(err as Error).message}); nothing was sent`;
+  }
+  return isRunner(rec) ? `${rec.name} is a runner: a message could stop, disable or delete its agents, so Ask AI does not send it. ` +
+    "Give the person the Web Face link, or the exact agent-bus command to run in their own terminal; nothing was sent" : undefined;
+}
 
 /** Why person mode may not start with this environment, or undefined. */
 export function personRefusal(env: NodeJS.ProcessEnv, account = accountName()): string | undefined {
@@ -42,4 +63,4 @@ export function personRefusal(env: NodeJS.ProcessEnv, account = accountName()): 
 
 /** What the person-mode face tells its client. */
 export const PERSON_INSTRUCTIONS = "AgentBus tools as the signed-in person, on their account's own socket: list records, read and set " +
-  "their key-value stores, take and inspect locks, and read schedules and big-value listings. Sending messages is not offered here.";
+  "their key-value stores, take and inspect locks, read schedules and big-value listings, and send or call any agent but a runner as the person.";

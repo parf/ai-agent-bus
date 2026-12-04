@@ -226,6 +226,9 @@ export class Bus {
 
   status(): Promise<{ you: string; realm?: string }> { return this.#call("GET", "/status"); }
 
+  /** The record a name resolves to, if the caller may see it; a BusError 404 otherwise. */
+  lookup(name: string): Promise<{ name: string; kind: string }> { return this.#call("GET", `/lookup?name=${encodeURIComponent(name)}`); }
+
   /** One POST the face passes through, answered as the daemon said it. */
   async post(path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> { return this.#call("POST", path, body, signal); }
 

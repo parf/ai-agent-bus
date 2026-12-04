@@ -26,7 +26,7 @@ import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
-import { PERSON_ENV, PERSON_INSTRUCTIONS, personOffers, personRefusal } from "./person.ts";
+import { PERSON_ENV, PERSON_INSTRUCTIONS, personOffers, personRefusal, personTargetRefusal } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -75,6 +75,8 @@ if (!person && !process.env.AGENT_BUS_SESSION_FILE && !process.env.AGENT_BUS_TOK
 const unmark = markFace(process.env.AGENT_BUS_SESSION_FILE);
 
 let bus = new Bus(process.env, person);
+// Person mode is the account itself: its name, from the daemon, is the route a call's answer comes back on.
+if (person) bus = new Bus({ ...process.env, AGENT_BUS_NAME: (await bus.status()).you }, true);
 
 // Push mode is known before anything is served: ab_consume must not become
 // the reader in the window where a push adapter is still starting.
@@ -435,6 +437,11 @@ if (!person) {
 const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal }): Promise<any> => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;
   if (person && !personOffers(req.params.name)) return { content: [{ type: "text", text: `${req.params.name} is not offered in Ask AI's person mode` }], isError: true };
+  if (person && ["ab_send", "ab_call", "ab_reply"].includes(req.params.name)) {
+    const target = req.params.name === "ab_reply" ? consumed.get(String(args.message_id ?? ""))?.from : typeof args.to === "string" ? args.to : undefined;
+    const why = target && await personTargetRefusal((n) => bus.lookup(n), target);
+    if (why) return { content: [{ type: "text", text: why }], isError: true };
+  }
   try {
     await refreshSession();
     if (refusal) throw new Error(refusal);
