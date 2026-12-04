@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -138,8 +139,16 @@ func (fl darwinFacesLayout) installFaces(ts, socket string) error {
 	if err := walkableParents(fl.home); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(fl.home, 0o700); err != nil {
+	// Root changes the home's owner and mode by its path: only along a chain
+	// no one else can rewrite, and only on a real directory, never a link.
+	if err := darwinHomeChain(fl.home); err != nil {
 		return err
+	}
+	if err := os.Mkdir(fl.home, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if info, err := os.Lstat(fl.home); err != nil || !info.IsDir() {
+		return fmt.Errorf("%s must be a directory, not a link or a file: %v", fl.home, err)
 	}
 	if err := darwinCommand(nil, "chown", fl.account+":"+fl.account, fl.home); err != nil {
 		return err
@@ -197,6 +206,35 @@ func (fl darwinFacesLayout) installFace(f darwinFace, job string) error {
 			return fmt.Errorf("%s (%s) did not answer on %s: %v; its log is %s", f.name, f.label, f.addr(), err, filepath.Join(fl.home, f.label+".log"))
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// darwinHomeChain checks the role home's place before root writes there;
+// tests point it at their own directory and owner.
+var darwinHomeChain = func(dir string) error { return rootOwnedChain(dir, "/", 0) }
+
+// rootOwnedChain refuses a dir whose every ancestor up to top is not a real
+// directory owned by owner and writable by it alone, so no other account can
+// put a link where setup will write.
+func rootOwnedChain(dir, top string, owner uint32) error {
+	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%s is not a directory but a link or a file; refusing to prepare %s under it", p, dir)
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return fmt.Errorf("cannot read the owner of %s; refusing to prepare %s under it", p, dir)
+		}
+		if st.Uid != owner || info.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("%s can be changed by an account other than root (owner %d, mode %04o); refusing to prepare %s under it", p, st.Uid, info.Mode().Perm(), dir)
+		}
+		if p == top || p == filepath.Dir(p) {
+			return nil
+		}
 	}
 }
 

@@ -41,9 +41,12 @@ func fakeFaces(t *testing.T) (darwinFacesLayout, string, *[]string) {
 	if err := os.WriteFile(ts, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	savedHeld := darwinPortHeld
+	savedHeld, savedChain := darwinPortHeld, darwinHomeChain
 	darwinPortHeld = func(int) (bool, error) { return false, nil }
-	t.Cleanup(func() { darwinPortHeld = savedHeld })
+	// The real chain check, with the test directory as root and this test's
+	// account as its owner.
+	darwinHomeChain = func(dir string) error { return rootOwnedChain(dir, root, uint32(os.Getuid())) }
+	t.Cleanup(func() { darwinPortHeld, darwinHomeChain = savedHeld, savedChain })
 	return fl, ts, ran
 }
 
@@ -272,4 +275,67 @@ func TestDarwinFaceProbesAskOnlyLoopback(t *testing.T) {
 	if err := probeWebFace(port); err == nil {
 		t.Fatal("a redirect counted as the web face")
 	}
+}
+
+// The faces take every visitor's sign-in and bearer: an --exec daemon, such as
+// a checkout's, gets none, even with agent-bus-ts beside it.
+func TestDarwinFacesNeverComeFromExec(t *testing.T) {
+	fl, ts, _ := fakeFaces(t)
+	l, ran := fakeDarwin(t) // records from here on
+	if err := l.installFaces(filepath.Join(filepath.Dir(ts), "agent-busd"), true, fl); err != nil {
+		t.Fatal(err)
+	}
+	if len(*ran) != 0 {
+		t.Fatalf("an --exec install ran %v", *ran)
+	}
+	steps := strings.Join(l.steps(&tlsChoice{}, mustName(t, "ann@node.example"), "", false), "\n")
+	if !strings.Contains(steps, "install no Web Face or admin MCP: "+darwinExecFaces) || strings.Contains(steps, "agent-bus-web.plist") {
+		t.Fatalf("an --exec dry run:\n%s", steps)
+	}
+}
+
+// Root writes the home's owner and mode only along a chain no other account
+// can change, and only to a real directory.
+func TestDarwinFacesRefuseALinkedOrForeignHome(t *testing.T) {
+	t.Run("the home is a link", func(t *testing.T) {
+		fl, ts, ran := fakeFaces(t)
+		if err := os.MkdirAll(filepath.Dir(fl.home), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), fl.home); err != nil {
+			t.Fatal(err)
+		}
+		err := fl.installFaces(ts, testSharedSocket)
+		if err == nil || !strings.Contains(err.Error(), "must be a directory, not a link") || strings.Contains(strings.Join(*ran, "\n"), "chown") {
+			t.Fatalf("err = %v, ran %v", err, *ran)
+		}
+	})
+	t.Run("an ancestor is a link", func(t *testing.T) {
+		fl, ts, ran := fakeFaces(t)
+		parent := filepath.Dir(fl.home)
+		if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), parent); err != nil {
+			t.Fatal(err)
+		}
+		err := fl.installFaces(ts, testSharedSocket)
+		if err == nil || !strings.Contains(err.Error(), parent+" is not a directory but a link") || strings.Contains(strings.Join(*ran, "\n"), "chown") {
+			t.Fatalf("err = %v, ran %v", err, *ran)
+		}
+	})
+	t.Run("an ancestor others can write", func(t *testing.T) {
+		fl, ts, ran := fakeFaces(t)
+		parent := filepath.Dir(fl.home)
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(parent, 0o775); err != nil {
+			t.Fatal(err)
+		}
+		err := fl.installFaces(ts, testSharedSocket)
+		if err == nil || !strings.Contains(err.Error(), parent+" can be changed by an account other than root") || strings.Contains(strings.Join(*ran, "\n"), "chown") {
+			t.Fatalf("err = %v, ran %v", err, *ran)
+		}
+	})
 }
