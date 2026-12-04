@@ -182,9 +182,26 @@ export function writeAskAISettings(stateHome: string): string {
 
 export { ASK_AI_CLIENT_SERVER };
 // The session's own identity, which the client face refuses beside its switch,
-// and the admin and control tokens, which it never needs: Claude passes its
-// environment to an MCP server, and a config can only add.
-const ASK_AI_CLIENT_UNSET = ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME", "AGENT_BUS_PUSH", "AGENT_BUS_ADMIN_TOKEN", "AGENT_BUS_CONTROL_TOKEN"];
+// and the admin, control and runtime-server secrets, which it never needs: Claude
+// and OpenCode pass their environment to an MCP server, and a config can only add.
+const ASK_AI_CLIENT_UNSET = ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME", "AGENT_BUS_PUSH", "AGENT_BUS_ADMIN_TOKEN", "AGENT_BUS_CONTROL_TOKEN",
+  "AGENT_BUS_CODEX_AUTH_TOKEN", "OPENCODE_SERVER_PASSWORD"];
+
+/** The client face as the person, for every runtime: the face behind `env` with the session's identity and every secret unset. */
+export function askAIClientCommand(face: string[]): string[] {
+  return ["/usr/bin/env", ...ASK_AI_CLIENT_UNSET.flatMap(k => ["-u", k]), `${PERSON_ENV}=1`, ...face];
+}
+
+/**
+ * What the client face needs named to find the account's socket: Codex hands
+ * an MCP server only a few variables of its own, and the launcher clears every
+ * AGENT_BUS_ one from the runtime. Paths, never a secret.
+ */
+export function askAIClientEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ["AGENT_BUS_ADDR", "XDG_RUNTIME_DIR"] as const) if (env[key]) out[key] = env[key]!;
+  return out;
+}
 
 /**
  * Claude's inline MCP servers: the client face as the person, on the account's
@@ -192,9 +209,8 @@ const ASK_AI_CLIENT_UNSET = ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT
  * MCP, whose header names the variable Claude expands, so no file holds it.
  */
 export function askAIClaudeMcpConfig(face: string[], admin: boolean): string {
-  const servers: Record<string, object> = {
-    [ASK_AI_CLIENT_SERVER]: { type: "stdio", command: "/usr/bin/env", args: [...ASK_AI_CLIENT_UNSET.flatMap(k => ["-u", k]), `${PERSON_ENV}=1`, ...face] },
-  };
+  const [command, ...args] = askAIClientCommand(face);
+  const servers: Record<string, object> = { [ASK_AI_CLIENT_SERVER]: { type: "stdio", command, args } };
   if (admin) servers[ASK_AI_ADMIN_SERVER] = { type: "http", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer \${${ASK_AI_ADMIN_TOKEN_ENV}}` } };
   return JSON.stringify({ mcpServers: servers });
 }
@@ -370,24 +386,32 @@ export function opencodeControls(opencode: { deliver(text: string, id: string): 
   };
 }
 
+const toml = (v: string) => JSON.stringify(v);
+
 /**
- * Codex's -c argument for the session's own bus face: a TOML inline table,
- * strings JSON-escaped and never read by a shell. None for an Ask AI session,
- * which acts as the person and is no session agent another agent can reach (J178).
+ * Codex's -c argument: the session's own bus face, or for an Ask AI session,
+ * which acts as the person and is no session agent another agent can reach
+ * (J178), the client face as the person. A TOML inline table, strings
+ * JSON-escaped and never read by a shell.
  */
-export function codexFaceArgs(askAI: boolean, faceCommand: string[], envFile: string): string[] {
-  if (askAI) return [];
-  return ["-c", `mcp_servers.agent-bus={command=${JSON.stringify(faceCommand[0])},args=[${faceCommand.slice(1).map(a => JSON.stringify(a)).join(",")}],env={AGENT_BUS_SESSION_FILE=${JSON.stringify(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`];
+export function codexFaceArgs(askAI: boolean, faceCommand: string[], envFile: string, clientEnv: Record<string, string> = {}): string[] {
+  if (askAI) {
+    const [command, ...args] = askAIClientCommand(faceCommand);
+    const env = Object.entries(clientEnv).map(([k, v]) => `${k}=${toml(v)}`).join(",");
+    return ["-c", `mcp_servers.${ASK_AI_CLIENT_SERVER}={command=${toml(command)},args=[${args.map(toml).join(",")}],env={${env}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`];
+  }
+  return ["-c", `mcp_servers.agent-bus={command=${toml(faceCommand[0]!)},args=[${faceCommand.slice(1).map(toml).join(",")}],env={AGENT_BUS_SESSION_FILE=${toml(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`];
 }
 
 /**
- * OpenCode's MCP servers for the session's own bus face: v2 spells them
+ * OpenCode's MCP servers: the session's own bus face, or for an Ask AI
+ * session the client face as the person (J178). v2 spells them
  * mcp.servers.<name> (enabled unless disabled), 1.x the flat mcp.<name> table
- * with an explicit enabled flag. None for an Ask AI session (J178).
+ * with an explicit enabled flag.
  */
-export function opencodeFaceServers(askAI: boolean, faceCommand: string[], envFile: string, v1: boolean): Record<string, unknown> {
-  if (askAI) return {};
-  return { "agent-bus": v1
-    ? { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile }, enabled: true }
-    : { type: "local", command: faceCommand, environment: { AGENT_BUS_SESSION_FILE: envFile } } };
+export function opencodeFaceServers(askAI: boolean, faceCommand: string[], envFile: string, v1: boolean, clientEnv: Record<string, string> = {}): Record<string, unknown> {
+  const [name, command, environment] = askAI
+    ? [ASK_AI_CLIENT_SERVER, askAIClientCommand(faceCommand), clientEnv]
+    : ["agent-bus", faceCommand, { AGENT_BUS_SESSION_FILE: envFile }];
+  return { [name]: v1 ? { type: "local", command, environment, enabled: true } : { type: "local", command, environment } };
 }

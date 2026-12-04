@@ -31,7 +31,12 @@ const PERSON_CLI_LINES = [
   "Answer in the person's voice, for example \"As parf I see these agents: …\", using their name from `status` or the identity tool.",
 ];
 const CLI_FORM = `run the agent-bus CLI exactly as \`${ASK_AI_PERSON_CLI} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`;
-const CALL_WAIT = `An agent driven by an AI can take a minute to answer: on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s.`;
+
+// Messaging as the person, for every runtime: the client MCP's ab_call, or the stripped CLI.
+const MESSAGE = `Message any agent as the person when asked: to ask #mx/ceo for its status, call ab_call on the ${ASK_AI_CLIENT_SERVER} MCP with to \`#mx/ceo\` and text \`status\`, ` +
+  `or run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
+  `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s. ` +
+  "If ab_call says the answer is late, tell the person so; then, at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat.";
 
 /** Claude's text: the person's live view through the admin MCP, or the CLI stripped of the session identity. */
 export const ASK_AI_INSTRUCTIONS = [
@@ -39,21 +44,17 @@ export const ASK_AI_INSTRUCTIONS = [
   "Answer from the person's own live view of the bus.",
   `For all bus work, use the ${ASK_AI_ADMIN_SERVER} MCP tools (the admin MCP) when this session has them. Only without them, ${CLI_FORM}`,
   ...PERSON_CLI_LINES,
-  `Message any agent as the person when asked: to ask #mx/ceo for its status, call ab_call on the ${ASK_AI_CLIENT_SERVER} MCP with to \`#mx/ceo\` and text \`status\`, ` +
-    `or run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
-    `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s. ` +
-    "If ab_call says the answer is late, tell the person so; then, at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat.",
+  MESSAGE,
   ...TAIL,
 ].join(" ");
 
-/** Codex's and OpenCode's text: the same person's view through the stripped CLI; they have no admin MCP and no bus tools. */
+/** Codex's and OpenCode's text: the person's view through the stripped CLI, and messages through the client MCP; they have no admin MCP. */
 export const ASK_AI_NATIVE_INSTRUCTIONS = [
   HEAD,
   "Answer from the person's own live view of the bus.",
   `For all bus work, ${CLI_FORM}`,
   ...PERSON_CLI_LINES,
-  `Message any agent as the person when asked: to ask #mx/ceo for its status, run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
-    CALL_WAIT + " If the call times out, tell the person the answer is late.",
+  MESSAGE,
   ...TAIL,
 ].join(" ");
 

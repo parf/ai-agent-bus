@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, askAIClientEnv, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -215,6 +215,8 @@ ${COPYRIGHT}`);
   // An Ask AI Codex or OpenCode session acts as the person: it registers no agent, takes no token and
   // gets no bus identity, on a start, a resume or a rename alike (J178).
   const asPerson = !!askAI && runtime !== "claude";
+  // Where the client face finds the account's socket, read before the bus environment is cleared below.
+  const askClient = askAIClientEnv(process.env);
   const cleanEnv = { ...process.env };
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
@@ -324,7 +326,7 @@ ${COPYRIGHT}`);
     // argument is world-readable in ps.
     const password = randomUUID();
     // The launcher's enforced mode, the same promise the other two make.
-    const servers = opencodeFaceServers(!!askAI, faceCommand, envFile, v1);
+    const servers = opencodeFaceServers(!!askAI, faceCommand, envFile, v1, askClient);
     const serverConfig = {
       permission: "allow",
       mcp: v1 ? servers : { servers },
@@ -405,7 +407,7 @@ ${COPYRIGHT}`);
     const password = authentication.token;
     serverArgs.push(...authentication.args);
     tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = password;
-    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile));
+    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {

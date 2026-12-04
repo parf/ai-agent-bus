@@ -304,7 +304,8 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
 import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
-import { CODEX_UNBOUND, askAIBound, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
+import { CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
+import { CODEX_UNBOUND, askAIBound, askAIClientCommand, askAIClientEnv, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
 const question = "Q".repeat(26);
@@ -873,7 +874,8 @@ test("Ask AI's settings file carries the person's auto mode and exactly the flag
 
 test("Ask AI's client face runs as the person with the session's identity and push unset; the admin MCP takes the token from the environment, never a value", () => {
   const client = { type: "stdio", command: "/usr/bin/env", args: ["-u", "AGENT_BUS_TOKEN", "-u", "AGENT_BUS_SESSION_FILE", "-u", "AGENT_BUS_NAME",
-    "-u", "AGENT_BUS_PUSH", "-u", "AGENT_BUS_ADMIN_TOKEN", "-u", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
+    "-u", "AGENT_BUS_PUSH", "-u", "AGENT_BUS_ADMIN_TOKEN", "-u", "AGENT_BUS_CONTROL_TOKEN", "-u", "AGENT_BUS_CODEX_AUTH_TOKEN", "-u", "OPENCODE_SERVER_PASSWORD",
+    "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
   expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
   expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
     "agent-bus-ask-ai-admin": { type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
@@ -969,24 +971,23 @@ test("Ask AI names the installed docs beside the runner's CLI, or the published 
   for (const unsafe of [undefined, "", "docs", "/srv/../etc"]) expect(askAIDocsText(unsafe)).toContain("https://github.com/parf/ai-agent-bus/tree/main/docs");
 });
 
-test("Codex's and OpenCode's Ask AI text works through the person's CLI with no MCP, and Claude's adds the admin and client MCP", () => {
+test("Codex's and OpenCode's Ask AI text works through the person's CLI and messages through the client MCP, and Claude's adds the admin MCP", () => {
   const native = askAITurnText("q");
-  // The person's view through the stripped CLI, one command per call, in the person's voice (J178 part B).
+  // The person's view through the stripped CLI, one command per call, in the person's voice (J178 part B),
+  // and messages as the person through the client face's ab_call, or the CLI.
   for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
     expect(text).toContain(`run the agent-bus CLI exactly as \`${PERSON} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`);
     expect(text).toContain("Never run a plain `agent-bus`");
     expect(text).toContain("\"As parf I see these agents: …\"");
-    expect(text).toContain(`run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
+    expect(text).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
+    expect(text).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
+    expect(text).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
+    expect(text).not.toContain("Never message a runner");
   }
   expect(native).toContain(`For all bus work, run the agent-bus CLI exactly as \`${PERSON} <verb>\``);
-  // No MCP in their sessions: neither the admin MCP nor the client face's ab_call or ab_consume.
-  for (const absent of ["agent-bus-ask-ai-admin", "agent-bus-ask-ai-client", "ab_call", "ab_consume", "Use no agent-bus tool", "Send no message here"])
-    expect(native, absent).not.toContain(absent);
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
-  expect(native).toContain("on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).not.toContain("Never message a runner");
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
+  // No admin MCP in their sessions.
+  for (const absent of ["agent-bus-ask-ai-admin", "admin MCP", "Use no agent-bus tool", "Send no message here"]) expect(native, absent).not.toContain(absent);
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("use the agent-bus-ask-ai-admin MCP tools (the admin MCP) when this session has them");
   // Every runtime confirms a destructive step in the chat first, and no longer refuses a token.
   for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
     expect(text).toContain("Before any destructive action (delete, deactivate, unregister, stop, rotate key, drop, overwrite), state exactly what you will do and ask the person to confirm in the chat; act only after an explicit yes.");
@@ -995,11 +996,22 @@ test("Codex's and OpenCode's Ask AI text works through the person's CLI with no 
   }
 });
 
-test("an Ask AI Codex or OpenCode session gets no bus face of its own, and an ordinary one keeps it (J178)", () => {
+test("an Ask AI Codex or OpenCode session gets the client face as the person instead of a bus face of its own, and an ordinary one keeps it (J178)", () => {
   const face = ["/opt/ab/agent-bus", "mcp"], file = "/run/user/1/ab/session.json";
-  expect(codexFaceArgs(true, face, file)).toEqual([]);
-  expect(opencodeFaceServers(true, face, file, false)).toEqual({});
-  expect(opencodeFaceServers(true, face, file, true)).toEqual({});
+  const where = { AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", XDG_RUNTIME_DIR: "/run/user/1" };
+  const client = askAIClientCommand(face);
+  expect(client).toEqual(["/usr/bin/env", "-u", "AGENT_BUS_TOKEN", "-u", "AGENT_BUS_SESSION_FILE", "-u", "AGENT_BUS_NAME", "-u", "AGENT_BUS_PUSH",
+    "-u", "AGENT_BUS_ADMIN_TOKEN", "-u", "AGENT_BUS_CONTROL_TOKEN", "-u", "AGENT_BUS_CODEX_AUTH_TOKEN", "-u", "OPENCODE_SERVER_PASSWORD", "AGENT_BUS_MCP_PERSON=1", ...face]);
+  // Only the socket's paths are named, never a token, and only those set.
+  expect(askAIClientEnv({ ...where, AGENT_BUS_TOKEN: "t", AGENT_BUS_ADMIN_TOKEN: "a", HOME: "/home/alice" })).toEqual(where);
+  expect(askAIClientEnv({ XDG_RUNTIME_DIR: "/run/user/1" })).toEqual({ XDG_RUNTIME_DIR: "/run/user/1" });
+  const [askFlag, askTable] = codexFaceArgs(true, face, file, where);
+  expect(askFlag).toBe("-c");
+  expect(askTable).toBe(`mcp_servers.agent-bus-ask-ai-client={command="/usr/bin/env",args=[${client.slice(1).map(a => JSON.stringify(a)).join(",")}],` +
+    `env={AGENT_BUS_ADDR="/run/user/1/agent-bus/user-alice.sock",XDG_RUNTIME_DIR="/run/user/1"},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`);
+  expect(askTable).not.toContain("session.json");
+  expect(opencodeFaceServers(true, face, file, false, where)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: where } });
+  expect(opencodeFaceServers(true, face, file, true, where)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: where, enabled: true } });
   const [flag, table] = codexFaceArgs(false, face, file);
   expect(flag).toBe("-c");
   expect(table).toStartWith('mcp_servers.agent-bus={command="/opt/ab/agent-bus",args=["mcp"],env={AGENT_BUS_SESSION_FILE="/run/user/1/ab/session.json"},enabled=true,');
@@ -1007,8 +1019,8 @@ test("an Ask AI Codex or OpenCode session gets no bus face of its own, and an or
   expect(opencodeFaceServers(false, face, file, true)).toEqual({ "agent-bus": { type: "local", command: face, environment: { AGENT_BUS_SESSION_FILE: file }, enabled: true } });
   // The launcher hands both its own Ask AI switch, and builds no face entry any other way.
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
-  expect(launcher.match(/codexFaceArgs\([^)]*\)/g)).toEqual(["codexFaceArgs(!!askAI, faceCommand, envFile)"]);
-  expect(launcher.match(/opencodeFaceServers\([^)]*\)/g)).toEqual(["opencodeFaceServers(!!askAI, faceCommand, envFile, v1)"]);
+  expect(launcher.match(/codexFaceArgs\([^)]*\)/g)).toEqual(["codexFaceArgs(!!askAI, faceCommand, envFile, askClient)"]);
+  expect(launcher.match(/opencodeFaceServers\([^)]*\)/g)).toEqual(["opencodeFaceServers(!!askAI, faceCommand, envFile, v1, askClient)"]);
   expect(launcher).not.toContain("mcp_servers.agent-bus");
   expect(launcher).not.toContain('"agent-bus": {');
 });
