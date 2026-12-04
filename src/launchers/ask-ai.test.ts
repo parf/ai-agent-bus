@@ -747,6 +747,6 @@ test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's doe
   expect(native).not.toContain(PERSON);
   expect(native).not.toContain("agent-bus-ask-ai-admin");
   expect(native).toContain("Use no agent-bus tool or command here: in this session they act as its own agent, not as the person.");
-  expect(native).toContain("tell the person to do it in the web UI.");
+  expect(native).toContain("Destructive actions: never run them and never propose them.");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(PERSON);
 });
