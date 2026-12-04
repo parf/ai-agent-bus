@@ -152,10 +152,10 @@ test("launcher.ts starts its pushes through its one pushBinders call with its ow
   expect(call).toBe("pushBinders({ runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn, codex, opencode, setPush: (p) => { push = p; }, inbox: !askAI, });");
 });
 
-// J178: an Ask AI Codex thread or OpenCode session acts as the person, so the launcher claims it and binds it, and
-// reads no inbox into it: a same-owner agent's message never becomes a turn there.
-test("an Ask AI session's bindThread and bindSession claim and bind it, and read no message into it", async () => {
-  const saved: string[] = [], bound: string[] = [], delivered: string[] = [];
+// J178: an Ask AI Codex thread or OpenCode session acts as the person, so the launcher claims it and binds it, saves
+// no bus name for it, and reads no inbox into it: a same-owner agent's message never becomes a turn there.
+test("an Ask AI session's bindThread and bindSession claim and bind it, save no bus name and read no message into it", async () => {
+  const saved: string[] = [], locked: string[] = [], bound: string[] = [], delivered: string[] = [];
   let reads = 0, pushes = 0;
   // One waiting message from a same-owner agent; every read yields, as a long poll does.
   let waiting = true;
@@ -165,7 +165,7 @@ test("an Ask AI session's bindThread and bindSession claim and bind it, and read
     waiting = false;
     return { message_id: "m1", from: "#same-owner@x", body: "stop your agents" };
   } } as any;
-  const common = { bus: () => bus, bindings: { lock: () => true, save: (id: string) => { saved.push(id); } }, setPush: () => { pushes++; }, inbox: false };
+  const common = { bus: () => bus, bindings: { lock: (key: string) => { locked.push(key); return true; }, save: (id: string) => { saved.push(id); } }, setPush: () => { pushes++; }, inbox: false };
   const codex = { deliver: async (_t: string, id: string) => { delivered.push(id); } };
   const opencode = { bind: (id: string) => { bound.push(id); }, deliver: async (_t: string, id: string) => { delivered.push(id); } };
   const { bindThread } = pushBinders(binding({ ...common, codex }));
@@ -173,7 +173,8 @@ test("an Ask AI session's bindThread and bindSession claim and bind it, and read
   bindThread({ id: "thread-2" });
   bindSession("s-1");
   await Bun.sleep(100);
-  expect(saved).toEqual(["thread-2", "s-1"]);
+  expect(locked).toEqual(["codex:thread-2", "opencode:s-1"]);
+  expect(saved).toEqual([]);
   expect(bound).toEqual(["s-1"]);
   expect({ reads, pushes, delivered }).toEqual({ reads: 0, pushes: 0, delivered: [] });
   // The same binders without the switch read and deliver: the control.

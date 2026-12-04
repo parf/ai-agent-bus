@@ -34,7 +34,8 @@ export function pushBinders(b: PushBinding) {
   const claim = (id: string) => {
     if (id !== b.session.id) {
       if (!b.bindings.lock(`${b.runtime}:${id}`)) throw new Error("runtime selected an already launched session");
-      b.bindings.save(id, b.name(), b.base());
+      // An Ask AI session has no bus name to bind its id to (J178).
+      if (b.inbox !== false) b.bindings.save(id, b.name(), b.base());
       b.session.id = id;
     }
   };

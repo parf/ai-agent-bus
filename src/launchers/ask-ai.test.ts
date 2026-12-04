@@ -164,8 +164,10 @@ const sessionKeys = new Set(["AGENT_BUS_SESSION_ID", "AGENT_BUS_NAME", "AGENT_BU
 function scratchBus() {
   const records = new Map<string, Record<string, unknown>>();
   const tokens = new Map<string, string>([[callerToken, "owner@test"]]);
+  const seen: string[] = [];
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     const url = new URL(req.url), you = tokens.get(req.headers.get("x-agent-bus-token") ?? "");
+    seen.push(url.pathname);
     if (url.pathname === "/identity") return Response.json({ protocol: CLIENT_PROTOCOL, protocol_min: CLIENT_PROTOCOL });
     if (!you) return Response.json({ error: "unknown token" }, { status: 401 });
     const body: any = req.method === "POST" ? await req.json().catch(() => ({})) : {};
@@ -178,7 +180,7 @@ function scratchBus() {
     }
     return Response.json({ error: `no ${url.pathname} in the scratch bus` }, { status: 404 });
   } });
-  return { server, addr: `http://127.0.0.1:${server.port}` };
+  return { server, addr: `http://127.0.0.1:${server.port}`, seen };
 }
 
 // Claude as the launcher runs it: the plugin setup it answers, then the
@@ -435,6 +437,12 @@ if (args[0] === "app-server") {
   console.log("  listening on: ws://127.0.0.1:" + server.port);
 } else {
   // The TUI: it opens the thread, and leaves when the test is done with it.
+  // The bus environment the TUI was given, and what a rename through the control endpoint answers.
+  writeFileSync(dir + "/tui-env.json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_")))));
+  if (process.env.AGENT_BUS_CONTROL_ADDR) {
+    const r = await fetch(process.env.AGENT_BUS_CONTROL_ADDR + "/rename", { method: "POST", headers: { authorization: "Bearer " + process.env.AGENT_BUS_CONTROL_TOKEN }, body: JSON.stringify({ name: "renamed" }) });
+    writeFileSync(dir + "/tui-rename.json", JSON.stringify({ status: r.status, text: await r.text() }));
+  }
   writeFileSync(dir + "/tui-ready", "");
   for (let i = 0; i < 400 && !existsSync(dir + "/done"); i++) await Bun.sleep(50);
   process.exit(0);
@@ -481,6 +489,12 @@ if (args[0] === "serve") {
   } });
   console.log("server listening on http://127.0.0.1:" + server.port);
 } else {
+  // The bus environment the TUI was given, and what a rename through the control endpoint answers.
+  writeFileSync(dir + "/tui-env.json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_")))));
+  if (process.env.AGENT_BUS_CONTROL_ADDR) {
+    const r = await fetch(process.env.AGENT_BUS_CONTROL_ADDR + "/rename", { method: "POST", headers: { authorization: "Bearer " + process.env.AGENT_BUS_CONTROL_TOKEN }, body: JSON.stringify({ name: "renamed" }) });
+    writeFileSync(dir + "/tui-rename.json", JSON.stringify({ status: r.status, text: await r.text() }));
+  }
   for (let i = 0; i < 400 && !existsSync(dir + "/done"); i++) await Bun.sleep(50);
   process.exit(0);
 }
@@ -542,6 +556,13 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       // No admin MCP and no person token for a runtime whose session still takes bus delivery.
       expect(server.admin).toBe(false);
       expect(server.bridge).toBeNull();
+      // J178: the session acts as the person, so the launcher registers no agent, mints no token and
+      // hands the TUI no bus identity; a rename has no bus name to move. Only reads reach the bus.
+      expect([...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p))).toEqual([]);
+      const tuiEnv = await Bun.file(join(dir, "in", "tui-env.json")).json() as Record<string, string>;
+      for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_SESSION_FILE"]) expect(tuiEnv[key], key).toBeUndefined();
+      const renamed = await Bun.file(join(dir, "in", "tui-rename.json")).json() as { status: number; text: string };
+      expect(renamed).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to rename" });
 
       const out = await runtimeRun(runtime, join(dir, "out"), bus.addr, { bridge: true, loggedOut: true });
       try { expect(await out.next()).toMatchObject({ kind: "unavailable", login: "Sign-in required" }); }

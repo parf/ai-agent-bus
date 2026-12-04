@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -211,6 +211,9 @@ ${COPYRIGHT}`);
   if (address) process.env.AGENT_BUS_ADDR = address;
   // Read before the bus environment is cleared below.
   const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
+  // An Ask AI Codex or OpenCode session acts as the person: it registers no agent, takes no token and
+  // gets no bus identity, on a start, a resume or a rename alike (J178).
+  const asPerson = !!askAI && runtime !== "claude";
   const cleanEnv = { ...process.env };
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
@@ -427,38 +430,42 @@ ${COPYRIGHT}`);
     fresh = !sessions.some(s => s.id === session.id);
     runtimeArgs = tuiArgs.filter((a, i) => a !== "--last" && i !== resumeIndex && !(requested && i === resumeIndex + 1));
   }
-  const previous = bindings.saved(session, explicit);
-  let base = explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
+  const previous = asPerson ? undefined : bindings.saved(session, explicit);
+  let base = asPerson ? "" : explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
   const saved = explicit || (previous && sameBase(previous, base) ? previous.name : undefined);
-  let { name, label, description: purpose } = await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver);
+  // The person's session shows a label only, never a bus name: nothing can address it.
+  let { name, label, description: purpose } = asPerson ? { name: ASK_AI_NO_NAME, label: ASK_AI_NO_NAME, description }
+    : await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver);
   description = purpose;
-  bindings.save(session.id, name, base);
-  terminal.setBus(name);
+  if (!asPerson) bindings.save(session.id, name, base);
+  terminal.setBus(asPerson ? undefined : name);
   if (previous && previous.name !== name) {
     try { await owner.unregister(previous.name); }
     catch (e) {
       if (!(e instanceof BusError && e.status === 404)) warn(`new address ${name}; old address ${previous.name} retained: ${e}`);
     }
   }
-  const token = await owner.token(name);
+  const token = asPerson ? undefined : await owner.token(name);
   const addr = process.env.AGENT_BUS_ADDR;
   let env: Record<string, string | undefined> = {
-    ...process.env, AGENT_BUS_NAME: name, AGENT_BUS_TOKEN: token, AGENT_BUS_RUNTIME: runtime,
+    ...process.env, AGENT_BUS_NAME: asPerson ? undefined : name, AGENT_BUS_TOKEN: token, AGENT_BUS_RUNTIME: runtime,
     AGENT_BUS_DESCR: description, AGENT_BUS_CWD: cwd, AGENT_BUS_PUSH: runtime === "claude" ? "claude" : "off",
   };
-  let bus = new Bus(env);
+  if (asPerson) delete env.AGENT_BUS_SESSION_FILE;
+  // The person's session speaks only as the launcher's caller, who reads titles and nothing else.
+  let bus = asPerson ? owner : new Bus(env);
   // On your own socket the daemon takes the session agent's token, so the
   // session stays on the one socket — all that is forwarded to a remote host
   // (docs/02-access.md#local-socket). A daemon from before that answers as
   // you instead, and then the session moves to the shared socket beside it.
-  if (addr && /^user-.*\.sock$/.test(basename(addr))) {
+  if (!asPerson && addr && /^user-.*\.sock$/.test(basename(addr))) {
     const you = await bus.status().then((s) => s.you, () => "");
     if (you !== name) {
       env = { ...env, AGENT_BUS_ADDR: join(dirname(addr), "bus.sock") };
       bus = new Bus(env);
     }
   }
-  if ((await bus.status()).you !== name) throw new Error("bus listener did not authenticate the session identity");
+  if (!asPerson && (await bus.status()).you !== name) throw new Error("bus listener did not authenticate the session identity");
   const faceEnv: Record<string, string> = {};
   // The id this launcher bound: a face whose runtime reports another id is a
   // fork of this session, not the session itself (RD129).
@@ -532,6 +539,7 @@ ${COPYRIGHT}`);
     : opencode ? opencode.title() : claudeTitle(session.file!);
   control = serveControl(title => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    if (asPerson) throw new Error("an Ask AI session acts as the person and has no bus name to rename");
     if (explicit) throw new Error("AGENT_BUS_NAME pins this address; remove it and restart the launcher before renaming");
     if (codex && !codex.thread) {
       const thread = await codex.loadedThread();
@@ -579,6 +587,7 @@ ${COPYRIGHT}`);
     return `registered as ${name} (${label}); ${released}`;
   }), forkId => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    if (asPerson) throw new Error("an Ask AI session acts as the person and has no bus name to fork");
     const claimed = await claimFork(owner, bindings!, session, base, forkId, `${label} fork`, runtime, description, tags, cwd);
     const forkToken = await owner.token(claimed.name);
     // The fork's own credential, beside this launcher's: the parent's file and
@@ -723,6 +732,7 @@ ${COPYRIGHT}`);
       const thread = await codex.loadedThread();
       if (thread) bindThread(thread);
     }
+    if (asPerson) return [...binary, ...resumedArgs(), ...titleArgs];
     const record = (await owner.ls()).find(r => r.name === name);
     if (!record || (record.readers || 0) > (push?.running() ? 1 : 0)) throw new Error(`${name} is already live or no longer reserved`);
     if ((await bus.status()).you !== name) throw new Error(`${name} no longer authenticates as this session`);

@@ -198,6 +198,9 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean): string {
   return JSON.stringify({ mcpServers: servers });
 }
 
+/** What an Ask AI Codex or OpenCode session shows where a bus name would be: a label that is no bus name, so nothing addresses it (J178). */
+export const ASK_AI_NO_NAME = "Ask AI";
+
 /** Only Claude gets the admin MCP: the launcher hands the person's token to Claude's environment alone. */
 export const askAIAdminRuntime = (runtime: string) => runtime === "claude";
 
