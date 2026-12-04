@@ -62,7 +62,8 @@ export const ASK_AI_INSTRUCTIONS = [
   // RD227: messaging as the person, never to a runner.
   `Message any agent as the person when asked: to ask #mx/ceo for its status, call ab_call on the ${ASK_AI_CLIENT_SERVER} MCP with to \`#mx/ceo\` and text \`status\`, ` +
     `or run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
-    `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s.`,
+    `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s. ` +
+    "If ab_call says the answer is late, tell the person so; then, at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat.",
   "Never message a runner (#runner/…): a runner verb can stop, disable or delete its agents. Give the Web Face link or the exact `agent-bus` command for the person's own terminal instead, and the same for `publish` or a schedule that sends.",
   ...TAIL,
 ].join(" ");

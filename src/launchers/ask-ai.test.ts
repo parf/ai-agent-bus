@@ -657,7 +657,7 @@ test("Ask AI allows exactly the safe admin tools and the person's listed verbs, 
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
     ...["ab_ls", "ab_lock", "ab_lock_holders", "ab_lock_extend", "ab_kv_get", "ab_kv_set", "ab_kv_inc", "ab_bigfile_ls", "ab_schedule_list", "ab_schedule_get",
-      "ab_send", "ab_call", "ab_reply"]
+      "ab_send", "ab_call", "ab_reply", "ab_consume"]
       .map(t => "mcp__agent-bus-ask-ai-client__" + t),
     ...CLI.map(v => `Bash(${PERSON} ${v}:*)`),
   ]);
@@ -687,7 +687,7 @@ test("Ask AI denies every destructive admin tool, issuing a token, and the destr
     expect(ASK_AI_CLI_ALLOWED).not.toContain(v);
   }
   // The client face's refused tools, no inbox and no schedule first, denied by name as well as unserved.
-  for (const t of ["ab_consume", "ab_receipt", "ab_schedule_add", "ab_kv_delete", "ab_bigfile_rm"]) {
+  for (const t of ["ab_receipt", "ab_schedule_add", "ab_kv_delete", "ab_bigfile_rm"]) {
     expect(denied).toContain("mcp__agent-bus-ask-ai-client__" + t);
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-client__" + t);
   }
@@ -829,5 +829,6 @@ test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's doe
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("Never message a runner (#runner/…)");
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
   for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) expect(text).toContain("Issue no token here");
 });

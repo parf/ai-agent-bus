@@ -26,7 +26,7 @@ import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
-import { PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personOffers, personRefusal, personTargetRefusal } from "./person.ts";
+import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personConsumeRefusal, personOffers, personRefusal, personTargetRefusal } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -89,6 +89,8 @@ const log = (s: string) => process.stderr.write(`agent-bus: ${s}\n`);
 // only the routing: bodies are unbounded, and a reply needs none of one.
 type ReplyTo = { from: string; topic?: string; tag?: string };
 const consumed = new Map<string, ReplyTo>();
+// Person mode's own call routes, tag to topic: the only answers its ab_consume may collect.
+const callRoutes = new Map<string, string>();
 const REMEMBER = 200;
 // Where an answer to this message belongs: the sender, unless the request
 // named a third party (docs/04-messaging.md#reply-routing).
@@ -417,9 +419,12 @@ const server = new Server(
   },
 );
 
-// Person mode says its own ab_call default.
-const personTool = (t: (typeof tools)[number]) => t.name !== "ab_call" ? t : { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties,
-  wait: { type: "string", description: `how long to wait for the answer, e.g. 30s (default ${PERSON_CALL_WAIT}, max ${CALL_MAX})` } } } };
+// Person mode says its own ab_call default, and what its ab_consume reads.
+const personTool = (t: (typeof tools)[number]) => t.name === "ab_call" ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties,
+  wait: { type: "string", description: `how long to wait for the answer, e.g. 30s (default ${PERSON_CALL_WAIT}, max ${CALL_MAX})` } } } }
+  : t.name === "ab_consume" ? { ...t, description: "Collect a late answer to one of this session's ab_call calls, by the topic and tag ab_call gave. Nothing else is read.",
+    inputSchema: { type: "object", properties: { topic: { type: "string" }, tag: { type: "string" }, wait: { type: "string", description: "how long to wait, e.g. 5s (default 5s, max 60s)" } }, required: ["topic", "tag"] } }
+  : t;
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? tools.filter((t) => personOffers(t.name)).map(personTool) : tools }));
 
 if (!person) {
@@ -440,6 +445,10 @@ if (!person) {
 const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal }): Promise<any> => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;
   if (person && !personOffers(req.params.name)) return { content: [{ type: "text", text: `${req.params.name} is not offered in Ask AI's person mode` }], isError: true };
+  if (person && req.params.name === "ab_consume") {
+    const why = personConsumeRefusal(callRoutes, args);
+    if (why) return { content: [{ type: "text", text: why }], isError: true };
+  }
   if (person && ["ab_send", "ab_call", "ab_reply"].includes(req.params.name)) {
     const target = req.params.name === "ab_reply" ? consumed.get(String(args.message_id ?? ""))?.from : typeof args.to === "string" ? args.to : undefined;
     const why = target && await personTargetRefusal((n) => bus.lookup(n), target);
@@ -488,6 +497,10 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // filtered read, so a push reader on the same inbox cannot take it
         // between the send and the read, or after an ack.
         const sent = await bus.send({ to, body, topic, tag, ask, wait: `${ms}ms`, reply_to: { name: bus.name, topic, tag } });
+        if (person) {
+          callRoutes.set(tag, topic);
+          for (const old of callRoutes.keys()) { if (callRoutes.size <= PERSON_CALL_ROUTES) break; callRoutes.delete(old); }
+        }
         const late = (why: string) => text(`${why}: the bus accepted ${sent.message_id} for ${sent.to}; do not resend it. ` +
           (pushing ? `A late answer arrives on its own (${route}).` : `Collect a late answer with ab_consume, ${route}.`));
         try {

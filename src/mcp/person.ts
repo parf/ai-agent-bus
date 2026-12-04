@@ -17,7 +17,9 @@ export const PERSON_TOOLS: Record<string, "offered" | "refused"> = {
   ab_kv_get: "offered", ab_kv_set: "offered", ab_kv_inc: "offered",
   ab_bigfile_ls: "offered", ab_schedule_list: "offered", ab_schedule_get: "offered",
   // A message as the person, to any agent but a runner (RD227); no inbox to read or acknowledge.
-  ab_send: "offered", ab_call: "offered", ab_reply: "offered", ab_receipt: "refused", ab_consume: "refused",
+  // ab_consume only collects a late answer on one of this face's own call routes (callRoutes in server.ts):
+  // never an open read, which would let any same-owner agent's message steer the session.
+  ab_send: "offered", ab_call: "offered", ab_reply: "offered", ab_receipt: "refused", ab_consume: "offered",
   // A schedule is sent later with its creator's roles.
   ab_schedule_add: "refused", ab_schedule_edit: "refused", ab_schedule_enable: "refused", ab_schedule_disable: "refused",
   ab_schedule_run: "refused", ab_schedule_delete: "refused",
@@ -31,6 +33,16 @@ export const PERSON_TOOLS: Record<string, "offered" | "refused"> = {
 export const personOffers = (tool: string) => PERSON_TOOLS[tool] === "offered";
 
 export { PERSON_CALL_WAIT };
+
+/** The most call routes person mode remembers for a late answer; the oldest goes first. */
+export const PERSON_CALL_ROUTES = 64;
+
+/** Why person mode may not consume with these arguments, or undefined: only one of its own call routes, exactly. */
+export function personConsumeRefusal(routes: Map<string, string>, args: Record<string, unknown>): string | undefined {
+  const { inbox, topic, tag } = args;
+  if (inbox === undefined && typeof topic === "string" && typeof tag === "string" && routes.get(tag) === topic) return undefined;
+  return "ab_consume in Ask AI's person mode collects only a late answer to one of this session's calls: pass the topic and tag ab_call gave, and no inbox";
+}
 
 /**
  * Why person mode may not message target, or undefined: a runner, by the
@@ -84,4 +96,5 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string)
 
 /** What the person-mode face tells its client. */
 export const PERSON_INSTRUCTIONS = "AgentBus tools as the signed-in person, on their account's own socket: list records, read and set " +
-  "their key-value stores, take and inspect locks, read schedules and big-value listings, and send or call any agent but a runner as the person.";
+  "their key-value stores, take and inspect locks, read schedules and big-value listings, send or call any agent but a runner as the person, " +
+  "and collect a late answer to one of these calls with ab_consume and the topic and tag ab_call gave.";
