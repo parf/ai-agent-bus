@@ -30,6 +30,8 @@ let posts = 0;
 let lists = 0;
 let repliesHits = 0; // conversations.replies requests the fake served
 let repliesStatus = 0; // 0 = answer a parent; >=400 = that HTTP status (429 carries retry-after)
+let history: Record<string, any[]> = {}; // conversations.history per channel, newest first
+let historyHits = 0;
 
 function push(event: any, eventId = `Ev${++envelope}`): string {
   const id = `env-${envelope}-${Math.random()}`;
@@ -71,6 +73,12 @@ beforeAll(async () => {
       }
       if (method === "conversations.list") lists++;
       if (method === "conversations.list") return Response.json({ ok: true, channels: [{ id: "C1", name: "dev" }, { id: "C2", name: "ops" }] });
+      if (method === "conversations.history") {
+        historyHits++;
+        const args = new URLSearchParams(await req.text());
+        const oldest = Number(args.get("oldest") ?? 0);
+        return Response.json({ ok: true, messages: (history[args.get("channel") ?? ""] ?? []).filter(m => Number(m.ts) > oldest), has_more: false });
+      }
       if (method === "conversations.replies") {
         repliesHits++;
         if (repliesStatus >= 400) return new Response(JSON.stringify({ ok: false, error: "err" }), { status: repliesStatus, headers: { "content-type": "application/json", ...(repliesStatus === 429 ? { "retry-after": "1" } : {}) } });
@@ -314,6 +322,27 @@ t("a subscription to a #name Slack does not know costs no channel list per event
   for (const text of ["second", "third", "fourth"]) push(msg({ text }));
   expect((await drain(target, 1500, 3)).map(m => JSON.parse(m.body).text)).toEqual(["second", "third", "fourth"]);
   expect(lists - before).toBe(0);
+});
+
+t("a message posted while the socket is down reaches its target once after the reconnect; one already forwarded does not repeat (T-87b)", async () => {
+  const id = await addSub(`C1 ${target}`);
+  const reconnect = async () => {
+    const was = upgrades, hits = historyHits;
+    for (const ws of sockets) ws.close();
+    for (let i = 0; i < 200 && (upgrades === was || historyHits === hits); i++) await Bun.sleep(50);
+  };
+  await reconnect(); // the first pass for C1 marks now and backfills nothing
+  const now = Date.now() / 1000;
+  const seen = msg({ text: "live", ts: (now + 1).toFixed(6) });
+  push(seen);
+  expect((await drain(target, 1500, 1)).map(m => JSON.parse(m.body).text)).toEqual(["live"]);
+  history.C1 = [{ user: "U1", text: "missed", ts: (now + 2).toFixed(6) }, { user: seen.user, text: seen.text, ts: seen.ts }, { user: "U1", text: "before the mark", ts: (now - 60).toFixed(6) }];
+  await reconnect();
+  expect((await drain(target, 1500, 1)).map(m => JSON.parse(m.body).text)).toEqual(["missed"]);
+  await reconnect(); // the mark moved past it: nothing again
+  expect(await drain(target, 500)).toEqual([]);
+  history = {};
+  await call(`sub delete ${id}`);
 });
 
 t("a dropped socket reconnects (S.6)", async () => {
