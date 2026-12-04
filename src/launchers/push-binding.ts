@@ -20,7 +20,8 @@ export type PushBinding = {
   codex?: { deliver(text: string, id: string): Promise<unknown> };
   opencode?: { bind(id: string): void; deliver(text: string, id: string): Promise<unknown> };
   setPush: (push: Push) => void;
-  // False for an Ask AI session, which acts as the person: the thread is still claimed, and no inbox is read into it (J178).
+  // False for an Ask AI session, which acts as the person: the thread is still claimed and saved as Ask AI's,
+  // and no inbox is read into it (J178).
   inbox?: boolean;
 };
 
@@ -34,8 +35,8 @@ export function pushBinders(b: PushBinding) {
   const claim = (id: string) => {
     if (id !== b.session.id) {
       if (!b.bindings.lock(`${b.runtime}:${id}`)) throw new Error("runtime selected an already launched session");
-      // An Ask AI session has no bus name to bind its id to (J178).
-      if (b.inbox !== false) b.bindings.save(id, b.name(), b.base());
+      // An Ask AI session has no bus name: its label marks the thread as Ask AI's, which an ordinary start leaves alone (J185).
+      b.bindings.save(id, b.name(), b.inbox === false ? b.name() : b.base());
       b.session.id = id;
     }
   };

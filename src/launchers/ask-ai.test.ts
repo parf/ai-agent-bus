@@ -487,6 +487,7 @@ if (args[0] === "app-server") {
   // The bus environment each TUI run was given, and what a rename and a fork through the control endpoint answer.
   const run = (existsSync(dir + "/tui-runs") ? Number(require("node:fs").readFileSync(dir + "/tui-runs", "utf8")) : 0) + 1;
   writeFileSync(dir + "/tui-runs", String(run));
+  writeFileSync(dir + "/tui-args-" + run + ".json", JSON.stringify(args));
   writeFileSync(dir + "/tui-env-" + run + ".json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_")))));
   writeFileSync(dir + "/tui-env.json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_")))));
   if (process.env.AGENT_BUS_CONTROL_ADDR) {
@@ -523,7 +524,7 @@ if (args[0] === "serve") {
     if (url.pathname === "/api/config") return reply([]);
     if (url.pathname === "/api/event") return new Response(new ReadableStream({ start: c => { streams.add(c); c.enqueue(encoder.encode(": open\\n\\n")); } }), { headers: { "content-type": "text/event-stream" } });
     if (url.pathname === "/api/session" && req.method === "GET") return reply(process.env.TEST_EXISTING ? [session] : []);
-    if (url.pathname === "/api/session" && req.method === "POST") return reply(session);
+    if (url.pathname === "/api/session" && req.method === "POST") { writeFileSync(dir + "/created", ""); return reply(session); }
     if (url.pathname === "/api/session/" + session.id) return reply(session);
     if (url.pathname === "/api/session/" + session.id + "/message") return reply([]);
     if (url.pathname === "/api/session/" + session.id + "/prompt") {
@@ -545,6 +546,7 @@ if (args[0] === "serve") {
   // The bus environment each TUI run was given, and what a rename and a fork through the control endpoint answer.
   const run = (existsSync(dir + "/tui-runs") ? Number(require("node:fs").readFileSync(dir + "/tui-runs", "utf8")) : 0) + 1;
   writeFileSync(dir + "/tui-runs", String(run));
+  writeFileSync(dir + "/tui-args-" + run + ".json", JSON.stringify(args));
   writeFileSync(dir + "/tui-env-" + run + ".json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_")))));
   writeFileSync(dir + "/tui-env.json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_")))));
   if (process.env.AGENT_BUS_CONTROL_ADDR) {
@@ -638,27 +640,30 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
   }, 90_000);
 }
 
-// J178: an Ask AI Codex or OpenCode session never holds a bus identity: not when it resumes a transcript an
-// ordinary start already bound to a name, not after its TUI crashes and is restarted, and never through a fork.
+// J178, J185: an Ask AI Codex or OpenCode session acts as the person. Each start opens a new session, as Claude's
+// does, never one of the person's own, and an ordinary start leaves Ask AI's alone in turn. It never holds a bus
+// identity: not on a start, not after its TUI crashes and is restarted, and never through a fork.
 for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_fromopencode"]] as const) {
-  test(`ab-${runtime}'s Ask AI resume of an ordinarily bound transcript, its restarted TUI and a fork make no bus write`, async () => {
+  test(`ab-${runtime}'s Ask AI start opens a new session beside the person's own, and its restarted TUI and a fork make no bus write`, async () => {
     mkdirSync(scratch, { recursive: true });
     const dir = mkdtempSync(join(scratch, runtime + "-resume-"));
     const bus = scratchBus();
     const writes = () => [...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p));
-    try {
-      // An ordinary start binds the existing transcript to a bus name, as W2C's finding began.
-      const plain = await runtimeRun(runtime, dir, bus.addr, { bridge: false, env: { TEST_EXISTING: "1" } });
-      expect(await plain.finish()).toBe(0);
-      expect(writes()).toContain("/register");
-      bus.seen.length = 0;
-      for (const f of ["done", "tui-runs", "tui-env.json", "tui-rename.json", "tui-fork.json", "bridge.sock"]) rmSync(join(dir, f), { force: true });
-      // Ask AI resumes that transcript, its TUI crashes once and is restarted.
-      const r = await runtimeRun(runtime, dir, bus.addr, { bridge: true, args: ["--restart=1"], env: { TEST_EXISTING: "1", TEST_CRASH_ONCE: "1" } });
+    const reset = () => { for (const f of ["done", "created", "tui-runs", "tui-args-1.json", "tui-env.json", "tui-rename.json", "tui-fork.json", "bridge.sock"]) rmSync(join(dir, f), { force: true }); };
+    // Codex resumes by the TUI's resume argument; OpenCode starts fresh by creating a session.
+    const resumed = async () => runtime === "codex" ? (await Bun.file(join(dir, "tui-args-1.json")).json() as string[]).includes("resume") : !existsSync(join(dir, "created"));
+    const askAI = async (env: Record<string, string>, args: string[] = []) => {
+      const r = await runtimeRun(runtime, dir, bus.addr, { bridge: true, args, env: { TEST_EXISTING: "1", ...env } });
       try {
         expect(await r.next()).toEqual({ kind: "ready", id });
-        for (let i = 0; i < 100 && !existsSync(join(dir, "tui-env-2.json")); i++) await Bun.sleep(50);
+        for (let i = 0; i < 100 && env.TEST_CRASH_ONCE && !existsSync(join(dir, "tui-env-2.json")); i++) await Bun.sleep(50);
       } finally { expect(await r.finish()).toBe(0); }
+    };
+    try {
+      // The person's own transcript, bound to nothing, as in their home directory: Ask AI starts fresh beside it,
+      // and its TUI crashes once and is restarted.
+      await askAI({ TEST_CRASH_ONCE: "1" }, ["--restart=1"]);
+      expect(await resumed()).toBe(false);
       expect(writes()).toEqual([]);
       for (const run of [1, 2]) {
         const tuiEnv = await Bun.file(join(dir, `tui-env-${run}.json`)).json() as Record<string, string>;
@@ -666,8 +671,15 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       }
       expect(await Bun.file(join(dir, "tui-fork.json")).json()).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to fork" });
       expect(await Bun.file(join(dir, "tui-rename.json")).json()).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to rename" });
+      reset();
+      // An ordinary start leaves the session Ask AI opened alone and starts its own under a bus name (the fixture's
+      // new session has the same id).
+      const plain = await runtimeRun(runtime, dir, bus.addr, { bridge: false, env: { TEST_EXISTING: "1" } });
+      expect(await plain.finish()).toBe(0);
+      expect(await resumed()).toBe(false);
+      expect(writes()).toContain("/register");
     } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
-  }, 90_000);
+  }, 120_000);
 }
 
 test("a runtime session that never binds is refused with its own text, not left waiting", async () => {

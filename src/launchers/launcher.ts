@@ -270,6 +270,10 @@ ${COPYRIGHT}`);
   // How a runtime starts the MCP face: the release binary in its mcp role, or bun on the source.
   const faceCommand = compiled ? [process.execPath, "mcp"] : [process.execPath, face];
   let session: Session, fresh = false;
+  // Ask AI acts as the person, in their directory beside their own sessions. Each start opens a new session, as
+  // Claude's does under the runner's new id, and never takes one of the person's (J185). An ordinary start, in turn,
+  // leaves the sessions Ask AI opened alone.
+  const ordinary = (sessions: Session[]) => sessions.filter(s => bindings!.saved(s)?.name !== ASK_AI_NO_NAME);
   let codexTurns: CodexTurns | undefined;
   const explicit = process.env.AGENT_BUS_NAME?.trim().toLowerCase();
   let remote: string | undefined;
@@ -351,7 +355,7 @@ ${COPYRIGHT}`);
     const sessions: Session[] = listed.map(o => ({ id: o.id, name: o.title }));
     const requested = option(["-s", "--session"]);
     if (has("--fork")) throw new Error("a forked session cannot be bound by the launcher; start or resume one");
-    session = bindings.select(requested ? sessions : bindings.candidates(sessions, explicit, startFresh), requested);
+    session = bindings.select(asPerson ? [] : requested ? sessions : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
     if (fresh) {
       // OpenCode persists a new session before the first prompt, so attach
@@ -427,11 +431,15 @@ ${COPYRIGHT}`);
     const resumeIndex = tuiArgs.indexOf("resume");
     const requested = resumeIndex >= 0 && tuiArgs[resumeIndex + 1] && !tuiArgs[resumeIndex + 1]!.startsWith("-") ? tuiArgs[resumeIndex + 1] : undefined;
     if (tuiArgs.includes("fork") || tuiArgs.includes("exec")) throw new Error("the launcher supports interactive start and resume");
-    session = bindings.select(requested ? sessions : bindings.candidates(sessions, explicit, startFresh), requested);
+    session = bindings.select(asPerson ? [] : requested ? sessions : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
     runtimeArgs = tuiArgs.filter((a, i) => a !== "--last" && i !== resumeIndex && !(requested && i === resumeIndex + 1));
   }
-  const previous = asPerson ? undefined : bindings.saved(session, explicit);
+  // A new OpenCode session is saved as Ask AI's now, a new Codex thread when the TUI opens it.
+  if (asPerson && !fresh) bindings.save(session.id, ASK_AI_NO_NAME, ASK_AI_NO_NAME);
+  const bound = asPerson ? undefined : bindings.saved(session, explicit);
+  // Ask AI's label is no bus name to carry over or release.
+  const previous = bound?.name === ASK_AI_NO_NAME ? undefined : bound;
   let base = asPerson ? "" : explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
   const saved = explicit || (previous && sameBase(previous, base) ? previous.name : undefined);
   // The person's session shows a label only, never a bus name: nothing can address it.
