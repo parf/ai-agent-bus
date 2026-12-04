@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.66 — 2026-12-04
+
+Voyage keeps a JSON embed request whose text starts with a brace, and a failed decode explains how to embed plain text.
+
 ## 1.0.65 — 2026-12-04
 
 Slack catches up on missed channel messages at every start and reconnect.

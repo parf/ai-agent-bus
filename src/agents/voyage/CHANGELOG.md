@@ -1,5 +1,9 @@
 # voyage changelog
 
+## 1.0.4
+
+A body starting with "{" stays a JSON request; a failed decode answers invalid_request with an "embed <text>" hint.
+
 ## 1.0.3
 
 Agent help omits an empty version.

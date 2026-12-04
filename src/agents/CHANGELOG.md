@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.16 — 2026-12-04
+
+Voyage: JSON embed requests are kept as JSON; a failed decode answers invalid_request with an embed hint.
+
 ## 1.0.15 — 2026-12-04
 
 Slack subscriptions catch up after the saved mark on every connection; the shared subscription port gains the catch-up hooks.
