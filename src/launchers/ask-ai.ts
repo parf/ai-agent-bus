@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -82,10 +82,12 @@ export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
 /** The environment variable that carries the person's own token to the runtime, never its argv or a file. */
 export const ASK_AI_ADMIN_TOKEN_ENV = "AGENT_BUS_ADMIN_TOKEN";
 
-// The admin MCP's tools, by its own naming: a destructive one, or one that
-// shows a credential, is denied in the session; every other one runs unasked.
+// The admin MCP's tools, by its own naming: a destructive one, or one whose
+// answer carries a credential (an issued token, a registration's new bearer),
+// is denied in the session; every other one runs unasked.
 const offered = capabilities.filter(aiOffered);
-const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive || c.id === "credential.issue";
+const CREDENTIAL_ANSWERS = ["credential.issue", "record.register", "group.register", "mount.create"];
+const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive || CREDENTIAL_ANSWERS.includes(c.id);
 export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.id.replace(/\./g, "_"));
 export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
 
@@ -112,18 +114,34 @@ export function askAIClaudeAdminConfig(): string {
   } } });
 }
 
-/** Codex's admin MCP, one -c override: the token by variable name, the denied tools disabled. */
-export function askAICodexAdminConfig(): string {
-  return `mcp_servers.${ASK_AI_ADMIN_SERVER}={url=${JSON.stringify(ASK_AI_ADMIN_URL)},bearer_token_env_var=${JSON.stringify(ASK_AI_ADMIN_TOKEN_ENV)},disabled_tools=[${askAIAdminDenied.map(t => JSON.stringify(t)).join(",")}],default_tools_approval_mode="approve"}`;
-}
+/** Only Claude gets the admin MCP: Codex and OpenCode sessions still take bus delivery into the same thread. */
+export const askAIAdminRuntime = (runtime: string) => runtime === "claude";
 
-/** OpenCode's admin MCP entry: OpenCode expands {env:…} in the header. */
-export function askAIOpenCodeAdminServer(): Record<string, unknown> {
-  return { type: "remote", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer {env:${ASK_AI_ADMIN_TOKEN_ENV}}` } };
-}
-/** OpenCode names a server's tool <server>_<tool>; the denied ones are switched off. */
-export function askAIOpenCodeDenied(): Record<string, false> {
-  return Object.fromEntries(askAIAdminDenied.map(t => [`${ASK_AI_ADMIN_SERVER}_${t}`, false]));
+/** The installed admin MCP unit, whose User= is the only account allowed to hold its port. */
+export const ASK_AI_ADMIN_UNIT = "/etc/systemd/system/agent-bus-admin-mcp.service";
+
+/**
+ * Who listens on the admin MCP's loopback port, against the account its unit
+ * names: the bearer goes to plain HTTP, so another local account holding the
+ * port would collect the person's token. Linux only; anything unknown refuses.
+ * The window between this check and Claude's connect is accepted for now.
+ */
+export function askAIAdminListener(files: { unit?: string; passwd?: string; tcp?: string } = {}, platform = process.platform): string | undefined {
+  if (platform !== "linux") return "the admin MCP's listener owner is checked only on Linux";
+  const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return undefined; } };
+  const unit = read(files.unit ?? ASK_AI_ADMIN_UNIT);
+  const user = unit?.match(/^User=(\S+)$/m)?.[1];
+  if (!user) return `no User= in ${files.unit ?? ASK_AI_ADMIN_UNIT}`;
+  const row = read(files.passwd ?? "/etc/passwd")?.split("\n").find(l => l.startsWith(user + ":"));
+  const uid = row?.split(":")[2];
+  if (!uid || !/^\d+$/.test(uid)) return `no account ${user}`;
+  const port = new URL(ASK_AI_ADMIN_URL).port;
+  const local = "0100007F:" + Number(port).toString(16).toUpperCase().padStart(4, "0");
+  const owners = new Set((read(files.tcp ?? "/proc/net/tcp") ?? "").split("\n").slice(1)
+    .map(l => l.trim().split(/\s+/)).filter(f => f[1] === local && f[3] === "0A").map(f => f[7]));
+  if (owners.size === 0) return `nothing listens on 127.0.0.1:${port}`;
+  if (owners.size > 1 || !owners.has(uid)) return `127.0.0.1:${port} is not held by ${user} alone`;
+  return undefined;
 }
 
 /**
@@ -138,6 +156,19 @@ export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefine
   const r = spawnSync("agent-bus", ["token"], { env: clean, encoding: "utf8", timeout: 6000 });
   const token = r.status === 0 ? r.stdout.trim() : "";
   return token && !/\s/.test(token) ? token : undefined;
+}
+
+/**
+ * The token for this launch's admin MCP, or why there is none: checked on
+ * every launch, the listener's owner first, and only then the token fetched.
+ */
+export function askAIAdminToken(runtime: string, env: NodeJS.ProcessEnv, addr: string | undefined,
+  listener: () => string | undefined = askAIAdminListener): { token?: string; reason?: string } {
+  if (!askAIAdminRuntime(runtime)) return { reason: `${runtime} gets no admin MCP in Ask AI` };
+  const refused = listener();
+  if (refused) return { reason: refused };
+  const token = askAIPersonToken(env, addr);
+  return token ? { token } : { reason: "the bus gave no token for you" };
 }
 
 /** The command that serves the proposal tool to Codex or OpenCode, from a release or a checkout. */
