@@ -25,7 +25,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 
 ## Selection
 
-- Selection uses the worktree diff against main, including staged and untracked files. In the main checkout on main this is the uncommitted pre-commit diff; a clean or ignored-only tree prints "nothing changed: all fast" and "NOT A LANDING GATE".
+- Selection uses the worktree diff against main, including staged and untracked files. In the main checkout on main this is the uncommitted pre-commit diff; a clean or ignored-only tree prints "nothing changed: all fast".
 - It uses the path letters in [the subsystem map](../../Plans/subsystems.md), and reverse dependencies in `src/smoke-map.json`.
 - Shared test/build dependencies or unmapped paths promote every subsystem to the requested set.
 - It always ignores `src/internal/version/VERSION`, `src/agents/VERSION`, `src/agents/CHANGELOG.md` and root `CHANGELOG.*.md`, whether generated or manual.

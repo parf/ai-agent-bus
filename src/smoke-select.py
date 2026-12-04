@@ -130,7 +130,7 @@ if __name__ == '__main__':
     except ValueError as error:
         parser.error(str(error))
     Path(args.out).write_text(''.join(f'{name}\t{level}\n' for name,level in result['checks'].items()))
-    print('SELECTION '+('LANDING RUN' if args.mode!='fast' and not result['fallback'].startswith('nothing changed') else 'NOT A LANDING GATE'))
+    print(f'SELECTION {args.mode.upper()}')
     if result['fallback']:
         print('  fallback: '+result['fallback'])
     if result['agents_only']:

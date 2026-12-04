@@ -3,8 +3,8 @@
 # shards in parallel. Shards that need a daemon get their own on loopback
 # and a private socket; exits non-zero on any failure.
 #
-#   ./smoke.sh            touched fast checks (alias --fast); not a landing gate
-#   ./smoke.sh --normal   changed subsystems normal, others fast (landing gate)
+#   ./smoke.sh            touched fast checks for landings (alias --fast)
+#   ./smoke.sh --normal   changed subsystems normal, others fast (before a release)
 #   ./smoke.sh --slow L   L slow, others fast; --slow all before a release
 #   ./smoke.sh --shard S  one shard, with the same mode flags and PORT
 #   SMOKE_TEST_PATTERN=pattern  filter a Bun agent shard for mutant kills only
@@ -14,8 +14,8 @@
 #   SMOKE_GO_PROCS=N / SMOKE_GO_P=N   GOMAXPROCS (default cores/4) and go -p (default 4) for every Go command
 #   CARGO_BUILD_JOBS=N    cargo's jobs (default 4, set in clients/cargo-target.sh)
 #
-# A landing runs normal for changed subsystems and fast for the rest.
-# Mutants run only their owning check. Slow is for a release or huge change.
+# Landings use the fast set. Normal and slow sets run before a release.
+# Mutants run only their owning check.
 #
 # A shard is a function below and SHARDS lists them. Its sections run in file
 # order against its own daemon, state directory and ports, so a section moved
@@ -225,8 +225,7 @@ if [ -z "$SHARD" ]; then
     if normal; then
       echo "SKIPPED $skipped sections, slow-set or impossible on this host; ./smoke.sh --slow includes the slow set."
     else
-      echo "SKIPPED $skipped gate sections and the race detector — this is NOT a full run."
-      echo "         run ./smoke.sh --normal before landing a change."
+      echo "FAST skipped $skipped sections and the race detector."
     fi
   fi
   if [ -s "$SMOKE_QUARANTINE" ]; then
@@ -234,7 +233,6 @@ if [ -z "$SHARD" ]; then
   fi
   if [ "$MODE" = fast ]; then
     awk '$1 > 15000 { print "FAST OVER 15s: " $2 " " $1/1000 "s (needs a narrower allowlist)" }' "$SMOKE_OUT"/*.wall
-    echo "NOT A LANDING GATE"
   fi
   echo; echo "passed $pass, failed $fail"
   [ "$fail" -eq 0 ]
@@ -262,7 +260,7 @@ fi
 if [ -z "${SMOKE_PLAN:-}" ]; then
   export SMOKE_PLAN=$D/plan
   python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2
-  echo "SHARD OVERRIDE [$SHARD]: NOT A LANDING GATE"
+  echo "SHARD OVERRIDE [$SHARD]: runs only this shard"
 fi
 load_plan
 # This shard's quarantined checks (J120): a Go test is skipped through GOFLAGS, any

@@ -98,7 +98,7 @@ A queue needs nobody reading when it is sent; the consumer may start later:
 bash ./build.sh       # build every Go program with build information
 bash ./package.sh     # self-contained Linux archive under ../tmp/dist
 go test -race ./...
-./smoke.sh             # touched fast checks; NOT A LANDING GATE
+./smoke.sh             # touched fast checks for landings
 ./smoke.sh --normal    # changed subsystems normal, all others fast
 ./smoke.sh --normal A,F # explicit subsystem override
 ./smoke.sh --slow L    # huge agent change: agents slow, others fast
