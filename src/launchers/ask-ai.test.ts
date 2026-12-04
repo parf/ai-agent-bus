@@ -412,7 +412,7 @@ if (args[0] === "app-server") {
   const config = args.filter((a, i) => args[i - 1] === "-c");
   writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
     admin: config.some(c => c.includes("agent-bus-ask-ai-admin")) || !!process.env.AGENT_BUS_ADMIN_TOKEN,
-    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null }));
+    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH }));
   const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
   const clients = new Set();
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
@@ -465,7 +465,7 @@ if (args[0] === "serve") {
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
   writeFileSync(dir + "/server.json", JSON.stringify({ askAI: config.mcp?.servers?.["ask-ai"] ?? null,
     admin: JSON.stringify(config).includes("agent-bus-ask-ai-admin") || !!process.env.AGENT_BUS_ADMIN_TOKEN,
-    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null }));
+    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH }));
   const session = { id: "ses_fromopencode", title: null, directory: process.cwd(), location: { directory: process.cwd() } };
   const streams = new Set(), encoder = new TextEncoder();
   let seq = 0;
@@ -525,7 +525,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && !/_proxy$/i.test(k))) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
-  if (opts.bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
+  if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus" });
   else writeFileSync(join(dir, "done"), "");
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(opts.args ?? [])], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
   const finish = async () => {
@@ -568,6 +568,8 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       // No admin MCP and no person token for a runtime whose session still takes bus delivery.
       expect(server.admin).toBe(false);
       expect(server.bridge).toBeNull();
+      // The turn runs in the server: it finds the person's agent-bus CLI there, first on PATH.
+      expect(server.path.split(":")[0]).toBe("/srv/ab/src");
       // J178: the session acts as the person, so the launcher registers no agent, mints no token and
       // hands the TUI no bus identity; a rename has no bus name to move. Only reads reach the bus.
       expect([...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p))).toEqual([]);

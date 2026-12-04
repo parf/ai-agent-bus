@@ -319,7 +319,8 @@ ${COPYRIGHT}`);
       permission: "allow",
       mcp: v1 ? servers : { servers },
     };
-    const serverEnv = { ...cleanEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
+    // An Ask AI turn runs in the server, so it finds the person's agent-bus CLI there too.
+    const serverEnv = { ...cleanEnv, ...askAIPath, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -398,7 +399,7 @@ ${COPYRIGHT}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], cleanEnv, fd), stop,
+      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askAIPath }, fd), stop,
         () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
