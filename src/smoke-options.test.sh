@@ -209,6 +209,8 @@ capped() { # label calls pattern [env...]: every guard a capped gate's driver ex
   local rc=0 output
   output=$(env -u SMOKE_CAPPED -u SMOKE_CAP_MARK -u SMOKE_CHILD_SHARD -u SMOKE_CHILD_PLAN -u SMOKE_DRIVER_CHILD -u SMOKE_PLAN -u SMOKE_CPU_PERCENT -u SD_FAIL "$@" TMPDIR="$d" PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?
   [ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] || { echo "$label: the run did not pass (rc $rc): $output"; exit 1; }
+  [ "$(grep -Ec "^smoke: /proc/loadavg .+; cores $(nproc)$" <<<"$output")" = 1 ] ||
+    { echo "$label: expected one load and core-count header"; exit 1; }
   [ "$(wc -l <"$SD_CALLS")" = "$calls" ] || { echo "$label: systemd-run called $(wc -l <"$SD_CALLS") times, want $calls"; exit 1; }
   [[ $output == *$pattern* ]] || { echo "$label: output lacks [$pattern]: $output"; exit 1; }
   CAPPED_OUTPUT=$output

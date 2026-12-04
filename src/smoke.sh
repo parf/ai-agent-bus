@@ -49,10 +49,15 @@ if [ -z "$SHARD" ]; then
   esac
 fi
 SELF=$PWD/$(basename "$0")
+smoke_cores=$(nproc)
+if [ "$SMOKE_DRIVER_CHILD" = 0 ] && [ -z "${SMOKE_CAP_MARK:-}" ]; then
+  { IFS= read -r smoke_loadavg </proc/loadavg; } 2>/dev/null || smoke_loadavg=unavailable
+  printf 'smoke: /proc/loadavg %s; cores %s\n' "$smoke_loadavg" "$smoke_cores" >&2
+fi
 source "$PWD/clients/cargo-target.sh"
 # Cap Go's fan-out: left alone, vet, build and `go test -race` each use every core (-p and GOMAXPROCS are the core
 # count), and the test binaries the same. Overridable; inherited by the build, the shards and the fixture builds.
-export GOMAXPROCS=${SMOKE_GO_PROCS:-${GOMAXPROCS:-$(( $(nproc) / 4 > 0 ? $(nproc) / 4 : 1 ))}}
+export GOMAXPROCS=${SMOKE_GO_PROCS:-${GOMAXPROCS:-$(( smoke_cores / 4 > 0 ? smoke_cores / 4 : 1 ))}}
 case " ${GOFLAGS:-} " in *" -p="*) ;; *) export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=${SMOKE_GO_P:-4}" ;; esac   # once: the driver, the re-exec and each shard all pass here
 # An optional CPU ceiling over the whole run: SMOKE_CPU_PERCENT defaults to 0 (off). A nonzero value re-runs the driver
 # inside a user scope with CPUQuota, shared by its shards. Marked children, a hand-run shard and a run that is already
