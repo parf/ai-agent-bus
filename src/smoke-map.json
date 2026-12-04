@@ -767,14 +767,13 @@
           "test",
           "--locked",
           "--offline",
-          "--manifest-path",
-          "clients/rust/Cargo.toml",
           "--test",
           "client",
-          "on_reply_gets_an_unclaimed_answer_exactly_once_and_answers_nothing",
           "--",
+          "on_reply_gets_an_unclaimed_answer_exactly_once_and_answers_nothing",
           "--exact"
-        ]
+        ],
+        "cwd": "clients/rust"
       }
     ],
     "client_php": [
