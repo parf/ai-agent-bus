@@ -100,7 +100,7 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 		}
 		launch.command = []string{bun, script, runtime}
 	}
-	found := askai.FirstProgram([]string{filepath.Join(home, ".local", "bin", runtime), runtime}, lookPath)
+	found := askai.FirstProgram(askAIRuntimeCandidates(runtime, home), lookPath)
 	name := askAILauncherName(runtime)
 	if found == "" {
 		return askAILaunch{}, &askai.Prerequisite{Hint: "Install " + name + " (" + runtime + ") on your user-account runner to use Ask AI.", Runtime: name}
@@ -112,6 +112,17 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 		return refuse(name+"'s interpreter", err)
 	}
 	return launch, nil
+}
+
+// askAIRuntimeCandidates are where a runtime is looked for, in order:
+// ~/.local/bin, OpenCode's own installer directory ~/.opencode/bin, then the
+// runner's PATH. Whatever is found passes the same program check.
+func askAIRuntimeCandidates(runtime, home string) []string {
+	candidates := []string{filepath.Join(home, ".local", "bin", runtime)}
+	if runtime == "opencode" {
+		candidates = append(candidates, filepath.Join(home, ".opencode", "bin", "opencode"))
+	}
+	return append(candidates, runtime)
 }
 
 // Process-manager variables that belong to the runner's own service.
