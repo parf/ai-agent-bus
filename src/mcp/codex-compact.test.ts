@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { AppServerError, Codex, notSteerable, transientDelivery } from "./codex.ts";
+import { AppServerError, Codex, faceCodex, notSteerable, transientDelivery } from "./codex.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Bindings } from "../launchers/sessions.ts";
+import { ASK_AI_LABEL, sessionStateDir } from "./session-marks.ts";
 import { startPush, type Held } from "./push.ts";
 
 // J60: a manual /compact (or /review) runs as a turn that takes no steering, and
@@ -387,20 +392,23 @@ test("subscribe gives up within its budget when the App Server does not answer a
   } finally { c.stop(); server.stop(true); }
 });
 
-// J185: the face, run without a launcher, picks the directory's newest thread, but never one Ask AI opened.
-test("a connection with no thread yet passes over an excluded thread when it picks one", async () => {
+// J185: the face, run without a launcher, picks the directory's newest thread, but never one Ask AI opened, as its
+// session marks say.
+test("the face's own Codex connection passes over a thread Ask AI opened when it picks one", async () => {
   const listed = [{ id: "ask-ai", cwd: "/tmp" }, { id: "mine", cwd: "/tmp" }];
   const f = fakeServer((method, params) => method === "thread/list" ? { result: { data: listed } }
     : method === "thread/resume" ? { result: { thread: { id: params.threadId, turns: [] } } }
     : method === "turn/start" ? { result: { turn: { id: "turn-1" } } } : base(method));
-  const c = new Codex("/tmp", () => {}, f.url, "t", quick);
+  const state = mkdtempSync(join(tmpdir(), "codex-face-"));
+  const env = { XDG_STATE_HOME: state, AGENT_BUS_CODEX_WS: f.url, AGENT_BUS_CODEX_AUTH_TOKEN: "t" };
+  new Bindings(sessionStateDir(env), "codex").save("ask-ai", ASK_AI_LABEL, ASK_AI_LABEL);
+  const c = faceCodex("/tmp", () => {}, env);
   try {
     await c.start();
-    c.exclude = id => id === "ask-ai";
     await c.deliver("hello", "m1");
     expect(attempts(f, "thread/resume").map(a => a.params.threadId)).toEqual(["mine"]);
     expect(attempts(f, "turn/start")[0]!.params.threadId).toBe("mine");
-  } finally { c.stop(); f.stop(); }
+  } finally { c.stop(); f.stop(); rmSync(state, { recursive: true, force: true }); }
 });
 
 test("subscribe with no budget left sends no resume", async () => {

@@ -1,5 +1,5 @@
 import { writeState } from "./state.ts";
-import { sessionMarkFile } from "../mcp/session-marks.ts";
+import { readSessionMark, sessionMarkFile } from "../mcp/session-marks.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, rmSync, mkdtempSync, renameSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -108,15 +108,9 @@ export class Bindings {
     return sessions.length && !bound[0] ? [sessions[0]!] : [];
   }
   saved(s: Session, explicit?: string): Binding | undefined {
-    const file = this.file(s.id);
-    let saved: Binding;
-    try { saved = JSON.parse(readFileSync(file, "utf8")); }
-    catch (e: any) { if (e.code === "ENOENT") return undefined; throw e; }
-    if (!saved || typeof saved !== "object" || Array.isArray(saved) ||
-        Object.keys(saved).some(key => key !== "name" && key !== "base") ||
-        typeof saved.name !== "string" || typeof saved.base !== "string" || !saved.name || !saved.base)
-      throw new Error("invalid session binding: name and base are required");
-    if (saved && explicit && saved.name !== explicit && !sameBase(saved, explicit)) throw new Error("resumed session has a different bus name; use its existing identity");
+    const saved = readSessionMark(this.dir, this.runtime, s.id);
+    if (!saved) return undefined;
+    if (explicit && saved.name !== explicit && !sameBase(saved, explicit)) throw new Error("resumed session has a different bus name; use its existing identity");
     return saved;
   }
   file(id: string): string { return sessionMarkFile(this.dir, this.runtime, id); }

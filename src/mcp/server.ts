@@ -7,7 +7,6 @@
 // Tool names are ab_*: a client exposes them as mcp__<server>__<tool> and a
 // model's tool names may not contain a colon (docs/glossary.md).
 
-import { askAISession, sessionStateDir } from "./session-marks.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -16,7 +15,7 @@ import { Bus, BusError, defaultName, type Envelope, type Record_, withOwnerACL, 
 import { beingRead, catalogue, listing } from "./catalogue.ts";
 import { answerSessionAsk } from "./session-help.ts";
 import { startPush, RENAME_READER_RETRY_MS, type Held, type Push } from "./push.ts";
-import { Codex, transientDelivery } from "./codex.ts";
+import { faceCodex, transientDelivery } from "./codex.ts";
 import { version, versionOutput } from "./version.ts";
 import { describe, sidecarMessage, codexMessage } from "./messages.ts";
 import { CALL_MAX_MS } from "./tool-access.ts";
@@ -997,8 +996,7 @@ if (mode === "claude") {
   };
   readInbox();
 } else if (mode === "codex") {
-  const codex = new Codex(process.env.AGENT_BUS_CWD ?? process.cwd(), log);
-  codex.exclude = id => askAISession(sessionStateDir(), "codex", id);
+  const codex = faceCodex(process.env.AGENT_BUS_CWD ?? process.cwd(), log);
   await codex.start();
   if (!codex.shared) {
     log("codex: AGENT_BUS_CODEX_WS is not set, so this drives its own app-server — it will not reach a session someone is typing in");

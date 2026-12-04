@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Bindings, claudeSessions, claudeStart } from "./sessions.ts";
+import { ASK_AI_LABEL, askAISession } from "../mcp/session-marks.ts";
 
 // J34: two names share one directory and B wrote last. Restarting A must reopen
 // A's own transcript by its ID; --continue would reopen B's, the newest.
@@ -75,4 +76,19 @@ test("a fresh start gets a new ID under the same name and later starts resume it
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// J185: Ask AI's label marks its sessions; a mark that cannot be read refuses and names its file, for the Ask AI
+// check and an ordinary binding read alike, rather than launching by guess.
+test("a session mark says whether Ask AI opened the session, and a corrupt one refuses with its file", () => {
+  const dir = mkdtempSync(join(resolve(import.meta.dir, "../../tmp"), "launcher-marks-"));
+  try {
+    const bindings = new Bindings(dir, "codex");
+    bindings.save("ask", ASK_AI_LABEL, ASK_AI_LABEL);
+    bindings.save("mine", "#codex/mine@h", "#codex/mine@h");
+    expect([askAISession(dir, "codex", "ask"), askAISession(dir, "codex", "mine"), askAISession(dir, "codex", "none")]).toEqual([true, false, false]);
+    writeFileSync(bindings.file("bad"), "{\"name\":");
+    expect(() => askAISession(dir, "codex", "bad")).toThrow(`invalid session binding ${bindings.file("bad")}`);
+    expect(() => bindings.saved({ id: "bad" })).toThrow(`invalid session binding ${bindings.file("bad")}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

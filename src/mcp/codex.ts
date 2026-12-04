@@ -24,6 +24,7 @@
 // thread/list newest for this cwd → thread/resume, else thread/start → per
 // message turn/steer if a turn is running, else turn/start.
 
+import { askAISession, sessionStateDir } from "./session-marks.ts";
 import { resolve } from "node:path";
 
 import { Pending, drain, lines } from "./rpc.ts";
@@ -82,6 +83,14 @@ type Wire = {
   write(line: string): Promise<void>;
   close(): void;
 };
+
+/** The face's own Codex connection, run without a launcher: it never picks a thread Ask AI opened (J185). */
+export function faceCodex(cwd: string, log: (s: string, ok?: boolean) => void, env: NodeJS.ProcessEnv = process.env): Codex {
+  const codex = new Codex(cwd, log, env.AGENT_BUS_CODEX_WS, env.AGENT_BUS_CODEX_AUTH_TOKEN);
+  const marks = sessionStateDir(env);
+  codex.exclude = id => askAISession(marks, "codex", id);
+  return codex;
+}
 
 export class Codex {
   #wire?: Wire;

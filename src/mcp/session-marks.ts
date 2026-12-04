@@ -6,13 +6,30 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const ASK_AI_LABEL = "Ask AI";
+export type SessionMark = { name: string; base: string };
 export const sessionStateDir = (env: NodeJS.ProcessEnv = process.env) =>
   join(env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-bus/sessions");
 export const sessionMarkFile = (dir: string, runtime: string, id: string) =>
   join(dir, `${createHash("sha256").update(`${runtime}:${id}`).digest("hex")}.json`);
 
-/** Whether Ask AI opened this session. A missing or unreadable mark is not Ask AI's: it never fails a start. */
+/** A session's saved mark, or undefined when it has none. A mark that cannot be read or parsed refuses, naming its
+ *  file: corrupt session state never launches by guess. */
+export function readSessionMark(dir: string, runtime: string, id: string): SessionMark | undefined {
+  const file = sessionMarkFile(dir, runtime, id);
+  let saved: SessionMark;
+  try { saved = JSON.parse(readFileSync(file, "utf8")); }
+  catch (e: any) {
+    if (e.code === "ENOENT") return undefined;
+    throw new Error(`invalid session binding ${file}: ${e.message}; remove it to continue`);
+  }
+  if (!saved || typeof saved !== "object" || Array.isArray(saved) ||
+      Object.keys(saved).some(key => key !== "name" && key !== "base") ||
+      typeof saved.name !== "string" || typeof saved.base !== "string" || !saved.name || !saved.base)
+    throw new Error(`invalid session binding ${file}: name and base are required; remove it to continue`);
+  return saved;
+}
+
+/** Whether Ask AI opened this session. */
 export function askAISession(dir: string, runtime: string, id: string): boolean {
-  try { return JSON.parse(readFileSync(sessionMarkFile(dir, runtime, id), "utf8"))?.name === ASK_AI_LABEL; }
-  catch { return false; }
+  return readSessionMark(dir, runtime, id)?.name === ASK_AI_LABEL;
 }
