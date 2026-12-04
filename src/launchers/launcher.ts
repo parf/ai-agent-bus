@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, codexAdminArgs, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -222,11 +222,13 @@ ${COPYRIGHT}`);
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
   // Ask AI acts as the person: their own token, from the account socket,
-  // reaches Claude's admin MCP through Claude's own environment and nothing
-  // else's (an inherited one is gone above).
+  // reaches the admin MCP through the environment of the process that holds
+  // the MCP servers and nothing else's (an inherited one is gone above):
+  // Claude itself, or the Codex server, never its terminal client.
   const admin = askAI ? askAIAdminToken(runtime, process.env, process.env.AGENT_BUS_ADDR) : {};
   const adminToken = admin.token;
   if (askAI && !adminToken) warn(`Ask AI has no admin MCP: ${admin.reason}`);
+  const adminEnv = adminToken ? askAIAdminEnv(adminToken, cleanEnv) : {};
   // The session's own `agent-bus`, for the instructions' person form: the
   // runner's checked CLI ahead of the launch's fixed PATH.
   const askCLI = askAI ? askAICLI(process.env) : undefined;
@@ -407,11 +409,11 @@ ${COPYRIGHT}`);
     const password = authentication.token;
     serverArgs.push(...authentication.args);
     tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = password;
-    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient));
+    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askAIPath }, fd), stop,
+      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askAIPath, ...adminEnv }, fd), stop,
         () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
@@ -743,7 +745,7 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv, ...(adminToken ? { [ASK_AI_ADMIN_TOKEN_ENV]: adminToken, ...askAIAdminNoProxy(cleanEnv) } : {}), ...askAIPath }, () => name, async () => {
+  return await foreground([...binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }, () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {

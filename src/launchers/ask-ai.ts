@@ -208,8 +208,31 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean, env: NodeJS
 /** What an Ask AI Codex or OpenCode session shows where a bus name would be: a label that is no bus name, so nothing addresses it (J178). */
 export const ASK_AI_NO_NAME = ASK_AI_LABEL;
 
-/** Only Claude gets the admin MCP: the launcher hands the person's token to Claude's environment alone. */
-export const askAIAdminRuntime = (runtime: string) => runtime === "claude";
+/**
+ * Claude and Codex get the admin MCP. The launcher hands the person's token to
+ * the process that holds the MCP servers alone: Claude itself, or the Codex
+ * server, never its terminal client.
+ */
+export const askAIAdminRuntime = (runtime: string) => runtime === "claude" || runtime === "codex";
+
+/** What the MCP holder's environment gains: the token by its variable, and loopback past any proxy. */
+export function askAIAdminEnv(token: string, env: NodeJS.ProcessEnv): Record<string, string> {
+  return { [ASK_AI_ADMIN_TOKEN_ENV]: token, ...askAIAdminNoProxy(env) };
+}
+
+/**
+ * Codex's admin MCP: the bearer named by its variable, never its value, since
+ * an argument is world-readable in ps; and that variable blanked in every
+ * command the model runs, which Codex otherwise passes on. One key of the
+ * command policy's `set` table: the person's own policy, its excludes and
+ * other settings included, stays as it was. The server's own environment
+ * keeps the token, so the bearer still goes out.
+ */
+export function codexAdminArgs(admin: boolean): string[] {
+  if (!admin) return [];
+  return ["-c", `mcp_servers.${ASK_AI_ADMIN_SERVER}={url=${JSON.stringify(ASK_AI_ADMIN_URL)},bearer_token_env_var="${ASK_AI_ADMIN_TOKEN_ENV}",enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`,
+    "-c", `shell_environment_policy.set.${ASK_AI_ADMIN_TOKEN_ENV}=""`];
+}
 
 /** The admin MCP's unit, whose effective User= is the only account allowed to hold its port. */
 export const ASK_AI_ADMIN_UNIT = "agent-bus-admin-mcp.service";

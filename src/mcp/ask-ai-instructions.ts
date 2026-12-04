@@ -38,21 +38,11 @@ const MESSAGE = `Message any agent as the person when asked: to ask #mx/ceo for 
   `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s. ` +
   "If ab_call says the answer is late, tell the person so; then, at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat.";
 
-/** Claude's text: the person's live view through the admin MCP, or the CLI stripped of the session identity. */
+/** Every runtime's text: the person's live view through the admin MCP, or the CLI stripped of the session identity. */
 export const ASK_AI_INSTRUCTIONS = [
   HEAD,
   "Answer from the person's own live view of the bus.",
   `For all bus work, use the ${ASK_AI_ADMIN_SERVER} MCP tools (the admin MCP) when this session has them. Only without them, ${CLI_FORM}`,
-  ...PERSON_CLI_LINES,
-  MESSAGE,
-  ...TAIL,
-].join(" ");
-
-/** Codex's and OpenCode's text: the person's view through the stripped CLI, and messages through the client MCP; they have no admin MCP. */
-export const ASK_AI_NATIVE_INSTRUCTIONS = [
-  HEAD,
-  "Answer from the person's own live view of the bus.",
-  `For all bus work, ${CLI_FORM}`,
   ...PERSON_CLI_LINES,
   MESSAGE,
   ...TAIL,
@@ -80,5 +70,5 @@ export const ASK_AI_CHANNEL_INSTRUCTIONS = askAIChannelInstructions(undefined);
 
 /** Codex and OpenCode take no channel instructions, so each question carries them. */
 export function askAITurnText(question: string): string {
-  return `Ask AI instructions: ${ASK_AI_NATIVE_INSTRUCTIONS}\n\n${question}`;
+  return `Ask AI instructions: ${ASK_AI_INSTRUCTIONS}\n\n${question}`;
 }

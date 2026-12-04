@@ -6,7 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, codexAdminArgs, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
@@ -923,6 +923,30 @@ test("no secret of the runtime's environment reaches the client face of any runt
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("Codex's admin MCP names the token's variable and never its value, and keeps it from the model's commands", () => {
+  const token = "person-token-value";
+  process.env.AGENT_BUS_ADMIN_TOKEN = token;
+  try {
+    expect(askAIAdminEnv(token, { NO_PROXY: "corp.example" })).toEqual({ AGENT_BUS_ADMIN_TOKEN: token,
+      NO_PROXY: "corp.example,127.0.0.1,localhost,::1", no_proxy: "corp.example,127.0.0.1,localhost,::1" });
+    expect(codexAdminArgs(false)).toEqual([]);
+    const codex = codexAdminArgs(true);
+    expect(codex).toEqual(["-c", `mcp_servers.agent-bus-ask-ai-admin={url="http://127.0.0.1:6782/mcp",bearer_token_env_var="AGENT_BUS_ADMIN_TOKEN",enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`,
+      "-c", 'shell_environment_policy.set.AGENT_BUS_ADMIN_TOKEN=""']);
+    // Never the whole policy, which would replace the person's own excludes.
+    expect(codex.join(" ")).not.toMatch(/shell_environment_policy\.(exclude|include_only|inherit)|shell_environment_policy=/);
+    // An argument is world-readable: it never holds the value.
+    expect(JSON.stringify(codex)).not.toContain(token);
+  } finally { delete process.env.AGENT_BUS_ADMIN_TOKEN; }
+  // The launcher gives the token to the MCP holder alone: Claude, or the Codex server, never its terminal client.
+  const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
+  expect(launcher.match(/adminEnv\b/g)?.length).toBe(3);
+  expect(launcher).toContain('`ws://127.0.0.1:${port}`], { ...cleanEnv, ...askAIPath, ...adminEnv }, fd)');
+  expect(launcher).toContain('...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }');
+  expect(launcher).toContain("...codexAdminArgs(!!adminToken)");
+  expect(launcher).not.toContain("[ASK_AI_ADMIN_TOKEN_ENV]");
+});
+
 test("Ask AI fetches the person's token on the account socket with no session identity, and none on a refusal", () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "token-"));
@@ -982,7 +1006,7 @@ test("Claude's admin MCP bypasses any proxy the person set, keeping their own ex
   expect(askAIAdminNoProxy({})).toEqual({ NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
 });
 
-test("Ask AI fetches no token when the listener check refuses, and none for Codex or OpenCode", () => {
+test("Ask AI fetches no token when the listener check refuses, for every runtime, and none for a runtime Ask AI does not start", () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "gate-"));
   try {
@@ -993,9 +1017,11 @@ test("Ask AI fetches no token when the listener check refuses, and none for Code
     expect(askAIAdminToken("claude", env, "/run/acct.sock", () => "127.0.0.1:6782 is not held by agent-bus-web alone"))
       .toEqual({ reason: "127.0.0.1:6782 is not held by agent-bus-web alone" });
     expect(existsSync(fetched)).toBe(false);
-    for (const runtime of ["codex", "opencode"]) expect(askAIAdminToken(runtime, env, "/run/acct.sock", () => undefined)).toEqual({ reason: `${runtime} gets no admin MCP in Ask AI` });
+    expect(askAIAdminToken("codex", env, "/run/acct.sock", () => "127.0.0.1:6782 is not held by agent-bus-web alone"))
+      .toEqual({ reason: "127.0.0.1:6782 is not held by agent-bus-web alone" });
+    for (const runtime of ["opencode", "opencode1"]) expect(askAIAdminToken(runtime, env, "/run/acct.sock", () => undefined)).toEqual({ reason: `${runtime} gets no admin MCP in Ask AI` });
     expect(existsSync(fetched)).toBe(false);
-    expect(askAIAdminToken("claude", env, "/run/acct.sock", () => undefined)).toEqual({ token: "person-token" });
+    for (const runtime of ["claude", "codex"]) expect(askAIAdminToken(runtime, env, "/run/acct.sock", () => undefined)).toEqual({ token: "person-token" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -1013,7 +1039,7 @@ test("Ask AI names the installed docs beside the runner's CLI, or the published 
   for (const unsafe of [undefined, "", "docs", "/srv/../etc"]) expect(askAIDocsText(unsafe)).toContain("https://github.com/parf/ai-agent-bus/tree/main/docs");
 });
 
-test("Codex's and OpenCode's Ask AI text works through the person's CLI and messages through the client MCP, and Claude's adds the admin MCP", () => {
+test("every runtime's Ask AI text prefers the admin MCP, works through the person's CLI without it, and messages through the client MCP", () => {
   const native = askAITurnText("q");
   // The person's view through the stripped CLI, one command per call, in the person's voice (J178 part B),
   // and messages as the person through the client face's ab_call, or the CLI.
@@ -1026,10 +1052,8 @@ test("Codex's and OpenCode's Ask AI text works through the person's CLI and mess
     expect(text).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
     expect(text).not.toContain("Never message a runner");
   }
-  expect(native).toContain(`For all bus work, run the agent-bus CLI exactly as \`${PERSON} <verb>\``);
-  // No admin MCP in their sessions.
-  for (const absent of ["agent-bus-ask-ai-admin", "admin MCP", "Use no agent-bus tool", "Send no message here"]) expect(native, absent).not.toContain(absent);
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("use the agent-bus-ask-ai-admin MCP tools (the admin MCP) when this session has them");
+  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) expect(text).toContain("use the agent-bus-ask-ai-admin MCP tools (the admin MCP) when this session has them");
+  for (const absent of ["Use no agent-bus tool", "Send no message here"]) expect(native, absent).not.toContain(absent);
   // Every runtime confirms a destructive step in the chat first, and no longer refuses a token.
   for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
     expect(text).toContain("Before any destructive action (delete, deactivate, unregister, stop, rotate key, drop, overwrite), state exactly what you will do and ask the person to confirm in the chat; act only after an explicit yes.");
