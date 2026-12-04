@@ -18,7 +18,7 @@ func TestAskAIClaudeJobStreamsOnlyItsBoundTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	profile := t.TempDir()
-	project := filepath.Join(profile, "projects", "-home-ask-ai")
+	project := filepath.Join(profile, "projects", "-home-person")
 	if err := os.MkdirAll(project, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestAskAIClaudeJobStreamsOnlyItsBoundTurn(t *testing.T) {
 	_ = peer.SetDeadline(time.Now().Add(3 * time.Second))
 	log := testJobs(t)
 	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
-		return NewSession(conn, Runtime{Preview: ClaudePreview(profile, "/home/ask-ai", testJobID)}), nil
+		return NewSession(conn, Runtime{Preview: ClaudePreview(profile, "/home/person", testJobID)}), nil
 	}, log)
 	defer controller.Close()
 	controller.Dispatch(ctx, Request{Action: Open})
