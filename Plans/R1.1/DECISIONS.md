@@ -38,6 +38,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD219 Ask AI may register agents (Q451) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
 | RD222 Ask AI links destructive changes to the Web Face (Q450) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03 |
 | RD225 Ask AI issues no token: credential issue is denied, its CLI `token` too; replaces RD221 | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | #ab-dir, 2026-12-03, on W2C's finding that the Owner's `/token` skips ownership checks. [RD221](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
+| RD226 Ask AI sends no message: call, send, reply, publish and sending schedules are denied, the command given instead (Q457) | [Admin MCP and CLI fallback](ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03, via #ab-dir: a message can make the person's runner stop, disable or delete its agents |
 | RD223 Ask AI answers render as sanitized markdown (Q454) | [Ask AI as a Q&A chat](QUESTIONS.md#Q454) | Owner, 2026-12-03 |
 
 ## Open
