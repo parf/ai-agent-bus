@@ -228,7 +228,6 @@ export function initAskAI() {
       return {
         question: row.question, started: row.time, session: job?.session,
         state: row.status === "pending" ? "accepted" : row.status,
-        preview: row.status === "pending" ? job?.preview : undefined,
         message: row.status === "lost" ? "This reply was lost." : row.answer,
       };
     })).map(line => message(line.who, line.text, line.at)));

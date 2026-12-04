@@ -14,6 +14,7 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 
 ## Ask AI
 
+- ✅ T-83 slice A: the Web Face panel shows only the whole answer (RD220, [Q452](QUESTIONS.md#Q452)). The Web Face drops the runner's preview before it reaches the browser, the thread shows Working… until the answer, and an interrupted question shows no partial text. The thread test and the Web Face test fail when a preview is rendered or served. RD195 went to the archive. The runner and the launchers still produce previews.
 - ✅ T-78 slice 7: the [Ask AI guide](../../docs/user/ask-ai.md#start) covers the launcher session for the person and the operator, with the start refusals of the panel and of `agent-bus cli`. The CLI reference and the macOS note point at it. RD194 went to the archive, replaced by RD224.
 - ✅ T-73.1 S1 added the Ask AI panel, shared CLI session path and Claude channel. Landed at `27bd2945`. Readers `#ab-qa1` and `#ab-qa2`.
 - ✅ T-73.2 S2 confined the Linux runtime and added public egress through the proxy. Landed at `edc66a1e`. Writer `#ab-w2c`. Readers `#ab-qa1` and `#ab-qa2`.

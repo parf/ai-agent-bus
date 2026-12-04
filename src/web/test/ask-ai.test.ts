@@ -314,10 +314,12 @@ test("session health and controls stay bound to the owner's existing runner", as
   }
 });
 
-test("the Web Face serves numbered whole previews and audit as the authenticated owner", async () => {
-  const latest = { ...acceptedJob, sequence: 4, state: "progress", preview: "The complete preview." };
-  watchFrames = [{ state: "job", job: latest }];
-  history = [latest];
+test("the Web Face serves numbered job updates and audit as the authenticated owner, without the runner's preview", async () => {
+  // Q452: the panel shows the whole answer only, so the runner's preview never reaches the browser.
+  const latest = { ...acceptedJob, sequence: 4, state: "progress" };
+  const sentByRunner = { ...latest, preview: "The complete preview." };
+  watchFrames = [{ state: "job", job: sentByRunner }];
+  history = [sentByRunner];
   const response = await request("/ask-ai", ALICE, { action: "watch-job" });
   expect(response.headers.get("content-type")).toContain("application/x-ndjson");
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -356,7 +358,7 @@ test("a stalled Ask AI subscription fetches no backlog and another viewer still 
     await Bun.sleep(30);
     expect(sent.length, "a stalled browser must not queue Ask AI updates").toBe(1);
 
-    const latest = { ...acceptedJob, sequence: 6, state: "progress", preview: "Latest whole preview" };
+    const latest = { ...acceptedJob, sequence: 6, state: "progress" };
     watchFrames = [{ state: "job", job: latest }];
     const active = await request("/ask-ai", ALICE, { action: "watch-job" });
     const fast = active.body!.pipeThrough(new TextDecoderStream()).getReader();

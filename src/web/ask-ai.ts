@@ -19,7 +19,6 @@ export type AskAIJob = {
   started: number;
   sequence: number;
   state: string;
-  preview?: string;
   message?: string;
 };
 
@@ -117,11 +116,10 @@ function decodeJob(value: unknown, owner: string): AskAIJob | undefined {
       typeof row.state !== "string" || !publicJobStates.has(row.state) ||
       typeof row.started !== "number" || !Number.isSafeInteger(row.started) || row.started < 1 ||
       typeof row.sequence !== "number" || !Number.isSafeInteger(row.sequence) || row.sequence < 1) return;
-  if (row.preview !== undefined && (typeof row.preview !== "string" || row.preview.length > 16_000)) return;
   if (row.message !== undefined && (typeof row.message !== "string" || row.message.length > 16_000)) return;
   return {
     id: row.id, owner, session: row.session, question: row.question, state: row.state,
-    started: row.started, sequence: row.sequence, preview: row.preview, message: row.message,
+    started: row.started, sequence: row.sequence, message: row.message,
   };
 }
 

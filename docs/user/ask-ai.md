@@ -82,7 +82,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | **Start again** | Shown after a failed start or a stopped session: ends the old session and starts a fresh one |
 
 - The question box stays in place and is disabled until the session is ready.
-- The thread is oldest first. It shows your question as soon as you send it, a preview while Claude Code produces visible text, then the whole answer.
+- The thread is oldest first. It shows your question as soon as you send it, **Working…** until the answer is ready, then the whole answer. A question that was interrupted shows no partial text.
 - The thread follows the newest answer until you scroll up.
 - A link in an answer is clickable when it is a Web Face page or an `http` or `https` address. An outside address opens in a new tab, and its host is shown beside a label that does not spell it out. Check the host before you follow it: an AI wrote the answer, and text on a page can steer it. Any other kind of link stays plain text.
 - Your thread is saved per person in this browser. It holds up to 20 exchanges and 200 KB, survives reloads and restarts, and is cleared when you sign out, when a page loads after your sign-in ended, or when you choose **Clear history**.

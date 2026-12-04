@@ -6,14 +6,14 @@ const accepted: AskAIJob = {
   id: "72300000-0000-4000-8000-000000000001", owner: "alice", session: "fixture", started: 1, sequence: 1,
   question: "fixture question", state: "accepted",
 };
-const preview: AskAIJob = { ...accepted, sequence: 4, state: "progress", preview: "The whole preview so far." };
+const working: AskAIJob = { ...accepted, sequence: 4, state: "progress" };
 
-test("the latest whole preview wins over an older snapshot and duplicate updates", () => {
-  const stale = { ...preview, sequence: 2, preview: "stale preview" };
-  const duplicate = { ...preview, preview: "different bytes at the same sequence" };
-  expect(mergeAskAIJobs([preview], [stale, duplicate]), "an older snapshot must not replace a newer whole preview").toEqual([preview]);
+test("the latest update wins over an older snapshot and duplicate updates", () => {
+  const stale = { ...accepted, sequence: 2 };
+  const duplicate = { ...working, state: "failed", message: "different bytes at the same sequence" };
+  expect(mergeAskAIJobs([working], [stale, duplicate]), "an older snapshot must not replace a newer update").toEqual([working]);
   const final = { ...accepted, sequence: 8, state: "answer", message: "Whole answer." };
-  expect(mergeAskAIJobs([preview], [final, preview])).toEqual([final]);
+  expect(mergeAskAIJobs([working], [final, working])).toEqual([final]);
 });
 
 test("subscribe first, then recover on a new subscription without a second snapshot or submission", async () => {
@@ -30,7 +30,7 @@ test("subscribe first, then recover on a new subscription without a second snaps
     calls.push(fields.action!);
     if (fields.action === "jobs") return Response.json({ state: "jobs", jobs: [accepted] });
     expect(fields.action).toBe("watch-job");
-    return ++watches === 1 ? ndjson([accepted, preview]) : ndjson([final, preview]);
+    return ++watches === 1 ? ndjson([accepted, working]) : ndjson([final, working]);
   }, stop.signal, rows => {
     view = mergeAskAIJobs(view, rows);
     if (statuses.at(-1) !== view[0]!.state) statuses.push(view[0]!.state);

@@ -48,7 +48,7 @@ export function askAIClock(ms: number): string {
 
 // The thread, oldest first: each question and what came of it. A line marks
 // where a new session began, since the CLI remembers nothing of an ended one.
-export function askAIThread(jobs: readonly { session?: string; question: string; state: string; started?: number; preview?: string; message?: string }[]): AskAILine[] {
+export function askAIThread(jobs: readonly { session?: string; question: string; state: string; started?: number; message?: string }[]): AskAILine[] {
   const lines: AskAILine[] = [];
   let session: string | undefined;
   for (const job of jobs) {
@@ -57,7 +57,7 @@ export function askAIThread(jobs: readonly { session?: string; question: string;
     lines.push({ who: "You", text: job.question, at: job.started });
     const working = job.state === "accepted" || job.state === "progress";
     // The job records when the question was asked; the answer's header shows that time.
-    lines.push({ who: "Ask AI", text: [job.preview, working ? "Working…" : job.message].filter(Boolean).join("\n\n"), at: job.started });
+    lines.push({ who: "Ask AI", text: working ? "Working…" : job.message ?? "", at: job.started });
   }
   return lines;
 }

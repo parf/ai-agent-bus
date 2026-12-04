@@ -79,7 +79,9 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 - ☐ T-83 Rebuild the Ask AI panel as a Q&A chat thread (owner, 2026-12-03). The runner stays the transport and keeps the durable questions (`#ab-dir`, 2026-12-03).
   - ✅ Slice 1: one thread with the question box under it, help as the first message, **(i)**, the `a` key, Start again only after a failure, Ctrl or Cmd+Enter. [Verified](DONE.md#ask-ai)
-  - ☐ Whole answers only, with the preview stream removed. Waits on the owner.
+  - ☐ Whole answers only, with the preview stream removed ([Q452](QUESTIONS.md#Q452), RD220).
+    - ✅ Slice A: the Web Face panel shows only the whole answer and drops the runner's preview. [Verified](DONE.md#ask-ai)
+    - ☐ Slice B: the runner and the launchers stop producing previews.
   - ☐ The thread keeps 20 questions in the runner's journal.
   - ✅ The proposal card, the runner's proposal store and the session's `propose` tool are removed, per [Q450](QUESTIONS.md#Q450). [Verified](DONE.md#ask-ai)
   - ✅ Answers render as markdown from elements and text nodes; face-relative links and `http` and `https` addresses are clickable, an outside one in a new tab with its host shown, and quotes render (T-84, RD230, [Q454](QUESTIONS.md#Q454)).
@@ -103,7 +105,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ✅ Slice 6 applies [Q450](QUESTIONS.md#Q450): Ask AI builds no proposals. [Verified](DONE.md#ask-ai)
   - ✅ Slice 7 writes the [Ask AI guide](../../docs/user/ask-ai.md#start); the CLI reference and the macOS note point at it. [Done](DONE.md#ask-ai)
     - ☐ When [Q449](QUESTIONS.md#ask-ai-on-the-persons-own-cli) settles, update the guide's sentence on the Claude Code profile ([what it can do](../../docs/user/ask-ai.md#what-it-can-do-and-what-that-means)).
-    - ☐ When [Q452](QUESTIONS.md#Q452) settles, update the guide's sentence on previews ([the panel](../../docs/user/ask-ai.md#the-panel)).
+    - ✅ [Q452](QUESTIONS.md#Q452) settled: the guide's [panel](../../docs/user/ask-ai.md#the-panel) says the thread shows Working until the whole answer.
 
 - ☐ T-34 Web Face AI chat backed by an `ab-*` session; moved from R1 by the owner, 2026-11-03.
   - Home: [Web Face chat](ai-setup.md#web-face-chat), [the backing session](ai-setup.md#the-backing-session).
