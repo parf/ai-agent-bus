@@ -146,12 +146,16 @@ export class Codex {
     const until = Date.now() + waitMs;
     const left = () => Math.max(0, until - Date.now());
     for (;;) {
+      if (!left()) {
+        this.#log(`codex: could not subscribe to thread ${this.#thread} within ${waitMs} ms`);
+        return undefined;
+      }
       try {
-        const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread }, Math.max(1, left()));
+        const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread }, left());
         this.#setThread(r.thread, true);
         return r.thread;
       } catch (err) {
-        if (!(err instanceof AppServerError) || !left()) {
+        if (!(err instanceof AppServerError)) {
           this.#log(`codex: could not subscribe to thread ${this.#thread}: ${err}`);
           return undefined;
         }

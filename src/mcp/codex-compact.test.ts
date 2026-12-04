@@ -402,3 +402,13 @@ test("a connection with no thread yet passes over an excluded thread when it pic
     expect(attempts(f, "turn/start")[0]!.params.threadId).toBe("mine");
   } finally { c.stop(); f.stop(); }
 });
+
+test("subscribe with no budget left sends no resume", async () => {
+  const f = fakeServer((method) => base(method));
+  const { c } = await codexOn(f);
+  try {
+    const before = attempts(f, "thread/resume").length;
+    expect(await c.subscribe(0)).toBeUndefined();
+    expect(attempts(f, "thread/resume")).toHaveLength(before);
+  } finally { c.stop(); f.stop(); }
+});

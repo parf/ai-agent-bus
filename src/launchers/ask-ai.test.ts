@@ -400,6 +400,47 @@ for (const found of ["finished", "running", "ending"] as const) test(`ab-codex a
   } finally { await r.close(); }
 }, 20_000);
 
+// A held event for a turn the snapshot shows ended is stale: replayed, it would make that turn active again, and the
+// next question would wait on it and miss its own.
+test("ab-codex answers the next panel question after one caught up from a finished turn", async () => {
+  const turns = new CodexTurns();
+  turns.thread = "thread-tui";
+  const emit = (turn: string, method: string, params: NativeEvent) => turns.observe({ method, params: { threadId: "thread-tui", turnId: turn, ...params } });
+  const answered = (turn: string, id: string, text: string) => [{ type: "userMessage", id: "u" + turn, clientId: "agent-bus:" + id }, { type: "agentMessage", id: "a" + turn, text, phase: "final_answer" }];
+  let history: NativeEvent[] = [];
+  const codex = {
+    subscribed: false,
+    async deliver(_text: string, id: string) {
+      if (!this.subscribed) { history = [{ id: "turn-A", status: "completed", items: answered("A", id, "answer A") }]; return; }
+      const [user, agent] = answered("B", id, "answer B");
+      setTimeout(() => {
+        emit("turn-B", "turn/started", { turn: { id: "turn-B" } });
+        emit("turn-B", "item/started", { item: user! });
+        emit("turn-B", "item/started", { item: { type: "agentMessage", id: "aB" } });
+        emit("turn-B", "item/completed", { item: agent! });
+        emit("turn-B", "turn/completed", { turn: { id: "turn-B", status: "completed" } });
+      }, 20);
+    },
+    async compact() {},
+    async subscribe() {
+      emit("turn-A", "turn/started", { turn: { id: "turn-A" } }); // held, and older than the snapshot
+      this.subscribed = true;
+      return { turns: history };
+    },
+  };
+  const r = await bridged(codexControls(codex, turns));
+  try {
+    expect(await r.next()).toEqual({ kind: "ready", id: "thread-tui" });
+    r.write({ kind: "prompt", id: question, text: "A?" });
+    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer A" });
+    expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer A" });
+    expect(turns.active).toBe("");
+    r.write({ kind: "prompt", id: question, text: "B?" });
+    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer B" });
+    expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer B" });
+  } finally { await r.close(); }
+}, 20_000);
+
 test("ab-opencode answers a panel question from its own server's session events", async () => {
   const turns = new OpenCodeTurns("ses_1");
   const emit = (type: string, data: NativeEvent, seq: number) => turns.observe({ type, data: { sessionID: "ses_1", ...data }, durable: { seq } });

@@ -83,7 +83,13 @@ export class CodexTurns {
     const held = this.#held ?? [];
     this.#held = undefined;
     this.#snapshot(turns);
-    for (const event of held) this.observe(event);
+    // A turn the snapshot shows ended is settled: its held events would only bring it back as active.
+    const ended = new Set((Array.isArray(turns) ? turns : []).map(record)
+      .filter(turn => turn.status !== "inProgress" && typeof turn.id === "string").map(turn => turn.id));
+    for (const event of held) {
+      const params = record(event.params);
+      if (!ended.has(params.turnId ?? record(params.turn).id)) this.observe(event);
+    }
   }
 
   #snapshot(turns: unknown) {
