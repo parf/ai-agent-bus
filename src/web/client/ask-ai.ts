@@ -1,4 +1,4 @@
-import { askAILinkParts } from "./ask-ai-links.ts";
+import { askAIMarkdownNodes } from "./ask-ai-markdown.ts";
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
 import { askAIAtNewest, askAIClock, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
@@ -221,13 +221,7 @@ export function initAskAI() {
     const body = document.createElement("div");
     body.className = "ask-ai-msg-body";
     if (who === "You") body.textContent = text;
-    else body.append(...askAILinkParts(text).map(part => {
-      if (typeof part === "string") return part;
-      const link = document.createElement("a");
-      link.href = part.href;
-      link.textContent = part.href;
-      return link;
-    }));
+    else body.append(...askAIMarkdownNodes(text));
     item.append(head, body);
     return item;
   }

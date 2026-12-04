@@ -157,7 +157,10 @@ questions and the `agent-bus cli` line; it scrolls away, and **(i)** brings it b
 Each question and its answer follow, oldest first, with a line where a new session began.
 The question box is always shown and takes text when the session is ready; it can include selected page text.
 The thread shows the question as soon as it is accepted, then the whole answer or a
-plain-language delivery failure. A line above the box
+plain-language delivery failure. An answer renders as markdown: headings, bold, italics, lists,
+inline code and code blocks. It is built from elements and text nodes only, so raw HTML in an answer
+shows as text. A link is clickable only when it is a face-relative path; any other target stays text.
+The panel is `min(100%, 42rem)` wide. A line above the box
 shows the runtime, sign-in state and idle timer. **Start again**, shown only after a
 failure or stop, starts a fresh session. **Compact** requests that Claude compact the current context.
 Ctrl+Enter, or Cmd+Enter on macOS, sends the question.
