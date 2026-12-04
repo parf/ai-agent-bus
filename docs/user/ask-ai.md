@@ -22,7 +22,7 @@
 ## Start
 
 1. Have a [user-account runner](../runner/setup.md#a-persons-user-account-runner) for your login. On a Mac it is the [desktop runner](../runner/setup.md#macos-desktop-runner).
-2. Install Claude Code as yourself, and have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Run `ab-claude` once in a terminal on the runner's host and follow its sign-in.
+2. Have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Install Claude Code, the default, as yourself; run `ab-claude` once in a terminal on the runner's host and follow its sign-in. If your runner selects Codex or OpenCode, install and sign in to that CLI instead ([Which CLI it runs](#which-cli-it-runs)).
 3. Open **Ask AI** in the Web Face, or press `a`, and ask. Or attach from a terminal on the runner's host:
 
    `agent-bus cli`
