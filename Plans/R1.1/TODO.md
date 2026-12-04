@@ -61,14 +61,6 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - Web Face: the register page accepts Configuration, as the settings page already does.
   - Acceptance: set after the discussion.
 
-## Slack subscription selectors
-
-- ☐ T-87 Two Slack subscription selectors, owner 2026-12-04 (ready on `ab-w2b/T-87`). [mentions=](../../docs/agents/slack.md#forward-only-useful-errors) forwards a message that @mentions a user or bot (its `<@U…>` tokens; works for a foreign app's bot); [thread-reply=](../../docs/agents/subscriptions.md#what-each-helper-does-today) forwards a reply whose thread parent one of the named authors posted. They OR with each other, AND with `from=` and the filter, one copy per subscription. Names resolve and are checked at save like `from=`; a bot resolves to both its user id and bot id. Every forwarded copy gains a `permalink` built locally from the workspace URL.
-  - Event-driven only: the parent author comes from the event's `parent_user_id`, else a bounded LRU cache filled from root messages seen (roots only, so busy replies cannot evict their own root; a known parent kept the ~7-day thread-link lifetime), else one `conversations.replies` lookup per unseen thread. The lookup is one attempt — no retry, a 429 or 5xx is a failure — and a failure is cached negatively for ~10 minutes so the thread is not re-queried every reply, then one new try. No history or replies polling, no timers.
-  - Any other agent offering subscriptions refuses `mentions=`/`thread-reply=` by name at save (Telegram's text form named; others a generic `invalid_selector`).
-  - Acceptance: mention forwards with channel/ts/permalink and thread_ts for a reply; a foreign-bot-parent reply forwards by `thread-reply=`; OR/AND and one copy; a lookup failure gives no forward plus a counted reason; the cache is bounded; a non-supporting agent names both selectors. Mutants break each match, the `from=` AND, the both-ids resolution, the one-copy rule and the cache's call count.
-  - T-87b [catch-up](../../docs/agents/slack.md#catching-up-after-a-disconnect) on start and on every Socket Mode connection (ready on `ab-w2a/T-87b`): history and watched-root replies since each subscribed channel's mark, through the live intake and its `channel:ts` dedupe; the mark saved after delivery in its own record key. Acceptance: a message missed while down is forwarded once after reconnect, end to end; caps and gaps; no reads without a mark or after a 429. Mutants: no dedupe, mark before delivery, each cap, no replies window, roots not remembered, no reconnect trigger.
-
 ## Telegram buttons
 
 - ✅ TGB1 [Telegram inline buttons](../../docs/agents/telegram.md#buttons), owner 2026-12-02, for memex's note, task, junk and research choices. Landed at `791d17ea`. [Done](DONE.md#telegram-inline-buttons).

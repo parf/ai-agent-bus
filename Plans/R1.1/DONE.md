@@ -83,6 +83,11 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ LIN1 bundled [Linear](../../docs/agents/linear.md#what-it-does) for issue reads and writes. Landed at `5f79ba78`. Readers `#ab-w2a` and `#ab-w1c`.
   - The owner still needs to register the agent with its workspace, set the `LINEAR_API_KEY` Secret, configure `write_teams`, and grant caller ACLs. [Deployment instructions](../../docs/agents/linear.md#installing-it)
 
+## Slack subscription selectors
+
+- ✅ T-87 (`5d5e4ccb6`, 2026-12-04): Slack [`mentions=`](../../docs/agents/slack.md#forward-only-useful-errors) and [`thread-reply=`](../../docs/agents/subscriptions.md#what-each-helper-does-today) selectors, a permalink on every copy, event-driven parent lookup with a bounded roots cache; other agents refuse both selectors by name. Writer W2B.
+- ✅ T-87b (`0b639d004`, 2026-12-04): [catch-up](../../docs/agents/slack.md#catching-up-after-a-disconnect) on start and every Socket Mode connection, through the live intake's `channel:ts` dedupe, the mark saved after delivery, capped with counted gaps, no timers. Nine mutants. Writer W2A, readers QA1 and QA2.
+
 ## Telegram inline buttons
 
 - ✅ TGB1 added [inline buttons](../../docs/agents/telegram.md#buttons) to Telegram posts. Landed at `791d17ea`. Readers `#ab-w1c` (`6d0bf443f`) and `#ab-qa2` (`7e45459bc`).
