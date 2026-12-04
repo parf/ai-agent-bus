@@ -22,6 +22,7 @@ const (
 	Verb            = "ask-ai"
 	Open            = "open"
 	Status          = "status"
+	Renew           = "renew"
 	Reset           = "reset"
 	Compact         = "compact"
 	Stop            = "stop"
@@ -60,6 +61,7 @@ type Result struct {
 	Runtime         string           `json:"runtime,omitempty"`
 	Login           string           `json:"login,omitempty"`
 	IdleUntil       int64            `json:"idle_until,omitempty"`
+	StartAgain      bool             `json:"start_again,omitempty"`
 	Attached        bool             `json:"attached,omitempty"`
 	Job             *Job             `json:"job,omitempty"`
 	Jobs            *[]Job           `json:"jobs,omitempty"`
@@ -90,7 +92,7 @@ func Decode(body string) (Request, error) {
 		}
 	}
 	switch req.Action {
-	case Open, Status, Reset, Compact, Stop, History:
+	case Open, Status, Renew, Reset, Compact, Stop, History:
 		if req.Prompt != "" || req.Page != nil || req.JobID != "" || req.After != 0 {
 			return req, errors.New("this Ask AI action takes no prompt, page or job")
 		}

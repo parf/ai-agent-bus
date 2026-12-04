@@ -100,7 +100,7 @@ export function initAskAI() {
   function showReady(reply: Reply) {
     setHealth(reply);
     if (reply.enabled_runtimes) showRuntimes(reply.enabled_runtimes);
-    const offered = askAIControls(reply.state, hasStarted);
+    const offered = askAIControls(reply.state, hasStarted || reply.start_again === true);
     for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
     if (startControls) startControls.hidden = !offered.includes("open") && !offered.includes("reset");
     updateButtons();
@@ -300,7 +300,7 @@ export function initAskAI() {
   for (const control of controlButtons) {
     control.addEventListener("click", async () => {
       const action = control.dataset.askAiControl!;
-      if (signingOut || busy || jobPending() || !askAIControls(current?.state, hasStarted).includes(action)) return;
+      if (signingOut || busy || jobPending() || !askAIControls(current?.state, hasStarted || current?.start_again === true).includes(action)) return;
       const fields = askAIControlFields(action, runtimeChoice?.value ?? "", enabledRuntimes);
       if (!fields) {
         status.textContent = "Choose an enabled runtime in the Ask AI panel.";
@@ -400,8 +400,8 @@ async function checkReadiness(renewLive: boolean, update: (reply: Reply) => void
     while (!signal.aborted) {
       let reply = await request({ action: "status" }, signal);
       if (signal.aborted) return;
-      // Reopening a ready session renews its lease and carries no new choice.
-      if (renewLive && reply.state === "ready") reply = await request({ action: "open" }, signal);
+      // Renew can only extend a ready session, even if it stopped after status.
+      if (renewLive && reply.state === "ready") reply = await request({ action: "renew" }, signal);
       renewLive = false;
       if (signal.aborted) return;
       update(reply);

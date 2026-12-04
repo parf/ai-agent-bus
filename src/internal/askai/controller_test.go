@@ -102,6 +102,44 @@ func TestAskAILifetimeSurvivesOpenAndResetStopsOnlyItsSession(t *testing.T) {
 	}
 }
 
+func TestAskAIRenewAfterStopNeverStarts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	runner, peer := net.Pipe()
+	defer runner.Close()
+	defer peer.Close()
+	if err := peer.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	choices := 0
+	controller := NewController(ctx, testLease, func(context.Context, RuntimeChoice) (*Session, error) {
+		return NewSession(runner, Runtime{}), nil
+	}, nil, func(RuntimeChoice) (RuntimeChoice, error) {
+		choices++
+		return Claude, nil
+	})
+	defer controller.Close()
+	controller.Dispatch(ctx, Request{Action: Open})
+	if err := json.NewEncoder(peer).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	awaitAskAIState(t, ctx, controller, Ready)
+	controller.mu.Lock()
+	controller.lastActive = time.Now().Add(-time.Minute)
+	controller.mu.Unlock()
+	ready := controller.Dispatch(ctx, Request{Action: Status})
+	if renewed := controller.Dispatch(ctx, Request{Action: Renew}); renewed.State != Ready || renewed.IdleUntil <= ready.IdleUntil {
+		t.Fatalf("ready session did not renew its lease: before %+v, after %+v", ready, renewed)
+	}
+
+	// The status reached the browser before Stop, but the renewal came after it.
+	awaitAskAIState(t, ctx, controller, Ready)
+	stopped := controller.Dispatch(ctx, Request{Action: Stop})
+	if got := controller.Dispatch(ctx, Request{Action: Renew}); got != stopped || choices != 1 {
+		t.Fatalf("renew after stop must return the stopped state without starting: got %+v, choices %d", got, choices)
+	}
+}
+
 // A start refused because an earlier session survives is recovered by Reset,
 // whose start alone may retire that session; Open never does.
 func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
@@ -131,7 +169,7 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("%d %s never started", i, c.action)
 		}
-		if got := awaitAskAIState(t, ctx, controller, Failed); !strings.Contains(got.Message, "Start again ends it") {
+		if got := awaitAskAIState(t, ctx, controller, Failed); !got.StartAgain || !strings.Contains(got.Message, "Start again ends it") {
 			t.Fatalf("%d %s failed with %+v", i, c.action, got)
 		}
 	}

@@ -212,7 +212,7 @@ const askAIRunWaitDelay = 200 * time.Millisecond
 var askAISignInWait = 10 * time.Second
 
 // askAISignInRequired is what a signed-out Claude start says.
-const askAISignInRequired = "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI."
+const askAISignInRequired = "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel."
 
 // askAISignInSlow is what a start says when the check does not answer in
 // time: the person may well be signed in.

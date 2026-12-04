@@ -299,7 +299,7 @@ test("the panel gets the daemon refusal in plain words without a job acknowledge
 });
 
 test("session health and controls stay bound to the owner's existing runner", async () => {
-  runnerReply = { state: "failed", runtime: "Claude Code", login: "Sign-in required", message: "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI." };
+  runnerReply = { state: "failed", runtime: "Claude Code", login: "Sign-in required", message: "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel." };
   expect(await (await request("/ask-ai", ALICE, { action: "open" })).json()).toEqual(runnerReply);
 
   runnerReply = { state: "ready", runtime: "Claude Code", login: "Signed in", idle_until: Date.now() + 60_000 };
@@ -333,11 +333,18 @@ test("the panel sends the owner's runtime choice and shows the runner's named re
   expect(sent[2]).toMatchObject({ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"reset","runtime":"claude"}' });
 });
 
+test("the Web Face forwards renew without a runtime and preserves the runner's Start again hint", async () => {
+  runnerReply = { state: "failed", start_again: true, message: "Start again ends the previous session." };
+  expect(await (await request("/ask-ai", ALICE, { action: "renew" })).json()).toEqual(runnerReply);
+  expect(sent[0]).toMatchObject({ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"renew"}' });
+});
+
 test("the face forwards only runtime IDs on starts and trusts only valid runtime lists", async () => {
   for (const form of [
     { action: "open", runtime: "/usr/bin/claude" },
     { action: "reset", runtime: "" },
     { action: "status", runtime: "claude" },
+    { action: "renew", runtime: "claude" },
   ]) {
     const response = await request("/ask-ai", ALICE, form);
     expect(response.status).toBe(400);
@@ -476,7 +483,7 @@ test("Ask AI opens on a loopback forward or an HTTPS Web Face", async () => {
 });
 
 test("signing out stops the person's Ask AI session before the sign-in ends", async () => {
-  runnerReply = { state: "failed", message: "Ask AI stopped. Open Ask AI to start it again." };
+  runnerReply = { state: "failed", message: "Ask AI stopped. Select Start or Start again in the Ask AI panel." };
   const out = await request("/signout", ALICE, {});
   expect(out.status).toBe(303);
   expect(sent).toHaveLength(1);

@@ -79,7 +79,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | `Ctrl+Enter`, `⌘+Enter` on a Mac | Sends the question. `Enter` starts a new line |
 | **(?)** | Opens a popup with examples and the terminal command for this session, `agent-bus cli`, with a copy button |
 | **Include selected page text** | Sends the text you selected on the page with the question |
-| **Compact** | Asks Claude Code to compact the conversation |
+| **Compact** | Asks the active runtime to compact the conversation |
 | **Clear history** | Clears this browser's Ask AI thread |
 | **Runtime** | Chooses which CLI the next **Start** or **Start again** uses. **Use saved choice** keeps the runner's saved preference |
 | **Start** | Starts a session with the selected runtime |
@@ -174,15 +174,15 @@ A refusal names the program and the first unsafe path:
 | `Ask AI requires the Linux login's private runtime directory at /run/user/<uid>.` | The directory exists while that person has a login session or lingering enabled (`loginctl enable-linger`). A second form names a directory another login owns |
 | `Ask AI requires your private macOS temporary directory, and it is not usable: …` | Run the runner in the person's desktop login. `agent-bus cli` reports the same |
 | `Ask AI requires tmux, and none is installed. …` | macOS only: `brew install tmux`. On Linux a missing `/usr/bin/tmux` is an `Ask AI refuses tmux: …` |
-| ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI.`` | Run `ab-claude` as the person and finish its sign-in |
-| `Claude's sign-in check did not answer in <time>; try again.` | Open Ask AI again. If it repeats, run `ab-claude` in a terminal to see what it waits on |
+| ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel.`` | Run `ab-claude` as the person, finish signing in, then select **Start** or **Start again** |
+| `Claude's sign-in check did not answer in <time>; try again.` | Select **Start** or **Start again**. If it repeats, run `ab-claude` in a terminal to see what it waits on |
 | `Your Claude Code session did not connect to Ask AI. Run ab-claude once in a terminal to see why.` | Run `ab-claude` as the person. The usual cause is a channel policy that does not allow the plugin |
 | `Ask AI could not find your own bus socket: …` | Check that the daemon is running and maps this login to its User |
 | `Ask AI could not start your session: an Ask AI session is already running; Start again ends it` | Choose **Start again** |
-| `The Ask AI session closed. Open Ask AI to start a new session.` | Claude Code's connection to Ask AI ended. Open Ask AI again |
-| `Ask AI did not become ready. Reopen Ask AI to check again.` | The start took longer than the panel waits. Open Ask AI again |
-| `The Ask AI session stopped after being idle. Open Ask AI to start it again.` | The lease lapsed. Open Ask AI again |
-| `Ask AI stopped. Open Ask AI to start it again.` | You signed out. Sign in and open it again |
+| `The Ask AI session closed. Select Start or Start again in the Ask AI panel.` | The runtime's connection to Ask AI ended. Select **Start again** |
+| `Ask AI did not become ready. Reopen Ask AI to check again.` | The start took longer than the panel waits. Reopen the panel to check its status |
+| `The Ask AI session stopped after being idle. Select Start or Start again in the Ask AI panel.` | The lease lapsed. Select **Start** or **Start again** |
+| `Ask AI stopped. Select Start or Start again in the Ask AI panel.` | Sign in again, then select **Start** or **Start again** |
 
 `agent-bus cli` adds its own:
 
@@ -191,4 +191,4 @@ A refusal names the program and the first unsafe path:
 | `run agent-bus cli on your user-account runner's Linux host, using your local account socket` (on a Mac it says `Mac`) | Run it on that host as yourself, without a token or a remote address |
 | `the bus identity must match your local runner login` | Run it as the login that owns the runner, never as root |
 | `the Ask AI session did not become ready before the attach deadline` | Open the panel to read the reason |
-| `the Ask AI session has no tmux server to attach to` | Open Ask AI again; the session ended |
+| `the Ask AI session has no tmux server to attach to` | Open the panel and select **Start** or **Start again** |

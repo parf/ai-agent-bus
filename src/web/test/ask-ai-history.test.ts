@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { AskAIReply } from "../ask-ai.ts";
 import { initAskAI } from "../client/ask-ai.ts";
 
 const ALICE = "askai-history:alice";
@@ -9,6 +10,8 @@ const entry = (n: number, status = "answer", answer = "Saved answer.") => (
 );
 
 class Element extends EventTarget {
+  hidden = false;
+  readonly controls: Element[] = [];
   readonly fields = new Map<string, Element>();
   dataset: Record<string, string> = {};
   children: (Element | string)[] = [];
@@ -18,7 +21,7 @@ class Element extends EventTarget {
   showModal() { this.open = true; }
   focus() {}
   querySelector(selector: string) { return this.fields.get(selector) ?? null; }
-  querySelectorAll() { return []; }
+  querySelectorAll(selector: string) { return selector === "[data-ask-ai-control]" ? this.controls : []; }
   append(...children: (Element | string)[]) { this.children.push(...children); }
   replaceChildren(...children: (Element | string)[]) { this.children = children; }
   click() { this.dispatchEvent(new Event("click")); }
@@ -27,9 +30,10 @@ class Element extends EventTarget {
 
 async function panel(storage: Map<string, string>, run: (page: {
   open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
-  status(): string; sendDisabled(): boolean;
+  status(): string; sendDisabled(): boolean; visibleControls(): string[];
 }) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] }),
-  prompt?: () => Response | Promise<Response>, shape: "panel" | "signed out" | "no panel" = "panel") {
+  prompt?: () => Response | Promise<Response>, shape: "panel" | "signed out" | "no panel" = "panel",
+  session: AskAIReply = { state: "ready" }) {
   const doc = new Element(), dialog = new Element(), window = new EventTarget();
   dialog.dataset.askAiPrincipal = "alice";
   const button = new Element(), signout = new Element();
@@ -41,6 +45,12 @@ async function panel(storage: Map<string, string>, run: (page: {
   if (shape !== "signed out") doc.fields.set('form[action="/signout"]', signout);
   for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history"]) {
     dialog.fields.set(`[data-ask-ai-${field}]`, new Element());
+  }
+  for (const action of ["open", "reset", "compact"]) {
+    const control = new Element();
+    control.dataset.askAiControl = action;
+    control.hidden = true;
+    dialog.controls.push(control);
   }
   const input = new Element();
   dialog.fields.set("#ask-ai-prompt", input);
@@ -61,6 +71,7 @@ async function panel(storage: Map<string, string>, run: (page: {
     fetch: async (_url: string, options: { body: URLSearchParams }) => {
       const action = options.body.get("action")!;
       calls.push(action);
+      if (action === "renew") expect([...options.body.entries()]).toEqual([["action", "renew"]]);
       if (action === "jobs") return (await jobs).clone();
       if (action === "watch-job") return new Response('{"state":"watching"}\n', {
         headers: { "content-type": "application/x-ndjson" },
@@ -70,7 +81,7 @@ async function panel(storage: Map<string, string>, run: (page: {
         id: options.body.get("job_id"), question: options.body.get("prompt"), owner: "alice",
         state: "answer", message: "The whole <b>answer</b>.", session: "fixture", sequence: 2, started: Date.now(),
       } });
-      return Response.json({ state: "ready" });
+      return Response.json(session);
     },
   };
   const originals = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
@@ -88,6 +99,7 @@ async function panel(storage: Map<string, string>, run: (page: {
       text: () => dialog.querySelector("[data-ask-ai-thread]")!.text(),
       status: () => dialog.querySelector("[data-ask-ai-status]")!.textContent,
       sendDisabled: () => (dialog.querySelector("[data-ask-ai-send]") as unknown as { disabled: boolean }).disabled,
+      visibleControls: () => dialog.controls.filter(control => !control.hidden).map(control => control.dataset.askAiControl),
       calls,
     });
   } finally {
@@ -109,7 +121,7 @@ test("Ask AI restores the person's saved plain-text exchange on reload", async (
   });
 });
 
-test("a question and its whole answer are stored as text and reopen without a runner read", async () => {
+test("a question and its whole answer are stored as text, and reopen renews the ready session without a jobs read", async () => {
   const storage = new Map<string, string>();
   await panel(storage, async page => {
     page.open();
@@ -121,11 +133,23 @@ test("a question and its whole answer are stored as text and reopen without a ru
       id: expect.any(String), question: "What can I do?", answer: "The whole <b>answer</b>.", status: "answer", time: expect.any(Number),
     }]);
   });
-  await panel(storage, page => {
+  await panel(storage, async page => {
     page.open();
     expect(page.text()).toContain("The whole <b>answer</b>.");
-    expect(page.calls).toEqual(["open"]);
+    await Bun.sleep(0);
+    expect(page.calls).toEqual(["status", "renew"]);
   });
+});
+
+test("reopening a failed session only reads status and offers Start again when the runner reports it", async () => {
+  const session = { state: "failed", start_again: true, message: "This session could not start." };
+  await panel(new Map(), async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(page.calls).toEqual(["status"]);
+    expect(page.status()).toBe(session.message);
+    expect(page.visibleControls()).toEqual(["reset"]);
+  }, undefined, undefined, "panel", session);
 });
 
 test("Ask AI panel load purges another principal's history and keeps unrelated storage", async () => {
@@ -260,7 +284,7 @@ test("a missing saved job is marked lost on reload and is never submitted again"
       await Bun.sleep(0);
       expect(page.text()).toContain("lost");
       expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("lost");
-      expect(page.calls.filter(action => action !== "open" && action !== "status")).toEqual(["jobs"]);
+      expect(page.calls.filter(action => action !== "renew" && action !== "status")).toEqual(["jobs"]);
     }, reply);
   }
 });

@@ -79,6 +79,8 @@ func (c *Controller) stop() error {
 	return err
 }
 
+const selectStart = " Select Start or Start again in the Ask AI panel."
+
 // stopFailed is what a person sees when the runtime did not stop; the
 // runner logs the cause.
 const stopFailed = " The session did not stop cleanly and may still be running: Start again retires it."
@@ -103,6 +105,7 @@ func (c *Controller) startSession(requested RuntimeChoice, reset bool) Result {
 				refusal = Failure(hint.Hint)
 			}
 			if c.session == nil {
+				refusal.StartAgain = c.last.StartAgain
 				c.last = refusal
 			}
 			return refusal
@@ -136,8 +139,9 @@ func (c *Controller) startSession(requested RuntimeChoice, reset bool) Result {
 			if errors.As(err, &hint) {
 				c.last = Result{State: Failed, Runtime: hint.Runtime, Login: hint.Login, Message: hint.Hint}
 			} else {
-				c.last = Failure("The Ask AI session could not start.")
+				c.last = Failure("The Ask AI session could not start." + selectStart)
 			}
+			c.last.StartAgain = true
 			return
 		}
 		c.session = session
@@ -148,7 +152,7 @@ func (c *Controller) startSession(requested RuntimeChoice, reset bool) Result {
 }
 
 // Dispatch keeps readiness and status out of the model. Open starts a
-// session when necessary. Status observes one without extending its life.
+// session when necessary. Status observes it. Renew extends a ready session.
 func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	if c == nil {
 		return Off()
@@ -172,7 +176,7 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	// Only a panel request renews the lease, so a lapse never ends the start
 	// it asks for; status and history only observe it. A start, an answer or a
 	// question's end never renews it: the lease follows the person, not the work.
-	if req.Action != Status && req.Action != Stop {
+	if req.Action != Status && req.Action != Stop && req.Action != Renew {
 		c.lastActive = time.Now()
 	}
 	switch req.Action {
@@ -181,12 +185,17 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 			return c.startSession(req.Runtime, false)
 		}
 		return c.status(ctx)
+	case Renew:
+		if c.session != nil && c.session.state() == Ready {
+			c.lastActive = time.Now()
+		}
+		return c.status(ctx)
 	case Status:
 		return c.status(ctx)
 	case Reset, Compact:
 		return c.control(ctx, req)
 	case Stop:
-		c.end("Ask AI stopped. Open Ask AI to start it again.")
+		c.end("Ask AI stopped." + selectStart)
 		return c.last
 	case "prompt":
 		return c.submit(req)
@@ -209,7 +218,7 @@ func (c *Controller) submit(req Request) Result {
 	}
 	session := c.session
 	if session == nil || session.state() != Ready {
-		return Failure("The question was not delivered. Open Ask AI to start your session.")
+		return Failure("The question was not delivered." + selectStart)
 	}
 	if c.active || session.busy() {
 		return Failure("The question was not delivered. The Ask AI session is answering another question.")
@@ -242,13 +251,13 @@ func (c *Controller) status(ctx context.Context) Result {
 		if c.last.State != "" {
 			return c.last
 		}
-		return Failure("The Ask AI session is stopped. Open Ask AI to start it.")
+		return Failure("The Ask AI session is stopped." + selectStart)
 	}
 	if c.session.state() == Failed {
 		if reason := c.session.refusal.Load(); reason != nil {
-			return Result{State: Failed, Runtime: c.session.runtimeName(), Message: reason.Hint, Login: reason.Login}
+			return Result{State: Failed, Runtime: c.session.runtimeName(), Message: reason.Hint, Login: reason.Login, StartAgain: true}
 		}
-		return Failure("The Ask AI session closed. Open Ask AI to start a new session.")
+		return Result{State: Failed, Message: "The Ask AI session closed." + selectStart, StartAgain: true}
 	}
 	out := Result{State: c.session.state(), Runtime: c.session.runtimeName()}
 	if out.State == Ready {
@@ -315,7 +324,7 @@ func (c *Controller) expire() {
 	if time.Since(c.lastActive) < c.idle {
 		return
 	}
-	c.end("The Ask AI session stopped after being idle. Open Ask AI to start it again.")
+	c.end("The Ask AI session stopped after being idle." + selectStart)
 }
 
 // hold counts a watch stream that holds the lease; its end renews it.
@@ -339,4 +348,5 @@ func (c *Controller) end(reason string) {
 		reason += stopFailed
 	}
 	c.last = Failure(reason)
+	c.last.StartAgain = err != nil
 }

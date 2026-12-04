@@ -25,11 +25,11 @@ export type AskAIJob = {
 
 type RunnerRequest =
   | { action: "open" | "reset"; runtime?: AskAIRuntime }
-  | { action: "status" | "compact" | "stop" }
+  | { action: "status" | "renew" | "compact" | "stop" }
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
-type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean };
+type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean; start_again?: boolean };
 type JobReply = { job?: AskAIJob; jobs?: AskAIJob[] };
 export type AskAIReply = SessionReply & JobReply;
 type RunnerReply = AskAIReply;
@@ -64,7 +64,7 @@ export async function askAI(ctx: Ctx): Promise<Response> {
     return json(await callRunner(ctx, { action, runtime }));
   }
   if (choices.length) return json(failure("Only an Ask AI start or reset takes a runtime choice."), 400);
-  if (action === "status" || action === "compact") {
+  if (action === "status" || action === "renew" || action === "compact") {
     return json(await callRunner(ctx, { action }));
   }
   if (action === "jobs") return json(await callRunner(ctx, { action }));
@@ -206,6 +206,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       login: typeof reply.login === "string" ? reply.login : undefined,
       idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
       attached: reply.attached === true ? true : undefined,
+      start_again: reply.start_again === true ? true : undefined,
     };
   } catch (error) {
     if (error instanceof Refusal) {
