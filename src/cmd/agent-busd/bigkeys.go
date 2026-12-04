@@ -13,8 +13,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/store/bigfile"
 )
 
-// bigSweepEvery is how often expired bigfiles and their files are removed;
-// every read expires lazily as well.
+// bigSweepEvery is how often the daemon physically removes expired bigfiles.
 const bigSweepEvery = time.Minute
 
 // openBigKeys is the holder of bigfiles: a private directory beside the

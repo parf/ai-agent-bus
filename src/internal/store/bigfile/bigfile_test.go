@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
+	"github.com/parf/ai-agent-bus/internal/store/sqlite"
 )
 
 var lim = ports.BigLimits{Value: 100, Record: 150, Total: 250, Names: 3}
@@ -418,6 +419,106 @@ func TestMemoryKeysListGetAndExpireBesideRows(t *testing.T) {
 	}
 	if got := get(t, s, 1, "a-file", later); got != "in a file" {
 		t.Fatalf("the file key = %q", got)
+	}
+}
+
+type countedBigIndex struct {
+	ports.BigIndex
+	scans, sweeps int
+}
+
+func (i *countedBigIndex) BigRows() ([]ports.BigRow, error) {
+	i.scans++
+	return i.BigIndex.BigRows()
+}
+
+func (i *countedBigIndex) BigRowsDropExpired(now time.Time) ([]ports.BigRow, error) {
+	i.sweeps++
+	return i.BigIndex.BigRowsDropExpired(now)
+}
+
+func TestExpiredBigfilesAreInvisibleBeforeSweep(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(dir, "bus.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	idx := &countedBigIndex{BigIndex: db}
+	now := time.Now()
+	expires := now.Add(time.Second)
+	s := reopen(t, filepath.Join(dir, "big"), idx, now)
+	idx.scans = 0 // Reconciliation at open is allowed to inspect every row.
+	for _, entry := range []struct {
+		name   string
+		memory bool
+	}{{"expired-file", false}, {"expired-memory", true}} {
+		if _, _, err := s.BigPut(1, entry.name, strings.NewReader("old"), "", entry.memory, expires, now, lim); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expiredFile := s.rowPath(rowOf(t, idx, 1, "expired-file"))
+	if _, err := put(s, 1, "live", "kept", false, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"expired-file", "expired-memory"} {
+		if r, _, found, err := s.BigGet(1, name, expires); err != nil || found {
+			if r != nil {
+				r.Close()
+			}
+			t.Fatalf("get %s at expiry = found %v, err %v; want absent", name, found, err)
+		}
+		if deleted, err := s.BigDelete(1, name, expires); err != nil || deleted {
+			t.Fatalf("delete %s at expiry = %v, %v; want absent", name, deleted, err)
+		}
+	}
+	if got, err := s.BigList(1, expires); err != nil || len(got) != 1 || got[0].Name != "live" {
+		t.Fatalf("list at expiry = %v, %v; want only live", got, err)
+	}
+	tight := ports.BigLimits{Value: 4, Record: 8, Total: 8, Names: 2}
+	if _, _, err := s.BigPut(1, "new", strings.NewReader("next"), "", true, expires.Add(time.Hour), expires, tight); err != nil {
+		t.Fatalf("expired file or memory still consumes live quota: %v", err)
+	}
+	if idx.scans != 0 || idx.sweeps != 0 {
+		t.Fatalf("ordinary calls made %d full-row loads and %d expiry transactions; want zero", idx.scans, idx.sweeps)
+	}
+	rowOf(t, idx, 1, "expired-file")
+	if _, err := os.Stat(expiredFile); err != nil {
+		t.Fatalf("expired file was removed before Sweep: %v", err)
+	}
+	if _, ok := s.mem[key{1, "expired-memory"}]; !ok {
+		t.Fatal("expired memory was removed before Sweep")
+	}
+	if err := s.Sweep(expires); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(expiredFile); !os.IsNotExist(err) {
+		t.Fatalf("expired file after Sweep: %v", err)
+	}
+	if _, found, err := idx.BigRowGet(1, "expired-file"); err != nil || found {
+		t.Fatalf("expired row after Sweep = found %v, err %v", found, err)
+	}
+	if _, ok := s.mem[key{1, "expired-memory"}]; ok {
+		t.Fatal("Sweep kept expired memory")
+	}
+}
+
+func TestBigPutReportsAnExpiredNameAsNew(t *testing.T) {
+	for _, first := range []struct {
+		name   string
+		memory bool
+	}{{"file", false}, {"memory", true}} {
+		t.Run(first.name, func(t *testing.T) {
+			s, _, _ := open(t)
+			now := time.Now()
+			expires := now.Add(time.Second)
+			if _, _, err := s.BigPut(1, "key", strings.NewReader("old"), "", first.memory, expires, now, lim); err != nil {
+				t.Fatal(err)
+			}
+			if _, replaced, err := s.BigPut(1, "key", strings.NewReader("new"), "", !first.memory, expires.Add(time.Hour), expires, lim); err != nil || replaced {
+				t.Fatalf("put at expiry = replaced %v, err %v; want a new key", replaced, err)
+			}
+		})
 	}
 }
 

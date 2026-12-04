@@ -22,6 +22,8 @@ type BigIndex interface {
 	BigRows() ([]BigRow, error)
 	// BigRowsOf is one record's rows, sorted by name.
 	BigRowsOf(record uint32) ([]BigRow, error)
+	// BigUsage counts live bytes and names, omitting the key a put is replacing.
+	BigUsage(record uint32, name string, now time.Time) (recordBytes, totalBytes int64, names int, err error)
 	// BigRowGet reads one row.
 	BigRowGet(record uint32, name string) (BigRow, bool, error)
 	// BigRowPut writes a row, replacing the one under the same name, which it

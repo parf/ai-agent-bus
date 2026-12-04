@@ -79,6 +79,10 @@ Deferred by the owner on 2026-10-30; use the [manual macOS uninstall steps](mac2
 - **Lifecycle and proof:** start a reopened holder's sweeper only when accepted, or stop it when rejected; never leave an abandoned timer. Channel-gated reopen/prune tests must let an ordinary KV write complete before releasing the blocked I/O, and pin superseded attempts, record removal/transfer and current ACL checks.
 - **To start it:** the R1.1 storage work, with the lock and sweeper design reviewed before implementation.
 
+## Bigfile expiry index
+
+- Add an expiry index if a live store nears 10k rows, after owner approval for the schema migration. The no-expiry SQLite transaction took a median 0.18, 3.06 and 15.75 ms at 1k, 10k and 50k fixture rows before [C3](../issues/done/2026-11/2026-11-01.md#storage-and-logs).
+
 ## Database agent transport TLS
 
 - **For R1.1 — L1:** MySQL and PostgreSQL connections do not require TLS, and ClickHouse can send its key over plain HTTP to a non-loopback host. Add explicit TLS configuration and a clear refusal or warning for an unprotected remote connection.

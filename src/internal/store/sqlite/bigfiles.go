@@ -50,6 +50,16 @@ func (s *Store) BigRowsOf(record uint32) ([]ports.BigRow, error) {
 	return s.bigQuery(`WHERE record_id = ? ORDER BY name`, record)
 }
 
+func (s *Store) BigUsage(record uint32, name string, now time.Time) (recordBytes, totalBytes int64, names int, err error) {
+	err = s.db.QueryRow(`
+		SELECT COALESCE(SUM(CASE WHEN record_id = ?1 THEN size END), 0),
+		       COALESCE(SUM(size), 0),
+		       COUNT(CASE WHEN record_id = ?1 THEN 1 END)
+		FROM bigfiles WHERE expires > ?3 AND NOT (record_id = ?1 AND name = ?2)
+	`, record, name, now.UnixNano()).Scan(&recordBytes, &totalBytes, &names)
+	return
+}
+
 func (s *Store) BigRowGet(record uint32, name string) (ports.BigRow, bool, error) {
 	r, err := scanBig(s.db.QueryRow(`SELECT `+bigCols+` FROM bigfiles WHERE record_id = ? AND name = ?`, record, name))
 	if errors.Is(err, sql.ErrNoRows) {

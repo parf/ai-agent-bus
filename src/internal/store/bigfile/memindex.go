@@ -46,6 +46,23 @@ func (m *MemoryIndex) BigRowsOf(record uint32) ([]ports.BigRow, error) {
 	return m.sorted(func(r ports.BigRow) bool { return r.Record == record }), nil
 }
 
+func (m *MemoryIndex) BigUsage(record uint32, name string, now time.Time) (recordBytes, totalBytes int64, names int, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	replacement := key{record, name}
+	for k, row := range m.rows {
+		if !now.Before(row.Expires) || k == replacement {
+			continue
+		}
+		totalBytes += row.Size
+		if k.record == record {
+			recordBytes += row.Size
+			names++
+		}
+	}
+	return
+}
+
 func (m *MemoryIndex) BigRowGet(record uint32, name string) (ports.BigRow, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

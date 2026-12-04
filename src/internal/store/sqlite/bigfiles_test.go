@@ -84,6 +84,31 @@ func TestBigfileRowsDeleteDropAndExpire(t *testing.T) {
 	}
 }
 
+func TestBigfileUsageCountsLiveRowsExceptTheReplacement(t *testing.T) {
+	s, _ := openBig(t)
+	defer s.Close()
+	now := time.Now()
+	for _, entry := range []ports.BigRow{
+		row(3, "replace", now.Add(time.Hour)),
+		row(3, "expires-now", now),
+		row(3, "expired", now.Add(-time.Nanosecond)),
+		row(3, "still-live", now.Add(time.Nanosecond)),
+		row(4, "replace", now.Add(time.Hour)),
+	} {
+		if _, _, err := s.BigRowPut(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordBytes, totalBytes, names, err := s.BigUsage(3, "replace", now)
+	if err != nil || recordBytes != 10 || totalBytes != 20 || names != 1 {
+		t.Fatalf("quota = %d record bytes, %d total bytes, %d names, err %v; want 10, 20, 1, nil", recordBytes, totalBytes, names, err)
+	}
+	recordBytes, totalBytes, names, err = s.BigUsage(3, "replace", now.Add(time.Hour))
+	if err != nil || recordBytes != 0 || totalBytes != 0 || names != 0 {
+		t.Fatalf("all expired: quota = %d record bytes, %d total bytes, %d names, err %v; want all zero", recordBytes, totalBytes, names, err)
+	}
+}
+
 // Retired database layouts are refused without conversion.
 func TestSchemaEightIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bus.db")

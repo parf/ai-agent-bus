@@ -274,9 +274,11 @@ func (s *Store) unlink(r ports.BigRow) {
 	}
 }
 
-// expire removes what has expired: memory entries, and the rows the index
-// drops, whose files follow. Caller holds s.mu.
-func (s *Store) expire(now time.Time) error {
+// Sweep removes expired memory entries and index rows, then unlinks their files.
+// An index fault is returned so the daemon can report it and retry next time.
+func (s *Store) Sweep(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for k, e := range s.mem {
 		if !now.Before(e.info.Expires) {
 			delete(s.mem, k)
@@ -289,37 +291,23 @@ func (s *Store) expire(now time.Time) error {
 	return err
 }
 
-// Sweep removes expired bigfiles and their files; the daemon calls it on a
-// timer, and every read expires lazily too. An index fault is returned for the
-// caller to report: the expired rows stay until a later sweep or call succeeds.
-func (s *Store) Sweep(now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.expire(now)
-}
-
-// usage is what the record holds and what the daemon holds, ignoring one name
+// usage counts live files and memory entries, ignoring one name
 // that a put is about to replace. Caller holds s.mu.
-func (s *Store) usage(record uint32, name string) (inRecord, total int64, names int, err error) {
-	rows, err := s.idx.BigRows()
+func (s *Store) usage(record uint32, name string, now time.Time) (inRecord, total int64, names int, err error) {
+	inRecord, total, names, err = s.idx.BigUsage(record, name, now)
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	add := func(r uint32, n string, size int64) {
-		if r == record && n == name {
-			return
+	replacement := key{record, name}
+	for k, e := range s.mem {
+		if k == replacement || !now.Before(e.info.Expires) {
+			continue
 		}
-		total += size
-		if r == record {
-			inRecord += size
+		total += e.info.Size
+		if k.record == record {
+			inRecord += e.info.Size
 			names++
 		}
-	}
-	for _, r := range rows {
-		add(r.Record, r.Name, r.Size)
-	}
-	for k, e := range s.mem {
-		add(k.record, k.name, e.info.Size)
 	}
 	return
 }
@@ -385,10 +373,7 @@ func (s *Store) BigPut(record uint32, name string, data io.Reader, sum string, m
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.expire(now); err != nil {
-		return fail(err)
-	}
-	inRecord, total, names, err := s.usage(record, name)
+	inRecord, total, names, err := s.usage(record, name, now)
 	if err != nil {
 		return fail(err)
 	}
@@ -401,7 +386,8 @@ func (s *Store) BigPut(record uint32, name string, data io.Reader, sum string, m
 		return fail(fmt.Errorf("%w: the daemon holds at most %d bytes of bigfiles", ports.ErrBigFull, lim.Total))
 	}
 	k := key{record, name}
-	_, wasMem := s.mem[k]
+	previousMem, wasMem := s.mem[k]
+	replacedMem := wasMem && now.Before(previousMem.info.Expires)
 	if memory {
 		// A file under this name, if any, goes first: row, then file.
 		old, wasRow, err := s.idx.BigRowDelete(record, name)
@@ -413,7 +399,7 @@ func (s *Store) BigPut(record uint32, name string, data io.Reader, sum string, m
 		}
 		info := ports.BigInfo{Name: name, Size: size, SHA256: hexs, Held: "memory", Expires: expires}
 		s.mem[k] = memEntry{info: info, data: body}
-		return info, wasMem || wasRow, nil
+		return info, (wasRow && now.Before(old.Expires)) || replacedMem, nil
 	}
 	dir := filepath.Join(s.dir, strconv.FormatUint(uint64(record), 10))
 	if _, err := os.Lstat(dir); os.IsNotExist(err) {
@@ -441,7 +427,7 @@ func (s *Store) BigPut(record uint32, name string, data io.Reader, sum string, m
 		s.unlink(old)
 	}
 	delete(s.mem, k)
-	return ports.BigInfo{Name: name, Size: size, SHA256: hexs, Held: "file", Expires: expires}, wasRow || wasMem, nil
+	return ports.BigInfo{Name: name, Size: size, SHA256: hexs, Held: "file", Expires: expires}, (wasRow && now.Before(old.Expires)) || replacedMem, nil
 }
 
 func writeFooter(f *os.File, name string, size int64, sum []byte, expires time.Time) error {
@@ -482,14 +468,14 @@ func rowInfo(r ports.BigRow) ports.BigInfo {
 func (s *Store) BigGet(record uint32, name string, now time.Time) (io.ReadCloser, ports.BigInfo, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.expire(now); err != nil {
-		return nil, ports.BigInfo{}, false, err
-	}
 	if e, ok := s.mem[key{record, name}]; ok {
+		if !now.Before(e.info.Expires) {
+			return nil, ports.BigInfo{}, false, nil
+		}
 		return io.NopCloser(bytes.NewReader(e.data)), e.info, true, nil
 	}
 	r, found, err := s.idx.BigRowGet(record, name)
-	if err != nil || !found {
+	if err != nil || !found || !now.Before(r.Expires) {
 		return nil, ports.BigInfo{}, false, err
 	}
 	path := s.rowPath(r)
@@ -506,19 +492,18 @@ func (s *Store) BigGet(record uint32, name string, now time.Time) (io.ReadCloser
 func (s *Store) BigList(record uint32, now time.Time) ([]ports.BigInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.expire(now); err != nil {
-		return nil, err
-	}
 	rows, err := s.idx.BigRowsOf(record)
 	if err != nil {
 		return nil, err
 	}
 	out := []ports.BigInfo{}
 	for _, r := range rows {
-		out = append(out, rowInfo(r))
+		if now.Before(r.Expires) {
+			out = append(out, rowInfo(r))
+		}
 	}
 	for k, e := range s.mem {
-		if k.record == record {
+		if k.record == record && now.Before(e.info.Expires) {
 			out = append(out, e.info)
 		}
 	}
@@ -531,16 +516,23 @@ func (s *Store) BigList(record uint32, now time.Time) ([]ports.BigInfo, error) {
 func (s *Store) BigDelete(record uint32, name string, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.expire(now); err != nil {
-		return false, err
-	}
 	k := key{record, name}
+	e, wasMem := s.mem[k]
+	if wasMem {
+		if !now.Before(e.info.Expires) {
+			return false, nil
+		}
+	} else {
+		row, found, err := s.idx.BigRowGet(record, name)
+		if err != nil || !found || !now.Before(row.Expires) {
+			return false, err
+		}
+	}
 	// The database goes first: a refusal leaves the memory key where it was.
 	old, wasRow, err := s.idx.BigRowDelete(record, name)
 	if err != nil {
 		return false, err
 	}
-	_, wasMem := s.mem[k]
 	delete(s.mem, k)
 	crashPoint("row-deleted")
 	if wasRow {
