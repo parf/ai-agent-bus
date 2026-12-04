@@ -26,7 +26,7 @@ import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
-import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personConsumeRefusal, personOffers, personRefusal, personTargetRefusal } from "./person.ts";
+import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personAddress, personConsumeRefusal, personOffers, personTargetRefusal } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -45,12 +45,15 @@ if (process.argv.length > 2) {
 // Ask AI's person mode (person.ts): the account itself, or nothing. It is
 // decided before any session file or token is read, and refused beside one.
 const person = PERSON_ENV in process.env;
+// The one socket it admitted, given to Bus as is: nothing discovers another later.
+let personAddr = "";
 if (person) {
-  const why = personRefusal(process.env);
-  if (why) {
-    console.error(`agent-bus-mcp: ${why}`);
+  const admitted = personAddress(process.env);
+  if ("refusal" in admitted) {
+    console.error(`agent-bus-mcp: ${admitted.refusal}`);
     process.exit(2);
   }
+  personAddr = admitted.addr;
 }
 
 // The launcher's private environment file keeps session credentials out of
@@ -74,9 +77,9 @@ if (!person && !process.env.AGENT_BUS_SESSION_FILE && !process.env.AGENT_BUS_TOK
 // Cleared only when the runtime lets this face go; see face-mark.ts.
 const unmark = markFace(process.env.AGENT_BUS_SESSION_FILE);
 
-let bus = new Bus(process.env, person);
+let bus = person ? new Bus({ ...process.env, AGENT_BUS_ADDR: personAddr }, true) : new Bus(process.env);
 // Person mode is the account itself: its name, from the daemon, is the route a call's answer comes back on.
-if (person) bus = new Bus({ ...process.env, AGENT_BUS_NAME: (await bus.status()).you }, true);
+if (person) bus = new Bus({ ...process.env, AGENT_BUS_ADDR: personAddr, AGENT_BUS_NAME: (await bus.status()).you }, true);
 
 // Push mode is known before anything is served: ab_consume must not become
 // the reader in the window where a push adapter is still starting.

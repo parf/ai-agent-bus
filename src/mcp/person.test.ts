@@ -1,16 +1,19 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { accountName } from "./bus.ts";
-import { PERSON_CALL_WAIT, PERSON_TOOLS, personOffers, personRefusal, personSocketRefusal } from "./person.ts";
+import { PERSON_CALL_WAIT, PERSON_TOOLS, personAddress, personOffers, personRefusal, personSocketRefusal, trustedSocketDir } from "./person.ts";
 
 // Ask AI's client MCP: the face as the person, on the account's own socket,
 // with only the tools that read or change as them (T-78).
 const account = accountName()!;
-// Short: a unix socket path has room for about 100 bytes.
-const scratch = resolve(import.meta.dir, "../../tmp/pf");
+// Short, since a unix socket path has room for about 100 bytes, and under a
+// chain only root and this login change, which a checkout's tmp/ need not be:
+// /var/tmp is root's and sticky, and this directory is ours.
+const scratch = mkdtempSync("/var/tmp/ab-pf-");
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
 
@@ -71,8 +74,85 @@ test("person mode speaks only on the account's own socket, through no link, in a
   expect(personSocketRefusal(join(plain, "agent-bus", "user-bob.sock"), "bob", plain)).toContain("ENOENT");
   // A directory others may write, where anyone could have put the socket.
   chmodSync(join(xdg, "agent-bus"), 0o770);
-  expect(personSocketRefusal(own, "alice", xdg)).toContain("writable by others than its owner");
+  expect(personSocketRefusal(own, "alice", xdg)).toContain(`${join(xdg, "agent-bus")}: directory is group- or other-writable`);
   chmodSync(join(xdg, "agent-bus"), 0o700);
+  // An ancestor others may write, where anyone could swap the directory.
+  chmodSync(xdg, 0o775);
+  expect(personSocketRefusal(own, "alice", xdg)).toContain(`${xdg}: directory is group- or other-writable`);
+  chmodSync(xdg, 0o700);
+  expect(personSocketRefusal(own, "alice", xdg)).toBeUndefined();
+});
+
+test("a socket directory's whole chain is checked as the Go CLI checks it: owners admitted, nothing writable by others but a sticky parent of ours", () => {
+  const me = 1001, daemon = 492, other = 1002;
+  const tree = (rows: Record<string, [uid: number, mode: number, kind?: "dir" | "link" | "file"]>) => (p: string) => {
+    const row = rows[p];
+    if (!row) throw new Error(`ENOENT: ${p}`);
+    const [uid, mode, kind = "dir"] = row;
+    return { uid, mode, isDirectory: () => kind === "dir", isSymbolicLink: () => kind === "link" } as Stats;
+  };
+  const uidOf = (name: string) => name === "agent-busd" ? daemon : undefined;
+  const base = { "/": [0, 0o755], "/run": [0, 0o755] } as Record<string, [number, number]>;
+  const installed = (leaf: [number, number, ("dir" | "link" | "file")?], extra = {}) => trustedSocketDir("/run/agent-bus", me, "agent-busd", uidOf, tree({ ...base, ...extra, "/run/agent-bus": leaf }));
+  expect(installed([daemon, 0o711])).toBeUndefined();
+  expect(installed([0, 0o755])).toBeUndefined();
+  expect(installed([me, 0o700])).toBeUndefined();
+  expect(installed([other, 0o711])).toBe("/run/agent-bus: directory is not owned by an admitted account (owner uid 1002)");
+  expect(installed([daemon, 0o771])).toBe("/run/agent-bus: directory is group- or other-writable");
+  expect(installed([daemon, 0o711, "link"])).toBe("/run/agent-bus: not a real directory (symlink)");
+  expect(installed([daemon, 0o711], { "/run": [other, 0o755] })).toBe("/run: directory is not owned by an admitted account (owner uid 1002)");
+  expect(installed([daemon, 0o711], { "/run": [0, 0o777] })).toBe("/run: directory is group- or other-writable");
+  // Sticky over the caller's own directory, but not over the daemon's: another login could not swap the first, the daemon's account could swap the second.
+  expect(installed([me, 0o700], { "/run": [0, 0o1777] })).toBeUndefined();
+  expect(installed([daemon, 0o711], { "/run": [0, 0o1777] })).toBe("/run: directory is group- or other-writable");
+  // The login's own runtime directory admits only the login, and root above it.
+  const xdg = (rows: Record<string, [number, number]>) => trustedSocketDir("/run/user/1001/agent-bus", me, undefined, uidOf, tree({ ...base, "/run/user": [0, 0o755], ...rows }));
+  expect(xdg({ "/run/user/1001": [me, 0o700], "/run/user/1001/agent-bus": [me, 0o700] })).toBeUndefined();
+  expect(xdg({ "/run/user/1001": [me, 0o700], "/run/user/1001/agent-bus": [daemon, 0o700] })).toBe("/run/user/1001/agent-bus: directory is not owned by an admitted account (owner uid 492)");
+  expect(xdg({ "/run/user/1001": [0, 0o755], "/run/user/1001/agent-bus": [0, 0o700] })).toBe("/run/user/1001/agent-bus: directory is not owned by an admitted account (owner uid 0)");
+  expect(xdg({ "/run/user/1001": [other, 0o700], "/run/user/1001/agent-bus": [me, 0o700] })).toBe("/run/user/1001: directory is not owned by an admitted account (owner uid 1002)");
+  // A sticky, world-writable parent is fine over a child of ours or root's, not over another login's.
+  const sticky = (childUid: number) => trustedSocketDir("/var/tmp/x/agent-bus", me, undefined, uidOf, tree({ "/": [0, 0o755], "/var": [0, 0o755],
+    "/var/tmp": [0, 0o1777], "/var/tmp/x": [childUid, 0o700], "/var/tmp/x/agent-bus": [me, 0o700] }));
+  expect(sticky(me)).toBeUndefined();
+  expect(sticky(other)).toBe("/var/tmp/x: directory is not owned by an admitted account (owner uid 1002)");
+});
+
+test("person mode takes the first of the CLI's places that passes, and says why when none does", () => {
+  const good = runtimeDir("alice");
+  expect(personAddress({ AGENT_BUS_MCP_PERSON: "1", XDG_RUNTIME_DIR: good }, "alice")).toEqual({ addr: join(good, "agent-bus", "user-alice.sock") });
+  const bad = runtimeDir("alice");
+  chmodSync(join(bad, "agent-bus"), 0o770);
+  // The runtime one fails its check and the installed one is missing: the first reason is given.
+  expect(personAddress({ AGENT_BUS_MCP_PERSON: "1", XDG_RUNTIME_DIR: bad }, "alice")).toEqual({ refusal: expect.stringContaining("directory is group- or other-writable") });
+  // Where this host runs the installed daemon, a failing runtime place falls through to it.
+  const installedSocket = `/run/agent-bus/user-${account}.sock`;
+  if (personSocketRefusal(installedSocket, account, undefined) === undefined) {
+    expect(personAddress({ AGENT_BUS_MCP_PERSON: "1", XDG_RUNTIME_DIR: bad }, account)).toEqual({ addr: installedSocket });
+  }
+  chmodSync(join(bad, "agent-bus"), 0o700);
+});
+
+test("the face speaks on the socket it admitted, never on one a later discovery would pick", async () => {
+  // A listening account socket in a runtime directory others may write: discovery would take it, the check does not.
+  const xdg = mkdtempSync(join(scratch, "u-"));
+  mkdirSync(join(xdg, "agent-bus"), { mode: 0o700 });
+  const seen: string[] = [];
+  const decoy = Bun.serve({ unix: join(xdg, "agent-bus", `user-${account}.sock`), fetch: (req) => { seen.push(new URL(req.url).pathname); return Response.json({ you: "decoy" }); } });
+  chmodSync(join(xdg, "agent-bus"), 0o770);
+  try {
+    const client = new Client({ name: "person-test", version: "1" });
+    const transport = new StdioClientTransport({ command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
+      env: { PATH: process.env.PATH ?? "", HOME: xdg, XDG_RUNTIME_DIR: xdg, AGENT_BUS_MCP_PERSON: "1" } });
+    // On a host with the installed daemon the face starts there; without one it refuses to start. Either way, never the decoy.
+    const started = await client.connect(transport).then(() => true, () => false);
+    if (started) { await client.callTool({ name: "ab_kv_get", arguments: { record: "x", key: "y" } }).catch(() => {}); await client.close(); }
+    await Bun.sleep(200);
+    expect(seen).toEqual([]);
+  } finally {
+    decoy.stop(true);
+    rmSync(xdg, { recursive: true, force: true });
+  }
 });
 
 async function personFace(env: Record<string, string> = {}) {
