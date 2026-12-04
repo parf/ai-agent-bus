@@ -27,7 +27,7 @@ func TestAskAIClaudeJobStreamsOnlyItsBoundTurn(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(3 * time.Second))
 	log := testJobs(t)
-	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
 		return NewSession(conn, Runtime{Preview: ClaudePreview(profile, "/home/person", testJobID)}), nil
 	}, log)
 	defer controller.Close()

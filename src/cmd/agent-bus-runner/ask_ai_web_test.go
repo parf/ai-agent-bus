@@ -117,7 +117,7 @@ func TestAskAIWebFaceOnTheRunnerInbox(t *testing.T) {
 		}
 	}()
 	var starts atomic.Int32
-	r.askAI = askai.NewController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
+	r.askAI = testAskAIController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		starts.Add(1)
 		return askai.NewSession(bridge, askai.Runtime{Name: runtimeName}), nil
 	}, jobs)

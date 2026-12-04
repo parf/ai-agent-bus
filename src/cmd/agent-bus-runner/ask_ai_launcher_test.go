@@ -36,7 +36,7 @@ func TestAskAIOpenAlwaysTakesTheLauncher(t *testing.T) {
 	launcher := askAIStartLauncher
 	t.Cleanup(func() { askAIStartLauncher = launcher })
 	var took string
-	askAIStartLauncher = func(_ context.Context, _, login string, _ int) (*askai.Session, error) {
+	askAIStartLauncher = func(_ context.Context, _, login string, _ int, _ askai.RuntimeChoice) (*askai.Session, error) {
 		took = "launcher:" + login
 		return nil, nil
 	}
@@ -72,7 +72,7 @@ func TestAskAIOpenAlwaysTakesTheLauncher(t *testing.T) {
 			}
 		}
 		took = ""
-		if _, err := startRunnerAskAI(context.Background(), me.Username); err != nil || took != "launcher:"+me.Username {
+		if _, err := startRunnerAskAI(context.Background(), me.Username, askai.Claude); err != nil || took != "launcher:"+me.Username {
 			t.Fatalf("with the Ask AI environment at %q the start took %q (%v)", value, took, err)
 		}
 	}
@@ -604,7 +604,7 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var started *askai.Session
-	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
 		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, base, launch, peer, signedIn)
 		started = s
 		return s, err
@@ -669,7 +669,7 @@ func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
 		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, base, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
@@ -697,7 +697,7 @@ func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 	defer cancel()
 	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"}, runtime: "/opt/claude/claude"}
 	retire := make(chan askaiexec.LauncherOptions, 2)
-	controller := askai.NewController(ctx, askAILease, func(start context.Context) (*askai.Session, error) {
+	controller := testAskAIController(ctx, askAILease, func(start context.Context) (*askai.Session, error) {
 		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux", "/opt/agent-bus/bin/agent-bus")
 		return nil, &askai.Prerequisite{Hint: askaiexec.ErrSessionRunning.Error()}
 	}, nil)
@@ -739,7 +739,7 @@ func TestAskAILauncherStopSaysWhenTheServerDidNotStop(t *testing.T) {
 	peer := func(*net.UnixConn) (int, error) { return uid, nil }
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	controller := askai.NewController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
 		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, base, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
@@ -870,28 +870,6 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		func(context.Context, []string, []string, string) ([]byte, error) { asked = true; return nil, nil })
 	if asked || launched != 1 {
 		t.Fatalf("a Codex start asked Claude's sign-in (%v) or did not launch (%d)", asked, launched)
-	}
-}
-
-// Claude is the default; Codex and OpenCode start as named, since their
-// sessions hold no bus identity (J178); anything else is refused.
-func TestAskAIStartsClaudeCodexAndOpenCode(t *testing.T) {
-	for _, selected := range []string{"", "claude"} {
-		if got, err := askAILauncherRuntime(selected); err != nil || got != "claude" {
-			t.Fatalf("%q: got %q, %v; want claude", selected, got, err)
-		}
-	}
-	for _, selected := range []string{"codex", "opencode"} {
-		if got, err := askAILauncherRuntime(selected); err != nil || got != selected {
-			t.Fatalf("%q: got %q, %v; want %q", selected, got, err, selected)
-		}
-	}
-	for _, selected := range []string{"opencode1", "Claude", "gemini"} {
-		got, err := askAILauncherRuntime(selected)
-		var refusal *askai.Prerequisite
-		if got != "" || !errors.As(err, &refusal) || !strings.Contains(refusal.Hint, "Set AGENT_BUS_ASK_AI_RUNTIME") {
-			t.Fatalf("%q: got %q, %v; want the setting refusal", selected, got, err)
-		}
 	}
 }
 

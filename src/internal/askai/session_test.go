@@ -46,7 +46,7 @@ func checkAskAIDelivery(t *testing.T, name string, runtime Runtime) {
 	runner, peer := net.Pipe()
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(time.Second))
-	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) { return NewSession(runner, runtime), nil }, testJobs(t))
+	controller := testController(ctx, testLease, func(context.Context) (*Session, error) { return NewSession(runner, runtime), nil }, testJobs(t))
 	defer controller.Close()
 	if got := controller.Dispatch(ctx, Request{Action: Open}); got.State != Starting {
 		t.Fatalf("session before channel handshake = %+v", got)

@@ -33,17 +33,6 @@ var askAIStartLauncher = startLauncherAskAI
 // the runtime and, for Claude, the channel inside it.
 const askAILauncherConnect = 30 * time.Second
 
-func askAILauncherRuntime(selected string) (string, error) {
-	switch selected {
-	case "", "claude":
-		return "claude", nil
-	case "codex", "opencode":
-		// Their session acts as the person: no bus name, token or push (J178).
-		return selected, nil
-	}
-	return "", &askai.Prerequisite{Hint: "Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode."}
-}
-
 // askAILaunch is what a launcher start runs: the launcher command, by
 // canonical paths, and the runtime the launcher runs as given. A release runs
 // its compiled agent-bus-ts; a checkout runs launcher.ts with bun. The ab-*
@@ -165,11 +154,8 @@ func askAIClaudeProfile(environ []string, home string) string {
 	return filepath.Join(home, ".claude")
 }
 
-func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*askai.Session, error) {
-	runtime, err := askAILauncherRuntime(os.Getenv("AGENT_BUS_ASK_AI_RUNTIME"))
-	if err != nil {
-		return nil, err
-	}
+func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice askai.RuntimeChoice) (*askai.Session, error) {
+	runtime := string(choice)
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err

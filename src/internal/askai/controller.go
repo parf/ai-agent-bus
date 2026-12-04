@@ -29,7 +29,8 @@ type Controller struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	idle   time.Duration
-	start  func(context.Context) (*Session, error)
+	start  func(context.Context, RuntimeChoice) (*Session, error)
+	choose func(RuntimeChoice) (RuntimeChoice, error)
 	jobs   *Jobs
 	work   sync.WaitGroup
 
@@ -46,9 +47,10 @@ type Controller struct {
 	last        Result
 }
 
-func NewController(ctx context.Context, idle time.Duration, start func(context.Context) (*Session, error), jobs *Jobs) *Controller {
+func NewController(ctx context.Context, idle time.Duration, start func(context.Context, RuntimeChoice) (*Session, error),
+	jobs *Jobs, choose func(RuntimeChoice) (RuntimeChoice, error)) *Controller {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &Controller{ctx: ctx, cancel: cancel, idle: idle, start: start, jobs: jobs}
+	c := &Controller{ctx: ctx, cancel: cancel, idle: idle, start: start, jobs: jobs, choose: choose}
 	go c.watchIdle()
 	return c
 }
@@ -87,15 +89,36 @@ type resetting struct{}
 // an earlier start left behind, where Open refuses one.
 func Resetting(ctx context.Context) bool { return ctx.Value(resetting{}) != nil }
 
-func (c *Controller) launch() { c.launchWith(c.ctx) }
-
-func (c *Controller) launchWith(parent context.Context) {
+// startSession runs under the controller lock, after the current session's
+// busy and attach checks. Resolve the choice before retiring that session.
+func (c *Controller) startSession(requested RuntimeChoice, reset bool) Result {
+	runtime := Claude
+	if c.choose != nil {
+		var err error
+		runtime, err = c.choose(requested)
+		if err != nil {
+			var hint *Prerequisite
+			refusal := Failure("The Ask AI runtime choice could not be loaded.")
+			if errors.As(err, &hint) {
+				refusal = Failure(hint.Hint)
+			}
+			if c.session == nil {
+				c.last = refusal
+			}
+			return refusal
+		}
+	}
+	c.stop()
+	parent := c.ctx
+	if reset {
+		parent = context.WithValue(parent, resetting{}, true)
+	}
 	ctx, cancel := context.WithCancel(parent)
 	c.startCancel = cancel
 	c.starting = true
 	c.last = Result{State: Starting}
 	go func() {
-		session, err := c.start(ctx)
+		session, err := c.start(ctx, runtime)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		// A cancelled start is no longer the controller's: a later one may be running.
@@ -121,6 +144,7 @@ func (c *Controller) launchWith(parent context.Context) {
 		c.generation = rand.Text()
 		c.last = Result{}
 	}()
+	return c.last
 }
 
 // Dispatch keeps readiness and status out of the model. Open starts a
@@ -154,14 +178,13 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	switch req.Action {
 	case Open:
 		if !c.starting && !c.active && (c.session == nil || c.session.state() == Failed) {
-			c.stop()
-			c.launch()
+			return c.startSession(req.Runtime, false)
 		}
 		return c.status(ctx)
 	case Status:
 		return c.status(ctx)
 	case Reset, Compact:
-		return c.control(ctx, req.Action)
+		return c.control(ctx, req)
 	case Stop:
 		c.end("Ask AI stopped. Open Ask AI to start it again.")
 		return c.last
@@ -238,13 +261,11 @@ func (c *Controller) status(ctx context.Context) Result {
 	return out
 }
 
-func (c *Controller) control(ctx context.Context, action string) Result {
+func (c *Controller) control(ctx context.Context, req Request) Result {
 	// Reset is the recovery from a start that failed, a refused one included.
 	failed := c.session == nil && c.last.State == Failed || c.session != nil && c.session.state() == Failed
-	if action == Reset && !c.starting && !c.active && failed {
-		c.stop()
-		c.launchWith(context.WithValue(c.ctx, resetting{}, true))
-		return c.last
+	if req.Action == Reset && !c.starting && !c.active && failed {
+		return c.startSession(req.Runtime, true)
 	}
 	if c.starting || c.session == nil || c.session.state() != Ready {
 		return Failure("The Ask AI session is not ready.")
@@ -252,10 +273,8 @@ func (c *Controller) control(ctx context.Context, action string) Result {
 	if c.active || c.session.busy() || c.session.attached(ctx) {
 		return Failure("Finish the current question and detach the terminal before changing this conversation.")
 	}
-	if action == Reset {
-		c.stop()
-		c.launchWith(context.WithValue(c.ctx, resetting{}, true))
-		return c.last
+	if req.Action == Reset {
+		return c.startSession(req.Runtime, true)
 	}
 	if err := c.session.compact(ctx); err != nil {
 		if c.session.runtime.Name != "" || c.session.runtime.Compact == nil {

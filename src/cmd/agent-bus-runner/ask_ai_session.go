@@ -23,8 +23,9 @@ import (
 // lapses no later than the sign-in that opened it.
 const askAILease = auth.IdleLife
 
-func newAskAIController(ctx context.Context, start func(context.Context) (*askai.Session, error), jobs *askai.Jobs) *askai.Controller {
-	return askai.NewController(ctx, askAILease, start, jobs)
+func newAskAIController(ctx context.Context, start func(context.Context, askai.RuntimeChoice) (*askai.Session, error),
+	jobs *askai.Jobs, choose func(askai.RuntimeChoice) (askai.RuntimeChoice, error)) *askai.Controller {
+	return askai.NewController(ctx, askAILease, start, jobs, choose)
 }
 
 func (r *runner) configureAskAI() {
@@ -33,16 +34,29 @@ func (r *runner) configureAskAI() {
 	}
 	jobs, lease, jobsErr := askAIJobLog(r.person)
 	r.askAIJobsLease = lease
-	r.askAI = newAskAIController(r.ctx, func(ctx context.Context) (*askai.Session, error) {
+	stateDir := func() (string, int, error) {
 		if jobsErr != nil {
 			var prerequisite *askai.Prerequisite
 			if errors.As(jobsErr, &prerequisite) {
-				return nil, prerequisite
+				return "", 0, prerequisite
 			}
-			return nil, &askai.Prerequisite{Hint: "The private Ask AI job history is unavailable. Check this runner's Ask AI state directory."}
+			return "", 0, &askai.Prerequisite{Hint: "The private Ask AI job history is unavailable. Check this runner's Ask AI state directory."}
 		}
-		return startRunnerAskAI(ctx, r.person)
-	}, jobs)
+		account, uid, err := askAIOwner(r.person)
+		if err != nil {
+			return "", 0, err
+		}
+		state, err := askAIStateDir(account.HomeDir, uid)
+		if err != nil {
+			return "", 0, &askai.Prerequisite{Hint: askAIRuntimeReadError}
+		}
+		return state, uid, nil
+	}
+	r.askAI = newAskAIController(r.ctx, func(ctx context.Context, runtime askai.RuntimeChoice) (*askai.Session, error) {
+		return startRunnerAskAI(ctx, r.person, runtime)
+	}, jobs, func(requested askai.RuntimeChoice) (askai.RuntimeChoice, error) {
+		return prepareAskAIRuntime(requested, stateDir, askai.CheckRuntimeChoice)
+	})
 }
 
 func askAILoginUID(person string, account *user.User, realUID, effectiveUID int) (int, error) {
@@ -117,12 +131,12 @@ func askAIJobLog(person string) (*askai.Jobs, *os.File, error) {
 	return jobs, lease, nil
 }
 
-func startRunnerAskAI(ctx context.Context, person string) (*askai.Session, error) {
+func startRunnerAskAI(ctx context.Context, person string, runtime askai.RuntimeChoice) (*askai.Session, error) {
 	account, uid, err := askAIOwner(person)
 	if err != nil {
 		return nil, err
 	}
-	return askAIStartLauncher(ctx, account.HomeDir, account.Username, uid)
+	return askAIStartLauncher(ctx, account.HomeDir, account.Username, uid, runtime)
 }
 
 // Where a session's sockets live and what it runs under. Linux and macOS

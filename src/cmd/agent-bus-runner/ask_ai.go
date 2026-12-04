@@ -26,7 +26,15 @@ func (r *runner) askAIResult(ctx context.Context, e protocol.Envelope) askai.Res
 	if err != nil {
 		return askai.Failure(err.Error())
 	}
-	return r.askAI.Dispatch(ctx, req)
+	result := r.askAI.Dispatch(ctx, req)
+	if r.askAI != nil {
+		switch req.Action {
+		case askai.Open, askai.Status, askai.Reset:
+			enabled := askai.EnabledRuntimes()
+			result.EnabledRuntimes = &enabled
+		}
+	}
+	return result
 }
 
 func (r *runner) answerAskAI(e protocol.Envelope) {

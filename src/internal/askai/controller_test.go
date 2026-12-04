@@ -14,6 +14,12 @@ import (
 // testLease stands for the runner's lease, the web session's idle life.
 const testLease = 30 * time.Minute
 
+func testController(ctx context.Context, idle time.Duration, start func(context.Context) (*Session, error), jobs *Jobs) *Controller {
+	return NewController(ctx, idle, func(ctx context.Context, _ RuntimeChoice) (*Session, error) {
+		return start(ctx)
+	}, jobs, nil)
+}
+
 func awaitAskAIState(t *testing.T, ctx context.Context, controller *Controller, state string) Result {
 	t.Helper()
 	for {
@@ -39,7 +45,7 @@ func TestAskAILifetimeSurvivesOpenAndResetStopsOnlyItsSession(t *testing.T) {
 	peers := make(chan peer, 2)
 	var stopped, compacted atomic.Int32
 	var attached atomic.Bool
-	controller := NewController(ctx, testLease, func(lifetime context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(lifetime context.Context) (*Session, error) {
 		conn, other := net.Pipe()
 		peers <- peer{other, lifetime}
 		return NewSession(conn, Runtime{
@@ -102,7 +108,7 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	starts := make(chan bool, 4)
-	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(start context.Context) (*Session, error) {
 		starts <- Resetting(start)
 		return nil, &Prerequisite{Hint: "an Ask AI session is already running; Start again ends it"}
 	}, nil)
@@ -140,7 +146,7 @@ func TestAskAILeaseLapseEndsTheQuestionInFlightUnlessAWatchHoldsIt(t *testing.T)
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped atomic.Bool
-	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }}), nil
 	}, testJobs(t))
 	defer controller.Close()
@@ -212,7 +218,7 @@ func TestAskAIStopEndsTheSessionAndItsQuestion(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped atomic.Bool
-	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }}), nil
 	}, testJobs(t))
 	defer controller.Close()
@@ -248,7 +254,7 @@ func TestAskAIStopCancelsAStartInProgress(t *testing.T) {
 	defer cancel()
 	started, release := make(chan struct{}), make(chan struct{})
 	var stopped atomic.Bool
-	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(start context.Context) (*Session, error) {
 		close(started)
 		<-release
 		runner, peer := net.Pipe()
@@ -280,7 +286,7 @@ func TestAskAISessionStopsAfterTheIdleLimitDespiteStatusPolls(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
 	stopped := make(chan struct{})
-	controller := NewController(ctx, 120*time.Millisecond, func(context.Context) (*Session, error) {
+	controller := testController(ctx, 120*time.Millisecond, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() error { close(stopped); return nil }}), nil
 	}, nil)
 	defer controller.Close()
@@ -319,7 +325,7 @@ func TestAskAILeaseHeldByAnAttachedTerminalRunsFromTheDetach(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	var stopped, attached atomic.Bool
-	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
 		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }, Attached: func(context.Context) bool { return attached.Load() }}), nil
 	}, nil)
 	defer controller.Close()
@@ -359,7 +365,7 @@ func TestAskAIStopThatFailsSaysSoAndLeavesResetToRetireIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	starts := make(chan bool, 2)
-	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(start context.Context) (*Session, error) {
 		starts <- Resetting(start)
 		runner, peer := net.Pipe()
 		t.Cleanup(func() { peer.Close() })
@@ -389,7 +395,7 @@ func TestAskAIStoppedStartLeavesTheNextStartRunning(t *testing.T) {
 	defer cancel()
 	var starts atomic.Int32
 	first, second := make(chan struct{}), make(chan struct{})
-	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(start context.Context) (*Session, error) {
 		if starts.Add(1) == 1 {
 			<-first
 		} else {
@@ -428,7 +434,7 @@ func TestAskAIPanelRequestsAndStartsRenewTheLease(t *testing.T) {
 	defer cancel()
 	release := make(chan struct{})
 	defer close(release)
-	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(start context.Context) (*Session, error) {
 		<-release
 		return nil, errors.New("fixture start")
 	}, nil)
@@ -464,7 +470,7 @@ func TestAskAILeaseIsNotRenewedByAStartOrAnAnswer(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
 	release := make(chan struct{})
-	controller := NewController(ctx, testLease, func(context.Context) (*Session, error) {
+	controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
 		<-release
 		return NewSession(runner, Runtime{}), nil
 	}, testJobs(t))

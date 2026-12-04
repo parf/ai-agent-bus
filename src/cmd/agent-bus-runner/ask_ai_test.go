@@ -21,6 +21,12 @@ import (
 	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
 
+func testAskAIController(ctx context.Context, idle time.Duration, start func(context.Context) (*askai.Session, error), jobs *askai.Jobs) *askai.Controller {
+	return askai.NewController(ctx, idle, func(ctx context.Context, _ askai.RuntimeChoice) (*askai.Session, error) {
+		return start(ctx)
+	}, jobs, nil)
+}
+
 func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Ask AI sessions are Linux only")
@@ -39,7 +45,7 @@ func TestAskAIOwnerBindsOneSessionForPanelAndCLI(t *testing.T) {
 	defer session.Close()
 	_ = session.SetDeadline(time.Now().Add(2 * time.Second))
 	var starts atomic.Int32
-	r.askAI = askai.NewController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
+	r.askAI = testAskAIController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		starts.Add(1)
 		return askai.NewSession(bridge, askai.Runtime{}), nil
 	}, nil)
@@ -150,7 +156,7 @@ func TestAskAIJobReadsRequireTheBoundRunnerOwner(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetDeadline(time.Now().Add(time.Second))
 	r := &runner{name: "#runner/alice-user@h", person: "alice", realm: "h"}
-	r.askAI = askai.NewController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
+	r.askAI = testAskAIController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		return askai.NewSession(pipe, askai.Runtime{}), nil
 	}, jobs)
 	defer r.askAI.Close()
@@ -199,7 +205,7 @@ func TestAskAILeaseIsTheWebSessionIdleLife(t *testing.T) {
 	bridge, session := net.Pipe()
 	defer session.Close()
 	_ = session.SetDeadline(time.Now().Add(time.Second))
-	controller := newAskAIController(ctx, func(context.Context) (*askai.Session, error) {
+	controller := testAskAIController(ctx, askAILease, func(context.Context) (*askai.Session, error) {
 		return askai.NewSession(bridge, askai.Runtime{}), nil
 	}, nil)
 	defer controller.Close()

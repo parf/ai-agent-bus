@@ -46,22 +46,24 @@ type Page struct {
 }
 
 type Request struct {
-	Action string `json:"action"`
-	Prompt string `json:"prompt,omitempty"`
-	Page   *Page  `json:"page,omitempty"`
-	JobID  string `json:"job_id,omitempty"`
-	After  int    `json:"after,omitempty"`
+	Action  string        `json:"action"`
+	Prompt  string        `json:"prompt,omitempty"`
+	Page    *Page         `json:"page,omitempty"`
+	JobID   string        `json:"job_id,omitempty"`
+	After   int           `json:"after,omitempty"`
+	Runtime RuntimeChoice `json:"runtime,omitempty"`
 }
 
 type Result struct {
-	State     string `json:"state"`
-	Message   string `json:"message,omitempty"`
-	Runtime   string `json:"runtime,omitempty"`
-	Login     string `json:"login,omitempty"`
-	IdleUntil int64  `json:"idle_until,omitempty"`
-	Attached  bool   `json:"attached,omitempty"`
-	Job       *Job   `json:"job,omitempty"`
-	Jobs      *[]Job `json:"jobs,omitempty"`
+	State           string           `json:"state"`
+	Message         string           `json:"message,omitempty"`
+	Runtime         string           `json:"runtime,omitempty"`
+	Login           string           `json:"login,omitempty"`
+	IdleUntil       int64            `json:"idle_until,omitempty"`
+	Attached        bool             `json:"attached,omitempty"`
+	Job             *Job             `json:"job,omitempty"`
+	Jobs            *[]Job           `json:"jobs,omitempty"`
+	EnabledRuntimes *[]RuntimeChoice `json:"enabled_runtimes,omitempty"`
 }
 
 func Off() Result                   { return Result{State: Disabled, Message: DisabledMessage} }
@@ -70,8 +72,22 @@ func Failure(message string) Result { return Result{State: Failed, Message: mess
 func Decode(body string) (Request, error) {
 	var req Request
 	data := strings.TrimSpace(strings.TrimPrefix(body, Verb))
-	if len(data) > 48<<10 || json.Unmarshal([]byte(data), &req) != nil {
+	if len(data) > 48<<10 {
 		return req, errors.New("invalid Ask AI request")
+	}
+	if err := json.Unmarshal([]byte(data), &req); err != nil {
+		if errors.Is(err, ErrUnknownRuntime) {
+			return req, err
+		}
+		return req, errors.New("invalid Ask AI request")
+	}
+	if req.Runtime != "" {
+		if req.Action != Open && req.Action != Reset {
+			return req, errors.New("Only an Ask AI start or reset takes a runtime choice.")
+		}
+		if err := CheckRuntimeChoice(req.Runtime); err != nil {
+			return req, err
+		}
 	}
 	switch req.Action {
 	case Open, Status, Reset, Compact, Stop, History:
