@@ -55,6 +55,47 @@ func TestAReadStatingItsHostIsListed(t *testing.T) {
 	}
 }
 
+func TestASecondUnfilteredReadersHostIsNotListed(t *testing.T) {
+	const inbox = "#svc@h"
+	b := newBusWith(t, inbox)
+	ctx, cancel := context.WithCancel(WithHost(context.Background(), "real"))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.Consume(ctx, inbox, "", "", false, false)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	waitForWaiters(t, b, inbox, 1)
+
+	second, stop := context.WithTimeout(WithHost(context.Background(), "stray"), time.Second)
+	defer stop()
+	if _, err := b.Consume(second, inbox, "", "", false, false); !errors.Is(err, ErrTwoReads) {
+		t.Fatalf("the second reader got %v, want ErrTwoReads", err)
+	}
+	if got := hostsOf(t, b, inbox).Hosts; len(got) != 1 || got[0].Name != "real" {
+		t.Fatalf("listed hosts %+v, want only the admitted reader's host real", got)
+	}
+}
+
+func TestAnImmediateReadListsItsHost(t *testing.T) {
+	const inbox = "#svc@h"
+	b := newBusWith(t, inbox, "sender@h")
+	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: inbox, Body: "queued"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(WithHost(context.Background(), "real"), time.Second)
+	defer stop()
+	if got, err := b.Consume(ctx, inbox, "", "", false, false); err != nil || got.Body != "queued" {
+		t.Fatalf("read = %q, %v, want the queued message", got.Body, err)
+	}
+	if got := hostsOf(t, b, inbox).Hosts; len(got) != 1 || got[0].Name != "real" {
+		t.Fatalf("listed hosts %+v, want real after the immediate read", got)
+	}
+}
+
 // A host's last read is noted again when a read ends, so a member whose places
 // are all busy, and so has no read outstanding for a while, is not dropped for
 // the length of that read.

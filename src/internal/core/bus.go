@@ -2151,13 +2151,6 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 		return protocol.Envelope{}, fmt.Errorf("%w: %s is external and has no queue here to read", ErrKind, name)
 	}
 	in := b.ensure(name)
-	// A read states its host when it begins and again when it ends, so a full
-	// pool whose places are all taken stays listed (reader_hosts.go).
-	host, _ := ctx.Value(hostKey{}).(string)
-	if host != "" {
-		in.noteHost(host, time.Now())
-		defer b.touchHost(name, host)
-	}
 	// A reader that is already gone takes nothing, not even what is queued.
 	if alive, _ := ctx.Value(aliveKey{}).(func() bool); alive != nil && !alive() {
 		b.unlock()
@@ -2167,6 +2160,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	// otherwise be handed over. See docs/04-messaging.md#message-ttl.
 	b.prune(in, time.Now())
 
+	host, _ := ctx.Value(hostKey{}).(string)
 	now := time.Now()
 	for i, e := range in.queue {
 		// A reply kept for its caller's filtered reader stays queued past
@@ -2180,6 +2174,9 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 			}
 			in.queue = take(in.queue, i)
 			in.out++
+			if host != "" {
+				in.noteHost(host, time.Now())
+			}
 			b.unlock()
 			return e, nil
 		}
@@ -2204,6 +2201,12 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	w := &waiter{topic: topic, tag: tag, addressed: addressed, filtered: filtered, asks: asksOnly, share: share, ch: make(chan protocol.Envelope, 1), ctx: ctx}
 	w.alive, _ = ctx.Value(aliveKey{}).(func() bool)
 	in.waiters = append(in.waiters, w)
+	// An admitted waiter states its host when it begins and again when it
+	// ends, so a full pool whose places are all taken stays listed.
+	if host != "" {
+		in.noteHost(host, time.Now())
+		defer b.touchHost(name, host)
+	}
 	b.unlock()
 
 	select {
