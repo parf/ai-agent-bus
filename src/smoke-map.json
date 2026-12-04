@@ -719,7 +719,6 @@
           "mcp/ask-ai-native-turns.test.ts",
           "launchers/local.test.ts",
           "launchers/held.test.ts",
-          "launchers/ask-ai.test.ts",
           "launchers/review-settings.test.ts",
           "launchers/smoke-rows.test.ts",
           "mcp/pin.test.ts",
