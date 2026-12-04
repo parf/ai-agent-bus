@@ -149,8 +149,8 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
 
   const signedIn = await (await request("/", ALICE)).text();
   expect(signedIn).toContain("data-ask-ai-open");
-  expect(signedIn).toContain("Explain this page.");
-  expect(signedIn).toContain("How do I configure Telegram?");
+  expect(signedIn).toContain("List my agents.");
+  expect(signedIn).toContain("Configure Telegram for me.");
   expect(signedIn).toContain('data-ask-ai-status role="status"');
   expect(sent).toHaveLength(0);
 });
@@ -161,8 +161,8 @@ test("the panel is one thread: the help and its terminal line are the first mess
   const at = (mark: string) => { const i = panel.indexOf(mark); expect(i, mark).toBeGreaterThan(-1); return i; };
   // The help scrolls with the thread: it sits inside the scrolling area, ahead of the questions.
   expect(at("data-ask-ai-messages")).toBeLessThan(at("data-ask-ai-help-message"));
-  expect(at("data-ask-ai-help-message")).toBeLessThan(at("Explain this page."));
-  expect(at("Explain this page.")).toBeLessThan(at("data-ask-ai-thread"));
+  expect(at("data-ask-ai-help-message")).toBeLessThan(at("List my agents."));
+  expect(at("List my agents.")).toBeLessThan(at("data-ask-ai-thread"));
   // The terminal line is part of the help, so it shows in every session state, not only with a ready form.
   expect(at("<code>agent-bus cli</code>")).toBeGreaterThan(at("data-ask-ai-help-message"));
   expect(at("<code>agent-bus cli</code>")).toBeLessThan(at("data-ask-ai-thread"));
