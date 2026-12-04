@@ -4202,7 +4202,7 @@ web_ts() {
 # A Web Face-only change selects this runner test without selecting all of Go.
 runner_web() {
   sec "the runner's Ask AI contract with the Web Face"
-  local test=TestAskAIProposalUsesCurrentDaemonAuthority out rc
+  local test=TestAskAIOnTheRunnerInbox out rc
   out=$(go test -race -count=1 -timeout 60s -v ./cmd/agent-bus-runner -run "^${test}$" 2>&1); rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$out" | go_failure_text

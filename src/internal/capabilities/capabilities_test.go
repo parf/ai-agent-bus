@@ -140,8 +140,7 @@ func TestTheListKeepsItsOwnRules(t *testing.T) {
 	}
 }
 
-// The host-file verbs are the Web Face's alone and never reach an AI, as a
-// tool or as an Ask AI proposal the Web Face would execute.
+// The host-file verbs are the Web Face's alone and never reach an AI as a tool.
 func TestHostFilesAreNeverOfferedToAnAI(t *testing.T) {
 	l := load(t)
 	seen := 0

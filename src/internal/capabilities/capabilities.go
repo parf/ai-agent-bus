@@ -28,8 +28,7 @@ var raw []byte
 //
 // Faces names the faces that offer it, "web" and "mcp", both when absent;
 // a capability offered by one face only says why in Reason. A web-only
-// capability is never offered to an AI: AIOffered is the one rule, and Ask
-// AI's proposals, executed by the Web Face, draw from it too.
+// capability is never offered to an AI: AIOffered is the one rule.
 //
 // Marks tell apart capabilities that share a route, by fields of the request
 // body. A mark with a value (a string or true) is set by the capability
@@ -72,7 +71,7 @@ func (c Capability) Offered(face string) bool {
 }
 
 // AIOffered is whether an AI may be offered the capability, as an admin MCP
-// tool or an Ask AI proposal: only when the MCP face offers it.
+// tool: only when the MCP face offers it.
 func (c Capability) AIOffered() bool { return c.Offered(MCP) }
 
 // A Reason covers core operations no capability offers, and says why.
