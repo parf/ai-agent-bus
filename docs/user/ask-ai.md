@@ -105,6 +105,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - **Claude Code** is the default. It uses the [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
 - **Codex** is supported. It runs as you and uses your `agent-bus` CLI. It holds no bus name, messages agents as you through the bus client MCP, and has no admin MCP.
 - **OpenCode** starts a session as you and uses your `agent-bus` CLI. It holds no bus name, messages agents as you through the bus client MCP, and has no admin MCP.
+- The bus client MCP runs on Linux only for now. On a Mac, Ask AI messages agents through your `agent-bus` CLI instead, whichever runtime you choose.
 - Each Codex or OpenCode start opens a new conversation in your home directory, as Claude Code's does. It never takes over a Codex or OpenCode conversation of your own there. In turn, your own `ab-codex` or `ab-opencode` on the bus never resumes one of Ask AI's; one with no bus configured continues the runtime's own latest conversation, whichever it is.
 - Codex and OpenCode receive the session's rules as instructions, including the request to confirm destructive steps. Claude Code applies its permission rules directly.
 
