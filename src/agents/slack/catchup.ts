@@ -137,7 +137,7 @@ export class Catchup {
 
   /** One Slack read, one attempt. Pages until the cap, then reports the page was
    *  capped. undefined on any non-2xx or ok:false: the caller stops and counts a gap. */
-  private async read(channel: string, method: "conversations.history" | "conversations.replies", params: Record<string, unknown>, cap: number): Promise<{ msgs: Msg[]; capped: boolean } | undefined> {
+  private async read(method: "conversations.history" | "conversations.replies", params: Record<string, unknown>, cap: number): Promise<{ msgs: Msg[]; capped: boolean } | undefined> {
     const msgs: Msg[] = [];
     let cursor: string | undefined;
     for (;;) {
