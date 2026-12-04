@@ -325,7 +325,7 @@ export function askAILogin(runtime: "codex" | "opencode", binary: string[], env:
   const r = spawnSync(binary[0]!, [...binary.slice(1), ...(runtime === "codex" ? ["login", "status"] : ["auth", "list", "--format", "json"])], { env, encoding: "utf8", timeout: 6000 });
   if (r.status === 0 && (runtime === "codex" || hasOpenCodeAccount(r.stdout))) return;
   const login = runtime === "codex" ? "`codex login`" : "`opencode auth login`";
-  throw new Refusal(`Sign in to ${runtime === "codex" ? "Codex" : "OpenCode"} with ${login} once on your runner host, then reopen Ask AI.`, "Sign-in required");
+  throw new Refusal(`Sign in to ${runtime === "codex" ? "Codex" : "OpenCode"} with ${login} once on your runner host, then select Start or Start again in the Ask AI panel.`, "Sign-in required");
 }
 
 export function hasOpenCodeAccount(stdout: string): boolean {

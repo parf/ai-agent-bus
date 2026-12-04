@@ -479,11 +479,11 @@ test("an Ask AI start without the person's login says how to sign in", () => {
     set(0);
     expect(() => askAILogin("codex", [runtime], process.env)).not.toThrow();
     set(1);
-    expect(() => askAILogin("codex", [runtime], process.env)).toThrow("codex login");
+    expect(() => askAILogin("codex", [runtime], process.env)).toThrow("Sign in to Codex with `codex login` once on your runner host, then select Start or Start again in the Ask AI panel.");
     set(0, '[{"connections":[{"type":"credential"}]}]');
     expect(() => askAILogin("opencode", [runtime], process.env)).not.toThrow();
     set(0, "[]");
-    expect(() => askAILogin("opencode", [runtime], process.env)).toThrow("opencode auth login");
+    expect(() => askAILogin("opencode", [runtime], process.env)).toThrow("Sign in to OpenCode with `opencode auth login` once on your runner host, then select Start or Start again in the Ask AI panel.");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
