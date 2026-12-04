@@ -218,6 +218,27 @@ func TestLinuxBunStageCleanupKeepsForeignAndNonStagePaths(t *testing.T) {
 	}
 }
 
+func TestLinuxBunLockCreatesMode0600UnderRestrictedUmask(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bun-install.lock")
+	// Umask is process-wide. Keep the change around the open only and run
+	// this test sequentially.
+	previous := syscall.Umask(0o277)
+	lock, err := acquireBunLock(path, os.Geteuid(), 0)
+	syscall.Umask(previous)
+	if err != nil {
+		t.Fatalf("could not acquire a new Bun lock under umask 0277: %v", err)
+	}
+	defer lock.Close()
+
+	info, err := lock.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("Bun lock mode %#o under umask 0277, want 0600", mode)
+	}
+}
+
 func TestLinuxBunHeldLockHasBoundedRefusal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bun-install.lock")
 	holder, err := acquireBunLock(path, os.Geteuid(), 0)

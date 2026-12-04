@@ -178,9 +178,20 @@ func (h linuxPrereqHost) installLinuxBun(asset bunAsset, dst string) error {
 }
 
 func acquireBunLock(path string, owner int, wait time.Duration) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
+	const flags = os.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK
+	file, err := os.OpenFile(path, flags|os.O_CREATE|os.O_EXCL, 0o600)
+	created := err == nil
+	if errors.Is(err, os.ErrExist) {
+		file, err = os.OpenFile(path, flags, 0)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open Bun install lock %s: %w", path, err)
+	}
+	if created {
+		if err := file.Chmod(0o600); err != nil {
+			file.Close()
+			return nil, fmt.Errorf("set Bun install lock mode %s: %w", path, err)
+		}
 	}
 	info, err := file.Stat()
 	if err != nil {
