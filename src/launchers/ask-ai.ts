@@ -124,7 +124,7 @@ export const ASK_AI_ADMIN_UNIT = "agent-bus-admin-mcp.service";
 export type AskAIListenerSources = {
   user?: () => string | undefined; // the unit's effective User=, drop-ins included
   uid?: (user: string) => string | undefined; // through NSS
-  tcp?: string; tcp6?: string;
+  tcp?: string;
 };
 
 const systemdUser = () => {
@@ -137,8 +137,10 @@ const nssUid = (user: string) => {
 };
 
 /**
- * Who listens on the admin MCP's loopback port, 127.0.0.1 or ::1, against
- * the account its unit runs as: the bearer goes to plain HTTP, so another
+ * Who listens on the admin MCP's address, 127.0.0.1 and its port as Claude's
+ * config names it, against the account its unit runs as; a wildcard IPv4
+ * listener on that port counts too. A ::1 listener is no proof for
+ * 127.0.0.1, so it is not read. The bearer goes to plain HTTP, so another
  * local account holding the port would collect the person's token. Linux
  * only; anything unknown or mixed refuses. Checked once per launch: a
  * listener that changes after Claude connects is not seen.
@@ -157,17 +159,17 @@ export function askAIAdminListener(sources: AskAIListenerSources = {}, platform 
   };
   const owners = new Set([
     ...rows(sources.tcp ?? "/proc/net/tcp", "0100007F"),
-    ...rows(sources.tcp6 ?? "/proc/net/tcp6", "00000000000000000000000001000000"),
+    ...rows(sources.tcp ?? "/proc/net/tcp", "00000000"),
   ]);
   const at = new URL(ASK_AI_ADMIN_URL).port;
-  if (owners.size === 0) return `nothing listens on 127.0.0.1:${at} or [::1]:${at}`;
+  if (owners.size === 0) return `nothing listens on 127.0.0.1:${at}`;
   if (owners.size > 1 || !owners.has(uid)) return `the admin MCP's port ${at} is not held by ${user} alone`;
   return undefined;
 }
 
 /** Claude reaches the admin MCP on loopback, never through a proxy the person set. */
 export function askAIAdminNoProxy(env: NodeJS.ProcessEnv): Record<string, string> {
-  const list = (env.NO_PROXY || env.no_proxy || "").split(",").map(s => s.trim()).filter(Boolean);
+  const list = [env.NO_PROXY, env.no_proxy].flatMap(v => (v ?? "").split(",")).map(s => s.trim()).filter(Boolean);
   const value = [...new Set([...list, "127.0.0.1", "localhost", "::1"])].join(",");
   return { NO_PROXY: value, no_proxy: value };
 }
@@ -191,6 +193,8 @@ export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefine
   const cli = askAICLI(env);
   if (!addr || !cli) return undefined;
   const clean: NodeJS.ProcessEnv = { ...env, AGENT_BUS_ADDR: addr };
+  // `agent-bus token` reads an SSH forced command as its request: never inherit one.
+  delete clean.SSH_ORIGINAL_COMMAND;
   delete clean.AGENT_BUS_TOKEN; delete clean.AGENT_BUS_SESSION_FILE; delete clean.AGENT_BUS_NAME;
   const r = spawnSync(cli, ["token"], { env: clean, encoding: "utf8", timeout: 6000 });
   const token = r.status === 0 ? r.stdout.trim() : "";

@@ -671,11 +671,11 @@ test("Ask AI fetches the person's token on the account socket with no session id
   try {
     // A stand-in agent-bus: it answers only `token`, only on the given socket, and only without a session identity.
     writeFileSync(join(dir, "agent-bus"), `#!/bin/sh
-[ "$1" = token ] && [ "$AGENT_BUS_ADDR" = /run/acct.sock ] && [ -z "$AGENT_BUS_TOKEN$AGENT_BUS_SESSION_FILE$AGENT_BUS_NAME" ] || exit 1
+[ "$1" = token ] && [ "$AGENT_BUS_ADDR" = /run/acct.sock ] && [ -z "$AGENT_BUS_TOKEN$AGENT_BUS_SESSION_FILE$AGENT_BUS_NAME$SSH_ORIGINAL_COMMAND" ] || exit 1
 echo person-token
 `, { mode: 0o755 });
     // Run by the runner's path under the launch's fixed PATH, which has no agent-bus of its own.
-    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus"), AGENT_BUS_TOKEN: "session", AGENT_BUS_SESSION_FILE: "/s", AGENT_BUS_NAME: "#claude/x" };
+    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus"), SSH_ORIGINAL_COMMAND: "agent-bus-token --rotate other", AGENT_BUS_TOKEN: "session", AGENT_BUS_SESSION_FILE: "/s", AGENT_BUS_NAME: "#claude/x" };
     expect(askAIPersonToken(env, "/run/acct.sock")).toBe("person-token");
     expect(askAIPersonToken({ ...env, ASK_AI_CLI: undefined, PATH: dir }, "/run/acct.sock")).toBeUndefined();
     expect(askAIPersonToken({ ...env, ASK_AI_CLI: "agent-bus" }, "/run/acct.sock")).toBeUndefined();
@@ -684,32 +684,32 @@ echo person-token
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Ask AI attaches the admin MCP only while the unit's effective account alone holds its port, on 127.0.0.1 or ::1", () => {
+test("Ask AI attaches the admin MCP only while the unit's effective account alone holds 127.0.0.1 at its port", () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "listener-"));
   try {
-    const tcp = join(dir, "tcp"), tcp6 = join(dir, "tcp6");
+    const tcp = join(dir, "tcp");
     const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
     const row = (local: string, st: string, uid: number) => `   0: ${local} 00000000:0000 ${st} 00000000:00000000 00:00000000 00000000   ${uid}        0 1 1 0000000000000000 100 0 0 10 0\n`;
-    const v4 = "0100007F:1A7E", v6 = "00000000000000000000000001000000:1A7E";
+    const v4 = "0100007F:1A7E", any = "00000000:1A7E";
     // The unit's effective User= (systemctl show, drop-ins included) and its uid through NSS.
     const accounts: Record<string, string> = { "agent-bus-web": "490", other: "1001" };
-    const sources = (user: string | null) => ({ user: () => user ?? undefined, uid: (u: string) => accounts[u], tcp, tcp6 });
-    const check = (v4rows: string, v6rows: string, user: string | null = "agent-bus-web") => {
-      writeFileSync(tcp, head + v4rows); writeFileSync(tcp6, head + v6rows);
+    const sources = (user: string | null) => ({ user: () => user ?? undefined, uid: (u: string) => accounts[u], tcp });
+    const check = (rows: string, user: string | null = "agent-bus-web") => {
+      writeFileSync(tcp, head + rows);
       return askAIAdminListener(sources(user), "linux");
     };
-    expect(check(row(v4, "0A", 490) + row(v4, "01", 1001), "")).toBeUndefined();
-    expect(check("", row(v6, "0A", 490))).toBeUndefined();
-    expect(check(row(v4, "0A", 490), row(v6, "0A", 490))).toBeUndefined();
-    expect(check(row(v4, "0A", 1001), "")).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
-    expect(check("", row(v6, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
-    expect(check(row(v4, "0A", 490), row(v6, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
-    expect(check(row("0100007F:1A7F", "0A", 490), "")).toBe("nothing listens on 127.0.0.1:6782 or [::1]:6782");
+    expect(check(row(v4, "0A", 490) + row(v4, "01", 1001))).toBeUndefined();
+    expect(check(row(v4, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    // Another account's wildcard listener on the port also answers 127.0.0.1.
+    expect(check(row(v4, "0A", 490) + row(any, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check(row(any, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    // A ::1-only admin MCP proves nothing for the 127.0.0.1 address Claude is given.
+    expect(check(row("0100007F:1A7F", "0A", 490))).toBe("nothing listens on 127.0.0.1:6782");
     // A drop-in that runs the unit as another account moves the check to it.
-    expect(check(row(v4, "0A", 490), "", "other")).toBe("the admin MCP's port 6782 is not held by other alone");
-    expect(check(row(v4, "0A", 490), "", null)).toBe("no User= for agent-bus-admin-mcp.service");
-    expect(check(row(v4, "0A", 490), "", "nobody-here")).toBe("no account nobody-here");
+    expect(check(row(v4, "0A", 490), "other")).toBe("the admin MCP's port 6782 is not held by other alone");
+    expect(check(row(v4, "0A", 490), null)).toBe("no User= for agent-bus-admin-mcp.service");
+    expect(check(row(v4, "0A", 490), "nobody-here")).toBe("no account nobody-here");
     expect(askAIAdminListener(sources("agent-bus-web"), "darwin")).toBe("the admin MCP's listener owner is checked only on Linux");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -717,6 +717,8 @@ test("Ask AI attaches the admin MCP only while the unit's effective account alon
 test("Claude's admin MCP bypasses any proxy the person set, keeping their own exceptions", () => {
   expect(askAIAdminNoProxy({ HTTP_PROXY: "http://proxy:3128", NO_PROXY: "corp.example" }))
     .toEqual({ NO_PROXY: "corp.example,127.0.0.1,localhost,::1", no_proxy: "corp.example,127.0.0.1,localhost,::1" });
+  expect(askAIAdminNoProxy({ NO_PROXY: "a.example", no_proxy: "b.example" }))
+    .toEqual({ NO_PROXY: "a.example,b.example,127.0.0.1,localhost,::1", no_proxy: "a.example,b.example,127.0.0.1,localhost,::1" });
   expect(askAIAdminNoProxy({})).toEqual({ NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
 });
 
