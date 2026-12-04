@@ -37,6 +37,12 @@ function failure(message: string): AskAIReply {
   return { state: "failed", message };
 }
 
+// The daemon took a question for the runner and no usable reply came back: the runner may have accepted it. The
+// panel keeps such a question pending and asks the runner what came of it; "failed" says it was not taken.
+function unconfirmed(message: string): AskAIReply {
+  return { state: "unconfirmed", message };
+}
+
 // Refusal.detail is the daemon's human error when it supplied one.
 function words(detail: string | undefined, fallback: string) {
   const message = detail?.trim();
@@ -138,31 +144,41 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     const runner = candidates[0];
     if (!runner) return { state: "disabled", message: disabled + " Your user-account runner is unavailable." };
     const body = request.action === "prompt" ? { ...request, page: await currentPage(ctx) } : request;
-    const result = await ctx.call(runner.name, "ask-ai " + JSON.stringify(body), action === "watch-job" ? 12_000 : 5000, undefined, {
-      expectedFrom: runner.name, signal,
-    });
+    // Once the send is on its way, only the daemon's refusal says the message did not go. For a question, anything
+    // else short of the runner's own valid reply leaves its delivery in doubt: a send whose response never came,
+    // a lost or missing answer, a reply that cannot be read.
+    const doubt = action === "prompt" ? unconfirmed : failure;
+    let result: Awaited<ReturnType<Ctx["call"]>>;
+    try {
+      result = await ctx.call(runner.name, "ask-ai " + JSON.stringify(body), action === "watch-job" ? 12_000 : 5000, undefined, {
+        expectedFrom: runner.name, signal,
+      });
+    } catch (error) {
+      if (error instanceof Refusal || action !== "prompt") throw error;
+      return unconfirmed("The runner did not confirm the question. Reopen Ask AI to see its result.");
+    }
     if (result.kind !== "answer") {
       const noAnswer = action === "prompt"
         ? "The runner did not confirm the question. Reopen Ask AI to see its result."
         : "The user-account runner did not answer.";
-      return failure(words(result.kind === "lost" ? result.why : undefined, noAnswer));
+      return doubt(words(result.kind === "lost" ? result.why : undefined, noAnswer));
     }
     let reply: Partial<Record<keyof RunnerReply, unknown>>;
     try { reply = JSON.parse(result.body); } catch {
       return opening ? { state: "disabled", message: disabled } :
-        failure("The runner did not confirm delivery to the Ask AI session.");
+        doubt("The runner did not confirm delivery to the Ask AI session.");
     }
     const allowed = action === "prompt" ? jobStates : action === "jobs" ? historyStates :
       action === "watch-job" ? watchStates : openStates;
     if (!reply || typeof reply.state !== "string" || !allowed.has(reply.state) ||
         ((reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
-      return failure("The user-account runner returned an invalid Ask AI response.");
+      return doubt("The user-account runner returned an invalid Ask AI response.");
     }
     if (reply.state === "job") {
       const job = decodeJob(reply.job, you);
       if (!job || ((request.action === "prompt" || request.action === "watch-job") &&
           request.job_id && job.id !== request.job_id)) {
-        return failure("The user-account runner returned an invalid Ask AI job.");
+        return doubt("The user-account runner returned an invalid Ask AI job.");
       }
       return { state: "job", job };
     }

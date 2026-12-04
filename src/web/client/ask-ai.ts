@@ -336,9 +336,12 @@ export function initAskAI() {
         showJobs([reply.job]);
         if (input.value.trim() === prompt) input.value = "";
         status.textContent = "";
+      } else if (reply.state === "unconfirmed") {
+        // The Web Face handed the question over and got no reply back: the runner may have taken it. It stays
+        // pending, so the watch above or the next open's recovery finds what came of it.
+        status.textContent = reply.message ?? "The runner did not confirm the question. Reopen Ask AI to see its result.";
       } else {
         // A reply without a job: the question was not taken. It is no longer pending, so the next one can be sent.
-        // Should the runner have taken it after all, the watch above still brings its result.
         const refusal = reply.message ?? "The question was not accepted.";
         exchanges = history.change(rows => rows.map(row =>
           row.id === id && row.status === "pending" ? { ...row, status: "failed", answer: refusal } : row));

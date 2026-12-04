@@ -86,7 +86,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - The thread follows the newest answer until you scroll up.
 - A link in an answer is clickable when it is a Web Face page or an `http` or `https` address. An outside address opens in a new tab, and its host is shown beside a label that does not spell it out. Check the host before you follow it: an AI wrote the answer, and text on a page can steer it. Any other kind of link stays plain text.
 - Your thread is saved per person in this browser. It holds up to 20 exchanges and 200 KB, survives reloads and restarts, and is cleared when you sign out, when a page loads after your sign-in ended, or when you choose **Clear history**.
-- A question the runner does not take shows the refusal as its reply, and you can ask again at once.
+- A question the runner does not take shows the refusal as its reply, and you can ask again at once. If the runner's reply to the Web Face is lost, the question stays pending: reopen Ask AI to see what came of it.
 - After a reload, the panel checks still-pending questions with the runner. If a job is missing, its reply is marked lost. The panel never sends the question again.
 - An answer can contain a secret, such as a token Ask AI issued. It stays in browser storage until you clear the history, sign out, open a page signed out, or the exchange is dropped from the saved thread.
 - Nothing restarts on its own.

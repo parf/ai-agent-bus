@@ -214,6 +214,31 @@ for (const state of ["failed", "disabled"]) test(`a question refused as ${state}
   });
 });
 
+// The Web Face handed the question to the runner and got no reply back: the runner may have taken it. It stays
+// pending, and the next open asks the runner what came of it.
+test("a question whose delivery the Web Face could not confirm stays pending, and recovery finds its answer", async () => {
+  const storage = new Map<string, string>();
+  const doubt = "The runner did not confirm the question. Reopen Ask AI to see its result.";
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    page.submit("What can I do?");
+    await Bun.sleep(5);
+    expect(JSON.parse(storage.get(ALICE)!)[0]).toMatchObject({ status: "pending", answer: "" });
+    expect(page.status()).toBe(doubt);
+    expect(page.text()).toContain("Working…");
+    expect(page.sendDisabled()).toBe(true);
+  }, undefined, () => Response.json({ state: "unconfirmed", message: doubt }));
+  const saved = JSON.parse(storage.get(ALICE)!)[0];
+  const job = { id: saved.id, owner: "alice", session: "s", started: 2, sequence: 3, question: saved.question, state: "answer", message: "It was taken." };
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(JSON.parse(storage.get(ALICE)!)[0]).toMatchObject({ status: "answer", answer: "It was taken." });
+    expect(page.calls).not.toContain("prompt");
+  }, Response.json({ state: "jobs", jobs: [job] }));
+});
+
 test("a question with no reply at all stays pending, since the runner may have taken it", async () => {
   const storage = new Map<string, string>();
   await panel(storage, async page => {

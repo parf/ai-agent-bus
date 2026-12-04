@@ -247,12 +247,39 @@ test("the panel gets the reported delivery failure and only passes the visitor's
   });
 });
 
-test("a question the runner never confirms sends the person back to the thread, not to a recent-jobs list", async () => {
+// The daemon took the question for the runner, then no usable reply came: the runner may have accepted it. That is
+// "unconfirmed", never "failed", so the panel keeps the question pending and asks the runner what came of it.
+test("a question the runner never confirms is unconfirmed, not failed, and sends the person back to the thread", async () => {
   silent = true;
   const r = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
-  expect(await r.json()).toEqual({ state: "failed", message: "The runner did not confirm the question. Reopen Ask AI to see its result." });
+  expect(await r.json()).toEqual({ state: "unconfirmed", message: "The runner did not confirm the question. Reopen Ask AI to see its result." });
   expect(sent).toHaveLength(1);
-}, 10_000);
+  silent = false;
+  runnerReply = { state: "starting" };
+  const invalid = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+  expect(await invalid.json()).toEqual({ state: "unconfirmed", message: "The user-account runner returned an invalid Ask AI response." });
+  // The runner's own refusal is an answer: the question was not taken.
+  runnerReply = { state: "failed", message: "The Ask AI session is busy." };
+  const refused = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+  expect(await refused.json()).toEqual({ state: "failed", message: "The Ask AI session is busy." });
+  // Only a question is in doubt: a read the runner does not answer has simply failed.
+  silent = true;
+  const read = await request("/ask-ai", ALICE, { action: "jobs" });
+  expect(await read.json()).toEqual({ state: "failed", message: "The user-account runner did not answer." });
+}, 20_000);
+
+// The daemon may have taken the send although its response never came: that too leaves the question in doubt.
+test("a question whose send gets no response from the daemon is unconfirmed, while a refused send stays failed", async () => {
+  refuse = "the runner takes no messages";
+  const refused = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+  expect(await refused.json()).toMatchObject({ state: "failed" });
+  refuse = undefined;
+  stall = "/send";
+  const pending = request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+  await Bun.sleep(300);
+  stop(); // the connection drops while the send waits for its response
+  expect(await (await pending).json()).toEqual({ state: "unconfirmed", message: "The runner did not confirm the question. Reopen Ask AI to see its result." });
+}, 20_000);
 
 test("the panel gets the daemon refusal in plain words without a job acknowledgement", async () => {
   refuse = '{"error":"the fixture runner does not allow this caller"}';
@@ -313,7 +340,8 @@ test("the Web Face serves numbered whole previews and audit as the authenticated
 test("the runner's admission must name the exact submitted job", async () => {
   runnerReply = { state: "job", job: { ...acceptedJob, id: "72300000-0000-4000-8000-000000000002" } };
   const r = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page" });
-  expect(await r.json()).toMatchObject({ state: "failed", message: expect.stringContaining("invalid Ask AI job") });
+  // It admitted some job, not this one: whether this question was taken is unknown.
+  expect(await r.json()).toMatchObject({ state: "unconfirmed", message: expect.stringContaining("invalid Ask AI job") });
 });
 
 test("a stalled Ask AI subscription fetches no backlog and another viewer still gets progress", async () => {
