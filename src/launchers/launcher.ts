@@ -606,7 +606,8 @@ ${COPYRIGHT}`);
   faceEnv.AGENT_BUS_TAB_LABEL = terminal.recommended();
   saveEnv();
   // The same session, the same binding: what to type when this one cannot recover in place.
-  const resumeHint = () => `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
+  // An Ask AI session comes back only through Ask AI: a plain resume would open an ordinary session with a bus name.
+  const resumeHint = () => asPerson ? "start Ask AI again (Start again in the panel, or agent-bus cli)" : `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
   // The MCP face runs under the runtime, which neither restarts it nor tells us
   // when it dies: the session keeps typing, its bus tools fail, and a pushed
   // message would be consumed with nothing to answer it. So a lost face stops

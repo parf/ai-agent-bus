@@ -39,10 +39,10 @@ export const ASK_AI_INSTRUCTIONS = [
   ...TAIL,
 ].join(" ");
 
-/** Codex's and OpenCode's text: no bus commands, since their sessions' bus identity is their own agent's, not the person's (J178). */
+/** Codex's and OpenCode's text: no bus commands, until their runtimes carry Claude's tool rules (J178 part B). */
 export const ASK_AI_NATIVE_INSTRUCTIONS = [
   HEAD,
-  "Use no agent-bus tool or command here: in this session they act as its own agent, not as the person.",
+  "Use no agent-bus tool or command here.",
   "Answer from the current page and what you know; for the person's live view of the bus or a change, send them to the web UI or their own terminal.",
   "Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command to run in their own terminal.",
   ...TAIL,
