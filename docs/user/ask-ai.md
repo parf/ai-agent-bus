@@ -45,7 +45,7 @@ Ask AI runs as you. It is not a sandbox.
 
 ### Changes it makes, and changes it hands back
 
-Ask AI is your own Claude Code, with all your tools and your own permission mode. The session refuses four things.
+Ask AI is your own Claude Code, with all your tools, started in Claude Code's auto mode. The session refuses four things.
 
 | You ask for | Ask AI |
 |---|---|
@@ -65,8 +65,9 @@ What the session refuses:
 What that leaves:
 
 - The admin MCP's other tools, and the other `agent-bus` commands run as you, are approved in advance.
-- Everything else follows your own Claude Code settings. In auto mode, anything not refused may run without asking you.
-- A permission question shows in the terminal, not in the panel: answer it from `agent-bus cli`.
+- The session runs in auto mode: anything not refused may run without asking you. Your other Claude Code settings, hooks and plugins apply as usual.
+- The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The same rules also go as launch flags, so a start that cannot write the file keeps them. No permission rule is written to your own Claude Code profile.
+- If Claude Code still asks a permission question, it shows in the terminal, not in the panel: answer it from `agent-bus cli`.
 - The refusals are a seat belt against a mistaken or steered action, not a boundary: the session has your own access on the host.
 
 It reads the AgentBus documentation installed with a source checkout, or else the published copy.
