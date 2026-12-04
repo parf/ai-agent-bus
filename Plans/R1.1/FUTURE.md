@@ -29,3 +29,9 @@
 - **What:** a runner [backup](../../docs/runner/operations.md#backing-up-the-runner) on macOS, where `age` is not part of the system.
 - **Deferred:** RBK1 (lead1, 2026-12-02): no new dependency. Without `age` the backup is refused by name, never written unencrypted ([macOS](macos.md#runner-backups-on-macos)).
 - **To start it:** the owner chooses how a Mac gets `age`.
+
+## Mac setup upgrade
+
+- **What:** `setup --upgrade` on macOS, moving an installed immutable bundle to a newer one. Today setup refuses another bundle while `current` points at the installed one, and refuses `--upgrade` on darwin, so a Mac moves only by remove and reinstall.
+- **Deferred:** [Q460](QUESTIONS.md#Q460) (2026-12-04): the S5 Part B rerun needs the Mac on a newer bundle; the owner chooses between a reinstall and this task first.
+- **To start it:** the owner approves the scope. Setup code is a ⚠️ area: two readers and a mutant.
