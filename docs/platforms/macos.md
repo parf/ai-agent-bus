@@ -43,7 +43,8 @@ Setup reuses an existing role user only with its matching group. A missing or mi
 `agent-bus cli` opens the Ask AI session in Terminal. The Web Face panel is not available on macOS.
 
 - **Runner:** the session belongs to your [desktop runner](../runner/setup.md#macos-desktop-runner), so run the command at the Mac while you are logged in.
-- **Launcher:** the session runs your own `ab-claude` as you ([Ask AI](../user/ask-ai.md#start)).
+- **Launcher:** the runner starts the bundled launcher with your own Claude Code, as you ([how a session is started](../user/ask-ai.md#how-a-session-is-started)).
 - **tmux:** install it with Homebrew (`brew install tmux`). It must belong to root, to you or to the owner of the Homebrew directory.
 - **Claude Code:** install it as yourself. A copy owned by another login, such as an administrator's Homebrew copy, is refused.
+- **Admin MCP:** the session has none on a Mac, so it works through `agent-bus` ([what it can do](../user/ask-ai.md#what-it-can-do-and-what-that-means)).
 - **Sign-in:** run `ab-claude` once in Terminal on the Mac; the Keychain is locked over SSH.

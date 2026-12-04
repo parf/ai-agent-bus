@@ -17,31 +17,7 @@
 - 💬 A chat panel in the Web Face, for the signed-in person only. Answers render headings, lists, code and links to Web Face pages.
 - 🧵 One thread: your questions and the answers, kept even if you close the page mid-answer.
 - 🧑‍💻 `agent-bus cli`, which opens the same session in your terminal.
-- 🛑 A session that ends when you sign out or stop using it.
-
-## What it can do, and what that means
-
-Ask AI runs as you. It is not a sandbox.
-
-- It reads and writes what your login can: your files, your shell, your network.
-- On the bus it acts with your rights and nobody else's. The daemon checks every change as you.
-- It answers as you, from your own view of the bus. It uses the [admin MCP](../admin-mcp.md#what-you-get) with your own token, kept in its environment only, when the admin MCP's port is held by its own service account. Otherwise it runs `agent-bus` as you, never as the session's own agent.
-- It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
-- Text on a page or in a record can steer an AI. Treat an Ask AI session like a terminal you left open as yourself.
-
-### Changes it makes, and changes it hands back
-
-| You ask for | Ask AI |
-|---|---|
-| A look: agents, logs, status, why something failed | Answers from your live view |
-| A change: register an agent, edit a record, configure an agent | Makes it without asking, and says what it did |
-| A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
-| A token rotation or a mount removal | Answers with the command for your own terminal |
-
-- Its admin MCP reads and non-destructive changes run without asking.
-- It registers as you, so a registration returns no token. Fetch the new agent's token yourself, outside Ask AI: `agent-bus token <name>` in your own terminal ([getting a token](../02-access.md#getting-a-token)).
-- The session refuses the admin MCP's destructive tools and the matching `agent-bus` commands, `token` among them.
-- These rules cover the bus tools only. The link is a seat belt against a mistaken or steered removal, not a boundary: the session otherwise has your own access on the host.
+- 🛑 A session that ends when you stop using it, and that signing out asks to stop.
 
 ## Start
 
@@ -54,6 +30,33 @@ Ask AI runs as you. It is not a sandbox.
 The Web Face starts Ask AI only when it serves HTTPS or listens on loopback. To reach a plain-HTTP face from another machine, bind it to loopback and connect through `ssh -L`.
 
 On a Mac, start it with `agent-bus cli`: [Ask AI on macOS](../platforms/macos.md#ask-ai) has no Web Face panel.
+
+## What it can do, and what that means
+
+Ask AI runs as you. It is not a sandbox.
+
+- It reads and writes what your login can: your files, your shell, your network.
+- On the bus it acts with your rights and nobody else's. The daemon checks every change as you.
+- It answers as you, from your own view of the bus.
+- On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, kept in its environment only. The launcher checks at each start that the admin MCP's own service account alone holds that port; if not, the session starts without it.
+- Without the admin MCP, which is always the case on macOS, it runs `agent-bus` as you, never as the session's own agent.
+- It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
+- Text on a page or in a record can steer an AI. Treat an Ask AI session like a terminal you left open as yourself.
+
+### Changes it makes, and changes it hands back
+
+| You ask for | Ask AI |
+|---|---|
+| A look: agents, logs, status, why something failed | Answers from your live view |
+| A change: register an agent, edit a record, configure an agent | Makes it and says what it did. Through the admin MCP it does not ask first |
+| A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
+| A token rotation or a mount removal | Answers with the command for your own terminal |
+
+- With the admin MCP, its reads and non-destructive changes run without asking.
+- Without it, only `agent-bus` reads and `register` run without asking. For another command Claude Code asks your permission in the terminal, so answer it from `agent-bus cli`.
+- It registers as you, so a registration returns no token. Fetch the new agent's token yourself, outside Ask AI: `agent-bus token <name>` in your own terminal ([getting a token](../02-access.md#getting-a-token)).
+- The session refuses the admin MCP's destructive tools and the matching `agent-bus` commands, `token` among them.
+- These rules cover the bus tools only. The link is a seat belt against a mistaken or steered removal, not a boundary: the session otherwise has your own access on the host.
 
 ## The panel
 
@@ -94,14 +97,14 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 | Checking status or reloading the thread | Nothing |
 
 - When the lease lapses, the session and its terminal are stopped. A question still in flight is marked interrupted.
-- Signing out of the Web Face stops the session at once.
+- Signing out of the Web Face asks the runner to stop the session, once, waiting two seconds. A runner that does not answer keeps the session until the lease lapses.
 
 ## For the operator
 
 ### How a session is started
 
 - The person's own user-account runner starts it, as that person. A system runner never does, and root never does.
-- The runner starts the bundled launcher `ab-claude` in tmux, in the person's home directory.
+- The runner starts the bundled launcher in tmux, in the person's home directory: `agent-bus-ts launcher claude` from its own installation, or the checked `bun` with `launcher.ts` when it runs from a source checkout. It never runs an `ab-*` script.
 - The session gets the person's own bus socket and nothing of the runner's: no runner credential and no `AGENT_BUS_*` setting is passed on.
 - Each start has a tmux socket of its own in the person's private runtime directory. `agent-bus cli` attaches only to the socket the runner recorded for the current start.
 - A start never takes over a session that is still running. **Start again** ends the old one first.
@@ -110,7 +113,9 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 |---|---|---|
 | Private directory | `/run/user/<uid>/agent-bus-ask-ai/` | `agent-bus-ask-ai/` in the login's private temporary directory |
 | tmux | `/usr/bin/tmux` | The first safe one on the runner's `PATH`, then Homebrew, MacPorts and the system directories |
-| `PATH` the session starts with | `/usr/bin:/bin` | `/usr/bin:/bin:/usr/sbin:/sbin` |
+| `PATH` the launcher starts with | `/usr/bin:/bin` | `/usr/bin:/bin:/usr/sbin:/sbin` |
+
+Claude Code's own `PATH` is that one with the directory of the checked `agent-bus` CLI in front.
 
 ### Programs must be safe to run
 
@@ -142,7 +147,7 @@ A refusal names the program and the first unsafe path:
 | `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run, for the launcher, Claude Code, tmux, the `agent-bus` CLI and the runner's own installation |
 | `Ask AI requires the Linux login's private runtime directory at /run/user/<uid>.` | The directory exists while that person has a login session or lingering enabled (`loginctl enable-linger`). A second form names a directory another login owns |
 | `Ask AI requires your private macOS temporary directory, and it is not usable: …` | Run the runner in the person's desktop login. `agent-bus cli` reports the same |
-| `Ask AI requires tmux, and none is installed. …` | Install tmux; on a Mac, `brew install tmux` |
+| `Ask AI requires tmux, and none is installed. …` | macOS only: `brew install tmux`. On Linux a missing `/usr/bin/tmux` is an `Ask AI refuses tmux: …` |
 | ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then reopen Ask AI.`` | Run `ab-claude` as the person and finish its sign-in |
 | `Claude's sign-in check did not answer in <time>; try again.` | Open Ask AI again. If it repeats, run `ab-claude` in a terminal to see what it waits on |
 | `Your Claude Code session did not connect to Ask AI. Run ab-claude once in a terminal to see why.` | Run `ab-claude` as the person. The usual cause is a channel policy that does not allow the plugin |
