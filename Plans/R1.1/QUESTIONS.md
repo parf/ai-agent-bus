@@ -20,13 +20,17 @@ T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab
 
 <a id="Q450"></a>
 
-- ❓ Q450 Whether a change still needs the person's click in the Web Face
+- ✅ Q450 Whether a change still needs the person's click in the Web Face
   - Context: today a session can only propose; the Web Face executes after one click. With full access the session can run `agent-bus manage` itself, so the click cannot be enforced, only offered
   - Settled by: the owner
   - ( ) Keep the confirm for destructive changes made through the admin tools: the session proposes, the person clicks. Cost to "configure stuff": one click per destructive change; the session can still bypass it through the CLI 🌟
   - ( ) Keep the confirm for every change, as S3.1 does today. Cost: a click per change, same bypass ⭐
   - ( ) Drop it: the session makes changes directly. Cost: none; nothing shows the person a destructive change before it happens
   > 💡👾 Keep it for destructive changes (`#ab-dir` leans to keep). It is a seat belt against a mistaken or steered deactivate or remove, not a boundary, and the plan should say so in the docs.
+  >
+  > 💬 👤parf (in chat, 2026-12-03) "ok - show url - click here - and do it yourself"
+  >
+  > 💬👾 → a destructive change gets a clickable link to its Web Face page, where the person confirms; Ask AI does every other change itself. The proposal card goes.
 
 <a id="Q451"></a>
 
