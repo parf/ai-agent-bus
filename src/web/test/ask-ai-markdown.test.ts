@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { askAIMarkdown, type AskAIBlock, type AskAIInline } from "../client/ask-ai-markdown.ts";
 
 function inlines(blocks: AskAIBlock[]): AskAIInline[] {
@@ -36,4 +36,28 @@ test("headings, bold, lists, code and face-relative links render, and a face pag
   expect(blocks[2]).toMatchObject({ ordered: false, items: [["one"], [{ kind: "em", parts: ["two"] }]] });
   expect(blocks[3]).toMatchObject({ ordered: true, items: [["first"], ["second"]] });
   expect(links("Remove it at [the danger page](/record-danger?name=%23mail) or /agents.")).toEqual(["/record-danger?name=%23mail", "/agents"]);
+});
+
+test("inline matching stays bounded even for a line as long as a whole answer", () => {
+  const long = "x".repeat(15_920) + " **literal**";
+  const matchAll = RegExp.prototype[Symbol.matchAll];
+  const lengths: number[] = [];
+  const calls = spyOn(RegExp.prototype, Symbol.matchAll).mockImplementation(function (this: RegExp, text: string) {
+    lengths.push(text.length);
+    return matchAll.call(this, text);
+  });
+  let heading: AskAIBlock[];
+  let paragraph: AskAIBlock[];
+  try {
+    heading = askAIMarkdown(`## ${long} ###  `);
+    paragraph = askAIMarkdown(`${long}\n**short**\n/agents`);
+  } finally {
+    calls.mockRestore();
+  }
+  expect(lengths.length).toBeGreaterThan(0);
+  expect(Math.max(...lengths)).toBeLessThanOrEqual(1024);
+  expect(heading).toEqual([{ kind: "heading", level: 2, parts: [long] }]);
+  expect(paragraph).toEqual([{ kind: "paragraph", parts: [
+    long, "\n", { kind: "strong", parts: ["short"] }, "\n", { kind: "link", href: "/agents", parts: ["/agents"] },
+  ] }]);
 });

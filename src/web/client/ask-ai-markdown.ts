@@ -4,7 +4,7 @@
 // the text it is. A link becomes an anchor only for a face-relative path, the
 // same rule as a bare path in the text (ask-ai-links.ts); any other target,
 // such as https:, //host, javascript: or data:, stays text.
-import { askAILinkParts } from "./ask-ai-links.ts";
+import { askAILinkParts, FACE_HREF } from "./ask-ai-links.ts";
 
 export type AskAIInline =
   | string
@@ -18,7 +18,9 @@ export type AskAIBlock =
   | { kind: "list"; ordered: boolean; items: AskAIInline[][] }
   | { kind: "code"; text: string };
 
-const FACE_HREF = /^\/[a-z][a-z0-9/_-]*(?:\?[^\s<>"'`]*)?$/;
+// Inline patterns can retry within a line. Cap their input and display longer
+// lines verbatim so their cost is bounded even when the delimiters are malformed.
+const INLINE_LIMIT = 1024;
 const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
 function plain(text: string): AskAIInline[] {
@@ -26,6 +28,7 @@ function plain(text: string): AskAIInline[] {
 }
 
 export function askAIInline(text: string): AskAIInline[] {
+  if (text.length > INLINE_LIMIT) return [text];
   const parts: AskAIInline[] = [];
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -47,12 +50,16 @@ export function askAIInline(text: string): AskAIInline[] {
 }
 
 const ITEM = /^\s*(?:([-*+])|\d{1,9}[.)])\s+(.*)$/;
+const HEADING = /^(#{1,6})\s+/;
 
 export function askAIMarkdown(text: string): AskAIBlock[] {
   const blocks: AskAIBlock[] = [];
   let paragraph: string[] = [];
   const flush = () => {
-    if (paragraph.length) blocks.push({ kind: "paragraph", parts: askAIInline(paragraph.join("\n")) });
+    if (paragraph.length) {
+      const parts = paragraph.flatMap((line, i) => i === 0 ? askAIInline(line) : ["\n", ...askAIInline(line)]);
+      blocks.push({ kind: "paragraph", parts });
+    }
     paragraph = [];
   };
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -66,10 +73,13 @@ export function askAIMarkdown(text: string): AskAIBlock[] {
       blocks.push({ kind: "code", text: code.join("\n") });
       continue;
     }
-    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    const heading = HEADING.exec(line);
     if (heading) {
       flush();
-      blocks.push({ kind: "heading", level: heading[1]!.length, parts: askAIInline(heading[2]!) });
+      const title = line.slice(heading[0].length).trimEnd();
+      let end = title.length;
+      while (title[end - 1] === "#") end--;
+      blocks.push({ kind: "heading", level: heading[1]!.length, parts: askAIInline(title.slice(0, end).trimEnd()) });
       continue;
     }
     const item = ITEM.exec(line);
