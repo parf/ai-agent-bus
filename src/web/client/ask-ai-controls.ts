@@ -26,6 +26,12 @@ export function askAITakesQuestions(state: string | undefined): boolean {
   return state === "ready";
 }
 
+// A live update follows the newest message only when the person is already
+// at the bottom of the thread, not while they read further up.
+export function askAIAtNewest(area: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  return area.scrollHeight - area.scrollTop - area.clientHeight <= 8;
+}
+
 export interface AskAILine { who: "You" | "Ask AI" | ""; text: string }
 
 // The thread, oldest first: each question and what came of it. A line marks

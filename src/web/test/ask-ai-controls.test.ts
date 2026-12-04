@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askAIControls, askAIOpensOn, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
+import { askAIAtNewest, askAIControls, askAIOpensOn, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
 test("Start again shows only when the session has failed or stopped; a running one offers Compact alone", () => {
   expect(askAIControls("ready")).toEqual(["compact"]);
@@ -52,4 +52,14 @@ test("the thread runs oldest first, shows Working until the answer, and marks wh
     { who: "You", text: "third" }, { who: "Ask AI", text: "Working…" },
   ]);
   expect(askAIThread([{ ...job("s1", "q", "progress"), preview: "so far" }]).at(-1)).toEqual({ who: "Ask AI", text: "so far\n\nWorking…" });
+});
+
+test("a live update follows the newest message only from the bottom of the thread", () => {
+  expect(askAIAtNewest({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
+  expect(askAIAtNewest({ scrollTop: 595, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
+  // After (i), or scrolled up to read.
+  expect(askAIAtNewest({ scrollTop: 0, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
+  expect(askAIAtNewest({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
+  // A thread shorter than the panel is at its newest.
+  expect(askAIAtNewest({ scrollTop: 0, scrollHeight: 300, clientHeight: 400 })).toBe(true);
 });

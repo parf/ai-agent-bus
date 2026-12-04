@@ -1,5 +1,5 @@
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
-import { askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { askAIAtNewest, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
@@ -84,8 +84,9 @@ export function initAskAI() {
       control.disabled = busy || jobPending();
       control.addEventListener("click", () => void finishProposal(control.dataset.askAiProposalAction!, proposal.id));
     }
+    const follow = !!messages && askAIAtNewest(messages);
     proposalRegion.append(card);
-    toNewest();
+    if (follow) toNewest();
   }
 
   function toNewest() {
@@ -209,8 +210,9 @@ export function initAskAI() {
   function showJobs(updates: AskAIJob[]) {
     const hadPending = jobPending();
     jobs = mergeAskAIJobs(jobs, updates);
+    const follow = !!messages && askAIAtNewest(messages);
     thread?.replaceChildren(...askAIThread(jobs).map(line => message(line.who, line.text)));
-    toNewest();
+    if (follow) toNewest();
     updateButtons();
     if (hadPending && !jobPending() && dialog?.open) observe("status", true);
   }
