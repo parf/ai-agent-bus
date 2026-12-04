@@ -27,7 +27,7 @@ const (
 )
 
 type linuxPrereqHost struct {
-	bin                 string
+	bin, bunLock        string
 	managerDirs         []string
 	uid, gid            int
 	distro, major, arch string
@@ -40,7 +40,8 @@ func systemLinuxPrereqs() linuxPrereqHost {
 	distro, major := linuxDistro()
 	return linuxPrereqHost{
 		bin: filepath.Dir(askai.LinuxTmuxPath), managerDirs: []string{"/usr/bin", "/usr/sbin"},
-		distro: distro, major: major, arch: runtime.GOARCH,
+		bunLock: "/run/agent-bus-setup-bun.lock",
+		distro:  distro, major: major, arch: runtime.GOARCH,
 		checkDir: func(path string, uid int) error { return askai.CheckProgramDir(path, uid, askai.StatProgram) },
 		run:      runLinuxPackageManager, download: downloadLinuxBun,
 	}

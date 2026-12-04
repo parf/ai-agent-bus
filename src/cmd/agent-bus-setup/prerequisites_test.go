@@ -93,7 +93,7 @@ test "$1" = --help`, f.log))
 
 func (f *setupPrereqFixture) linuxPrereq() linuxPrereqHost {
 	return linuxPrereqHost{
-		bin: f.bin, managerDirs: []string{f.bin},
+		bin: f.bin, managerDirs: []string{f.bin}, bunLock: filepath.Join(f.bin, "bun-install.lock"),
 		uid: os.Geteuid(), gid: os.Getegid(),
 		distro: "test", arch: "amd64",
 		checkDir: func(string, int) error { return nil },

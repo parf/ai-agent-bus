@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestLinuxBunArchiveIsVerifiedBeforeUnpack(t *testing.T) {
@@ -53,6 +54,10 @@ func TestLinuxBunArchiveIsVerifiedBeforeUnpack(t *testing.T) {
 				t.Fatal(err)
 			}
 			host.download = func(url string) (io.ReadCloser, error) {
+				info, err := os.Lstat(host.bunLock)
+				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+					t.Fatalf("private Bun lock missing at download: %v, %v", info, err)
+				}
 				if _, err := os.Lstat(stale); !os.IsNotExist(err) {
 					t.Fatalf("stale Bun stage still exists at download: %v", err)
 				}
@@ -210,5 +215,70 @@ func TestLinuxBunStageCleanupKeepsForeignAndNonStagePaths(t *testing.T) {
 		if _, err := os.Lstat(path); err != nil {
 			t.Fatalf("Bun cleanup touched %s: %v", path, err)
 		}
+	}
+}
+
+func TestLinuxBunHeldLockHasBoundedRefusal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bun-install.lock")
+	holder, err := acquireBunLock(path, os.Geteuid(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	refused := make(chan error, 1)
+	go func() {
+		lock, err := acquireBunLock(path, os.Geteuid(), 20*time.Millisecond)
+		if lock != nil {
+			lock.Close()
+		}
+		refused <- err
+	}()
+	select {
+	case err := <-refused:
+		if err == nil || !strings.Contains(err.Error(), "timed out waiting for Bun install lock "+path) {
+			t.Fatalf("a held Bun install lock must give a named timeout: %v", err)
+		}
+	case <-time.After(time.Second):
+		holder.Close()
+		<-refused
+		t.Fatal("a held Bun install lock blocked beyond the refusal deadline")
+	}
+}
+
+func TestLinuxBunLockRefusesUnsafeFiles(t *testing.T) {
+	root := t.TempDir()
+	private := filepath.Join(root, "private")
+	if err := os.WriteFile(private, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(private, link); err != nil {
+		t.Fatal(err)
+	}
+	readable := filepath.Join(root, "readable")
+	if err := os.WriteFile(readable, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(readable, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path   string
+		owner  int
+		reason string
+	}{
+		{link, os.Geteuid(), "open Bun install lock"},
+		{readable, os.Geteuid(), "private 0600 regular file"},
+		{private, os.Geteuid() + 1, "private 0600 regular file"},
+	} {
+		t.Run(filepath.Base(tc.path), func(t *testing.T) {
+			lock, err := acquireBunLock(tc.path, tc.owner, 0)
+			if lock != nil {
+				lock.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("unsafe Bun lock accepted or misdiagnosed at %s: %v", tc.path, err)
+			}
+		})
 	}
 }

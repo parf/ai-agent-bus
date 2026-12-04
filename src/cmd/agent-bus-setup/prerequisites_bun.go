@@ -26,6 +26,7 @@ const bunStagePrefix = ".agent-bus-bun-"
 const (
 	bunDownloadLimit = 80 << 20
 	bunBinaryLimit   = 256 << 20
+	bunLockWait      = 30 * time.Second
 )
 
 type bunAsset struct {
@@ -120,16 +121,16 @@ func (h linuxPrereqHost) installLinuxBun(asset bunAsset, dst string) error {
 	if err := h.checkDir(parent, h.uid); err != nil {
 		return err
 	}
-	// Serialize installs in this directory so cleanup cannot remove another
-	// setup process's in-progress stage.
-	guard, err := os.Open(parent)
+	// Serialize cleanup and publication with other Bun installs. Keep the
+	// private lock file in place so waiters and later installs use one inode.
+	if err := h.checkDir(filepath.Dir(h.bunLock), h.uid); err != nil {
+		return err
+	}
+	guard, err := acquireBunLock(h.bunLock, h.uid, bunLockWait)
 	if err != nil {
 		return err
 	}
 	defer guard.Close()
-	if err := unix.Flock(int(guard.Fd()), unix.LOCK_EX); err != nil {
-		return fmt.Errorf("lock Bun install directory %s: %w", parent, err)
-	}
 	if err := removeStaleBunStages(parent, h.uid); err != nil {
 		return err
 	}
@@ -174,6 +175,41 @@ func (h linuxPrereqHost) installLinuxBun(asset bunAsset, dst string) error {
 		return fmt.Errorf("install Bun at %s: %w", dst, err)
 	}
 	return nil
+}
+
+func acquireBunLock(path string, owner int, wait time.Duration) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open Bun install lock %s: %w", path, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("check Bun install lock %s: %w", path, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || int(stat.Uid) != owner || stat.Nlink != 1 {
+		file.Close()
+		return nil, fmt.Errorf("Bun install lock %s must be a private 0600 regular file owned by uid %d with one link", path, owner)
+	}
+
+	deadline := time.Now().Add(wait)
+	for {
+		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return file, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			file.Close()
+			return nil, fmt.Errorf("acquire Bun install lock %s: %w", path, err)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			file.Close()
+			return nil, fmt.Errorf("timed out waiting for Bun install lock %s", path)
+		}
+		time.Sleep(min(100*time.Millisecond, remaining))
+	}
 }
 
 func removeStaleBunStages(parent string, owner int) error {
