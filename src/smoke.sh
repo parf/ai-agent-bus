@@ -3920,18 +3920,33 @@ mcp_names() {
       ab "$OWNER" register "#$name@srv1" --kind agent --allow '*' >/dev/null || exit 1
     done
 }
+mcp_rpc_run() {
+    local name=$1 out rc
+    shift
+    local -a face_fixture_env=()
+    [ -z "${SMOKE_CLIENT_FIXTURE:-}" ] || face_fixture_env=("AB_CLIENT_FIXTURE=$SMOKE_CLIENT_FIXTURE")
+    out=$(cd mcp && timeout 60 env ${face_fixture_env[@]+"${face_fixture_env[@]}"} bun test "$@" 2>&1)
+    rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "$name" "$rc"
+}
 mcp_rpc_body() {
+    local out rc
     out=$(cd mcp && timeout 30 bun run typecheck 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "MCP standalone typecheck" "$rc"
-    # The shared JSON-RPC plumbing, driven directly: the harnesses below only
-    # ever have one request in flight and never split a line across chunks, so
-    # they leave most of rpc.ts unwatched (mcp/rpc.test.ts says why).
-    face_fixture_env=(); [ -z "${SMOKE_CLIENT_FIXTURE:-}" ] || face_fixture_env=("AB_CLIENT_FIXTURE=$SMOKE_CLIENT_FIXTURE")   # one argv word, spaces kept
-    out=$(cd mcp && timeout 60 env ${face_fixture_env[@]+"${face_fixture_env[@]}"} bun test ../launchers/restart.test.ts ../launchers/no-bus-restart.test.ts ../launchers/sessions.test.ts ../launchers/plugin-steps.test.ts rpc.test.ts ask-ai-channel.test.ts person.test.ts ask-ai-bridge.test.ts ask-ai-native-turns.test.ts messages.test.ts catalogue.test.ts ../launchers/local.test.ts ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts face.test.ts resources.test.ts ../launchers/held.test.ts ../launchers/ask-ai.test.ts ../launchers/review-settings.test.ts ../launchers/smoke-rows.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts inbox.test.ts tags.test.ts tool-access.test.ts version.test.ts session-image.test.ts admin-mcp.test.ts 2>&1)
-    rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "rpc unit tests" $rc
+    mcp_rpc_run "rpc unit tests" \
+        ../launchers/restart.test.ts ../launchers/no-bus-restart.test.ts ../launchers/sessions.test.ts \
+        ../launchers/plugin-steps.test.ts rpc.test.ts ask-ai-channel.test.ts person.test.ts ask-ai-bridge.test.ts \
+        ask-ai-native-turns.test.ts messages.test.ts catalogue.test.ts ../launchers/local.test.ts \
+        ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts \
+        adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts \
+        face.test.ts resources.test.ts ../launchers/held.test.ts ../launchers/review-settings.test.ts \
+        ../launchers/smoke-rows.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts \
+        inbox.test.ts tags.test.ts tool-access.test.ts version.test.ts session-image.test.ts admin-mcp.test.ts
+    # The real-launcher fixtures have their own deadline so a busy gate can
+    # finish the other RPC checks even when starting those processes is slow.
+    mcp_rpc_run "Ask AI launcher tests" ../launchers/ask-ai.test.ts
 }
 mcp_smoke_body() {
     mcp_names

@@ -1348,9 +1348,5 @@
       }
     ]
   },
-  "quarantine": {
-    "mcp_rpc": {
-      "rpc unit tests": "J198"
-    }
-  }
+  "quarantine": {}
 }
