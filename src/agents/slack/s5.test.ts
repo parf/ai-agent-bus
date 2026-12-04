@@ -243,12 +243,14 @@ t("shared subscriptions refuse a pubsub target rather than silently fan out", as
 t("the same event_id on a new connection is forwarded once, and every envelope is acked", async () => {
   const id = await addSub(`C1 ${target}`);
   const before = acks.length;
-  push(msg({ text: "once" }), "EvSame");
+  // Slack resends the same message, the same ts, under the same event_id.
+  const same = msg({ text: "once" });
+  push(same, "EvSame");
   for (let i = 0; i < 40 && acks.length < before + 1; i++) await Bun.sleep(25); // acked before the drop
   const was = upgrades;
   for (const ws of sockets) ws.close(); // the agent reconnects
   for (let i = 0; i < 100 && upgrades === was; i++) await Bun.sleep(50);
-  push(msg({ text: "once" }), "EvSame");
+  push(same, "EvSame");
   const got = await drain(target, 1500, 1);
   expect(got.map(m => JSON.parse(m.body).text)).toEqual(["once"]);
   for (let i = 0; i < 40 && acks.length < before + 2; i++) await Bun.sleep(25);
