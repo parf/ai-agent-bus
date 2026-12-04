@@ -60,7 +60,7 @@ test("person mode speaks only on the account's own socket, through no link, in a
   for (const addr of ["/run/agent-bus/bus.sock", "/run/agent-bus/user-bob.sock", "http://127.0.0.1:1", "user-alice.sock", join(scratch, "user-alice.sock"), own + "/"]) {
     expect(personSocketRefusal(addr, "alice", xdg), addr).toContain("only on the account's own socket");
   }
-  expect(personSocketRefusal(own, "alice", undefined)).toContain("only on the account's own socket, /run/agent-bus/user-alice.sock");
+  expect(personSocketRefusal(own, "alice", undefined)).toContain(`only on the account's own socket, ${process.platform === "darwin" ? macSocketDir : "/run/agent-bus"}/user-alice.sock`);
   // The canonical path through a link to a real socket.
   const linked = mkdtempSync(join(scratch, "l-"));
   cleanup.push(() => rmSync(linked, { recursive: true, force: true }));
