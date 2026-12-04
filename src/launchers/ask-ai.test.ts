@@ -889,9 +889,9 @@ test("no secret of the runtime's environment reaches the client face of any runt
     const dump = join(dir, "face");
     writeFileSync(dump, `#!/bin/sh\n/usr/bin/env > "$1"\n`, { mode: 0o755 });
     const allowed = { HOME: dir, PATH: "/usr/bin:/bin", USER: "alice", LOGNAME: "alice", XDG_RUNTIME_DIR: "/run/user/1", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock" };
-    const canaries = { OPENAI_API_KEY: "canary-1", ANTHROPIC_API_KEY: "canary-2", CLAUDE_CODE_MESSAGING_TOKEN: "canary-3", FOO_TOKEN: "canary-4",
-      AGENT_BUS_TOKEN: "canary-5", AGENT_BUS_ADMIN_TOKEN: "canary-6", AGENT_BUS_SESSION_FILE: "canary-7", OPENCODE_SERVER_PASSWORD: "canary-8",
-      AGENT_BUS_CODEX_AUTH_TOKEN: "canary-9", AGENT_BUS_PUSH: "canary-on", OPENCODE_CONFIG_CONTENT: '{"canary":10}', CLAUDE_CODE_SESSION_ID: "canary-11",
+    const canaries = { OPENAI_API_KEY: "canary-01", ANTHROPIC_API_KEY: "canary-02", CLAUDE_CODE_MESSAGING_TOKEN: "canary-03", FOO_TOKEN: "canary-04",
+      AGENT_BUS_TOKEN: "canary-05", AGENT_BUS_ADMIN_TOKEN: "canary-06", AGENT_BUS_SESSION_FILE: "canary-07", OPENCODE_SERVER_PASSWORD: "canary-08",
+      AGENT_BUS_CODEX_AUTH_TOKEN: "canary-09", AGENT_BUS_PUSH: "canary-on", OPENCODE_CONFIG_CONTENT: '{"canary":10}', CLAUDE_CODE_SESSION_ID: "canary-11",
       // Free-form values ride nowhere: not inherited, so not in the arguments either.
       TMPDIR: "/tmp/canary-12", LANG: "canary-13", LC_ALL: "canary-14", LC_CTYPE: "canary-15" };
     const parent = { ...allowed, ...canaries };
