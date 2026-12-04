@@ -117,31 +117,69 @@ export function askAIClaudeAdminConfig(): string {
 /** Only Claude gets the admin MCP: Codex and OpenCode sessions still take bus delivery into the same thread. */
 export const askAIAdminRuntime = (runtime: string) => runtime === "claude";
 
-/** The installed admin MCP unit, whose User= is the only account allowed to hold its port. */
-export const ASK_AI_ADMIN_UNIT = "/etc/systemd/system/agent-bus-admin-mcp.service";
+/** The admin MCP's unit, whose effective User= is the only account allowed to hold its port. */
+export const ASK_AI_ADMIN_UNIT = "agent-bus-admin-mcp.service";
+
+/** How the listener check learns the unit's account and that account's uid. */
+export type AskAIListenerSources = {
+  user?: () => string | undefined; // the unit's effective User=, drop-ins included
+  uid?: (user: string) => string | undefined; // through NSS
+  tcp?: string; tcp6?: string;
+};
+
+const systemdUser = () => {
+  const r = spawnSync("/usr/bin/systemctl", ["show", "-p", "User", "--value", ASK_AI_ADMIN_UNIT], { encoding: "utf8", timeout: 3000 });
+  return r.status === 0 ? r.stdout.trim() || undefined : undefined;
+};
+const nssUid = (user: string) => {
+  const r = spawnSync("/usr/bin/getent", ["passwd", user], { encoding: "utf8", timeout: 3000 });
+  return r.status === 0 ? r.stdout.split(":")[2] : undefined;
+};
 
 /**
- * Who listens on the admin MCP's loopback port, against the account its unit
- * names: the bearer goes to plain HTTP, so another local account holding the
- * port would collect the person's token. Linux only; anything unknown refuses.
- * The window between this check and Claude's connect is accepted for now.
+ * Who listens on the admin MCP's loopback port, 127.0.0.1 or ::1, against
+ * the account its unit runs as: the bearer goes to plain HTTP, so another
+ * local account holding the port would collect the person's token. Linux
+ * only; anything unknown or mixed refuses. Checked once per launch: a
+ * listener that changes after Claude connects is not seen.
  */
-export function askAIAdminListener(files: { unit?: string; passwd?: string; tcp?: string } = {}, platform = process.platform): string | undefined {
+export function askAIAdminListener(sources: AskAIListenerSources = {}, platform = process.platform): string | undefined {
   if (platform !== "linux") return "the admin MCP's listener owner is checked only on Linux";
-  const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return undefined; } };
-  const unit = read(files.unit ?? ASK_AI_ADMIN_UNIT);
-  const user = unit?.match(/^User=(\S+)$/m)?.[1];
-  if (!user) return `no User= in ${files.unit ?? ASK_AI_ADMIN_UNIT}`;
-  const row = read(files.passwd ?? "/etc/passwd")?.split("\n").find(l => l.startsWith(user + ":"));
-  const uid = row?.split(":")[2];
+  const user = (sources.user ?? systemdUser)();
+  if (!user) return `no User= for ${ASK_AI_ADMIN_UNIT}`;
+  const uid = (sources.uid ?? nssUid)(user);
   if (!uid || !/^\d+$/.test(uid)) return `no account ${user}`;
-  const port = new URL(ASK_AI_ADMIN_URL).port;
-  const local = "0100007F:" + Number(port).toString(16).toUpperCase().padStart(4, "0");
-  const owners = new Set((read(files.tcp ?? "/proc/net/tcp") ?? "").split("\n").slice(1)
-    .map(l => l.trim().split(/\s+/)).filter(f => f[1] === local && f[3] === "0A").map(f => f[7]));
-  if (owners.size === 0) return `nothing listens on 127.0.0.1:${port}`;
-  if (owners.size > 1 || !owners.has(uid)) return `127.0.0.1:${port} is not held by ${user} alone`;
+  const port = Number(new URL(ASK_AI_ADMIN_URL).port).toString(16).toUpperCase().padStart(4, "0");
+  const rows = (path: string, local: string) => {
+    let text = "";
+    try { text = readFileSync(path, "utf8"); } catch { /* no such table: no rows */ }
+    return text.split("\n").slice(1).map(l => l.trim().split(/\s+/)).filter(f => f[1] === `${local}:${port}` && f[3] === "0A").map(f => f[7]);
+  };
+  const owners = new Set([
+    ...rows(sources.tcp ?? "/proc/net/tcp", "0100007F"),
+    ...rows(sources.tcp6 ?? "/proc/net/tcp6", "00000000000000000000000001000000"),
+  ]);
+  const at = new URL(ASK_AI_ADMIN_URL).port;
+  if (owners.size === 0) return `nothing listens on 127.0.0.1:${at} or [::1]:${at}`;
+  if (owners.size > 1 || !owners.has(uid)) return `the admin MCP's port ${at} is not held by ${user} alone`;
   return undefined;
+}
+
+/** Claude reaches the admin MCP on loopback, never through a proxy the person set. */
+export function askAIAdminNoProxy(env: NodeJS.ProcessEnv): Record<string, string> {
+  const list = (env.NO_PROXY || env.no_proxy || "").split(",").map(s => s.trim()).filter(Boolean);
+  const value = [...new Set([...list, "127.0.0.1", "localhost", "::1"])].join(",");
+  return { NO_PROXY: value, no_proxy: value };
+}
+
+/**
+ * The agent-bus CLI the runner resolved and checked beside itself (ASK_AI_CLI):
+ * the launch's fixed PATH has none, so it is run by this path, and its
+ * directory leads the session's PATH so the instructions' command finds it.
+ */
+export function askAICLI(env: NodeJS.ProcessEnv): string | undefined {
+  const cli = env.ASK_AI_CLI;
+  return cli && isAbsolute(cli) && normalize(cli) === cli ? cli : undefined;
 }
 
 /**
@@ -150,10 +188,11 @@ export function askAIAdminListener(files: { unit?: string; passwd?: string; tcp?
  * returns the existing one. Undefined when the bus refuses or is silent.
  */
 export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefined): string | undefined {
-  if (!addr) return undefined;
+  const cli = askAICLI(env);
+  if (!addr || !cli) return undefined;
   const clean: NodeJS.ProcessEnv = { ...env, AGENT_BUS_ADDR: addr };
   delete clean.AGENT_BUS_TOKEN; delete clean.AGENT_BUS_SESSION_FILE; delete clean.AGENT_BUS_NAME;
-  const r = spawnSync("agent-bus", ["token"], { env: clean, encoding: "utf8", timeout: 6000 });
+  const r = spawnSync(cli, ["token"], { env: clean, encoding: "utf8", timeout: 6000 });
   const token = r.status === 0 ? r.stdout.trim() : "";
   return token && !/\s/.test(token) ? token : undefined;
 }
@@ -167,6 +206,7 @@ export function askAIAdminToken(runtime: string, env: NodeJS.ProcessEnv, addr: s
   if (!askAIAdminRuntime(runtime)) return { reason: `${runtime} gets no admin MCP in Ask AI` };
   const refused = listener();
   if (refused) return { reason: refused };
+  if (!askAICLI(env)) return { reason: "the runner handed this launch no agent-bus CLI" };
   const token = askAIPersonToken(env, addr);
   return token ? { token } : { reason: "the bus gave no token for you" };
 }

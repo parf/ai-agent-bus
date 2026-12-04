@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_DENIED, ASK_AI_CLI_READS, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_DENIED, ASK_AI_CLI_READS, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -195,7 +195,7 @@ if (args[0] === "plugin") {
   else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
   process.exit(0);
 }
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_") || k === "CLAUDE_CONFIG_DIR"));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_") || k === "CLAUDE_CONFIG_DIR" || k === "PATH"));
 writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args, env }));
 if (!process.env.TEST_START_CHANNEL) process.exit(0);
 const root = ${JSON.stringify(root)};
@@ -232,7 +232,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined) {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
-  if (bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
+  if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus" });
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
@@ -263,6 +263,8 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(args[args.indexOf("--disallowedTools") + 1]).toBe(askAIClaudeDenied().join(","));
     // The scratch bus gives no token without one, so no admin MCP is attached and none is inherited.
     expect(args).not.toContain("--mcp-config");
+    // The runner's checked CLI leads the session's PATH, for the instructions' person form.
+    expect(env.PATH).toStartWith("/srv/ab/src:");
     expect(env.AGENT_BUS_ADMIN_TOKEN).toBeUndefined();
     expect(env.AGENT_BUS_ASK_AI_BRIDGE).toBe(bridge);
     expect(env.AGENT_BUS_TOKEN).not.toBe(callerToken);
@@ -672,34 +674,50 @@ test("Ask AI fetches the person's token on the account socket with no session id
 [ "$1" = token ] && [ "$AGENT_BUS_ADDR" = /run/acct.sock ] && [ -z "$AGENT_BUS_TOKEN$AGENT_BUS_SESSION_FILE$AGENT_BUS_NAME" ] || exit 1
 echo person-token
 `, { mode: 0o755 });
-    const env = { PATH: dir, AGENT_BUS_TOKEN: "session", AGENT_BUS_SESSION_FILE: "/s", AGENT_BUS_NAME: "#claude/x" };
+    // Run by the runner's path under the launch's fixed PATH, which has no agent-bus of its own.
+    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus"), AGENT_BUS_TOKEN: "session", AGENT_BUS_SESSION_FILE: "/s", AGENT_BUS_NAME: "#claude/x" };
     expect(askAIPersonToken(env, "/run/acct.sock")).toBe("person-token");
+    expect(askAIPersonToken({ ...env, ASK_AI_CLI: undefined, PATH: dir }, "/run/acct.sock")).toBeUndefined();
+    expect(askAIPersonToken({ ...env, ASK_AI_CLI: "agent-bus" }, "/run/acct.sock")).toBeUndefined();
     expect(askAIPersonToken(env, "/run/other.sock")).toBeUndefined();
     expect(askAIPersonToken(env, undefined)).toBeUndefined();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Ask AI attaches the admin MCP only while the unit's own account alone holds its port", () => {
+test("Ask AI attaches the admin MCP only while the unit's effective account alone holds its port, on 127.0.0.1 or ::1", () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "listener-"));
   try {
-    const unit = join(dir, "unit"), passwd = join(dir, "passwd"), tcp = join(dir, "tcp");
-    writeFileSync(unit, "[Service]\nUser=agent-bus-web\nGroup=agent-bus-web\n");
-    writeFileSync(passwd, "root:x:0:0::/root:/bin/sh\nagent-bus-web:x:490:490::/var/lib/agent-bus-web:/sbin/nologin\n");
+    const tcp = join(dir, "tcp"), tcp6 = join(dir, "tcp6");
     const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
     const row = (local: string, st: string, uid: number) => `   0: ${local} 00000000:0000 ${st} 00000000:00000000 00:00000000 00000000   ${uid}        0 1 1 0000000000000000 100 0 0 10 0\n`;
-    const files = { unit, passwd, tcp };
-    writeFileSync(tcp, head + row("0100007F:1A7E", "0A", 490) + row("0100007F:1A7E", "01", 1001));
-    expect(askAIAdminListener(files, "linux")).toBeUndefined();
-    writeFileSync(tcp, head + row("0100007F:1A7E", "0A", 1001));
-    expect(askAIAdminListener(files, "linux")).toBe("127.0.0.1:6782 is not held by agent-bus-web alone");
-    writeFileSync(tcp, head + row("0100007F:1A7E", "0A", 490) + row("0100007F:1A7E", "0A", 1001));
-    expect(askAIAdminListener(files, "linux")).toBe("127.0.0.1:6782 is not held by agent-bus-web alone");
-    writeFileSync(tcp, head + row("0100007F:1A7F", "0A", 490));
-    expect(askAIAdminListener(files, "linux")).toBe("nothing listens on 127.0.0.1:6782");
-    expect(askAIAdminListener({ ...files, unit: join(dir, "none") }, "linux")).toStartWith("no User= in ");
-    expect(askAIAdminListener(files, "darwin")).toBe("the admin MCP's listener owner is checked only on Linux");
+    const v4 = "0100007F:1A7E", v6 = "00000000000000000000000001000000:1A7E";
+    // The unit's effective User= (systemctl show, drop-ins included) and its uid through NSS.
+    const accounts: Record<string, string> = { "agent-bus-web": "490", other: "1001" };
+    const sources = (user: string | null) => ({ user: () => user ?? undefined, uid: (u: string) => accounts[u], tcp, tcp6 });
+    const check = (v4rows: string, v6rows: string, user: string | null = "agent-bus-web") => {
+      writeFileSync(tcp, head + v4rows); writeFileSync(tcp6, head + v6rows);
+      return askAIAdminListener(sources(user), "linux");
+    };
+    expect(check(row(v4, "0A", 490) + row(v4, "01", 1001), "")).toBeUndefined();
+    expect(check("", row(v6, "0A", 490))).toBeUndefined();
+    expect(check(row(v4, "0A", 490), row(v6, "0A", 490))).toBeUndefined();
+    expect(check(row(v4, "0A", 1001), "")).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check("", row(v6, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check(row(v4, "0A", 490), row(v6, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check(row("0100007F:1A7F", "0A", 490), "")).toBe("nothing listens on 127.0.0.1:6782 or [::1]:6782");
+    // A drop-in that runs the unit as another account moves the check to it.
+    expect(check(row(v4, "0A", 490), "", "other")).toBe("the admin MCP's port 6782 is not held by other alone");
+    expect(check(row(v4, "0A", 490), "", null)).toBe("no User= for agent-bus-admin-mcp.service");
+    expect(check(row(v4, "0A", 490), "", "nobody-here")).toBe("no account nobody-here");
+    expect(askAIAdminListener(sources("agent-bus-web"), "darwin")).toBe("the admin MCP's listener owner is checked only on Linux");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Claude's admin MCP bypasses any proxy the person set, keeping their own exceptions", () => {
+  expect(askAIAdminNoProxy({ HTTP_PROXY: "http://proxy:3128", NO_PROXY: "corp.example" }))
+    .toEqual({ NO_PROXY: "corp.example,127.0.0.1,localhost,::1", no_proxy: "corp.example,127.0.0.1,localhost,::1" });
+  expect(askAIAdminNoProxy({})).toEqual({ NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
 });
 
 test("Ask AI fetches no token when the listener check refuses, and none for Codex or OpenCode", () => {
@@ -708,7 +726,8 @@ test("Ask AI fetches no token when the listener check refuses, and none for Code
   try {
     const fetched = join(dir, "fetched");
     writeFileSync(join(dir, "agent-bus"), `#!/bin/sh\ntouch ${fetched}\necho person-token\n`, { mode: 0o755 });
-    const env = { PATH: dir };
+    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus") };
+    expect(askAIAdminToken("claude", { PATH: dir }, "/run/acct.sock", () => undefined)).toEqual({ reason: "the runner handed this launch no agent-bus CLI" });
     expect(askAIAdminToken("claude", env, "/run/acct.sock", () => "127.0.0.1:6782 is not held by agent-bus-web alone"))
       .toEqual({ reason: "127.0.0.1:6782 is not held by agent-bus-web alone" });
     expect(existsSync(fetched)).toBe(false);
