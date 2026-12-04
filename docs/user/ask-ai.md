@@ -45,19 +45,31 @@ Ask AI runs as you. It is not a sandbox.
 
 ### Changes it makes, and changes it hands back
 
+Ask AI is your own Claude Code, with all your tools and your own permission mode. The session refuses four things.
+
 | You ask for | Ask AI |
 |---|---|
 | A look: agents, logs, status, why something failed | Answers from your live view |
-| A change: register an agent, edit a record, configure an agent | Makes it without asking, and says what it did |
+| A change: register an agent, edit a record, configure an agent | Makes it, and says what it did |
 | A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
-| A token, new or rotated, or a mount removal | Answers with the command for your own terminal |
+| A message: `call`, `send`, `reply`, `publish`, or a schedule that sends one | Answers with the exact `agent-bus` command for your own terminal |
+| A token, new or rotated, a Secret's value, or a mount removal | Answers with the command for your own terminal |
 
-- The admin MCP's reads and non-destructive changes run without asking.
-- So does `agent-bus`, run as you, for every command but the destructive ones, `manage` and `token`. This holds on macOS too. What `manage` would change, Ask AI changes through the admin MCP.
-- A command joined to another, or with a nested `$(…)`, still asks: Claude Code asks your permission in the terminal, so answer it from `agent-bus cli`.
-- It registers as you, so a registration returns no token, and it issues none: for an agent's token it gives you `agent-bus token <name>` to run in your own terminal ([getting a token](../02-access.md#getting-a-token)).
-- The session refuses the admin MCP's destructive tools and its credential issue, and the matching `agent-bus` commands, `token` and `manage` among them, however the command is spelled.
-- These rules cover the bus tools only. The link is a seat belt against a mistaken or steered removal, not a boundary: the session otherwise has your own access on the host.
+What the session refuses:
+
+- **Destructive actions:** the admin MCP's destructive tools, and `agent-bus` `unregister`, `stop`, `manage`, `release`, `kv delete`, `kv json`, `bigfile rm` and `schedule delete`.
+- **Messages:** `agent-bus` `call`, `send`, `reply`, `publish`, and `schedule` `add`, `in`, `at`, `edit`, `enable` and `run`. A message can make your own runner stop or delete an agent.
+- **Credentials:** the admin MCP's credential issue, and `agent-bus` `token`, `secret` and `enrol`. A registration returns no token, since it registers as you; for an agent's token it gives you `agent-bus token <name>` ([getting a token](../02-access.md#getting-a-token)).
+- **Another bus:** an `agent-bus` command that starts with `--addr`.
+
+What that leaves:
+
+- The admin MCP's other tools, and the other `agent-bus` commands run as you, are approved in advance.
+- Everything else follows your own Claude Code settings. In auto mode, anything not refused may run without asking you.
+- A permission question shows in the terminal, not in the panel: answer it from `agent-bus cli`.
+- The refusals are a seat belt against a mistaken or steered action, not a boundary: the session has your own access on the host.
+
+It reads the AgentBus documentation installed with a source checkout, or else the published copy.
 
 ## The panel
 
