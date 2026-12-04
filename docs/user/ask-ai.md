@@ -62,13 +62,14 @@ What the session refuses:
 - **Credentials:** the admin MCP's credential issue, and `agent-bus` `token`, `secret` and `enrol`. A registration returns no token, since it registers as you; for an agent's token it gives you `agent-bus token <name>` ([getting a token](../02-access.md#getting-a-token)).
 - **Another bus:** an `agent-bus` command that starts with `--addr`.
 
+These refusals are guardrails, not a security boundary. They stop Claude Code's own attempts at those `agent-bus` commands and admin MCP tools. The session still runs as you, with your tools and your access, so another program, script or MCP server it uses can do whatever you can, these four things included.
+
 What that leaves:
 
 - The admin MCP's other tools, and the other `agent-bus` commands run as you, are approved in advance.
 - The session runs in auto mode: anything not refused may run without asking you. Your other Claude Code settings, hooks and plugins apply as usual.
 - The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The allow and deny lists also go as launch flags, so a start that cannot write the file keeps them. Auto mode comes only from the file: without it the session uses your own Claude Code permission mode. No permission rule is written to your own Claude Code profile.
 - If Claude Code still asks a permission question, it shows in the terminal, not in the panel: answer it from `agent-bus cli`.
-- The refusals are a seat belt against a mistaken or steered action, not a boundary: the session has your own access on the host.
 
 It reads the AgentBus documentation installed with a source checkout, or else the published copy.
 
