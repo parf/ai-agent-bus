@@ -1,12 +1,21 @@
 import { expect, test } from "bun:test";
-import { askAIAtNewest, askAIControls, askAIKeyInHelp, askAIOpensOn, HELP_POPUP_OPEN, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
+import { askAIAtNewest, askAIControlFields, askAIControls, askAIKeyInHelp, askAIOpensOn, HELP_POPUP_OPEN, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
-test("Start again shows only when the session has failed or stopped; a running one offers Compact alone", () => {
-  expect(askAIControls("ready")).toEqual(["compact"]);
-  expect(askAIControls("ready")).not.toContain("reset");
-  // A stop or a lapse reports the session as failed, with the stop's reason.
-  expect(askAIControls("failed")).toEqual(["reset"]);
-  for (const state of ["starting", "disabled", undefined]) expect(askAIControls(state)).toEqual([]);
+test("the panel offers Start for the first session and Start again for a ready or failed earlier session", () => {
+  expect(askAIControls("failed", false)).toEqual(["open"]);
+  expect(askAIControls("ready", true)).toEqual(["compact", "reset"]);
+  expect(askAIControls("failed", true)).toEqual(["reset"]);
+  for (const state of ["starting", "disabled", undefined]) expect(askAIControls(state, true)).toEqual([]);
+});
+
+test("Start and Start again send only an enabled runtime choice, and an empty selection uses the saved choice", () => {
+  expect(askAIControlFields("open", "claude", ["claude"])).toEqual({ action: "open", runtime: "claude" });
+  expect(askAIControlFields("reset", "opencode", ["claude", "opencode"])).toEqual({ action: "reset", runtime: "opencode" });
+  expect(askAIControlFields("open", "", ["claude"])).toEqual({ action: "open" });
+  expect(askAIControlFields("compact", "claude", ["claude"])).toEqual({ action: "compact" });
+  expect(askAIControlFields("reset", "codex", ["claude"])).toBeUndefined();
+  expect(askAIControlFields("open", "/usr/bin/claude", ["claude"])).toBeUndefined();
+  expect(askAIControlFields("status", "claude", ["claude"])).toBeUndefined();
 });
 
 test("Ctrl+Enter sends, Cmd+Enter too on macOS, and plain Enter stays a newline", () => {

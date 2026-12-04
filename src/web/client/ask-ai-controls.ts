@@ -1,10 +1,18 @@
-// The session controls the panel offers in each state: a ready session takes
-// compaction; a failed or stopped one takes only Start again (Reset), its
-// recovery (the runner retires a session the failed start found running).
-export function askAIControls(state: string | undefined): string[] {
-  if (state === "ready") return ["compact"];
-  if (state === "failed") return ["reset"];
+import { isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runtime.ts";
+
+// Start opens a session. Start again retires the earlier one, including a
+// survivor the runner found after trying to start.
+export function askAIControls(state: string | undefined, hasStarted: boolean): string[] {
+  if (state === "ready") return ["compact", "reset"];
+  if (state === "failed") return [hasStarted ? "reset" : "open"];
   return [];
+}
+
+export function askAIControlFields(action: string, runtime: string, enabled: readonly AskAIRuntime[]): Record<string, string> | undefined {
+  if (action === "compact") return { action };
+  if (action !== "open" && action !== "reset") return undefined;
+  if (runtime === "") return { action };
+  if (isAskAIRuntime(runtime) && enabled.includes(runtime)) return { action, runtime };
 }
 
 // A key in the question box sends it on Ctrl+Enter, or Cmd+Enter on macOS;

@@ -31,7 +31,17 @@ export const AskAIPanel = ({ principal }: { principal: string }) => <dialog id="
   </div>
   <p class="ask-ai-status" data-ask-ai-health hidden></p>
   <p class="ask-ai-status" data-ask-ai-status role="status"></p>
-  <button type="button" class="btn btn-ghost ask-ai-restart" data-ask-ai-control="reset" hidden>Start again</button>
+  <div class="ask-ai-start" data-ask-ai-start hidden>
+    <div class="ask-ai-runtime" data-ask-ai-runtime hidden>
+      <label for="ask-ai-runtime">Runtime</label>
+      <select id="ask-ai-runtime" aria-describedby="ask-ai-runtime-hint">
+        <option value="">Use saved choice (Claude Code by default)</option>
+      </select>
+      <p class="ask-ai-status" id="ask-ai-runtime-hint">For a running session, select Start again to apply your choice.</p>
+    </div>
+    <button type="button" class="btn btn-ghost" data-ask-ai-control="open" hidden>Start</button>
+    <button type="button" class="btn btn-ghost" data-ask-ai-control="reset" hidden>Start again</button>
+  </div>
   <p class="ask-ai-status" data-ask-ai-stream-status role="status" hidden></p>
   <form method="post" action="/ask-ai" data-ask-ai-form>
     <textarea id="ask-ai-prompt" name="prompt" rows="2" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>

@@ -142,6 +142,12 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
   expect(signedIn).toContain("List my agents.");
   expect(signedIn).toContain("Configure Telegram for me.");
   expect(signedIn).toContain('data-ask-ai-status role="status"');
+  expect(signedIn).toContain('<label for="ask-ai-runtime">Runtime</label>');
+  expect(signedIn).toMatch(/<select id="ask-ai-runtime" aria-describedby="ask-ai-runtime-hint">/);
+  expect(signedIn).toContain("For a running session, select Start again to apply your choice.");
+  const chooser = signedIn.match(/<select id="ask-ai-runtime"[^>]*>.*?<\/select>/s)?.[0];
+  expect(chooser).toContain("Use saved choice (Claude Code by default)");
+  expect(chooser?.match(/<option\b/g)).toHaveLength(1); // options arrive from the runner
   expect(sent).toHaveLength(0);
 });
 
@@ -167,7 +173,7 @@ test("the panel is one thread, and its help is the web face's own help popup wit
   expect(panel).toMatch(/<textarea[^>]*disabled/);
   for (const gone of ["Recent questions", "New conversation", "data-ask-ai-audit"]) expect(panel).not.toContain(gone);
   // Start again and Compact start hidden; the session state shows them.
-  for (const control of ["reset", "compact"]) expect(panel).toMatch(new RegExp(`<button[^>]*data-ask-ai-control="${control}"[^>]*hidden`));
+  for (const control of ["open", "reset", "compact"]) expect(panel).toMatch(new RegExp(`<button[^>]*data-ask-ai-control="${control}"[^>]*hidden`));
 });
 
 test("the Ask AI button and Send name their shortcuts", async () => {
@@ -312,6 +318,38 @@ test("session health and controls stay bound to the owner's existing runner", as
     const response = await request("/ask-ai", ALICE, { action: "status" });
     expect(await response.json()).toMatchObject({ state: "ready", runtime });
   }
+});
+
+test("the panel sends the owner's runtime choice and shows the runner's named refusal and enabled list", async () => {
+  runnerReply = { state: "starting", enabled_runtimes: ["claude"] };
+  expect(await (await request("/ask-ai", ALICE, { action: "open", runtime: "claude", owner: "bob" })).json())
+    .toEqual(runnerReply);
+  expect(sent[0]).toMatchObject({ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"open","runtime":"claude"}' });
+
+  runnerReply = { state: "failed", message: "The saved Ask AI runtime is invalid. Choose a runtime again in the Ask AI panel.", enabled_runtimes: ["claude"] };
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual(runnerReply);
+  runnerReply = { state: "starting", enabled_runtimes: ["claude"] };
+  expect(await (await request("/ask-ai", ALICE, { action: "reset", runtime: "claude" })).json()).toEqual(runnerReply);
+  expect(sent[2]).toMatchObject({ to: RUNNER, owner: "alice", body: 'ask-ai {"action":"reset","runtime":"claude"}' });
+});
+
+test("the face forwards only runtime IDs on starts and trusts only valid runtime lists", async () => {
+  for (const form of [
+    { action: "open", runtime: "/usr/bin/claude" },
+    { action: "reset", runtime: "" },
+    { action: "status", runtime: "claude" },
+  ]) {
+    const response = await request("/ask-ai", ALICE, form);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ state: "failed" });
+  }
+  expect(sent).toHaveLength(0);
+  for (const enabled_runtimes of [["claude", "/usr/bin/claude"], ["codex", "codex"], "claude"]) {
+    runnerReply = { state: "ready", enabled_runtimes } as AskAIReply;
+    expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual({ state: "ready" });
+  }
+  runnerReply = { state: "ready", enabled_runtimes: ["claude", "opencode"] };
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual(runnerReply);
 });
 
 test("the Web Face serves numbered job updates and audit as the authenticated owner, without the runner's preview", async () => {

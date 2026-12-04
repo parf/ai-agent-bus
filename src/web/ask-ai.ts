@@ -1,9 +1,10 @@
 import { Refusal, type Ctx } from "./ctx.ts";
 import { json } from "./http.ts";
+import { askAIRuntimes, decodeEnabledRuntimes, isAskAIRuntime, type AskAIRuntime } from "./ask-ai-runtime.ts";
 
 const disabled = "Ask AI is not enabled yet.";
 const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub/channel", "/resource"]);
-const runtimes = new Set(["Claude Code", "Codex", "OpenCode"]);
+const runtimeLabels = new Set<string>(askAIRuntimes.map(({ label }) => label));
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
 const jobStates = new Set(["disabled", "job", "failed"]);
 const historyStates = new Set(["disabled", "jobs", "failed"]);
@@ -23,11 +24,12 @@ export type AskAIJob = {
 };
 
 type RunnerRequest =
-  | { action: "open" | "status" | "reset" | "compact" | "stop" }
+  | { action: "open" | "reset"; runtime?: AskAIRuntime }
+  | { action: "status" | "compact" | "stop" }
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
-type SessionReply = { state: string; message?: string; runtime?: string; login?: string; idle_until?: number; attached?: boolean };
+type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean };
 type JobReply = { job?: AskAIJob; jobs?: AskAIJob[] };
 export type AskAIReply = SessionReply & JobReply;
 type RunnerReply = AskAIReply;
@@ -52,7 +54,17 @@ export async function askAI(ctx: Ctx): Promise<Response> {
   if (!ctx.signedIn) return json(failure("Sign in to use Ask AI."), 401);
   if (!ctx.askAITransport) return json(failure("Ask AI requires HTTPS or a loopback Web Face bind."), 403);
   const action = ctx.f("action");
-  if (action === "open" || action === "status" || action === "reset" || action === "compact") {
+  const choices = ctx.form?.getAll("runtime") ?? [];
+  if (action === "open" || action === "reset") {
+    if (choices.length === 0) return json(await callRunner(ctx, { action }));
+    const [runtime] = choices;
+    if (choices.length !== 1 || !isAskAIRuntime(runtime)) {
+      return json(failure("Unknown Ask AI runtime. Choose a runtime in the Ask AI panel."), 400);
+    }
+    return json(await callRunner(ctx, { action, runtime }));
+  }
+  if (choices.length) return json(failure("Only an Ask AI start or reset takes a runtime choice."), 400);
+  if (action === "status" || action === "compact") {
     return json(await callRunner(ctx, { action }));
   }
   if (action === "jobs") return json(await callRunner(ctx, { action }));
@@ -189,7 +201,8 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     return {
       state: reply.state,
       message: typeof reply.message === "string" ? reply.message : undefined,
-      runtime: typeof reply.runtime === "string" && runtimes.has(reply.runtime) ? reply.runtime : undefined,
+      runtime: typeof reply.runtime === "string" && runtimeLabels.has(reply.runtime) ? reply.runtime : undefined,
+      enabled_runtimes: decodeEnabledRuntimes(reply.enabled_runtimes),
       login: typeof reply.login === "string" ? reply.login : undefined,
       idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
       attached: reply.attached === true ? true : undefined,

@@ -1,6 +1,7 @@
 import { askAIMarkdownNodes } from "./ask-ai-markdown.ts";
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
-import { askAIAtNewest, askAIClock, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { askAIRuntimes, isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runtime.ts";
+import { askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
@@ -46,6 +47,9 @@ export function initAskAI() {
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
   const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");
   const controlButtons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-ask-ai-control]")];
+  const startControls = dialog.querySelector<HTMLElement>("[data-ask-ai-start]");
+  const runtimeControls = dialog.querySelector<HTMLElement>("[data-ask-ai-runtime]");
+  const runtimeChoice = dialog.querySelector<HTMLSelectElement>("#ask-ai-runtime");
   const messages = dialog.querySelector<HTMLElement>("[data-ask-ai-messages]");
   const thread = dialog.querySelector<HTMLElement>("[data-ask-ai-thread]");
   const streamStatus = dialog.querySelector<HTMLElement>("[data-ask-ai-stream-status]");
@@ -63,6 +67,8 @@ export function initAskAI() {
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
   let signingOut = false;
+  let hasStarted = false;
+  let enabledRuntimes: AskAIRuntime[] = [];
 
   function setHealth(reply: Reply) {
     if (!health) return;
@@ -93,21 +99,36 @@ export function initAskAI() {
 
   function showReady(reply: Reply) {
     setHealth(reply);
-    const offered = askAIControls(reply.state);
+    if (reply.enabled_runtimes) showRuntimes(reply.enabled_runtimes);
+    const offered = askAIControls(reply.state, hasStarted);
     for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
+    if (startControls) startControls.hidden = !offered.includes("open") && !offered.includes("reset");
     updateButtons();
     toNewest();
   }
 
-  function observe(action: "open" | "status", quiet = false) {
+  function showRuntimes(enabled: AskAIRuntime[]) {
+    enabledRuntimes = enabled;
+    if (!runtimeControls || !runtimeChoice) return;
+    runtimeControls.hidden = enabled.length === 0;
+    const selected = runtimeChoice.value;
+    runtimeChoice.length = 1;
+    for (const runtime of askAIRuntimes) {
+      if (enabled.includes(runtime.id)) runtimeChoice.add(new Option(runtime.label, runtime.id));
+    }
+    runtimeChoice.value = isAskAIRuntime(selected) && enabled.includes(selected) ? selected : "";
+  }
+
+  function observe(action: "reopen" | "status", quiet = false) {
     if (!form || !status || busy || signingOut) return;
     readiness?.abort();
     readiness = new AbortController();
-    if (action === "open") {
+    if (action === "reopen") {
       showReady({ state: "starting" });
       status.textContent = "Checking your Ask AI session…";
     }
-    void checkReadiness(action, reply => {
+    void checkReadiness(action === "reopen", reply => {
+      if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
         status.textContent = reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…");
@@ -125,7 +146,7 @@ export function initAskAI() {
     exchanges = history.read();
     dialog.showModal();
     showThread();
-    observe("open");
+    observe("reopen");
     if (form) void recoverJobs();
     toNewest(true);
     clock = setInterval(() => {
@@ -193,9 +214,10 @@ export function initAskAI() {
     if (input && input.disabled === asks) {
       input.disabled = !asks;
       // The box takes the focus when it opens for questions, unless the person is elsewhere in the panel's fields.
-      if (asks && dialog?.open && !dialog.querySelector("textarea:focus, input:focus")) input.focus();
+      if (asks && dialog?.open && !dialog.querySelector("textarea:focus, input:focus, select:focus")) input.focus();
     }
     for (const control of controlButtons) control.disabled = disabled || !!current?.attached;
+    if (runtimeChoice) runtimeChoice.disabled = disabled || !!current?.attached;
   }
 
   function setBusy(value: boolean) {
@@ -278,18 +300,33 @@ export function initAskAI() {
   for (const control of controlButtons) {
     control.addEventListener("click", async () => {
       const action = control.dataset.askAiControl!;
-      if (busy || jobPending() || !askAIControls(current?.state).includes(action)) return;
+      if (signingOut || busy || jobPending() || !askAIControls(current?.state, hasStarted).includes(action)) return;
+      const fields = askAIControlFields(action, runtimeChoice?.value ?? "", enabledRuntimes);
+      if (!fields) {
+        status.textContent = "Choose an enabled runtime in the Ask AI panel.";
+        return;
+      }
+      readiness?.abort();
       setBusy(true);
-      status.textContent = action === "reset" ? "Starting again…" : "Requesting compaction…";
+      const starting = action === "open" || action === "reset";
+      status.textContent = starting ? "Starting Ask AI…" : "Requesting compaction…";
       try {
-        const reply = await request({ action });
+        const reply = await request(fields);
+        if (signingOut) return;
         if (reply.state === "failed") {
+          if (reply.enabled_runtimes) showRuntimes(reply.enabled_runtimes);
           status.textContent = reply.message ?? "The session could not apply the request.";
           return;
         }
+        const stillRunning = action === "open" && !!fields.runtime && reply.state === "ready";
+        if (starting && (reply.state === "starting" || reply.state === "ready")) {
+          hasStarted = true;
+          if (runtimeChoice && !stillRunning) runtimeChoice.value = "";
+        }
         showReady(reply);
-        status.textContent = reply.message ?? "Waiting for Ask AI to start…";
-        if (action === "reset" && reply.state === "starting") {
+        status.textContent = stillRunning ? "Select Start again to apply your runtime choice."
+          : reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…");
+        if (starting && reply.state === "starting") {
           setBusy(false);
           if (dialog.open) observe("status");
         }
@@ -357,16 +394,19 @@ export function initAskAI() {
   });
 }
 
-async function checkReadiness(action: "open" | "status", update: (reply: Reply) => void, signal: AbortSignal) {
+async function checkReadiness(renewLive: boolean, update: (reply: Reply) => void, signal: AbortSignal) {
   const deadline = Date.now() + 45_000;
   try {
     while (!signal.aborted) {
-      const reply = await request({ action }, signal);
+      let reply = await request({ action: "status" }, signal);
+      if (signal.aborted) return;
+      // Reopening a ready session renews its lease and carries no new choice.
+      if (renewLive && reply.state === "ready") reply = await request({ action: "open" }, signal);
+      renewLive = false;
       if (signal.aborted) return;
       update(reply);
       if (reply.state !== "starting") return;
       if (Date.now() >= deadline) break;
-      action = "status";
       await new Promise(resolve => setTimeout(resolve, 750));
     }
   } catch {

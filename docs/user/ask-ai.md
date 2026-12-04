@@ -1,15 +1,15 @@
-# Ask AI: your own Claude, one click from the Web Face
+# Ask AI in the Web Face and terminal
 
 📌 **TL;DR:**
 - **Problem:** setting up or fixing the bus means knowing its commands.
-- **Outcome:** you ask in plain words, in the Web Face or a terminal, and your own Claude Code looks, explains and makes the change as you.
-- **Start:** open **Ask AI** in the Web Face, or run `agent-bus cli` on your runner's host ([Start](#start)).
+- **Outcome:** ask in plain words. Your AI runtime looks up information, explains what it finds and acts as you.
+- **Start:** choose a runtime in **Ask AI**, or run `agent-bus cli` on your runner's host ([Start](#start)).
 
 ## Why you'd want it
 
 - 🧭 **You ask, it looks.** "Why is this agent stopped?" gets an answer from a session that reads your live bus.
 - 🔧 **It does the work.** "Configure Telegram for me" ends with the agent configured, not with a list of commands.
-- 🔑 **It is your own AI.** It uses the Claude Code you already installed and the sign-in you already have. There is no second login, and it bills the account you already use.
+- 🔑 **It is your own AI.** It uses the CLI you installed and the runtime account you signed in to. Usage is billed to that runtime account.
 - 🖥️ **One session, two windows.** The Web Face panel and your terminal talk to the same conversation.
 
 ## What you get
@@ -22,8 +22,10 @@
 ## Start
 
 1. Have a [user-account runner](../runner/setup.md#a-persons-user-account-runner) for your login. On a Mac it is the [desktop runner](../runner/setup.md#macos-desktop-runner).
-2. Have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Install Claude Code, the default, as yourself; run `ab-claude` once in a terminal on the runner's host and follow its sign-in. If your runner selects Codex or OpenCode, install and sign in to that CLI instead ([Which CLI it runs](#which-cli-it-runs)).
-3. Open **Ask AI** in the Web Face, or press `a`, and ask. Or attach from a terminal on the runner's host:
+2. Have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Install Claude Code as yourself and sign in by running `ab-claude` once on the runner's host. If you choose another available runtime, install and sign in to that CLI. See [Which CLI it runs](#which-cli-it-runs).
+3. Open **Ask AI** in the Web Face, or press `a`. Choose a **Runtime** and select **Start**. A session you already started opens at its current runtime.
+
+   From a terminal on the runner's host, start with your saved choice or join the live session:
 
    `agent-bus cli`
 
@@ -79,7 +81,9 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | **Include selected page text** | Sends the text you selected on the page with the question |
 | **Compact** | Asks Claude Code to compact the conversation |
 | **Clear history** | Clears this browser's Ask AI thread |
-| **Start again** | Shown after a failed start or a stopped session: ends the old session and starts a fresh one |
+| **Runtime** | Chooses which CLI the next **Start** or **Start again** uses. **Use saved choice** keeps the runner's saved preference |
+| **Start** | Starts a session with the selected runtime |
+| **Start again** | Starts a fresh session and ends the previous one. Finish any question and detach the terminal first |
 
 - The question box stays in place and is disabled until the session is ready.
 - The thread is oldest first. It shows your question as soon as you send it, **Working…** until the answer is ready, then the whole answer. A question that was interrupted shows no partial text.
@@ -94,13 +98,15 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 
 ## Which CLI it runs
 
-Claude Code, unless `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner says `codex` or `opencode`.
-
+- The runner saves your choice for its next start. The panel offers the runtimes enabled on the runner.
+- Changing the selection leaves a live session running at its present runtime. Select **Start again** to apply the choice and start a new conversation.
+- `agent-bus cli` joins the live session on the runner host. If it starts one, it uses your saved choice or Claude Code when you have no saved choice.
 - The runner takes the CLI from `~/.local/bin`, OpenCode also from its installer's `~/.opencode/bin`, then from its own `PATH`.
-- Everything above describes Claude Code. A Codex or OpenCode session runs as you too and runs `agent-bus` as you, never as its own agent, but has no admin MCP and no bus MCP. It holds no bus name, so no agent can message it.
+- **Claude Code** is the default. It uses the [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
+- **Codex** is supported. It runs as you and uses your `agent-bus` CLI. It holds no bus name and has no admin MCP or bus MCP.
+- **OpenCode** starts a session as you and uses your `agent-bus` CLI. It holds no bus name and has no admin MCP or bus MCP.
 - Each Codex or OpenCode start opens a new conversation in your home directory, as Claude Code's does. It never takes over a Codex or OpenCode conversation of your own there. In turn, your own `ab-codex` or `ab-opencode` on the bus never resumes one of Ask AI's; one with no bus configured continues the runtime's own latest conversation, whichever it is.
-- Its rules, including the confirmation before a destructive step, are instructions only: Codex and OpenCode take none of Claude Code's permission rules.
-- Claude Code talks to Ask AI through the bus [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
+- Codex and OpenCode receive the session's rules as instructions, including the request to confirm destructive steps. Claude Code applies its permission rules directly.
 
 ## When the session ends
 
@@ -121,7 +127,8 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 ### How a session is started
 
 - The person's own user-account runner starts it, as that person. A system runner never does, and root never does.
-- The runner starts the bundled launcher in tmux, in the person's home directory: `agent-bus-ts launcher claude` from its own installation, or the checked `bun` with `launcher.ts` when it runs from a source checkout. It never runs an `ab-*` script.
+- The runner reads the person's saved runtime choice each time it starts a session. It starts the bundled launcher in tmux in their home directory, using `agent-bus-ts launcher <runtime>` from its own installation or the checked `bun` with `launcher.ts` in a checkout.
+- `AGENT_BUS_ASK_AI_RUNTIME` has been retired. If you set it before, remove it and restart the user runner once. Changes made in the panel use the next session start and need no runner restart.
 - The session gets the person's own bus socket and nothing of the runner's: no runner credential and no `AGENT_BUS_*` setting is passed on.
 - Each start has a tmux socket of its own in the person's private runtime directory. `agent-bus cli` attaches only to the socket the runner recorded for the current start.
 - A start never takes over a session that is still running. **Start again** ends the old one first.
@@ -157,7 +164,10 @@ A refusal names the program and the first unsafe path:
 | `More than one user-account runner is registered for this account.` | Remove the extra runner record |
 | `Ask AI is available only to this user-account runner's owner.` | Ask from the account that owns the runner |
 | `Ask AI is not available for the login <name>: it needs a login name of …` | Use a login that fits the stated rule |
-| `Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode.` | Clear the setting, or set it to one of those |
+| `AGENT_BUS_ASK_AI_RUNTIME is retired.` | Remove the variable from the runner's environment, then use the panel's **Runtime** chooser |
+| `The saved Ask AI runtime is invalid.` | Choose an available runtime explicitly, then select **Start** or **Start again** to replace the saved choice |
+| `Unknown Ask AI runtime.` or `That Ask AI runtime is unavailable.` | Re-pick an enabled runtime in the panel and start again |
+| `The Ask AI runtime choice could not be saved.` | Check the runner's Ask AI state directory and retry. An open session stays ready |
 | `Install Claude Code (claude) on your user-account runner to use Ask AI.` | Install Claude Code as the person |
 | `Install bun to run the Ask AI launcher from this checkout.` | A runner run from a source checkout needs `bun` for the launcher; install it as the person |
 | `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run, for the launcher, Claude Code, tmux, the `agent-bus` CLI and the runner's own installation |
