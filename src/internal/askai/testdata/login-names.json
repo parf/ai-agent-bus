@@ -1,0 +1,105 @@
+{
+ "_": "Login names a user-account runner and the Ask AI panel accept, per platform: one table for the Go rule (internal/askai) and the Web Face (web/ask-ai.ts)",
+ "names": [
+  {
+   "name": "ann",
+   "linux": true,
+   "darwin": true
+  },
+  {
+   "name": "first.last",
+   "linux": false,
+   "darwin": true
+  },
+  {
+   "name": "a",
+   "linux": true,
+   "darwin": true
+  },
+  {
+   "name": "a_b-c9",
+   "linux": true,
+   "darwin": true
+  },
+  {
+   "name": "abbbbbbbbbbbbbbbbbbbbb",
+   "linux": true,
+   "darwin": true
+  },
+  {
+   "name": "abbbbbbbbbbbbbbbbbbbbbb",
+   "linux": false,
+   "darwin": true
+  },
+  {
+   "name": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "linux": false,
+   "darwin": true
+  },
+  {
+   "name": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "Ann",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "1ann",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": ".ann",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "_ann",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "ann@here",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "ann+x",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "ann bob",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "ann.",
+   "linux": false,
+   "darwin": true
+  },
+  {
+   "name": "a..b",
+   "linux": false,
+   "darwin": true
+  },
+  {
+   "name": "ann/x",
+   "linux": false,
+   "darwin": false
+  },
+  {
+   "name": "\u00e4nn",
+   "linux": false,
+   "darwin": false
+  }
+ ]
+}

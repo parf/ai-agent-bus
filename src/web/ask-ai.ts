@@ -138,6 +138,14 @@ function decodeJob(value: unknown, owner: string): AskAIJob | undefined {
   };
 }
 
+/** Whether a bus person can own a user-account runner here: their login name,
+ *  by this host's rule, the one setup applies (internal/askai LoginName). A Mac
+ *  short name may hold dots. The table both sides test is
+ *  internal/askai/testdata/login-names.json. */
+export function loginName(person: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "darwin" ? /^[a-z][a-z0-9._-]{0,30}$/.test(person) : /^[a-z][a-z0-9_-]{0,21}$/.test(person);
+}
+
 // discover, when set, bounds finding the runner too; a watch stream instead
 // reuses the page's shared lookups on every pull.
 async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal, discover?: AbortSignal): Promise<RunnerReply> {
@@ -146,7 +154,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
   const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Ask AI session.";
   try {
     const { you } = await ctx.status(discover);
-    if (!/^[a-z][a-z0-9_-]{0,21}$/.test(you)) return { state: "disabled", message: disabled };
+    if (!loginName(you)) return { state: "disabled", message: disabled };
     // Match the owner and user-runner name as setup does when it keeps an existing
     // record across a change to the bus realm.
     const prefix = `#runner/${you}-user@`;
