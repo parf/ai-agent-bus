@@ -95,20 +95,23 @@ type RunnerBackupKeys struct {
 	Fingerprints []string `json:"recipient_fingerprints"`
 }
 
-// runnerBackupKeys answers a person's runner agent, #runner/<person>, owned by
-// that person, the person's enrolled Ed25519 public keys: the recipients of the
-// runner's backup (docs/runner/operations.md#backing-up-the-runner). The keys
-// come from the daemon account's authorized_keys alone. The call carries no
-// field, so no caller can name a key, and no other agent or person is answered.
+// runnerBackupKeys answers a runner agent, #runner/…, its own Owner's enrolled
+// Ed25519 public keys: the recipients of the runner's backup
+// (docs/runner/operations.md#backing-up-the-runner). The person is the record's
+// Owner, never read from the runner's name: a user-account runner is
+// #runner/<login>-user, and an Owner may be a bare name with no realm (J191).
+// Only the Owner or the daemon Owner can change a record's Owner, and a runner
+// cannot change its own. The keys come from the daemon account's
+// authorized_keys alone. The call carries no field, so no caller can name a key
+// or a person, and no other agent or person is answered.
 func (s *Server) runnerBackupKeys(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
 	var in struct{}
 	if !s.readStrict(w, r, &in) {
 		return
 	}
-	person := protocol.Name{Local: caller.Local, Realm: caller.Realm}.String()
 	owner, found := s.bus.OwnerOf(caller.String())
-	if !caller.Agent || caller.Template != "runner" || !found || owner != person {
-		s.refuse(w, http.StatusForbidden, "authority", "backup keys answer only a person's runner, #runner/<person>, owned by that person")
+	if !caller.Agent || caller.Template != "runner" || !found || owner == "" {
+		s.refuse(w, http.StatusForbidden, "authority", "backup keys answer only a runner agent, #runner/…, with its own Owner's keys")
 		return
 	}
 	recipients, fingerprints, e := s.backupRecipients(owner)

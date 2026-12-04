@@ -209,7 +209,7 @@ agent-bus call '#runner/<you>@<realm>' --wait 2m backup
 ```
 
 - **Who:** the runner's Owner and Maintainers, or a schedule one of them sets.
-- **To whom:** the Owner's keys enrolled on the daemon ([SSH admin](../administration.md#ssh-admin)). The runner asks the daemon for them and never holds a private key; with none enrolled the call is refused by name.
+- **To whom:** the keys enrolled on the daemon for the runner's Owner, under the Owner's exact name ([SSH admin](../administration.md#ssh-admin)). A system runner and a [user-account runner](setup.md#a-persons-user-account-runner) are answered alike. The runner asks the daemon for them and never holds a private key; with none enrolled the call is refused by name.
 - **Where:** `runner/backups/runner-<host>-<time>.tar.gz.age` and its public `.info`, both new files, never replaced. **An archive stays on this disk until you copy it off.**
 - **The answer** is the `.info` sidecar: host, time, package names, what is left out and the recipient fingerprints, never a value.
 - **Needs `age` on the host:** backup and restore use absolute PATH directories on Linux. On macOS they also check the Apple Silicon and Intel Homebrew bin directories. The resolved file must be a regular executable, protected from group and other writes. Its owner must be root, the calling login or, for a Homebrew path, the owner of that bin directory. Every directory above the resolved file must meet the same ownership and write rules, with a [macOS Homebrew exception](../platforms/macos.md#homebrew-executable-paths). An unsafe file or directory is refused by path.
