@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { accountName } from "./bus.ts";
 import { PERSON_CALL_WAIT, PERSON_TOOLS, personAddress, personOffers, personRefusal, personSocketRefusal, trustedSocketDir } from "./person.ts";
@@ -12,7 +12,7 @@ const account = accountName()!;
 // Short, since a unix socket path has room for about 100 bytes, and under a
 // chain only root and this login change, which a checkout's tmp/ need not be:
 // /var/tmp is root's and sticky, and this directory is ours.
-const scratch = mkdtempSync("/var/tmp/ab-pf-");
+const scratch = mkdtempSync(join(realpathSync("/var/tmp"), "ab-pf-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
@@ -84,6 +84,28 @@ test("person mode speaks only on the account's own socket, through no link, in a
   expect(personSocketRefusal(own, "alice", xdg)).toBeUndefined();
 });
 
+test("person mode refuses a socket leaf replaced by a link after checking the directory", () => {
+  const xdg = runtimeDir("alice");
+  const dir = join(xdg, "agent-bus");
+  const own = join(dir, "user-alice.sock");
+  const original = join(dir, "original.sock");
+  const host = {
+    platform: process.platform,
+    uid: process.getuid!(),
+    uidOf: () => undefined,
+    realpath: (path: string) => {
+      const canonical = realpathSync(path);
+      if (path === dir) {
+        renameSync(own, original);
+        symlinkSync(original, own);
+      }
+      return canonical;
+    },
+    lstat: lstatSync,
+  };
+  expect(personSocketRefusal(own, "alice", xdg, host)).toBe(`AGENT_BUS_MCP_PERSON refuses ${own}: it passes through a link`);
+});
+
 test("a socket directory's whole chain is checked as the Go CLI checks it: owners admitted, nothing writable by others but a sticky parent of ours", () => {
   const me = 1001, daemon = 492, other = 1002;
   const tree = (rows: Record<string, [uid: number, mode: number, kind?: "dir" | "link" | "file"]>) => (p: string) => {
@@ -128,10 +150,10 @@ const macPersonEnvWithXDGAlias = { ...macPersonEnv, XDG_RUNTIME_DIR: "/usr/local
 
 function macSocketHost({
   platform = "darwin", socketOwner = macDaemonUID, dirOwner = macDaemonUID, dirMode = 0o711,
-  parentMode = 0o755, parentOwner = 0, target = macAccountSocket, socket = true, daemonUID = macDaemonUID,
+  parentMode = 0o755, parentOwner = 0, directoryTarget = macSocketDir, socket = true, daemonUID = macDaemonUID,
 }: {
   platform?: NodeJS.Platform; socketOwner?: number; dirOwner?: number; dirMode?: number;
-  parentMode?: number; parentOwner?: number; target?: string; socket?: boolean; daemonUID?: number | null;
+  parentMode?: number; parentOwner?: number; directoryTarget?: string; socket?: boolean; daemonUID?: number | null;
 } = {}) {
   const ancestors = new Set<string>();
   for (let parent = dirname(macSocketDir); ; parent = dirname(parent)) {
@@ -142,7 +164,7 @@ function macSocketHost({
     platform,
     uid: macCallerUID,
     uidOf: (name: string) => name === "_agentbusd" ? daemonUID ?? undefined : undefined,
-    realpath: (path: string) => path === macAccountSocket ? target : path,
+    realpath: (path: string) => path === macSocketDir ? directoryTarget : path,
     lstat: (path: string) => {
       if (path !== macAccountSocket && path !== macSocketDir && !ancestors.has(path)) throw new Error(`ENOENT: ${path}`);
       return {
@@ -163,8 +185,17 @@ test("Darwin person mode admits the installed daemon's own account socket, expli
   expect(personAddress(macPersonEnvWithXDGAlias, "alice", host)).toEqual({ addr: macAccountSocket });
 });
 
+test("Darwin person mode admits a socket Bun cannot realpath", () => {
+  const host = macSocketHost();
+  const realpath = (path: string) => {
+    if (path === macAccountSocket) throw new Error(`EOPNOTSUPP: lstat '${path}'`);
+    return host.realpath(path);
+  };
+  expect(personAddress(macPersonEnv, "alice", { ...host, realpath })).toEqual({ addr: macAccountSocket });
+});
+
 test("Darwin person mode refuses a linked or non-socket path and a different login", () => {
-  expect(personAddress(macPersonEnv, "alice", macSocketHost({ target: "/other/user-alice.sock" }))).toEqual({
+  expect(personAddress(macPersonEnv, "alice", macSocketHost({ directoryTarget: "/other/agent-bus" }))).toEqual({
     refusal: expect.stringContaining("passes through a link"),
   });
   expect(personAddress(macPersonEnv, "alice", macSocketHost({ socket: false }))).toEqual({

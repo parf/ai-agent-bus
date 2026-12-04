@@ -110,12 +110,16 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string,
 
   // An XDG setting that spells the same installed path must use the
   // installed Mac policy too, even with a redundant slash or ".".
-  const macInstalled = host.platform === "darwin" && dirname(addr) === DARWIN_SYSTEM_RUNTIME_DIR;
+  const dir = dirname(addr);
+  const macInstalled = host.platform === "darwin" && dir === DARWIN_SYSTEM_RUNTIME_DIR;
   const daemonAccount = macInstalled ? DARWIN_DAEMON_ACCOUNT : dirs[at] === SYSTEM_RUNTIME_DIR ? DAEMON_ACCOUNT : undefined;
   let daemonUID: number | undefined;
   try {
-    if (host.realpath(addr) !== addr) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
+    // Bun on macOS cannot realpath a socket. Resolve the directory and check
+    // the socket entry without following links.
+    if (host.realpath(dir) !== dir) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
     const socket = host.lstat(addr);
+    if (socket.isSymbolicLink()) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
     if (!socket.isSocket()) return `${PERSON_ENV} refuses ${addr}: it is not a socket`;
     if (macInstalled) {
       daemonUID = host.uidOf(DARWIN_DAEMON_ACCOUNT);
@@ -127,7 +131,7 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string,
     return `${PERSON_ENV} refuses ${addr}: ${(err as Error).message}`;
   }
   const uidOf = macInstalled ? () => daemonUID : host.uidOf;
-  const why = trustedSocketDir(dirname(addr), host.uid, daemonAccount, uidOf, host.lstat, daemonUID);
+  const why = trustedSocketDir(dir, host.uid, daemonAccount, uidOf, host.lstat, daemonUID);
   return why && `${PERSON_ENV} refuses ${addr}: ${why}`;
 }
 
