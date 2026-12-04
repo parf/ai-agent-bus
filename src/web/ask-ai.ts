@@ -175,7 +175,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     });
     if (result.kind !== "answer") {
       const noAnswer = changing ? proposalUnavailable : action === "prompt"
-        ? "The runner did not confirm the question. Check recent Ask AI jobs for its result."
+        ? "The runner did not confirm the question. Reopen Ask AI to see its result."
         : "The user-account runner did not answer.";
       return failure(words(result.kind === "lost" ? result.why : undefined, noAnswer));
     }
