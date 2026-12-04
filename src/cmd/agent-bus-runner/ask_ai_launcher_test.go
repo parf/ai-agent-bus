@@ -744,6 +744,48 @@ func TestAskAILauncherStopSaysWhenTheServerDidNotStop(t *testing.T) {
 	}
 }
 
+// J181: a channel that connects but never says ready (its MCP server could
+// not start) leaves the session starting; at the first-ready deadline the
+// panel and status say it failed, why, and Start again, and the launcher the
+// runner started is stopped.
+func TestAskAILauncherSessionThatNeverGetsReadyFailsAndIsStopped(t *testing.T) {
+	defer func(was time.Duration) { askAILauncherReady = was }(askAILauncherReady)
+	askAILauncherReady = 300 * time.Millisecond
+	base := shortAskAIBase(t)
+	uid := os.Geteuid()
+	place := askAIPlace{base: base, job: "nr-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
+	proc := &fakeLauncherProcess{done: make(chan struct{})}
+	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+		go func() {
+			if conn, err := net.Dial("unix", opts.BridgeSocket); err == nil {
+				<-proc.done // connected, and silent until stopped
+				conn.Close()
+			}
+		}()
+		return proc, nil
+	}
+	peer := func(*net.UnixConn) (int, error) { return uid, nil }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
+	}, nil)
+	defer controller.Close()
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	waitAskAIState(t, controller, askai.Starting)
+	waitAskAIState(t, controller, askai.Failed)
+	got := controller.Dispatch(ctx, askai.Request{Action: askai.Status})
+	if !strings.Contains(got.Message, "connected but did not get ready") || !strings.Contains(got.Message, "ab-claude") || got.Runtime != "Claude Code" || !got.StartAgain {
+		t.Fatalf("status of a session that never got ready = %+v", got)
+	}
+	// The stop follows the failure.
+	select {
+	case <-proc.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the launcher of a session that never got ready was left running")
+	}
+}
+
 // signedIn stands for a Claude that says the person is signed in.
 func signedIn(context.Context, []string, []string, string) ([]byte, error) {
 	return []byte(`{"loggedIn":true}`), nil

@@ -358,6 +358,45 @@ func TestLauncherStartThatCannotRecordItsSocketStopsItsServer(t *testing.T) {
 	}
 }
 
+// Stopping a session (as a session that never got ready is stopped, J181)
+// ends only the server this start began: the person's own tmux server, its
+// session and its panes stay.
+func TestLauncherStopEndsOnlyItsOwnServer(t *testing.T) {
+	tmux := launcherTmux(t)
+	opts, run := sleepingLauncher(t, tmux)
+	other := filepath.Join(run, "default.sock")
+	on := func(args ...string) ([]byte, error) {
+		return exec.Command(tmux, append([]string{"-f", "/dev/null", "-S", other}, args...)...).CombinedOutput()
+	}
+	if out, err := on("new-session", "-d", "-s", "mine", "sleep", "30"); err != nil {
+		t.Fatalf("starting the stand-in default server: %v (%s)", err, out)
+	}
+	t.Cleanup(func() { on("kill-server") })
+	if out, err := on("split-window", "-t", "mine", "sleep", "30"); err != nil {
+		t.Fatalf("splitting the person's window: %v (%s)", err, out)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	process, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := process.Socket()
+	if own == "" || exec.Command(tmux, "-f", "/dev/null", "-S", own, "has-session").Run() != nil {
+		t.Fatalf("the session's own server is not running on %q", own)
+	}
+	if err := process.Close(); err != nil {
+		t.Fatalf("stopping the session: %v", err)
+	}
+	if exec.Command(tmux, "-f", "/dev/null", "-S", own, "has-session").Run() == nil {
+		t.Error("the session's own server still runs after its stop")
+	}
+	panes, err := on("list-panes", "-t", "mine", "-F", "#{pane_id}")
+	if err != nil || len(strings.Fields(string(panes))) != 2 {
+		t.Fatalf("the person's session after the stop: %v (%q), want its two panes", err, panes)
+	}
+}
+
 // A server that will not stop keeps its socket, and its record while it has
 // one, and the stop's error reaches the caller: a later start refuses it, and
 // Reset can retire it.

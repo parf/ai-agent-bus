@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,5 +195,84 @@ func TestAskAIRefusesTheRetiredProposalActions(t *testing.T) {
 		if err == nil || err.Error() != "unknown Ask AI action" {
 			t.Fatalf("%s decoded: %v", action, err)
 		}
+	}
+}
+
+// J181: a channel that connects but never says ready (its MCP server never
+// came up) fails the session at the deadline, stops the runtime, and a ready
+// that comes later is not taken.
+func TestAskAISessionThatNeverGetsReadyFailsAndStopsItsRuntime(t *testing.T) {
+	runner, channel := net.Pipe()
+	defer channel.Close()
+	var stops atomic.Int32
+	reason := &Prerequisite{Hint: "Your Claude Code session connected but did not get ready for Ask AI.", Runtime: "Claude Code"}
+	session := NewSession(runner, Runtime{ReadyWithin: 100 * time.Millisecond, NotReady: reason, Stop: func() error { stops.Add(1); return nil }})
+	defer session.Close()
+	if state := session.state(); state != Starting {
+		t.Fatalf("a connected session is %s before its first ready, want %s", state, Starting)
+	}
+	waitState(t, session, Failed)
+	if got := session.refusal.Load(); got != reason {
+		t.Fatalf("the failed session's reason = %+v, want %+v", got, reason)
+	}
+	// The stop follows the failure, outside the session's lock.
+	for deadline := time.Now().Add(2 * time.Second); stops.Load() == 0 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n := stops.Load(); n != 1 {
+		t.Fatalf("the runtime was stopped %d times, want once", n)
+	}
+	// The late ready: the pipe is closed by now, or its ready is not acted on.
+	_ = channel.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	_ = json.NewEncoder(channel).Encode(packet{Kind: Ready})
+	time.Sleep(50 * time.Millisecond)
+	if state := session.state(); state != Failed {
+		t.Fatalf("a ready after the deadline revived the session: %s", state)
+	}
+}
+
+func TestAskAISessionReadyInTimeOutlivesTheFirstReadyDeadline(t *testing.T) {
+	runner, channel := net.Pipe()
+	defer channel.Close()
+	var stops atomic.Int32
+	session := NewSession(runner, Runtime{ReadyWithin: 100 * time.Millisecond, Stop: func() error { stops.Add(1); return nil }})
+	defer session.Close()
+	_ = channel.SetWriteDeadline(time.Now().Add(time.Second))
+	if err := json.NewEncoder(channel).Encode(packet{Kind: Ready}); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, session, Ready)
+	time.Sleep(200 * time.Millisecond)
+	if state := session.state(); state != Ready || stops.Load() != 0 {
+		t.Fatalf("a session ready in time is %s with %d stops after the deadline", state, stops.Load())
+	}
+}
+
+// A channel that connects and drops before its first ready, and is not back
+// within the reconnect window, fails the session there; the runtime is still
+// stopped exactly once, and the later first-ready deadline adds no second stop.
+func TestAskAISessionDroppedBeforeReadyStopsItsRuntimeOnce(t *testing.T) {
+	runner, channel := net.Pipe()
+	var stops atomic.Int32
+	stopping := make(chan struct{})
+	session := NewSession(runner, Runtime{
+		Reconnect:   50 * time.Millisecond,
+		ReadyWithin: 300 * time.Millisecond,
+		Accept: func() (net.Conn, error) {
+			<-stopping
+			return nil, errors.New("fixture stopped")
+		},
+		Stop: func() error {
+			if stops.Add(1) == 1 {
+				close(stopping)
+			}
+			return nil
+		},
+	})
+	channel.Close()
+	waitState(t, session, Failed)
+	time.Sleep(450 * time.Millisecond)
+	if n := stops.Load(); n != 1 {
+		t.Fatalf("a session dropped before ready stopped its runtime %d times, want once", n)
 	}
 }

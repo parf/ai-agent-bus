@@ -33,6 +33,9 @@ var askAIStartLauncher = startLauncherAskAI
 // the runtime and, for Claude, the channel inside it.
 const askAILauncherConnect = 30 * time.Second
 
+// askAILauncherReady is askai.FirstReadyWithin; a test shortens it.
+var askAILauncherReady = askai.FirstReadyWithin
+
 // askAILaunch is what a launcher start runs: the launcher command, by
 // canonical paths, and the runtime the launcher runs as given. A release runs
 // its compiled agent-bus-ts; a checkout runs launcher.ts with bun. The ab-*
@@ -379,7 +382,9 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			}
 			return conn, nil
 		},
-		Reconnect: askAILauncherConnect,
+		Reconnect:   askAILauncherConnect,
+		ReadyWithin: askAILauncherReady,
+		NotReady:    &askai.Prerequisite{Hint: "Your " + name + " session connected but did not get ready for Ask AI. Run ab-" + runtime + " once in a terminal to see why.", Runtime: name},
 		Stop: func() error {
 			var err error
 			stop.Do(func() {

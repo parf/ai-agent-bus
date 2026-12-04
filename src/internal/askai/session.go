@@ -24,9 +24,12 @@ type Session struct {
 	accepting     bool
 	closed        bool
 	refused       bool // the runtime said unavailable: the session ends
+	wasReady      bool // a channel has been ready once: the first-ready deadline is met
 	outage        int  // the open outage's number; 0 once a channel is ready again
 	outages       int
 	end           sync.Once
+	stopOnce      sync.Once // the runtime is stopped once, by Close or a never-ready end
+	stopErr       error
 	done          chan struct{}
 	turn          *turn
 	ready         atomic.Bool
@@ -65,7 +68,17 @@ type Runtime struct {
 	// Reconnect bounds how long a dropped connection may stay unreplaced
 	// before the session fails; zero leaves it to the bridge's own end.
 	Reconnect time.Duration
+	// ReadyWithin bounds how long a connected channel may take to say ready
+	// the first time (J181): past it the session fails with NotReady and its
+	// runtime is stopped. Zero leaves it unbounded.
+	ReadyWithin time.Duration
+	NotReady    *Prerequisite
 }
+
+// FirstReadyWithin is how long a started session's channel has to say ready
+// the first time. A cold Claude start can take well over 30 seconds, and a
+// session failed while it was still coming up is worse than a slow one.
+const FirstReadyWithin = 90 * time.Second
 
 func NewSession(conn net.Conn, runtime Runtime) *Session {
 	s := &Session{done: make(chan struct{}), runtime: runtime, accepting: runtime.Accept != nil}
@@ -75,7 +88,31 @@ func NewSession(conn net.Conn, runtime Runtime) *Session {
 	if s.accepting {
 		go s.acceptMore()
 	}
+	if runtime.ReadyWithin > 0 {
+		time.AfterFunc(runtime.ReadyWithin, s.notReady)
+	}
 	return s
+}
+
+// notReady fails a session whose channel connected but never said ready, and
+// stops the runtime the runner started for it; a ready that comes later is
+// not taken (J181).
+func (s *Session) notReady() {
+	s.mu.Lock()
+	if s.wasReady || s.closed || s.state() == Failed {
+		s.mu.Unlock()
+		return
+	}
+	reason := s.runtime.NotReady
+	if reason == nil {
+		reason = &Prerequisite{Hint: "The Ask AI session did not get ready."}
+	}
+	s.refusal.Store(reason)
+	s.finish()
+	conn := s.conn
+	s.mu.Unlock()
+	log.Printf("Ask AI: the session's channel connected but was not ready within %s; stopping it", s.runtime.ReadyWithin)
+	_ = conn.Close()
 }
 
 // install runs under mu.
@@ -122,7 +159,22 @@ func (s *Session) acceptMore() {
 	}
 }
 
-func (s *Session) finish() { s.end.Do(func() { close(s.done) }) }
+// finish ends the session, under mu. A session that ends before it was ever
+// ready, by its deadline, a dropped channel not back in time or a refusal,
+// also stops the runtime the runner started for it, once (J181); a session
+// that was ready keeps its runtime for Start again, and Close stops its own.
+func (s *Session) finish() {
+	s.end.Do(func() {
+		close(s.done)
+		if !s.wasReady && !s.closed {
+			go func() {
+				if err := s.stop(); err != nil {
+					log.Printf("Ask AI: stopping a session that never got ready: %v", err)
+				}
+			}()
+		}
+	})
+}
 
 // Done closes when the session has ended: its bridge closed or it failed.
 func (s *Session) Done() <-chan struct{} { return s.done }
@@ -148,10 +200,18 @@ func (s *Session) Close() error {
 	conn := s.conn
 	s.mu.Unlock()
 	_ = conn.Close()
-	if s.runtime.Stop != nil {
-		return s.runtime.Stop()
-	}
-	return nil
+	return s.stop()
+}
+
+// stop stops the runtime once, whoever asks first; a later caller gets the
+// same result.
+func (s *Session) stop() error {
+	s.stopOnce.Do(func() {
+		if s.runtime.Stop != nil {
+			s.stopErr = s.runtime.Stop()
+		}
+	})
+	return s.stopErr
 }
 
 func (s *Session) busy() bool {
@@ -204,6 +264,7 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 			s.mu.Lock()
 			if s.state() != Failed {
 				s.ready.Store(true)
+				s.wasReady = true
 				s.outage = 0
 			}
 			s.mu.Unlock()
