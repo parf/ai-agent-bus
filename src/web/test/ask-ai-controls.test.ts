@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askAIAtNewest, askAIControls, askAIOpensOn, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
+import { askAIAtNewest, askAIControls, askAIKeyInHelp, askAIOpensOn, HELP_POPUP_OPEN, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
 test("Start again shows only when the session has failed or stopped; a running one offers Compact alone", () => {
   expect(askAIControls("ready")).toEqual(["compact"]);
@@ -62,4 +62,18 @@ test("a live update follows the newest message only from the bottom of the threa
   expect(askAIAtNewest({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
   // A thread shorter than the panel is at its newest.
   expect(askAIAtNewest({ scrollTop: 0, scrollHeight: 300, clientHeight: 400 })).toBe(true);
+});
+
+test("a key pressed inside an open help popup is the popup's, so `a` there does not click the Ask AI opener", () => {
+  // The popup's Copy button sits inside the open popover; a button anywhere else does not.
+  const inside = { closest: (selector: string) => selector === HELP_POPUP_OPEN ? {} : null };
+  const outside = { closest: () => null };
+  expect(askAIKeyInHelp(inside)).toBe(true);
+  expect(askAIKeyInHelp(outside)).toBe(false);
+  expect(askAIKeyInHelp(null)).toBe(false);
+  // The selector names the face's help popup only while it is open: a closed one in the page holds no focus.
+  expect(HELP_POPUP_OPEN).toBe(".context-help:popover-open");
+  const key = { key: "a", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  expect(askAIOpensOn(key, false || askAIKeyInHelp(inside), false)).toBe(false);
+  expect(askAIOpensOn(key, false || askAIKeyInHelp(outside), false)).toBe(true);
 });

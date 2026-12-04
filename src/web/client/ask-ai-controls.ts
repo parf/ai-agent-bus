@@ -21,6 +21,13 @@ export function askAIOpensOn(key: { key: string; ctrlKey: boolean; metaKey: bool
   return key.key === "a" && !typing && !chord && !key.ctrlKey && !key.metaKey && !key.altKey && !key.shiftKey;
 }
 
+// A key pressed inside an open help popup belongs to that popup (its Copy
+// button, its Compact button), not to the page's shortcuts.
+export const HELP_POPUP_OPEN = ".context-help:popover-open";
+export function askAIKeyInHelp(target: { closest(selector: string): unknown } | null): boolean {
+  return !!target?.closest(HELP_POPUP_OPEN);
+}
+
 // The question box is always shown and takes text only while the session is ready.
 export function askAITakesQuestions(state: string | undefined): boolean {
   return state === "ready";

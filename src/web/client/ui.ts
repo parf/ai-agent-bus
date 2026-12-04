@@ -1,5 +1,5 @@
 import { initAskAI } from "./ask-ai.ts";
-import { askAIOpensOn } from "./ask-ai-controls.ts";
+import { askAIKeyInHelp, askAIOpensOn } from "./ask-ai-controls.ts";
 import { rowsFor } from "../textarea.ts";
 import { normalizeTags } from "../tags.ts";
 // The browser side: icons, theme, sidebar, palette, shortcuts, copy, charts.
@@ -213,7 +213,7 @@ function initShortcuts() {
     const typing = (e.target as Element).closest("input, textarea, select, [contenteditable]");
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); return; }
     const ask = $<HTMLButtonElement>("[data-ask-ai-open]");
-    if (ask && askAIOpensOn(e, !!typing, Date.now() - g < 1200)) { e.preventDefault(); ask.click(); return; }
+    if (ask && askAIOpensOn(e, !!typing || askAIKeyInHelp(e.target as Element), Date.now() - g < 1200)) { e.preventDefault(); ask.click(); return; }
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "/") { const s = $<HTMLInputElement>("input[type=search]"); if (s) { e.preventDefault(); s.focus(); } return; }
     if (e.key === "?") { showKeys(); return; }
