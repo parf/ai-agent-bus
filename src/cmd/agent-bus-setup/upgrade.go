@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -38,6 +39,13 @@ func upgradeBundle(b checkedBundle) error {
 	oldID, old, unit, addr, err := upgradePreflight(unitPath)
 	if err != nil {
 		return err
+	}
+	askHost, err := newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
+	if err != nil {
+		return err
+	}
+	if err := askHost.checkLinuxTmux(); err != nil {
+		return fmt.Errorf("upgrade %w", err)
 	}
 	if err := repairTLSDirectory(tlsdir.Installed()); err != nil {
 		return fmt.Errorf("TLS directory permissions: %w", err)
@@ -104,10 +112,14 @@ func upgradeBundle(b checkedBundle) error {
 	// The node keeps its TLS through an upgrade: the web face follows what
 	// the daemon has (docs/07-setup.md#tls).
 	node := tlsChoice{dir: tlsdir.Installed()}
-	if err := installWeb(filepath.Join(installRoot, "current", "web"), node.enabled(), node.dir); err != nil {
-		fmt.Fprintf(os.Stderr, "web: %v; the daemon upgraded and serves without it\n", err)
-	} else if err := installAdminMCP(filepath.Join(installRoot, "current", "web")); err != nil {
-		fmt.Fprintf(os.Stderr, "admin MCP: %v; the daemon upgraded and serves without it\n", err)
+	web := filepath.Join(installRoot, "current", "web")
+	faceErr := installWeb(web, node.enabled(), node.dir)
+	if faceErr != nil {
+		fmt.Fprintf(os.Stderr, "web: %v; the daemon upgraded and serves without it\n", faceErr)
+		faceErr = fmt.Errorf("the Web Face is unavailable: %w", faceErr)
+	} else if faceErr = installAdminMCP(web); faceErr != nil {
+		fmt.Fprintf(os.Stderr, "admin MCP: %v; the daemon upgraded and serves without it\n", faceErr)
+		faceErr = fmt.Errorf("the admin MCP is unavailable: %w", faceErr)
 	}
 	unitAfter, err := os.ReadFile(unitPath)
 	if err != nil || bytesSHA256(unitAfter) != j.UnitSHA256 {
@@ -124,6 +136,7 @@ func upgradeBundle(b checkedBundle) error {
 	}
 	fmt.Printf("upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), b.releaseIDVersion(), backup)
 	refreshUserRunners()
+	reportAskAI(os.Stdout, setupNodeAskAI(askHost.login, askHost, installBin, faceErr, false))
 	return nil
 }
 

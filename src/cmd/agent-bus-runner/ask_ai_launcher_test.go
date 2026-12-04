@@ -123,7 +123,7 @@ func TestAskAIRefusesADirectoryAnotherLoginCanChange(t *testing.T) {
 		"/home/bob":              {1001, fs.ModeDir | 0o755},
 		"/home/bob/bin":          {1001, fs.ModeDir | 0o755},
 	}
-	if err := askAIUnsafeDir("/home/alice/.local/bin", me, dirs.stat); err != nil {
+	if err := askai.CheckProgramDir("/home/alice/.local/bin", me, dirs.stat); err != nil {
 		t.Fatalf("the person's own directory was refused: %v", err)
 	}
 	for dir, want := range map[string]string{
@@ -131,7 +131,7 @@ func TestAskAIRefusesADirectoryAnotherLoginCanChange(t *testing.T) {
 		"/opt/world":      "/opt/world is writable by group or others",
 		"/home/bob/bin":   "/home/bob is owned by uid 1001, not by you or root",
 	} {
-		if err := askAIUnsafeDir(dir, me, dirs.stat); err == nil || !strings.Contains(err.Error(), want) {
+		if err := askai.CheckProgramDir(dir, me, dirs.stat); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: refusal = %v, want it to name %q", dir, err, want)
 		}
 	}
@@ -162,12 +162,12 @@ func TestAskAIRunsAProgramOnlyByItsCheckedCanonicalPath(t *testing.T) {
 		"/home/alice/.local/bin/claude": "/home/alice/.local/share/claude/versions/2/claude",
 		"/home/alice/bin/mine":          "/home/alice/bin/mine",
 	} {
-		if got, err := askAIProgram(path, me, true, resolve, files.stat); err != nil || got != want {
+		if got, err := askai.CheckProgram(path, me, true, resolve, files.stat); err != nil || got != want {
 			t.Errorf("%s = %q, %v; want %q", path, got, err, want)
 		}
 	}
 	// A script the launcher's interpreter reads needs no execute bit.
-	if _, err := askAIProgram("/home/alice/bin/notes", me, false, resolve, files.stat); err != nil {
+	if _, err := askai.CheckProgram("/home/alice/bin/notes", me, false, resolve, files.stat); err != nil {
 		t.Errorf("a script that is only read was refused: %v", err)
 	}
 	for path, want := range map[string]string{
@@ -180,7 +180,7 @@ func TestAskAIRunsAProgramOnlyByItsCheckedCanonicalPath(t *testing.T) {
 		"/home/alice/bin":       "/home/alice/bin is not a regular file",
 		"/home/alice/bin/gone":  "/home/alice/bin/gone cannot be resolved",
 	} {
-		if _, err := askAIProgram(path, me, true, resolve, files.stat); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := askai.CheckProgram(path, me, true, resolve, files.stat); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: refusal = %v, want %q", path, err, want)
 		}
 	}
@@ -203,7 +203,7 @@ func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
 		"/opt/local/bin/tmux":                {admin, 0o755},
 	}
 	check := func(goos, path string, tree fakeDirs) error {
-		_, err := askAIProgramFor(path, me, askAIHomebrewOwner(goos, path, tree.stat), true, tree.resolver(nil), tree.stat)
+		_, err := askai.CheckProgramFor(path, me, askAIHomebrewOwner(goos, path, tree.stat), true, tree.resolver(nil), tree.stat)
 		return err
 	}
 	if err := check("darwin", tmux, files); err != nil {
@@ -226,7 +226,7 @@ func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
 		}
 	}
 	// The allowance is the tmux's alone: the runtime keeps the root-or-you rule.
-	if _, err := askAIProgram(tmux, me, true, files.resolver(nil), files.stat); err == nil {
+	if _, err := askai.CheckProgram(tmux, me, true, files.resolver(nil), files.stat); err == nil {
 		t.Fatal("a program owned by the Homebrew admin passed the runtime's check")
 	}
 }
@@ -407,7 +407,7 @@ func TestAskAILaunchRunsAScriptRuntimeUnderItsCheckedInterpreter(t *testing.T) {
 		}
 	}
 	// A first line longer than the runner reads names no interpreter.
-	endless := []byte("#!/usr/bin/" + strings.Repeat("x", askAIHeadSize))[:askAIHeadSize]
+	endless := []byte("#!/usr/bin/" + strings.Repeat("x", askai.ProgramHeadSize))[:askai.ProgramHeadSize]
 	if _, err := askAILaunchFor("/opt/agent-bus/bin/agent-bus-runner", "codex", "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat,
 		func(path string) ([]byte, error) {
 			if path == "/usr/lib/node_modules/codex/bin/codex.js" {

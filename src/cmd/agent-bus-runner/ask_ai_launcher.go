@@ -3,14 +3,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -20,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
@@ -52,100 +48,10 @@ func askAILauncherRuntime(selected string) (string, error) {
 	return "", &askai.Prerequisite{Hint: "Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode."}
 }
 
-// askAIStatDir reports a directory's owner and mode, following links.
-type askAIDirStat func(string) (owner int, mode fs.FileMode, err error)
-
-func askAIStatDir(dir string) (int, fs.FileMode, error) {
-	info, err := os.Stat(dir)
-	if err != nil {
-		return -1, 0, err
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return -1, 0, errors.New("owner unknown")
-	}
-	return int(st.Uid), info.Mode(), nil
-}
-
-// askAIUnsafeDir names the first directory, from / down to dir, that a login
-// other than the person or root could change, and why.
-func askAIUnsafeDir(dir string, uid int, stat askAIDirStat) error {
-	return askAIUnsafeDirFor(dir, uid, -1, stat)
-}
-
-// askAIUnsafeDirFor also accepts directories that also owns, when it is not -1.
-func askAIUnsafeDirFor(dir string, uid, also int, stat askAIDirStat) error {
-	if !filepath.IsAbs(dir) {
-		return fmt.Errorf("%s is not an absolute directory", dir)
-	}
-	var chain []string
-	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		chain = append([]string{d}, chain...)
-		if d == "/" {
-			break
-		}
-	}
-	for _, d := range chain {
-		owner, mode, err := stat(d)
-		switch {
-		case err != nil:
-			return fmt.Errorf("%s cannot be checked: %v", d, err)
-		case !mode.IsDir():
-			return fmt.Errorf("%s is not a directory", d)
-		case owner != 0 && owner != uid && (also < 0 || owner != also):
-			return fmt.Errorf("%s is owned by uid %d, not by you or root", d, owner)
-		case mode.Perm()&0o022 != 0:
-			return fmt.Errorf("%s is writable by group or others (mode %#o)", d, mode.Perm())
-		}
-	}
-	return nil
-}
-
-// askAIProgram is one program a launch runs, resolved by the runner to its
-// canonical file and checked: a regular file owned by root or the person,
-// not writable by group or others, under a directory chain no other login can
-// change, and executable by the person when it is run. The launch gets this
-// canonical path and runs it as given, so no link or name is followed later.
-func askAIProgram(path string, uid int, run bool, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
-	return askAIProgramFor(path, uid, -1, run, resolve, stat)
-}
-
-// askAIProgramFor also accepts a program, and its directories, that also
-// owns, when it is not -1: on macOS the admin login that owns Homebrew.
-func askAIProgramFor(path string, uid, also int, run bool, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
-	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("%s is not an absolute path", path)
-	}
-	canonical, err := resolve(path)
-	if err != nil {
-		return "", fmt.Errorf("%s cannot be resolved: %v", path, err)
-	}
-	owner, mode, err := stat(canonical)
-	perm := mode.Perm()
-	switch {
-	case err != nil:
-		err = fmt.Errorf("%s cannot be checked: %v", canonical, err)
-	case !mode.IsRegular():
-		err = fmt.Errorf("%s is not a regular file", canonical)
-	case owner != 0 && owner != uid && (also < 0 || owner != also):
-		err = fmt.Errorf("%s is owned by uid %d, not by you or root", canonical, owner)
-	case perm&0o022 != 0:
-		err = fmt.Errorf("%s is writable by group or others (mode %#o)", canonical, perm)
-	case run && (owner == uid && perm&0o100 == 0 || owner != uid && perm&0o011 == 0):
-		err = fmt.Errorf("%s is not executable by you", canonical)
-	default:
-		err = askAIUnsafeDirFor(filepath.Dir(canonical), uid, also, stat)
-	}
-	if err != nil {
-		return "", err
-	}
-	return canonical, nil
-}
-
 // askAIHomebrewOwner is the login a macOS tmux under a Homebrew prefix may
 // also belong to: the owner of that prefix's bin directory, as MacTmux
 // accepts it (docs/platforms/macos.md). Elsewhere there is none: -1.
-func askAIHomebrewOwner(goos, tmux string, stat askAIDirStat) int {
+func askAIHomebrewOwner(goos, tmux string, stat askai.ProgramStat) int {
 	if goos != "darwin" {
 		return -1
 	}
@@ -159,17 +65,6 @@ func askAIHomebrewOwner(goos, tmux string, stat askAIDirStat) int {
 	return -1
 }
 
-// askAIFirst is the first candidate that exists, for the runner to resolve:
-// a name the runner looks up itself, never one the launch looks up later.
-func askAIFirst(candidates []string, lookPath func(string) (string, error)) string {
-	for _, candidate := range candidates {
-		if found, err := lookPath(candidate); err == nil && filepath.IsAbs(found) {
-			return found
-		}
-	}
-	return ""
-}
-
 // askAILaunch is what a launcher start runs: the launcher command, by
 // canonical paths, and the runtime the launcher runs as given. A release runs
 // its compiled agent-bus-ts; a checkout runs launcher.ts with bun. The ab-*
@@ -180,96 +75,44 @@ type askAILaunch struct {
 	interpreter string // for a script, its interpreter's canonical path
 }
 
-const askAIHeadSize = 256
-
-// askAIHead reads the start of a runtime file, where a script names its interpreter.
-func askAIHead(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	head := make([]byte, askAIHeadSize)
-	n, err := f.Read(head)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	return head[:n], nil
-}
-
-// askAIInterpreter is the interpreter a runtime script names on its first
-// line, as "#!/absolute/path" or "#!/usr/bin/env NAME": the runner finds NAME
-// on its own PATH, then resolves and checks it as it does the runtime, so the
-// launch runs it by canonical path under its fixed PATH. A native program has
-// none; any other first line is refused.
-func askAIInterpreter(script string, uid int, head func(string) ([]byte, error), lookPath func(string) (string, error),
-	resolve func(string) (string, error), stat askAIDirStat) (string, error) {
-	start, err := head(script)
-	if err != nil {
-		return "", fmt.Errorf("%s cannot be read: %v", script, err)
-	}
-	if !bytes.HasPrefix(start, []byte("#!")) {
-		return "", nil
-	}
-	line, _, found := bytes.Cut(start[2:], []byte("\n"))
-	fields := strings.Fields(string(line))
-	var named string
-	switch {
-	case !found && len(start) == askAIHeadSize:
-		err = fmt.Errorf("%s has a first line too long to name an interpreter", script)
-	case len(fields) == 1 && filepath.IsAbs(fields[0]) && fields[0] != "/usr/bin/env":
-		named = fields[0]
-	case len(fields) == 2 && fields[0] == "/usr/bin/env" && fields[1] != "" && !strings.ContainsAny(fields[1], "-=/"):
-		if named, err = lookPath(fields[1]); err == nil && !filepath.IsAbs(named) {
-			err = fmt.Errorf("%s is not on an absolute PATH directory", fields[1])
-		}
-	default:
-		err = fmt.Errorf("%s starts with %q: Ask AI runs a script only under #!/absolute/path or #!/usr/bin/env NAME", script, "#!"+string(line))
-	}
-	if err != nil {
-		return "", err
-	}
-	return askAIProgram(named, uid, true, resolve, stat)
-}
-
-func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (string, error), resolve func(string) (string, error), stat askAIDirStat,
+func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (string, error), resolve func(string) (string, error), stat askai.ProgramStat,
 	head func(string) ([]byte, error)) (askAILaunch, error) {
 	refuse := func(what string, err error) (askAILaunch, error) {
 		return askAILaunch{}, &askai.Prerequisite{Hint: "Ask AI refuses " + what + ": " + err.Error()}
 	}
-	exe, err := askAIProgram(exe, uid, true, resolve, stat)
+	exe, err := askai.CheckProgram(exe, uid, true, resolve, stat)
 	if err != nil {
 		return refuse("this runner's own installation", err)
 	}
 	dir := filepath.Dir(exe)
 	var launch askAILaunch
 	_, _, checkout := stat(filepath.Join(dir, "go.mod"))
-	if ts, terr := askAIProgram(filepath.Join(dir, "agent-bus-ts"), uid, true, resolve, stat); terr == nil && checkout != nil {
+	if ts, terr := askai.CheckProgram(filepath.Join(dir, "agent-bus-ts"), uid, true, resolve, stat); terr == nil && checkout != nil {
 		launch.command = []string{ts, "launcher", runtime}
 	} else {
-		script, err := askAIProgram(filepath.Join(dir, "launchers", "launcher.ts"), uid, false, resolve, stat)
+		script, err := askai.CheckProgram(filepath.Join(dir, "launchers", "launcher.ts"), uid, false, resolve, stat)
 		if err != nil {
 			return refuse("the launcher", err)
 		}
-		bunPath := askAIFirst([]string{filepath.Join(home, ".bun", "bin", "bun"), "bun"}, lookPath)
+		bunPath := askai.FirstProgram([]string{filepath.Join(home, ".bun", "bin", "bun"), "bun"}, lookPath)
 		if bunPath == "" {
 			return askAILaunch{}, &askai.Prerequisite{Hint: "Install bun to run the Ask AI launcher from this checkout."}
 		}
-		bun, err := askAIProgram(bunPath, uid, true, resolve, stat)
+		bun, err := askai.CheckProgram(bunPath, uid, true, resolve, stat)
 		if err != nil {
 			return refuse("bun", err)
 		}
 		launch.command = []string{bun, script, runtime}
 	}
-	found := askAIFirst([]string{filepath.Join(home, ".local", "bin", runtime), runtime}, lookPath)
+	found := askai.FirstProgram([]string{filepath.Join(home, ".local", "bin", runtime), runtime}, lookPath)
 	name := askAILauncherName(runtime)
 	if found == "" {
 		return askAILaunch{}, &askai.Prerequisite{Hint: "Install " + name + " (" + runtime + ") on your user-account runner to use Ask AI.", Runtime: name}
 	}
-	if launch.runtime, err = askAIProgram(found, uid, true, resolve, stat); err != nil {
+	if launch.runtime, err = askai.CheckProgram(found, uid, true, resolve, stat); err != nil {
 		return refuse(name, err)
 	}
-	if launch.interpreter, err = askAIInterpreter(launch.runtime, uid, head, lookPath, resolve, stat); err != nil {
+	if launch.interpreter, err = askai.ScriptInterpreter(launch.runtime, uid, head, lookPath, resolve, stat); err != nil {
 		return refuse(name+"'s interpreter", err)
 	}
 	return launch, nil
@@ -334,7 +177,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, err
 	}
-	launch, err := askAILaunchFor(exe, runtime, home, uid, exec.LookPath, filepath.EvalSymlinks, askAIStatDir, askAIHead)
+	launch, err := askAILaunchFor(exe, runtime, home, uid, exec.LookPath, filepath.EvalSymlinks, askai.StatProgram, askai.ReadProgramHead)
 	if err != nil {
 		return nil, err
 	}
@@ -348,12 +191,12 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
-	tmux, err := askAIProgramFor(place.tmux, uid, askAIHomebrewOwner(goruntime.GOOS, place.tmux, askAIStatDir), true, filepath.EvalSymlinks, askAIStatDir)
+	tmux, err := askai.CheckProgramFor(place.tmux, uid, askAIHomebrewOwner(goruntime.GOOS, place.tmux, askai.StatProgram), true, filepath.EvalSymlinks, askai.StatProgram)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}
 	place.tmux = tmux
-	cli, err := askAICLIFor(exe, uid, filepath.EvalSymlinks, askAIStatDir)
+	cli, err := askAICLIFor(exe, uid, filepath.EvalSymlinks, askai.StatProgram)
 	if err != nil {
 		return nil, err
 	}
@@ -433,12 +276,12 @@ func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIR
 // as every other program a launch runs. The fixed PATH has no copy of it, so
 // the launcher fetches the person's token, and the session runs the CLI, by
 // this canonical path (ASK_AI_CLI).
-func askAICLIFor(exe string, uid int, resolve func(string) (string, error), stat askAIDirStat) (string, error) {
+func askAICLIFor(exe string, uid int, resolve func(string) (string, error), stat askai.ProgramStat) (string, error) {
 	runner, err := resolve(exe)
 	if err != nil {
 		return "", &askai.Prerequisite{Hint: "Ask AI refuses this runner's own installation: " + err.Error()}
 	}
-	cli, err := askAIProgram(filepath.Join(filepath.Dir(runner), "agent-bus"), uid, true, resolve, stat)
+	cli, err := askai.CheckProgram(filepath.Join(filepath.Dir(runner), "agent-bus"), uid, true, resolve, stat)
 	if err != nil {
 		return "", &askai.Prerequisite{Hint: "Ask AI refuses the agent-bus CLI: " + err.Error()}
 	}

@@ -24,7 +24,7 @@ func askAILauncherPlace(uid int) (askAIPlace, error) {
 	if err := mustOwnAskAIDir(base, uid, 0077); err != nil {
 		return askAIPlace{}, &askai.Prerequisite{Hint: "Ask AI requires a private runtime directory owned by the runner login: " + base + "."}
 	}
-	return askAIPlace{base: base, job: "channel-", bridge: "channel.sock", tmux: "/usr/bin/tmux"}, nil
+	return askAIPlace{base: base, job: "channel-", bridge: "channel.sock", tmux: askai.LinuxTmuxPath}, nil
 }
 
 func askAIPeerUID(conn *net.UnixConn) (int, error) {

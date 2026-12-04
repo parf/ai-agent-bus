@@ -43,6 +43,7 @@ func newSetupPrereqFixture(t *testing.T) *setupPrereqFixture {
 		t.Fatal(err)
 	}
 	host.path = f.bin
+	host.tmuxPath = filepath.Join(f.bin, "tmux")
 	host.kittyApp = filepath.Join(root, "kitty.app")
 	host.stdout, host.warnings = &bytes.Buffer{}, &f.warnings
 	host.exec = func(name string, args ...string) ([]byte, error) {

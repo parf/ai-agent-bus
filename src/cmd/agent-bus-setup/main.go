@@ -213,6 +213,18 @@ func setup() (err error) {
 		users = append(list{who + "=" + me.String()}, users...)
 	}
 	explicitExe := *exe != ""
+	var askHost setupInstallHost
+	if !*printUnit && !*dry && os.Geteuid() == 0 {
+		askHost, err = newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
+		if err != nil {
+			return err
+		}
+		if explicitExe {
+			if err := askHost.checkLinuxTmux(); err != nil {
+				return fmt.Errorf("setup %w", err)
+			}
+		}
+	}
 	if !explicitExe {
 		self, err := os.Executable()
 		if err != nil {
@@ -226,7 +238,7 @@ func setup() (err error) {
 			if err != nil {
 				return err
 			}
-			if err := setupPrerequisites(runtime.GOOS, *layout); err != nil {
+			if err := askHost.prepare(runtime.GOOS, *layout); err != nil {
 				return err
 			}
 			installed, err := installBundle(bundle)
@@ -281,6 +293,7 @@ func setup() (err error) {
 		"reload systemd and start agent-busd, restarting a running one whose unit, release or TLS changed, and wait until it reports the installed release")
 	steps = append(steps, webSteps(webDirFor(*exe))...)
 	steps = append(steps, adminMCPSteps(webDirFor(*exe))...)
+	steps = append(steps, "verify the installing login's own account socket, install its user-account runner and report Ask AI readiness")
 	if *keyF != "" {
 		steps = append(steps, fmt.Sprintf("make %s the first user, from %s", me, *keyF))
 	}
@@ -399,10 +412,13 @@ func setup() (err error) {
 	}
 	// The web face is its own unit; a node without it still serves every
 	// other face, so a failure is reported and not fatal.
-	if err := installWeb(webDirFor(*exe), tlsC.enabled(), tlsC.dir); err != nil {
-		fmt.Fprintf(os.Stderr, "web: %v; agent-busd serves without its web face\n", err)
-	} else if err := installAdminMCP(webDirFor(*exe)); err != nil {
-		fmt.Fprintf(os.Stderr, "admin MCP: %v; agent-busd serves without it\n", err)
+	faceErr := installWeb(webDirFor(*exe), tlsC.enabled(), tlsC.dir)
+	if faceErr != nil {
+		fmt.Fprintf(os.Stderr, "web: %v; agent-busd serves without its web face\n", faceErr)
+		faceErr = fmt.Errorf("the Web Face is unavailable: %w", faceErr)
+	} else if faceErr = installAdminMCP(webDirFor(*exe)); faceErr != nil {
+		fmt.Fprintf(os.Stderr, "admin MCP: %v; agent-busd serves without it\n", faceErr)
+		faceErr = fmt.Errorf("the admin MCP is unavailable: %w", faceErr)
 	}
 	// The first user is the installer, and adding one is the admin program's
 	// job — setup does not learn a second way to do it.
@@ -441,8 +457,13 @@ func setup() (err error) {
 	}
 	// The Owner is the node's durable one, which --owner seeds only once: a
 	// transfer since then is what the node answers to.
-	fmt.Printf("agent-busd %s (%s) runs as %s, owned by %s, state in %s; a person's runner is --runner install --for <person>\n",
+	fmt.Printf("agent-busd %s (%s) runs as %s, owned by %s, state in %s\n",
 		node.Version, node.Build, svcAccount, node.Owner, svcHome)
+	programs := installBin
+	if explicitExe {
+		programs = filepath.Dir(*exe)
+	}
+	readyErr := setupNodeAskAI(node.Owner, askHost, programs, faceErr, true)
 	// What a client elsewhere sets to reach the port over TLS; the same
 	// fingerprint is on offer as `ssh agent-busd@<node> token --fingerprint`.
 	if tlsC.enabled() {
@@ -451,6 +472,7 @@ func setup() (err error) {
 				*addr, tlsdir.Fingerprint(cert), portOf(*addr), tlsdir.Fingerprint(cert))
 		}
 	}
+	reportAskAI(os.Stdout, readyErr)
 	return nil
 }
 

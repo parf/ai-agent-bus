@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 const headlessLayout = "headless"
@@ -58,7 +60,7 @@ func newSetupInstallHost(euid int, lookup func(string) (*user.User, error), inst
 	host := setupInstallHost{
 		login: account.Username, home: account.HomeDir, loginUID: account.Uid,
 		elevated: euid == 0, path: strings.Join(absolute, string(os.PathListSeparator)),
-		kittyApp: "/Applications/kitty.app", stdout: os.Stdout, warnings: os.Stderr,
+		kittyApp: "/Applications/kitty.app", tmuxPath: askai.LinuxTmuxPath, stdout: os.Stdout, warnings: os.Stderr,
 	}
 	host.exec = func(name string, args ...string) ([]byte, error) {
 		cmd := exec.Command(name, args...)
@@ -72,20 +74,26 @@ type setupInstallHost struct {
 	login, home, loginUID string
 	elevated              bool
 	path, kittyApp        string
+	tmuxPath              string
 	stdout, warnings      io.Writer
 	exec                  func(name string, args ...string) ([]byte, error)
 }
 
-func (h setupInstallHost) asInstaller(program string, args ...string) ([]byte, error) {
+func (h setupInstallHost) installerCommand(program string, args ...string) (string, []string) {
 	const env = "/usr/bin/env"
 	envArgs := []string{"-i", "HOME=" + h.home, "USER=" + h.login, "LOGNAME=" + h.login, "PATH=" + h.path,
 		"/bin/sh", "-c", `exec "$@"`, "setup", program}
 	envArgs = append(envArgs, args...)
 	if h.elevated && h.loginUID != "0" {
 		sudoArgs := []string{"-n", "-H", "-u", h.login, "--", env}
-		return h.exec("/usr/bin/sudo", append(sudoArgs, envArgs...)...)
+		return "/usr/bin/sudo", append(sudoArgs, envArgs...)
 	}
-	return h.exec(env, envArgs...)
+	return env, envArgs
+}
+
+func (h setupInstallHost) asInstaller(program string, args ...string) ([]byte, error) {
+	name, argv := h.installerCommand(program, args...)
+	return h.exec(name, argv...)
 }
 
 func (h setupInstallHost) has(program string) bool {
@@ -110,10 +118,11 @@ func (h setupInstallHost) prepare(goos, layout string) error {
 	}
 	fmt.Fprintf(h.stdout, "setup layout: %s\n", layout)
 
-	for _, program := range []string{"tmux", "tar"} {
-		if !h.has(program) {
-			return fmt.Errorf("%s setup needs %s; %s", layout, program, h.linuxToolHint(program))
-		}
+	if err := h.checkLinuxTmux(); err != nil {
+		return fmt.Errorf("%s setup %w", layout, err)
+	}
+	if !h.has("tar") {
+		return fmt.Errorf("%s setup needs tar; %s", layout, h.linuxToolHint("tar"))
 	}
 	if layout == headlessLayout {
 		return nil
@@ -125,6 +134,14 @@ func (h setupInstallHost) prepare(goos, layout string) error {
 		return fmt.Errorf("desktop setup needs npm to install mdhouse; %s", h.linuxToolHint("npm"))
 	}
 	return h.installMDHouse()
+}
+
+// checkLinuxTmux tests the same absolute path that Ask AI actually launches.
+func (h setupInstallHost) checkLinuxTmux() error {
+	if _, err := h.asInstaller("/bin/sh", "-c", `[ -f "$1" ] && [ -x "$1" ]`, "setup", h.tmuxPath); err != nil {
+		return fmt.Errorf("needs tmux at %s; %s", h.tmuxPath, h.linuxToolHint("tmux"))
+	}
+	return nil
 }
 
 // logind's active X11 and Wayland sessions name the account, independently

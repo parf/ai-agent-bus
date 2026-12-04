@@ -381,6 +381,11 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 
 // userRunnerVerb runs one verb for one person, or refresh for every person.
 func userRunnerVerb(verb, person string, purge, dry bool) error {
+	return userRunnerVerbFrom(verb, person, purge, dry, installBin)
+}
+
+// programs is the source installation when node setup was given --exec.
+func userRunnerVerbFrom(verb, person string, purge, dry bool, programs string) error {
 	if verb != "refresh" && !runnerVerbs[verb] {
 		return fmt.Errorf("--runner %q: the verbs are install, uninstall, enable, disable and refresh", verb)
 	}
@@ -399,7 +404,7 @@ func userRunnerVerb(verb, person string, purge, dry bool) error {
 	}
 	// The helper runs as the person, so it is the installed setup every
 	// account can reach, never a copy unpacked somewhere private.
-	self := filepath.Join(installBin, "agent-bus-setup")
+	self := filepath.Join(programs, "agent-bus-setup")
 	if err := reachableByAll(self); err != nil {
 		return fmt.Errorf("the person must be able to run %s: %w; install the node first", self, err)
 	}
@@ -408,7 +413,7 @@ func userRunnerVerb(verb, person string, purge, dry bool) error {
 	}
 	// The person runs it, so it must be the installed program every account can
 	// reach (/usr/local/bin), not a copy beside a setup unpacked under /root.
-	exe := filepath.Join(installBin, "agent-bus-runner")
+	exe := filepath.Join(programs, "agent-bus-runner")
 	if _, err := os.Stat(exe); err != nil && verb != "uninstall" {
 		return fmt.Errorf("no installed %s; install the node first: %w", exe, err)
 	}

@@ -99,7 +99,7 @@ func (t askAITerminal) attach() ([]string, error) {
 func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
 	switch goos {
 	case "linux":
-		return askAITerminal{tmux: "/usr/bin/tmux", socket: askai.TmuxSocket(uid), host: "Linux host"}, nil
+		return askAITerminal{tmux: askai.LinuxTmuxPath, socket: askai.TmuxSocket(uid), host: "Linux host"}, nil
 	case "darwin":
 		tmux, err := macTmux(uid, path)
 		if err != nil {
