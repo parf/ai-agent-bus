@@ -180,10 +180,12 @@ test("the person-mode face messages any agent as the account, and refuses a runn
   expect((await client.callTool({ name: "ab_send", arguments: { to: "#helper@test", text: "fyi" } }) as Result).isError).toBeFalsy();
   expect(sent.map(s => s.to)).toEqual(["#helper@test", "#helper@test", "#helper@test"]);
   // A runner in any spelling the registry resolves, and a target that cannot be checked: nothing is sent.
-  for (const [name, to] of [["ab_send", "#RUNNER/Me"], ["ab_call", "#runner/me"], ["ab_send", `#Runner/${account}-user@test`], ["ab_call", "#broken@test"]] as const) {
+  for (const [name, to] of [["ab_send", "#RUNNER/Me"], ["ab_call", "#runner/me"], ["ab_send", `#Runner/${account}-user@test`], ["ab_call", "#broken@test"], ["ab_send", "#gone@test"]] as const) {
     const r = await client.callTool({ name, arguments: { to, text: "stop" } }) as Result;
     expect(r.isError, to).toBe(true);
-    expect(r.content[0]!.text, to).toMatch(to === "#broken@test" ? /^could not check whether #broken@test is a runner/ : new RegExp(`^#runner/${account}-user@test is a runner`));
+    expect(r.content[0]!.text, to).toMatch(to === "#broken@test" ? /^could not check whether #broken@test is a runner/
+      : to === "#gone@test" ? /^#gone@test is not a name you can see, so Ask AI cannot check it is not a runner; nothing was sent$/
+      : new RegExp(`^#runner/${account}-user@test is a runner`));
   }
   expect(sent).toHaveLength(3);
   // A reply goes to whoever sent the answer: one from a runner is refused too.

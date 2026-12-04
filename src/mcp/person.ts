@@ -47,15 +47,16 @@ export function personConsumeRefusal(routes: Map<string, string>, args: Record<s
 /**
  * Why person mode may not message target, or undefined: a runner, by the
  * record the registry resolves the name to, so a short, cased or other
- * spelling of a runner's name is still one. An unknown name is the daemon's
- * to refuse; a failed check refuses.
+ * spelling of a runner's name is still one. A name the person cannot see,
+ * and a failed check, refuse too: the send resolves the name again, and a
+ * runner hidden or missing now may be live by then.
  */
 export async function personTargetRefusal(lookup: (name: string) => Promise<{ name: string; kind: string }>, target: string): Promise<string | undefined> {
   let rec: { name: string; kind: string };
   try {
     rec = await lookup(target);
   } catch (err) {
-    if (err instanceof BusError && err.status === 404) return undefined;
+    if (err instanceof BusError && err.status === 404) return `${target} is not a name you can see, so Ask AI cannot check it is not a runner; nothing was sent`;
     return `could not check whether ${target} is a runner (${(err as Error).message}); nothing was sent`;
   }
   return isRunner(rec) ? `${rec.name} is a runner: a message could stop, disable or delete its agents, so Ask AI does not send it. ` +
