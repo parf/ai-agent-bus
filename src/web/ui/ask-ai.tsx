@@ -21,7 +21,7 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
       <strong>Ask AI</strong>
       <p>I can explain the current page and answer questions about AgentBus setup.</p>
       <ul><li>Explain this page.</li><li>Why is this agent stopped?</li><li>How do I configure Telegram?</li></ul>
-      <p>The same session in a terminal on the runner host: <code>agent-bus cli</code></p>
+      <p>Start or join this session in a terminal on the runner host: <code>agent-bus cli</code></p>
       <button type="button" class="btn btn-ghost" data-ask-ai-control="compact" hidden>Compact</button>
     </section>
     <div data-ask-ai-thread aria-live="polite"></div>

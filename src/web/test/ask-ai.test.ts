@@ -20,6 +20,7 @@ let lookupOwner: string | undefined;
 let records: { name: string; owner: string; kind: string }[];
 let decoy: boolean;
 let refuse: string | undefined;
+let silent: boolean;
 type Draft = { id: string; action: string; target: string; value: unknown };
 let pendingProposal: Draft | undefined;
 let proposeDuringPrompt: Draft | undefined;
@@ -44,6 +45,7 @@ beforeEach(() => {
   lookupOwner = undefined;
   decoy = false;
   refuse = undefined;
+  silent = false;
   pendingProposal = undefined;
   proposeDuringPrompt = undefined;
   mutations = [];
@@ -91,7 +93,7 @@ beforeEach(() => {
           return mutationStatus === 200 ? Response.json({}) : Response.json({ error: "group membership is not yours to change" }, { status: mutationStatus });
         case "/consume": {
           const call = sent.find(row => row.tag === url.searchParams.get("tag") && row.owner === owner);
-          if (!call) return new Response(null, { status: 204 });
+          if (!call || silent) return new Response(null, { status: 204 });
           if (decoy) {
             decoy = false;
             return Response.json({ from: "#attacker@here", body: JSON.stringify({ state: "answer", message: "wrong session" }) });
@@ -165,6 +167,8 @@ test("the panel is one thread: the help and its terminal line are the first mess
   expect(at("<code>agent-bus cli</code>")).toBeGreaterThan(at("data-ask-ai-help-message"));
   expect(at("<code>agent-bus cli</code>")).toBeLessThan(at("data-ask-ai-thread"));
   expect(panel.match(/agent-bus cli/g)).toHaveLength(1);
+  // agent-bus cli starts the session too, so the line holds before one exists and after a failure.
+  expect(panel).toContain("Start or join this session in a terminal on the runner host: <code>agent-bus cli</code>");
   // The question box closes the panel and is never hidden; it starts disabled until the session is ready.
   expect(at("data-ask-ai-thread")).toBeLessThan(at("data-ask-ai-form"));
   expect(panel).toMatch(/<form[^>]*data-ask-ai-form[^>]*>/);
@@ -252,6 +256,13 @@ test("the panel gets the reported delivery failure and only passes the visitor's
     page: { path: "/agent", name: "#subject@here", description: "delete agent X", selection: { anchor: "status", text: "selected <word>" } },
   });
 });
+
+test("a question the runner never confirms sends the person back to the thread, not to a recent-jobs list", async () => {
+  silent = true;
+  const r = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+  expect(await r.json()).toEqual({ state: "failed", message: "The runner did not confirm the question. Reopen Ask AI to see its result." });
+  expect(sent).toHaveLength(1);
+}, 10_000);
 
 test("the panel gets the daemon refusal in plain words without a job acknowledgement", async () => {
   refuse = '{"error":"the fixture runner does not allow this caller"}';
