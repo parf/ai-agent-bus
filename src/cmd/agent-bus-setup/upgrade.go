@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,9 +19,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/backup"
 	"github.com/parf/ai-agent-bus/internal/jsonshape"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/tlsdir"
+	"golang.org/x/sys/unix"
 )
 
 const upgradeJournalName = "upgrade.json"
@@ -33,13 +37,34 @@ type upgradeJournal struct {
 }
 
 func upgradeBundle(b checkedBundle) error {
-	if _, err := os.Stat(upgradeJournalPath()); err == nil {
-		return fmt.Errorf("an interrupted upgrade is recorded; run agent-bus-setup --recover first")
-	} else if !os.IsNotExist(err) {
+	if err := checkLinuxUpgradePaths(unitPath); err != nil {
 		return err
 	}
-	oldID, old, unit, addr, err := upgradePreflight(unitPath, b.releaseID)
+	if err := refusePendingLinuxUpgrade(); err != nil {
+		return err
+	}
+	oldID, old, unit, addr, err := upgradePreflightWith(unitPath, b.releaseID, func(id string) (checkedBundle, error) {
+		return validateLinuxRollbackRelease(id, "/")
+	})
 	if err != nil {
+		return err
+	}
+	lock, err := openLinuxUpgradeLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := refusePendingLinuxUpgrade(); err != nil {
+		return err
+	}
+	if current, err := currentReleaseID(); err != nil || current != oldID {
+		return fmt.Errorf("current release changed during preflight; retry setup")
+	}
+	state, err := hostLinuxUpgradeState()
+	if err != nil {
+		return err
+	}
+	if err := state.preflight(exchangeDarwinEntries); err != nil {
 		return err
 	}
 	node := tlsChoice{dir: tlsdir.Installed()}
@@ -64,6 +89,9 @@ func upgradeBundle(b checkedBundle) error {
 	if err := node.repairExisting(svcAccount); err != nil {
 		return fmt.Errorf("TLS directory permissions: %w", err)
 	}
+	if err := state.checkRecordBackupPaths(); err != nil {
+		return err
+	}
 	if err := recordBackupDirectory(); err != nil {
 		return err
 	}
@@ -72,6 +100,9 @@ func upgradeBundle(b checkedBundle) error {
 	}
 	if _, err := stageBundle(b); err != nil {
 		return fmt.Errorf("stage release: %w", err)
+	}
+	if _, err := validateLinuxRollbackRelease(b.releaseID, "/"); err != nil {
+		return fmt.Errorf("unsafe staged release: %w", err)
 	}
 	if err := installCommandLinks(); err != nil {
 		return err
@@ -91,8 +122,8 @@ func upgradeBundle(b checkedBundle) error {
 			return fmt.Errorf("stop old release: %w; restart also failed: %v; recovery marker retained", err, startErr)
 		}
 	}
-	backup := filepath.Join(stateRoot, "backups", fmt.Sprintf("%s-%d-%s", time.Now().UTC().Format("20060102T150405Z"), os.Getpid(), oldID))
-	if err := copyTreeAtomic(svcHome, backup); err != nil {
+	backup := filepath.Join(state.backups, fmt.Sprintf("%s-%d-%s", time.Now().UTC().Format("20060102T150405Z"), os.Getpid(), oldID))
+	if err := state.copyTreeAtomic(backup); err != nil {
 		if startErr := startDaemon(); startErr == nil {
 			_ = os.Remove(upgradeJournalPath())
 			return fmt.Errorf("back up stopped daemon state: %w; old release is serving", err)
@@ -150,6 +181,15 @@ func upgradeBundle(b checkedBundle) error {
 	return nil
 }
 
+func refusePendingLinuxUpgrade() error {
+	if _, err := os.Lstat(upgradeJournalPath()); err == nil {
+		return fmt.Errorf("an interrupted upgrade is recorded; run agent-bus-setup --recover first")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 func decodeUpgradeJournal(data []byte) (upgradeJournal, error) {
 	var j upgradeJournal
 	if err := jsonshape.Decode(bytes.NewReader(data), &j); err != nil {
@@ -162,6 +202,21 @@ func decodeUpgradeJournal(data []byte) (upgradeJournal, error) {
 }
 
 func recoverUpgrade(unitFile string) error {
+	lock, err := openLinuxUpgradeLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := checkLinuxUpgradePaths(unitFile); err != nil {
+		return err
+	}
+	if err := checkLinuxUpgradeFilePath(upgradeJournalPath(), "/", 0, true); err != nil {
+		return err
+	}
+	return recoverUpgradeWith(unitFile, performRollback)
+}
+
+func recoverUpgradeWith(unitFile string, rollback func(upgradeJournal, string) error) error {
 	b, err := os.ReadFile(upgradeJournalPath())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -184,7 +239,7 @@ func recoverUpgrade(unitFile string) error {
 	if err != nil {
 		return err
 	}
-	if err := performRollback(j, addr); err != nil {
+	if err := rollback(j, addr); err != nil {
 		return err
 	}
 	fmt.Printf("recovered interrupted upgrade; restored agent-bus %s with its consistent state\n", releaseVersion(j.OldRelease))
@@ -194,7 +249,11 @@ func recoverUpgrade(unitFile string) error {
 // upgradePreflight checks, before any effect, that the installed release can
 // be upgraded to the incoming one and rolled back to.
 func upgradePreflight(unitFile, incoming string) (string, checkedBundle, []byte, string, error) {
-	oldID, old, err := upgradeReleasePreflight(incoming)
+	return upgradePreflightWith(unitFile, incoming, validateRollbackRelease)
+}
+
+func upgradePreflightWith(unitFile, incoming string, validate func(string) (checkedBundle, error)) (string, checkedBundle, []byte, string, error) {
+	oldID, old, err := upgradeReleasePreflightWith(incoming, validate)
 	if err != nil {
 		return "", checkedBundle{}, nil, "", err
 	}
@@ -217,6 +276,10 @@ func upgradePreflight(unitFile, incoming string) (string, checkedBundle, []byte,
 }
 
 func upgradeReleasePreflight(incoming string) (string, checkedBundle, error) {
+	return upgradeReleasePreflightWith(incoming, validateRollbackRelease)
+}
+
+func upgradeReleasePreflightWith(incoming string, validate func(string) (checkedBundle, error)) (string, checkedBundle, error) {
 	oldID, err := currentReleaseID()
 	if err != nil {
 		return "", checkedBundle{}, fmt.Errorf("read current release: %w", err)
@@ -224,7 +287,7 @@ func upgradeReleasePreflight(incoming string) (string, checkedBundle, error) {
 	if err := refuseOlderRelease(oldID, incoming); err != nil {
 		return "", checkedBundle{}, err
 	}
-	old, err := validateRollbackRelease(oldID)
+	old, err := validate(oldID)
 	if err != nil {
 		return "", checkedBundle{}, fmt.Errorf("current release is not a valid rollback target: %w", err)
 	}
@@ -313,17 +376,34 @@ func validateRollbackRelease(id string) (checkedBundle, error) {
 }
 
 func performRollback(j upgradeJournal, addr string) error {
-	if _, err := validateRollbackRelease(j.OldRelease); err != nil {
+	if _, err := validateLinuxRollbackRelease(j.OldRelease, "/"); err != nil {
 		return fmt.Errorf("invalid rollback target: %w", err)
 	}
-	_ = run("systemctl", "stop", "agent-busd")
-	if _, err := selectBundle(j.OldRelease); err != nil {
-		return fmt.Errorf("could not select %s: %w", j.OldRelease, err)
+	state, err := hostLinuxUpgradeState()
+	if err != nil {
+		return err
 	}
-	if j.Backup != "" {
-		if err := restoreTreeAtomic(j.Backup, svcHome); err != nil {
-			return fmt.Errorf("could not restore state: %w", err)
+	current, err := currentReleaseID()
+	if err != nil {
+		return err
+	}
+	restore, err := linuxRollbackNeedsRestore(j, current)
+	if err != nil {
+		return err
+	}
+	if restore {
+		if err := state.checkRollbackBackup(j.Backup); err != nil {
+			return err
 		}
+		if err := state.probeExchange(exchangeDarwinEntries); err != nil {
+			return fmt.Errorf("refusing recovery before stopping the daemon: %w", err)
+		}
+	}
+	if err := run("systemctl", "stop", "agent-busd"); err != nil {
+		return fmt.Errorf("could not stop agent-busd for recovery: %w", err)
+	}
+	if err := rollbackLinuxState(j, current, state, exchangeDarwinEntries, selectBundle); err != nil {
+		return err
 	}
 	if err := startDaemon(); err != nil {
 		return fmt.Errorf("could not start %s: %w", j.OldRelease, err)
@@ -338,6 +418,38 @@ func performRollback(j upgradeJournal, addr string) error {
 		return fmt.Errorf("rollback succeeded but its recovery marker remains: %w", err)
 	}
 	_ = syncDir(installRoot)
+	return nil
+}
+
+func linuxRollbackNeedsRestore(j upgradeJournal, current string) (bool, error) {
+	switch current {
+	case j.OldRelease:
+		// The old release was never switched away from, or recovery already
+		// selected it after syncing its snapshot. Keep writes it made since.
+		return false, nil
+	case j.NewRelease:
+		if j.Backup == "" {
+			return false, fmt.Errorf("refusing recovery: no snapshot is recorded for %s", current)
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("refusing recovery: current release %s is outside the recorded upgrade", current)
+	}
+}
+
+func rollbackLinuxState(j upgradeJournal, current string, state linuxUpgradeState, exchange linuxStateExchange, selectRelease func(string) (string, error)) error {
+	restore, err := linuxRollbackNeedsRestore(j, current)
+	if err != nil || !restore {
+		return err
+	}
+	// The new code can open the restored old snapshot, just as on its first
+	// boot after upgrade. The old code must never see the new state.
+	if err := state.restoreTreeAtomic(j.Backup, exchange); err != nil {
+		return fmt.Errorf("could not restore state: %w", err)
+	}
+	if _, err := selectRelease(j.OldRelease); err != nil {
+		return fmt.Errorf("could not select %s: %w", j.OldRelease, err)
+	}
 	return nil
 }
 
@@ -559,127 +671,566 @@ func treeBytes(root string) (int64, error) {
 	return total, err
 }
 
-func copyTreeAtomic(source, destination string) error {
-	if _, err := os.Stat(destination); err == nil {
-		return fmt.Errorf("backup already exists: %s", destination)
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
-		return err
-	}
-	stage := destination + fmt.Sprintf(".stage-%d", os.Getpid())
-	_ = os.RemoveAll(stage)
-	if err := copyTree(source, stage); err != nil {
-		_ = os.RemoveAll(stage)
-		return err
-	}
-	if err := os.Rename(stage, destination); err != nil {
-		_ = os.RemoveAll(stage)
-		return err
-	}
-	return syncDir(filepath.Dir(destination))
+// Linux upgrade state has a private, setup-owned staging parent. The live
+// home and each saved home belong to the daemon, but their checked parents
+// own the directory entries. Never follow a link into or within these trees.
+type linuxUpgradeState struct {
+	top, home, backups  string
+	setupUID, daemonUID uint32
 }
 
-func restoreTreeAtomic(backup, destination string) error {
-	stage := destination + fmt.Sprintf(".restore-%d", os.Getpid())
-	failed := destination + fmt.Sprintf(".failed-%d", os.Getpid())
-	_ = os.RemoveAll(stage)
-	_ = os.RemoveAll(failed)
-	if err := copyTree(backup, stage); err != nil {
-		_ = os.RemoveAll(stage)
-		return err
+func hostLinuxUpgradeState() (linuxUpgradeState, error) {
+	account, err := user.Lookup(svcAccount)
+	if err != nil {
+		return linuxUpgradeState{}, fmt.Errorf("look up daemon account %s: %w", svcAccount, err)
 	}
-	if err := os.Rename(destination, failed); err != nil {
-		_ = os.RemoveAll(stage)
-		return err
+	uid, err := strconv.ParseUint(account.Uid, 10, 32)
+	if err != nil || uid == 0 {
+		return linuxUpgradeState{}, fmt.Errorf("invalid uid for daemon account %s", svcAccount)
 	}
-	if err := os.Rename(stage, destination); err != nil {
-		_ = os.Rename(failed, destination)
-		_ = os.RemoveAll(stage)
-		return err
-	}
-	if err := syncDir(filepath.Dir(destination)); err != nil {
-		return err
-	}
-	return os.RemoveAll(failed)
+	return linuxUpgradeState{top: "/", home: svcHome, backups: filepath.Join(stateRoot, "backups"), daemonUID: uint32(uid)}, nil
 }
 
-func copyTree(source, destination string) error {
-	return filepath.Walk(source, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+func openLinuxUpgradeAt(parent *os.File, name string, flags int, mode uint32) (*os.File, error) {
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+		return nil, fmt.Errorf("invalid Linux upgrade entry %q", name)
+	}
+	path := filepath.Join(parent.Name(), name)
+	fd, err := unix.Openat(int(parent.Fd()), name, flags|unix.O_NOFOLLOW|unix.O_CLOEXEC, mode)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+func openLinuxUpgradeLock() (*os.File, error) {
+	dir, err := openLinuxUpgradeDirectory("/", installRoot, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	const flags = unix.O_NONBLOCK | unix.O_RDONLY
+	lock, err := openLinuxUpgradeAt(dir, "upgrade.lock", flags|unix.O_CREAT|unix.O_EXCL, 0o600)
+	if err == nil {
+		if err := lock.Chmod(0o600); err != nil {
+			lock.Close()
+			return nil, err
 		}
-		rel, err := filepath.Rel(source, path)
+	} else if errors.Is(err, os.ErrExist) {
+		lock, err = openLinuxUpgradeAt(dir, "upgrade.lock", flags, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLinuxUpgradeFile(lock, 0, 0o077); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("cannot lock Linux upgrade or recovery at %s: %w", installRoot, err)
+	}
+	return lock, nil
+}
+
+func checkLinuxUpgradeFile(file *os.File, owner uint32, forbid os.FileMode) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != owner || st.Nlink != 1 || !info.Mode().IsRegular() || info.Mode().Perm()&forbid != 0 {
+		return fmt.Errorf("%s must be a protected regular file owned by uid %d", file.Name(), owner)
+	}
+	return nil
+}
+
+func checkLinuxUpgradePaths(unitFile string) error {
+	for _, path := range []string{installRoot, installBin, filepath.Join(installRoot, "releases"), stateRoot} {
+		dir, err := openLinuxUpgradeDirectory("/", path, 0)
 		if err != nil {
 			return err
 		}
-		dst := filepath.Join(destination, rel)
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("read ownership for %s", path)
-		}
-		switch {
-		case info.IsDir():
-			if err := os.Mkdir(dst, info.Mode().Perm()); err != nil && !os.IsExist(err) {
-				return err
-			}
-			if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
-				return err
-			}
-			if err := os.Chown(dst, int(stat.Uid), int(stat.Gid)); err != nil {
-				return err
-			}
-		case info.Mode().IsRegular():
-			if err := copyRegular(path, dst, info.Mode().Perm()); err != nil {
-				return err
-			}
-			if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
-				return err
-			}
-			if err := os.Chown(dst, int(stat.Uid), int(stat.Gid)); err != nil {
-				return err
-			}
-			if err := os.Chtimes(dst, info.ModTime(), info.ModTime()); err != nil {
-				return err
-			}
-		case info.Mode()&os.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			if err := os.Symlink(target, dst); err != nil {
-				return err
-			}
-			if err := os.Lchown(dst, int(stat.Uid), int(stat.Gid)); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("refusing special file in daemon state: %s", path)
-		}
-		return nil
-	})
+		dir.Close()
+	}
+	return checkLinuxUpgradeFilePath(unitFile, "/", 0, false)
 }
 
-func copyRegular(source, destination string, mode os.FileMode) error {
-	in, err := os.Open(source)
+func checkLinuxUpgradeFilePath(path, top string, uid uint32, missingOK bool) error {
+	dir, err := openLinuxUpgradeDirectory(top, filepath.Dir(path), uid)
+	if err != nil {
+		if missingOK && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer dir.Close()
+	file, err := openLinuxUpgradeAt(dir, filepath.Base(path), unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		if missingOK && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer file.Close()
+	return checkLinuxUpgradeFile(file, uid, 0o022)
+}
+
+func validateLinuxRollbackRelease(id, top string) (checkedBundle, error) {
+	// Validate the component before constructing a path. The shared
+	// validator then binds the protected tree to the release manifest.
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
+		return checkedBundle{}, fmt.Errorf("invalid rollback release name")
+	}
+	root := filepath.Join(installRoot, "releases", id)
+	parents, err := openLinuxUpgradeDirectory(top, root, uint32(os.Geteuid()))
+	if err != nil {
+		return checkedBundle{}, err
+	}
+	defer parents.Close()
+	bundle, err := validateRollbackRelease(id)
+	if err != nil {
+		return checkedBundle{}, err
+	}
+	for _, name := range []string{"agent-busd", "MANIFEST.sha256"} {
+		file, err := openLinuxUpgradeAt(parents, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return checkedBundle{}, err
+		}
+		err = checkLinuxUpgradeFile(file, uint32(os.Geteuid()), 0o022)
+		file.Close()
+		if err != nil {
+			return checkedBundle{}, err
+		}
+	}
+	return bundle, nil
+}
+
+func (s linuxUpgradeState) checkRecordBackupPaths() error {
+	parent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(backup.DefaultDirectory), s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	records, err := s.openHome(parent, filepath.Base(backup.DefaultDirectory))
+	if err == nil {
+		records.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	dropIn := filepath.Join(filepath.Dir(unitPath), "agent-busd.service.d", "record-backups.conf")
+	return checkLinuxUpgradeFilePath(dropIn, s.top, s.setupUID, true)
+}
+
+func checkLinuxUpgradeDirectory(dir *os.File, owner uint32, forbid os.FileMode) error {
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || st.Uid != owner || info.Mode().Perm()&forbid != 0 {
+		return fmt.Errorf("unsafe upgrade directory %s: require uid %d and no %04o permissions", dir.Name(), owner, forbid)
+	}
+	return nil
+}
+
+// POSIX ACL entries other than the owner are bounded by the mask reflected
+// in the group mode bits. A writable group mask is refused even if no entry
+// currently uses it.
+func openLinuxUpgradeDirectory(top, path string, owner uint32) (*os.File, error) {
+	rel, err := filepath.Rel(top, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return nil, fmt.Errorf("upgrade directory %s is outside %s", path, top)
+	}
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW
+	dir, err := os.OpenFile(top, flags, 0)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	for _, name := range parts {
+		if err := checkLinuxUpgradeDirectory(dir, owner, 0o022); err != nil {
+			dir.Close()
+			return nil, err
+		}
+		if name == "." {
+			return dir, nil
+		}
+		next, err := openLinuxUpgradeAt(dir, name, flags, 0)
+		dir.Close()
+		if err != nil {
+			return nil, err
+		}
+		dir = next
+	}
+	if err := checkLinuxUpgradeDirectory(dir, owner, 0o022); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+func (s linuxUpgradeState) openHome(parent *os.File, name string) (*os.File, error) {
+	home, err := openLinuxUpgradeAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLinuxUpgradeDirectory(home, s.daemonUID, 0o077); err != nil {
+		home.Close()
+		return nil, err
+	}
+	return home, nil
+}
+
+func (s linuxUpgradeState) openBackups(create bool) (*os.File, error) {
+	parent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(s.backups), s.setupUID)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	name := filepath.Base(s.backups)
+	if create {
+		if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("create upgrade backups %s: %w", s.backups, err)
+		}
+	}
+	dir, err := openLinuxUpgradeAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLinuxUpgradeDirectory(dir, s.setupUID, 0o077); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+func newLinuxStateStage(parent *os.File, owner uint32) (*os.File, error) {
+	name := ".agent-bus-state-" + rand.Text()
+	if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil {
+		return nil, fmt.Errorf("create upgrade stage under %s: %w", parent.Name(), err)
+	}
+	dir, err := openLinuxUpgradeAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		_ = unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+		return nil, err
+	}
+	if err := checkLinuxUpgradeDirectory(dir, owner, 0o077); err != nil {
+		dir.Close()
+		_ = unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+		return nil, err
+	}
+	return dir, nil
+}
+
+func removeLinuxStateStage(stage *os.File, parent *os.File) {
+	stage.Close()
+	// The parent was opened through protected ancestors, and the private
+	// stage has a fresh name. RemoveAll on a Root never escapes via links.
+	root, err := os.OpenRoot(parent.Name())
+	if err == nil {
+		defer root.Close()
+		_ = root.RemoveAll(filepath.Base(stage.Name()))
+	}
+}
+
+type linuxStateExchange func(from int, stage string, to int, home string) error
+
+func exchangeLinuxState(exchange linuxStateExchange, from *os.File, stage string, to *os.File, home string) error {
+	if err := exchange(int(from.Fd()), stage, int(to.Fd()), home); err != nil {
+		if errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EINVAL) ||
+			errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
+			return fmt.Errorf("filesystem at %s does not support atomic daemon state exchange (RENAME_EXCHANGE): %w", to.Name(), err)
+		}
+		return fmt.Errorf("atomically exchange daemon state at %s: %w", to.Name(), err)
+	}
+	return nil
+}
+
+func linuxMountID(dir *os.File) (string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", dir.Fd()))
+	if err != nil {
+		return "", fmt.Errorf("check filesystem at %s: %w", dir.Name(), err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if id, ok := strings.CutPrefix(line, "mnt_id:"); ok && strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id), nil
+		}
+	}
+	return "", fmt.Errorf("no mount ID for %s", dir.Name())
+}
+
+func (s linuxUpgradeState) checkHomeMount(parent *os.File) error {
+	home, err := s.openHome(parent, filepath.Base(s.home))
+	if err != nil {
+		return err
+	}
+	defer home.Close()
+	homeMount, err := linuxMountID(home)
+	if err != nil {
+		return err
+	}
+	parentMount, err := linuxMountID(parent)
+	if err != nil {
+		return err
+	}
+	if homeMount != parentMount {
+		return fmt.Errorf("cannot atomically exchange daemon state: %s is on a separate mount from %s", home.Name(), parent.Name())
+	}
+	return nil
+}
+
+func (s linuxUpgradeState) preflight(exchange linuxStateExchange) error {
+	if backups, err := s.openBackups(false); err == nil {
+		backups.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := s.probeExchange(exchange); err != nil {
+		return fmt.Errorf("refusing upgrade before stopping the daemon: %w", err)
+	}
+	return nil
+}
+
+func (s linuxUpgradeState) probeExchange(exchange linuxStateExchange) error {
+	parent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(s.home), s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err := s.checkHomeMount(parent); err != nil {
+		return err
+	}
+	from, err := newLinuxStateStage(parent, s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer removeLinuxStateStage(from, parent)
+	to, err := newLinuxStateStage(parent, s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer removeLinuxStateStage(to, parent)
+	for _, dir := range []*os.File{from, to} {
+		if err := unix.Mkdirat(int(dir.Fd()), "home", 0o700); err != nil {
+			return fmt.Errorf("prepare atomic exchange probe in %s: %w", dir.Name(), err)
+		}
+	}
+	return exchangeLinuxState(exchange, from, "home", to, "home")
+}
+
+func (s linuxUpgradeState) copyTreeAtomic(destination string) error {
+	if filepath.Dir(destination) != s.backups {
+		return fmt.Errorf("upgrade snapshot %s is outside %s", destination, s.backups)
+	}
+	srcParent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(s.home), s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer srcParent.Close()
+	source, err := s.openHome(srcParent, filepath.Base(s.home))
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	parent, err := s.openBackups(true)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	stage, err := newLinuxStateStage(parent, s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer removeLinuxStateStage(stage, parent)
+	if err := copyTree(source, stage, finishLinuxStateCopy); err != nil {
+		return err
+	}
+	if err := renameNoReplace(int(stage.Fd()), "home", int(parent.Fd()), filepath.Base(destination)); err != nil {
+		return fmt.Errorf("publish upgrade snapshot %s: %w", destination, err)
+	}
+	return errors.Join(stage.Sync(), parent.Sync())
+}
+
+func (s linuxUpgradeState) checkRollbackBackup(path string) error {
+	if filepath.Dir(path) != s.backups {
+		return fmt.Errorf("upgrade snapshot %s is outside %s", path, s.backups)
+	}
+	backups, err := s.openBackups(false)
+	if err != nil {
+		return err
+	}
+	defer backups.Close()
+	home, err := s.openHome(backups, filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	return home.Close()
+}
+
+func (s linuxUpgradeState) restoreTreeAtomic(backup string, exchange linuxStateExchange) error {
+	if filepath.Dir(backup) != s.backups {
+		return fmt.Errorf("upgrade snapshot %s is outside %s", backup, s.backups)
+	}
+	backups, err := s.openBackups(false)
+	if err != nil {
+		return err
+	}
+	defer backups.Close()
+	source, err := s.openHome(backups, filepath.Base(backup))
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	parent, err := openLinuxUpgradeDirectory(s.top, filepath.Dir(s.home), s.setupUID)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err := s.checkHomeMount(parent); err != nil {
+		return err
+	}
+	stage, err := newLinuxStateStage(parent, s.setupUID)
+	if err != nil {
+		return err
+	}
+	removeStage := true
+	defer func() {
+		if removeStage {
+			removeLinuxStateStage(stage, parent)
+		} else {
+			stage.Close()
+		}
+	}()
+	if err := copyTree(source, stage, finishLinuxStateCopy); err != nil {
+		return err
+	}
+	if err := exchangeLinuxState(exchange, stage, "home", parent, filepath.Base(s.home)); err != nil {
+		return err
+	}
+	// An error syncing either parent leaves the exchanged-out home private
+	// and recoverable. Do not remove that directory until both names are durable.
+	removeStage = false
+	if err := errors.Join(stage.Sync(), parent.Sync()); err != nil {
+		return err
+	}
+	removeStage = true
+	return nil
+}
+
+func copyTree(source, stage *os.File, finish func(src, dst *os.File) error) error {
+	stageFD := int(stage.Fd())
+	if err := unix.Mkdirat(stageFD, "home", 0o700); err != nil {
+		return fmt.Errorf("create upgrade staging home: %w", err)
+	}
+	home, err := openLinuxUpgradeAt(stage, "home", unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer home.Close()
+	if err := copyLinuxStateDir(source, home, finish); err != nil {
+		return err
+	}
+	return stage.Sync()
+}
+
+func copyLinuxStateDir(src, dst *os.File, finish func(src, dst *os.File) error) error {
+	entries, err := src.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := copyLinuxStateEntry(src, dst, entry.Name(), finish); err != nil {
+			return fmt.Errorf("copy daemon state %s: %w", filepath.Join(src.Name(), entry.Name()), err)
+		}
+	}
+	return finish(src, dst)
+}
+
+func copyLinuxStateEntry(src, dst *os.File, name string, finish func(src, dst *os.File) error) error {
+	srcFD, dstFD := int(src.Fd()), int(dst.Fd())
+	var info unix.Stat_t
+	if err := unix.Fstatat(srcFD, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	kind := info.Mode & unix.S_IFMT
+	if kind == unix.S_IFLNK {
+		target := make([]byte, unix.PathMax)
+		n, err := unix.Readlinkat(srcFD, name, target)
+		if err != nil {
+			return err
+		}
+		if n == len(target) {
+			return fmt.Errorf("symbolic link target is too long")
+		}
+		if err := unix.Symlinkat(string(target[:n]), dstFD, name); err != nil {
+			return err
+		}
+		return unix.Fchownat(dstFD, name, int(info.Uid), int(info.Gid), unix.AT_SYMLINK_NOFOLLOW)
+	}
+	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
+		return fmt.Errorf("refusing special file")
+	}
+	flags := unix.O_RDONLY | unix.O_NONBLOCK
+	if kind == unix.S_IFDIR {
+		flags |= unix.O_DIRECTORY
+	}
+	in, err := openLinuxUpgradeAt(src, name, flags, 0)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	var opened unix.Stat_t
+	if err := unix.Fstat(int(in.Fd()), &opened); err != nil {
+		return err
+	}
+	if opened.Mode&unix.S_IFMT != kind || opened.Dev != info.Dev || opened.Ino != info.Ino {
+		return fmt.Errorf("entry changed while opening")
+	}
+	if kind == unix.S_IFDIR {
+		if err := unix.Mkdirat(dstFD, name, 0o700); err != nil {
+			return err
+		}
+		out, err := openLinuxUpgradeAt(dst, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		return copyLinuxStateDir(in, out, finish)
+	}
+	out, err := openLinuxUpgradeAt(dst, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
-	if copyErr == nil {
-		copyErr = out.Sync()
+	defer out.Close()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
 	}
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
+	return finish(in, out)
+}
+
+func finishLinuxStateCopy(src, dst *os.File) error {
+	info, err := src.Stat()
+	if err != nil {
+		return err
 	}
-	return closeErr
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("read ownership for %s", src.Name())
+	}
+	if err := dst.Chown(int(st.Uid), int(st.Gid)); err != nil {
+		return err
+	}
+	if err := dst.Chmod(info.Mode().Perm()); err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() {
+		mtime := unix.NsecToTimeval(info.ModTime().UnixNano())
+		if err := unix.Futimes(int(dst.Fd()), []unix.Timeval{mtime, mtime}); err != nil {
+			return err
+		}
+	}
+	return dst.Sync()
 }
 
 func syncDir(path string) error {

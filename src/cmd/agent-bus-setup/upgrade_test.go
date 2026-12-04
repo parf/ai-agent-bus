@@ -1,12 +1,17 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestUpgradePreservesExactlyTheCurrentUnit(t *testing.T) {
@@ -75,10 +80,16 @@ func TestUpgradeJournalIsDurableAndStrict(t *testing.T) {
 	}
 }
 
+// The pre-selection Darwin recovery fixture still calls this helper. Keep
+// its snapshot on the Darwin path without changing that fixture.
+func copyTreeAtomic(source, destination string) error {
+	return snapshotDarwinState(source, destination)
+}
+
 func TestStateBackupAndRestoreReplaceTheWholeTree(t *testing.T) {
-	base := t.TempDir()
-	source := filepath.Join(base, "daemon")
-	backup := filepath.Join(base, "backups", "old")
+	state := testLinuxUpgradeState(t)
+	source := state.home
+	backup := filepath.Join(state.backups, "old")
 	if err := os.MkdirAll(filepath.Join(source, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +105,7 @@ func TestStateBackupAndRestoreReplaceTheWholeTree(t *testing.T) {
 	if err := os.Symlink("dump.json", filepath.Join(source, "snapshot-link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyTreeAtomic(source, backup); err != nil {
+	if err := state.copyTreeAtomic(backup); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(source, "dump.json"), []byte("updated snapshot\n"), 0o600); err != nil {
@@ -106,7 +117,7 @@ func TestStateBackupAndRestoreReplaceTheWholeTree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(source, "new-file"), []byte("must disappear\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := restoreTreeAtomic(backup, source); err != nil {
+	if err := state.restoreTreeAtomic(backup, exchangeDarwinEntries); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
@@ -128,6 +139,254 @@ func TestStateBackupAndRestoreReplaceTheWholeTree(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Join(source, "token")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("credential mode=%v err=%v", info.Mode().Perm(), err)
+	}
+}
+
+// These fixtures exercise only filesystem helpers. Their callbacks perform a
+// scratch rename or inject an interruption. They never start a service, run
+// setup, or resolve a command.
+func testLinuxUpgradeState(t *testing.T) linuxUpgradeState {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux state exchange")
+	}
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(base, "state")
+	home := filepath.Join(stateDir, "daemon")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	uid := uint32(os.Geteuid())
+	return linuxUpgradeState{top: base, home: home, backups: filepath.Join(stateDir, "backups"), setupUID: uid, daemonUID: uid}
+}
+
+func writeLinuxUpgradeFixture(t *testing.T, name, value string) {
+	t.Helper()
+	if err := os.WriteFile(name, []byte(value), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxRollbackInterruption(t *testing.T) {
+	cut := errors.New("fixture interrupted rollback")
+	for _, point := range []string{"before exchange", "after exchange", "after selection"} {
+		t.Run(point, func(t *testing.T) {
+			state := testLinuxUpgradeState(t)
+			withInstallPaths(t)
+			j := upgradeJournal{OldRelease: "1.0.1-old", NewRelease: "1.0.2-new", Backup: filepath.Join(state.backups, "old")}
+			db := filepath.Join(state.home, "data")
+			writeLinuxUpgradeFixture(t, db, "old snapshot")
+			if err := state.copyTreeAtomic(j.Backup); err != nil {
+				t.Fatal(err)
+			}
+			writeLinuxUpgradeFixture(t, db, "new state")
+			if _, err := selectBundle(j.NewRelease); err != nil {
+				t.Fatal(err)
+			}
+			assertPair := func(wantRelease, wantData string) {
+				t.Helper()
+				release, err := currentReleaseID()
+				if err != nil || release != wantRelease {
+					t.Fatalf("selected %q, want %q: %v", release, wantRelease, err)
+				}
+				data, err := os.ReadFile(db)
+				if err != nil || string(data) != wantData {
+					t.Fatalf("live daemon state %q, want %q: %v", data, wantData, err)
+				}
+			}
+			exchanges := 0
+			exchange := func(from int, stage string, to int, home string) error {
+				exchanges++
+				assertPair(j.NewRelease, "new state")
+				if point == "before exchange" {
+					return cut
+				}
+				return exchangeDarwinEntries(from, stage, to, home)
+			}
+			selectOld := func(id string) (string, error) {
+				assertPair(j.NewRelease, "old snapshot")
+				if point == "after exchange" {
+					return "", cut
+				}
+				if _, err := selectBundle(id); err != nil {
+					return "", err
+				}
+				return "", cut
+			}
+			err := rollbackLinuxState(j, j.NewRelease, state, exchange, selectOld)
+			if !errors.Is(err, cut) || exchanges != 1 {
+				t.Fatalf("rollback did not reach exactly one atomic exchange before %s: exchanges=%d, err=%v", point, exchanges, err)
+			}
+
+			wantRelease, wantData := j.NewRelease, "old snapshot"
+			switch point {
+			case "before exchange":
+				wantData = "new state"
+			case "after selection":
+				wantRelease = j.OldRelease
+			}
+			assertPair(wantRelease, wantData)
+
+			// A retry while new is selected restores the same snapshot. A
+			// retry after the old daemon boots must keep its new writes.
+			if wantRelease == j.OldRelease {
+				writeLinuxUpgradeFixture(t, db, "old release continued")
+				wantData = "old release continued"
+			} else {
+				wantData = "old snapshot"
+			}
+			if err := rollbackLinuxState(j, wantRelease, state, exchangeDarwinEntries, selectBundle); err != nil {
+				t.Fatal(err)
+			}
+			assertPair(j.OldRelease, wantData)
+		})
+	}
+}
+
+func TestLinuxUpgradeRefusesUnsupportedExchange(t *testing.T) {
+	for _, errno := range []error{unix.EXDEV, unix.EINVAL} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			state := testLinuxUpgradeState(t)
+			data := filepath.Join(state.home, "data")
+			writeLinuxUpgradeFixture(t, data, "live")
+			probes := 0
+			err := state.preflight(func(from int, stage string, to int, home string) error {
+				probes++
+				for _, parent := range []int{from, to} {
+					dir, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", parent))
+					if err != nil || filepath.Dir(dir) != filepath.Dir(state.home) {
+						t.Fatalf("exchange probe is not beside the live home: %q: %v", dir, err)
+					}
+				}
+				return errno
+			})
+			if probes != 1 || !errors.Is(err, errno) || !strings.Contains(err.Error(), "before stopping the daemon") ||
+				!strings.Contains(err.Error(), "RENAME_EXCHANGE") {
+				t.Fatalf("preflight did not name unsupported exchange: probes=%d, err=%v", probes, err)
+			}
+			if got, err := os.ReadFile(data); err != nil || string(got) != "live" {
+				t.Fatalf("probe changed live state: %q: %v", got, err)
+			}
+			if files, err := os.ReadDir(filepath.Dir(state.home)); err != nil || len(files) != 1 {
+				t.Fatalf("probe left scratch entries: %v: %v", files, err)
+			}
+		})
+	}
+}
+
+func TestLinuxUpgradeRejectsUnsafeStateAncestor(t *testing.T) {
+	for _, kind := range []string{"symlink", "group-writable"} {
+		t.Run(kind, func(t *testing.T) {
+			state := testLinuxUpgradeState(t)
+			parent := filepath.Dir(state.home)
+			if kind == "symlink" {
+				if err := os.Rename(parent, parent+"-redirected"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(parent+"-redirected", parent); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Chmod(parent, 0o770); err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			err := state.preflight(func(int, string, int, string) error {
+				called = true
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), parent) || called {
+				t.Fatalf("unsafe state ancestor was used: probe=%v, err=%v", called, err)
+			}
+			if _, err := os.Lstat(state.backups); !os.IsNotExist(err) {
+				t.Fatalf("preflight wrote through unsafe ancestor: %v", err)
+			}
+		})
+	}
+}
+
+func TestLinuxCopyTreeRejectsPlantedLinks(t *testing.T) {
+	state := testLinuxUpgradeState(t)
+	writeLinuxUpgradeFixture(t, filepath.Join(state.home, "data"), "private")
+	parent, err := openLinuxUpgradeDirectory(state.top, filepath.Dir(state.home), state.setupUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	source, err := state.openHome(parent, filepath.Base(state.home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	stage, err := newLinuxStateStage(parent, state.setupUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removeLinuxStateStage(stage, parent)
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(stage.Name(), "home")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTree(source, stage, finishLinuxStateCopy); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("planted staging home was not refused: %v", err)
+	}
+	if files, err := os.ReadDir(target); err != nil || len(files) != 0 {
+		t.Fatalf("copy wrote to the symlink target: %v: %v", files, err)
+	}
+}
+
+func TestLinuxCopyTreePublishesDirectoryMetadataLast(t *testing.T) {
+	state := testLinuxUpgradeState(t)
+	nested := filepath.Join(state.home, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeLinuxUpgradeFixture(t, filepath.Join(nested, "data"), "private")
+	if err := os.Chmod(nested, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
+	parent, err := openLinuxUpgradeDirectory(state.top, filepath.Dir(state.home), state.setupUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	source, err := state.openHome(parent, filepath.Base(state.home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	stage, err := newLinuxStateStage(parent, state.setupUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removeLinuxStateStage(stage, parent)
+	var order []string
+	if err := copyTree(source, stage, func(src, dst *os.File) error {
+		order = append(order, filepath.Base(dst.Name()))
+		if filepath.Base(dst.Name()) == "nested" {
+			f, err := openLinuxUpgradeAt(dst, "data", unix.O_RDONLY, 0)
+			if err != nil {
+				t.Fatalf("directory metadata was applied before its children: %v", err)
+			}
+			defer f.Close()
+			if got, err := io.ReadAll(f); err != nil || string(got) != "private" {
+				t.Fatalf("child was incomplete at directory metadata: %q: %v", got, err)
+			}
+		}
+		return finishLinuxStateCopy(src, dst)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(stage.Name(), "home", "nested")
+	defer os.Chmod(copied, 0o700) // Cleanup also works for an unprivileged fixture owner.
+	if !slices.Equal(order, []string{"data", "nested", "home"}) {
+		t.Fatalf("metadata order %v, want child before parent", order)
+	}
+	if info, err := os.Stat(copied); err != nil || info.Mode().Perm() != 0o500 {
+		t.Fatalf("copied directory info=%v, err=%v", info, err)
 	}
 }
 
@@ -263,6 +522,9 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, _ := withInstallPaths(t)
+			if err := os.Chmod(filepath.Dir(root), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			names := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner",
 				"agent-bus-setup", "agent-bus-token", "agent-bus-ts", "internal/version/VERSION", oldArtifact}
 			if tc.name == "missing rollback binary" {
@@ -332,6 +594,9 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 			if err := os.Rename(old, target); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.Chmod(target, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			if tc.name == "linked release" {
 				link(target)
 			}
@@ -375,22 +640,29 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 			if err := writeUpgradeJournal(upgradeJournal{OldRelease: id, NewRelease: next, UnitSHA256: bytesSHA256(unit)}); err != nil {
 				t.Fatal(err)
 			}
-			err = recoverUpgrade(unitFile)
-			wantRecoveryError, wantSelected := tc.want, next
-			if tc.want == "" {
-				// The stub stops at service restart, before a real readiness probe.
-				wantRecoveryError, wantSelected = "could not start "+id, id
-				if got, err := os.ReadFile(calls); err != nil || string(got) != "stop agent-busd\nreset-failed agent-busd\n" {
-					t.Fatalf("recovery service calls: %q, %v", got, err)
+			err = recoverUpgradeWith(unitFile, func(j upgradeJournal, addr string) error {
+				if j.OldRelease != id || addr != "127.0.0.1:7777" {
+					t.Fatalf("recovery target %q at %q", j.OldRelease, addr)
 				}
-			} else if _, err := os.Stat(calls); !os.IsNotExist(err) {
-				t.Fatalf("recovery reached systemctl: %v", err)
+				_, err := validateLinuxRollbackRelease(j.OldRelease, filepath.Dir(root))
+				return err
+			})
+			wantRecoveryError := tc.want
+			if tc.name == "linked release" {
+				wantRecoveryError = target
 			}
-			if err == nil || !strings.Contains(err.Error(), wantRecoveryError) {
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("recover older inventory: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), wantRecoveryError) {
 				t.Fatalf("recovery: got %v, want %q", err, wantRecoveryError)
 			}
-			if selected, err := currentReleaseID(); err != nil || selected != wantSelected {
-				t.Fatalf("recovery selected %q, want %q: %v", selected, wantSelected, err)
+			if _, err := os.Stat(calls); !os.IsNotExist(err) {
+				t.Fatalf("recovery reached a service command: %v", err)
+			}
+			if selected, err := currentReleaseID(); err != nil || selected != next {
+				t.Fatalf("recovery selected %q, want unchanged %q: %v", selected, next, err)
 			}
 		})
 	}
