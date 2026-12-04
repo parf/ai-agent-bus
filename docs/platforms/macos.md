@@ -27,12 +27,13 @@ Install Homebrew first. The desktop layout also needs tmux, age and kitty. Setup
 | Sockets | `/usr/local/var/run/agent-bus`, mode 0711. The shared `bus.sock` takes a token. Mapped logins use `user-<account>.sock` without a token |
 | Job | `/Library/LaunchDaemons/agent-busd.plist`: `agent-busd` as `_agentbusd`, umask 077, kept alive; setup reloads it with `launchctl` |
 | TLS | as on Linux ([TLS](../administration.md#tls)) |
+| Faces | `/Library/LaunchDaemons/agent-bus-web.plist` and `agent-bus-admin-mcp.plist`: the release's `agent-bus-ts web` and `agent-bus-ts admin-mcp` as `_agentbusweb`, a second hidden role account, on `127.0.0.1:6780` and `127.0.0.1:6782` over plain HTTP, through the shared `bus.sock`. Their home and logs are `/usr/local/var/agent-bus/web`, 0700. A face whose port another process holds, or that does not start or answer, is named, and the daemon keeps running |
 | First user | Fresh setup maps the installer's login to the daemon Owner. If an SSH key is available, setup also registers it through `agent-bus-admin` |
 
 Setup reuses an existing role user only with its matching group. A missing or mismatched group, or a failed lookup, refuses setup without changing the account.
 
 - The [desktop runner](../runner/setup.md#macos-desktop-runner) runs under the person's own graphical login.
-- Setup refuses per-role accounts, cgroup limits, the web job, logrotate, the separate-account runner and `--upgrade` on macOS.
+- Setup refuses per-role accounts, cgroup limits, logrotate, the separate-account runner and `--upgrade` on macOS.
 - Run `agent-bus status` as the mapped login. The daemon owns the account socket at mode 0600 and gives that login a `read,write` ACL. For an existing install, use the [account map](../administration.md#administering-the-account-map) to add a login. The daemon creates its socket at the next start.
 - A hand-started daemon puts `bus.sock` and its login's socket in a private mode-0700 `agent-bus` directory under `getconf DARWIN_USER_TEMP_DIR`. The path is the same from a login shell or SSH, even with `TMPDIR` absent. Discovery skips the temp candidate when the native directory cannot be determined.
 - If the native temp path starts with `/var`, the daemon and discovery use `/private/var` after verifying that `/var` is a root-owned symlink to that exact directory. Discovery checks every component of the resulting path. A refusal for a directory owned by another user names the directory and its owner.

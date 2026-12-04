@@ -21,8 +21,9 @@ import (
 // The reduced setup on macOS (docs/07-setup.md#macos): one dedicated account,
 // a launchd job for the daemon, its storage private to that account, TLS as
 // on Linux. The daemon grants mapped logins access to their account sockets
-// with an ACL. Setup keeps its reduced scope without per-role accounts,
-// cgroup limits or a web job.
+// with an ACL. Setup keeps its reduced scope without per-role accounts or
+// cgroup limits; the Web Face and the admin MCP share one role account of
+// their own (darwin_faces.go).
 type darwinLayout struct {
 	account string // the daemon's account, a hidden role account
 	login   string // the installer account to map on a fresh database
@@ -129,7 +130,7 @@ func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, insta
 	if l.login != "" && l.login != l.account {
 		steps = append(steps, fmt.Sprintf("on a fresh database, map %s to %s for its local socket", l.login, me))
 	}
-	return steps
+	return append(steps, darwinFaceSet.steps()...)
 }
 
 // darwinSetup is setup on macOS, from the parsed flags.
@@ -239,6 +240,26 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			fmt.Printf("TLS is on for %s beside plain HTTP, certificate %s. A client elsewhere sets:\n    AGENT_BUS_ADDR=https://<this host>:%s AGENT_BUS_TLS_FINGERPRINT=%s\n",
 				addr, tlsdir.Fingerprint(cert), portOf(addr), tlsdir.Fingerprint(cert))
 		}
+	}
+	return l.installFaces(exe, explicitExe, darwinFaceSet)
+}
+
+// installFaces puts the Web Face and the admin MCP beside the daemon, from
+// the release the daemon runs. A face that fails is named; the daemon and the
+// CLI are already up and stay so.
+// An --exec daemon without the compiled faces beside it, such as a checkout's,
+// skips them with a note; a release always carries them.
+func (l darwinLayout) installFaces(exe string, explicitExe bool, fl darwinFacesLayout) error {
+	ts := filepath.Join(filepath.Dir(exe), "agent-bus-ts")
+	if _, err := os.Stat(ts); err != nil && explicitExe {
+		fmt.Printf("The Web Face and the admin MCP were not installed: no %s beside --exec.\n", ts)
+		return nil
+	}
+	if err := fl.installFaces(ts, filepath.Join(l.run, "bus.sock")); err != nil {
+		return fmt.Errorf("the daemon runs and the CLI works, but %w", err)
+	}
+	for _, f := range fl.faces {
+		fmt.Printf("%s runs under launchd as %s on http://%s\n", f.name, fl.account, f.addr())
 	}
 	return nil
 }

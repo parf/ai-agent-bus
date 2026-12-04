@@ -1,0 +1,275 @@
+package main
+
+import (
+	"context"
+	"encoding/xml"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// fakeFaces is darwinFaceSet under a test directory, with a release to
+// install from, launchd and the system commands recorded, the ports free and
+// every face answering at once.
+func fakeFaces(t *testing.T) (darwinFacesLayout, string, *[]string) {
+	t.Helper()
+	_, ran := fakeDarwin(t)
+	root := t.TempDir()
+	fl := darwinFaceSet
+	fl.account = "_agentbusweb-test"
+	fl.home = filepath.Join(root, "var/agent-bus/web")
+	fl.jobs = filepath.Join(root, "LaunchDaemons")
+	if err := os.MkdirAll(fl.jobs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fl.faces = append([]darwinFace(nil), darwinFaceSet.faces...)
+	for i := range fl.faces {
+		fl.faces[i].probe = func(int) error { return nil }
+	}
+	release := filepath.Join(root, "release")
+	if err := os.MkdirAll(filepath.Join(release, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := filepath.Join(release, "agent-bus-ts")
+	if err := os.WriteFile(ts, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	savedHeld := darwinPortHeld
+	darwinPortHeld = func(int) (bool, error) { return false, nil }
+	t.Cleanup(func() { darwinPortHeld = savedHeld })
+	return fl, ts, ran
+}
+
+const testSharedSocket = "/usr/local/var/run/agent-bus/bus.sock"
+
+// A face's job is the release's compiled binary as the role account, on its
+// loopback port and the shared socket, with nothing from the installer.
+func TestDarwinFaceJobsRunTheReleaseBinaryAsTheRoleAccountOnLoopback(t *testing.T) {
+	fl, ts, _ := fakeFaces(t)
+	web := filepath.Join(filepath.Dir(ts), "web")
+	for _, f := range fl.faces {
+		job := fl.job(f, ts, web, testSharedSocket)
+		if err := xml.Unmarshal([]byte(job), new(struct{})); err != nil {
+			t.Fatalf("%s: not XML: %v\n%s", f.label, err, job)
+		}
+		for _, want := range []string{
+			"<key>Label</key>\n\t<string>" + f.label + "</string>",
+			"<array>\n\t\t<string>" + ts + "</string>\n\t\t<string>" + f.verb + "</string>\n\t</array>",
+			"<key>UserName</key>\n\t<string>" + fl.account + "</string>",
+			"<key>GroupName</key>\n\t<string>" + fl.account + "</string>",
+			"<key>WorkingDirectory</key>\n\t<string>" + web + "</string>",
+			"<key>AGENT_BUS_ADDR</key>\n\t\t<string>" + testSharedSocket + "</string>",
+			"<key>" + f.env + "</key>\n\t\t<string>127.0.0.1:" + strconv.Itoa(f.port) + "</string>",
+			"<key>HOME</key>\n\t\t<string>" + fl.home + "</string>",
+			"<key>Umask</key>\n\t<integer>63</integer>",
+		} {
+			if !strings.Contains(job, want) {
+				t.Fatalf("%s: no %q in:\n%s", f.label, want, job)
+			}
+		}
+		for _, never := range []string{"root", "/usr/bin/bun", "/Users/", "0.0.0.0", "user-"} {
+			if strings.Contains(job, never) {
+				t.Fatalf("%s: %q in:\n%s", f.label, never, job)
+			}
+		}
+	}
+	if fl.faces[0].port != 6780 || fl.faces[1].port != 6782 || darwinFaceSet.account != "_agentbusweb" {
+		t.Fatalf("faces moved: %+v, account %s", fl.faces, darwinFaceSet.account)
+	}
+}
+
+// Installing twice leaves one job per label: each is unloaded before it is
+// loaded again, from a linted plist, and the daemon's job is never touched.
+func TestDarwinFacesInstallAgainKeepsOneJobPerLabel(t *testing.T) {
+	fl, ts, ran := fakeFaces(t)
+	for i := 0; i < 2; i++ {
+		if err := fl.installFaces(ts, testSharedSocket); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := strings.Join(*ran, "\n")
+	for _, f := range fl.faces {
+		plist := fl.plist(f)
+		if n := strings.Count(all, "launchctl bootstrap system "+plist); n != 2 {
+			t.Fatalf("%s bootstrapped %d times in two installs:\n%s", f.label, n, all)
+		}
+		for _, run := range strings.Split(all, "launchctl bootstrap system "+plist)[:2] {
+			if !strings.Contains(run, "launchctl bootout system/"+f.label) {
+				t.Fatalf("%s loaded without unloading the old job first:\n%s", f.label, all)
+			}
+		}
+		if !strings.Contains(all, "plutil -lint "+plist+".new") {
+			t.Fatalf("%s's job was not linted:\n%s", f.label, all)
+		}
+		if _, err := os.Stat(plist + ".new"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a staged job is left behind: %v", err)
+		}
+	}
+	entries, _ := os.ReadDir(fl.jobs)
+	if len(entries) != 2 {
+		t.Fatalf("jobs: %v", entries)
+	}
+	if strings.Contains(all, "agent-busd") || strings.Contains(all, "runner") {
+		t.Fatalf("the daemon's or a runner's job was touched:\n%s", all)
+	}
+	if info, err := os.Stat(fl.home); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("home: %v %v", info, err)
+	}
+	if !strings.Contains(all, "chown "+fl.account+":"+fl.account+" "+fl.home) {
+		t.Fatalf("home is not the account's:\n%s", all)
+	}
+}
+
+// A port another process holds is named, that face is not started, and the
+// other face still is.
+func TestDarwinFacesNameAForeignListenerAndStartTheOther(t *testing.T) {
+	fl, ts, ran := fakeFaces(t)
+	darwinPortHeld = func(port int) (bool, error) { return port == 6780, nil }
+	err := fl.installFaces(ts, testSharedSocket)
+	if err == nil || !strings.Contains(err.Error(), "the Web Face was not started: port 6780 is held by another process") {
+		t.Fatalf("err = %v", err)
+	}
+	all := strings.Join(*ran, "\n")
+	if strings.Contains(all, "bootstrap system "+fl.plist(fl.faces[0])) {
+		t.Fatalf("the Web Face was started beside a foreign listener:\n%s", all)
+	}
+	if !strings.Contains(all, "bootstrap system "+fl.plist(fl.faces[1])) {
+		t.Fatalf("the admin MCP was not started:\n%s", all)
+	}
+}
+
+// A job launchd refuses is named by face and label.
+func TestDarwinFacesNameAFailedBootstrap(t *testing.T) {
+	fl, ts, _ := fakeFaces(t)
+	recorded := daemonLaunchctl
+	daemonLaunchctl = func(ctx context.Context, args ...string) error {
+		if args[0] == "bootstrap" && strings.HasSuffix(args[2], "agent-bus-admin-mcp.plist") {
+			return errors.New("Bootstrap failed: 125: Domain does not support specified action")
+		}
+		return recorded(ctx, args...)
+	}
+	err := fl.installFaces(ts, testSharedSocket)
+	if err == nil || !strings.Contains(err.Error(), "the admin MCP (agent-bus-admin-mcp) did not start") || strings.Contains(err.Error(), "Web Face") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A face that never answers is named with its log.
+func TestDarwinFacesNameAFaceThatDoesNotAnswer(t *testing.T) {
+	fl, ts, _ := fakeFaces(t)
+	saved := darwinFaceWait
+	darwinFaceWait = 0
+	t.Cleanup(func() { darwinFaceWait = saved })
+	fl.faces[0].probe = func(int) error { return errors.New("connection refused") }
+	err := fl.installFaces(ts, testSharedSocket)
+	if err == nil || !strings.Contains(err.Error(), "the Web Face (agent-bus-web) did not answer on 127.0.0.1:6780") || !strings.Contains(err.Error(), filepath.Join(fl.home, "agent-bus-web.log")) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Without the release's compiled faces nothing is installed and the gap is named.
+func TestDarwinFacesNeedTheReleaseBinary(t *testing.T) {
+	fl, ts, ran := fakeFaces(t)
+	os.Remove(ts)
+	err := fl.installFaces(ts, testSharedSocket)
+	if err == nil || !strings.Contains(err.Error(), "agent-bus-ts") || len(*ran) != 0 {
+		t.Fatalf("err = %v, ran %v", err, *ran)
+	}
+}
+
+// Removal unloads and deletes both jobs and leaves the daemon, the runner,
+// the account and its home.
+func TestDarwinFacesRemovalTouchesOnlyTheFaces(t *testing.T) {
+	fl, ts, ran := fakeFaces(t)
+	if err := fl.installFaces(ts, testSharedSocket); err != nil {
+		t.Fatal(err)
+	}
+	daemonJob := filepath.Join(fl.jobs, "agent-busd.plist")
+	if err := os.WriteFile(daemonJob, []byte("daemon"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	*ran = nil
+	if err := fl.removeFaces(); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(*ran, "\n")
+	for _, f := range fl.faces {
+		if !strings.Contains(all, "launchctl bootout system/"+f.label) {
+			t.Fatalf("%s not unloaded:\n%s", f.label, all)
+		}
+		if _, err := os.Stat(fl.plist(f)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s's job is still there", f.label)
+		}
+	}
+	if strings.Contains(all, "agent-busd") || strings.Contains(all, "runner") || strings.Contains(all, "dscl") {
+		t.Fatalf("removal touched more than the faces:\n%s", all)
+	}
+	if _, err := os.Stat(daemonJob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fl.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := fl.removeFaces(); err != nil {
+		t.Fatalf("removing again: %v", err)
+	}
+}
+
+// The dry run lists the faces' steps and writes nothing.
+func TestDarwinDryRunListsTheFacesAndWritesNothing(t *testing.T) {
+	l, ran := fakeDarwin(t)
+	steps := strings.Join(l.steps(&tlsChoice{}, mustName(t, "ann@node.example"), "", true), "\n")
+	for _, want := range []string{"_agentbusweb", "agent-bus-web.plist", "agent-bus-admin-mcp.plist", "127.0.0.1:6780", "127.0.0.1:6782"} {
+		if !strings.Contains(steps, want) {
+			t.Fatalf("no %q in the steps:\n%s", want, steps)
+		}
+	}
+	if len(*ran) != 0 {
+		t.Fatalf("listing the steps ran %v", *ran)
+	}
+}
+
+// setup asks each face on loopback only: no proxy from its environment, no
+// redirect followed; the admin MCP counts as up only when it refuses a
+// request with no token.
+func TestDarwinFaceProbesAskOnlyLoopback(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://192.0.2.1:9")
+	t.Setenv("http_proxy", "http://192.0.2.1:9")
+	status := http.StatusOK
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if status == http.StatusFound {
+			w.Header().Set("Location", "http://127.0.0.1:1/healthz")
+		}
+		w.WriteHeader(status)
+	}))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Listener = l
+	srv.Start()
+	defer srv.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+	if err := probeWebFace(port); err != nil {
+		t.Fatalf("web face up: %v", err)
+	}
+	if err := probeAdminMCP(port); err == nil {
+		t.Fatal("an admin MCP that answers 200 with no token counted as up")
+	}
+	status = http.StatusUnauthorized
+	if err := probeAdminMCP(port); err != nil {
+		t.Fatalf("admin MCP up: %v", err)
+	}
+	status = http.StatusFound
+	if err := probeWebFace(port); err == nil {
+		t.Fatal("a redirect counted as the web face")
+	}
+}
