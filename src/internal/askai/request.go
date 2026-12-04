@@ -1,4 +1,4 @@
-// Package askai is the conversation and proposal path between a user's runner,
+// Package askai is the conversation path between a user's runner,
 // its Web Face and CLI callers, and the private Claude Code channel.
 package askai
 
@@ -25,8 +25,6 @@ const (
 	Reset           = "reset"
 	Compact         = "compact"
 	Stop            = "stop"
-	TakeProposal    = "take-proposal"
-	DismissProposal = "dismiss-proposal"
 	Ready           = "ready"
 	Starting        = "starting"
 	Disabled        = "disabled"
@@ -48,24 +46,22 @@ type Page struct {
 }
 
 type Request struct {
-	Action     string `json:"action"`
-	Prompt     string `json:"prompt,omitempty"`
-	Page       *Page  `json:"page,omitempty"`
-	ProposalID string `json:"proposal_id,omitempty"`
-	JobID      string `json:"job_id,omitempty"`
-	After      int    `json:"after,omitempty"`
+	Action string `json:"action"`
+	Prompt string `json:"prompt,omitempty"`
+	Page   *Page  `json:"page,omitempty"`
+	JobID  string `json:"job_id,omitempty"`
+	After  int    `json:"after,omitempty"`
 }
 
 type Result struct {
-	State     string    `json:"state"`
-	Message   string    `json:"message,omitempty"`
-	Runtime   string    `json:"runtime,omitempty"`
-	Login     string    `json:"login,omitempty"`
-	IdleUntil int64     `json:"idle_until,omitempty"`
-	Attached  bool      `json:"attached,omitempty"`
-	Proposal  *Proposal `json:"proposal,omitempty"`
-	Job       *Job      `json:"job,omitempty"`
-	Jobs      *[]Job    `json:"jobs,omitempty"`
+	State     string `json:"state"`
+	Message   string `json:"message,omitempty"`
+	Runtime   string `json:"runtime,omitempty"`
+	Login     string `json:"login,omitempty"`
+	IdleUntil int64  `json:"idle_until,omitempty"`
+	Attached  bool   `json:"attached,omitempty"`
+	Job       *Job   `json:"job,omitempty"`
+	Jobs      *[]Job `json:"jobs,omitempty"`
 }
 
 func Off() Result                   { return Result{State: Disabled, Message: DisabledMessage} }
@@ -79,20 +75,16 @@ func Decode(body string) (Request, error) {
 	}
 	switch req.Action {
 	case Open, Status, Reset, Compact, Stop, History:
-		if req.Prompt != "" || req.Page != nil || req.ProposalID != "" || req.JobID != "" || req.After != 0 {
-			return req, errors.New("this Ask AI action takes no prompt, page or proposal ID")
-		}
-	case TakeProposal, DismissProposal:
-		if req.Prompt != "" || req.Page != nil || req.JobID != "" || req.After != 0 || !proposalID.MatchString(req.ProposalID) {
-			return req, errors.New("this Ask AI action needs only its proposal ID")
+		if req.Prompt != "" || req.Page != nil || req.JobID != "" || req.After != 0 {
+			return req, errors.New("this Ask AI action takes no prompt, page or job")
 		}
 	case Watch:
-		if req.Prompt != "" || req.Page != nil || req.ProposalID != "" || req.After < -1 ||
+		if req.Prompt != "" || req.Page != nil || req.After < -1 ||
 			(req.JobID != "" && !jobID.MatchString(req.JobID)) || (req.JobID == "" && req.After > 0) {
 			return req, errors.New("invalid Ask AI job cursor")
 		}
 	case "prompt":
-		if req.ProposalID != "" || req.After != 0 || !jobID.MatchString(req.JobID) {
+		if req.After != 0 || !jobID.MatchString(req.JobID) {
 			return req, errors.New("an Ask AI prompt needs its job ID")
 		}
 		if !validQuestion(req.Prompt) {
@@ -124,8 +116,6 @@ func (r Request) channelText() string {
 }
 
 var jobID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-
-var proposalID = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
 
 var linuxLogin = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,21}$`)
 

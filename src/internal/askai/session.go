@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Session carries readiness, questions, answers and proposals over its private
+// Session carries readiness, questions and answers over its private
 // connection to the channel shim. With Runtime.Accept, the bridge outlives a
 // connection: a restarted channel reconnects, one live connection at a time,
 // and the session ends when the bridge does.
@@ -35,7 +35,6 @@ type Session struct {
 	compactID     string
 	runtime       Runtime
 	mu            sync.Mutex
-	proposal      *Proposal
 	writeMu       sync.Mutex
 }
 
@@ -47,11 +46,10 @@ type turn struct {
 }
 
 type packet struct {
-	Kind     string          `json:"kind"`
-	ID       string          `json:"id,omitempty"` // a turn's request id; on ready, the runtime's own session id, unused for now
-	Text     string          `json:"text,omitempty"`
-	Login    string          `json:"login,omitempty"`
-	Proposal json.RawMessage `json:"proposal,omitempty"`
+	Kind  string `json:"kind"`
+	ID    string `json:"id,omitempty"` // a turn's request id; on ready, the runtime's own session id, unused for now
+	Text  string `json:"text,omitempty"`
+	Login string `json:"login,omitempty"`
 }
 
 type Runtime struct {
@@ -251,23 +249,9 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 				}
 			}
 			s.mu.Unlock()
-		case "propose":
-			if msg.ID == "" || len(msg.ID) > 64 || s.state() != Ready {
-				return
-			}
-			d, err := decodeDraft(msg.Proposal)
-			result := packet{Kind: "proposal-result", ID: msg.ID}
-			if err != nil {
-				result.Text = err.Error()
-			} else {
-				s.mu.Lock()
-				s.proposal = &Proposal{ID: rand.Text(), draft: d, expires: time.Now().Add(proposalLifetime)}
-				s.mu.Unlock()
-			}
-			if s.writeTo(conn, time.Now().Add(5*time.Second), result) != nil {
-				return
-			}
 		default:
+			// An unknown packet ends the read. That includes the retired
+			// "propose": Ask AI builds no proposals (RD222).
 			return
 		}
 	}
