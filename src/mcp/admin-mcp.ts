@@ -294,8 +294,11 @@ export function makeAdminHandler(daemon: Daemon, bound: Bound, tools: Tool[] = a
   };
 }
 
-/** The shared socket, which takes each request's own token. */
-export const SHARED_SOCKET = "/run/agent-bus/bus.sock";
+/** The shared socket of an installed daemon, which takes each request's own
+ *  token: Linux's, or the Mac's under its fixed install (docs/platforms/macos.md). */
+export const sharedSocket = (platform: NodeJS.Platform = process.platform) =>
+  platform === "darwin" ? "/usr/local/var/run/agent-bus/bus.sock" : "/run/agent-bus/bus.sock";
+export const SHARED_SOCKET = sharedSocket();
 
 /** The daemon address: the shared socket, or a daemon listener where a
  *  request is its token's caller: over https://, or plain http:// only on
@@ -303,16 +306,17 @@ export const SHARED_SOCKET = "/run/agent-bus/bus.sock";
  *  own socket answers as its account whatever token is sent
  *  (docs/02-access.md#local-socket), so it would lend that account's rights to
  *  any token: it is never used. */
-export function daemonAddress(addr: string | undefined): string {
-  const a = addr || SHARED_SOCKET;
-  if (a === SHARED_SOCKET || a.startsWith("https://")) return a;
+export function daemonAddress(addr: string | undefined, platform: NodeJS.Platform = process.platform): string {
+  const shared = sharedSocket(platform);
+  const a = addr || shared;
+  if (a === shared || a.startsWith("https://")) return a;
   if (a.startsWith("http://")) {
     let host: string;
     try { host = new URL(a).hostname; } catch { host = ""; }
     if (loopback(host)) return a;
     throw new Error(`AGENT_BUS_ADDR=${a}: plain http:// would carry each caller's token in the clear off loopback; use https:// there`);
   }
-  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${SHARED_SOCKET}, an https:// daemon listener, or http:// on loopback, where every request carries its own token; an account socket answers as its account`);
+  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${shared}, an https:// daemon listener, or http:// on loopback, where every request carries its own token; an account socket answers as its account`);
 }
 
 /** Whether the daemon refuses a request with no token, as a token-taking

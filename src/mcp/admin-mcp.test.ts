@@ -248,6 +248,15 @@ test("only a daemon address that takes each caller's token is used", async () =>
     expect(() => daemonAddress(addr), addr).toThrow("account socket");
   }
   expect(adminConfig({ XDG_RUNTIME_DIR: "/run/user/1000" }).daemon).toBe(SHARED_SOCKET);
+  // Each platform's installed shared socket, and only its own: the Mac's fixed install (MACP1).
+  expect(daemonAddress(undefined, "darwin")).toBe("/usr/local/var/run/agent-bus/bus.sock");
+  expect(daemonAddress("/usr/local/var/run/agent-bus/bus.sock", "darwin")).toBe("/usr/local/var/run/agent-bus/bus.sock");
+  expect(daemonAddress(undefined, "linux")).toBe("/run/agent-bus/bus.sock");
+  expect(() => daemonAddress("/usr/local/var/run/agent-bus/bus.sock", "linux")).toThrow("account socket");
+  expect(() => daemonAddress("/run/agent-bus/bus.sock", "darwin")).toThrow("account socket");
+  for (const addr of ["/usr/local/var/run/agent-bus/user-ann.sock", "/usr/local/var/run/agent-bus/user-_agentbusd.sock"]) {
+    expect(() => daemonAddress(addr, "darwin"), addr).toThrow("account socket");
+  }
   // A listener that answers no token at all speaks for an account: refused at start.
   expect(await demandsToken(new Daemon(`http://127.0.0.1:${fake.port}`))).toBe(true);
   expect(await demandsToken(new Daemon(`http://127.0.0.1:${accountSocket.port}`))).toBe(false);
