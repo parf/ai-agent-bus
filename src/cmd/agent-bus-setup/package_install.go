@@ -506,13 +506,32 @@ func fileSHA256(root *os.Root, name string) (string, error) {
 }
 
 func installBundle(b checkedBundle) (string, error) {
+	return installBundleChecked(b, nil)
+}
+
+func installBundleChecked(b checkedBundle, checkExe func(string) error) (string, error) {
 	if current, err := currentReleaseID(); err == nil && current != b.releaseID {
 		return "", fmt.Errorf("release %s is already installed; use --upgrade to select %s", current, b.releaseID)
 	} else if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
+	if checkExe != nil {
+		path := filepath.Join(installRoot, "releases", b.releaseID)
+		if _, err := os.Lstat(path); err == nil {
+			if err := checkExe(b.releaseID); err != nil {
+				return "", err
+			}
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
 	if _, err := stageBundle(b); err != nil {
 		return "", err
+	}
+	if checkExe != nil {
+		if err := checkExe(b.releaseID); err != nil {
+			return "", err
+		}
 	}
 	if err := installCommandLinks(); err != nil {
 		return "", err

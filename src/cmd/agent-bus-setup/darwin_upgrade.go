@@ -48,7 +48,7 @@ func darwinUpgradeCommand(recovering bool) error {
 		daemonUID:        darwinUpgradeAccountUID, exchangeState: exchangeDarwinUpgradeHome,
 		launchd: daemonLaunchctl, loadedRunners: loadedDarwinUpgradeRunners, runnerJob: darwinUpgradeRunnerJob,
 		version: func(exe string) (string, string, error) {
-			return darwinUpgradeProgramVersion(darwinInstall.account, exe)
+			return darwinProgramVersion(darwinInstall.account, exe)
 		}, space: enoughBackupSpace, identity: waitNodeIdentity, prerequisites: setupMacPrerequisites,
 		out: os.Stdout, warnings: os.Stderr,
 	}
@@ -66,12 +66,12 @@ func darwinUpgradeCommand(recovering bool) error {
 	return upgradeDarwinBundle(darwinInstall, bundle, ops)
 }
 
-func darwinUpgradeVersionArgs(account, exe string) []string {
+func darwinVersionArgs(account, exe string) []string {
 	return []string{"/usr/bin/sudo", "-n", "-u", account, "-g", account, "--", exe, "--version"}
 }
 
-func darwinUpgradeProgramVersion(account, exe string) (string, string, error) {
-	args := darwinUpgradeVersionArgs(account, exe)
+func darwinProgramVersion(account, exe string) (string, string, error) {
+	args := darwinVersionArgs(account, exe)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
@@ -187,11 +187,14 @@ func switchDarwinUpgrade(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 		return err
 	}
 	backup := filepath.Join(darwinBackupRoot(l), fmt.Sprintf("%s-%d-%s", time.Now().UTC().Format("20060102T150405Z"), os.Getpid(), j.OldRelease))
-	if err := copyTreeAtomic(l.home, backup); err != nil {
-		return fmt.Errorf("back up stopped daemon state: %w", err)
+	if err := ops.checkDaemonHome(l.account, l.home); err != nil {
+		return err
 	}
-	if err := syncTree(backup); err != nil {
-		return fmt.Errorf("sync stopped daemon state backup: %w", err)
+	if err := checkDarwinBackupRoot(filepath.Dir(backup)); err != nil {
+		return err
+	}
+	if err := snapshotDarwinState(l.home, backup); err != nil {
+		return fmt.Errorf("back up stopped daemon state: %w", err)
 	}
 	j.Backup = backup
 	if err := writeUpgradeJournal(*j); err != nil {
@@ -281,6 +284,12 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 		return false, err
 	}
 	if restored {
+		if err := ops.checkDaemonHome(l.account, l.home); err != nil {
+			return false, err
+		}
+		if err := ops.checkDaemonHome(l.account, j.Backup); err != nil {
+			return false, err
+		}
 		// New code can open the old snapshot, as on its first upgrade boot.
 		// Never select the old code until that snapshot is durable.
 		if err := restoreDarwinUpgradeHome(j.Backup, l.home, ops.exchangeState); err != nil {
@@ -361,8 +370,12 @@ func (ops darwinUpgradeOps) checkPaths(l darwinLayout) error {
 }
 
 func (ops darwinUpgradeOps) protectedReleaseExe(id string) (string, error) {
+	return protectedDarwinReleaseExe(id, ops.protectedParents)
+}
+
+func protectedDarwinReleaseExe(id string, checkParents func(string) error) (string, error) {
 	exe := filepath.Join(installRoot, "releases", id, "agent-busd")
-	if err := ops.protectedParents(exe); err != nil {
+	if err := checkParents(exe); err != nil {
 		return "", fmt.Errorf("unsafe daemon executable path: %w", err)
 	}
 	info, err := os.Lstat(exe)
@@ -411,26 +424,24 @@ func (ops darwinUpgradeOps) checkDaemonHome(account, home string) error {
 
 func restoreDarwinUpgradeHome(backup, home string, exchange func(string, string) error) error {
 	parent := filepath.Dir(home)
-	stage, err := os.MkdirTemp(parent, ".mac-restore-")
+	stage, err := stageDarwinState(backup, parent, ".mac-restore-")
 	if err != nil {
 		return err
 	}
+	private := filepath.Dir(stage)
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.RemoveAll(stage)
+			_ = os.RemoveAll(private)
 		}
 	}()
-	if err := copyTree(backup, stage); err != nil {
-		return err
-	}
-	if err := syncTree(stage); err != nil {
-		return err
-	}
 	cleanup = false
 	if err := exchange(stage, home); err != nil {
 		cleanup = true
 		return fmt.Errorf("atomically exchange daemon homes: %w", err)
+	}
+	if err := syncDir(private); err != nil {
+		return err
 	}
 	if err := syncDir(parent); err != nil {
 		return err
@@ -525,17 +536,12 @@ func darwinJobValue(args []string, key string) string {
 }
 
 func readDarwinUpgradeJob(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
+	f, err := openDarwinSetupJob(path)
 	if err != nil {
 		return nil, err
 	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != os.Geteuid() || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
-		return nil, fmt.Errorf("%s is not a protected launchd job file", path)
-	}
-	if err := checkDarwinPathACL(path); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(path)
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 func verifyDarwinUpgradeJob(l darwinLayout, j upgradeJournal) error {

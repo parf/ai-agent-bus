@@ -31,6 +31,15 @@ func TestDarwinAcceptanceCleanupStubs(t *testing.T) {
 func fakeDarwin(t *testing.T) (darwinLayout, *[]string) {
 	t.Helper()
 	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parentChain, roleIDs := darwinInstallParentChain, darwinRoleIDs
+	darwinInstallParentChain = func(path string) error {
+		return darwinProtectedParents(path, root, uint32(os.Geteuid()), true)
+	}
+	darwinRoleIDs = func(string) (int, int, error) { return os.Geteuid(), os.Getegid(), nil }
+	t.Cleanup(func() { darwinInstallParentChain, darwinRoleIDs = parentChain, roleIDs })
 	l := darwinLayout{
 		account: "_agentbusd-test",
 		home:    filepath.Join(root, "var/agent-bus/daemon"),
@@ -111,8 +120,9 @@ func TestDarwinInstallKeepsStoragePrivateToTheAccount(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != want {
-			t.Fatalf("%s is %#o, want %#o", path, st.Mode().Perm(), want)
+		owner := st.Sys().(*syscall.Stat_t)
+		if st.Mode().Perm() != want || int(owner.Uid) != os.Geteuid() || int(owner.Gid) != os.Getegid() {
+			t.Fatalf("%s: mode %#o, owner %d:%d, want %#o and the role account", path, st.Mode().Perm(), owner.Uid, owner.Gid, want)
 		}
 	}
 	// The account is not their owner, so it reaches its home and its sockets
@@ -132,9 +142,6 @@ func TestDarwinInstallKeepsStoragePrivateToTheAccount(t *testing.T) {
 		t.Fatalf("the job written is not the job given")
 	}
 	want := []string{
-		"chown " + cur + ":" + cur + " " + l.home,
-		"chown " + cur + ":" + cur + " " + filepath.Join(l.home, "logs"),
-		"chown " + cur + ":" + cur + " " + l.run,
 		"sudo -u " + cur + " /x/agent-busd --owner alice --db " + filepath.Join(l.home, "agent-bus.db") + " --init",
 		"launchctl bootout system/agent-busd",
 		"launchctl print system/agent-busd",

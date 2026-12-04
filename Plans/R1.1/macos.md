@@ -25,7 +25,7 @@ A design note for `setup --upgrade` and `--recover` on macOS. The owner approved
 
 - Before this upgrade path, a Mac moved to a newer bundle by remove and reinstall. The regular install still refuses a different bundle while `current` names an installed one.
 - A reinstall by hand moves `current` aside first, so for a time there is no `current`. The 2026-12-04 rerun stopped after its snapshot, and the Mac rebooted before the switch.
-- Linux already upgrades this way ([update](../../docs/07-setup.md#update-or-configure)). The Mac path reuses its staging, selection, journal, state copy and rollback (`src/cmd/agent-bus-setup/upgrade.go`, `package_install.go`), and replaces only the service control: launchd for systemd.
+- Linux already upgrades this way ([update](../../docs/07-setup.md#update-or-configure)). The Mac path reuses release staging, selection and the journal. It uses launchd for service control and its own state copy and atomic restore.
 
 ### Order of work
 
@@ -81,6 +81,7 @@ A failure in steps 1–3 leaves the old release serving and no journal; a staged
 - Taken only after launchd reports the daemon job gone, so no process holds the database.
 - Before the stop, setup records the size of the database, its write-ahead log and its shared-memory file, without opening the database. After the stop it records them again. Both sets go into the upgrade's output.
 - The copy is the whole daemon home: the database with its log and shared-memory files as they are after the stop, the daemon's credentials and its logs. It is root-only, outside the daemon home, on the same volume, and made under a temporary name and renamed when complete.
+- Snapshot and restore copy into a private setup-owned staging directory. Files and directories are opened without following symlinks. Symlinks are copied as links, and a directory takes the original owner and mode after its children are copied.
 - Free space for the copy is checked in preflight, and again after the stop with the measured sizes.
 - A non-empty write-ahead log after the stop is reported, not refused: with no process on the database the copied set is still consistent.
 

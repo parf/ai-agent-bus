@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -138,10 +140,10 @@ func TestDarwinFacesRefuseWritableHomeACLBeforeChown(t *testing.T) {
 	if err := os.Mkdir(fl.home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	saved := readDarwinPathACL
-	t.Cleanup(func() { readDarwinPathACL = saved })
-	readDarwinPathACL = func(path string) ([]byte, error) {
-		if path == fl.home {
+	saved := readDarwinFileACL
+	t.Cleanup(func() { readDarwinFileACL = saved })
+	readDarwinFileACL = func(f *os.File) ([]byte, error) {
+		if f.Name() == fl.home {
 			return fixtureDarwinACL(1 << 4), nil
 		}
 		return nil, nil
@@ -150,5 +152,135 @@ func TestDarwinFacesRefuseWritableHomeACLBeforeChown(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), fl.home+": macOS ACL grants changes") ||
 		strings.Contains(strings.Join(*ran, "\n"), "chown") {
 		t.Fatalf("install = %v, commands = %v", err, *ran)
+	}
+}
+
+func TestDarwinInstallRefusesWritableLeafACL(t *testing.T) {
+	for _, leaf := range []string{"home", "logs", "run", "job"} {
+		t.Run(leaf, func(t *testing.T) {
+			l, ran := fakeDarwin(t)
+			u, err := user.Current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.account = u.Username
+			savedUser, savedGroup, savedACL := darwinLookupUser, darwinLookupGroup, readDarwinFileACL
+			t.Cleanup(func() {
+				darwinLookupUser, darwinLookupGroup, readDarwinFileACL = savedUser, savedGroup, savedACL
+			})
+			darwinLookupUser = func(string) (*user.User, error) { return u, nil }
+			darwinLookupGroup = func(name string) (*user.Group, error) { return &user.Group{Name: name, Gid: u.Gid}, nil }
+
+			logs := filepath.Join(l.home, "logs")
+			for dir, mode := range map[string]os.FileMode{logs: 0o700, l.home: 0o700, l.run: 0o711} {
+				if err := os.MkdirAll(dir, mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(dir, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(l.plist, []byte("old job"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(l.home, "agent-bus.db"), []byte("existing db"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			path := map[string]string{"home": l.home, "logs": logs, "run": l.run, "job": l.plist}[leaf]
+			readDarwinFileACL = func(f *os.File) ([]byte, error) {
+				if f.Name() == path {
+					return fixtureDarwinACL(1 << 2), nil
+				}
+				return nil, nil
+			}
+			got := l.install("/x/agent-busd", mustName(t, "alice"), &tlsChoice{mode: "off", dir: filepath.Join(t.TempDir(), "tls")}, "new job")
+			if got == nil || !strings.Contains(got.Error(), path+": macOS ACL grants changes") {
+				t.Fatalf("install = %v, want ACL refusal naming %s", got, path)
+			}
+			saved, err := os.ReadFile(l.plist)
+			if err != nil || string(saved) != "old job" || len(*ran) != 0 {
+				t.Fatalf("install changed the job or ran a system command: %q %v %v", saved, err, *ran)
+			}
+		})
+	}
+}
+
+func TestDarwinInstallRefusesLinkedLogs(t *testing.T) {
+	l, ran := fakeDarwin(t)
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.account = u.Username
+	savedUser, savedGroup := darwinLookupUser, darwinLookupGroup
+	t.Cleanup(func() { darwinLookupUser, darwinLookupGroup = savedUser, savedGroup })
+	darwinLookupUser = func(string) (*user.User, error) { return u, nil }
+	darwinLookupGroup = func(name string) (*user.Group, error) { return &user.Group{Name: name, Gid: u.Gid}, nil }
+	if err := os.MkdirAll(l.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(l.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(l.home, "logs")
+	if err := os.Symlink(target, logs); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := l.install("/x/agent-busd", mustName(t, "alice"), &tlsChoice{mode: "off", dir: filepath.Join(t.TempDir(), "tls")}, "new job")
+	after, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeOwner, afterOwner := before.Sys().(*syscall.Stat_t), after.Sys().(*syscall.Stat_t)
+	if got == nil || !strings.Contains(got.Error(), logs+" must be a directory, not a link") ||
+		!os.SameFile(before, after) || before.Mode() != after.Mode() ||
+		beforeOwner.Uid != afterOwner.Uid || beforeOwner.Gid != afterOwner.Gid || len(*ran) != 0 {
+		t.Fatalf("install = %v, target metadata changed or a system command ran: %v", got, *ran)
+	}
+}
+
+func TestDarwinArchiveInstallAndProbeRefuseWritableExecutableACL(t *testing.T) {
+	f := newDarwinUpgradeFixture(t)
+	savedParents, savedACL := darwinInstallParentChain, readDarwinPathACL
+	t.Cleanup(func() { darwinInstallParentChain, readDarwinPathACL = savedParents, savedACL })
+	darwinInstallParentChain = f.ops().protectedParents
+	exe := filepath.Join(installRoot, "releases", f.old.releaseID, "agent-busd")
+	readDarwinPathACL = func(path string) ([]byte, error) {
+		if path == exe {
+			return fixtureDarwinACL(1 << 2), nil
+		}
+		return nil, nil
+	}
+	want := exe + ": macOS ACL grants changes"
+	if _, err := installDarwinBundle(f.old); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("reused archive install = %v, want ACL refusal", err)
+	}
+	if _, err := os.Lstat(filepath.Join(installBin, "agent-bus")); !os.IsNotExist(err) {
+		t.Fatalf("refused install changed command links: %v", err)
+	}
+	called := false
+	probe := func(account, path string) (string, string, error) {
+		if account != f.layout.account || path != exe {
+			t.Fatalf("version probe received %s %s", account, path)
+		}
+		called = true
+		return "1.0.63", "fixture", nil
+	}
+	proxy := filepath.Join(installRoot, "current", "agent-busd")
+	if _, _, err := darwinInstallProgramVersion(f.layout.account, proxy, f.old.releaseID, probe); err == nil ||
+		!strings.Contains(err.Error(), want) || called {
+		t.Fatalf("archive version probe ran before ACL refusal: called = %v, err = %v", called, err)
+	}
+	readDarwinPathACL = func(string) ([]byte, error) { return nil, nil }
+	if _, _, err := darwinInstallProgramVersion(f.layout.account, proxy, f.old.releaseID, probe); err != nil || !called {
+		t.Fatalf("protected archive version probe: called = %v, err = %v", called, err)
 	}
 }

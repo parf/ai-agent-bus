@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
 )
 
 var readDarwinPathACL = darwinPathACL
+var readDarwinFileACL = darwinFileACL
 
 const (
 	// Layout of getattrlist(2)'s length and attrreference_t, followed by
@@ -30,6 +32,15 @@ const darwinRootGUID = "\xff\xff\xee\xee\xdd\xdd\xcc\xcc\xbb\xbb\xaa\xaa\x00\x00
 
 func checkDarwinPathACL(path string) error {
 	raw, err := readDarwinPathACL(path)
+	return checkDarwinACL(path, raw, err)
+}
+
+func checkDarwinOpenACL(f *os.File) error {
+	raw, err := readDarwinFileACL(f)
+	return checkDarwinACL(f.Name(), raw, err)
+}
+
+func checkDarwinACL(path string, raw []byte, err error) error {
 	if err != nil {
 		return fmt.Errorf("cannot verify macOS ACL on %s: %w", path, err)
 	}

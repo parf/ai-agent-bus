@@ -72,7 +72,7 @@ func TestDarwinRollbackKeepsWorkingReleaseAndHomeAtEveryBoundary(t *testing.T) {
 func TestDarwinUpgradeVersionProbeDropsDaemonCredentials(t *testing.T) {
 	exe := "/usr/local/lib/agent-bus/releases/fixture/agent-busd"
 	want := []string{"/usr/bin/sudo", "-n", "-u", "_agentbusd", "-g", "_agentbusd", "--", exe, "--version"}
-	if got := darwinUpgradeVersionArgs("_agentbusd", exe); !slices.Equal(got, want) {
+	if got := darwinVersionArgs("_agentbusd", exe); !slices.Equal(got, want) {
 		t.Fatalf("version probe would run without dropping setup's privileges: %q", got)
 	}
 }

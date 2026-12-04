@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
@@ -158,9 +159,7 @@ func (l darwinLayout) checkSetupParents(archive bool, check func(string) error) 
 }
 
 func (l darwinLayout) checkInstallParents(archive bool) error {
-	return l.checkSetupParents(archive, func(path string) error {
-		return darwinProtectedParents(path, "/", 0, true)
-	})
+	return l.checkSetupParents(archive, darwinInstallParentChain)
 }
 
 // darwinSetup is setup on macOS, from the parsed flags.
@@ -174,8 +173,8 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			return err
 		}
 	}
-	priorJob, err := readDaemonJob(l.plist)
-	if err != nil {
+	priorJob, err := readDarwinUpgradeJob(l.plist)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := tlsC.keepFromJob(l.plist, priorJob, plistDaemonArgs); err != nil {
@@ -195,6 +194,8 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			return err
 		}
 		exe = filepath.Join(filepath.Dir(self), "agent-busd")
+	} else if exe, err = filepath.Abs(exe); err != nil {
+		return err
 	}
 	if tlsC.mode == "" && !printJob && !dry && terminal() {
 		if err := tlsC.ask(os.Stdin, os.Stdout); err != nil {
@@ -231,6 +232,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			return err
 		}
 	}
+	var archiveID string
 	if !explicitExe && !printJob {
 		self, _ := os.Executable()
 		bundle, err := checkBundle(filepath.Dir(self))
@@ -243,10 +245,11 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		if err := l.checkInstallParents(true); err != nil {
 			return err
 		}
-		installed, err := installBundle(bundle)
+		installed, err := installDarwinBundle(bundle)
 		if err != nil {
 			return fmt.Errorf("install package: %w", err)
 		}
+		archiveID = bundle.releaseID
 		exe = filepath.Join(installed, "agent-busd")
 	}
 	job := l.launchdJob(exe, addr, me.String(), tlsDirArg)
@@ -257,7 +260,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	if err := l.install(exe, me, tlsC, job); err != nil {
 		return err
 	}
-	wantVersion, wantBuild, err := programVersion(exe)
+	wantVersion, wantBuild, err := darwinInstallProgramVersion(l.account, exe, archiveID, darwinProgramVersion)
 	if err != nil {
 		return err
 	}
@@ -318,29 +321,39 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if err := l.ensureAccount(); err != nil {
 		return err
 	}
-	// The account walks from / to its home and its sockets, so every
-	// directory setup makes on the way there is root's and 0755; one that
-	// already exists is left as it is.
-	for _, d := range []string{l.home, l.run} {
-		if err := walkableParents(d); err != nil {
-			return err
-		}
+	uid, gid, err := darwinRoleIDs(l.account)
+	if err != nil {
+		return err
 	}
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-	}{{l.home, 0o700}, {filepath.Join(l.home, "logs"), 0o700}, {l.run, 0o711}} {
-		if err := os.MkdirAll(d.path, d.mode); err != nil {
-			return err
-		}
-		if err := darwinCommand(nil, "chown", l.account+":"+l.account, d.path); err != nil {
-			return err
-		}
-		// MkdirAll honours the umask and skips one that exists: set, not asked.
-		if err := os.Chmod(d.path, d.mode); err != nil {
-			return err
-		}
+	if err := darwinInstallParentChain(l.home); err != nil {
+		return err
 	}
+	if err := walkableParents(l.home); err != nil {
+		return err
+	}
+	home, err := prepareDarwinRoleDir(l.home, uid, gid, 0o700)
+	if err != nil {
+		return err
+	}
+	defer home.Close()
+	logs, err := openDarwinInstallDir(home, "logs", uid, gid, 0o700)
+	if err != nil {
+		return err
+	}
+	logs.Close()
+
+	if err := darwinInstallParentChain(l.run); err != nil {
+		return err
+	}
+	if err := walkableParents(l.run); err != nil {
+		return err
+	}
+	run, err := prepareDarwinRoleDir(l.run, uid, gid, 0o711)
+	if err != nil {
+		return err
+	}
+	run.Close()
+
 	db := filepath.Join(l.home, "agent-bus.db")
 	if _, err := os.Stat(db); errors.Is(err, os.ErrNotExist) {
 		if err := darwinCommand(nil, "sudo", "-u", l.account, exe, "--owner", me.String(), "--db", db, "--init"); err != nil {
@@ -352,7 +365,15 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if _, err := tlsC.install(l.account, os.Stderr); err != nil {
 		return fmt.Errorf("TLS: %w", err)
 	}
-	if err := os.WriteFile(l.plist, []byte(job), 0o644); err != nil {
+	if err := darwinInstallParentChain(l.plist); err != nil {
+		return err
+	}
+	staged, err := stageDarwinSetupJob(l.plist, job)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged)
+	if err := publishDarwinSetupJob(staged, l.plist); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
@@ -379,10 +400,20 @@ func walkableParents(dir string) error {
 		}
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
-		if err := os.Mkdir(missing[i], 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		path := missing[i]
+		if err := darwinInstallParentChain(path); err != nil {
 			return err
 		}
-		if err := os.Chmod(missing[i], 0o755); err != nil {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		err = validateDarwinInstallDir(f, os.Geteuid(), os.Getegid(), 0o755, true)
+		f.Close()
+		if err != nil {
 			return err
 		}
 	}

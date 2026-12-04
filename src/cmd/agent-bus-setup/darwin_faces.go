@@ -136,28 +136,19 @@ func (fl darwinFacesLayout) installFaces(ts, socket string) error {
 	if err := ensureRoleAccount(fl.account, fl.home, "agent-bus web faces"); err != nil {
 		return err
 	}
-	// Root changes the home's owner and mode by its path: only along a chain
-	// no one else can rewrite, and only on a real directory, never a link.
-	// The daemon's install has made the home's parents; the faces make none,
-	// so nothing is written before the chain is checked.
+	uid, gid, err := darwinRoleIDs(fl.account)
+	if err != nil {
+		return err
+	}
+	// The daemon's install has made the home's protected parents.
 	if err := darwinHomeChain(fl.home); err != nil {
 		return err
 	}
-	if err := os.Mkdir(fl.home, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+	home, err := prepareDarwinRoleDir(fl.home, uid, gid, 0o700)
+	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(fl.home); err != nil || !info.IsDir() {
-		return fmt.Errorf("%s must be a directory, not a link or a file: %v", fl.home, err)
-	}
-	if err := checkDarwinPathACL(fl.home); err != nil {
-		return err
-	}
-	if err := darwinCommand(nil, "chown", fl.account+":"+fl.account, fl.home); err != nil {
-		return err
-	}
-	if err := os.Chmod(fl.home, 0o700); err != nil {
-		return err
-	}
+	home.Close()
 	var failed []error
 	for _, f := range fl.faces {
 		if err := fl.installFace(f, fl.job(f, ts, web, socket)); err != nil {
@@ -172,8 +163,11 @@ func (fl darwinFacesLayout) installFaces(ts, socket string) error {
 // process holds it and the face is not started.
 func (fl darwinFacesLayout) installFace(f darwinFace, job string) error {
 	plist := fl.plist(f)
-	staged := plist + ".new"
-	if err := os.WriteFile(staged, []byte(job), 0o644); err != nil {
+	if err := darwinHomeChain(plist); err != nil {
+		return fmt.Errorf("%s: %w", f.name, err)
+	}
+	staged, err := stageDarwinSetupJob(plist, job)
+	if err != nil {
 		return fmt.Errorf("%s: %w", f.name, err)
 	}
 	defer os.Remove(staged)
@@ -192,7 +186,7 @@ func (fl darwinFacesLayout) installFace(f darwinFace, job string) error {
 	if held {
 		return fmt.Errorf("%s was not started: port %d is held by another process", f.name, f.port)
 	}
-	if err := os.Rename(staged, plist); err != nil {
+	if err := publishDarwinSetupJob(staged, plist); err != nil {
 		return fmt.Errorf("%s: %w", f.name, err)
 	}
 	if err := bootstrapLaunchdJob(ctx, daemonLaunchctl, "system", plist); err != nil {

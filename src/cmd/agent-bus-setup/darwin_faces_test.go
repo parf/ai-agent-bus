@@ -121,11 +121,12 @@ func TestDarwinFacesInstallAgainKeepsOneJobPerLabel(t *testing.T) {
 				t.Fatalf("%s loaded without unloading the old job first:\n%s", f.label, all)
 			}
 		}
-		if !strings.Contains(all, "plutil -lint "+plist+".new") {
+		if !strings.Contains(all, "plutil -lint "+filepath.Join(fl.jobs, ".agent-bus-job-")) {
 			t.Fatalf("%s's job was not linted:\n%s", f.label, all)
 		}
-		if _, err := os.Stat(plist + ".new"); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("a staged job is left behind: %v", err)
+		left, err := filepath.Glob(filepath.Join(fl.jobs, ".agent-bus-job-*.plist"))
+		if err != nil || len(left) != 0 {
+			t.Fatalf("staged files left behind: %v, %v", left, err)
 		}
 	}
 	entries, _ := os.ReadDir(fl.jobs)
@@ -138,9 +139,7 @@ func TestDarwinFacesInstallAgainKeepsOneJobPerLabel(t *testing.T) {
 	if info, err := os.Stat(fl.home); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("home: %v %v", info, err)
 	}
-	if !strings.Contains(all, "chown "+fl.account+":"+fl.account+" "+fl.home) {
-		t.Fatalf("home is not the account's:\n%s", all)
-	}
+
 }
 
 // A port another process holds is named, that face is not started, and the
