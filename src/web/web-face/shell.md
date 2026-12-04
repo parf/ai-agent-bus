@@ -151,7 +151,7 @@ bar with the brand, the theme toggle and **Ask AI**. It has no sidebar.
 
 **Ask AI** opens a right-side panel, or a bottom sheet on a narrow screen.
 The `a` key opens it from any page, outside a field and with no modifier; Esc closes it.
-Signed-out visitors get a sign-in link. The panel is one scrolling thread with the
+Signed-out visitors get neither the button nor the panel. The panel is one scrolling thread with the
 question box under it. The thread's first message is the greeting, the example
 questions and the `agent-bus cli` line; it scrolls away, and **(i)** brings it back.
 Each question and its answer follow, oldest first, with a line where a new session began.
