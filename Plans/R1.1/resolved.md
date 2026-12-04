@@ -140,3 +140,34 @@ The linked rules are in [decisions](DECISIONS.md#recorded-decisions).
   - ( ) Accept it on both, as Linux does today
   > 💡👾 Refuse on both: one rule for one flag, and an older daemon on newer state is the case the rollback snapshot exists to avoid. It changes Linux behaviour, which is why the owner settles it.
   > 💬 👤parf (2026-12-04, in this file) checked: refuse an older version on macOS and Linux alike
+
+### MACP1 web panel
+
+<a id="Q461"></a>
+
+- ✅ Q461 Which accounts run the Mac's Web Face and admin MCP?
+  - Context: both are system LaunchDaemons. Each serves the caller's bus identity, and the person's runtime stays in the [desktop runner](macos.md#risks-and-boundaries).
+  - (x) Give the two jobs one dedicated non-login account, as on Linux 🌟
+  - ( ) Give the jobs distinct non-login accounts so each has a separate UID ⭐
+  > 💡👾 Use one service account with separate launchd jobs and checked endpoints. Both access only the shared daemon socket and their own runtime files.
+  > 💬 👤parf (2026-12-04, in this file) checked: one dedicated non-login account, as on Linux
+
+<a id="Q462"></a>
+
+- ✅ Q462 What does a local browser use to reach the Mac's Web Face?
+  - Context: MACP1 binds only loopback in either case. This choice is for the browser. The admin MCP bearer has its own [listener check](macos.md#risks-and-boundaries).
+  - (x) Use local HTTP by default and offer HTTPS through setup 🌟
+  - ( ) Require HTTPS, with certificate trust established before setup reports the panel ready ⭐
+  > 💡👾 Start with local HTTP. The existing panel accepts loopback and a fresh install works without browser certificate enrollment.
+  > 💬 👤parf (2026-12-04, in this file) checked: local HTTP by default, HTTPS offered through setup
+
+<a id="Q463"></a>
+
+- ✅ Q463 How does Ask AI trust the Mac's admin MCP before sending a bearer?
+  - Context: Darwin has no Linux listener table. A one-time port check cannot authenticate a connection made after that check. See [Wrong local listener](macos.md#risks-and-boundaries).
+  - ( ) Require a verified local job and a setup-pinned TLS identity on the admin connection. Keep CLI fallback until both checks pass 🌟
+  - ( ) Use a credential-checked local transport instead, if all supported runtimes can use it through the existing admin MCP entry point ⭐
+  > 💡👾 Verify the managed job and authenticate the endpoint at connection time. This keeps the existing HTTP MCP clients and prevents a replacement listener from receiving the bearer. Prove pinning in each runtime before enabling its Mac admin MCP.
+  >
+  > 💬 👤parf (2026-12-04, in this file) "its all local - we do trust"
+  > 💬👾 → No connection-time verification: Ask AI trusts the loopback admin MCP as it does on Linux; no pinned TLS identity or job check.

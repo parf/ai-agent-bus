@@ -1,9 +1,9 @@
 # Local listener trust
 
-Status: not adopted (owner, [Q463](../R1.1/QUESTIONS.md#Q463), 2026-12-04: "its all local - we do trust"). Ask AI trusts the loopback admin MCP on Linux and macOS. This records the options from [J179](../issues/done/2026-12/2026-12-03.md#launchers) in case the owner wants a connection-time check later.
+Status: not adopted (owner, [Q463](../R1.1/resolved.md#Q463), 2026-12-04: "its all local - we do trust"). Ask AI trusts the loopback admin MCP on Linux and macOS. This records the options from [J179](../issues/done/2026-12/2026-12-03.md#launchers) in case the owner wants a connection-time check later.
 
 
-J179 and [Q463](../R1.1/QUESTIONS.md#Q463) cover how Ask AI identifies the local admin MCP
+J179 and [Q463](../R1.1/resolved.md#Q463) cover how Ask AI identifies the local admin MCP
 before sending the person's bearer. The daemon still decides what that person
 may do. [MACP1](../R1.1/macos.md#macp1-web-panel) needs this check before enabling the Mac
 admin path.
