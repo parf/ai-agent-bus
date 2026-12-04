@@ -82,7 +82,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | `a` | Opens the panel, unless you are typing in a field |
 | `Esc` | Closes it. The session keeps running |
 | `Ctrl+Enter`, `⌘+Enter` on a Mac | Sends the question. `Enter` starts a new line |
-| **(i)** | Scrolls back to the help and examples at the top of the thread |
+| **(?)** | Opens a popup with examples and the terminal command for this session, `agent-bus cli`, with a copy button |
 | **Include selected page text** | Sends the text you selected on the page with the question |
 | **Compact** | Asks Claude Code to compact the conversation |
 | **Start again** | Shown after a failed start or a stopped session: ends the old session and starts a fresh one |
