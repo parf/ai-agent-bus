@@ -14,6 +14,10 @@
 - Pin the Bun used by `src/build.sh` to the same version and SHA-256 as setup.
 - Verify the pinned hashes against Bun's signed `SHASUMS256.txt.asc`.
 
+## SSH onboarding acceptance image
+
+- Give the standalone `src/acceptance/ssh-onboarding.sh` fixture an image with the system tmux and Bun that its offline `--exec` setup needs. The bare Arch image lacks those tools, and the gate does not call this harness.
+
 ## Where each package came from
 
 - **What:** an origin record per `agent.d` package (a git URL and commit, written at install), so a [runner restore](../../docs/runner/operations.md#restoring-a-backup) could fetch each package again instead of naming it to reinstall.

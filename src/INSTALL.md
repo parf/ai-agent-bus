@@ -28,7 +28,8 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 - Put the full Linux archive for your CPU and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Do not mix it with the client archive.
 - Native bundled agents need Python 3. Their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The Agent Bus archive includes its compiled runtime.
 - An active X11 or Wayland session for the installing login selects desktop on Linux. Otherwise setup selects headless. Use `--layout=desktop` or `--layout=headless` to override.
-- Linux setup offers to install missing `/usr/bin/tmux` and `age` with the system's `dnf` or `apt-get`. Setup prints the commands and asks once for confirmation. In a non-interactive run, follow the printed steps before rerunning setup. If your RHEL or AlmaLinux repositories lack age or kitty, setup points to `sudo dnf install epel-release` for the administrator to run.
+- Linux setup offers to install missing `/usr/bin/tmux` with the system's `dnf` or `apt-get`. It prints the commands and asks once when both input and output are terminals. For a non-interactive install, run the printed commands for any missing required tools before rerunning setup.
+- Setup also offers `age` for runner backup and restore. If you skip it, setup prints the install command and continues. On RHEL or AlmaLinux, if age or kitty is unavailable through your repositories, setup points to `sudo dnf install epel-release` for the administrator to run.
 - Linux desktop setup also installs missing kitty and, when mdhouse is absent, Node.js and npm. mdhouse needs Bun 1.4 or newer. If `/usr/bin/bun` is absent, setup downloads Bun 1.4.5, checks its pinned SHA-256 and installs it there. A headless release uses its compiled runtime without a system Bun install.
 - Setup installs mdhouse with npm as the installing login and checks `mdhouse --help`. If setup cannot use a writable npm prefix, it uses `$HOME/.local`. Add that prefix's `bin` directory to your login PATH if needed. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
 - On macOS, install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout. It runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and `oven-sh/bun/bun` as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later. Finish with `mdhouse --help` from that login. [macOS setup](../docs/platforms/macos.md#the-daemon)
@@ -86,7 +87,7 @@ agent-bus call '#hi' --wait 10s ping
 ### Update an installed release
 
 - Unpack the new archive into a new directory the same way, then run its `agent-bus-setup --upgrade` with `sudo`.
-- On Linux, upgrade offers to install missing tmux and age before it changes the node.
+- On Linux, upgrade needs tmux. It offers to install missing age for runner backup and restore, and continues if you skip age.
 - It keeps the node's configuration and TLS, backs up the state, and rolls back if the new release fails to start.
 - After an interrupted upgrade, run `--recover`, then `--upgrade` again; use the unpacked setup program for both commands.
 

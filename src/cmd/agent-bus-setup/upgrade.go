@@ -45,7 +45,7 @@ func upgradeBundle(b checkedBundle) error {
 	if err != nil {
 		return err
 	}
-	if err := askHost.prepareLinux(linuxUpgrade, "", systemLinuxPrereqs(), bufio.NewReader(os.Stdin), linuxPrereqInteractive(os.Stdin)); err != nil {
+	if err := askHost.prepareLinux(linuxUpgrade, "", systemLinuxPrereqs(), bufio.NewReader(os.Stdin), linuxPrereqInteractive(os.Stdin, os.Stdout)); err != nil {
 		return fmt.Errorf("upgrade %w", err)
 	}
 	if err := repairTLSDirectory(tlsdir.Installed()); err != nil {

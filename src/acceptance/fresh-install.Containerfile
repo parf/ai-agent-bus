@@ -4,12 +4,12 @@ FROM ${BASE}
 # tmux is for the user-account runner acceptance (RT31). bubblewrap is for the upgrade gate's old release: before 0.8.50 the Go
 # dashboard ran under it, so a host upgrading from one has it.
 RUN if command -v pacman >/dev/null; then \
-      pacman -Syu --noconfirm sudo unzip curl bubblewrap python tmux age \
+      pacman -Syu --noconfirm sudo unzip curl bubblewrap python tmux \
       && pacman -Scc --noconfirm; \
     else \
       apt-get update \
       && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-         systemd systemd-sysv sudo unzip curl ca-certificates bubblewrap python3 tmux age \
+         systemd systemd-sysv sudo unzip curl ca-certificates bubblewrap python3 tmux \
          procps util-linux findutils passwd logrotate openssh-client \
       && rm -rf /var/lib/apt/lists/*; \
     fi \

@@ -134,9 +134,13 @@ func displayLinuxCommand(cmd string, args ...string) string {
 	return strings.Join(words, " ")
 }
 
-func linuxPrereqInteractive(stdin *os.File) bool {
-	_, err := unix.IoctlGetWinsize(int(stdin.Fd()), unix.TIOCGWINSZ)
-	return err == nil
+func linuxPrereqInteractive(stdin, stdout *os.File) bool {
+	for _, file := range []*os.File{stdin, stdout} {
+		if _, err := unix.IoctlGetWinsize(int(file.Fd()), unix.TIOCGWINSZ); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (h setupInstallHost) confirmLinuxPrereqs(in *bufio.Reader, interactive bool) error {
@@ -205,7 +209,7 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		return errors.New("desktop setup needs a non-root installing login for mdhouse")
 	}
 	h.path = host.bin + string(os.PathListSeparator) + h.path
-	tools := []string{"tmux", "age"}
+	tools := []string{"tmux"}
 	if desktop {
 		tools = append(tools, "kitty")
 	}
@@ -256,14 +260,26 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		}
 	}
 
+	_, ageErr := h.linuxTool(host, "age")
+	offerAge := errors.Is(ageErr, fs.ErrNotExist)
+	if ageErr != nil && !offerAge {
+		fmt.Fprintf(h.warnings, "warning: age for runner backup and restore is unusable: %v\n", ageErr)
+	}
+
 	var manager, kind string
-	var pkgArgs []string
-	if len(missing) > 0 {
+	if len(missing) > 0 || offerAge {
 		var err error
 		manager, kind, err = host.manager()
 		if err != nil {
-			return fmt.Errorf("%w: %s", err, strings.Join(missing, ", "))
+			if len(missing) > 0 {
+				return fmt.Errorf("%w: %s", err, strings.Join(missing, ", "))
+			}
+			fmt.Fprintf(h.warnings, "warning: optional age is missing; install age for runner backup and restore: %v\n", err)
+			offerAge = false
 		}
+	}
+	var pkgArgs []string
+	if len(missing) > 0 {
 		pkgArgs = []string{"-y", "install"}
 		for _, name := range missing {
 			switch {
@@ -281,15 +297,26 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		fmt.Fprintf(h.stdout, "Missing Linux tools %s; run as root:\n", strings.Join(missingPaths, ", "))
 		fmt.Fprintln(h.stdout, "  "+displayLinuxCommand(manager, pkgArgs...))
 	}
+	ageArgs := []string{"-y", "install", "age"}
+	if offerAge {
+		fmt.Fprintf(h.stdout, "Optional age for runner backup and restore; run as root: %s\n", displayLinuxCommand(manager, ageArgs...))
+	}
 	if bun.url != "" {
 		fmt.Fprintf(h.stdout, "  Download %s, verify SHA-256 %s and install its bun as root:root 0755 at %s\n", bun.url, bun.sha, bunPath)
 	}
 	if wantMDHouse {
 		fmt.Fprintf(h.stdout, "  As %s: %s\n", h.login, displayLinuxCommand(mdhouse.tool, mdhouse.args...))
 	}
-	if manager != "" || bun.url != "" || wantMDHouse {
+	required := len(missing) > 0 || bun.url != "" || wantMDHouse
+	if required || offerAge {
 		if err := h.confirmLinuxPrereqs(input, interactive); err != nil {
-			return err
+			if offerAge {
+				fmt.Fprintf(h.warnings, "warning: age is missing; for runner backup and restore, run as root: %s\n", displayLinuxCommand(manager, ageArgs...))
+				offerAge = false
+			}
+			if required {
+				return err
+			}
 		}
 	}
 
@@ -299,24 +326,11 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 			fmt.Fprintf(h.stdout, "Installed Linux prerequisites: %s\n", strings.Join(installed, ", "))
 		}
 	}()
-	if manager != "" {
-		out, err := host.run(manager, pkgArgs...)
+	if len(missing) != 0 {
+		verified, err := h.installLinuxPackages(host, manager, kind, pkgArgs, missing)
+		installed = append(installed, verified...)
 		if err != nil {
-			refusal := prerequisiteCommandError(displayLinuxCommand(manager, pkgArgs...), out, err)
-			if hint := host.missingPackageHint(kind, missing, string(out), ""); hint != "" {
-				return fmt.Errorf("%w; %s", refusal, hint)
-			}
-			return refusal
-		}
-		for _, name := range missing {
-			if _, err := h.linuxTool(host, name); err != nil {
-				refusal := fmt.Errorf("%s did not provide usable %s at %s: %w", kind, name, filepath.Join(host.bin, name), err)
-				if hint := host.missingPackageHint(kind, missing, "", name); hint != "" {
-					return fmt.Errorf("%w; %s", refusal, hint)
-				}
-				return refusal
-			}
-			installed = append(installed, name)
+			return err
 		}
 	}
 	if bun.url != "" {
@@ -342,7 +356,40 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		}
 		installed = append(installed, "mdhouse at "+mdhouse.resulting)
 	} else if desktop {
-		return h.verifyMDHouse("mdhouse")
+		if err := h.verifyMDHouse("mdhouse"); err != nil {
+			return err
+		}
+	}
+	if offerAge {
+		verified, err := h.installLinuxPackages(host, manager, kind, ageArgs, []string{"age"})
+		installed = append(installed, verified...)
+		if err != nil {
+			fmt.Fprintf(h.warnings, "warning: age for runner backup and restore remains unavailable: %v\n", err)
+		}
 	}
 	return nil
+}
+
+func (h setupInstallHost) installLinuxPackages(host linuxPrereqHost, manager, kind string, args, tools []string) ([]string, error) {
+	out, err := host.run(manager, args...)
+	if err != nil {
+		refusal := prerequisiteCommandError(displayLinuxCommand(manager, args...), out, err)
+		if hint := host.missingPackageHint(kind, tools, string(out), ""); hint != "" {
+			return nil, fmt.Errorf("%w; %s", refusal, hint)
+		}
+		return nil, refusal
+	}
+
+	var verified []string
+	for _, name := range tools {
+		if _, err := h.linuxTool(host, name); err != nil {
+			refusal := fmt.Errorf("%s did not provide usable %s at %s: %w", kind, name, filepath.Join(host.bin, name), err)
+			if hint := host.missingPackageHint(kind, tools, "", name); hint != "" {
+				return verified, fmt.Errorf("%w; %s", refusal, hint)
+			}
+			return verified, refusal
+		}
+		verified = append(verified, name)
+	}
+	return verified, nil
 }

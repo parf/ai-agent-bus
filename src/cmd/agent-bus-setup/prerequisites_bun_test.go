@@ -6,8 +6,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -44,7 +48,14 @@ func TestLinuxBunArchiveIsVerifiedBeforeUnpack(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSetupPrereqFixture(t)
 			host := f.linuxPrereq()
+			stale := filepath.Join(f.bin, bunStagePrefix+"123")
+			if err := os.Mkdir(stale, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			host.download = func(url string) (io.ReadCloser, error) {
+				if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+					t.Fatalf("stale Bun stage still exists at download: %v", err)
+				}
 				if url != asset.url {
 					t.Fatalf("downloaded %q, want pinned %q", url, asset.url)
 				}
@@ -77,9 +88,127 @@ func TestLinuxBunArchiveIsVerifiedBeforeUnpack(t *testing.T) {
 			if info.Mode().Perm() != 0o755 || int(owner.Uid) != host.uid || int(owner.Gid) != host.gid {
 				t.Fatalf("installed Bun mode %#o, owner %d:%d", info.Mode(), owner.Uid, owner.Gid)
 			}
-			if staged, err := filepath.Glob(filepath.Join(f.bin, ".agent-bus-bun-*")); err != nil || len(staged) != 0 {
+			if staged, err := filepath.Glob(filepath.Join(f.bin, bunStagePrefix+"*")); err != nil || len(staged) != 0 {
 				t.Fatalf("Bun staging remains: %v, %v", staged, err)
 			}
 		})
+	}
+}
+
+type bunFixtureTransport struct {
+	host  string
+	tls   http.RoundTripper
+	calls []string
+}
+
+func (t *bunFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.calls = append(t.calls, req.URL.Host)
+	local := req.Clone(req.Context())
+	local.URL.Host = t.host
+	return t.tls.RoundTrip(local)
+}
+
+func TestLinuxBunDownloadPolicy(t *testing.T) {
+	const (
+		source = "github.com"
+		cdn    = "release-assets.githubusercontent.com"
+		object = "objects.githubusercontent.com"
+	)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/release":
+			http.Redirect(w, r, "https://"+cdn+"/asset", http.StatusFound)
+		case "/asset":
+			http.Redirect(w, r, "https://"+object+"/bun.zip", http.StatusFound)
+		case "/foreign":
+			http.Redirect(w, r, "https://"+cdn+".example/bun.zip", http.StatusFound)
+		case "/downgrade":
+			http.Redirect(w, r, "http://"+cdn+"/bun.zip", http.StatusFound)
+		case "/oversize":
+			w.Header().Set("Content-Length", strconv.Itoa(bunDownloadLimit+1))
+			w.WriteHeader(http.StatusOK)
+		default:
+			fmt.Fprint(w, "bun fixture")
+		}
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name, address, refusal string
+		calls                  []string
+	}{
+		{"GitHub asset redirects", "https://" + source + "/release", "", []string{source, cdn, object}},
+		{"plain HTTP start", "http://" + source + "/bun.zip", "requires the upstream GitHub HTTPS release URL", nil},
+		{"foreign start", "https://" + cdn + "/bun.zip", "requires the upstream GitHub HTTPS release URL", nil},
+		{"foreign redirect", "https://" + source + "/foreign", "refusing Bun download redirect to " + cdn + ".example", []string{source}},
+		{"HTTP redirect", "https://" + source + "/downgrade", "refusing unsafe Bun download redirect", []string{source}},
+		{"oversize", "https://" + source + "/oversize", "Bun release download exceeds 80 MiB", []string{source}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := &bunFixtureTransport{
+				host: strings.TrimPrefix(server.URL, "https://"),
+				tls:  server.Client().Transport,
+			}
+			body, err := fetchLinuxBun(tc.address, transport)
+			if body != nil {
+				defer body.Close()
+			}
+			if !slices.Equal(transport.calls, tc.calls) {
+				t.Fatalf("Bun download visited %v, want %v", transport.calls, tc.calls)
+			}
+			if tc.refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+					t.Fatalf("Bun download got %v, want %q", err, tc.refusal)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := io.ReadAll(body)
+			if err != nil || string(data) != "bun fixture" {
+				t.Fatalf("Bun download body %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestLinuxBunStageCleanupKeepsForeignAndNonStagePaths(t *testing.T) {
+	root := t.TempDir()
+	stage := filepath.Join(root, bunStagePrefix+"123")
+	unrelated := filepath.Join(root, "unrelated")
+	link := filepath.Join(root, bunStagePrefix+"456")
+	file := filepath.Join(root, bunStagePrefix+"789")
+	openDir := filepath.Join(root, bunStagePrefix+"999")
+	for _, dir := range []string{stage, unrelated, openDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(openDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(unrelated, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := removeStaleBunStages(root, os.Geteuid()+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatalf("cleaned up a stage owned by another uid: %v", err)
+	}
+	if err := removeStaleBunStages(root, os.Geteuid()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+		t.Fatalf("owned stale stage remains: %v", err)
+	}
+	for _, path := range []string{unrelated, link, file, openDir} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("Bun cleanup touched %s: %v", path, err)
+		}
 	}
 }

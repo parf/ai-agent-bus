@@ -13,10 +13,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const pinnedBunVersion = "1.4.5"
+const bunStagePrefix = ".agent-bus-bun-"
 
 const (
 	bunDownloadLimit = 80 << 20
@@ -44,10 +49,6 @@ func linuxBunAsset(goarch string) (bunAsset, error) {
 }
 
 func downloadLinuxBun(address string) (io.ReadCloser, error) {
-	u, err := url.Parse(address)
-	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil {
-		return nil, errors.New("Bun download requires the upstream GitHub HTTPS release URL")
-	}
 	roots, err := bunDownloadRoots()
 	if err != nil {
 		return nil, err
@@ -56,6 +57,14 @@ func downloadLinuxBun(address string) (io.ReadCloser, error) {
 		TLSHandshakeTimeout: 10 * time.Second,
 		DisableKeepAlives:   true,
 		TLSClientConfig:     &tls.Config{RootCAs: roots},
+	}
+	return fetchLinuxBun(address, transport)
+}
+
+func fetchLinuxBun(address string, transport http.RoundTripper) (io.ReadCloser, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil {
+		return nil, errors.New("Bun download requires the upstream GitHub HTTPS release URL")
 	}
 	client := &http.Client{
 		Transport: transport,
@@ -111,7 +120,20 @@ func (h linuxPrereqHost) installLinuxBun(asset bunAsset, dst string) error {
 	if err := h.checkDir(parent, h.uid); err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(parent, ".agent-bus-bun-")
+	// Serialize installs in this directory so cleanup cannot remove another
+	// setup process's in-progress stage.
+	guard, err := os.Open(parent)
+	if err != nil {
+		return err
+	}
+	defer guard.Close()
+	if err := unix.Flock(int(guard.Fd()), unix.LOCK_EX); err != nil {
+		return fmt.Errorf("lock Bun install directory %s: %w", parent, err)
+	}
+	if err := removeStaleBunStages(parent, h.uid); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(parent, bunStagePrefix)
 	if err != nil {
 		return fmt.Errorf("stage Bun beside %s: %w", dst, err)
 	}
@@ -150,6 +172,31 @@ func (h linuxPrereqHost) installLinuxBun(asset bunAsset, dst string) error {
 	// appeared while this ran is never overwritten.
 	if err := os.Link(stagedBin, dst); err != nil {
 		return fmt.Errorf("install Bun at %s: %w", dst, err)
+	}
+	return nil
+}
+
+func removeStaleBunStages(parent string, owner int) error {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), bunStagePrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || int(stat.Uid) != owner || info.Mode().Perm()&0o077 != 0 {
+			continue
+		}
+		path := filepath.Join(parent, entry.Name())
+		if err := os.RemoveAll(path); err != nil {
+			return fmt.Errorf("remove stale Bun stage %s: %w", path, err)
+		}
 	}
 	return nil
 }

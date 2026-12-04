@@ -222,7 +222,7 @@ func setup() (err error) {
 			return err
 		}
 		if explicitExe {
-			if err := askHost.prepareLinux(linuxCheckout, "", systemLinuxPrereqs(), input, linuxPrereqInteractive(os.Stdin)); err != nil {
+			if err := askHost.prepareLinux(linuxCheckout, "", systemLinuxPrereqs(), input, linuxPrereqInteractive(os.Stdin, os.Stdout)); err != nil {
 				return err
 			}
 		}
@@ -240,7 +240,7 @@ func setup() (err error) {
 			if err != nil {
 				return err
 			}
-			if err := askHost.prepareLinux(linuxRelease, *layout, systemLinuxPrereqs(), input, linuxPrereqInteractive(os.Stdin)); err != nil {
+			if err := askHost.prepareLinux(linuxRelease, *layout, systemLinuxPrereqs(), input, linuxPrereqInteractive(os.Stdin, os.Stdout)); err != nil {
 				return err
 			}
 			installed, err := installBundle(bundle)
