@@ -152,3 +152,15 @@ Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS
   - ( ) Off until the owner turns it on in `#ai`'s Configuration; the setting names the 30-day retention 🌟
   - ( ) On for whoever may start a job ([Q430](#Q430)); `#ai`'s user doc names the retention ⭐
   > 💡👾 Off until turned on: a batch keeps every text at the provider for a month, which a sync call need not, so the owner accepts that once, knowingly.
+
+## Mac rerun of S5 Part B
+
+<a id="Q460"></a>
+
+- ❓ Q460 How the Mac moves from bundle f3bd43747 to 49e9f2de for the S5 Part B rerun
+  - Context: the Mac is pinned to f3bd43747 as its immutable release; setup refuses another bundle while `current` points at it, and darwin refuses `--upgrade`. J186 (MCP face on the account socket) and the TLS carry-forward are only in 49e9f2de
+  - Settled by: the owner
+  - ( ) Remove and reinstall at 49e9f2de, then Part B in full. Part A proved this path and TLS now carries forward; about 10 minutes at the Mac 🌟
+  - ( ) A darwin `--upgrade` task first (setup code, two readers, about 1 h of agent time, new scope), then Part B as an upgrade
+  - ( ) Part B on f3bd43747, skipping step 3; J186 stays unproven on the Mac
+  > 💡👾 Reinstall now; file the darwin upgrade as an R1.1 follow-up, since a Mac cannot upgrade without it.
