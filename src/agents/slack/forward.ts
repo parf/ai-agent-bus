@@ -3,9 +3,9 @@
 import type { ChatSubscriptions } from "../shared/subscription-port.ts";
 import { SendUncertain, routeLifetimeMs } from "../shared/router.ts";
 const queueMax = Number(process.env.SLACK_AGENT_QUEUE ?? "1000");
-// The dedupe ring must outlast a full catch-up (up to perChannel + threads ×
-// repliesPerThread keys for one channel) so a burst of caught-up events never
-// rolls live keys out and double-delivers.
+// The dedupe ring outlasts one channel's full catch-up (up to perChannel +
+// threads × repliesPerThread = 2200 keys); a catch-up over several full
+// channels can still rotate it, so SLACK_AGENT_DEDUP is tunable.
 const dedupMax = Number(process.env.SLACK_AGENT_DEDUP ?? "5000");
 const forwardedSubtypes = new Set([undefined, "thread_broadcast", "bot_message"]);
 
@@ -153,7 +153,9 @@ export class Forwarder {
         const old = this.queue.shift()!;
         this.dropped++;
         this.deps.log(`forward: the queue is full; the oldest event was dropped (${this.dropped} so far)`);
-        old.resolve(); // it left the queue; its mark was never advanced, so it is caught up next time
+        // It left the queue undelivered. The next catch-up re-reads it only if no
+        // later message on its channel was delivered first, which moves the mark past it.
+        old.resolve();
       }
       this.queue.push({ event, key, resolve, reject });
       this.kick();
