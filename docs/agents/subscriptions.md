@@ -16,7 +16,7 @@ Each helper decides only what a subscription watches:
 |---|---|
 | [IMAP](imap.md#what-it-does) | new mail in one mailbox, matched on sender and subject, optionally from chosen senders |
 | [Logwatch](logwatch.md#what-it-does) | new lines from its log sources |
-| [Slack](slack.md#what-it-does) | messages in one channel, optionally from chosen authors |
+| [Slack](slack.md#what-it-does) | messages in one channel, optionally from chosen authors, that @mention or reply under chosen people |
 | [Telegram](telegram.md#reply-routing) | messages in one chat |
 
 ## How to use it
