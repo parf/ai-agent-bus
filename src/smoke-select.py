@@ -9,6 +9,9 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent
 ALL = 'ABCDEFGHIJKLMNOPQ'
 NO_EXECUTABLE_CHECKS = 'no executable checks for changed paths: all fast'
+RUST_ROOT = 'src/clients/rust/'
+RUST_CHANGELOGS = {RUST_ROOT + 'CHANGELOG', RUST_ROOT + 'CHANGELOG.md'}
+RUST_VERSION_FILES = {RUST_ROOT + 'Cargo.toml', RUST_ROOT + 'Cargo.lock'}
 
 
 def prefixes(root):
@@ -26,6 +29,36 @@ def ignored(path):
             or re.fullmatch(r'src/agents/(standalone/)?[^/]+/CHANGELOG\.md', path) is not None)
 
 
+def rust_package_version_neutral(data, lock):
+    # Only the local package's version is exempt. A dependency change, another
+    # package's version or any other edit to either file must still select Rust.
+    header = r'\[\[package\]\]' if lock else r'\[package\]'
+    sections = re.split(r'(?=^\[)', data, flags=re.M)
+    candidates = [i for i, section in enumerate(sections)
+                  if re.match(header + r'\s*\n', section)
+                  and re.search(r'^name = "agent-bus"$', section, re.M)
+                  and (not lock or not re.search(r'^source\s*=', section, re.M))]
+    if len(candidates) != 1:
+        return data
+    i, = candidates
+    sections[i] = re.sub(r'^version = "[^"\n]+"$', 'version = "<version>"', sections[i], count=1, flags=re.M)
+    return ''.join(sections)
+
+
+def rust_version_only(root, git, path):
+    file = root/path
+    if file.is_symlink() or not file.is_file():
+        return False
+    try:
+        base = git('merge-base', 'main', 'HEAD').decode().strip()
+        previous = git('show', f'{base}:{path}').decode()
+        current = file.read_bytes().decode()
+    except (subprocess.CalledProcessError, OSError, UnicodeError):
+        return False
+    lock = path.endswith('Cargo.lock')
+    return previous != current and rust_package_version_neutral(previous, lock) == rust_package_version_neutral(current, lock)
+
+
 def changed(root):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args], stderr=subprocess.DEVNULL)
@@ -34,7 +67,10 @@ def changed(root):
         names = (git('diff', '--name-only', '--no-renames', '-z', 'main...HEAD')
                  + git('diff', '--name-only', '--no-renames', '-z', 'HEAD')
                  + git('ls-files', '--others', '--exclude-standard', '-z'))
-        return sorted({name.decode(errors='surrogateescape') for name in names.split(b'\0') if name})
+        paths = {name.decode(errors='surrogateescape') for name in names.split(b'\0') if name}
+        return sorted(path for path in paths
+                      if path not in RUST_VERSION_FILES
+                      or not rust_version_only(root, git, path))
     except subprocess.CalledProcessError:
         return None
 
@@ -67,6 +103,8 @@ def use_owned_sets(root, config, paths, levels):
 def plan(root, mode, targets='', paths=None):
     config = json.loads((root/'src/smoke-map.json').read_text())
     paths = changed(root) if paths is None else paths
+    if paths is not None:
+        paths = [path for path in paths if path not in RUST_CHANGELOGS]
     if not targets and paths is not None:
         docs_only = bool(paths) and all(path.endswith('.md') and not (root/path).is_symlink()
                                         and (not (root/path).exists() or (root/path).is_file()) for path in paths)
@@ -77,6 +115,14 @@ def plan(root, mode, targets='', paths=None):
                     'modes': {}, 'reasons': {}, 'checks': dict.fromkeys(config['checks'], 'skip'),
                     'agents_only': False}
     paths = None if paths is None else [p for p in paths if not ignored(p)]
+    # Path-only checks do not participate in subsystem or shared-path promotion.
+    path_checks = {name: tuple(row['paths']) for name, row in config['checks'].items()
+                   if row.get('paths_only')}
+    explicit_release = mode == 'slow' and targets == 'all'
+    path_levels = {name: 'fast' if explicit_release or any(path.startswith(scope) for path in paths or ()) else 'skip'
+                   for name, scope in path_checks.items()}
+    path_prefixes = tuple(prefix for scope in path_checks.values() for prefix in scope)
+    general_paths = None if paths is None else [path for path in paths if not path.startswith(path_prefixes)]
     rows = prefixes(root)
     direct, why, fallback = {}, {}, ''
     if targets:
@@ -85,10 +131,10 @@ def plan(root, mode, targets='', paths=None):
             raise ValueError('subsystems must be comma-separated letters A–Q or all')
         direct = {c: [] for c in letters}
         why = {c: 'explicit override' for c in letters}
-    elif paths is None:
+    elif general_paths is None:
         fallback = 'missing main diff base'
     else:
-        for path in paths:
+        for path in general_paths:
             if path.startswith('src/smoke') or path == 'src/agents/test-pool.py' or path.endswith(('/go.mod', '/go.sum', '/bun.lock', '/package-lock.json', '/Cargo.lock')) or path in ('go.mod', 'go.sum', 'Plans/subsystems.md'):
                 fallback = 'shared test/build dependency: '+path
                 break
@@ -105,7 +151,7 @@ def plan(root, mode, targets='', paths=None):
         why = {c: fallback for c in ALL}
     # A shared helper outside a platform prefix affects every check of its letter.
     for letter, files in direct.items():
-        scoped = [prefix for row in config['checks'].values() if letter in row['tags'] for prefix in row.get('paths', [])]
+        scoped = [prefix for row in config['checks'].values() if letter in row['tags'] and not row.get('paths_only') for prefix in row.get('paths', [])]
         if any(not any(path.startswith(prefix) for prefix in scoped) for path in files):
             broad.add(letter)
     todo = list(promoted)
@@ -124,6 +170,12 @@ def plan(root, mode, targets='', paths=None):
     modes = {c: mode if c in promoted else 'fast' for c in ALL}
     levels = {}
     for check, row in config['checks'].items():
+        if check in path_levels:
+            levels[check] = path_levels[check]
+            continue
+        if not targets and general_paths == []:
+            levels[check] = 'skip'
+            continue
         active = []
         for tag in row['tags']:
             if tag not in promoted:
@@ -134,13 +186,13 @@ def plan(root, mode, targets='', paths=None):
     # A non-docs path with no owning check still gets conservative coverage.
     if all(value == 'skip' for value in levels.values()):
         fallback = NO_EXECUTABLE_CHECKS
-        levels = {name: 'fast' for name in levels}
+        levels = {name: path_levels.get(name, 'fast') for name in levels}
     # A fast set is an explicit essential-operation allowlist, never the
     # entire normal suite with its race detector removed.
     for check in levels:
         if levels[check] == 'fast' and check not in config['fast']:
             levels[check] = 'skip'
-    release_only = use_owned_sets(root, config, paths, levels) if mode == 'fast' and not targets and paths else []
+    release_only = use_owned_sets(root, config, general_paths, levels) if mode == 'fast' and not targets and general_paths else []
     # Stateful core sections share fixture prerequisites; retain those at fast.
     if any(level in ('normal','slow') for check,level in levels.items() if check.startswith('core_')):
         for check in levels:

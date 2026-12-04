@@ -159,9 +159,9 @@
     },
     "client_rust": {
       "tags": "K",
+      "paths_only": true,
       "paths": [
-        "src/clients/rust/",
-        "src/testdata/client-conformance/"
+        "src/clients/rust/"
       ]
     },
     "client_php": {

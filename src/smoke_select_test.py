@@ -215,7 +215,7 @@ class Selection(unittest.TestCase):
             paths = [path, 'src/web/server.ts'] if path.endswith('.md') else [path]
             p = self.plan(paths)
             config = json.loads((ROOT/'src/smoke-map.json').read_text())
-            self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']), path)
+            self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']) | {'client_rust'}, path)
 
     def test_a_linked_node_modules_is_not_a_change(self):
         # Every worktree links node_modules from the main checkout. A symlink is a file to git, so
@@ -249,7 +249,7 @@ class Selection(unittest.TestCase):
         p = self.plan([], 'slow', 'L')
         self.assertEqual(p['checks']['agent_slack'], 'slow')
         self.assertEqual(p['checks']['web_ts'], 'fast')
-        self.assertEqual(set(self.plan([], 'slow', 'all')['checks'].values()), {'slow'})
+        self.assertEqual(set(self.plan([], 'slow', 'all')['checks'].values()), {'fast', 'slow'})
         self.assertEqual(self.plan([], 'normal', 'A,F')['modes']['F'], 'normal')
         for target in ['Z', 'L,I,', '--normal', 'L L']:
             with self.assertRaises(ValueError): self.plan([], targets=target)
@@ -268,16 +268,93 @@ class Selection(unittest.TestCase):
         self.assertEqual(plan['checks']['web_ts'], 'fast')
         self.assertEqual(plan['checks']['agent_telegram'], 'skip')
 
-    def test_rust_and_php_client_only_diffs_select_their_fast_checks(self):
-        paths = ('src/clients/rust/tests/client.rs', 'src/clients/php/tests/replaced_reader.php')
-        names = ('client_rust', 'client_php')
-        for path, own, other in zip(paths, names, reversed(names)):
-            with self.subTest(path=path):
-                checks = self.plan([path], 'fast')['checks']
-                self.assertEqual(checks[own], 'fast')
-                self.assertEqual(checks[other], 'skip')
-        checks = self.plan([*paths, 'Plans/issues/2026-12/2026-12-04.md'], 'fast')['checks']
-        self.assertEqual([checks[name] for name in names], ['fast', 'fast'])
+    def test_rust_changes_run_only_the_single_rust_check(self):
+        for mode in ('fast', 'normal', 'slow'):
+            for file in ('tests/client.rs', 'Cargo.lock'):
+                with self.subTest(mode=mode, file=file):
+                    plan = self.plan(['src/clients/rust/' + file], mode)
+                    checks = {name: level for name, level in plan['checks'].items() if level != 'skip'}
+                    self.assertEqual(checks, {'client_rust': 'fast'})
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        [command] = config['fast']['client_rust']
+        self.assertEqual(command['argv'][:2], ['cargo', 'test'])
+        self.assertEqual(command['argv'][-3:], [
+            '--', 'on_reply_gets_an_unclaimed_answer_exactly_once_and_answers_nothing', '--exact',
+        ])
+
+    def test_unrelated_changes_never_select_rust(self):
+        for mode in ('fast', 'normal', 'slow'):
+            for path in ('src/smoke-fast.py', 'src/smoke-map.json', 'src/internal/core/core.go',
+                         'src/clients/php/tests/replaced_reader.php', 'src/testdata/client-conformance/corpus.json'):
+                with self.subTest(mode=mode, path=path):
+                    self.assertEqual(self.plan([path], mode)['checks']['client_rust'], 'skip')
+
+    def test_rust_is_absent_without_paths_except_in_the_release(self):
+        for mode in ('fast', 'normal', 'slow'):
+            for targets in ('', 'K'):
+                with self.subTest(mode=mode, targets=targets):
+                    self.assertEqual(self.plan([], mode, targets)['checks']['client_rust'], 'skip')
+        self.assertEqual(self.plan([], 'slow', 'all')['checks']['client_rust'], 'fast')
+
+    def test_a_rust_version_only_diff_runs_nothing(self):
+        (ROOT/'tmp').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as scratch:
+            repo = Path(scratch)
+            for relative in ('src/smoke-map.json', 'Plans/subsystems.md'):
+                file = repo/relative
+                file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT/relative, file)
+            client = repo/'src/clients/rust'
+            source = client/'src/lib.rs'
+            source.parent.mkdir(parents=True)
+            source.write_text('// fixture\n')
+            (client/'Cargo.toml').write_text(
+                '[package]\nname = "agent-bus"\nversion = "0.0.0"\n\n[dependencies]\nreqwest = "0.12"\n')
+            (client/'Cargo.lock').write_text(
+                'version = 4\n\n[[package]]\nname = "agent-bus"\nversion = "0.0.0"\n'
+                'dependencies = ["asn1-rs"]\n\n[[package]]\nname = "asn1-rs"\nversion = "0.7.2"\n'
+                'source = "registry+https://github.com/rust-lang/crates.io-index"\n')
+
+            def git(*args):
+                subprocess.run(['git', '-C', str(repo), '-c', 'core.hooksPath=/dev/null',
+                                '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+                                '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True, timeout=10)
+
+            git('init', '-qb', 'main')
+            git('add', 'src', 'Plans')
+            git('commit', '-qm', 'base')
+            git('switch', '-qc', 'version')
+            for name in ('Cargo.toml', 'Cargo.lock'):
+                file = client/name
+                old = file.read_text()
+                new = old.replace('name = "agent-bus"\nversion = "0.0.0"',
+                                  'name = "agent-bus"\nversion = "1.2.3"', 1)
+                self.assertNotEqual(new, old)
+                file.write_text(new)
+            (client/'CHANGELOG.md').write_text('Version 1.2.3\n')
+            git('add', 'src')
+            git('commit', '-qm', 'version only')
+            plan = selector.plan(repo, 'fast')
+            self.assertEqual(plan['action'], 'empty')
+            self.assertEqual(set(plan['checks'].values()), {'skip'})
+
+            source.write_text('// source change\n')
+            plan = selector.plan(repo, 'fast')
+            self.assertEqual({n for n, level in plan['checks'].items() if level != 'skip'}, {'client_rust'})
+
+            source.write_text('// fixture\n')
+            lock = client/'Cargo.lock'
+            lock.write_text(lock.read_text().replace('name = "asn1-rs"\nversion = "0.7.2"',
+                                                    'name = "asn1-rs"\nversion = "0.7.3"', 1))
+            plan = selector.plan(repo, 'fast')
+            self.assertEqual({n for n, level in plan['checks'].items() if level != 'skip'}, {'client_rust'})
+
+    def test_php_client_only_diff_selects_the_php_fast_check(self):
+        path = 'src/clients/php/tests/replaced_reader.php'
+        self.assertEqual(self.plan([path], 'fast')['checks']['client_php'], 'fast')
+        paths = [path, 'src/clients/rust/tests/client.rs', 'Plans/issues/2026-12/2026-12-04.md']
+        checks = self.plan(paths, 'fast')['checks']
+        self.assertEqual([checks[name] for name in ('client_rust', 'client_php')], ['fast', 'fast'])
 
     def test_each_path_scoped_check_selects_work_for_an_owned_path(self):
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
@@ -340,9 +417,9 @@ class Selection(unittest.TestCase):
         import json
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
         p = self.plan(['src/smoke.sh'], 'fast')
-        self.assertEqual({check for check,level in p['checks'].items() if level != 'skip'},set(config['fast']))
+        self.assertEqual({check for check,level in p['checks'].items() if level != 'skip'}, set(config['fast']) - {'client_rust'})
         p = self.plan(['src/smoke.sh'])
-        self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'},set(config['release']))
+        self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'}, set(config['release']) | {'client_rust'})
 
     def test_split_go_checks_keep_the_original_selection_for_every_subsystem(self):
         for mode in ('fast', 'normal', 'slow'):

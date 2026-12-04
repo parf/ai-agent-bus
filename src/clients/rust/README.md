@@ -119,6 +119,6 @@ See [agent logs](../../../docs/agents/bus.md#agent-logs) and
 
 - Verify with `bash ../check.sh rust` in this directory; the [shared Cargo target](../README.md#checks) avoids a build cache per worktree.
 - The real daemon test uses Go to run `src/clients/fixture`, or an `AGENT_BUS_FIXTURE_BINARY` built by the root integration runner.
-- `AB_RUST_CLIENT_PATH` selects a scratch crate for `src/clients/check.sh rust` and the `client_rust` slow shard; keep the relative canonical VERSION file when copying a crate for a mutation run.
+- `AB_RUST_CLIENT_PATH` selects a scratch crate for `src/clients/check.sh rust`; keep the relative canonical VERSION file when copying a crate for a mutation run.
 - Tests cover Unix, HTTP and TLS, identity, concurrent call correlation, receipt outcomes, cancellation, serving at capacity, caches and typed storage.
 - `./package.sh` produces and verifies a local archive. It snapshots the canonical version into the ignored `VERSION.local`, included in the archive so it builds outside the checkout; the package declares `publish = false`.

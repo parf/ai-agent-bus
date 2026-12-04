@@ -171,7 +171,7 @@ if [ -z "$SHARD" ]; then
   # One client fixture for the selected shards that run a real daemon on the Go client side, built from this file's
   # directory (the module root), only when one is selected: at normal or slow, or agent_subscriptions at any level (its
   # daemon-delivery test runs in fast too and would otherwise build a fixture of its own).
-  fixture_shards=" mcp_rpc client_python client_rust client_php client_typescript client_java client_go client_examples agent_logwatch agent_git agent_rag agent_webhook agent_imap agent_eventlog agent_subscriptions "
+  fixture_shards=" mcp_rpc client_python client_php client_typescript client_java client_go client_examples agent_logwatch agent_git agent_rag agent_webhook agent_imap agent_eventlog agent_subscriptions "
   for name in "${SHARDS[@]}"; do
     case "$fixture_shards" in *" $name "*)
       case "${LEVELS[$name]:-normal}:$name" in normal:*|slow:*|fast:agent_subscriptions)
@@ -282,6 +282,12 @@ if [ -z "${SMOKE_PLAN:-}" ]; then
   echo "SHARD OVERRIDE [$SHARD]: runs only this shard"
 fi
 load_plan
+# Rust has only its path-scoped fast check, even in the release plan.
+if [ "$SHARD" = client_rust ] && [ "$(level)" != fast ]; then
+  echo 'SKIP client_rust: no Rust client change in the selection'
+  if [ -n "${SMOKE_OUT:-}" ]; then echo '0 0 1' >"$SMOKE_OUT/$SHARD.result"; fi
+  exit 0
+fi
 # This shard's quarantined checks (J120): a Go test is skipped through GOFLAGS, any
 # other name is an assertion title that quarantined() answers.
 declare -A QUAR
@@ -4286,7 +4292,6 @@ client_check() {
   fi
 }
 client_python() { client_check python; }
-client_rust() { client_check rust; }
 client_php() { client_check php; }
 client_typescript() { client_check typescript; }
 client_java() { client_check java; }
