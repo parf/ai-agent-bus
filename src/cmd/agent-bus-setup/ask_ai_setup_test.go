@@ -67,6 +67,16 @@ func TestSetupAskAIExecNeverInstallsTheSharedRunner(t *testing.T) {
 	}
 }
 
+func TestSetupAskAIExecDryRunGivesLiveGuidance(t *testing.T) {
+	err := setupAskAIRunnerForLayout(true, "alice", func() error { return nil })
+	if got := askAISetupStep(true, "alice"); err == nil || got != err.Error() || !strings.Contains(got, "--runner install --user-runner") {
+		t.Fatalf("--exec dry run = %q; want the same manual command as the live refusal (%v)", got, err)
+	}
+	if got := askAISetupStep(false, "alice"); !strings.Contains(got, "and report Ask AI readiness") {
+		t.Fatalf("release dry run = %q; want the automatic provision step", got)
+	}
+}
+
 func TestSetupAskAIRefusesPersonWritableSharedRunnerProgram(t *testing.T) {
 	const name, release = "agent-bus-runner", "release-test"
 	link := filepath.Join(installBin, name)
@@ -118,10 +128,14 @@ func TestSetupAskAIRefusesPersonWritableSharedRunnerProgram(t *testing.T) {
 }
 
 func TestSetupAskAIProvisioningUsesVerifiedDaemon(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("", "aa.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	accountSocket := api.UserSocket(dir, "alice")
 	pinned := api.UserSocket(dir, setupDaemonAccount())
-	wrong := filepath.Join(t.TempDir(), "other.sock")
+	wrong := filepath.Join(dir, "other.sock")
 	serve := func(socket string, handler http.HandlerFunc) {
 		t.Helper()
 		listener, err := net.Listen("unix", socket)
@@ -138,7 +152,7 @@ func TestSetupAskAIProvisioningUsesVerifiedDaemon(t *testing.T) {
 	serve(wrong, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ambient-daemon") })
 	t.Setenv("AGENT_BUS_ADDR", wrong)
 
-	err := provisionAskAIRunner("alice", "alice", func() (askAIAccount, error) {
+	err = provisionAskAIRunner("alice", "alice", func() (askAIAccount, error) {
 		return askAIAccountStatusAt(accountSocket, func(socket string) ([]byte, error) {
 			client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)

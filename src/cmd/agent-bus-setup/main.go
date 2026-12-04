@@ -293,7 +293,6 @@ func setup() (err error) {
 		"reload systemd and start agent-busd, restarting a running one whose unit, release or TLS changed, and wait until it reports the installed release")
 	steps = append(steps, webSteps(webDirFor(*exe))...)
 	steps = append(steps, adminMCPSteps(webDirFor(*exe))...)
-	steps = append(steps, "verify the installing login's own account socket, install its user-account runner and report Ask AI readiness")
 	if *keyF != "" {
 		steps = append(steps, fmt.Sprintf("make %s the first user, from %s", me, *keyF))
 	}
@@ -301,6 +300,7 @@ func setup() (err error) {
 		for _, s := range steps {
 			fmt.Println("would " + s)
 		}
+		fmt.Println(askAISetupStep(explicitExe, invoker()))
 		return nil
 	}
 	// Refused rather than half-done: the account and the unit are both root's

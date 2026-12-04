@@ -273,12 +273,27 @@ func sharedRunnerReachable(path string, stat askai.ProgramStat) error {
 	}
 }
 
+func askAIExecGuidance(login string) string {
+	quoted := "'" + strings.ReplaceAll(login, "'", "'\\''") + "'"
+	if login == "" {
+		quoted = `"$USER"`
+	}
+	return fmt.Sprintf("--exec skips automatic user-runner installation: the shared unit requires a root-owned release; after installing one, run sudo %s --runner install --user-runner --for %s",
+		filepath.Join(installBin, "agent-bus-setup"), quoted)
+}
+
 func setupAskAIRunnerForLayout(explicitExe bool, login string, install func() error) error {
 	if explicitExe {
-		return fmt.Errorf("--exec skips automatic user-runner installation: the shared unit requires a root-owned release; after installing one, run sudo %s --runner install --user-runner --for %s",
-			filepath.Join(installBin, "agent-bus-setup"), "'"+strings.ReplaceAll(login, "'", "'\\''")+"'")
+		return errors.New(askAIExecGuidance(login))
 	}
 	return install()
+}
+
+func askAISetupStep(explicitExe bool, login string) string {
+	if explicitExe {
+		return askAIExecGuidance(login)
+	}
+	return "would verify the installing login's own account socket, install its user-account runner and report Ask AI readiness"
 }
 
 func setupNodeAskAI(owner string, host setupInstallHost, faceErr error, provision, explicitExe bool) error {

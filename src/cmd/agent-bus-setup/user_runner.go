@@ -274,13 +274,13 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 	if (verb == "install" || verb == "enable") && st.record && (st.recordKind != "agent" || st.recordOwner != u.person) {
 		return nil, fmt.Errorf("%s is not %s's agent; refusing to use it as their user-account runner", u.name, u.person)
 	}
+	if (verb == "install" || verb == "enable") && st.seen.DirProblem != "" {
+		return nil, errors.New(st.seen.DirProblem)
+	}
 	for _, d := range []struct{ what, kind string }{{u.state(), st.seen.State}, {u.agents(), st.seen.Agents}} {
 		if d.kind == "other" {
 			return nil, fmt.Errorf("%s exists and is not a directory; move it away first", d.what)
 		}
-	}
-	if (verb == "install" || verb == "enable") && st.seen.DirProblem != "" {
-		return nil, errors.New(st.seen.DirProblem)
 	}
 	var plan []action
 	add := func(say string, do func() error) { plan = append(plan, action{say, do}) }
@@ -851,19 +851,9 @@ func userHelper(args []string) error {
 	state, agents := filepath.Join(home, userStateRel), filepath.Join(home, userAgentsRel)
 	switch args[0] {
 	case "observe":
-		seen := userSeen{State: kindOf(state), Agents: kindOf(agents)}
-		for _, dir := range []string{state, agents} {
-			if _, err := missingPrivateRunnerDir(dir); err != nil {
-				seen.DirProblem = err.Error()
-				break
-			}
-		}
-		if seen.State == "dir" && seen.DirProblem == "" {
-			seen.Token = envToken(filepath.Join(state, "runner.env"))
-		}
-		return json.NewEncoder(os.Stdout).Encode(seen)
+		return json.NewEncoder(os.Stdout).Encode(observeRunnerHome(home))
 	case "mkdirs":
-		return mkdirPrivateRunnerDirs(state, agents)
+		return mkdirPrivateRunnerDirs(home, userStateRel, userAgentsRel)
 	case "write-env":
 		token, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
 		if err != nil {
@@ -873,23 +863,7 @@ func userHelper(args []string) error {
 		if _, err := hex.DecodeString(t); t == "" || err != nil {
 			return fmt.Errorf("helper: no usable token on stdin")
 		}
-		f, err := os.CreateTemp(state, ".runner-env-*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(f.Name())
-		if _, err := f.WriteString("AGENT_BUS_TOKEN=" + t + "\n"); err != nil {
-			f.Close()
-			return err
-		}
-		if err := f.Sync(); err != nil { // never an empty runner.env after a power loss
-			f.Close()
-			return err
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
-		return os.Rename(f.Name(), filepath.Join(state, "runner.env"))
+		return writeRunnerHomeToken(home, userStateRel, t)
 	case "remove":
 		target := map[string]string{"state": state, "agents": agents}[strings.Join(args[1:], "")]
 		if target == "" {
@@ -899,46 +873,6 @@ func userHelper(args []string) error {
 		return os.RemoveAll(target)
 	}
 	return platformUserHelper(home, args[0])
-}
-
-// missingPrivateRunnerDir checks the final component without following links.
-func missingPrivateRunnerDir(path string) (bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || !ok || int(stat.Uid) != os.Geteuid() || info.Mode().Perm()&0o022 != 0 {
-		return false, fmt.Errorf("unsafe runner directory %s: need a directory owned by the login and writable only by its owner", path)
-	}
-	return false, nil
-}
-
-// Check both before creating anything. MkdirAll leaves existing directories
-// alone, including an existing safe directory when its sibling is missing.
-func mkdirPrivateRunnerDirs(state, agents string) error {
-	var missing []string
-	for _, dir := range []string{state, agents} {
-		absent, err := missingPrivateRunnerDir(dir)
-		if err != nil {
-			return err
-		}
-		if absent {
-			missing = append(missing, dir)
-		}
-	}
-	for _, dir := range missing {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
-		if _, err := missingPrivateRunnerDir(dir); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // kindOf names a path without following a final link.

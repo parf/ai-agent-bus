@@ -351,7 +351,7 @@ func TestUserHelperStaysInsideTheHomeAndFollowsNoLink(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the helper refuses root; run as an ordinary user")
 	}
-	home := t.TempDir()
+	home := canonicalRunnerHomeFixture(t)
 	t.Setenv("HOME", home)
 	secret := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(secret, []byte("AGENT_BUS_TOKEN=not-yours\n"), 0o600); err != nil {
@@ -404,7 +404,7 @@ func TestUserHelperStaysInsideTheHomeAndFollowsNoLink(t *testing.T) {
 func TestUserRunnerCreatesOnlyMissingHomeDirs(t *testing.T) {
 	for _, existing := range []string{"state", "agents"} {
 		t.Run(existing, func(t *testing.T) {
-			root := t.TempDir()
+			root := canonicalRunnerHomeFixture(t)
 			state, agents := filepath.Join(root, "state"), filepath.Join(root, "agents")
 			present, missing := state, agents
 			if existing == "agents" {
@@ -416,7 +416,7 @@ func TestUserRunnerCreatesOnlyMissingHomeDirs(t *testing.T) {
 			if err := os.Chmod(present, 0o750); err != nil {
 				t.Fatal(err)
 			}
-			if err := mkdirPrivateRunnerDirs(state, agents); err != nil {
+			if err := mkdirPrivateRunnerDirs(root, "state", "agents"); err != nil {
 				t.Fatal(err)
 			}
 			for path, want := range map[string]os.FileMode{present: 0o750, missing: 0o700} {
@@ -433,7 +433,8 @@ func TestUserRunnerCreatesOnlyMissingHomeDirs(t *testing.T) {
 }
 
 func TestUserRunnerRefusesUnsafeExistingHomeDir(t *testing.T) {
-	state := filepath.Join(t.TempDir(), "state")
+	root := canonicalRunnerHomeFixture(t)
+	state := filepath.Join(root, "state")
 	agents := filepath.Join(filepath.Dir(state), "agents")
 	if err := os.Mkdir(agents, 0o700); err != nil {
 		t.Fatal(err)
@@ -441,7 +442,7 @@ func TestUserRunnerRefusesUnsafeExistingHomeDir(t *testing.T) {
 	if err := os.Chmod(agents, 0o770); err != nil {
 		t.Fatal(err)
 	}
-	err := mkdirPrivateRunnerDirs(state, agents)
+	err := mkdirPrivateRunnerDirs(root, "state", "agents")
 	if err == nil || !strings.Contains(err.Error(), "unsafe runner directory "+agents) {
 		t.Fatalf("got %v; want the unsafe directory named", err)
 	}
@@ -454,6 +455,95 @@ func TestUserRunnerRefusesUnsafeExistingHomeDir(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o770 {
 		t.Errorf("unsafe dir was remoded to %#o", info.Mode().Perm())
+	}
+}
+
+func canonicalRunnerHomeFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func TestUserRunnerRefusesUnsafeHomeAncestor(t *testing.T) {
+	for _, name := range []string{"redirected", "group-writable"} {
+		t.Run(name, func(t *testing.T) {
+			home := canonicalRunnerHomeFixture(t)
+			outside := canonicalRunnerHomeFixture(t)
+			parent := filepath.Join(home, ".local")
+			storage := parent
+			if name == "redirected" {
+				if err := os.Symlink(outside, parent); err != nil {
+					t.Fatal(err)
+				}
+				storage = outside
+			} else {
+				if err := os.Mkdir(parent, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(parent, 0o770); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := observeRunnerHome(home); !strings.Contains(got.DirProblem, "unsafe runner directory "+parent) {
+				t.Errorf("observe through %s got %+v; want unsafe ancestor named", name, got)
+			}
+			err := mkdirPrivateRunnerDirs(home, userStateRel, userAgentsRel)
+			if err == nil || !strings.Contains(err.Error(), "unsafe runner directory "+parent) {
+				t.Fatalf("create through %s: %v; want unsafe ancestor named", name, err)
+			}
+			for _, entry := range []string{"state", "share"} {
+				if _, err := os.Lstat(filepath.Join(storage, entry)); !os.IsNotExist(err) {
+					t.Fatalf("the refused install created %s: %v", entry, err)
+				}
+			}
+			state := filepath.Join(storage, "state", "agent-bus", "runner")
+			if err := os.MkdirAll(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			tokenFile := filepath.Join(state, "runner.env")
+			if err := os.WriteFile(tokenFile, []byte("sentinel"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err = writeRunnerHomeToken(home, userStateRel, "abc123")
+			body, readErr := os.ReadFile(tokenFile)
+			if err == nil || !strings.Contains(err.Error(), "unsafe runner directory "+parent) || readErr != nil || string(body) != "sentinel" {
+				t.Fatalf("write through %s returned %v and left %q (%v); want refusal and untouched token file", name, err, body, readErr)
+			}
+		})
+	}
+}
+
+func TestUserRunnerReplacesAnEnvSymlinkWithoutFollowingIt(t *testing.T) {
+	home := canonicalRunnerHomeFixture(t)
+	if err := mkdirPrivateRunnerDirs(home, userStateRel, userAgentsRel); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(canonicalRunnerHomeFixture(t), "outside")
+	if err := os.WriteFile(outside, []byte("AGENT_BUS_TOKEN=feedface\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, userStateRel, "runner.env")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := observeRunnerHome(home).Token; got != "" {
+		t.Fatal("observe read through the external token link")
+	}
+	if err := writeRunnerHomeToken(home, userStateRel, "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.ReadFile(outside); err != nil || string(target) != "AGENT_BUS_TOKEN=feedface\n" {
+		t.Fatalf("outside token was changed: %v", err)
+	}
+	if got := observeRunnerHome(home).Token; got != "abc123" {
+		t.Fatal("the new private token could not be observed")
 	}
 }
 

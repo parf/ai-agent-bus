@@ -474,6 +474,10 @@ func envToken(path string) string {
 	if err != nil {
 		return ""
 	}
+	return parseEnvToken(b)
+}
+
+func parseEnvToken(b []byte) string {
 	vars, err := envfile.Parse(b)
 	if err != nil || len(vars) != 1 || vars[0].Key != "AGENT_BUS_TOKEN" {
 		return ""
