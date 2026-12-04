@@ -96,7 +96,7 @@ Ask AI in the Web Face starts only when the face serves TLS or listens on loopba
 - Sign in by running that launcher once yourself in a terminal on the runner host. A signed-out Claude start says so.
 - `ab-claude` loads its [channel plugin](../06-launchers.md#claude-channel-plugin), so the same channel policy applies.
 - The assistant answers as you, from your own view of the bus. It uses the [admin MCP](../admin-mcp.md#admin-mcp) with your own token, kept in its environment only, when the admin MCP's port is held by its own service account; otherwise it runs `agent-bus` as you rather than as the session's own agent.
-- Its reads and non-destructive changes run without asking. Destructive changes, and tools whose answer carries a credential, are refused in the session: make those in the Web Face.
+- Its admin MCP reads and non-destructive changes, and `agent-bus` reads, run without asking. The session refuses the admin MCP's destructive tools and those whose answer carries a credential, and the matching `agent-bus` commands: make those changes in the Web Face. These rules cover the bus tools only; the session otherwise has your own access on the host.
 - The session lives on a lease as long as a web sign-in's idle timeout
   ([signing in](../05-discovery.md#signing-in)).
   - Opening the panel, asking, and the session controls renew it. Checking status or reading the thread does not.
