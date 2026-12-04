@@ -721,6 +721,7 @@
           "launchers/held.test.ts",
           "launchers/ask-ai.test.ts",
           "launchers/review-settings.test.ts",
+          "launchers/smoke-rows.test.ts",
           "mcp/pin.test.ts",
           "mcp/bigfile-fence.test.ts",
           "mcp/bus.test.ts",

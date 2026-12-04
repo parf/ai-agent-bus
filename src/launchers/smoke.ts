@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdi
 import { basename, dirname, join, resolve } from "node:path";
 import { Bus, defaultName } from "../mcp/bus.ts";
 import { hash } from "./sessions.ts";
-import { rowsIn } from "./smoke-rows.ts";
+import { failureReport, registeredName, rowsIn } from "./smoke-rows.ts";
 import { version } from "../mcp/version.ts";
 import { glyph } from "./terminal.ts";
 
@@ -154,9 +154,10 @@ try {
     const diagnostic = terminalOutput;
     // The bus name's distinguishing part, after the runtime's glyph (docs/06-launchers.md#terminal-appearance).
     check(`${runtime} sets its named terminal title and restores it after TUI exit`, restoredTitle(terminalOutput) && terminalOutput.includes(`\x1b]0;${glyph(runtime)} named-session`));
-    if (code !== 17) console.log(diagnostic);
+    if (code !== 17) console.log(failureReport(runtime, code, diagnostic, join(state, "runs")));
     check(`${runtime} propagates the runtime exit status`, code === 17);
-    const rows = readFileSync(events, "utf8").trim().split("\n").map(s => JSON.parse(s));
+    // A runtime that stopped before writing a row leaves an empty file: no rows, not a parse error.
+    const rows = rowsIn(events);
     const allArgs = rows.filter(r => r.kind === "argv").map(r => r.data);
     if(runtime === "claude") check("Claude bootstraps the local plugin before starting its TUI", existsSync(join(home,"plugins/installed_plugins.json")));
     check(`${runtime} prevents the runtime from replacing its terminal title`, runtime === "codex" ? allArgs.some(a => a.includes("tui.terminal_title=[]")) : rows.some(r => r.kind === "terminal-env" && r.data === "1"));
@@ -218,14 +219,21 @@ try {
       versionLines[1]!.startsWith("build_info: ") && versionLines[2] === "© Sergey Porfiriev" && await ver.exited === 0);
 
     // Renaming takes effect at the next launch with the saved canonical binding.
-    const previous = rows.find(r => r.kind === "identity")?.data.name;
+    const previous = registeredName(rows);
+    // No identity row: the TUI never registered, so there is nothing to rename
+    // or continue, and a send to no name would only crash the run; the failure
+    // report above says why it stopped.
+    check(`${runtime} TUI registered`, !!previous);
+    if (!previous) { console.log(`${runtime} TUI did not register: rename and continuation checks skipped`); continue; }
     if (runtime !== "claude") await owner.send({ to: previous, body: "keep old backlog" });
     writeFileSync(join(proj, id + ".jsonl"), JSON.stringify({ type: "custom-title", customTitle: "Renamed session" }) + "\n");
     writeFileSync(events, "");
     const resumed = Bun.spawn([launcher], { cwd, env: { ...env, TEST_TITLE: "Renamed session" }, stdout: "pipe", stderr: "pipe" });
     processes.push(resumed);
     const resumedErr = new Response(resumed.stderr).text();
-    check(`${runtime} resumes after renaming`, await resumed.exited === 17);
+    const resumedCode = await resumed.exited;
+    if (resumedCode !== 17) console.log(failureReport(runtime, resumedCode, await resumedErr, join(state, "runs")));
+    check(`${runtime} resumes after renaming`, resumedCode === 17);
     const again = readFileSync(events, "utf8").trim().split("\n").map(s => JSON.parse(s));
     const renamed = again.find(r => r.kind === "identity")?.data.name;
     check(`${runtime} changes its address after a rename on restart`, !!renamed && renamed !== previous && renamed.startsWith(`#${runtime}/renamed-session@`) && again.some(r => r.kind === "identity" && r.data.label === `${runtime} ${cwd}`));
@@ -333,7 +341,7 @@ try {
       const localErr = new Response(local.stderr).text();
       const code = await local.exited;
       const diagnostic = await localErr;
-      if (code !== 17) console.log(diagnostic);
+      if (code !== 17) console.log(failureReport(runtime, code, diagnostic, join(state, "runs")));
       check(`${runtime} acquires a session token through the mapped socket`, code === 17);
       const login = join(dir, runtime + "-runtime");
       mkdirSync(login);
