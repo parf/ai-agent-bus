@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -46,7 +45,7 @@ var (
 // and where a distribution keeps its libraries differs. The runtime stays as
 // named, so a release's path through current follows a release switch.
 func hostExecPaths(runtime string) (string, error) {
-	out, err := exec.Command("ldd", runtime).Output()
+	out, err := systemCommand("ldd", runtime).Output()
 	if err != nil {
 		return "", fmt.Errorf("ldd %s: %w", runtime, err)
 	}
@@ -181,7 +180,7 @@ func installWeb(web string, tlsOn bool, daemonTLSDir string) error {
 	if err := run("systemctl", "enable", webUnitName); err != nil {
 		return err
 	}
-	if changed || exec.Command("systemctl", "is-active", "--quiet", webUnitName).Run() != nil {
+	if changed || systemCommand("systemctl", "is-active", "--quiet", webUnitName).Run() != nil {
 		if err := run("systemctl", "restart", webUnitName); err != nil {
 			return err
 		}
@@ -225,7 +224,7 @@ var ensureWebAccount = func(web string) (bool, error) {
 	}
 	// An account in use cannot be changed: the unit stops first, and the
 	// start at the end of installWeb brings it back.
-	_ = exec.Command("systemctl", "stop", webUnitName).Run()
+	_ = systemCommand("systemctl", "stop", webUnitName).Run()
 	return true, run("usermod", "--home", web, webAccount)
 }
 
@@ -329,7 +328,7 @@ func waitHealthz(url string, timeout time.Duration, pin string) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	out, _ := exec.Command("systemctl", "status", "--no-pager", webUnitName).CombinedOutput()
+	out, _ := systemCommand("systemctl", "status", "--no-pager", webUnitName).CombinedOutput()
 	return fmt.Errorf("agent-bus-web did not answer %s:\n%s", url, out)
 }
 

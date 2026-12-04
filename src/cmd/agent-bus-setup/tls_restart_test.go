@@ -38,7 +38,7 @@ func TestTLSWritesRestartAnOtherwiseUnchangedDaemon(t *testing.T) {
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >> \"$SYSTEMCTL_TEST_LOG\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	withToolDirs(t, dir)
 	t.Setenv("SYSTEMCTL_TEST_LOG", log)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.NodeIdentity{Version: "fixture-version", Build: "fixture-build"})

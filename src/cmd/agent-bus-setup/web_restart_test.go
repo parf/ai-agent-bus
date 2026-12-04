@@ -39,7 +39,8 @@ func newWebRig(t *testing.T) *webRig {
 	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeLdd(t, dir)
+	withToolDirs(t, dir)
 	t.Setenv("SYSTEMCTL_TEST_LOG", r.log)
 	t.Setenv("SYSTEMCTL_TEST_STATE", r.state)
 	set := func(p *string, v string) { old := *p; *p = v; t.Cleanup(func() { *p = old }) }

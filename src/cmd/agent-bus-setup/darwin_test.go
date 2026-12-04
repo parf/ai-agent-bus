@@ -249,7 +249,7 @@ func TestDarwinFirstUserUsesTheRoleAccountsHomeAndSocket(t *testing.T) {
 	if err := l.firstUser("/package/agent-busd", mustName(t, "alice"), key); err != nil {
 		t.Fatal(err)
 	}
-	want := "sudo -u " + l.account + " env AGENT_BUS_HOME=" + l.home + " AGENT_BUS_ADDR=" + api.UserSocket(l.run, l.account) + " /package/agent-bus-admin user add alice - --admin"
+	want := "sudo -u " + l.account + " " + tool("env") + " AGENT_BUS_HOME=" + l.home + " AGENT_BUS_ADDR=" + api.UserSocket(l.run, l.account) + " /package/agent-bus-admin user add alice - --admin"
 	if len(*ran) != 1 || (*ran)[0] != want {
 		t.Fatalf("first-user admin must stay in the macOS role account: got %v, want %s", *ran, want)
 	}

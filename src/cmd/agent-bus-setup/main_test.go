@@ -186,11 +186,15 @@ func TestExecPathsComeFromTheLibrariesBunLinks(t *testing.T) {
 	if strings.Join(got, " ") != "/lib64/libc.so.6 /lib64/ld-linux-x86-64.so.2" {
 		t.Fatalf("libraries read from ldd: %v", got)
 	}
-	if _, err := os.Stat(bunPath); err == nil {
-		p, err := hostExecPaths(bunPath)
-		if err != nil || !strings.HasPrefix(p, "ExecPaths=/usr/bin/bun ") || !strings.Contains(p, "libc.so") {
-			t.Fatalf("this host's exec paths: %q %v", p, err)
-		}
+	dir := t.TempDir()
+	fakeLdd(t, dir)
+	withToolDirs(t, dir)
+	lib, err := filepath.EvalSymlinks(filepath.Join(dir, "ldd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := hostExecPaths("/opt/fixture/bun"); err != nil || p != "ExecPaths=/opt/fixture/bun "+lib {
+		t.Fatalf("exec paths from ldd: %q %v", p, err)
 	}
 }
 

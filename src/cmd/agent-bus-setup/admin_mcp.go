@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -96,7 +95,7 @@ func installAdminMCP(web string) error {
 	if err := run("systemctl", "enable", adminMCPUnitName); err != nil {
 		return err
 	}
-	if changed || exec.Command("systemctl", "is-active", "--quiet", adminMCPUnitName).Run() != nil {
+	if changed || systemCommand("systemctl", "is-active", "--quiet", adminMCPUnitName).Run() != nil {
 		if err := run("systemctl", "restart", adminMCPUnitName); err != nil {
 			return err
 		}
@@ -130,7 +129,7 @@ func adminMCPSettings(unit []byte) (addr, tlsDir string) {
 	for _, m := range adminMCPEnv.FindAllSubmatch(unit, -1) {
 		set(string(m[1]), string(m[2]))
 	}
-	out, err := exec.Command("systemctl", "show", "-p", "Environment", "--value", adminMCPUnitName).Output()
+	out, err := systemCommand("systemctl", "show", "-p", "Environment", "--value", adminMCPUnitName).Output()
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return addr, tlsDir
 	}
@@ -245,6 +244,6 @@ func waitAdminMCP(addr, tlsDir string, timeout time.Duration) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	out, _ := exec.Command("systemctl", "status", "--no-pager", adminMCPUnitName).CombinedOutput()
+	out, _ := systemCommand("systemctl", "status", "--no-pager", adminMCPUnitName).CombinedOutput()
 	return errors.New("agent-bus-admin-mcp did not refuse a request with no token at " + url + ":\n" + string(out))
 }

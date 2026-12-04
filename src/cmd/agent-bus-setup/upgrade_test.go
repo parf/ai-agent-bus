@@ -224,7 +224,7 @@ func TestRollbackRefusesInvalidTargetBeforeEffects(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(tools, "systemctl"), []byte("#!/bin/sh\necho called >> \""+calls+"\"\nexit 1\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", tools)
+			withToolDirs(t, tools)
 			before, err := os.Readlink(filepath.Join(root, "current"))
 			if err != nil {
 				t.Fatal(err)
@@ -341,7 +341,7 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 
 			tools := t.TempDir()
 			calls := filepath.Join(tools, "calls")
-			t.Setenv("PATH", tools)
+			withToolDirs(t, tools)
 			t.Setenv("FIXTURE_SYSTEMCTL_CALLS", calls)
 			const systemctl = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FIXTURE_SYSTEMCTL_CALLS\"\n[ \"$1\" != reset-failed ]\n"
 			if err := os.WriteFile(filepath.Join(tools, "systemctl"), []byte(systemctl), 0o700); err != nil {
@@ -421,7 +421,7 @@ func TestUpgradeRefusesAnOlderBundleBeforeAnyEffect(t *testing.T) {
 	}
 	tools := t.TempDir()
 	calls := filepath.Join(tools, "calls")
-	t.Setenv("PATH", tools)
+	withToolDirs(t, tools)
 	if err := os.WriteFile(filepath.Join(tools, "systemctl"), []byte("#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -340,7 +340,7 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	}
 	// A current-format setup restarts a running node only when its inputs change.
 	hadUnit := priorUnit != nil
-	active := exec.Command("systemctl", "is-active", "--quiet", "agent-busd").Run() == nil
+	active := systemCommand("systemctl", "is-active", "--quiet", "agent-busd").Run() == nil
 	// sshd executes even a forced command through the account's shell. The
 	// daemon account therefore needs sh; restrict,command= on every issued key
 	// supplies the SSH boundary. The runner has no SSH entry point.
@@ -524,7 +524,7 @@ func (c *tlsChoice) startDaemon(active, unitChanged bool, addr, wantVersion, wan
 // because the unit was started too often: wait for the window and run setup
 // again. Any other failure is returned as it came.
 func startLimitHint(err error) error {
-	out, _ := exec.Command("systemctl", "show", "-p", "Result", "-p", "StartLimitIntervalUSec", "agent-busd").Output()
+	out, _ := systemCommand("systemctl", "show", "-p", "Result", "-p", "StartLimitIntervalUSec", "agent-busd").Output()
 	var result, interval string
 	for _, line := range strings.Split(string(out), "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
@@ -574,7 +574,7 @@ func systemdSeconds(text string) (int, bool) {
 // programVersion is what a program's --version reports: the release and its
 // build_info stamp.
 func programVersion(exe string) (string, string, error) {
-	out, err := exec.Command(exe, "--version").Output()
+	out, err := systemCommand(exe, "--version").Output()
 	return decodeProgramVersion(exe, out, err)
 }
 
@@ -713,7 +713,7 @@ func run(name string, args ...string) error {
 }
 
 func runIn(stdin []byte, name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := systemCommand(name, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)

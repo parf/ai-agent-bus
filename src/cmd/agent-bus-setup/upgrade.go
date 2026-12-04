@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -483,7 +482,7 @@ func cgroupPIDs(root string) ([]string, error) {
 }
 
 func commandOutput(name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+	cmd := systemCommand(name, args...)
 	b, err := cmd.Output()
 	if err != nil {
 		return "", err

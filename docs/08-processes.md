@@ -21,6 +21,7 @@ Their titles distinguish the supervisor from the request-serving bus process. Cl
 - The bus owns state and serves requests; it connects out only to places this node names ([where the bus connects out](#where-the-bus-connects-out)).
 - The web face requests the caller's view from the bus.
 - Passing a listener is a runtime boundary; the [module rules](../src/MODULES.md#the-rule) remain separate.
+- Setup, running as root, runs system tools only from `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`, never through `PATH`.
 
 ## The processes
 

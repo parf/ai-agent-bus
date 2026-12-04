@@ -235,6 +235,33 @@ func tool(name string) string {
 	return filepath.Join(toolDirs[0], name)
 }
 
+// commandPath is the program root setup runs for name: an absolute path as
+// given, a bare name only from toolDirs. Neither PATH nor a relative path is
+// ever searched, so a missing tool fails by its name.
+func commandPath(name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	if strings.ContainsRune(name, '/') || name == "" {
+		return "", fmt.Errorf("setup runs only absolute programs or system tools, not %q", name)
+	}
+	return toolPath(name)
+}
+
+// systemCommand is exec.Command through commandPath; a missing tool is the
+// command's start error.
+func systemCommand(name string, args ...string) *exec.Cmd {
+	path, err := commandPath(name)
+	if err != nil {
+		path = filepath.Join(toolDirs[0], filepath.Base(name))
+	}
+	cmd := exec.Command(path, args...)
+	if err != nil {
+		cmd.Err = err
+	}
+	return cmd
+}
+
 // userCtlVerbs are the only things setup asks of a person's user manager,
 // and only about this unit: never a stop or restart of user@<uid>.service,
 // a terminate or kill of the user, a stop of a session scope or a re-exec.

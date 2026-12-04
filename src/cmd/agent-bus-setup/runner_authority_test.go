@@ -30,7 +30,7 @@ func TestRunnerUsesOnlyItsPersonsAgent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
+	withToolDirs(t, dir)
 	for _, tc := range []struct{ kind, owner string }{
 		{"agent", "bob"}, {"service", "alice"}, {"agent", ""}, {"agent", "alice"},
 	} {

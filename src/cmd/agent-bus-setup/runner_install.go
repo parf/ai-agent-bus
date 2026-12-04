@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -442,8 +441,8 @@ func observeRunner(p personRunner, o runnerOps) (runnerState, error) {
 		var s struct{ You string }
 		st.envValid = err == nil && code == 200 && json.Unmarshal(out, &s) == nil && s.You == p.name
 	}
-	st.enabled = exec.Command("systemctl", "is-enabled", "--quiet", p.unit).Run() == nil
-	st.active = exec.Command("systemctl", "is-active", "--quiet", p.unit).Run() == nil
+	st.enabled = systemCommand("systemctl", "is-enabled", "--quiet", p.unit).Run() == nil
+	st.active = systemCommand("systemctl", "is-active", "--quiet", p.unit).Run() == nil
 	others, _ := filepath.Glob(filepath.Join(stateRoot, "*-ab-runner", "runner.env"))
 	for _, f := range others {
 		if f != p.envFile() {

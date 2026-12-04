@@ -92,9 +92,7 @@ assert os.environ.get('XDG_RUNTIME_DIR') == '/run/user/1001', 'wrong target runt
 assert os.environ.get('DBUS_SESSION_BUS_ADDRESS') == 'unix:path=/run/user/1001/bus', 'wrong target bus'
 with open(%q, 'a') as f: f.write(json.dumps({'args': sys.argv[1:]})+'\n')
 `, log))
-	was := toolDirs
-	toolDirs = []string{dir}
-	t.Cleanup(func() { toolDirs = was })
+	withToolDirs(t, dir)
 	for key, value := range map[string]string{"HOME": "/root-fixture", "XDG_RUNTIME_DIR": "/run/user/0",
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/root/wrong-bus", "AGENT_BUS_TOKEN": "root-fixture-secret", "SUDO_USER": "root"} {
 		t.Setenv(key, value)
@@ -666,9 +664,7 @@ func TestUserCommandsIgnoreTheInstallersPATH(t *testing.T) {
 	}
 	write(trusted, "setpriv", "shift 5; exec \"$@\"\n")
 	write(trusted, "systemctl", "[ \"$1\" = --version ] && echo 'systemd 245 (245)'\nexit 0\n")
-	was := toolDirs
-	toolDirs = []string{trusted}
-	t.Cleanup(func() { toolDirs = was })
+	withToolDirs(t, trusted)
 	t.Setenv("PATH", planted+":/usr/bin:/bin")
 	u := userRunner{person: "alice", uid: 1001, gid: 1002, home: "/home/alice"}
 	if err := (hostUserOps{}).userctl(u, "daemon-reload"); err != nil {
@@ -689,9 +685,7 @@ func TestUserCommandsIgnoreTheInstallersPATH(t *testing.T) {
 // systemd version floor, since the person's manager is reached over its bus.
 func TestUserManagerAvailableNeedsASystemctlThatAnswersAndNoVersion(t *testing.T) {
 	dir := t.TempDir()
-	was := toolDirs
-	toolDirs = []string{dir}
-	t.Cleanup(func() { toolDirs = was })
+	withToolDirs(t, dir)
 	if err := userManagerAvailable(); err == nil {
 		t.Fatal("no systemctl was accepted")
 	}
