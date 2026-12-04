@@ -25,6 +25,64 @@ type passBox struct{}
 func (passBox) Name() string              { return "pass" }
 func (passBox) Wrap(j ports.Job) []string { return j.Argv }
 
+// socketDir is a directory for a test's sockets, and nothing about it follows
+// TMPDIR (J187): a unix socket's path is at most 107 bytes, which a long TMPDIR
+// under t.TempDir's own test-named directory overruns.
+func socketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "abr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// keepInode holds the socket file's inode in use, so the next socket made at
+// the path gets another one. The runner tells a replaced socket by its device
+// and inode, as a daemon's runtime directory on tmpfs gives it; a filesystem
+// on disk hands a freed inode number straight to the next file (J187).
+func keepInode(t *testing.T, sock string) {
+	t.Helper()
+	held, err := os.CreateTemp(filepath.Dir(sock), "held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Close()
+	os.Remove(held.Name())
+	if err := os.Link(sock, held.Name()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSocketDirIsShortWhereverTMPDIRPoints(t *testing.T) {
+	long := filepath.Join(t.TempDir(), strings.Repeat("long-tmpdir-", 8))
+	if err := os.MkdirAll(long, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", long)
+	dir := socketDir(t)
+	sock := filepath.Join(dir, "run", "user-runner.sock")
+	if strings.HasPrefix(dir, long) || len(sock) > 60 {
+		t.Fatalf("the socket directory %s follows TMPDIR or is too long for a socket path", dir)
+	}
+	l, err := net.Listen("unix", filepath.Join(dir, "bus.sock"))
+	if err != nil {
+		t.Fatalf("a socket could not be bound in %s: %v", dir, err)
+	}
+	keepInode(t, filepath.Join(dir, "bus.sock"))
+	dev, ino, _ := socketIdentity(filepath.Join(dir, "bus.sock"))
+	l.Close()
+	again, err := net.Listen("unix", filepath.Join(dir, "bus.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if d, i, ok := socketIdentity(filepath.Join(dir, "bus.sock")); !ok || d == dev && i == ino {
+		t.Fatal("a socket made again at the path has the first one's device and inode")
+	}
+}
+
 // J30: a daemon restart makes a new socket at the same path. A kept sandboxed
 // process still holds the old one through its mount, so the runner restarts it
 // when the socket is replaced — and only then.
@@ -33,7 +91,7 @@ func TestKeptSandboxedProcessIsRestartedWhenTheBusSocketIsReplaced(t *testing.T)
 	socketCheck, backoffFirst = 10*time.Millisecond, 10*time.Millisecond
 	defer func() { socketCheck, backoffFirst = check, first }()
 
-	dir := t.TempDir()
+	dir := socketDir(t)
 	sock := filepath.Join(dir, "bus.sock")
 	daemon, err := net.Listen("unix", sock)
 	if err != nil {
@@ -72,6 +130,7 @@ func TestKeptSandboxedProcessIsRestartedWhenTheBusSocketIsReplaced(t *testing.T)
 		t.Fatalf("restarted %d time(s) while the socket was unchanged", n-1)
 	}
 	// The daemon stops: no socket at the path is waited out, not restarted for.
+	keepInode(t, sock)
 	daemon.Close()
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		t.Fatalf("the closed listener left its socket: %v", err)
@@ -99,7 +158,7 @@ func TestUnsandboxedKeptProcessIsNotRestartedForAReplacedSocket(t *testing.T) {
 	check := socketCheck
 	socketCheck = 10 * time.Millisecond
 	defer func() { socketCheck = check }()
-	dir := t.TempDir()
+	dir := socketDir(t)
 	sock := filepath.Join(dir, "bus.sock")
 	r := &runner{ctx: context.Background(), say: io.Discard, addr: sock}
 	s := &served{bus: unconfiguredClient(), name: "#fixture@h", work: dir, dir: dir, jail: &jail{}}
@@ -132,7 +191,7 @@ func TestSandboxSeesTheBusSocketButNotItsNeighbouringAccountSocket(t *testing.T)
 	if err := sandbox.ProbeBwrap(); err != nil {
 		t.Skipf("the mount proof needs bubblewrap: %v", err)
 	}
-	dir := t.TempDir()
+	dir := socketDir(t)
 	run := filepath.Join(dir, "run")
 	if err := os.Mkdir(run, 0711); err != nil {
 		t.Fatal(err)
@@ -184,7 +243,7 @@ func TestASocketAppearingBeforeTheStartIsStillWatched(t *testing.T) {
 	check, first := socketCheck, backoffFirst
 	socketCheck, backoffFirst = 10*time.Millisecond, 10*time.Millisecond
 	defer func() { socketCheck, backoffFirst = check, first }()
-	dir := t.TempDir()
+	dir := socketDir(t)
 	sock := filepath.Join(dir, "bus.sock")
 	starts := filepath.Join(dir, "starts")
 	script := filepath.Join(dir, "agent.sh")
@@ -255,6 +314,7 @@ looked:
 			t.Fatal("the process never started")
 		}
 	}
+	keepInode(t, sock)
 	daemon.Close()
 	again, err := net.Listen("unix", sock)
 	if err != nil {
