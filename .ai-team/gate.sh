@@ -293,7 +293,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
 
   [[ $(git -C "$REPO" rev-parse main) == "$base" ]] || return 2
   local tip; tip=$(g rev-parse HEAD)
-  git -C "$REPO" merge -q --ff-only "$tip" >>"$log" 2>&1 || {
+  (umask 022; git -C "$REPO" merge -q --ff-only "$tip") >>"$log" 2>&1 || {
     [[ $(git -C "$REPO" rev-parse main) == "$base" ]] && receipt failed "ff-merge refused in the main checkout (dirty overlap?) (log $log)"
     return 2
   }
