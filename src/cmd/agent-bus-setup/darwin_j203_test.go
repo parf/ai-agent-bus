@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -54,6 +55,26 @@ func TestDarwinTLSRepairKeepsDirectoryAndKeyPrivate(t *testing.T) {
 }
 
 const darwinFixturePublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+func TestDarwinDryRunRefusesMalformedFirstUserKey(t *testing.T) {
+	l, ran := fakeDarwin(t)
+	t.Setenv("SUDO_USER", "")
+	t.Setenv("SUDO_UID", "")
+	dir := t.TempDir()
+	key := filepath.Join(dir, "bad.pub")
+	if err := os.WriteFile(key, []byte("ssh-ed25519 YQ==\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs := flag.NewFlagSet("fixture", flag.ContinueOnError)
+	tls := &tlsChoice{dir: filepath.Join(dir, "tls")}
+	err := darwinSetup(fs, l, "alice", "127.0.0.1:6767", "/fixture/agent-busd", key, false, true, tls)
+	if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "public key") {
+		t.Errorf("dry run = %v, want malformed public-key refusal for %s", err, key)
+	}
+	if len(*ran) != 0 {
+		t.Errorf("dry run recorded service commands: %v", *ran)
+	}
+}
 
 func TestDarwinInstallerKeyIsOwnedBoundedAndValidated(t *testing.T) {
 	dir := t.TempDir()

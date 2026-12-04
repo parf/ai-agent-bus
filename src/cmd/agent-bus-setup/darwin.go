@@ -215,13 +215,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		key = installerKey()
 	}
 	steps := l.steps(tlsC, me, key, !explicitExe)
-	if dry {
-		for _, s := range steps {
-			fmt.Println("would " + s)
-		}
-		return nil
-	}
-	if os.Geteuid() != 0 && !printJob {
+	if os.Geteuid() != 0 && !printJob && !dry {
 		return fmt.Errorf("this needs root once, to %s and %s. Run:\n\n    %s\n\n"+
 			"Nothing after this step does: the daemon runs as %s.\n"+
 			"Use --dry-run to see the steps, or --print-unit for the launchd job alone",
@@ -237,6 +231,12 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		if err != nil {
 			return err
 		}
+	}
+	if dry {
+		for _, s := range steps {
+			fmt.Println("would " + s)
+		}
+		return nil
 	}
 	if !printJob && tlsC.dir != tlsdir.Dir {
 		if err := tlsC.checkDaemonAccess(l.account); err != nil {
