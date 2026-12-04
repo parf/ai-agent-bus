@@ -28,7 +28,13 @@ def request_bytes(body, config):
             raise ProxyError('request takes a /v1/ path and a JSON body')
         model = ''
     else:
-        value = json.loads(body) if body.lstrip().startswith('{') else {'method':'embed', 'text':body.removeprefix('embed ')}
+        if body.lstrip().startswith('{'):
+            try:
+                value = json.loads(body)
+            except (ValueError, RecursionError):
+                raise ProxyError("invalid_request: invalid JSON request. Use embed <text> for text starting with '{'.") from None
+        else:
+            value = {'method':'embed', 'text':body.removeprefix('embed ')}
         if not isinstance(value, dict):
             raise ProxyError('expected an embed or request object')
         if value.get('method') == 'request' and set(value) == {'method','path','body'}:

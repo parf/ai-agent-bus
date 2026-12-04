@@ -92,6 +92,22 @@ class Voyage(unittest.TestCase):
         self.call('embed tea', {'model':'configured'})
         self.assertEqual(json.loads(self.server.requests[-1][2])['model'], 'configured')
 
+    def test_invalid_json_names_the_explicit_embed_form(self):
+        text = '{x} is a set'
+        for body in (text, ' \n' + text, '{"method":"embed","text":"tea"'):
+            with self.subTest(body=body):
+                answer, code, _ = self.call(body)
+                self.assertEqual(code, 0)
+                self.assertEqual(answer, "error: invalid_request: invalid JSON request. Use embed <text> for text starting with '{'.")
+                self.assertEqual(self.server.requests, [])
+
+        answer, code, _ = self.call('embed ' + text)
+        self.assertEqual((code, json.loads(answer)), (0, json.loads(self.server.payload)))
+        self.assertEqual(len(self.server.requests), 1)
+        path, _, payload = self.server.requests[0]
+        self.assertEqual(path, '/v1/embeddings')
+        self.assertEqual(json.loads(payload)['input'], text)
+
     def test_pass_through_exact_bytes_path_and_auth(self):
         raw = '{ "model" : "fixture", "unknown" : [1,2], "input":"café" }  '
         for path in ['/v1/rerank', '/v1/multimodalembeddings', '/v1/contextualizedembeddings']:

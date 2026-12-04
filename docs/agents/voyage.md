@@ -84,7 +84,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 - One POST per call to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
 - A JSON `embed` may set `model` and `input_type` (`query`, `document` or null); model IDs contain at most 128 letters, digits, `.`, `_`, `/` or `-`.
-- To embed text starting with `{`, prefix it with `embed `; an unprefixed `{` starts a JSON call.
+- If the first non-whitespace character is `{`, Voyage reads the body as JSON and returns `invalid_request` if decoding fails. To embed brace-led text, use `embed <text>`.
 - `request <path> <JSON>` sends the JSON bytes unchanged; the JSON form is `{"method":"request","path":"/v1/rerank","body":"<raw JSON>"}`, where `body` is a string so its bytes survive.
 - Paths start `/v1/` and contain only slash-separated API names (letters, digits, `_`, `-`); URLs, queries, encoded paths and traversal are refused.
 - No retries, redirects or streaming; request and answer limits are 1 MiB; the whole request, including DNS and a trickling response, expires before the message deadline, capped at 60 seconds.
