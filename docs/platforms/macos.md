@@ -39,8 +39,8 @@ For a system-wide installation, run `sudo ./agent-bus-setup --owner "$USER"` fro
 | Part | macOS |
 |---|---|
 | Account | `_agentbusd`, a hidden role account: an id from 200 free as both user and group, no login shell, no password |
-| Storage | `/usr/local/var/agent-bus/daemon`, 0700, the database and `logs/` |
-| Sockets | `/usr/local/var/run/agent-bus`, 0711; the shared `bus.sock` and the account's own socket only |
+| Storage | The service account's private state directory holds the database and `logs/` |
+| Sockets | A shared `bus.sock` and the service account's own socket |
 | Job | `/Library/LaunchDaemons/agent-busd.plist`: `agent-busd` as `_agentbusd`, umask 077, kept alive; setup reloads it with `launchctl` |
 | TLS | as on Linux ([TLS](../administration.md#tls)) |
 | First user | the installer, from their key, through `agent-bus-admin` on the account's socket |
