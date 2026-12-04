@@ -3,7 +3,7 @@ import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkd
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_ADMIN_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { ASK_AI_ADMIN_SERVER, ASK_AI_CLIENT_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { PERSON_ENV, PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 import { aiOffered, capabilities } from "../web/capability-list.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
@@ -105,21 +105,24 @@ export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace
  * What each `agent-bus` command does, by verb and subcommand ("" for a verb
  * with none), from the CLI's own usage (src/cmd/agent-bus/usage.go):
  * - read and change run as the person without a prompt;
+ * - send (a message to a named agent) runs as the person too, except to a
+ *   runner, which a deny on the target fences as far as a pattern can (RD227);
  * - destructive (Q450), credential (hands back a token or a Secret's bytes)
- *   and message (reaches another agent, the person's runner among them: Q457)
- *   are denied; for those the session gives the command for the person's own
- *   terminal. The session is otherwise the person's own, with their tools.
+ *   and message (a broadcast, or a schedule sent later with its creator's
+ *   roles) are denied; for those the session gives the command for the
+ *   person's own terminal. The session is otherwise the person's own, with
+ *   their tools.
  * Every command is one or the other: in Claude's auto mode an unlisted
  * command may run unasked, so only a deny rule fences it.
  */
-export type AskAIEffect = "read" | "change" | "destructive" | "credential" | "message";
+export type AskAIEffect = "read" | "change" | "send" | "destructive" | "credential" | "message";
 export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   status: { "": "read" }, ls: { "": "read" }, help: { "": "read" }, logs: { "": "read" }, holders: { "": "read" }, "may-send": { "": "read" },
   register: { "": "change" }, ack: { "": "change" }, done: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
   // Reads or sets Configuration, which holds no credential (docs/03-records-agent.md#configuring-a-template).
   config: { "": "change" },
-  // A message can make the person's runner stop, disable or delete its agents, and a scheduled one is sent with its creator's roles (Q457).
-  call: { "": "message" }, send: { "": "message" }, reply: { "": "message" }, publish: { "": "message" },
+  // A message to a runner can make it stop, disable or delete its agents (RD227); a scheduled one is sent with its creator's roles.
+  call: { "": "send" }, send: { "": "send" }, reply: { "": "send" }, publish: { "": "message" },
   schedule: { add: "message", in: "message", at: "message", list: "read", get: "read", edit: "message", enable: "message", disable: "change", run: "message", delete: "destructive" },
   // json applies key operations, a delete among them.
   kv: { get: "read", set: "change", inc: "change", delete: "destructive", json: "destructive" },
@@ -132,7 +135,7 @@ export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
   consume: { "": "change" }, run: { "": "change" }, cli: { "": "change" },
 };
-const runs = (e: AskAIEffect) => e === "read" || e === "change";
+const runs = (e: AskAIEffect) => e === "read" || e === "change" || e === "send";
 const refused = (e: AskAIEffect) => e === "destructive" || e === "credential" || e === "message";
 
 /** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): any verb not listed stays prompted. */
@@ -143,6 +146,9 @@ export const ASK_AI_CLI_DENIED = Object.entries(ASK_AI_CLI_EFFECTS).flatMap(([ve
 /** The global option that comes before the verb, so no verb rule reads past it: denied whole, in
  *  both spellings. Claude matches a `:*` prefix word by word, so `--addr=<x>` needs its own pattern. */
 export const ASK_AI_CLI_GLOBAL = ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"];
+/** A message to a runner, named anywhere in the command, quoted or not: best effort, since a
+ *  pattern cannot see a name built by the shell or a reply by message id (RD227). */
+export const ASK_AI_CLI_RUNNER = Object.entries(ASK_AI_CLI_EFFECTS).filter(([, subs]) => subs[""] === "send").map(([verb]) => `Bash(agent-bus ${verb} *#runner/*)`);
 
 const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
 const claudeClient = (tool: string) => `mcp__${ASK_AI_CLIENT_SERVER}__${tool}`;
@@ -159,7 +165,7 @@ export function askAIClaudeAllowed(): string[] {
   return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...clientTools(true).map(claudeClient), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
-  return [...askAIAdminDenied.map(claudeAdmin), ...clientTools(false).map(claudeClient), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL];
+  return [...askAIAdminDenied.map(claudeAdmin), ...clientTools(false).map(claudeClient), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL, ...ASK_AI_CLI_RUNNER];
 }
 
 /** Claude's Ask AI permissions as a settings file: the person's own auto mode, with the flags' allow and deny lists. */
@@ -190,8 +196,7 @@ export function writeAskAISettings(stateHome: string): string {
   return file;
 }
 
-/** The client MCP's server name in an Ask AI session: the face as the person (mcp/person.ts). */
-export const ASK_AI_CLIENT_SERVER = "agent-bus-ask-ai-client";
+export { ASK_AI_CLIENT_SERVER };
 // The session's own identity, which the client face refuses beside its switch,
 // and the admin and control tokens, which it never needs: Claude passes its
 // environment to an MCP server, and a config can only add.

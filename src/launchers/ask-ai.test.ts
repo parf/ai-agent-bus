@@ -583,7 +583,7 @@ const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NA
 const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
   "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
 const CLI = ["status", "ls", "help", "logs", "holders", "may-send", "register", "ack", "done", "unsubscribe", "group", "lock", "try-lock",
-  "extend", "config", "schedule", "kv", "bigfile", "consume", "run", "cli"];
+  "extend", "config", "call", "send", "reply", "schedule", "kv", "bigfile", "consume", "run", "cli"];
 
 // Claude's Bash rule check in auto mode, as seen on claude 2.1.336: a deny
 // matches the command as written or past its env wrapper; an allow only as
@@ -603,12 +603,14 @@ function ruling(command: string): Ruling {
   return rules(askAIClaudeAllowed()).some(m => m(command)) ? "allowed" : "unlisted";
 }
 
-test("Ask AI runs only commands that read or change as the person: none removes, stops or hands back a credential", () => {
+test("Ask AI runs only commands that read, change or message as the person: none removes, stops, hands back a credential or messages a runner", () => {
   const refused = ["secret '#a@r'", "secret '#a@r' value", "kv delete r k", "kv json r k '[]'", "schedule delete 7", "bigfile rm r n",
     "release r n --force", "token '#a@r'", "token '#a@r' --rotate", "manage '#a@r' --status=inactive", "manage '#a@r' --owner=bob",
     "unregister '#a@r'", "stop '#a@r'", "enrol bob", "--addr=/run/x.sock token '#a@r'", "--addr /run/x.sock secret '#a@r'",
     "--addr=/run/x.sock status",
-    "call '#runner/p@r' stop", "send '#runner/p@r' stop", "reply --to='#runner/p@r' stop", "reply 1 ok", "publish --channel=c hi",
+    // A runner named anywhere, quoted or not (RD227).
+    "call '#runner/p@r' stop", "call \"#runner/p@r\" stop", "call --wait=5s '#runner/p-user@r' disable x", "call \\#runner/p@r stop",
+    "send '#runner/p@r' stop", "reply --to='#runner/p@r' stop", "publish --channel=c hi",
     "schedule add r '0 * * * *' '#runner/p@r' stop", "schedule in r 1m '#runner/p@r' stop", "schedule at r 12:00 '#runner/p@r' stop",
     "schedule edit 7 --body=stop", "schedule enable 7", "schedule run 7"];
   for (const c of refused) {
@@ -618,6 +620,7 @@ test("Ask AI runs only commands that read or change as the person: none removes,
   }
   const run = ["status", "ls --tag=x", "help kv", "logs '#a@r'", "holders r", "may-send '#a@r'", "register '#a@r'", "ack 1", "done 1", "unsubscribe c", "group @g", "lock r n", "try-lock r n",
     "extend r n", "config '#a@r'", "config '#a@r' '{}'", "schedule list", "schedule get 7", "schedule disable 7",
+    "call '#mx/ceo' status", "call --wait=30s '#a@r' 'how are you'", "send '#a@r' hi", "reply 1 ok", "reply --to='#a@r' done",
     "kv get r k", "kv set r k v", "kv inc r k", "bigfile ls r", "bigfile get r n -o f", "bigfile put r n f", "consume",
     "run '#a@r' x", "cli"];
   for (const c of run) {
@@ -641,9 +644,10 @@ test("every agent-bus verb and subcommand in the CLI's usage is either allowed o
   // Auto mode may run what no rule names, so each command is allowed or denied by a rule of its own.
   for (const [verb, subs] of Object.entries(ASK_AI_CLI_EFFECTS)) for (const [sub, effect] of Object.entries(subs)) {
     const command = `${PERSON} ${verb}${sub ? " " + sub : ""} x`;
-    expect(["read", "change", "destructive", "credential", "message"], `${verb} ${sub}`).toContain(effect);
-    expect(ruling(command), `${verb} ${sub}`).toBe(effect === "read" || effect === "change" ? "allowed" : "denied");
-    if (effect !== "read" && effect !== "change") expect(askAIClaudeDenied(), `${verb} ${sub}`).toContain(`Bash(agent-bus ${verb}${sub ? " " + sub : ""}:*)`);
+    expect(["read", "change", "send", "destructive", "credential", "message"], `${verb} ${sub}`).toContain(effect);
+    if (effect === "send") expect(ruling(`${PERSON} ${verb} '#runner/p@r' stop`), verb).toBe("denied");
+    expect(ruling(command), `${verb} ${sub}`).toBe(effect === "read" || effect === "change" || effect === "send" ? "allowed" : "denied");
+    if (effect !== "read" && effect !== "change" && effect !== "send") expect(askAIClaudeDenied(), `${verb} ${sub}`).toContain(`Bash(agent-bus ${verb}${sub ? " " + sub : ""}:*)`);
   }
 });
 
@@ -652,7 +656,8 @@ test("Ask AI allows exactly the safe admin tools and the person's listed verbs, 
   expect(askAIClaudeAllowed()).toEqual([
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
-    ...["ab_ls", "ab_lock", "ab_lock_holders", "ab_lock_extend", "ab_kv_get", "ab_kv_set", "ab_kv_inc", "ab_bigfile_ls", "ab_schedule_list", "ab_schedule_get"]
+    ...["ab_ls", "ab_lock", "ab_lock_holders", "ab_lock_extend", "ab_kv_get", "ab_kv_set", "ab_kv_inc", "ab_bigfile_ls", "ab_schedule_list", "ab_schedule_get",
+      "ab_send", "ab_call", "ab_reply"]
       .map(t => "mcp__agent-bus-ask-ai-client__" + t),
     ...CLI.map(v => `Bash(${PERSON} ${v}:*)`),
   ]);
@@ -671,17 +676,18 @@ test("Ask AI denies every destructive admin tool, issuing a token, and the destr
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-admin__" + t);
     expect(askAIAdminAllowed).not.toContain(t);
   }
-  expect(ASK_AI_CLI_DENIED).toEqual(["call", "send", "reply", "publish", "schedule add", "schedule in", "schedule at", "schedule edit", "schedule enable",
+  expect(ASK_AI_CLI_DENIED).toEqual(["publish", "schedule add", "schedule in", "schedule at", "schedule edit", "schedule enable",
     "schedule run", "schedule delete", "kv delete", "kv json", "bigfile rm", "release", "manage", "unregister", "stop",
     "token", "secret", "enrol"]);
-  for (const rule of ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"]) expect(denied).toContain(rule);
+  for (const rule of ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)", "Bash(agent-bus call *#runner/*)", "Bash(agent-bus send *#runner/*)",
+    "Bash(agent-bus reply *#runner/*)"]) expect(denied).toContain(rule);
   for (const v of ASK_AI_CLI_DENIED) {
     // Claude matches a deny past the env wrapper: the bare form denies the stripped one too.
     expect(denied).toContain(`Bash(agent-bus ${v}:*)`);
     expect(ASK_AI_CLI_ALLOWED).not.toContain(v);
   }
-  // The client face's refused tools, messages first (Q457), denied by name as well as unserved.
-  for (const t of ["ab_send", "ab_call", "ab_reply", "ab_schedule_add", "ab_kv_delete", "ab_bigfile_rm"]) {
+  // The client face's refused tools, no inbox and no schedule first, denied by name as well as unserved.
+  for (const t of ["ab_consume", "ab_receipt", "ab_schedule_add", "ab_kv_delete", "ab_bigfile_rm"]) {
     expect(denied).toContain("mcp__agent-bus-ask-ai-client__" + t);
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-client__" + t);
   }
@@ -817,9 +823,10 @@ test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's doe
   expect(native).toContain("Use no agent-bus tool or command here: in this session they act as its own agent, not as the person.");
   expect(native).toContain("Destructive actions: never run them and never propose them.");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(PERSON);
-  // The denied CLI classes are answered with the terminal command (Q457, Q456).
-  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
-    expect(text).toContain("Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command");
-    expect(text).toContain("Issue no token here");
-  }
+  // Claude messages as the person, never a runner (RD227); Codex and OpenCode, with no bus tools, give the command.
+  expect(native).toContain("Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command");
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).not.toContain("Send no message here");
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call '#mx/ceo' status\``);
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("Never message a runner (#runner/…)");
+  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) expect(text).toContain("Issue no token here");
 });

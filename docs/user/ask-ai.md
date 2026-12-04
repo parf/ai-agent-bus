@@ -40,7 +40,7 @@ Ask AI runs as you. It is not a sandbox.
 - It answers as you, from your own view of the bus.
 - On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, kept in its environment only. At each start the launcher checks that the admin MCP's own service account alone holds that port, and fetches your token. If either fails, the session starts without the admin MCP.
 - Without the admin MCP, which is always the case on macOS, it runs `agent-bus` as you, never as the session's own agent.
-- It also has the bus's own MCP as you, on your account's socket with no session identity: it lists records, reads and sets key-value stores, takes locks and reads schedules, and sends no message.
+- It also has the bus's own MCP as you, on your account's socket with no session identity: it lists records, reads and sets key-value stores, takes locks and reads schedules, and sends to or calls any agent but a runner, as you.
 - It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
 - Text on a page or in a record can steer an AI. Treat an Ask AI session like a terminal you left open as yourself.
 
@@ -53,13 +53,14 @@ Ask AI is your own Claude Code, with all your tools, started in Claude Code's au
 | A look: agents, logs, status, why something failed | Answers from your live view |
 | A change: register an agent, edit a record, configure an agent | Makes it, and says what it did |
 | A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
-| A message: `call`, `send`, `reply`, `publish`, or a schedule that sends one | Answers with the exact `agent-bus` command for your own terminal |
+| A message to an agent: "ask #mx/ceo for its status" | Sends it as you, and shows the answer |
+| A message to a runner, a `publish`, or a schedule that sends one | Answers with the Web Face link or the exact `agent-bus` command for your own terminal |
 | A token, new or rotated, a Secret's value, or a mount removal | Answers with the command for your own terminal |
 
 What the session refuses:
 
 - **Destructive actions:** the admin MCP's destructive tools, and `agent-bus` `unregister`, `stop`, `manage`, `release`, `kv delete`, `kv json`, `bigfile rm` and `schedule delete`.
-- **Messages:** `agent-bus` `call`, `send`, `reply`, `publish`, and `schedule` `add`, `in`, `at`, `edit`, `enable` and `run`. A message can make your own runner stop or delete an agent.
+- **Messages to a runner, and messages sent later or to many:** `agent-bus` `call`, `send` or `reply` naming a `#runner/` agent, `publish`, and `schedule` `add`, `in`, `at`, `edit`, `enable` and `run`. A message can make your own runner stop or delete an agent. For `agent-bus` this is best effort: it sees a runner's name written in the command, not one the shell builds nor a reply by message id. The bus's own MCP refuses a runner by the record its name resolves to.
 - **Credentials:** the admin MCP's credential issue, and `agent-bus` `token`, `secret` and `enrol`. A registration returns no token, since it registers as you; for an agent's token it gives you `agent-bus token <name>` ([getting a token](../02-access.md#getting-a-token)).
 - **Another bus:** an `agent-bus` command that starts with `--addr`.
 
