@@ -125,6 +125,18 @@ test("replies are read for at most 20 threads and at most 100 replies each", asy
     expect(x.admitted.filter(id => thread.includes(id)).length).toBeLessThanOrEqual(100);
   }
   expect(new Set(x.admitted).size).toBe(x.admitted.length);
+  expect(x.c.gaps).toBe(1); // the thread and reply caps both cut it short: one gap
+});
+
+test("a watched root with 150 old replies still has its 2 new replies read and delivered", async () => {
+  const root = msg(-1000, { reply_count: 152, latest_reply: ts(6) });
+  const old = Array.from({ length: 150 }, (_, j) => msg(-900 + j, { thread_ts: root.ts }));
+  const fresh = [msg(5, { thread_ts: root.ts }), msg(6, { thread_ts: root.ts })];
+  const w = workspace({ C1: [] }, { [`C1 ${root.ts}`]: [root, ...old, ...fresh] });
+  const x = catchup({ read: w.read, loadRoots: async () => [root.ts] });
+  await x.c.run();
+  expect(x.admitted).toEqual(ids("C1", [5, 6]));
+  expect(x.c.gaps).toBe(0);
 });
 
 test("a 429 stops that channel's catch-up, counts the gap, and nothing asks Slack again later", async () => {

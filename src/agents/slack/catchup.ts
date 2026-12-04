@@ -88,9 +88,10 @@ export class Catchup {
   }
 
   /** Catch one channel up. Returns how many it delivered; a short read, a cap or
-   *  a delivery failure stops it and counts one gap. */
+   *  a delivery failure stops it and counts one gap, however many of them meet. */
   private async channel(channel: string, mark: string | undefined, now: number): Promise<number> {
-    let sent = 0;
+    let sent = 0, gapped = false;
+    const gap = (why: string) => { if (!gapped) { gapped = true; this.countGap(channel, why); } };
     const floorMs = now - CATCHUP_FALLBACK_MS;
     if (mark === undefined) { await this.deps.saveTs(channel, tsOf(now)); return sent; } // first start: no backfill
     const markNum = num(mark);
@@ -99,25 +100,28 @@ export class Catchup {
     const since = tsOf(sinceNum * 1000);
 
     const history = await this.read("conversations.history", { channel, oldest: since, limit: CATCHUP_PAGE }, CATCHUP_CAPS.perChannel);
-    if (!history) { this.countGap(channel, "a history read error"); return sent; }
+    if (!history) { gap("a history read error"); return sent; }
 
     // Tracked threads: persisted roots first (the window cannot see them), then
     // window roots with a reply newer than the floor. Overall cap 20 per channel.
-    const roots: string[] = [];
-    for (const ts of await this.deps.loadRoots(channel)) if (roots.length < CATCHUP_CAPS.threads && !roots.includes(ts)) roots.push(ts);
+    const candidates: string[] = [...await this.deps.loadRoots(channel)];
     for (const m of history.msgs) {
-      if (roots.length >= CATCHUP_CAPS.threads) break;
       const ts = m.ts ?? "";
-      if (ts && (m.thread_ts === undefined || m.thread_ts === ts) && (m.reply_count ?? 0) > 0 && num(m.latest_reply) > sinceNum && !roots.includes(ts)) roots.push(ts);
+      if (ts && (m.thread_ts === undefined || m.thread_ts === ts) && (m.reply_count ?? 0) > 0 && num(m.latest_reply) > sinceNum) candidates.push(ts);
     }
+    const roots = [...new Set(candidates)];
+    if (roots.length > CATCHUP_CAPS.threads) { roots.length = CATCHUP_CAPS.threads; gap("the thread cap"); }
 
     const items: Msg[] = history.msgs.filter(m => num(m.ts) > sinceNum);
     for (const root of roots) {
-      const replies = await this.read("conversations.replies", { channel, ts: root, limit: CATCHUP_PAGE }, CATCHUP_CAPS.repliesPerThread);
-      if (!replies) { this.countGap(channel, "a replies read error"); break; }
+      // Only the window's replies: a long thread's first page is its oldest, so
+      // without `oldest` the cap could keep none of the new ones.
+      const replies = await this.read("conversations.replies", { channel, ts: root, oldest: since, limit: CATCHUP_PAGE }, CATCHUP_CAPS.repliesPerThread);
+      if (!replies) { gap("a replies read error"); break; }
+      if (replies.capped) gap("the reply cap");
       for (const m of replies.msgs) if (m.ts !== root && num(m.ts) > sinceNum) items.push(m);
     }
-    if (history.capped) this.countGap(channel, "the message cap");
+    if (history.capped) gap("the message cap");
 
     // Deliver ascending, deduped by channel+ts, in batches that drain the pump so
     // a burst never evicts a live event from the intake's dedupe ring.
@@ -129,7 +133,7 @@ export class Catchup {
         if (!ts || seen.has(ts)) continue;
         seen.add(ts);
         try { await this.deps.admit(this.event(channel, m), `${channel}:${ts}`); sent++; }
-        catch { this.countGap(channel, "a delivery failure"); return sent; }
+        catch { gap("a delivery failure"); return sent; }
       }
     }
     return sent;
