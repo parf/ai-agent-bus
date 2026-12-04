@@ -37,11 +37,19 @@ type runtimeLaunch struct {
 
 func runtimeChoiceRunner(t *testing.T, home string, check func(askai.RuntimeChoice) error) (*runner, <-chan runtimeLaunch, string) {
 	t.Helper()
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	uid := os.Geteuid()
 	state, err := askAIStateDir(home, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := askai.OpenJobs(state, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +60,7 @@ func runtimeChoiceRunner(t *testing.T, home string, check func(askai.RuntimeChoi
 		t.Cleanup(func() { peer.Close() })
 		launches <- runtimeLaunch{choice: runtime, peer: peer}
 		return askai.NewSession(conn, askai.Runtime{Name: string(runtime)}), nil
-	}, nil, func(requested askai.RuntimeChoice) (askai.RuntimeChoice, error) {
+	}, jobs, func(requested askai.RuntimeChoice) (askai.RuntimeChoice, error) {
 		return prepareAskAIRuntime(requested, func() (string, int, error) {
 			state, err := askAIStateDir(home, uid)
 			return state, uid, err
@@ -64,7 +72,12 @@ func runtimeChoiceRunner(t *testing.T, home string, check func(askai.RuntimeChoi
 
 func TestAskAIRuntimeChoiceOmittedByCurrentPanel(t *testing.T) {
 	clearTestAskAIRuntimeEnv(t)
-	r, launches, path := runtimeChoiceRunner(t, t.TempDir(), askai.CheckRuntimeChoice)
+	home := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "login-home")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	r, launches, path := runtimeChoiceRunner(t, alias, askai.CheckRuntimeChoice)
 	got := r.askAIResult(t.Context(), testRuntimeRequest("open", ""))
 	if got.State != askai.Starting {
 		t.Fatalf("the current panel did not start: %+v", got)
@@ -226,26 +239,12 @@ func TestAskAIChoicePersistsAcrossRunnerRestartAndReopenKeepsItsRuntime(t *testi
 		t.Fatalf("the current panel did not start from the persisted choice: %+v", got)
 	}
 	launch := takeAskAILaunch(t, newLaunches, askai.Codex)
-	if err := launch.peer.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		t.Fatal(err)
+	got = readyAskAIRuntime(t, restarted, launch)
+	if got.Runtime != string(askai.Codex) {
+		t.Fatalf("ready status runtime = %q, want codex", got.Runtime)
 	}
-	if err := json.NewEncoder(launch.peer).Encode(map[string]string{"kind": "ready"}); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(2 * time.Second); ; {
-		if got := restarted.askAIResult(t.Context(), testRuntimeRequest("status", "")); got.State == askai.Ready {
-			if got.Runtime != string(askai.Codex) {
-				t.Fatalf("ready status runtime = %q, want codex", got.Runtime)
-			}
-			if got.EnabledRuntimes == nil || !reflect.DeepEqual(*got.EnabledRuntimes, []askai.RuntimeChoice{askai.Claude}) {
-				t.Fatalf("enabled runtime advertisement = %v, want [claude]", got.EnabledRuntimes)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("restarted runner never reported ready")
-		}
-		time.Sleep(time.Millisecond)
+	if got.EnabledRuntimes == nil || !reflect.DeepEqual(*got.EnabledRuntimes, []askai.RuntimeChoice{askai.Claude}) {
+		t.Fatalf("enabled runtime advertisement = %v, want [claude]", got.EnabledRuntimes)
 	}
 	if got := restarted.askAIResult(t.Context(), testRuntimeRequest("open", `,"runtime":"claude"`)); got.State != askai.Ready || got.Runtime != string(askai.Codex) {
 		t.Fatalf("reopening replaced the live Codex session: %+v", got)
@@ -253,5 +252,99 @@ func TestAskAIChoicePersistsAcrossRunnerRestartAndReopenKeepsItsRuntime(t *testi
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "\"codex\"\n" {
 		t.Fatalf("reopening changed the saved choice: %q, %v", data, err)
+	}
+}
+
+func readyAskAIRuntime(t *testing.T, r *runner, launch runtimeLaunch) askai.Result {
+	t.Helper()
+	if err := launch.peer.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(launch.peer).Encode(map[string]string{"kind": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		if got := r.askAIResult(t.Context(), testRuntimeRequest("status", "")); got.State == askai.Ready {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("runner never reported ready")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func completeAskAIRuntimeJob(t *testing.T, r *runner, peer net.Conn, id string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := peer.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	prompt := testRuntimeRequest("prompt", `,"prompt":"fixture question","job_id":"`+id+`"`)
+	got := r.askAIResult(ctx, prompt)
+	if got.Job == nil || got.Job.State != askai.Accepted || got.Job.Session == "" {
+		t.Fatalf("the session did not admit the question: %+v", got)
+	}
+	var question struct{ Kind, ID string }
+	if err := json.NewDecoder(peer).Decode(&question); err != nil || question.Kind != "prompt" || question.ID == "" {
+		t.Fatalf("fixture bridge got %+v, %v, want a prompt", question, err)
+	}
+	if err := json.NewEncoder(peer).Encode(map[string]string{"kind": "answer", "id": question.ID, "text": "fixture answer"}); err != nil {
+		t.Fatal(err)
+	}
+	finished := r.askAI.Dispatch(ctx, askai.Request{Action: askai.Watch, JobID: id, After: got.Job.Sequence})
+	if finished.Job == nil || finished.Job.State != askai.Answer {
+		t.Fatalf("the session did not finish the question: %+v", finished)
+	}
+	return got.Job.Session
+}
+
+func TestAskAIRuntimeResetRefusalKeepsTheReadySession(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, want string
+		breakChoice       func(*testing.T, string)
+	}{
+		{"garbled", "", askAIBadSavedRuntime, func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"retired_env", `,"runtime":"claude"`, askAIRetiredRuntimeEnv, func(t *testing.T, _ string) {
+			t.Setenv(askAIRuntimeEnv, "")
+		}},
+		{"save_failure", `,"runtime":"claude"`, askAIRuntimeWriteError, func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearTestAskAIRuntimeEnv(t)
+			r, launches, path := runtimeChoiceRunner(t, t.TempDir(), askai.CheckRuntimeChoice)
+			if got := r.askAIResult(t.Context(), testRuntimeRequest("open", "")); got.State != askai.Starting {
+				t.Fatalf("the fixture did not start: %+v", got)
+			}
+			launch := takeAskAILaunch(t, launches, askai.Claude)
+			ready := readyAskAIRuntime(t, r, launch)
+			before := completeAskAIRuntimeJob(t, r, launch.peer, "00000000-0000-4000-8000-000000000001")
+
+			tc.breakChoice(t, path)
+			if got := r.askAIResult(t.Context(), testRuntimeRequest("reset", tc.field)); got.State != askai.Failed || got.Message != tc.want {
+				t.Fatalf("reset returned %+v, want refusal %q", got, tc.want)
+			}
+			if got := r.askAIResult(t.Context(), testRuntimeRequest("status", "")); got.State != askai.Ready || got.Runtime != ready.Runtime {
+				t.Fatalf("refused reset stopped or changed the ready session: %+v", got)
+			}
+			select {
+			case launch := <-launches:
+				t.Fatalf("refused reset launched %q", launch.choice)
+			default:
+			}
+			after := completeAskAIRuntimeJob(t, r, launch.peer, "00000000-0000-4000-8000-000000000002")
+			if after != before {
+				t.Fatalf("refused reset changed the session generation from %q to %q", before, after)
+			}
+		})
 	}
 }
