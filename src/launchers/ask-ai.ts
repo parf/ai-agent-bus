@@ -95,14 +95,14 @@ export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace
  * What each `agent-bus` command does, by verb and subcommand ("" for a verb
  * with none), from the CLI's own usage (src/cmd/agent-bus/usage.go):
  * - read and change run as the person without a prompt;
- * - destructive (Q450), credential (hands back a token or a Secret's bytes),
- *   host (reads, replaces or runs a file on the person's host) and message
- *   (reaches another agent, the person's runner among them: Q457) are denied;
- *   for those the session gives the command for the person's own terminal.
+ * - destructive (Q450), credential (hands back a token or a Secret's bytes)
+ *   and message (reaches another agent, the person's runner among them: Q457)
+ *   are denied; for those the session gives the command for the person's own
+ *   terminal. The session is otherwise the person's own, with their tools.
  * Every command is one or the other: in Claude's auto mode an unlisted
  * command may run unasked, so only a deny rule fences it.
  */
-export type AskAIEffect = "read" | "change" | "destructive" | "credential" | "host" | "message";
+export type AskAIEffect = "read" | "change" | "destructive" | "credential" | "message";
 export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   status: { "": "read" }, ls: { "": "read" }, help: { "": "read" }, logs: { "": "read" }, holders: { "": "read" }, "may-send": { "": "read" },
   register: { "": "change" }, ack: { "": "change" }, done: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
@@ -113,19 +113,17 @@ export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   schedule: { add: "message", in: "message", at: "message", list: "read", get: "read", edit: "message", enable: "message", disable: "change", run: "message", delete: "destructive" },
   // json applies key operations, a delete among them.
   kv: { get: "read", set: "change", inc: "change", delete: "destructive", json: "destructive" },
-  // put uploads any file the person can read; get -o replaces one, and a prefix cannot keep out a later -o.
-  bigfile: { put: "host", get: "host", ls: "read", rm: "destructive" },
+  bigfile: { put: "change", get: "read", ls: "read", rm: "destructive" },
   // --force releases another holder's lock, and a prefix rule cannot keep out a later flag.
   release: { "": "destructive" },
   // `manage` names its target before the change, so no prefix keeps out a deactivation or a transfer: the admin MCP's record_save makes its other changes.
   manage: { "": "destructive" }, unregister: { "": "destructive" }, stop: { "": "destructive" },
   // The Owner's `token` issues any principal's token, and rotates; `secret` prints a Secret's bytes, which the admin MCP withholds.
   token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
-  // consume takes messages out of the person's inbox; run starts a script as an agent; cli attaches a terminal.
-  consume: { "": "destructive" }, run: { "": "host" }, cli: { "": "host" },
+  consume: { "": "change" }, run: { "": "change" }, cli: { "": "change" },
 };
 const runs = (e: AskAIEffect) => e === "read" || e === "change";
-const refused = (e: AskAIEffect) => e === "destructive" || e === "credential" || e === "host" || e === "message";
+const refused = (e: AskAIEffect) => e === "destructive" || e === "credential" || e === "message";
 
 /** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): any verb not listed stays prompted. */
 export const ASK_AI_CLI_ALLOWED = Object.entries(ASK_AI_CLI_EFFECTS).filter(([, subs]) => Object.values(subs).some(runs)).map(([verb]) => verb);
