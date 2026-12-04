@@ -739,7 +739,8 @@
         "argv": [
           "bun",
           "test",
-          "test/unit.test.ts"
+          "test/unit.test.ts",
+          "test/ask-ai.test.ts"
         ],
         "cwd": "web"
       }

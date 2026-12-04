@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ let lookupOwner: string | undefined;
 let records: { name: string; owner: string; kind: string }[];
 let decoy: boolean;
 let refuse: string | undefined;
-let silent: boolean;
+let withholdReply: ((wait: string | null) => void) | undefined;
 let mutations: { owner: string; path: string; body: unknown }[];
 const jobID = "72300000-0000-4000-8000-000000000001";
 const acceptedJob: AskAIJob = {
@@ -40,7 +40,7 @@ beforeEach(() => {
   lookupOwner = undefined;
   decoy = false;
   refuse = undefined;
-  silent = false;
+  withholdReply = undefined;
   mutations = [];
   watchFrames = [];
   history = [];
@@ -85,7 +85,11 @@ beforeEach(() => {
           return Response.json({});
         case "/consume": {
           const call = sent.find(row => row.tag === url.searchParams.get("tag") && row.owner === owner);
-          if (!call || silent) return new Response(null, { status: 204 });
+          if (!call) return new Response(null, { status: 204 });
+          if (withholdReply) {
+            withholdReply(url.searchParams.get("wait"));
+            return new Response(null, { status: 204 });
+          }
           if (decoy) {
             decoy = false;
             return Response.json({ from: "#attacker@here", body: JSON.stringify({ state: "answer", message: "wrong session" }) });
@@ -256,23 +260,36 @@ test("the panel gets the reported delivery failure and only passes the visitor's
 // The daemon took the question for the runner, then no usable reply came: the runner may have accepted it. That is
 // "unconfirmed", never "failed", so the panel keeps the question pending and asks the runner what came of it.
 test("a question the runner never confirms is unconfirmed, not failed, and sends the person back to the thread", async () => {
-  silent = true;
-  const r = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
-  expect(await r.json()).toEqual({ state: "unconfirmed", message: "The runner did not confirm the question. Reopen Ask AI to see its result." });
-  expect(sent).toHaveLength(1);
-  silent = false;
-  runnerReply = { state: "starting" };
-  const invalid = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
-  expect(await invalid.json()).toEqual({ state: "unconfirmed", message: "The user-account runner returned an invalid Ask AI response." });
-  // The runner's own refusal is an answer: the question was not taken.
-  runnerReply = { state: "failed", message: "The Ask AI session is busy." };
-  const refused = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
-  expect(await refused.json()).toEqual({ state: "failed", message: "The Ask AI session is busy." });
-  // Only a question is in doubt: a read the runner does not answer has simply failed.
-  silent = true;
-  const read = await request("/ask-ai", ALICE, { action: "jobs" });
-  expect(await read.json()).toEqual({ state: "failed", message: "The user-account runner did not answer." });
-}, 20_000);
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const waits: (string | null)[] = [];
+  // Return an empty consume answer at the end of the daemon's requested wait.
+  const expireWait = (wait: string | null) => {
+    waits.push(wait);
+    now += 5000;
+  };
+  try {
+    withholdReply = expireWait;
+    const r = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+    expect(await r.json()).toEqual({ state: "unconfirmed", message: "The runner did not confirm the question. Reopen Ask AI to see its result." });
+    expect(sent).toHaveLength(1);
+    withholdReply = undefined;
+    runnerReply = { state: "starting" };
+    const invalid = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+    expect(await invalid.json()).toEqual({ state: "unconfirmed", message: "The user-account runner returned an invalid Ask AI response." });
+    // The runner's own refusal is an answer: the question was not taken.
+    runnerReply = { state: "failed", message: "The Ask AI session is busy." };
+    const refused = await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page", page: "/" });
+    expect(await refused.json()).toEqual({ state: "failed", message: "The Ask AI session is busy." });
+    // Only a question is in doubt: a read the runner does not answer has simply failed.
+    withholdReply = expireWait;
+    const read = await request("/ask-ai", ALICE, { action: "jobs" });
+    expect(await read.json()).toEqual({ state: "failed", message: "The user-account runner did not answer." });
+    expect(waits).toEqual(["5000ms", "5000ms"]);
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 // The daemon may have taken the send although its response never came: that too leaves the question in doubt.
 test("a question whose send gets no response from the daemon is unconfirmed, while a refused send stays failed", async () => {
