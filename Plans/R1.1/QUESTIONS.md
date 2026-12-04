@@ -54,12 +54,16 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
 
 <a id="Q452"></a>
 
-- ❓ Q452 Ask AI shows the whole answer only, with no live preview
+- ✅ Q452 Ask AI shows the whole answer only, with no live preview
   - Context: RD195 settled that progress sends whole previews. Owner, 2026-12-03, on T-83: rebuild the chat mdhouse's way. mdhouse shows sent, read, answer.
   - Settled by: the owner
   - ( ) Whole answer only; the thread shows "working" until it arrives. Deletes the transcript tail and the progress path 🌟
   - ( ) Keep previews as RD195 says ⭐
   > 💡👾 Whole answer only. A turn ends within 90 s, and the preview code is the most fragile we have. The cost: a long turn shows only "working", and an interrupted question keeps no partial text. If chosen, RD195's row moves to the archive and RD220 replaces it.
+  >
+  > 💬 👤parf (2026-12-03, asked by #ab-ceo) "Whole answer only"
+  >
+  > 💬👾 → Whole answer only; RD195 moves to the archive, RD220 replaces it.
 
 <a id="Q454"></a>
 
