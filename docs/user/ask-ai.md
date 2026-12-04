@@ -38,7 +38,7 @@ Ask AI runs as you. It is not a sandbox.
 - It reads and writes what your login can: your files, your shell, your network.
 - On the bus it acts with your rights and nobody else's. The daemon checks every change as you.
 - It answers as you, from your own view of the bus.
-- On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, kept in its environment only. The launcher checks at each start that the admin MCP's own service account alone holds that port; if not, the session starts without it.
+- On Linux it uses the [admin MCP](../admin-mcp.md#what-you-get) at its default address, `127.0.0.1:6782`, with your own token, kept in its environment only. At each start the launcher checks that the admin MCP's own service account alone holds that port, and fetches your token. If either fails, the session starts without the admin MCP.
 - Without the admin MCP, which is always the case on macOS, it runs `agent-bus` as you, never as the session's own agent.
 - It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
 - Text on a page or in a record can steer an AI. Treat an Ask AI session like a terminal you left open as yourself.
@@ -66,7 +66,7 @@ What that leaves:
 
 - The admin MCP's other tools, and the other `agent-bus` commands run as you, are approved in advance.
 - The session runs in auto mode: anything not refused may run without asking you. Your other Claude Code settings, hooks and plugins apply as usual.
-- The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The same rules also go as launch flags, so a start that cannot write the file keeps them. No permission rule is written to your own Claude Code profile.
+- The rules come from a file the launcher writes at each start, `~/.local/state/agent-bus/ask-ai/settings.json` (under `XDG_STATE_HOME` when set), readable by you alone, and passes to Claude Code with `--settings`. The allow and deny lists also go as launch flags, so a start that cannot write the file keeps them. Auto mode comes only from the file: without it the session uses your own Claude Code permission mode. No permission rule is written to your own Claude Code profile.
 - If Claude Code still asks a permission question, it shows in the terminal, not in the panel: answer it from `agent-bus cli`.
 - The refusals are a seat belt against a mistaken or steered action, not a boundary: the session has your own access on the host.
 
@@ -95,7 +95,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 
 Claude Code. `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner is empty or `claude`.
 
-- With `codex` or `opencode` the panel says: `Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents.`
+- With `codex` or `opencode` Ask AI does not start, and the panel [says so](#what-the-panel-says-and-what-to-do).
 - The runner takes `claude` from `~/.local/bin`, then from its own `PATH`.
 - Claude Code talks to Ask AI through the bus [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
 
