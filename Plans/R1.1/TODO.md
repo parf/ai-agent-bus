@@ -38,7 +38,7 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
 
 ## R1.1.1 Ask AI panel on macOS
 
-- ☐ MACP1 The Ask AI Web Face panel on macOS, the main R1.1.1 goal (owner, 2026-12-03). R1.1's S5 ships the CLI only; this adds the web job to the macOS setup so the panel works there. Plan and acceptance follow S5.
+- ☐ MACP1 [The Ask AI Web Face panel on macOS](macos.md#macp1-web-panel), the main R1.1.1 goal (owner, 2026-12-03). R1.1's S5 ships the CLI only. [Slices and acceptance](macos.md#slices-and-acceptance) follow S5.
 
 ## R1.1.1 Batch AI operations
 

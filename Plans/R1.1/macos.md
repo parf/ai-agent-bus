@@ -15,7 +15,7 @@ A runner's `backup` needs `age`, which macOS does not ship; without it the call 
 
 ## Ask AI Web Face and admin MCP on macOS
 
-- Future: install the local Web Face and admin MCP on macOS and verify the service before attaching it to Ask AI.
+See [MACP1 web panel](#macp1-web-panel).
 
 ## Mac setup upgrade
 
@@ -131,3 +131,41 @@ Setup is a ⚠️ area: two readers, and a mutant for every row below.
 | A journal left at each step, then a fresh `--upgrade`, refuses and names `--recover` | ignore the journal |
 
 - One acceptance on the Mac, under the Mac rules: an upgrade from the installed bundle to the next one. It records `current` before and after, the two size readings, the TLS fingerprint before and after, the daemon's reported build, and a `--recover` drill from a journal left before the stop. No reboot test on the owner's laptop.
+
+## MACP1 web panel
+
+A fresh fixed-release Mac install should let a mapped person sign in to a local
+Web Face, select **Start**, and get an Ask AI answer from their own desktop
+runner. This is the R1.1.1 follow-on to [S5's CLI-only decision](resolved.md#Q435).
+
+### What is in place
+
+| Piece | What MACP1 can reuse |
+|---|---|
+| Mac setup | A system LaunchDaemon for `_agentbusd` and a same-named mapped person's LaunchAgent in the graphical login. Setup checks the account map before provisioning the runner and prepares its job for the next login if the person is logged out. [Daemon](../../docs/platforms/macos.md#the-daemon), [desktop runner](../../docs/runner/setup.md#macos-desktop-runner), [setup](../../src/cmd/agent-bus-setup/user_runner_launchd.go) |
+| T-78 session | The runner chooses the runtime at Start and launches it in private tmux under the person's UID. Claude's channel and the Codex and OpenCode launcher adapters use the existing Ask AI bridge. The Darwin listener checks the peer UID. The browser can reuse the runner inbox and whole-answer jobs. [Session start](../../docs/user/ask-ai.md#how-a-session-is-started), [launcher adapters](../../src/launchers/ask-ai.ts), [Darwin peer check](../../src/cmd/agent-bus-runner/ask_ai_runtime_darwin.go), [jobs](streaming.md#ask-ai-jobs) |
+| Two bus paths | The fixed-install shared socket takes the visitor's credential. J186 admits the exact login's fixed-install account socket for the person-mode client, with `_agentbusd` ownership and a checked path. J190 is open: Bun's socket check refuses the fixed-install account socket on a real Mac; the planned fix keeps every admission check. Verify the fix on the target archive before counting person-mode MCP as ready. [Mac sockets](../../docs/platforms/macos.md#the-daemon), [J186](../issues/done/2026-12/2026-12-03.md#launchers), [J190](../issues/2026-12/2026-12-04.md#mcp), [MCP admission](../../src/mcp/person.ts) |
+| Executable trust | Reuse [`execpath.FindTrusted`](../../src/internal/execpath/trusted.go) for backup and restore's `age`, and the runner's existing checked tmux and Claude paths. The Darwin [Homebrew directory exception](../../docs/platforms/macos.md#homebrew-executable-paths) trusts GID 80 only inside a verified prefix under its verified owner. Keep the shared face jobs on the strict root-controlled release chain. [Prerequisites](../../src/INSTALL.md#from-a-release-archive) |
+
+### Setup and remaining gaps
+
+- Install separate supervised Web Face and admin MCP processes from the archive's compiled `agent-bus-ts` and packaged web assets. Reuse the Linux [face role](../../docs/08-processes.md#the-web-face) as the account model. Use system LaunchDaemons with dedicated non-login service credentials, root-owned jobs and an explicit environment. The account split is [Q461](QUESTIONS.md#Q461). [Build](../../src/build.sh), [Mac setup](../../src/cmd/agent-bus-setup/darwin.go), [launchd domains](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+- Both listeners bind loopback at their existing ports. Preserve browser sign-in, the Ask AI TLS-or-loopback check and the admin MCP's bearer check. Browser TLS policy is [Q462](QUESTIONS.md#Q462). Reuse the Web Face health check and the admin MCP's tokenless 401 probe. Run them locally with a deadline, with redirects and ambient proxies disabled. A health reply alone cannot verify which process answered. [Web Face](../../src/web/server.ts), [admin MCP setup](../../src/cmd/agent-bus-setup/admin_mcp.go)
+- Point both services at the Mac's **shared** daemon socket and keep the visitor's session or bearer as the caller. Admin MCP currently admits the Linux shared path by name and probes for token demand. Add the canonical Darwin shared path with the same token-demand check. Keep the daemon's and people's account sockets closed to both service jobs. [Web daemon client](../../src/web/daemon.ts), [admin daemon address](../../src/mcp/admin-mcp.ts)
+- Clean Mac setup currently leaves the desktop runner to a separate setup command. Reuse that provisioner for the verified installing Owner as part of the clean setup. Keep the explicit runner install for additional logins. The panel's Linux-shaped name check excludes dotted Mac logins that setup accepts. Align discovery with setup's account rules and keep owner and unique-runner checks. Explain an unavailable desktop runner separately from a failed face. [Mac setup](../../src/cmd/agent-bus-setup/darwin.go), [panel dispatch](../../src/web/ask-ai.ts), [Mac account mapping](../../docs/runner/setup.md#macos-desktop-runner)
+- Add the two jobs to clean setup and release inventory. Reuse the sibling [Mac upgrade work](FUTURE.md#mac-setup-upgrade) for replacement and rollback when it lands. Stage and validate the jobs before replacing existing ones. Report which face or runner is unavailable, and leave the CLI usable if either face fails.
+
+### Risks and boundaries
+
+| Risk | Required proof |
+|---|---|
+| Isolation without systemd | The Linux [Web Face unit](../../src/web/agent-bus-web.service) and [admin MCP unit](../../src/web/agent-bus-admin-mcp.service) have filesystem, execution and network walls. A launchd UID and umask alone do not provide them. Prototype and test the Darwin confinement on the actual binaries. Both jobs need read-only release data, the shared socket and restricted runtime space. Deny access to home and Keychain data, daemon state, privileged sockets and outbound non-loopback connections. Call out any remaining Linux-to-Darwin difference before enabling the jobs. Keep [MAC.3](#mac3-sandbox), the agent sandbox, separate. |
+| Keychain and launchd domain | The [settled desktop runner](resolved.md#Q432) stays in the person's GUI domain. Only it starts runtimes and accesses the person's normal sign-in. Neither face receives the provider login or unlocks, copies or provisions the Keychain. A locked or signed-out runtime gives the existing sign-in guidance. A system job or SSH session is no substitute for the graphical login. [Mac sign-in](../../docs/platforms/macos.md#ask-ai), [Apple Keychain contexts](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains) |
+| Wrong local listener | Linux's [launcher check](../../src/launchers/ask-ai.ts) reads the effective service user and `/proc/net/tcp`. Darwin needs a check of the exact bound endpoint against the expected launchd job and effective UID, usable by a normal login. Prove the result on the Mac. Reject absent, ambiguous and foreign listeners, including wildcard binds, before obtaining or sending the person's bearer. A preflight alone leaves a check-to-connect race. Resolve how the client authenticates the peer on connection in [Q463](QUESTIONS.md#Q463). Until then use the existing CLI fallback. |
+
+### Slices and acceptance
+
+- ☐ **Slice 1 — package and jobs.** On a clean Mac without Bun on the job PATH, setup installs both faces from the archive. Each runs as its designated unprivileged UID and listens only on loopback. Dry-run writes nothing. A repeated install leaves one job per label. A foreign listener or a forced bootstrap failure is reported by name. Test restart and removal without touching the daemon or the person's runner.
+- ☐ **Slice 2 — browser and runner authority.** The clean install provisions the verified Owner's desktop runner without a second setup command. An unmapped or differently mapped login gets a named refusal. Sign in as each of two mapped users, including a dotted login. **Start** finds only the visitor's runner. A visitor cannot open, read jobs from or stop the other runner. Both faces refuse an account socket even if it is reachable. When the visitor logs out of macOS, the faces still answer locally and the panel says the runner is unavailable. The CLI still works when the visitor logs back in.
+- ☐ **Slice 3 — isolation and admin identity.** With throwaway homes and credentials, a face cannot read user or daemon state or reach a foreign network listener. A tokenless admin probe returns 401. A valid caller gets only their own daemon authority. An impostor, including one that replaces the listener after the setup probe, receives zero bearer bytes. Missing or unverified admin MCP leaves the CLI route usable. Mutants that drop socket admission, the listener check or the tested confinement check fail their assertions.
+- ☐ **Slice 4 — installed Mac panel.** On the fixed archive, verify J190 with the actual person-mode MCP executable and account socket. In a graphical login, start Claude, Codex and OpenCode from the chooser with fixture runtimes, submit one question and get one complete answer through each bridge. Reopen without a second start, use **Start again** to switch runtimes, and sign out to stop only the visitor's session. Independently check real sign-in from Terminal with the person's existing login. Temporary fixtures hold no real provider credentials. Update the [Mac guide](../../docs/platforms/macos.md#ask-ai), [Ask AI guide](../../docs/user/ask-ai.md#start) and [install guide](../../src/INSTALL.md#get-ask-ai-ready) when the corresponding checks pass.
