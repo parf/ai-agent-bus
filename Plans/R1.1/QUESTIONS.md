@@ -30,13 +30,17 @@ T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab
 
 <a id="Q451"></a>
 
-- ❓ Q451 Whether Ask AI may register agents, whose answer carries a new agent token
+- ✅ Q451 Whether Ask AI may register agents, whose answer carries a new agent token
   - Context: register, group register and mount create return a new agent token in their answer. Through Ask AI, that token would pass through the model and its provider. Until this is settled, those three are refused in the Ask AI session; editing existing agents works
   - Settled by: the owner
   - ( ) Allow registration, but hide the new token from the Ask AI answer; the person fetches it in the Web Face 🌟
   - ( ) Allow it as is, as the admin MCP docs already accept for any MCP client ⭐
   - ( ) Keep registration in the Web Face only
   > 💡👾 Hide the token: "add my agent" works, and a fresh bearer token never enters the model's context.
+  >
+  > 💬 👤parf (in chat, 2026-12-03) "create admin mcp and connect it; or just use cli - you can register there"
+  >
+  > 💬👾 → allow registration from Ask AI now, through the admin MCP or the CLI, with the token returned as is; hiding it can follow later.
 
 ## Ask AI as a Q&A chat
 
