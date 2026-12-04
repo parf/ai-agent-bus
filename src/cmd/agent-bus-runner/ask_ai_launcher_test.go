@@ -840,19 +840,24 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 	}
 }
 
-// Codex and OpenCode sessions take pushed messages from every same-owner
-// agent, so an Ask AI start acting as the person runs only on Claude for now.
-func TestAskAIRefusesCodexAndOpenCodeAndStartsClaude(t *testing.T) {
+// Claude is the default; Codex and OpenCode start as named, since their
+// sessions hold no bus identity (J178); anything else is refused.
+func TestAskAIStartsClaudeCodexAndOpenCode(t *testing.T) {
 	for _, selected := range []string{"", "claude"} {
 		if got, err := askAILauncherRuntime(selected); err != nil || got != "claude" {
 			t.Fatalf("%q: got %q, %v; want claude", selected, got, err)
 		}
 	}
 	for _, selected := range []string{"codex", "opencode"} {
+		if got, err := askAILauncherRuntime(selected); err != nil || got != selected {
+			t.Fatalf("%q: got %q, %v; want %q", selected, got, err, selected)
+		}
+	}
+	for _, selected := range []string{"opencode1", "Claude", "gemini"} {
 		got, err := askAILauncherRuntime(selected)
 		var refusal *askai.Prerequisite
-		if got != "" || !errors.As(err, &refusal) || refusal.Hint != "Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents." {
-			t.Fatalf("%q: got %q, %v; want the closed refusal", selected, got, err)
+		if got != "" || !errors.As(err, &refusal) || !strings.Contains(refusal.Hint, "Set AGENT_BUS_ASK_AI_RUNTIME") {
+			t.Fatalf("%q: got %q, %v; want the setting refusal", selected, got, err)
 		}
 	}
 }
