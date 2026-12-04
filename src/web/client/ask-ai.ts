@@ -1,5 +1,5 @@
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
-import { askAIAtNewest, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { askAIAtNewest, askAIClock, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
@@ -84,13 +84,22 @@ export function initAskAI() {
       control.disabled = busy || jobPending();
       control.addEventListener("click", () => void finishProposal(control.dataset.askAiProposalAction!, proposal.id));
     }
-    const follow = !!messages && askAIAtNewest(messages);
     proposalRegion.append(card);
-    if (follow) toNewest();
+    toNewest();
   }
 
-  function toNewest() {
-    if (messages) messages.scrollTop = messages.scrollHeight;
+  // The thread follows its newest message while the person is at the bottom.
+  // Their own scrolling, or (i), lets go; scrolling back down takes hold again.
+  // The measure is taken when they scroll, not at update time: the area
+  // itself resizes as the status line and the question box change.
+  let following = true;
+  messages?.addEventListener("scroll", () => { following = askAIAtNewest(messages); });
+  function toNewest(force = false) {
+    if (!messages || !(following || force)) return;
+    following = true;
+    const down = () => { if (following) messages.scrollTop = messages.scrollHeight; };
+    down();
+    requestAnimationFrame(down);
   }
 
   async function finishProposal(action: string, id: string) {
@@ -119,6 +128,7 @@ export function initAskAI() {
     const offered = askAIControls(reply.state);
     for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
     updateButtons();
+    toNewest();
   }
 
   function observe(action: "open" | "status", quiet = false) {
@@ -148,7 +158,7 @@ export function initAskAI() {
     dialog.showModal();
     observe("open");
     if (form) watchJobs();
-    toNewest();
+    toNewest(true);
     clock = setInterval(() => {
       if (current?.state === "ready" && !busy) observe("status", true);
     }, 15_000);
@@ -196,23 +206,29 @@ export function initAskAI() {
     updateButtons();
   }
 
-  function message(who: string, text: string) {
-    const item = document.createElement("p");
-    item.className = who ? "ask-ai-msg" : "ask-ai-msg ask-ai-status";
-    if (who) {
-      const label = document.createElement("strong");
-      label.textContent = who;
-      item.append(label, document.createTextNode("\n" + text));
-    } else item.textContent = text;
+  function message(who: string, text: string, at?: number) {
+    const item = document.createElement("div");
+    if (!who) {
+      item.className = "ask-ai-divider";
+      item.textContent = text;
+      return item;
+    }
+    item.className = who === "You" ? "ask-ai-msg me" : "ask-ai-msg agent";
+    const head = document.createElement("div");
+    head.className = "ask-ai-msg-head";
+    head.textContent = [who === "You" ? "you" : who, at ? askAIClock(at) : ""].filter(Boolean).join(" · ");
+    const body = document.createElement("div");
+    body.className = "ask-ai-msg-body";
+    body.textContent = text;
+    item.append(head, body);
     return item;
   }
 
   function showJobs(updates: AskAIJob[]) {
     const hadPending = jobPending();
     jobs = mergeAskAIJobs(jobs, updates);
-    const follow = !!messages && askAIAtNewest(messages);
-    thread?.replaceChildren(...askAIThread(jobs).map(line => message(line.who, line.text)));
-    if (follow) toNewest();
+    thread?.replaceChildren(...askAIThread(jobs).map(line => message(line.who, line.text, line.at)));
+    toNewest();
     updateButtons();
     if (hadPending && !jobPending() && dialog?.open) observe("status", true);
   }
@@ -268,6 +284,8 @@ export function initAskAI() {
         selection: snippet?.text ?? "", anchor: snippet?.anchor ?? "",
       });
       if (reply.job) {
+        // Their own question always comes into view.
+        following = true;
         showJobs([reply.job]);
         if (input.value.trim() === prompt) input.value = "";
         status.textContent = "";

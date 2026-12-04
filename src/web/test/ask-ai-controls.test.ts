@@ -45,13 +45,13 @@ test("the thread runs oldest first, shows Working until the answer, and marks wh
     job("s1", "first", "answer", "one"),
     job("s1", "second", "failed", "not delivered"),
     job("s2", "third", "accepted"),
-  ])).toEqual([
+  ])).toMatchObject([
     { who: "You", text: "first" }, { who: "Ask AI", text: "one" },
     { who: "You", text: "second" }, { who: "Ask AI", text: "not delivered" },
     { who: "", text: "New session" },
     { who: "You", text: "third" }, { who: "Ask AI", text: "Working…" },
   ]);
-  expect(askAIThread([{ ...job("s1", "q", "progress"), preview: "so far" }]).at(-1)).toEqual({ who: "Ask AI", text: "so far\n\nWorking…" });
+  expect(askAIThread([{ ...job("s1", "q", "progress"), preview: "so far" }]).at(-1)).toMatchObject({ who: "Ask AI", text: "so far\n\nWorking…" });
 });
 
 test("a live update follows the newest message only from the bottom of the thread", () => {

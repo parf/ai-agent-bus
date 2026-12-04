@@ -17,14 +17,14 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
     </div>
   </div>
   <div class="ask-ai-messages" data-ask-ai-messages>
-    <section class="ask-ai-msg ask-ai-help" data-ask-ai-help-message>
-      <strong>Ask AI</strong>
+    <section class="ask-ai-msg agent ask-ai-help" data-ask-ai-help-message>
+      <div class="ask-ai-msg-head">Ask AI</div>
       <p>I can explain the current page and answer questions about AgentBus setup.</p>
       <ul><li>Explain this page.</li><li>Why is this agent stopped?</li><li>How do I configure Telegram?</li></ul>
       <p>Start or join this session in a terminal on the runner host: <code>agent-bus cli</code></p>
       <button type="button" class="btn btn-ghost" data-ask-ai-control="compact" hidden>Compact</button>
     </section>
-    <div data-ask-ai-thread aria-live="polite"></div>
+    <div class="ask-ai-thread" data-ask-ai-thread aria-live="polite"></div>
     <div data-ask-ai-proposal aria-live="polite"></div>
     <p data-ask-ai-proposal-result role="status" hidden></p>
   </div>
@@ -43,9 +43,9 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
     </section>
   </template>
   <form method="post" action="/ask-ai" data-ask-ai-form>
-    <textarea id="ask-ai-prompt" name="prompt" rows="3" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>
+    <textarea id="ask-ai-prompt" name="prompt" rows="2" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>
+    <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>
     <div class="ask-ai-send-row">
-      <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>
       <button type="submit" class="btn btn-primary" data-ask-ai-send title="Send (Ctrl+Enter, or ⌘+Enter on a Mac)" disabled>Send</button>
     </div>
   </form>

@@ -32,19 +32,25 @@ export function askAIAtNewest(area: { scrollTop: number; scrollHeight: number; c
   return area.scrollHeight - area.scrollTop - area.clientHeight <= 8;
 }
 
-export interface AskAILine { who: "You" | "Ask AI" | ""; text: string }
+export interface AskAILine { who: "You" | "Ask AI" | ""; text: string; at?: number }
+
+// A bubble's header time, as "07:31 PM".
+export function askAIClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+}
 
 // The thread, oldest first: each question and what came of it. A line marks
 // where a new session began, since the CLI remembers nothing of an ended one.
-export function askAIThread(jobs: readonly { session: string; question: string; state: string; preview?: string; message?: string }[]): AskAILine[] {
+export function askAIThread(jobs: readonly { session: string; question: string; state: string; started?: number; preview?: string; message?: string }[]): AskAILine[] {
   const lines: AskAILine[] = [];
   let session: string | undefined;
   for (const job of jobs) {
     if (session !== undefined && job.session !== session) lines.push({ who: "", text: "New session" });
     session = job.session;
-    lines.push({ who: "You", text: job.question });
+    lines.push({ who: "You", text: job.question, at: job.started });
     const working = job.state === "accepted" || job.state === "progress";
-    lines.push({ who: "Ask AI", text: [job.preview, working ? "Working…" : job.message].filter(Boolean).join("\n\n") });
+    // The job records when the question was asked; the answer's header shows that time.
+    lines.push({ who: "Ask AI", text: [job.preview, working ? "Working…" : job.message].filter(Boolean).join("\n\n"), at: job.started });
   }
   return lines;
 }

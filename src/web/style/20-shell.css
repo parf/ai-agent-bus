@@ -112,14 +112,24 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 }
 .ask-ai::backdrop { background: rgb(0 0 0 / .24); }
 .ask-ai[open] { display: flex; flex-direction: column; gap: .75rem; }
-.ask-ai-heading, .ask-ai-heading-buttons, .ask-ai-send-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.ask-ai-send-row [data-ask-ai-send] { margin-left: auto; }
+.ask-ai-heading, .ask-ai-heading-buttons { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.ask-ai-send-row [data-ask-ai-send] { width: 100%; justify-content: center; }
 .ask-ai-restart { align-self: start; }
 .ask-ai h2, .ask-ai p, .ask-ai ul { margin: 0; }
 .ask-ai-status { color: var(--text-2); }
-.ask-ai-messages { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
-.ask-ai-msg { padding: .7rem; border-bottom: 1px solid var(--border); white-space: pre-wrap; }
-.ask-ai-help { display: grid; gap: .4rem; white-space: normal; justify-items: start; }
+/* A chat thread: the person's bubbles on the right, Ask AI's on the left, newest at the bottom. */
+.ask-ai-messages, .ask-ai-thread { display: flex; flex-direction: column; gap: .85rem; }
+.ask-ai-messages { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: .85rem .75rem; border-radius: var(--radius); background: var(--surface-3); }
+.ask-ai-thread:empty { display: none; }
+.ask-ai-messages > * { flex: none; }
+.ask-ai-messages { scrollbar-width: thin; }
+.ask-ai-msg { max-width: 88%; padding: .45rem .7rem .55rem; border-radius: 12px; line-height: 1.45; }
+.ask-ai-msg.me { align-self: flex-end; border-bottom-right-radius: 4px; background: color-mix(in srgb, #4a90d9 22%, var(--surface-1)); }
+.ask-ai-msg.agent { align-self: flex-start; border-bottom-left-radius: 4px; background: var(--surface-1); box-shadow: inset 3px 0 0 var(--accent); }
+.ask-ai-msg-head { margin-bottom: .15rem; font: .72rem var(--mono); color: var(--text-3); }
+.ask-ai-msg-body { white-space: pre-wrap; }
+.ask-ai-divider { align-self: center; font: .72rem var(--mono); color: var(--text-3); }
+.ask-ai-help { display: grid; gap: .4rem; justify-items: start; }
 .ask-ai-help ul { padding-left: 1.2rem; }
 .ask-ai-proposal { padding: .7rem; }
 .ask-ai-proposal [data-ask-ai-proposal-effect] { max-height: 9rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
