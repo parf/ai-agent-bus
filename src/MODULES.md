@@ -88,6 +88,7 @@ cd src && go list -deps ./internal/core | grep -E 'internal/(store|directory|sig
 
 ### External tools
 
+- Staged Linux builds require GNU binutils `readelf` to check that ELF files require at most glibc 2.39.
 - Record export and import use `age` for the [encrypted archive](../docs/administration.md#encrypted-record-backups); a missing executable is an error, never a plaintext fallback.
 - Sessions uses `tmux` for [detached session sets](../docs/agents/tmux-sessions.md#installing-it); a missing executable is reported as an error.
 - Server-info uses `openssl x509` for [public TLS certificate facts](../docs/agents/server-info.md#tls-certificate); absence is reported as unavailable.

@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -201,21 +203,38 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 		checkBuildMode(t, dir, "support", 0755)
 	})
 
+	t.Run("Linux stage refuses an incompatible compiled face", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("Linux staged build")
+		}
+		binary := filepath.Join(t.TempDir(), "compiled-face")
+		buildELFWithVersionNeed(t, binary, "GLIBC_2.40")
+		t.Setenv("FIXTURE_COMPILED_FACE", binary)
+		writeBuildFixture(t, filepath.Join(src, "tools/bun"), []byte(`#!/bin/sh
+set -eu
+while [ "$1" != --outfile ]; do shift; done
+cp "$FIXTURE_COMPILED_FACE" "$2"
+`), 0700)
+
+		got, err := privateMaskBuild(src, "./cmd/agent-busd", output).CombinedOutput()
+		want := filepath.Join(output, "agent-bus-ts") + " requires GLIBC_2.40"
+		if err == nil || !strings.Contains(string(got), want) {
+			t.Fatalf("build.sh accepted the incompatible compiled face or failed for another reason: %v\n%s", err, got)
+		}
+	})
+
 }
 
 func buildModeFixture(t *testing.T) string {
 	t.Helper()
 	src := filepath.Join(t.TempDir(), "src")
-	build, err := os.ReadFile("../../build.sh")
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"build.sh", "checkout-trust.sh", "check-linux-glibc.sh"} {
+		body, err := os.ReadFile(filepath.Join("../..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeBuildFixture(t, filepath.Join(src, name), body, 0600)
 	}
-	writeBuildFixture(t, filepath.Join(src, "build.sh"), build, 0600)
-	helper, err := os.ReadFile("../../checkout-trust.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeBuildFixture(t, filepath.Join(src, "checkout-trust.sh"), helper, 0600)
 	writeBuildFixture(t, filepath.Join(src, "go.mod"), []byte("module buildmode.test\n"), 0600)
 	for _, name := range []string{"agent-bus", "agent-busd"} {
 		writeBuildFixture(t, filepath.Join(src, "cmd", name, "main.go"), []byte("package main\nfunc main() {}\n"), 0600)
@@ -237,6 +256,12 @@ func writeBuildFixture(t *testing.T, path string, data []byte, mode os.FileMode)
 
 func buildUnderPrivateMask(t *testing.T, src, programs, output string) {
 	t.Helper()
+	if out, err := privateMaskBuild(src, programs, output).CombinedOutput(); err != nil {
+		t.Fatalf("build.sh under umask 077: %v\n%s", err, out)
+	}
+}
+
+func privateMaskBuild(src, programs, output string) *exec.Cmd {
 	args := []string{"-c", `umask 077; exec bash "$@"`, "build-mode", filepath.Join(src, "build.sh")}
 	if output != "" {
 		args = append(args, output)
@@ -244,9 +269,7 @@ func buildUnderPrivateMask(t *testing.T, src, programs, output string) {
 	cmd := exec.Command("bash", args...)
 	cmd.Env = append(os.Environ(), "PROGRAMS="+programs, "GOWORK=off", "GOFLAGS=", "CGO_ENABLED=0", "BUN_TARGET=bun",
 		"PATH="+filepath.Join(src, "tools")+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build.sh under umask 077: %v\n%s", err, out)
-	}
+	return cmd
 }
 
 func checkBuildMode(t *testing.T, root, name string, want os.FileMode) {

@@ -114,4 +114,9 @@ if [ "$out" != . ]; then
         done
         chmod g-s -- "$dir"
     done < <(find -H "$out" -type d -perm -2000 -print0)
+    # Check the final stage, including Bun and ELF files copied by packagers.
+    target_os=$(go env GOOS)
+    if [ "$target_os" = linux ]; then
+        bash ./check-linux-glibc.sh "$out"
+    fi
 fi
