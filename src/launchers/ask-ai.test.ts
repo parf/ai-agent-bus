@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_DENIED, ASK_AI_CLI_READS, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -570,22 +570,24 @@ const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NA
 // Destructive; registration (Q451) and issuing a token (Q456) are allowed.
 const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
   "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
+const CLI = ["status", "ls", "help", "logs", "holders", "register", "call", "send", "reply", "ack", "done",
+  "publish", "unsubscribe", "may-send", "config", "secret", "group", "schedule", "kv", "bigfile", "lock", "try-lock", "release", "extend"];
 
-test("Ask AI allows exactly the safe admin tools and the person's read verbs, by exact name and full prefix", () => {
-  expect(ASK_AI_CLI_READS).toEqual(["ls", "status", "help", "logs", "holders", "register"]);
+test("Ask AI allows exactly the safe admin tools and the person's listed verbs, by exact name and full prefix", () => {
+  expect(ASK_AI_CLI_ALLOWED).toEqual(CLI);
   expect(askAIClaudeAllowed()).toEqual([
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
-    ...["ls", "status", "help", "logs", "holders", "register"].map(v => `Bash(${PERSON} ${v}:*)`),
+    ...CLI.map(v => `Bash(${PERSON} ${v}:*)`),
   ]);
   expect(askAIAdminAllowed).toContain("record_list");
   expect(askAIAdminAllowed).toContain("record_save");
   for (const t of ["record_register", "group_register", "mount_create", "credential_issue"]) expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
   // No bare prefix: every Bash rule is the full person form with one verb.
-  for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z]+:\\*\\)$`));
+  for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z-]+:\\*\\)$`));
 });
 
-test("Ask AI denies every destructive admin tool and CLI verb, and the plain agent-bus", () => {
+test("Ask AI denies every destructive admin tool and the destructive CLI verbs in either spelling", () => {
   expect(askAIAdminDenied).toEqual(DESTRUCTIVE);
   const allowed = askAIClaudeAllowed(), denied = askAIClaudeDenied();
   for (const t of DESTRUCTIVE) {
@@ -593,12 +595,14 @@ test("Ask AI denies every destructive admin tool and CLI verb, and the plain age
     expect(allowed).not.toContain("mcp__agent-bus-ask-ai-admin__" + t);
     expect(askAIAdminAllowed).not.toContain(t);
   }
-  for (const v of ["unregister", "stop", "manage", "token", "call", "enrol"]) {
-    expect(ASK_AI_CLI_DENIED).toContain(v);
-    expect(denied).toContain(`Bash(${PERSON} ${v}:*)`);
-    expect(ASK_AI_CLI_READS).not.toContain(v);
+  expect(ASK_AI_CLI_DENIED).toEqual(["unregister", "stop", "manage", "token", "enrol"]);
+  for (const v of ASK_AI_CLI_DENIED) {
+    // Claude matches a deny past the env wrapper: the bare form denies the stripped one too.
+    expect(denied).toContain(`Bash(agent-bus ${v}:*)`);
+    expect(ASK_AI_CLI_ALLOWED).not.toContain(v);
   }
-  expect(denied).toContain("Bash(agent-bus:*)");
+  // No blanket deny: it would refuse every stripped verb as well.
+  expect(denied).not.toContain("Bash(agent-bus:*)");
 });
 
 test("Ask AI's admin MCP has its own name and takes the person's token from the environment, never a value", () => {

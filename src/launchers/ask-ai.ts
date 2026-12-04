@@ -90,21 +90,36 @@ const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive;
 export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.id.replace(/\./g, "_"));
 export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
 
-/** CLI verbs that read, and register (Q451), run as the person without a prompt. */
-export const ASK_AI_CLI_READS = ["ls", "status", "help", "logs", "holders", "register"];
-/** CLI verbs that can remove, stop, deactivate, transfer or rotate: denied, as the destructive tools are. `token`
- *  stays denied because a prefix rule cannot keep out `--rotate`; the admin MCP's credential_issue issues a token. */
-export const ASK_AI_CLI_DENIED = ["unregister", "stop", "manage", "token", "call", "enrol"];
+/**
+ * CLI verbs that run as the person without a prompt, in the stripped form only
+ * (ASK_AI_PERSON_CLI): an explicit list, so a new verb starts out prompted.
+ * Claude refuses a compound command or a nested `$(…)` unless every part is
+ * approved on its own.
+ */
+export const ASK_AI_CLI_ALLOWED = ["status", "ls", "help", "logs", "holders", "register", "call", "send", "reply", "ack", "done",
+  "publish", "unsubscribe", "may-send", "config", "secret", "group", "schedule", "kv", "bigfile", "lock", "try-lock", "release", "extend"];
+/**
+ * CLI verbs denied in the session: the Q450 destructive ones answer with a
+ * link instead. `manage` names its target before the change, so no prefix can
+ * keep out a deactivation or a transfer: the admin MCP's record_save makes
+ * its other changes. `token` cannot keep out `--rotate`: the admin MCP's
+ * credential_issue issues one.
+ */
+export const ASK_AI_CLI_DENIED = ["unregister", "stop", "manage", "token", "enrol"];
 
 const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
 const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
+// Claude matches a deny rule past an `env` wrapper, so the bare form denies
+// the verb in either spelling. A bare `agent-bus` is never allowed, only left
+// to the session's own judgement, and the instructions forbid it.
+const anyCLI = (verb: string) => `Bash(agent-bus ${verb}:*)`;
 
-/** Claude's Ask AI rules, by flag: the channel and the safe admin tools and reads allowed, the rest denied. */
+/** Claude's Ask AI rules, by flag: the channel, the safe admin tools and the listed verbs allowed; the destructive ones denied. */
 export function askAIClaudeAllowed(): string[] {
-  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...ASK_AI_CLI_READS.map(personCLI)];
+  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
-  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(personCLI), "Bash(agent-bus:*)"];
+  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI)];
 }
 
 /** Claude's inline admin MCP: the header names the variable, which Claude expands; no file holds it. */
