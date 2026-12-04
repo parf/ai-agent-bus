@@ -87,18 +87,34 @@ func TestAskAIRecordedSocketFollowsOnlyALinkToAStartsOwnSocket(t *testing.T) {
 	}
 }
 
+// socketBase is the fixtures' parent: tmp, cleaned, unless it is /tmp or under
+// it (os.TempDir is /tmp when TMPDIR is unset) or its longest fixture path,
+// "<base>/ab-go-<10 digits>/tmux-0123abcd.sock", would not fit sun_path.
+func socketBase(tmp string) string {
+	base := filepath.Clean(tmp)
+	if base == "/tmp" || strings.HasPrefix(base, "/tmp/") || len(base)+len("/ab-go-0123456789/tmux-0123abcd.sock") > 103 {
+		return "/var/tmp"
+	}
+	return base
+}
+
+func TestSocketFixturesNeverUseTmp(t *testing.T) {
+	for tmp, want := range map[string]string{
+		"/tmp": "/var/tmp", "/tmp/": "/var/tmp", "/tmp//x/": "/var/tmp", "/tmp/a/../b": "/var/tmp", "/x/../tmp": "/var/tmp",
+		"/tmpfs": "/tmpfs", "/repo/tmp/ab-w2a-tmp/": "/repo/tmp/ab-w2a-tmp", "/" + strings.Repeat("d", 80): "/var/tmp",
+	} {
+		if got := socketBase(tmp); got != want {
+			t.Errorf("socketBase(%q) = %q, want %q", tmp, got, want)
+		}
+	}
+}
+
 // Socket fixtures live under TMPDIR when its socket paths fit sun_path (103
 // bytes on BSD and macOS, less on none), and under /var/tmp when a deep
 // checkout's temp root would not; never /tmp, which may be out of inodes.
 func shortSocketDir(t *testing.T) string {
 	t.Helper()
-	base := os.TempDir()
-	// The longest fixture path: "<base>/ab-go-<10 digits>/tmux-0123abcd.sock".
-	// os.TempDir is /tmp when TMPDIR is unset.
-	if base == "/tmp" || len(base)+len("/ab-go-0123456789/tmux-0123abcd.sock") > 103 {
-		base = "/var/tmp"
-	}
-	dir, err := os.MkdirTemp(base, "ab-go-")
+	dir, err := os.MkdirTemp(socketBase(os.TempDir()), "ab-go-")
 	if err != nil {
 		t.Fatal(err)
 	}
