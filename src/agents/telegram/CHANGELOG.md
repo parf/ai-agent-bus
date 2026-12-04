@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.5
+
+Shared subscription code gains the catch-up hooks; no Telegram behaviour change.
+
 ## 1.0.4
 
 Subscriptions name the mentions and thread-reply selectors Telegram does not offer and refuse them.

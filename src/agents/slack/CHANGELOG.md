@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.5
+
+Catches up on start and every reconnect: reads after the saved mark, dedupes against live events, saves the mark after delivery; capped at 24 h and 200 messages per channel.
+
 ## 1.0.4
 
 Subscriptions forward by mentions= (any @bot or user) and thread-reply= (replies under threads a given author started), event driven, with a permalink on every copy.

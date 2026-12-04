@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.15 — 2026-12-04
+
+Slack subscriptions catch up after the saved mark on every connection; the shared subscription port gains the catch-up hooks.
+
 ## 1.0.14 — 2026-12-04
 
 Slack, Discord and Telegram subscriptions gain mentions and thread-reply selectors; Slack copies carry a permalink.

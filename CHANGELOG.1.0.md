@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.65 — 2026-12-04
+
+Slack catches up on missed channel messages at every start and reconnect.
+
 ## 1.0.64 — 2026-12-04
 
 Ask AI: Codex and OpenCode get the client and admin MCP, the preview path is gone, and the MCP face reaches the account socket on macOS; Mac setup carries TLS forward; the retired ab-opencode1 is removed.

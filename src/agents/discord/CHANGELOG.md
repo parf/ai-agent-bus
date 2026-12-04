@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.5
+
+Shared subscription code gains the catch-up hooks; no Discord behaviour change.
+
 ## 1.0.4
 
 Subscriptions gain mentions and thread-reply selectors, with a cached one-lookup thread parent.
