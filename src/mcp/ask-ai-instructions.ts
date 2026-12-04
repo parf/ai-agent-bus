@@ -43,7 +43,7 @@ const TAIL = [
   askAIDestructiveText(),
   "Issue no token here: for a new or existing agent's token, give the person `agent-bus token <name>` to run in their own terminal.",
   "Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command to run in their own terminal.",
-  "Make every other change yourself, saying what it does. Never ask for, show or submit secrets.",
+  "Make every other change yourself, saying what it does. Never read secrets back or echo them.",
 ];
 
 /** Claude's text: the person's live view through the admin MCP, or the CLI stripped of the session identity. */
