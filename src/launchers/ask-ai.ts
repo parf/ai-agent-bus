@@ -252,6 +252,7 @@ export type AskAIListenerSources = {
   user?: () => string | undefined; // the unit's effective User=, drop-ins included
   uid?: (user: string) => string | undefined; // through NSS
   tcp?: string;
+  probe?: () => string | undefined; // the Mac's tokenless probe: the answer's head, or nothing
 };
 
 const systemdUser = () => {
@@ -273,7 +274,8 @@ const nssUid = (user: string) => {
  * listener that changes after Claude connects is not seen.
  */
 export function askAIAdminListener(sources: AskAIListenerSources = {}, platform = process.platform): string | undefined {
-  if (platform !== "linux") return "the admin MCP's listener owner is checked only on Linux";
+  if (platform === "darwin") return askAIAdminProbe((sources.probe ?? askAIAdminCurlProbe)());
+  if (platform !== "linux") return "the admin MCP is attached only on Linux and macOS";
   const user = (sources.user ?? systemdUser)();
   if (!user) return `no User= for ${ASK_AI_ADMIN_UNIT}`;
   const uid = (sources.uid ?? nssUid)(user);
@@ -293,6 +295,31 @@ export function askAIAdminListener(sources: AskAIListenerSources = {}, platform 
   if (owners.size > 1 || !owners.has(uid)) return `the admin MCP's port ${at} is not held by ${user} alone`;
   return undefined;
 }
+
+/**
+ * The Mac's admin MCP, found by its tokenless probe: a POST with no token to
+ * its loopback address must answer 401 with WWW-Authenticate: Bearer, as the
+ * admin MCP does; anything else, or no answer, leaves the session on the CLI.
+ * This is detection, not trust: launchd has no listener table to read, and
+ * Ask AI trusts the loopback admin MCP on the Mac by decision
+ * (Plans/R1.1/resolved.md#Q463), not by this probe.
+ */
+export function askAIAdminProbe(head: string | undefined): string | undefined {
+  const at = new URL(ASK_AI_ADMIN_URL).host;
+  if (!head) return `nothing answers on ${at}`;
+  const status = /^HTTP\/[\d.]+ (\d{3})/.exec(head)?.[1];
+  const bearer = /^www-authenticate:\s*Bearer\s*$/im.test(head);
+  if (status === "401" && bearer) return undefined;
+  return `${at} answered a tokenless probe with ${status ?? "no status"}${status === "401" ? " but no Bearer challenge" : ""}, not the admin MCP's 401`;
+}
+
+/** The probe's answer head, from the system's curl: loopback, no proxy, no
+ *  redirect followed, within a few seconds. */
+export const askAIAdminCurlProbe = (url = ASK_AI_ADMIN_URL): string | undefined => {
+  const r = spawnSync("/usr/bin/curl", ["--silent", "--noproxy", "*", "--proto", "=http", "--max-time", "3", "--output", "/dev/null", "--dump-header", "-",
+    "--request", "POST", "--header", "content-type: application/json", "--data", "{}", url], { encoding: "utf8", timeout: 5000, env: { PATH: "/usr/bin:/bin" } });
+  return r.status === 0 && r.stdout ? r.stdout : undefined;
+};
 
 /** Claude reaches the admin MCP on loopback, never through a proxy the person set. */
 export function askAIAdminNoProxy(env: NodeJS.ProcessEnv): Record<string, string> {

@@ -6,7 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, codexAdminArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, codexAdminArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
@@ -992,8 +992,47 @@ test("Ask AI attaches the admin MCP only while the unit's effective account alon
     expect(check(row(v4, "0A", 490), "other")).toBe("the admin MCP's port 6782 is not held by other alone");
     expect(check(row(v4, "0A", 490), null)).toBe("no User= for agent-bus-admin-mcp.service");
     expect(check(row(v4, "0A", 490), "nobody-here")).toBe("no account nobody-here");
-    expect(askAIAdminListener(sources("agent-bus-web"), "darwin")).toBe("the admin MCP's listener owner is checked only on Linux");
+    expect(askAIAdminListener(sources("agent-bus-web"), "freebsd")).toBe("the admin MCP is attached only on Linux and macOS");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The Mac finds its admin MCP by the tokenless probe alone: detection, not
+// trust (Q463). Anything but the admin MCP's own 401 leaves the CLI route.
+test("on a Mac, Ask AI attaches the admin MCP only when a tokenless probe answers 401 with a Bearer challenge", () => {
+  const darwin = (head: string | undefined) => askAIAdminListener({ probe: () => head, tcp: "/nonexistent" }, "darwin");
+  expect(darwin("HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Bearer\r\ncontent-type: application/json\r\n\r\n")).toBeUndefined();
+  expect(darwin("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\n\r\n")).toBeUndefined();
+  expect(darwin(undefined)).toBe("nothing answers on 127.0.0.1:6782");
+  expect(darwin("HTTP/1.1 200 OK\r\nwww-authenticate: Bearer\r\n\r\n")).toBe("127.0.0.1:6782 answered a tokenless probe with 200, not the admin MCP's 401");
+  expect(darwin("HTTP/1.1 302 Found\r\nlocation: http://elsewhere/\r\n\r\n")).toBe("127.0.0.1:6782 answered a tokenless probe with 302, not the admin MCP's 401");
+  expect(darwin("HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Basic realm=x\r\n\r\n")).toBe("127.0.0.1:6782 answered a tokenless probe with 401 but no Bearer challenge, not the admin MCP's 401");
+  expect(darwin("SSH-2.0-OpenSSH\r\n")).toBe("127.0.0.1:6782 answered a tokenless probe with no status, not the admin MCP's 401");
+  expect(askAIAdminProbe("HTTP/1.1 401 x\r\nx-www-authenticate: Bearer\r\n")).toContain("no Bearer challenge");
+  // The probe never stands in for a token: a probe that passes still fetches the person's own.
+  expect(askAIAdminToken({ PATH: "/nonexistent" }, "/acct.sock", () => askAIAdminListener({ probe: () => "HTTP/1.1 401 x\r\nwww-authenticate: Bearer\r\n" }, "darwin")))
+    .toEqual({ reason: "the runner handed this launch no agent-bus CLI" });
+});
+
+// The probe as it runs, through the system's curl, against the real admin
+// MCP listener and against a server that answers anything with 200. Each
+// server runs in its own process: the probe blocks this one while it waits.
+test("the Mac's probe, run for real, finds the admin MCP's listener and nothing else", async () => {
+  const serve = async (code: string) => {
+    const p = Bun.spawn(["bun", "-e", code], { cwd: import.meta.dir, stdout: "pipe", stderr: "inherit" });
+    const reader = p.stdout.getReader();
+    let text = "";
+    while (!text.includes("\n")) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value); }
+    return { p, url: `http://127.0.0.1:${text.trim()}/mcp` };
+  };
+  const admin = await serve(`import { serveOptions } from "../mcp/admin-mcp.ts"; import { Daemon } from "../web/daemon.ts";
+    const s = Bun.serve(serveOptions({ hostname: "127.0.0.1", port: 0 }, new Daemon("/nonexistent/bus.sock"))); console.log(s.port);`);
+  const other = await serve(`const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") }); console.log(s.port);`);
+  try {
+    expect(askAIAdminProbe(askAIAdminCurlProbe(admin.url))).toBeUndefined();
+    expect(askAIAdminProbe(askAIAdminCurlProbe(other.url))).toBe("127.0.0.1:6782 answered a tokenless probe with 200, not the admin MCP's 401");
+    other.p.kill(); await other.p.exited;
+    expect(askAIAdminCurlProbe(other.url)).toBeUndefined();
+  } finally { admin.p.kill(); other.p.kill(); }
 });
 
 test("Claude's admin MCP bypasses any proxy the person set, keeping their own exceptions", () => {
