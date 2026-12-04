@@ -89,10 +89,11 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 
 ## Which CLI it runs
 
-Claude Code. `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner is empty or `claude`.
+Claude Code, unless `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner says `codex` or `opencode`.
 
-- With `codex` or `opencode` Ask AI does not start, and the panel [says so](#what-the-panel-says-and-what-to-do).
-- The runner takes `claude` from `~/.local/bin`, then from its own `PATH`.
+- The runner takes the CLI from `~/.local/bin`, then from its own `PATH`.
+- Everything above describes Claude Code. A Codex or OpenCode session runs as you too, but has no admin MCP and no bus tools: it answers from the page and what you tell it, and gives you `agent-bus` commands to run yourself. It holds no bus name, so no agent can message it.
+- Its rules, including the confirmation before a destructive step, are instructions only: Codex and OpenCode take none of Claude Code's permission rules.
 - Claude Code talks to Ask AI through the bus [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
 
 ## When the session ends
@@ -150,8 +151,7 @@ A refusal names the program and the first unsafe path:
 | `More than one user-account runner is registered for this account.` | Remove the extra runner record |
 | `Ask AI is available only to this user-account runner's owner.` | Ask from the account that owns the runner |
 | `Ask AI is not available for the login <name>: it needs a login name of …` | Use a login that fits the stated rule |
-| `Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode.` | Clear the setting or set it to `claude` |
-| `Ask AI runs on Claude for now; Codex and OpenCode return once their sessions are closed to other agents.` | The same: clear the setting or set it to `claude` |
+| `Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode.` | Clear the setting, or set it to one of those |
 | `Install Claude Code (claude) on your user-account runner to use Ask AI.` | Install Claude Code as the person |
 | `Install bun to run the Ask AI launcher from this checkout.` | A runner run from a source checkout needs `bun` for the launcher; install it as the person |
 | `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run, for the launcher, Claude Code, tmux, the `agent-bus` CLI and the runner's own installation |
