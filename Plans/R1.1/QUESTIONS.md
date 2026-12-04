@@ -166,3 +166,15 @@ Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS
   > 💡👾 Reinstall now; file the darwin upgrade as an R1.1 follow-up, since a Mac cannot upgrade without it.
   > 💬 👤parf (2026-12-04, asked by #ab-ceo on TG) "yes you have full control of AgentBus on mac; do whats need to be done; reinstall if needed"
   > 💬👾 → Remove and reinstall at 49e9f2de; the team runs it over ssh.
+
+## Mac setup upgrade
+
+<a id="Q464"></a>
+
+- ❓ Q464 Whether `setup --upgrade` refuses a bundle older than the installed one
+  - Context: Linux `--upgrade` refuses only the same release today, so an older bundle is selected like a newer one. The older daemon then opens a database the newer one has written. The [Mac upgrade design](macos.md#mac-setup-upgrade) needs the rule before its refusal table is final
+  - Settled by: the owner
+  - ( ) Refuse an older version on macOS and Linux alike; the way back is the rollback, which restores the state that release wrote 🌟
+  - ( ) Refuse it on macOS only, and leave Linux as it is
+  - ( ) Accept it on both, as Linux does today
+  > 💡👾 Refuse on both: one rule for one flag, and an older daemon on newer state is the case the rollback snapshot exists to avoid. It changes Linux behaviour, which is why the owner settles it.
