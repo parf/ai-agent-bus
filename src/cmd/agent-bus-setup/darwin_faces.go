@@ -136,11 +136,10 @@ func (fl darwinFacesLayout) installFaces(ts, socket string) error {
 	if err := ensureRoleAccount(fl.account, fl.home, "agent-bus web faces"); err != nil {
 		return err
 	}
-	if err := walkableParents(fl.home); err != nil {
-		return err
-	}
 	// Root changes the home's owner and mode by its path: only along a chain
 	// no one else can rewrite, and only on a real directory, never a link.
+	// The daemon's install has made the home's parents; the faces make none,
+	// so nothing is written before the chain is checked.
 	if err := darwinHomeChain(fl.home); err != nil {
 		return err
 	}
@@ -219,6 +218,9 @@ var darwinHomeChain = func(dir string) error { return rootOwnedChain(dir, "/", 0
 func rootOwnedChain(dir, top string, owner uint32) error {
 	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
 		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s is missing; the daemon's install makes it; refusing to prepare %s", p, dir)
+		}
 		if err != nil {
 			return err
 		}

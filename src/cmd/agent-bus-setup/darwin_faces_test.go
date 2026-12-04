@@ -337,6 +337,34 @@ func TestDarwinFacesRefuseALinkedOrForeignHome(t *testing.T) {
 			t.Fatalf("err = %v, ran %v", err, *ran)
 		}
 	})
+	t.Run("a missing parent under a redirected ancestor", func(t *testing.T) {
+		fl, ts, ran := fakeFaces(t)
+		parent := filepath.Dir(fl.home)
+		above := filepath.Dir(parent)
+		if err := os.Remove(parent); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(above); err != nil {
+			t.Fatal(err)
+		}
+		elsewhere := t.TempDir()
+		if err := os.Chmod(elsewhere, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, above); err != nil {
+			t.Fatal(err)
+		}
+		err := fl.installFaces(ts, testSharedSocket)
+		if left, _ := os.ReadDir(elsewhere); len(left) != 0 {
+			t.Fatalf("setup wrote through the link: %v", left)
+		}
+		if info, err := os.Stat(elsewhere); err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("setup changed the mode through the link: %v %v", info.Mode(), err)
+		}
+		if err == nil || !strings.Contains(err.Error(), parent+" is missing") || strings.Contains(strings.Join(*ran, "\n"), "chown") {
+			t.Fatalf("err = %v, ran %v", err, *ran)
+		}
+	})
 	t.Run("an ancestor others can write", func(t *testing.T) {
 		fl, ts, ran := fakeFaces(t)
 		parent := filepath.Dir(fl.home)
