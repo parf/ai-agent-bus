@@ -142,7 +142,7 @@ func TestDarwinInstallKeepsStoragePrivateToTheAccount(t *testing.T) {
 		t.Fatalf("the job written is not the job given")
 	}
 	want := []string{
-		"sudo -u " + cur + " /x/agent-busd --owner alice --db " + filepath.Join(l.home, "agent-bus.db") + " --init",
+		"sudo -n -u " + cur + " /x/agent-busd --owner alice --db " + filepath.Join(l.home, "agent-bus.db") + " --init",
 		"launchctl bootout system/agent-busd",
 		"launchctl print system/agent-busd",
 		"launchctl bootstrap system " + l.plist,
@@ -249,7 +249,7 @@ func TestDarwinFirstUserUsesTheRoleAccountsHomeAndSocket(t *testing.T) {
 	if err := l.firstUser("/package/agent-busd", mustName(t, "alice"), key); err != nil {
 		t.Fatal(err)
 	}
-	want := "sudo -u " + l.account + " " + tool("env") + " AGENT_BUS_HOME=" + l.home + " AGENT_BUS_ADDR=" + api.UserSocket(l.run, l.account) + " /package/agent-bus-admin user add alice - --admin"
+	want := "sudo -n -u " + l.account + " " + tool("env") + " AGENT_BUS_HOME=" + l.home + " AGENT_BUS_ADDR=" + api.UserSocket(l.run, l.account) + " /package/agent-bus-admin user add alice - --admin"
 	if len(*ran) != 1 || (*ran)[0] != want {
 		t.Fatalf("first-user admin must stay in the macOS role account: got %v, want %s", *ran, want)
 	}

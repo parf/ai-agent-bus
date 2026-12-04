@@ -356,7 +356,7 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 
 	db := filepath.Join(l.home, "agent-bus.db")
 	if info, err := darwinEntryInfo(home, "agent-bus.db"); errors.Is(err, os.ErrNotExist) {
-		if err := darwinCommand(nil, "sudo", "-u", l.account, exe, "--owner", me.String(), "--db", db, "--init"); err != nil {
+		if err := darwinCommand(nil, "sudo", "-n", "-u", l.account, exe, "--owner", me.String(), "--db", db, "--init"); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -476,6 +476,6 @@ func (l darwinLayout) firstUser(exe string, me protocol.Name, keyFile string) er
 	// The admin program's installed-account default is Linux's agent-busd.
 	// Here sudo already chose the reduced install's account; the explicit
 	// home avoids switching again, and the socket is that account's own.
-	return darwinCommand(key, "sudo", "-u", l.account, tool("env"), "AGENT_BUS_HOME="+l.home,
+	return darwinCommand(key, "sudo", "-n", "-u", l.account, tool("env"), "AGENT_BUS_HOME="+l.home,
 		"AGENT_BUS_ADDR="+sock, admin, "user", "add", me.String(), "-", "--admin")
 }
