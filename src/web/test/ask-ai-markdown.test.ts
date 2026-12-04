@@ -40,24 +40,46 @@ test("headings, bold, lists, code and face-relative links render, and a face pag
 
 test("inline matching stays bounded even for a line as long as a whole answer", () => {
   const long = "x".repeat(15_920) + " **literal**";
+  const short = "**short**";
   const matchAll = RegExp.prototype[Symbol.matchAll];
-  const lengths: number[] = [];
+  const scans: { pattern: RegExp; text: string }[] = [];
   const calls = spyOn(RegExp.prototype, Symbol.matchAll).mockImplementation(function (this: RegExp, text: string) {
-    lengths.push(text.length);
+    scans.push({ pattern: this, text });
     return matchAll.call(this, text);
   });
   let heading: AskAIBlock[];
   let paragraph: AskAIBlock[];
   try {
     heading = askAIMarkdown(`## ${long} ###  `);
-    paragraph = askAIMarkdown(`${long}\n**short**\n/agents`);
+    paragraph = askAIMarkdown(`${long}\n${short}\n/agents`);
   } finally {
     calls.mockRestore();
   }
-  expect(lengths.length).toBeGreaterThan(0);
-  expect(Math.max(...lengths)).toBeLessThanOrEqual(1024);
+  // The Markdown pattern sees the emphasis markup. The bare-link scan sees
+  // only its content and can also scan a full long line.
+  const inline = scans.find(scan => scan.text === short)?.pattern;
+  expect(inline).toBeDefined();
+  const lengths = scans.filter(scan => scan.pattern === inline).map(scan => scan.text.length);
+  expect(Math.max(...lengths)).toBeLessThanOrEqual(4096);
   expect(heading).toEqual([{ kind: "heading", level: 2, parts: [long] }]);
   expect(paragraph).toEqual([{ kind: "paragraph", parts: [
     long, "\n", { kind: "strong", parts: ["short"] }, "\n", { kind: "link", href: "/agents", parts: ["/agents"] },
   ] }]);
+});
+
+test("long lines keep bare confirmation links and leave inline markup literal", () => {
+  const prefix = "x".repeat(4_096) + " **bold** and `code`. Remove it at ";
+  const href = "/record-danger?name=%23mail%2Fparf%40parf.us";
+  expect(askAIMarkdown(prefix + href + ".")).toEqual([{ kind: "paragraph", parts: [
+    prefix, { kind: "link", href, parts: [href] }, ".",
+  ] }]);
+  expect(kinds("x".repeat(1_140) + " **bold** and `code`")).toEqual(["strong", "code"]);
+});
+
+test("headings keep a trailing hash attached to the title", () => {
+  expect(askAIMarkdown("## Using C#\n## Using C# ###\n## ###")).toEqual([
+    { kind: "heading", level: 2, parts: ["Using C#"] },
+    { kind: "heading", level: 2, parts: ["Using C#"] },
+    { kind: "heading", level: 2, parts: [] },
+  ]);
 });

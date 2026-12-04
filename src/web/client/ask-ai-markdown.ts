@@ -18,9 +18,9 @@ export type AskAIBlock =
   | { kind: "list"; ordered: boolean; items: AskAIInline[][] }
   | { kind: "code"; text: string };
 
-// Inline patterns can retry within a line. Cap their input and display longer
-// lines verbatim so their cost is bounded even when the delimiters are malformed.
-const INLINE_LIMIT = 1024;
+// Inline patterns can retry within a line. Cap their input and use only the
+// linear bare-link scan on longer lines.
+const INLINE_LIMIT = 4096;
 const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
 function plain(text: string): AskAIInline[] {
@@ -28,7 +28,7 @@ function plain(text: string): AskAIInline[] {
 }
 
 export function askAIInline(text: string): AskAIInline[] {
-  if (text.length > INLINE_LIMIT) return [text];
+  if (text.length > INLINE_LIMIT) return plain(text);
   const parts: AskAIInline[] = [];
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -79,7 +79,11 @@ export function askAIMarkdown(text: string): AskAIBlock[] {
       const title = line.slice(heading[0].length).trimEnd();
       let end = title.length;
       while (title[end - 1] === "#") end--;
-      blocks.push({ kind: "heading", level: heading[1]!.length, parts: askAIInline(title.slice(0, end).trimEnd()) });
+      // A closing run needs whitespace before it. If it starts the title,
+      // the heading prefix already consumed that whitespace.
+      const closes = end !== title.length && (end === 0 || /\s/.test(title[end - 1]!));
+      const content = closes ? title.slice(0, end).trimEnd() : title;
+      blocks.push({ kind: "heading", level: heading[1]!.length, parts: askAIInline(content) });
       continue;
     }
     const item = ITEM.exec(line);
