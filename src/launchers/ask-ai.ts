@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize } from "node:path";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_ADMIN_SERVER, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { ASK_AI_ADMIN_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { aiOffered, capabilities } from "../web/capability-list.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 
@@ -68,10 +68,19 @@ function askAIPath(name: string, env: NodeJS.ProcessEnv): string {
  * environment: the bridge, and in a checkout the bridge channel as its entry.
  * A release's channel entry switches on the variable itself (src/ts-main.ts).
  */
-export function askAIFace(bridge: string, compiled: boolean, launchers: string): Record<string, string> {
+export function askAIFace(bridge: string, compiled: boolean, launchers: string, cli?: string): Record<string, string> {
   const env: Record<string, string> = { AGENT_BUS_ASK_AI_BRIDGE: bridge };
   if (!compiled) env.AGENT_BUS_MCP_ENTRY = realpathSync(join(launchers, "../mcp/ask-ai-channel.ts"));
+  const docs = cli && askAIDocs(cli);
+  if (docs) env[ASK_AI_DOCS_ENV] = docs;
   return env;
+}
+
+/** The installed documentation beside the runner's CLI: a checkout install's
+ *  docs/ next to its src/. A release ships none, and the instructions link the published copy. */
+export function askAIDocs(cli: string): string | undefined {
+  const docs = resolve(dirname(cli), "../docs");
+  return existsSync(join(docs, "00-overview.md")) ? docs : undefined;
 }
 
 /** The bridge channel's tools: a detached session has nobody to answer a permission prompt. */

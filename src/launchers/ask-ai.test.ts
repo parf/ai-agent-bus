@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIDocs, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -288,7 +288,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_CHANNEL_INSTRUCTIONS, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_UNBOUND, askAIBound, askAILogin, codexControls, opencodeControls } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
@@ -746,6 +746,20 @@ test("Ask AI fetches no token when the listener check refuses, and none for Code
     expect(existsSync(fetched)).toBe(false);
     expect(askAIAdminToken("claude", env, "/run/acct.sock", () => undefined)).toEqual({ token: "person-token" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Ask AI names the installed docs beside the runner's CLI, or the published ones when the install has none", () => {
+  const dir = mkdtempSync(join(scratch, "docs-"));
+  try {
+    mkdirSync(join(dir, "src")); mkdirSync(join(dir, "docs"));
+    expect(askAIDocs(join(dir, "src/agent-bus"))).toBeUndefined();
+    expect(askAIFace("/b", true, import.meta.dir, join(dir, "src/agent-bus")).AGENT_BUS_ASK_AI_DOCS).toBeUndefined();
+    writeFileSync(join(dir, "docs/00-overview.md"), "# Overview\n");
+    expect(askAIDocs(join(dir, "src/agent-bus"))).toBe(join(dir, "docs"));
+    expect(askAIFace("/b", true, import.meta.dir, join(dir, "src/agent-bus")).AGENT_BUS_ASK_AI_DOCS).toBe(join(dir, "docs"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  expect(askAIDocsText("/srv/ab/docs")).toContain("installed at /srv/ab/docs: /srv/ab/docs/user/ask-ai.md is the Ask AI guide");
+  for (const unsafe of [undefined, "", "docs", "/srv/../etc"]) expect(askAIDocsText(unsafe)).toContain("https://github.com/parf/ai-agent-bus/tree/main/docs");
 });
 
 test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's does", () => {

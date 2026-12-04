@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { ASK_AI_CHANNEL_INSTRUCTIONS } from "./ask-ai-instructions.ts";
+import { askAIChannelInstructions } from "./ask-ai-instructions.ts";
 import { lines } from "./rpc.ts";
 
 const scratch = fileURLToPath(new URL("../../tmp/", import.meta.url));
@@ -22,7 +22,7 @@ test("the intended Claude session observes the pushed question and answers with 
     await once(listener, "listening");
     const connection = once(listener, "connection");
     proc = Bun.spawn([process.execPath, fileURLToPath(new URL("../plugin/channel.ts", import.meta.url))], {
-      env: { HOME: root, CLAUDE_CONFIG_DIR: root, AGENT_BUS_ASK_AI_BRIDGE: path, AGENT_BUS_MCP_ENTRY: entry },
+      env: { HOME: root, CLAUDE_CONFIG_DIR: root, AGENT_BUS_ASK_AI_BRIDGE: path, AGENT_BUS_MCP_ENTRY: entry, AGENT_BUS_ASK_AI_DOCS: "/srv/ab/docs" },
       stdin: "pipe", stdout: "pipe", stderr: "pipe",
     });
     [bridge] = await connection as [Socket];
@@ -39,7 +39,9 @@ test("the intended Claude session observes the pushed question and answers with 
     expect(initialized.result.capabilities.experimental).toEqual({ "claude/channel": {} });
     // No file is named: nothing provisions one in the person's own profile.
     const instructions: string = initialized.result.instructions;
-    expect(instructions).toBe(ASK_AI_CHANNEL_INSTRUCTIONS);
+    expect(instructions).toBe(askAIChannelInstructions("/srv/ab/docs"));
+    // The installed docs, named where the session can read them.
+    expect(instructions).toContain("The AgentBus documentation is installed at /srv/ab/docs: /srv/ab/docs/user/ask-ai.md is the Ask AI guide");
     // Person mode: the person's own view, through the admin MCP or the CLI
     // stripped of the session agent's identity; never the old refusal.
     const admin = instructions.indexOf("For all bus work, use the agent-bus-ask-ai-admin MCP tools (the admin MCP) when this session has them.");

@@ -503,7 +503,7 @@ ${COPYRIGHT}`);
     // the installed face path; neither belongs in persistent plugin metadata.
     faceEnv.AGENT_BUS_SESSION_FILE = envFile;
     faceEnv.AGENT_BUS_MCP_ENTRY = face;
-    if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir));
+    if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir, askCLI));
     ensureClaudePlugin(binary, cleanEnv);
     const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
     const askRules = askAI ? ["--disallowedTools", askAIClaudeDenied().join(","), ...(adminToken ? ["--mcp-config", askAIClaudeAdminConfig()] : [])] : [];
