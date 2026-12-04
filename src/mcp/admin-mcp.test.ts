@@ -537,3 +537,47 @@ test("each change both faces offer reaches the same operation with the same body
     }
   }
 });
+
+// The Mac's admin MCP job (MACP1 slice 3) reaches the daemon on the shared
+// socket and holds no token of its own: a probe with none is refused before
+// the daemon is asked anything, and a caller reaches it as that caller alone,
+// even when the face's own environment carries a token.
+test("on a shared socket, a tokenless probe is 401 and a caller gets only their own authority", async () => {
+  const base = resolve(import.meta.dir, "../../tmp");
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, "admin-mcp-unix-"));
+  const path = join(dir, "bus.sock");
+  const asked: (string | null)[] = [];
+  const daemon = Bun.serve({
+    unix: path,
+    fetch(req) {
+      const token = req.headers.get("x-agent-bus-token");
+      asked.push(token);
+      const who = token ? PEOPLE[token] : undefined;
+      if (!who) return Response.json({ error: "no token" }, { status: 401 });
+      return Response.json({ you: who });
+    },
+  });
+  const own = process.env.AGENT_BUS_TOKEN;
+  process.env.AGENT_BUS_TOKEN = "face-token";
+  try {
+    const mac = makeAdminHandler(new Daemon(path), bound);
+    const ask = (token?: string) => mac(new Request(ORIGIN + PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", host: `${bound.hostname}:${bound.port}`, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    }));
+    const probe = await ask();
+    expect(probe.status).toBe(401);
+    expect(probe.headers.get("www-authenticate")).toBe("Bearer");
+    expect(asked).toEqual([]);
+    expect((await ask("alice-token")).status).toBe(200);
+    expect(asked).toEqual(["alice-token"]);
+    expect((await ask("wrong-token")).status).toBe(401);
+    expect(asked).toEqual(["alice-token", "wrong-token"]);
+  } finally {
+    if (own === undefined) delete process.env.AGENT_BUS_TOKEN; else process.env.AGENT_BUS_TOKEN = own;
+    daemon.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
