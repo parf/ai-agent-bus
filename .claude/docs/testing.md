@@ -21,14 +21,14 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - Fast checks use explicit essential-operation allowlists in that map; they can overlap normal.
 - A fast candidate over 15 seconds fails with a report and must be narrowed, never given a bigger budget.
 - Normal retains its regression and security checks; slow-set moves require proving the same production mutant fails a faster normal check.
-- Documentation-only changes need path/anchor and scope/status checks (`src/check-links.py` reads every link in the changed files and every link, in any file, to a path the change moved or deleted), without a version bump or runtime gate solely for prose.
+- Documentation-only changes run `src/check-links.py` without a version bump or runtime gate. It checks links in changed Markdown and inbound links to moved or deleted paths and removed anchors.
 
 ## Selection
 
-- Selection uses the worktree diff against main, including staged and untracked files. In the main checkout on main this is the uncommitted pre-commit diff; a clean or ignored-only tree prints "nothing changed: all fast".
+- Selection uses the worktree diff against main, including staged and untracked files. A Markdown-only diff runs the link check without selecting any shards. An empty diff runs no checks. Explicit shard or subsystem overrides still select their checks.
 - It uses the path letters in [the subsystem map](../../Plans/subsystems.md), and reverse dependencies in `src/smoke-map.json`.
 - Shared test/build dependencies or unmapped paths promote every subsystem to the requested set.
-- It always ignores `src/internal/version/VERSION`, `src/agents/VERSION`, `src/agents/CHANGELOG.md` and root `CHANGELOG.*.md`, whether generated or manual.
+- Version stamps and the deploy changelogs do not select runtime shards.
 - The output names the set and reason for each subsystem.
 
 ### Agent shards

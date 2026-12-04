@@ -31,6 +31,13 @@ mkdir -p "$d/src/clients" "$d/src/agents" "$d/bin"
 cp ./smoke.sh ./smoke-options.sh "$d/src/"
 : >"$d/src/clients/cargo-target.sh"
 printf '%s\n' 'echo reached-port >>"$PROBE_MARKER"; exit 77' >"$d/src/smoke-port.sh"
+cat >"$d/src/smoke-select.py" <<'SELECT'
+import pathlib,re,sys
+out=pathlib.Path(sys.argv[sys.argv.index('--out')+1])
+source=pathlib.Path('smoke.sh').read_text()
+names=re.search(r'SHARDS=\((.*?)\)',source,re.S)[1].split()
+out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)]))
+SELECT
 cat >"$d/bin/agent-bus" <<'STUB'
 #!/bin/bash
 case $1 in
@@ -114,13 +121,6 @@ smoke_port() {
   PORT=10000
 }
 PORT
-cat >"$d/src/smoke-select.py" <<'SELECT'
-import pathlib,re,sys
-out=pathlib.Path(sys.argv[sys.argv.index('--out')+1])
-source=pathlib.Path('smoke.sh').read_text()
-names=re.search(r'SHARDS=\((.*?)\)',source,re.S)[1].split()
-out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)]))
-SELECT
 cat >"$d/src/build.sh" <<'BUILD'
 #!/bin/bash
 cp ../bin/agent-bus ../bin/agent-busd "$1/"

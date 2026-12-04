@@ -26,16 +26,30 @@ set -u
 # of long polling may explicitly override the default with their own deadline.
 curl() { command curl --connect-timeout 1 --max-time 5 "$@"; }
 cd "$(dirname "$0")"
+# Modes are parsed separately so their contract is checked without a build.
+source ./smoke-options.sh
+smoke_options "$@" || exit $?
+smoke_require_gate_lock || exit $?
+declare -A LEVELS
+load_plan() { while IFS=$'\t' read -r check level; do LEVELS[$check]=$level; done <"$SMOKE_PLAN"; }
+if [ -z "$SHARD" ]; then
+  B=$(mktemp -d) || exit 1
+  trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$B"' EXIT
+  trap 'exit 130' INT TERM
+  export SMOKE_PLAN=$B/plan
+  python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2
+  load_plan
+  case "${LEVELS[@action]:-}" in
+    links) python3 -B ./check-links.py; exit $? ;;
+    empty) exit 0 ;;
+  esac
+fi
 SELF=$PWD/$(basename "$0")
 source "$PWD/clients/cargo-target.sh"
 # Cap Go's fan-out: left alone, vet, build and `go test -race` each use every core (-p and GOMAXPROCS are the core
 # count), and the test binaries the same. Overridable; inherited by the build, the shards and the fixture builds.
 export GOMAXPROCS=${SMOKE_GO_PROCS:-${GOMAXPROCS:-$(( $(nproc) / 4 > 0 ? $(nproc) / 4 : 1 ))}}
 case " ${GOFLAGS:-} " in *" -p="*) ;; *) export GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=${SMOKE_GO_P:-4}" ;; esac   # once: the driver, the re-exec and each shard all pass here
-# Modes are parsed separately so their contract is checked without a build.
-source ./smoke-options.sh
-smoke_options "$@" || exit $?
-smoke_require_gate_lock || exit $?
 # An optional CPU ceiling over the whole run: SMOKE_CPU_PERCENT defaults to 0 (off). A nonzero value re-runs the driver
 # inside a user scope with CPUQuota, shared by its shards. Marked children, a hand-run shard and a run that is already
 # capped do not wrap again. Without systemd-run, or if the
@@ -70,8 +84,6 @@ fi
 for v in $(env | sed -n 's/^\(AGENT_BUS_[A-Z_]*\)=.*/\1/p'); do
   case $v in AGENT_BUS_ROLE|AGENT_BUS_FDS) ;; *) unset "$v" ;; esac
 done
-declare -A LEVELS
-load_plan() { while IFS=$'\t' read -r check level; do LEVELS[$check]=$level; done <"$SMOKE_PLAN"; }
 level() { echo "${LEVELS[${CURRENT_CHECK:-${SHARD:-driver}}]:-normal}"; }
 # Fast membership is an explicit command allowlist in smoke-map.json.
 normal() { [[ "$(level)" = normal || "$(level)" = slow ]]; }
@@ -127,12 +139,6 @@ if [ -z "$SHARD" ]; then
   # SHARDS order, whole and prefixed, and the counts summed. A shard that
   # ended without a result — a fixture `exit 1`, a crash, the bound below —
   # is a failure of its own, so no shard can go missing behind green ones.
-  B=$(mktemp -d)
-  trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$B"' EXIT
-  trap 'exit 130' INT TERM
-  export SMOKE_PLAN=$B/plan
-  python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2
-  load_plan
   # Flaky checks quarantined in smoke-map.json (J120): fast and normal skip them, slow runs them.
   : >"$B/quarantine"
   if [ "$MODE" != slow ]; then

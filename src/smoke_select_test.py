@@ -1,9 +1,12 @@
 """The selection contract, without building or running any runtime fixture."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location('select_checks', Path(__file__).with_name('smoke-select.py'))
@@ -127,9 +130,8 @@ class Selection(unittest.TestCase):
                       ['src/agents/VERSION'], ['src/agents/CHANGELOG.md'],
                       ['src/agents/telegram/CHANGELOG.md'], ['src/agents/standalone/git/CHANGELOG.md']):
             p = self.plan(paths)
-            self.assertEqual(p['fallback'], 'nothing changed: all fast')
-            self.assertEqual(set(p['modes'].values()), {'fast'})
-            self.assertEqual(set(p['checks'].values()), {'fast','skip'})
+            self.assertEqual(p['action'], 'links' if paths[0].endswith('.md') else 'empty')
+            self.assertEqual(set(p['checks'].values()), {'skip'})
         p = self.plan(['CHANGELOG.0.9.md', 'src/agents/telegram/config.ts'])
         self.assertEqual(p['checks']['agent_slack'], 'skip')
         self.assertEqual(p['checks']['agent_telegram'], 'normal')
@@ -137,7 +139,7 @@ class Selection(unittest.TestCase):
         p = self.plan(['src/agents/telegram/CHANGELOG.md', 'src/agents/telegram/config.ts'])
         self.assertEqual((p['checks']['agent_telegram'], p['checks']['agent_slack']), ('normal', 'skip'))
         p = self.plan(['src/agents/telegram/docs/CHANGELOG.md'])
-        self.assertNotEqual(p['fallback'], 'nothing changed: all fast')
+        self.assertEqual(p['action'], 'links')
 
     def test_container_image_is_its_own_subsystem(self):
         # The image is release packaging; outside the release run a container
@@ -191,10 +193,11 @@ class Selection(unittest.TestCase):
         }
         for letter, path in cases.items():
             with self.subTest(letter=letter, path=path):
-                p = self.plan([path])
+                paths = [path, 'src/web/server.ts'] if path.endswith('.md') else [path]
+                p = self.plan(paths)
                 self.assertEqual(p['checks']['agent_guide'], 'normal')
                 self.assertEqual(p['reasons'][letter], 'changed: ' + path)
-                fast = self.plan([path], 'fast')
+                fast = self.plan(paths, 'fast')
                 self.assertEqual(fast['checks']['agent_guide'], 'fast')
         # Unrelated code of another face leaves it at fast, and fast is only the bash time service.
         p = self.plan(['src/clients/go/bus.go'])
@@ -206,7 +209,8 @@ class Selection(unittest.TestCase):
     def test_shared_or_unknown_fails_closed(self):
         # The subsystem table is the selector's own input, so a change to it can move any selection.
         for path in ['src/smoke.sh', 'src/go.mod', 'src/web/bun.lock', 'new-unknown-file', 'Plans/subsystems.md']:
-            p = self.plan([path])
+            paths = [path, 'src/web/server.ts'] if path.endswith('.md') else [path]
+            p = self.plan(paths)
             config = json.loads((ROOT/'src/smoke-map.json').read_text())
             self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']), path)
 
@@ -233,8 +237,8 @@ class Selection(unittest.TestCase):
             (repo/'Plans/R1.0-Release/TODO.md').write_text('docs only\n')
             self.assertEqual(selector.changed(repo), ['Plans/R1.0-Release/TODO.md'])
             p = selector.plan(ROOT, 'normal', paths=selector.changed(repo))
-            self.assertEqual({c for c, m in p['modes'].items() if m == 'normal'}, {'O'})
-            self.assertEqual({c for c, l in p['checks'].items() if l == 'normal'}, set())
+            self.assertEqual(p['action'], 'links')
+            self.assertEqual(set(p['checks'].values()), {'skip'})
         finally:
             shutil.rmtree(repo, ignore_errors=True)
 
@@ -247,10 +251,54 @@ class Selection(unittest.TestCase):
         for target in ['Z', 'L,I,', '--normal', 'L L']:
             with self.assertRaises(ValueError): self.plan([], targets=target)
 
-    def test_docs_and_clean_tree_do_not_get_empty_green(self):
-        for paths in [[], ['docs/00-overview.md'], ['Plans/R1.0-Release/TODO.md']]:
-            p = self.plan(paths, 'fast')
-            self.assertTrue(any(level != 'skip' for level in p['checks'].values()))
+    def test_docs_and_empty_diffs_select_no_shards(self):
+        for paths, action in [([], 'empty'), (['docs/00-overview.md'], 'links'),
+                              (['Plans/R1.0-Release/TODO.md', 'src/INSTALL.md'], 'links')]:
+            with self.subTest(paths=paths):
+                plan = self.plan(paths, 'fast')
+                self.assertEqual(set(plan['checks'].values()), {'skip'})
+                self.assertEqual(plan['action'], action)
+
+    def test_mixed_changes_keep_the_code_shards(self):
+        plan = self.plan(['Plans/R1.1/TODO.md', 'src/web/server.ts'], 'fast')
+        self.assertEqual(plan['action'], 'checks')
+        self.assertEqual(plan['checks']['web_ts'], 'fast')
+        self.assertEqual(plan['checks']['agent_telegram'], 'skip')
+
+    def test_docs_and_empty_driver_do_no_shard_work(self):
+        (ROOT/'tmp').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as scratch:
+            repo = Path(scratch)/'repo'
+            for name in ('src/smoke.sh', 'src/smoke-options.sh', 'src/smoke-select.py',
+                         'src/smoke-map.json', 'src/check-links.py', 'Plans/subsystems.md'):
+                dest = repo/name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT/name, dest)
+            cargo = repo/'src/clients/cargo-target.sh'
+            cargo.parent.mkdir()
+            cargo.write_text('echo "unexpected smoke setup"; exit 76\n')
+            page = repo/'Plans/page with spaces.md'
+            page.write_text('# Page\n')
+            def git(*args):
+                subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', *args],
+                               cwd=repo, check=True, capture_output=True, timeout=5)
+            git('init', '-q', '-b', 'main')
+            git('add', '.')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'base')
+            def run():
+                return subprocess.run(['bash', 'src/smoke.sh', '--fast'], cwd=repo,
+                                      env=dict(os.environ, TMPDIR=scratch), capture_output=True, text=True, timeout=5)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('  nothing changed: no checks', result.stdout.splitlines())
+            page.write_text('[missing](missing.md)\n')
+            result = run()
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('  fallback: no executable checks for changed paths: all fast', result.stdout.splitlines())
+            self.assertIn('Plans/page with spaces.md:1: missing.md -> no such file', result.stdout)
+            git('mv', 'src/clients/cargo-target.sh', 'Plans/old-script.md')
+            self.assertIn('src/clients/cargo-target.sh', selector.changed(repo))
+            self.assertEqual(selector.plan(repo, 'fast')['action'], 'checks')
 
     def test_fast_uses_only_explicit_allowlists_and_normal_keeps_regressions(self):
         import json
@@ -285,15 +333,15 @@ class Selection(unittest.TestCase):
         self.assertIn('TestAskAIWebFaceOnTheRunnerInbox', shard.group(1))
 
     def test_daemon_api_doc_selects_the_go_route_contract(self):
-        # api/route_contract_test.go reads docs/09-daemon-api.md; an edit there ran no Go test (J111).
-        p = self.plan(['docs/09-daemon-api.md'])
-        self.assertEqual(self.plan(['docs/09-daemon-api.md'], 'fast')['fallback'], '')
+        # In a mixed diff, the API page still selects the route contract (J111).
+        paths = ['docs/09-daemon-api.md', 'src/web/server.ts']
+        p = self.plan(paths)
+        self.assertEqual(self.plan(paths, 'fast')['fallback'], '')
         self.assertEqual(p['reasons']['E'], 'changed: docs/09-daemon-api.md')
         self.assertEqual(p['checks']['go_unit'], 'normal')
 
-    # A test or tool that reads a Markdown file is a check of that file, so a change to the
-    # page must run the reader's own subsystem at normal. The docs checks are the exception:
-    # #ab-gate runs them for a Markdown-only landing, and go_checks' fast list in every other.
+    # In a mixed diff, a page read by code selects its reader's normal subsystem.
+    # The docs checks already run through the fast Go allowlist.
     DOCS_CHECK_READERS = {
         'src/check-links.py', 'src/check-markers.py',
         'src/agents/agent_docs_test.py', 'src/agents/docs_order_test.py',
@@ -330,7 +378,7 @@ class Selection(unittest.TestCase):
                             found.add((name, path))
         return found
 
-    def test_every_markdown_read_by_code_runs_its_reader(self):
+    def test_every_markdown_read_by_code_runs_its_reader_in_a_mixed_diff(self):
         import json
         found = self.markdown_literals()
         self.assertIn(('src/internal/api/route_contract_test.go', 'docs/09-daemon-api.md'), found)
@@ -340,7 +388,7 @@ class Selection(unittest.TestCase):
         rows = selector.prefixes(ROOT)
         def runs_reader(name, path):
             letter = next((letter for prefix, letter in rows if name.startswith(prefix)), None)
-            modes = self.plan([path])['modes']
+            modes = self.plan([path, 'src/web/server.ts'])['modes']
             return all(m == 'normal' for m in modes.values()) if letter is None else modes[letter] == 'normal'
         self.assertTrue(runs_reader('src/internal/api/route_contract_test.go', 'docs/09-daemon-api.md'))
         self.assertFalse(runs_reader('src/internal/api/route_contract_test.go', 'docs/glossary.md'))

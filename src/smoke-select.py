@@ -8,6 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
 ALL = 'ABCDEFGHIJKLMNOPQ'
+NO_EXECUTABLE_CHECKS = 'no executable checks for changed paths: all fast'
 
 
 def prefixes(root):
@@ -27,10 +28,13 @@ def ignored(path):
 
 def changed(root):
     def git(*args):
-        return subprocess.check_output(['git', '-C', str(root), *args], stderr=subprocess.DEVNULL).decode().splitlines()
+        return subprocess.check_output(['git', '-C', str(root), *args], stderr=subprocess.DEVNULL)
     try:
         git('rev-parse', '--verify', 'main')
-        return sorted(set(git('diff', '--name-only', 'main...HEAD') + git('diff', '--name-only', 'HEAD') + git('ls-files', '--others', '--exclude-standard')))
+        names = (git('diff', '--name-only', '--no-renames', '-z', 'main...HEAD')
+                 + git('diff', '--name-only', '--no-renames', '-z', 'HEAD')
+                 + git('ls-files', '--others', '--exclude-standard', '-z'))
+        return sorted({name.decode(errors='surrogateescape') for name in names.split(b'\0') if name})
     except subprocess.CalledProcessError:
         return None
 
@@ -38,6 +42,15 @@ def changed(root):
 def plan(root, mode, targets='', paths=None):
     config = json.loads((root/'src/smoke-map.json').read_text())
     paths = changed(root) if paths is None else paths
+    if not targets and paths is not None:
+        docs_only = bool(paths) and all(path.endswith('.md') and not (root/path).is_symlink()
+                                        and (not (root/path).exists() or (root/path).is_file()) for path in paths)
+        if docs_only or all(ignored(path) for path in paths):
+            # The live gate still recognizes this exact docs-only line.
+            return {'action': 'links' if docs_only else 'empty', 'paths': paths,
+                    'fallback': NO_EXECUTABLE_CHECKS if docs_only else '',
+                    'modes': {}, 'reasons': {}, 'checks': dict.fromkeys(config['checks'], 'skip'),
+                    'agents_only': False}
     paths = None if paths is None else [p for p in paths if not ignored(p)]
     rows = prefixes(root)
     direct, why, fallback = {}, {}, ''
@@ -49,10 +62,6 @@ def plan(root, mode, targets='', paths=None):
         why = {c: 'explicit override' for c in letters}
     elif paths is None:
         fallback = 'missing main diff base'
-    elif not paths:
-        fallback = 'nothing changed: all fast'
-        direct = {c: [] for c in ALL}
-        why = {c: fallback for c in ALL}
     else:
         for path in paths:
             if path.startswith('src/smoke') or path == 'src/agents/test-pool.py' or path.endswith(('/go.mod', '/go.sum', '/bun.lock', '/package-lock.json', '/Cargo.lock')) or path in ('go.mod', 'go.sum', 'Plans/subsystems.md'):
@@ -66,7 +75,7 @@ def plan(root, mode, targets='', paths=None):
             why[letter] = 'changed: '+', '.join(direct[letter])
     promoted = set(direct)
     broad = set(direct) if targets else set()
-    if fallback and not fallback.startswith('nothing changed'):
+    if fallback:
         promoted, broad = set(ALL), set(ALL)
         why = {c: fallback for c in ALL}
     # A shared helper outside a platform prefix affects every check of its letter.
@@ -87,7 +96,7 @@ def plan(root, mode, targets='', paths=None):
     # only the checks that own a changed path, never the daemon's or another
     # agent's (.claude/docs/testing.md#agent-shards).
     agents_only = not targets and not fallback and 'L' in direct and set(direct) <= set('LNOP')
-    modes = {c: mode if c in promoted and not fallback.startswith('nothing changed') else 'fast' for c in ALL}
+    modes = {c: mode if c in promoted else 'fast' for c in ALL}
     levels = {}
     for check, row in config['checks'].items():
         active = []
@@ -97,9 +106,9 @@ def plan(root, mode, targets='', paths=None):
             if 'paths' not in row or tag in broad or targets or any(p.startswith(prefix) for p in direct.get(tag, []) for prefix in row['paths']):
                 active.append(modes[tag])
         levels[check] = max(active, key=lambda x: ('fast','normal','slow').index(x)) if active else ('skip' if mode == 'fast' or agents_only else 'fast')
-    # Prose-only changes still get a non-empty conservative fast run.
+    # A non-docs path with no owning check still gets conservative coverage.
     if all(value == 'skip' for value in levels.values()):
-        fallback = 'no executable checks for changed paths: all fast'
+        fallback = NO_EXECUTABLE_CHECKS
         levels = {name: 'fast' for name in levels}
     # A fast set is an explicit essential-operation allowlist, never the
     # entire normal suite with its race detector removed.
@@ -116,7 +125,7 @@ def plan(root, mode, targets='', paths=None):
         for check in config.get('release', {}):
             if levels[check] != 'skip':
                 levels[check] = 'fast' if check in config['fast'] else 'skip'
-    return {'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels, 'agents_only': agents_only}
+    return {'action': 'checks', 'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels, 'agents_only': agents_only}
 
 
 if __name__ == '__main__':
@@ -129,10 +138,17 @@ if __name__ == '__main__':
         result = plan(ROOT,args.mode,args.targets)
     except ValueError as error:
         parser.error(str(error))
-    Path(args.out).write_text(''.join(f'{name}\t{level}\n' for name,level in result['checks'].items()))
+    rows = ''.join(f'{name}\t{level}\n' for name, level in result['checks'].items())
+    if result['action'] != 'checks':
+        rows += f"@action\t{result['action']}\n"
+    Path(args.out).write_text(rows)
     print(f'SELECTION {args.mode.upper()}')
     if result['fallback']:
         print('  fallback: '+result['fallback'])
+    if result['action'] == 'links':
+        print('  Markdown only: check-links, no smoke shards')
+    elif result['action'] == 'empty':
+        print('  nothing changed: no checks')
     if result['agents_only']:
         print('  agent pack only: checks that own no changed path are skipped')
     for letter,level in result['modes'].items():
