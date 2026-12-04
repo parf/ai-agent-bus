@@ -34,5 +34,5 @@
 - **What:** `setup --upgrade` on macOS, moving an installed immutable bundle to a newer one. Today setup refuses another bundle while `current` points at the installed one, and refuses `--upgrade` on darwin, so a Mac moves only by remove and reinstall.
 - **Deferred:** [Q460](QUESTIONS.md#Q460) (2026-12-04): the S5 Part B rerun needs the Mac on a newer bundle; the owner chooses between a reinstall and this task first.
 - **Acceptance:** setup swaps `current` atomically, and the old release is kept until the new one is verified, so a reboot at any point leaves a working release. Until then a Mac reinstall has a window with no `current` (J190 rev 20).
-- **Design:** [Mac setup upgrade](macos.md#mac-setup-upgrade), with one open choice ([Q464](QUESTIONS.md#Q464)).
-- **To start it:** the owner approves the scope. Setup code is a ⚠️ area: two readers and a mutant.
+- **Design:** [Mac setup upgrade](macos.md#mac-setup-upgrade). Its one choice is settled: an older bundle is refused on both platforms ([RD231](DECISIONS.md#recorded-decisions)); Linux refuses it already.
+- **Started:** the owner approved the scope on 2026-12-04. Setup code is a ⚠️ area: two readers and a mutant.

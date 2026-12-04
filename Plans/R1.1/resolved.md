@@ -129,3 +129,14 @@ The linked rules are in [decisions](DECISIONS.md#recorded-decisions).
   - ( ) The session shows the CLI command for the person to run and runs none itself 🌟
   - (x) Where the session is unconfined, on macOS, it also runs the CLI ⭐
   > 💡👾 Show the command: then every change, on every platform, passes through the S3.1 click or the person's own hand.
+
+<a id="Q464"></a>
+
+- ✅ Q464 Whether `setup --upgrade` refuses a bundle older than the installed one
+  - Context: Linux `--upgrade` refuses only the same release today, so an older bundle is selected like a newer one. The older daemon then opens a database the newer one has written; the design read found no daemon check that refuses such a database. The [Mac upgrade design](macos.md#mac-setup-upgrade) needs the rule before its refusal table is final
+  - Settled by: the owner
+  - (x) Refuse an older version on macOS and Linux alike; the way back is the rollback, which restores the state that release wrote 🌟
+  - ( ) Refuse it on macOS only, and leave Linux as it is
+  - ( ) Accept it on both, as Linux does today
+  > 💡👾 Refuse on both: one rule for one flag, and an older daemon on newer state is the case the rollback snapshot exists to avoid. It changes Linux behaviour, which is why the owner settles it.
+  > 💬 👤parf (2026-12-04, in this file) checked: refuse an older version on macOS and Linux alike

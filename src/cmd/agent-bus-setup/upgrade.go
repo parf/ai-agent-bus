@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -37,7 +38,7 @@ func upgradeBundle(b checkedBundle) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	oldID, old, unit, addr, err := upgradePreflight(unitPath)
+	oldID, old, unit, addr, err := upgradePreflight(unitPath, b.releaseID)
 	if err != nil {
 		return err
 	}
@@ -193,10 +194,15 @@ func recoverUpgrade(unitFile string) error {
 	return nil
 }
 
-func upgradePreflight(unitFile string) (string, checkedBundle, []byte, string, error) {
+// upgradePreflight checks, before any effect, that the installed release can
+// be upgraded to the incoming one and rolled back to.
+func upgradePreflight(unitFile, incoming string) (string, checkedBundle, []byte, string, error) {
 	oldID, err := currentReleaseID()
 	if err != nil {
 		return "", checkedBundle{}, nil, "", fmt.Errorf("read current release: %w", err)
+	}
+	if err := refuseOlderRelease(oldID, incoming); err != nil {
+		return "", checkedBundle{}, nil, "", err
 	}
 	old, err := validateRollbackRelease(oldID)
 	if err != nil {
@@ -221,6 +227,48 @@ func upgradePreflight(unitFile string) (string, checkedBundle, []byte, string, e
 		return "", checkedBundle{}, nil, "", fmt.Errorf("refusing upgrade: agent-busd is not active: %w", err)
 	}
 	return oldID, old, unit, addr, nil
+}
+
+// refuseOlderRelease refuses an upgrade to a version below the installed one:
+// the older daemon would open state the newer one has written. The way back
+// is the rollback, which restores the state its release wrote. The same
+// version from another build is another release, and is not refused here.
+func refuseOlderRelease(installed, incoming string) error {
+	have, err := versionNumbers(releaseVersion(installed))
+	if err != nil {
+		return fmt.Errorf("refusing upgrade: installed release %s: %w", installed, err)
+	}
+	want, err := versionNumbers(releaseVersion(incoming))
+	if err != nil {
+		return fmt.Errorf("refusing upgrade: this bundle %s: %w", incoming, err)
+	}
+	for i := range have {
+		if want[i] != have[i] {
+			if want[i] < have[i] {
+				return fmt.Errorf("refusing upgrade: this bundle is %s, older than the installed %s; --upgrade never moves a node back",
+					releaseVersion(incoming), releaseVersion(installed))
+			}
+			break
+		}
+	}
+	return nil
+}
+
+// versionNumbers reads MAJOR.MINOR.PATCH, the only form a release carries.
+func versionNumbers(v string) ([3]uint64, error) {
+	var n [3]uint64
+	parts := strings.Split(v, ".")
+	if len(parts) != len(n) {
+		return n, fmt.Errorf("version %q is not MAJOR.MINOR.PATCH", v)
+	}
+	for i, p := range parts {
+		x, err := strconv.ParseUint(p, 10, 32)
+		if err != nil || strconv.FormatUint(x, 10) != p {
+			return n, fmt.Errorf("version %q is not MAJOR.MINOR.PATCH", v)
+		}
+		n[i] = x
+	}
+	return n, nil
 }
 
 func rollbackUpgrade(j upgradeJournal, addr string, cause error) error {

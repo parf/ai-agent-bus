@@ -351,7 +351,7 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 			unit := []byte(unitFor(filepath.Join(root, "current", "agent-busd"), "127.0.0.1:7777", "owner@h", nil, ""))
 			write(unitFile, unit)
 
-			oldID, _, _, _, err := upgradePreflight(unitFile)
+			oldID, _, _, _, err := upgradePreflight(unitFile, "1.0.56-next")
 			if tc.want == "" {
 				if err != nil || oldID != id {
 					t.Fatalf("preflight for older inventory: id=%q err=%v", oldID, err)
@@ -393,5 +393,70 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 				t.Fatalf("recovery selected %q, want %q: %v", selected, wantSelected, err)
 			}
 		})
+	}
+}
+
+// Q464: --upgrade never moves a node to an older version, whose daemon would
+// open state the newer one wrote. Versions compare as numbers, the same
+// version from another build is another release, and the refusal comes before
+// any service command.
+func TestUpgradeRefusesAnOlderBundleBeforeAnyEffect(t *testing.T) {
+	const installed = "1.0.55"
+	root, _ := withInstallPaths(t)
+	old := fixtureBundleInventory(t, installed, "installed", []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner",
+		"agent-bus-setup", "agent-bus-token", "agent-bus-ts", "internal/version/VERSION"})
+	manifest, err := os.ReadFile(filepath.Join(old, "MANIFEST.sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := installed + "-" + bytesSHA256(manifest)
+	if err := os.MkdirAll(filepath.Join(root, "releases"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old, filepath.Join(root, "releases", id)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := selectBundle(id); err != nil {
+		t.Fatal(err)
+	}
+	tools := t.TempDir()
+	calls := filepath.Join(tools, "calls")
+	t.Setenv("PATH", tools)
+	if err := os.WriteFile(filepath.Join(tools, "systemctl"), []byte("#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unitFile := filepath.Join(tools, "agent-busd.service")
+	if err := os.WriteFile(unitFile, []byte(unitFor(filepath.Join(root, "current", "agent-busd"), "127.0.0.1:7777", "owner@h", nil, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ incoming, refusal string }{
+		{"1.0.54-aaaa", "older than the installed 1.0.55"},
+		{"1.0.9-aaaa", "older than the installed 1.0.55"}, // numbers, not text
+		{"0.9.99-aaaa", "older than the installed 1.0.55"},
+		{"1.0-aaaa", "not MAJOR.MINOR.PATCH"},
+		{"1.0.055-aaaa", "not MAJOR.MINOR.PATCH"},
+		{"1.0.55-anotherbuild", ""},
+		{"1.0.56-aaaa", ""},
+		{"1.0.100-aaaa", ""}, // numbers, not text
+		{"1.1.0-aaaa", ""},
+		{"2.0.0-aaaa", ""},
+	} {
+		_ = os.Remove(calls)
+		oldID, _, _, _, err := upgradePreflight(unitFile, tc.incoming)
+		if tc.refusal == "" {
+			if err != nil || oldID != id {
+				t.Errorf("%s over %s: refused: %v", tc.incoming, installed, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+			t.Errorf("%s over %s: got %v, want a refusal with %q", tc.incoming, installed, err, tc.refusal)
+		}
+		if _, err := os.Stat(calls); !os.IsNotExist(err) {
+			t.Errorf("%s: the refusal reached systemctl", tc.incoming)
+		}
+		if got, err := currentReleaseID(); err != nil || got != id {
+			t.Errorf("%s: the refusal changed current to %q: %v", tc.incoming, got, err)
+		}
 	}
 }

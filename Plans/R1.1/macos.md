@@ -1,7 +1,7 @@
 # macOS sandbox
 
 📌 **TL;DR:** MAC.3 moved from R1 to R1.1 on 2026-11-01 (Q299); it remains deferred until the owner asks.
-`setup --upgrade` on macOS is designed [below](#mac-setup-upgrade) and waits for the owner to approve its scope.
+`setup --upgrade` on macOS is designed [below](#mac-setup-upgrade); the owner approved its scope on 2026-12-04.
 
 ## MAC.3 sandbox
 
@@ -19,7 +19,7 @@ See [MACP1 web panel](#macp1-web-panel).
 
 ## Mac setup upgrade
 
-A design note for `setup --upgrade` and `--recover` on macOS. No code until the owner approves the scope ([future](FUTURE.md#mac-setup-upgrade)); one choice is open ([Q464](QUESTIONS.md#Q464)).
+A design note for `setup --upgrade` and `--recover` on macOS. The owner approved the scope on 2026-12-04 and settled its one choice ([RD231](DECISIONS.md#recorded-decisions)); the build is tracked in [future](FUTURE.md#mac-setup-upgrade).
 
 ### Why
 
@@ -92,7 +92,7 @@ Each refusal comes before the daemon stops, and names the next step.
 | No `current`, or one that is not a relative link into the releases directory | not an installed bundle; run setup without `--upgrade` |
 | `current` names a release that fails its manifest check | the old release is not a valid rollback target |
 | The same release | already current; run setup without `--upgrade` to repair |
-| An older version | open: [Q464](QUESTIONS.md#Q464) |
+| An older version | `--upgrade` never moves a node back; the way back is the rollback ([RD231](DECISIONS.md#recorded-decisions)). Linux refuses it the same way |
 | A journal is present | an upgrade was interrupted; run `--recover` |
 | The job file is missing, or does not start `current/agent-busd` (a node set up with `--exec`) | not a managed installation |
 | The daemon job is not loaded or not running | start the node first; an upgrade needs a serving daemon to verify against |
