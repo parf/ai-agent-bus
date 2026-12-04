@@ -280,6 +280,43 @@ func askAILookPath(files fakeDirs, links map[string]string) func(string) (string
 	}
 }
 
+// OpenCode's installer puts it in ~/.opencode/bin, which the runner's PATH
+// lacks: it is found there, before PATH, and checked like any program.
+func TestAskAIFindsOpenCodeInItsOwnInstallDirectory(t *testing.T) {
+	const me = 1000
+	exe := fs.FileMode(0o755)
+	files, links := askAILaunchTree(me)
+	files["/home/alice/.opencode"] = struct {
+		owner int
+		mode  fs.FileMode
+	}{me, fs.ModeDir | 0o755}
+	files["/home/alice/.opencode/bin"] = struct {
+		owner int
+		mode  fs.FileMode
+	}{me, fs.ModeDir | 0o755}
+	files["/home/alice/.opencode/bin/opencode"] = struct {
+		owner int
+		mode  fs.FileMode
+	}{me, exe}
+	got, err := askAILaunchFor("/opt/agent-bus/bin/agent-bus-runner", "opencode", "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat, nativeHead)
+	if err != nil || got.runtime != "/home/alice/.opencode/bin/opencode" {
+		t.Fatalf("got %q, %v; want ~/.opencode/bin/opencode ahead of the PATH one", got.runtime, err)
+	}
+	// The same trust check: a directory others can change refuses it.
+	files["/home/alice/.opencode/bin"] = struct {
+		owner int
+		mode  fs.FileMode
+	}{me, fs.ModeDir | 0o777}
+	if _, err := askAILaunchFor("/opt/agent-bus/bin/agent-bus-runner", "opencode", "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat, nativeHead); err == nil ||
+		!strings.Contains(err.Error(), "Ask AI refuses OpenCode: /home/alice/.opencode/bin is writable by group or others") {
+		t.Fatalf("got %v; want the writable-directory refusal", err)
+	}
+	// Only OpenCode is looked for there.
+	if slices.Contains(askAIRuntimeCandidates("codex", "/home/alice"), "/home/alice/.opencode/bin/codex") {
+		t.Fatal("codex is looked for in OpenCode's directory")
+	}
+}
+
 func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *testing.T) {
 	const me = 1000
 	files, links := askAILaunchTree(me)
