@@ -92,7 +92,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 Claude Code, unless `AGENT_BUS_ASK_AI_RUNTIME` on your user-account runner says `codex` or `opencode`.
 
 - The runner takes the CLI from `~/.local/bin`, OpenCode also from its installer's `~/.opencode/bin`, then from its own `PATH`.
-- Everything above describes Claude Code. A Codex or OpenCode session runs as you too, but has no admin MCP and no bus tools: it answers from the page and what you tell it, and gives you `agent-bus` commands to run yourself. It holds no bus name, so no agent can message it.
+- Everything above describes Claude Code. A Codex or OpenCode session runs as you too and runs `agent-bus` as you, never as its own agent, but has no admin MCP and no bus MCP. It holds no bus name, so no agent can message it.
 - Its rules, including the confirmation before a destructive step, are instructions only: Codex and OpenCode take none of Claude Code's permission rules.
 - Claude Code talks to Ask AI through the bus [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
 

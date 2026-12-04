@@ -857,18 +857,22 @@ test("Ask AI names the installed docs beside the runner's CLI, or the published 
   for (const unsafe of [undefined, "", "docs", "/srv/../etc"]) expect(askAIDocsText(unsafe)).toContain("https://github.com/parf/ai-agent-bus/tree/main/docs");
 });
 
-test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's does", () => {
+test("Codex's and OpenCode's Ask AI text works through the person's CLI with no MCP, and Claude's adds the admin and client MCP", () => {
   const native = askAITurnText("q");
-  expect(native).not.toContain(PERSON);
-  expect(native).not.toContain("agent-bus-ask-ai-admin");
-  expect(native).toContain("Use no agent-bus tool or command here.");
-  expect(native).not.toContain("its own agent");
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(PERSON);
-  // Claude messages any agent as the person, a runner included; Codex and OpenCode, with no bus tools, give the command.
-  expect(native).toContain("Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command");
-  expect(ASK_AI_CHANNEL_INSTRUCTIONS).not.toContain("Send no message here");
+  // The person's view through the stripped CLI, one command per call, in the person's voice (J178 part B).
+  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
+    expect(text).toContain(`run the agent-bus CLI exactly as \`${PERSON} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`);
+    expect(text).toContain("Never run a plain `agent-bus`");
+    expect(text).toContain("\"As parf I see these agents: …\"");
+    expect(text).toContain(`run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
+  }
+  expect(native).toContain(`For all bus work, run the agent-bus CLI exactly as \`${PERSON} <verb>\``);
+  // No MCP in their sessions: neither the admin MCP nor the client face's ab_call or ab_consume.
+  for (const absent of ["agent-bus-ask-ai-admin", "agent-bus-ask-ai-client", "ab_call", "ab_consume", "Use no agent-bus tool", "Send no message here"])
+    expect(native, absent).not.toContain(absent);
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
+  expect(native).toContain("on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).not.toContain("Never message a runner");
   expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
   // Every runtime confirms a destructive step in the chat first, and no longer refuses a token.

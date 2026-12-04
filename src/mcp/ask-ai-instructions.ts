@@ -24,14 +24,21 @@ const TAIL = [
   "Make every change yourself, saying what it does.",
 ];
 
+// The CLI as the person, for every runtime: the stripped form, the person's voice and messaging.
+const PERSON_CLI_LINES = [
+  "Never run a plain `agent-bus`: it may act as this session's own agent, not as the person. Use no other shell command for bus work.",
+  "Useful CLI verbs: `status` (its `you` field is the person's name), `ls` (the agents the person can see; `--tag=<tag>` narrows it), `logs <agent>`, `help <verb>`.",
+  "Answer in the person's voice, for example \"As parf I see these agents: …\", using their name from `status` or the identity tool.",
+];
+const CLI_FORM = `run the agent-bus CLI exactly as \`${ASK_AI_PERSON_CLI} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`;
+const CALL_WAIT = `An agent driven by an AI can take a minute to answer: on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s.`;
+
 /** Claude's text: the person's live view through the admin MCP, or the CLI stripped of the session identity. */
 export const ASK_AI_INSTRUCTIONS = [
   HEAD,
   "Answer from the person's own live view of the bus.",
-  `For all bus work, use the ${ASK_AI_ADMIN_SERVER} MCP tools (the admin MCP) when this session has them. Only without them, run the agent-bus CLI exactly as \`${ASK_AI_PERSON_CLI} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`,
-  "Never run a plain `agent-bus`: it may act as this session's own agent, not as the person. Use no other shell command for bus work.",
-  "Useful CLI verbs: `status` (its `you` field is the person's name), `ls` (the agents the person can see; `--tag=<tag>` narrows it), `logs <agent>`, `help <verb>`.",
-  "Answer in the person's voice, for example \"As parf I see these agents: …\", using their name from `status` or the identity tool.",
+  `For all bus work, use the ${ASK_AI_ADMIN_SERVER} MCP tools (the admin MCP) when this session has them. Only without them, ${CLI_FORM}`,
+  ...PERSON_CLI_LINES,
   `Message any agent as the person when asked: to ask #mx/ceo for its status, call ab_call on the ${ASK_AI_CLIENT_SERVER} MCP with to \`#mx/ceo\` and text \`status\`, ` +
     `or run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
     `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s. ` +
@@ -39,12 +46,14 @@ export const ASK_AI_INSTRUCTIONS = [
   ...TAIL,
 ].join(" ");
 
-/** Codex's and OpenCode's text: no bus commands, until their runtimes carry Claude's tool rules (J178 part B). */
+/** Codex's and OpenCode's text: the same person's view through the stripped CLI; they have no admin MCP and no bus tools. */
 export const ASK_AI_NATIVE_INSTRUCTIONS = [
   HEAD,
-  "Use no agent-bus tool or command here.",
-  "Answer from the current page and what you know; for the person's live view of the bus or a change, send them to the web UI or their own terminal.",
-  "Send no message here, not even to the person's own agents: for a call, send, reply, publish or schedule, give the person the exact `agent-bus` command to run in their own terminal.",
+  "Answer from the person's own live view of the bus.",
+  `For all bus work, ${CLI_FORM}`,
+  ...PERSON_CLI_LINES,
+  `Message any agent as the person when asked: to ask #mx/ceo for its status, run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
+    CALL_WAIT + " If the call times out, tell the person the answer is late.",
   ...TAIL,
 ].join(" ");
 
