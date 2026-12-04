@@ -92,28 +92,19 @@ export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
 /** The environment variable that carries the person's own token to the runtime, never its argv or a file. */
 export const ASK_AI_ADMIN_TOKEN_ENV = "AGENT_BUS_ADMIN_TOKEN";
 
-// The admin MCP's tools, by its own naming: a destructive one is denied in
-// the session; every other one runs unasked, registration (Q451) included.
-// credential.issue is denied too: it is the generic /token, and the Owner's
-// token passes no ownership check, so it could issue any principal's bearer.
-const offered = capabilities.filter(aiOffered);
-const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive || c.id === "credential.issue";
-export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.id.replace(/\./g, "_"));
-export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
+// The admin MCP's tools, by its own naming: Ask AI is the person's admin
+// tool, so every one it offers runs unasked, destructive and credential ones
+// included; the instructions make the session confirm a destructive one first.
+export const askAIAdminAllowed = capabilities.filter(aiOffered).map(c => c.id.replace(/\./g, "_"));
 
 /**
  * What each `agent-bus` command does, by verb and subcommand ("" for a verb
  * with none), from the CLI's own usage (src/cmd/agent-bus/usage.go):
- * - read and change run as the person without a prompt;
- * - send (a message to a named agent) runs as the person too, except to a
- *   runner, which a deny on the target fences as far as a pattern can (RD227);
- * - destructive (Q450), credential (hands back a token or a Secret's bytes)
- *   and message (a broadcast, or a schedule sent later with its creator's
- *   roles) are denied; for those the session gives the command for the
- *   person's own terminal. The session is otherwise the person's own, with
- *   their tools.
- * Every command is one or the other: in Claude's auto mode an unlisted
- * command may run unasked, so only a deny rule fences it.
+ * read, change, send (a message to a named agent), destructive, credential
+ * (hands back a token or a Secret's bytes) and message (a broadcast, or a
+ * schedule sent later with its creator's roles). Every one runs as the person
+ * without a prompt in its stripped form: Ask AI is the person's admin tool, and
+ * the instructions make it confirm a destructive one in the chat first.
  */
 export type AskAIEffect = "read" | "change" | "send" | "destructive" | "credential" | "message";
 export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
@@ -135,20 +126,13 @@ export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
   token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
   consume: { "": "change" }, run: { "": "change" }, cli: { "": "change" },
 };
-const runs = (e: AskAIEffect) => e === "read" || e === "change" || e === "send";
-const refused = (e: AskAIEffect) => e === "destructive" || e === "credential" || e === "message";
 
-/** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): any verb not listed stays prompted. */
-export const ASK_AI_CLI_ALLOWED = Object.entries(ASK_AI_CLI_EFFECTS).filter(([, subs]) => Object.values(subs).some(runs)).map(([verb]) => verb);
-/** Commands denied in either spelling: a refused verb whole, or a verb's refused subcommand. */
-export const ASK_AI_CLI_DENIED = Object.entries(ASK_AI_CLI_EFFECTS).flatMap(([verb, subs]) =>
-  Object.entries(subs).filter(([, e]) => refused(e)).map(([sub]) => sub ? `${verb} ${sub}` : verb));
-/** The global option that comes before the verb, so no verb rule reads past it: denied whole, in
- *  both spellings. Claude matches a `:*` prefix word by word, so `--addr=<x>` needs its own pattern. */
+/** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): every verb. */
+export const ASK_AI_CLI_ALLOWED = Object.keys(ASK_AI_CLI_EFFECTS);
+/** The one CLI deny: the global option that points the command at another socket, so it may act as
+ *  someone other than the person. Denied whole, in both spellings: Claude matches a `:*` prefix word
+ *  by word, so `--addr=<x>` needs its own pattern. */
 export const ASK_AI_CLI_GLOBAL = ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"];
-/** A message to a runner, named anywhere in the command, quoted or not: best effort, since a
- *  pattern cannot see a name built by the shell or a reply by message id (RD227). */
-export const ASK_AI_CLI_RUNNER = Object.entries(ASK_AI_CLI_EFFECTS).filter(([, subs]) => subs[""] === "send").map(([verb]) => `Bash(agent-bus ${verb} *#runner/*)`);
 
 const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
 const claudeClient = (tool: string) => `mcp__${ASK_AI_CLIENT_SERVER}__${tool}`;
@@ -158,14 +142,13 @@ const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
 // the command in either spelling. A bare `agent-bus` is never allowed, only
 // left to the session's own judgement, and the instructions forbid it. Claude
 // refuses a compound command or a nested `$(…)` unless every part is approved.
-const anyCLI = (command: string) => `Bash(agent-bus ${command}:*)`;
 
-/** Claude's Ask AI rules, by flag: the channel, the safe admin tools and the listed verbs allowed; the destructive ones denied. */
+/** Claude's Ask AI rules, by flag: the channel, every admin tool and every verb allowed; only --addr and the client tools person mode does not serve denied. */
 export function askAIClaudeAllowed(): string[] {
   return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...clientTools(true).map(claudeClient), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
-  return [...askAIAdminDenied.map(claudeAdmin), ...clientTools(false).map(claudeClient), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL, ...ASK_AI_CLI_RUNNER];
+  return [...clientTools(false).map(claudeClient), ...ASK_AI_CLI_GLOBAL];
 }
 
 /** Claude's Ask AI permissions as a settings file: the person's own auto mode, with the flags' allow and deny lists. */

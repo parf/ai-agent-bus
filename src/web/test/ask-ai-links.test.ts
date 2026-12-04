@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ASK_AI_CHANNEL_INSTRUCTIONS, ASK_AI_DESTRUCTIVE } from "../../mcp/ask-ai-instructions.ts";
+import { ASK_AI_DESTRUCTIVE } from "../../mcp/ask-ai-instructions.ts";
 import { aiOffered, capabilities } from "../capability-list.ts";
 import { askAILinkParts } from "../client/ask-ai-links.ts";
 import { makeHandler } from "../server.ts";
@@ -10,7 +10,6 @@ test("every destructive capability the admin MCP offers has its face page or a t
   expect(ASK_AI_DESTRUCTIVE.map(d => d.id).sort()).toEqual(destructive.sort());
   for (const d of ASK_AI_DESTRUCTIVE) {
     expect(!!d.link !== !!d.command).toBe(true);
-    expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(d.link ?? d.command!);
   }
   // No face form: the MCP-only mount removal and the token rotation the face never does.
   expect(ASK_AI_DESTRUCTIVE.filter(d => d.command).map(d => d.id)).toEqual(["credential.rotate", "mount.remove"]);

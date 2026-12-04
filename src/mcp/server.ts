@@ -26,7 +26,7 @@ import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
-import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personAddress, personConsumeRefusal, personOffers, personTargetRefusal } from "./person.ts";
+import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personAddress, personConsumeRefusal, personOffers } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -450,11 +450,6 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
   if (person && !personOffers(req.params.name)) return { content: [{ type: "text", text: `${req.params.name} is not offered in Ask AI's person mode` }], isError: true };
   if (person && req.params.name === "ab_consume") {
     const why = personConsumeRefusal(callRoutes, args);
-    if (why) return { content: [{ type: "text", text: why }], isError: true };
-  }
-  if (person && ["ab_send", "ab_call", "ab_reply"].includes(req.params.name)) {
-    const target = req.params.name === "ab_reply" ? consumed.get(String(args.message_id ?? ""))?.from : typeof args.to === "string" ? args.to : undefined;
-    const why = target && await personTargetRefusal((n) => bus.lookup(n), target);
     if (why) return { content: [{ type: "text", text: why }], isError: true };
   }
   try {

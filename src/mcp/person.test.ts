@@ -18,16 +18,17 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
 
 const OFFERED = ["ab_ls", "ab_lock", "ab_lock_holders", "ab_lock_extend", "ab_kv_get", "ab_kv_set", "ab_kv_inc", "ab_bigfile_ls",
-  "ab_schedule_list", "ab_schedule_get", "ab_send", "ab_call", "ab_reply", "ab_consume"];
+  "ab_schedule_list", "ab_schedule_get", "ab_send", "ab_call", "ab_reply", "ab_consume",
+  "ab_schedule_add", "ab_schedule_edit", "ab_schedule_enable", "ab_schedule_disable", "ab_schedule_run", "ab_schedule_delete",
+  "ab_kv_delete", "ab_kv_json", "ab_lock_release", "ab_bigfile_put", "ab_bigfile_get", "ab_bigfile_rm"];
 
-test("every face tool is offered or refused in person mode, and only reads, changes and messages are offered", () => {
+test("every face tool is offered or refused in person mode, and only a session's own tools are refused", () => {
   const served = [...readFileSync(join(import.meta.dir, "server.ts"), "utf8").matchAll(/name: ?"(ab_[a-z_]+)"/g)].map(m => m[1]!);
   expect(served.length).toBeGreaterThan(25);
   expect(Object.keys(PERSON_TOOLS).sort()).toEqual([...new Set(served)].sort());
   expect(Object.keys(PERSON_TOOLS).filter(personOffers).sort()).toEqual([...OFFERED].sort());
-  // No inbox, no schedule sent later, the session's own name, and what removes, replaces or reaches host files.
-  for (const t of ["ab_receipt", "ab_schedule_add", "ab_schedule_edit", "ab_schedule_run",
-    "ab_rename", "ab_kv_delete", "ab_kv_json", "ab_bigfile_put", "ab_bigfile_get", "ab_bigfile_rm", "ab_lock_release"]) expect(personOffers(t), t).toBe(false);
+  // No inbox to acknowledge, and no session's own name or title.
+  expect(Object.keys(PERSON_TOOLS).filter(t => !personOffers(t)).sort()).toEqual(["ab_receipt", "ab_rename", "ab_tab_title"]);
 });
 
 /** A login runtime directory holding a listening account socket, as a personal daemon makes it. */
@@ -202,6 +203,7 @@ async function personFace(env: Record<string, string> = {}) {
       { name: "docs@test", kind: "resource", owner: account, resource: { uri: "bus://docs/a", source: "#helper@test" } },
       { name: "files@test", kind: "resource", owner: account, resource: { uri: "bus://files/{+p}", template: true, source: "svc@test" } },
       { name: "svc@test", kind: "service", owner: account, protocol: "mcp", addr: "http://127.0.0.1:9/mcp" }]);
+    if (url.pathname === "/release") return Response.json({ released: true });
     // Answered, so a face that registers is seen doing it rather than dying.
     if (url.pathname === "/register") return Response.json({ name: "#helper@test" });
     return new Response("unexpected", { status: 500 });
@@ -228,7 +230,7 @@ test("the person-mode face lists and serves only its offered tools, as the accou
   const ls = await client.callTool({ name: "ab_ls", arguments: { all: true } }) as { content: { text: string }[]; isError?: boolean };
   expect(ls.isError).toBeFalsy();
   expect(ls.content[0]!.text).toContain("#helper@test");
-  for (const name of ["ab_receipt", "ab_rename", "ab_kv_delete", "ab_schedule_add"]) {
+  for (const name of ["ab_receipt", "ab_rename", "ab_tab_title"]) {
     const r = await client.callTool({ name, arguments: { to: "#runner/x@test", body: "stop", record: "r", key: "k" } }) as { content: { text: string }[]; isError?: boolean };
     expect(r.isError, name).toBe(true);
     expect(r.content[0]!.text).toBe(`${name} is not offered in Ask AI's person mode`);
@@ -244,10 +246,15 @@ test("the person-mode face lists and serves only its offered tools, as the accou
   // The account socket names the caller: no credential rides on any request, and nothing reads an inbox.
   expect(seen.every(s => !s.auth)).toBe(true);
   expect(seen.map(s => s.path).filter(p => p !== "/identity" && p !== "/status")).toEqual(["/ls"]);
+  // A tool that removes runs as the account too: the person's admin tool confirms it in the chat, not here.
+  const released = await client.callTool({ name: "ab_lock_release", arguments: { record: "r", name: "n" } }) as Result;
+  expect(released.isError, released.content[0]!.text).toBeFalsy();
+  expect(seen.at(-1)!.path).toBe("/release");
+  expect(seen.at(-1)!.auth || null).toBeNull();
 });
 
-test("the person-mode face messages any agent as the account, and refuses a runner by the record its name resolves to", async () => {
-  const { client, sent } = await personFace();
+test("the person-mode face messages any agent as the account, a runner included", async () => {
+  const { client, sent, seen } = await personFace();
   const call = await client.callTool({ name: "ab_call", arguments: { to: "#helper@test", text: "status?" } }) as Result;
   expect(call.isError).toBeFalsy();
   expect(call.content[0]!.text).toContain("pong");
@@ -258,22 +265,13 @@ test("the person-mode face messages any agent as the account, and refuses a runn
   const reply = await client.callTool({ name: "ab_reply", arguments: { message_id: "r1", text: "thanks" } }) as Result;
   expect(reply.isError).toBeFalsy();
   expect((await client.callTool({ name: "ab_send", arguments: { to: "#helper@test", text: "fyi" } }) as Result).isError).toBeFalsy();
-  expect(sent.map(s => s.to)).toEqual(["#helper@test", "#helper@test", "#helper@test"]);
-  // A runner in any spelling the registry resolves, and a target that cannot be checked: nothing is sent.
-  for (const [name, to] of [["ab_send", "#RUNNER/Me"], ["ab_call", "#runner/me"], ["ab_send", `#Runner/${account}-user@test`], ["ab_call", "#broken@test"], ["ab_send", "#gone@test"]] as const) {
-    const r = await client.callTool({ name, arguments: { to, text: "stop" } }) as Result;
-    expect(r.isError, to).toBe(true);
-    expect(r.content[0]!.text, to).toMatch(to === "#broken@test" ? /^could not check whether #broken@test is a runner/
-      : to === "#gone@test" ? /^#gone@test is not a name you can see, so Ask AI cannot check it is not a runner; nothing was sent$/
-      : new RegExp(`^#runner/${account}-user@test is a runner`));
-  }
-  expect(sent).toHaveLength(3);
-  // A reply goes to whoever sent the answer: one from a runner is refused too.
+  // A runner is messaged like any agent, and a reply goes to a runner's answer too.
+  expect((await client.callTool({ name: "ab_send", arguments: { to: "#runner/me", text: "status" } }) as Result).isError).toBeFalsy();
   expect((await client.callTool({ name: "ab_call", arguments: { to: "#relay@test", text: "ask" } }) as Result).isError).toBeFalsy();
-  const back = await client.callTool({ name: "ab_reply", arguments: { message_id: "r2", text: "stop" } }) as Result;
-  expect(back.isError).toBe(true);
-  expect(back.content[0]!.text).toMatch(new RegExp(`^#runner/${account}-user@test is a runner`));
-  expect(sent.map(s => s.to)).toEqual(["#helper@test", "#helper@test", "#helper@test", "#relay@test"]);
+  const back = await client.callTool({ name: "ab_reply", arguments: { message_id: "r2", text: "thanks" } }) as Result;
+  expect(back.isError, back.content[0]!.text).toBeFalsy();
+  expect(sent.map(s => s.to)).toEqual(["#helper@test", "#helper@test", "#helper@test", "#runner/me", "#relay@test", "#runner/me"]);
+  expect(seen.filter(s => s.path === "/lookup")).toEqual([]);
 });
 
 test("person mode collects a late answer on its own call's route, and reads nothing else of the person's inbox", async () => {
