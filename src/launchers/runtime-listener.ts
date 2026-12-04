@@ -5,9 +5,48 @@ export class ForeignListener extends Error {
   constructor(port: number) { super(`port ${port} is held by another process; not sending credentials`); }
 }
 
+/** The bytes of a /proc/net/tcp{,6} local address: each 32-bit word is in host
+ *  (little-endian) order. undefined when it does not read. */
+function procAddress(hex: string): number[] | undefined {
+  if (!/^[0-9A-Fa-f]{8}$|^[0-9A-Fa-f]{32}$/.test(hex)) return undefined;
+  const bytes: number[] = [];
+  for (let w = 0; w < hex.length; w += 8) for (let b = 3; b >= 0; b--) bytes.push(parseInt(hex.slice(w + b * 2, w + b * 2 + 2), 16));
+  return bytes;
+}
+
+/** Whether a listener at `at` (4 or 16 bytes) can take a connection meant for
+ *  `ours`: the same address, or a wildcard of its family. An IPv6 wildcard is
+ *  taken to cover IPv4 too, since whether it is IPv6-only is not known here,
+ *  and so is a v4-mapped one; a different specific address is not. J194. */
+export function coversAddress(at: number[] | undefined, ours: number[]): boolean {
+  if (!at) return true; // unreadable: refuse rather than guess
+  const zero = (b: number[]) => b.every(x => x === 0);
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  if (at.length === ours.length) return same(at, ours) || zero(at);
+  if (at.length === 16 && ours.length === 4) {
+    if (zero(at)) return true;
+    const mapped = at.slice(0, 10).every(x => x === 0) && at[10] === 0xff && at[11] === 0xff;
+    return mapped && (same(at.slice(12), ours) || zero(at.slice(12)));
+  }
+  return false; // an IPv4 listener never takes an IPv6 connection
+}
+
+/** The loopback address of a runtime endpoint URL, as bytes. */
+function endpointAddress(url: string): number[] {
+  const host = new URL(url).hostname;
+  if (host === "127.0.0.1") return [127, 0, 0, 1];
+  if (host === "[::1]") return [...Array(15).fill(0), 1];
+  throw new ForeignListener(Number(new URL(url).port));
+}
+
 // Inspect the kernel's listener, not a response from an untrusted HTTP peer.
 // No listener yet is normal during startup; an unidentifiable owner is not.
-export function ownedListener(port: number, child: number): boolean {
+// Only a listener that could take a connection to our address counts: another
+// on the same port number at another specific address cannot (J194). Without
+// /proc, lsof is asked for every listener on the port, which refuses more.
+export function ownedListener(endpoint: { url: string; port: number }, child: number): boolean {
+  const { port } = endpoint;
+  const ours = endpointAddress(endpoint.url);
   const owners = new Set<number>();
   const parents = new Map<number, number>();
   if (existsSync("/proc/net/tcp")) {
@@ -16,7 +55,8 @@ export function ownedListener(port: number, child: number): boolean {
       if (!existsSync(file)) continue;
       for (const line of readFileSync(file, "utf8").trim().split("\n").slice(1)) {
         const fields = line.trim().split(/\s+/);
-        if (fields[3] === "0A" && parseInt(fields[1]!.split(":")[1]!, 16) === port) inodes.add(fields[9]!);
+        const [hex, portHex] = fields[1]!.split(":");
+        if (fields[3] === "0A" && parseInt(portHex!, 16) === port && coversAddress(procAddress(hex!), ours)) inodes.add(fields[9]!);
       }
     }
     if (!inodes.size) return false;
@@ -88,7 +128,7 @@ export async function startRuntimeServer<T extends { proc: { pid?: number; exitC
   try {
     while (performance.now() < deadline) {
       const endpoint = runtimeEndpoint(runtime, readOutput());
-      if (endpoint && child.proc.pid && ownedListener(endpoint.port, child.proc.pid)) return { child, ...endpoint };
+      if (endpoint && child.proc.pid && ownedListener(endpoint, child.proc.pid)) return { child, ...endpoint };
       if (child.proc.exitCode !== null || child.proc.signalCode) throw new Error(`${name} exited during startup`);
       await Bun.sleep(50);
     }

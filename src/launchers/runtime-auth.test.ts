@@ -133,3 +133,71 @@ test.each(forms)("$runtime refuses a foreign listener before handing off credent
     foreign.stop(true);
   }
 }, 30_000);
+
+// J194: the guard refuses only a listener that could take a connection meant
+// for ours: the same address, or a wildcard that covers it. Another process on
+// the same port number at another specific address (as tailscale0 held 35363
+// on the development node) is not ours to refuse for.
+import { coversAddress, ownedListener } from "./runtime-listener.ts";
+
+/** A child process listening on `host` (port 0 picks one); its pid and port. */
+async function ownListener(host: string, reusePort = false): Promise<{ proc: ChildProcess; port: number }> {
+  const proc = spawn(process.execPath, ["-e", `const s = Bun.serve({ hostname: ${JSON.stringify(host)}, port: 0, reusePort: ${reusePort}, fetch: () => new Response("ours") }); console.log(s.port); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "inherit"] });
+  const port = await new Promise<number>((resolve, reject) => {
+    proc.stdout!.once("data", d => resolve(Number(String(d).trim())));
+    proc.once("exit", code => reject(new Error(`listener child exited ${code}`)));
+  });
+  return { proc, port };
+}
+const ours = (host: string, port: number) => ({ url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`, port });
+const linux = process.platform === "linux";
+
+test.if(linux)("another process on our port at another specific address leaves our listener ours", async () => {
+  const own = await ownListener("127.0.0.1");
+  const other = Bun.serve({ hostname: "127.0.0.2", port: own.port, fetch: () => new Response("other") });
+  try {
+    expect(ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toBe(true);
+  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+});
+
+test.if(linux)("another process on our port at the IPv4 wildcard is refused", async () => {
+  const own = await ownListener("127.0.0.1", true);
+  const other = Bun.serve({ hostname: "0.0.0.0", port: own.port, reusePort: true, fetch: () => new Response("other") });
+  try {
+    expect(() => ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toThrow("is held by another process");
+  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+});
+
+test.if(linux)("another process on our port at the IPv6 wildcard is refused, even when it is IPv6-only", async () => {
+  const own = await ownListener("127.0.0.1");
+  const other = Bun.serve({ hostname: "::", port: own.port, ipv6Only: true, fetch: () => new Response("other") });
+  try {
+    expect(() => ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toThrow("is held by another process");
+  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+});
+
+test.if(linux)("an IPv6 loopback listener of ours is not refused for an IPv4 loopback listener of another process", async () => {
+  const own = await ownListener("::1");
+  const other = Bun.serve({ hostname: "127.0.0.1", port: own.port, fetch: () => new Response("other") });
+  try {
+    expect(ownedListener(ours("::1", own.port), own.proc.pid!)).toBe(true);
+  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+});
+
+test("the address rule: the same address or a wildcard of its family covers ours; another specific address does not", () => {
+  const v4 = [127, 0, 0, 1], v6 = [...Array(15).fill(0), 1], any6 = Array(16).fill(0);
+  const mapped = (a: number[]) => [...Array(10).fill(0), 0xff, 0xff, ...a];
+  expect(coversAddress([127, 0, 0, 1], v4)).toBe(true);
+  expect(coversAddress([0, 0, 0, 0], v4)).toBe(true);
+  expect(coversAddress([127, 0, 0, 2], v4)).toBe(false);
+  expect(coversAddress([100, 121, 175, 32], v4)).toBe(false);
+  expect(coversAddress(any6, v4)).toBe(true); // IPv6-only or not is unknown: it may take IPv4
+  expect(coversAddress(mapped(v4), v4)).toBe(true);
+  expect(coversAddress(mapped([0, 0, 0, 0]), v4)).toBe(true);
+  expect(coversAddress(mapped([127, 0, 0, 2]), v4)).toBe(false);
+  expect(coversAddress(v6, v4)).toBe(false);
+  expect(coversAddress(v6, v6)).toBe(true);
+  expect(coversAddress(any6, v6)).toBe(true);
+  expect(coversAddress([0, 0, 0, 0], v6)).toBe(false);
+  expect(coversAddress(undefined, v4)).toBe(true); // unreadable: refused
+});

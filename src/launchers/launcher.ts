@@ -343,7 +343,7 @@ ${COPYRIGHT}`);
       const verifyOwner = () => {
         const { pid, exitCode, signalCode } = owned.child.proc;
         if (exitCode !== null || signalCode) throw new Error("the OpenCode server exited during startup");
-        if (!pid || !ownedListener(owned.port, pid)) throw new Error("the OpenCode server no longer owns its listener");
+        if (!pid || !ownedListener(owned, pid)) throw new Error("the OpenCode server no longer owns its listener");
       };
       let ready = false;
       for (let i = 0; i < 200; i++) {
@@ -421,7 +421,7 @@ ${COPYRIGHT}`);
         await sleep(50);
       }
       if (!ready) throw new Error("App Server did not become ready");
-      if (!serverChild.proc.pid || !ownedListener(owned.port, serverChild.proc.pid)) throw new Error("App Server no longer owns its listener");
+      if (!serverChild.proc.pid || !ownedListener(owned, serverChild.proc.pid)) throw new Error("App Server no longer owns its listener");
       codex = new Codex(cwd, adapterLog, remote, password);
       const codexState = new CodexState();
       if (askBridge) codexTurns = new CodexTurns();
