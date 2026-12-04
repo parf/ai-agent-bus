@@ -39,6 +39,10 @@ func (c *tlsChoice) checkDaemonAccess(account string) error {
 	if !c.carried {
 		return nil
 	}
+	return c.probeDaemonTLSAccess(account)
+}
+
+func (c *tlsChoice) probeDaemonTLSAccess(account string) error {
 	paths, err := tlsReadPaths(c.dir)
 	if err != nil {
 		return err

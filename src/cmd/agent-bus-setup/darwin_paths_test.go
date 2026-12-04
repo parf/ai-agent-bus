@@ -50,9 +50,7 @@ func TestDarwinManagedTreesUseCheckedFilesystemOperations(t *testing.T) {
 			aliases[pkg] = true
 		}
 		var allowed = map[string]map[string]string{
-			// An explicit public-key input and the upgrade lock/journal
-			// don't belong to the install or daemon-state trees.
-			"darwin.go":         {"firstUser": "os.ReadFile"},
+			// The upgrade lock and journal are outside the install and daemon-state trees.
 			"darwin_upgrade.go": {"darwinUpgradeCommand": "os.OpenFile", "recoverDarwinUpgrade": "os.ReadFile", "completeDarwinUpgrade": "os.Remove"},
 		}
 		methods := map[string]bool{"Chmod": true, "Chown": true, "Chtimes": true, "Truncate": true}

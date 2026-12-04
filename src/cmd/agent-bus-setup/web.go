@@ -109,7 +109,7 @@ func webTLS(on bool, daemonDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeTLSDir(webTLSDir, webTLSAccount, certPEM, chainPEM, keyPEM); err != nil {
+	if err := writeTLSDir(webTLSDir, webTLSAccount, certPEM, chainPEM, keyPEM, false); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(webTLSDropIn), 0o755); err != nil {

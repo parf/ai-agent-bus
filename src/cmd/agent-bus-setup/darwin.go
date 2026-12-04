@@ -227,6 +227,17 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			"Use --dry-run to see the steps, or --print-unit for the launchd job alone",
 			steps[0], l.plist, "sudo "+strings.Join(os.Args, " "), l.account)
 	}
+	var keyBytes []byte
+	if !printJob && key != "" {
+		uid, err := darwinInstallerKeyUID()
+		if err != nil {
+			return err
+		}
+		keyBytes, err = readDarwinInstallerKey(key, uid)
+		if err != nil {
+			return err
+		}
+	}
 	if !printJob && tlsC.dir != tlsdir.Dir {
 		if err := tlsC.checkDaemonAccess(l.account); err != nil {
 			return err
@@ -268,8 +279,8 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	if err != nil {
 		return err
 	}
-	if key != "" {
-		if err := l.firstUser(exe, me, key); err != nil {
+	if len(keyBytes) != 0 {
+		if err := l.firstUser(exe, me, keyBytes); err != nil {
 			return err
 		}
 	}
@@ -364,7 +375,7 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	} else if info.Mode&unix.S_IFMT != unix.S_IFREG {
 		return fmt.Errorf("%s is not a regular database file", db)
 	}
-	if _, err := tlsC.install(l.account, os.Stderr); err != nil {
+	if _, err := tlsC.installTLS(l.account, os.Stderr, true); err != nil {
 		return fmt.Errorf("TLS: %w", err)
 	}
 	if err := darwinInstallParentChain(l.plist); err != nil {
@@ -462,13 +473,9 @@ func freeRoleID(account string) (int, error) {
 
 // firstUser makes the installer the first user, as on Linux: the admin
 // program, as the daemon's account, on its own socket.
-func (l darwinLayout) firstUser(exe string, me protocol.Name, keyFile string) error {
+func (l darwinLayout) firstUser(exe string, me protocol.Name, key []byte) error {
 	sock := api.UserSocket(l.run, l.account)
 	if err := waitForSocket(sock, 10*time.Second); err != nil {
-		return err
-	}
-	key, err := os.ReadFile(keyFile)
-	if err != nil {
 		return err
 	}
 	admin := filepath.Join(filepath.Dir(exe), "agent-bus-admin")

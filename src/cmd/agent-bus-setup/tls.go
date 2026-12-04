@@ -85,6 +85,10 @@ func (c *tlsChoice) checkCarried() error {
 }
 
 func (c *tlsChoice) repairExisting(account string) error {
+	return c.keepExisting(account, false)
+}
+
+func (c *tlsChoice) keepExisting(account string, preserveDirMode bool) error {
 	if c.carried {
 		if err := c.checkCarried(); err != nil {
 			return err
@@ -93,9 +97,12 @@ func (c *tlsChoice) repairExisting(account string) error {
 	// A carried custom directory belongs to the operator. Verify the
 	// daemon can read its files without changing how they are shared.
 	if !c.carried || c.dir == tlsdir.Dir {
-		if err := repairTLSDirectory(c.dir); err != nil {
+		if err := repairTLSDirectory(c.dir, preserveDirMode); err != nil {
 			return err
 		}
+	}
+	if preserveDirMode && c.enabled() {
+		return c.probeDaemonTLSAccess(account)
 	}
 	return c.checkDaemonAccess(account)
 }
@@ -272,9 +279,13 @@ func provided(c *tlsChoice, warn io.Writer) (certPEM, chainPEM, keyPEM []byte, e
 // and readable by the daemon's account: the certificate and chain by anyone,
 // the key by root and that account alone. It answers the fingerprint served.
 func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
+	return c.installTLS(account, warn, false)
+}
+
+func (c *tlsChoice) installTLS(account string, warn io.Writer, preserveDirMode bool) (string, error) {
 	c.written = false
 	if c.mode == "" {
-		return "", c.repairExisting(account)
+		return "", c.keepExisting(account, preserveDirMode)
 	}
 	var certPEM, chainPEM, keyPEM []byte
 	var err error
@@ -299,7 +310,7 @@ func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeTLSDir(c.dir, account, certPEM, chainPEM, keyPEM); err != nil {
+	if err := writeTLSDir(c.dir, account, certPEM, chainPEM, keyPEM, preserveDirMode); err != nil {
 		return "", err
 	}
 	if err := os.Remove(filepath.Join(c.dir, offMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -309,6 +320,11 @@ func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if preserveDirMode {
+		if err := c.probeDaemonTLSAccess(account); err != nil {
+			return "", err
+		}
+	}
 	c.written = true
 	return tlsdir.Fingerprint(cert), nil
 }
@@ -316,7 +332,7 @@ func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
 // writeTLSDir writes a certificate, its key and its chain into dir, owned by
 // root and readable by account: the certificate and chain by anyone, the key
 // by root and that account alone. A choice without a chain removes an old one.
-func writeTLSDir(dir, account string, certPEM, chainPEM, keyPEM []byte) error {
+func writeTLSDir(dir, account string, certPEM, chainPEM, keyPEM []byte, preserveDirMode bool) error {
 	if st, err := os.Lstat(dir); err == nil && !st.IsDir() {
 		return fmt.Errorf("%s is not a directory (%s); setup writes TLS files only into a real one", dir, st.Mode().Type())
 	}
@@ -339,13 +355,17 @@ func writeTLSDir(dir, account string, certPEM, chainPEM, keyPEM []byte) error {
 			return err
 		}
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+	mkdirErr := os.Mkdir(dir, 0o755)
+	if mkdirErr != nil && !errors.Is(mkdirErr, os.ErrExist) {
+		return mkdirErr
 	}
-	if err := os.Chown(dir, tlsOwner, gid); err != nil {
-		return err
+	keepMode := preserveDirMode && errors.Is(mkdirErr, os.ErrExist)
+	if !keepMode {
+		if err := os.Chown(dir, tlsOwner, gid); err != nil {
+			return err
+		}
 	}
-	if err := repairTLSDirectory(dir); err != nil {
+	if err := repairTLSDirectory(dir, keepMode); err != nil {
 		return err
 	}
 	files := []struct {
@@ -385,9 +405,9 @@ func writeTLSDir(dir, account string, certPEM, chainPEM, keyPEM []byte) error {
 	return nil
 }
 
-// A fingerprint is public. Reconcile current TLS directory permissions without
-// rewriting its certificate or private key; the directory needs traversal.
-func repairTLSDirectory(dir string) error {
+// Linux reconciles its managed directory for public fingerprint traversal.
+// On macOS an existing directory may be what keeps an old key private.
+func repairTLSDirectory(dir string, preserveMode bool) error {
 	st, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -397,6 +417,9 @@ func repairTLSDirectory(dir string) error {
 	}
 	if !st.IsDir() {
 		return fmt.Errorf("%s is not a real TLS directory", dir)
+	}
+	if preserveMode {
+		return nil
 	}
 	return os.Chmod(dir, 0o755)
 }

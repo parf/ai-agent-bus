@@ -242,10 +242,7 @@ func TestDarwinFirstUserUsesTheRoleAccountsHomeAndSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	key := filepath.Join(t.TempDir(), "key.pub")
-	if err := os.WriteFile(key, []byte("ssh-ed25519 fixture-public-key\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	key := []byte(darwinFixturePublicKey + "\n")
 	if err := l.firstUser("/package/agent-busd", mustName(t, "alice"), key); err != nil {
 		t.Fatal(err)
 	}
