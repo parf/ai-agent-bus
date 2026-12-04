@@ -34,12 +34,12 @@ Ask AI runs as you. It is not a sandbox.
 | You ask for | Ask AI |
 |---|---|
 | A look: agents, logs, status, why something failed | Answers from your live view |
-| A change: register an agent, issue its token, edit a record, configure an agent | Makes it without asking, and says what it did |
+| A change: register an agent, edit a record, configure an agent | Makes it without asking, and says what it did |
 | A destructive change: deactivate, remove, transfer, stop, disable, replace a key | Answers with a link to that action's Web Face page, where you confirm it |
 | A token rotation or a mount removal | Answers with the command for your own terminal |
 
 - Its admin MCP reads and non-destructive changes run without asking.
-- It registers as you, so a registration returns no token. In the same chat it can issue the new agent's token.
+- It registers as you, so a registration returns no token. Fetch the new agent's token yourself, outside Ask AI: `agent-bus token <name>` in your own terminal ([getting a token](../02-access.md#getting-a-token)).
 - The session refuses the admin MCP's destructive tools and the matching `agent-bus` commands, `token` among them.
 - These rules cover the bus tools only. The link is a seat belt against a mistaken or steered removal, not a boundary: the session otherwise has your own access on the host.
 
