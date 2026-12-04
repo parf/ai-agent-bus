@@ -45,6 +45,24 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-78 slice 2 requires HTTPS or a loopback Web Face bind for Ask AI. The face uses its listener configuration. On plain HTTP with a non-loopback bind, the endpoint refuses before contacting the runner, even with a loopback Host or an HTTPS forwarding header.
   - The fixture admits a loopback address reached on a different local port, as with SSH local forwarding, and a TLS listener on a non-loopback bind. Removing the guard fails on 200 where the plaintext fixture expects 403.
 
+- ✅ T-78 slice 3 wires `ab-claude` to the runner's Ask AI bridge (`9c0906efb`). It takes `AGENT_BUS_ASK_AI_BRIDGE` with `--session-id`, and its plugin channel connects to the bridge and sends `ready`, from a checkout and from a release's channel entry. Without a bus, for another runtime or with no session id, it refuses.
+  - Claude Code 2.1.335 loaded AgentBus and completed the fixture channel handshake in the offline scratch control; under `--safe-mode` it disabled the installed plugin and never started the channel.
+
+- ✅ T-78 slice 3b: `ab-codex` and `ab-opencode` serve the bridge on the launcher's own server connection, with the bridge loop and turn tracking shared with the native readers (`ffd4935ef`). `ready` carries the runtime's session id, and the person's login is checked first: without one, the start answers `unavailable` with the sign-in mark.
+  - Later slices changed what it configures: slice 6 removed the proposal tool (Q450), and Codex and OpenCode now get the client and admin MCPs as the person (B6, `3769b1bbd` and `59f23bedb`). `ab-opencode1` is gone (T-86, `a526d5d59`).
+
+- ✅ T-78 slice 4 starts the launcher on the person's runner.
+  - 4a (`5c8946a46`, `b63a2183e`): the runner starts the launcher in tmux in the person's home, never as root, by checked canonical paths on a fixed PATH, each start on a tmux socket of its own, and keeps a peer-checked bridge for the session.
+  - 4b: the session lives on a lease of the web session's idle life, renewed only by panel requests and the end of a hold (`56a8d5aea`, `7e6b17ebb`). A lapse, the runner's stop action and Web Face sign-out stop it and mark a question in flight interrupted (`d4be5dc69`, `1c03e0b77`). A failed stop is reported and keeps its socket and record (`f63de365f`), and a bare `#!/usr/bin/env` runtime is refused (`01e1e27c4`).
+  - Credential probes: Codex 0.173.0 reads `$CODEX_HOME/auth.json` for file-backed credentials; OpenCode 2.2.7 opens `~/.local/share/opencode/opencode.db`, which `XDG_DATA_HOME` redirects. `ab-claude --restart=1` restarted a stand-in in the same detached tmux pane.
+
+- ✅ T-78 slice 5a: before a Claude launch, the runner asks Claude `auth status --json` as the person and refuses a signed-out Claude with the sign-in text (`1eaecafbe`).
+
+- ✅ T-78 slice 5 makes the launcher the only Ask AI path (`3984e5990`): `AGENT_BUS_ASK_AI_LAUNCHER` is gone from `src/` and `docs/`. Slice 5b removed the Linux confined start, its native adapter and Codex relay, and the dedicated profiles with their provisioning and guide (`3d0fcfee0`, `d72cb3008`), and the macOS dedicated-profile start (`f9379e5af`).
+
+- ✅ T-78 slice 5c: Ask AI acts as the person, with the person's full admin rights: only `--addr` is denied, and a destructive step waits for their yes in the chat (RD228, `8200c861b`). The admin MCP gets the person's token in the MCP holder's environment alone, only while the unit's own account holds its port (`140a2fe57`). Codex and OpenCode start with no bus identity (J178, `db1fb5e4f`), and since B6 they get the admin MCP too.
+  - Acceptance: the T-78 closing acceptance on this node (2026-12-03 20:49) answered as parf through the admin MCP and the stripped CLI. Open follow-ups: [J179](../issues/2026-12/2026-12-03.md) (the admin bearer on a loopback port) and [J181](../issues/2026-12/2026-12-03.md) (stuck `starting`).
+
 ## Admin MCP
 
 - ✅ T-75 [Admin MCP](admin-mcp.md#admin-mcp), approved by the owner on 2026-12-03. Landed AM1a `553d267c`, AM1b `4339a7ae`, AM1c `7ae52832`, AM2 `6351d96b`, AM3 `beafc833`, AM3b `59d4b96a` and its key replacement `b7e3cede`, AM4 `af4c1cca`, AM5 `424db693`. Writers `#ab-w2a` and `#ab-w2c`; readers `#ab-qa1`, `#ab-qa2`, `#ab-w1c`, `#ab-w2a` and `#ab-w2c`, never a slice's own writer.
