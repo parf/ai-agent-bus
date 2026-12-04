@@ -206,8 +206,8 @@ process.env.SLACK_AGENT_QUEUE = "3";
 const { Forwarder } = await import("./forward.ts?catchup-fixture");
 delete process.env.SLACK_AGENT_QUEUE;
 
-function intake(over: { deliver?: (text: string) => Promise<void> } = {}) {
-  const sent: string[] = [], steps: string[] = [];
+function intake(over: { deliver?: (text: string) => Promise<void>; watched?: string[] } = {}) {
+  const sent: string[] = [], steps: string[] = [], roots: string[] = [];
   const f = new Forwarder({
     subscriptions: {
       deliver: async (_channel: string, _author: string, _text: string, body: string) => {
@@ -222,9 +222,11 @@ function intake(over: { deliver?: (text: string) => Promise<void> } = {}) {
     identity: async () => ({ botUser: "UBOT", botId: "BBOT", url: "https://t" }),
     posted: async () => false,
     saveTs: async (channel: string, at: string) => { steps.push(`save ${channel} ${at}`); },
+    watchedAuthors: async () => over.watched ?? [],
+    rememberRoot: async (channel: string, at: string) => { roots.push(`${channel} ${at}`); },
     log: () => {}, scrub: (s: string) => s,
   } as any);
-  return { f, sent, steps };
+  return { f, sent, steps, roots };
 }
 const live = (m: Msg, channel = "C1") => ({ type: "message", channel, ...m });
 
@@ -261,6 +263,16 @@ test("the agent's own posts in the window are not forwarded, with no record of h
   await c.c.run();
   await x.f.stop(2000);
   expect(x.sent).toEqual(["m1", "m4"]);
+});
+
+test("a live root by a thread-reply= author is remembered, so a reply under it while the agent is down is caught up; other roots and replies are not", async () => {
+  const x = intake({ watched: ["UBUILD", "BBUILD"] });
+  x.f.admit(live(msg(1, { user: "UBUILD" })), `C1:${ts(1)}`)?.catch?.(() => {});
+  x.f.admit(live(msg(2, { user: undefined, bot_id: "BBUILD" })), `C1:${ts(2)}`)?.catch?.(() => {});
+  x.f.admit(live(msg(3, { user: "U1" })), `C1:${ts(3)}`)?.catch?.(() => {});
+  x.f.admit(live(msg(4, { user: "UBUILD", thread_ts: ts(1) })), `C1:${ts(4)}`)?.catch?.(() => {});
+  await x.f.stop(2000);
+  expect(x.roots).toEqual([`C1 ${ts(1)}`, `C1 ${ts(2)}`]);
 });
 
 test("a catch-up burst larger than the queue never drops a live event", async () => {
