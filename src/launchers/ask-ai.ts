@@ -192,9 +192,10 @@ export function writeAskAISettings(stateHome: string): string {
 
 /** The client MCP's server name in an Ask AI session: the face as the person (mcp/person.ts). */
 export const ASK_AI_CLIENT_SERVER = "agent-bus-ask-ai-client";
-// The session's own identity, which the client face refuses beside its switch:
-// Claude passes its environment to an MCP server, and a config can only add.
-const ASK_AI_CLIENT_UNSET = ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME", "AGENT_BUS_PUSH"];
+// The session's own identity, which the client face refuses beside its switch,
+// and the admin and control tokens, which it never needs: Claude passes its
+// environment to an MCP server, and a config can only add.
+const ASK_AI_CLIENT_UNSET = ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME", "AGENT_BUS_PUSH", "AGENT_BUS_ADMIN_TOKEN", "AGENT_BUS_CONTROL_TOKEN"];
 
 /**
  * Claude's inline MCP servers: the client face as the person, on the account's

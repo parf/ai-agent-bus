@@ -714,7 +714,7 @@ test("Ask AI's settings file carries the person's auto mode and exactly the flag
 
 test("Ask AI's client face runs as the person with the session's identity and push unset; the admin MCP takes the token from the environment, never a value", () => {
   const client = { type: "stdio", command: "/usr/bin/env", args: ["-u", "AGENT_BUS_TOKEN", "-u", "AGENT_BUS_SESSION_FILE", "-u", "AGENT_BUS_NAME",
-    "-u", "AGENT_BUS_PUSH", "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
+    "-u", "AGENT_BUS_PUSH", "-u", "AGENT_BUS_ADMIN_TOKEN", "-u", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
   expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
   expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
     "agent-bus-ask-ai-admin": { type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
