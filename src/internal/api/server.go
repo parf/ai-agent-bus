@@ -859,8 +859,8 @@ func (s *Server) ls(w http.ResponseWriter, r *http.Request, caller protocol.Name
 // listRecords is shared by HTTP and #bus, with the original caller in both.
 func (s *Server) listRecords(caller protocol.Name, query url.Values) ([]protocol.Record, error) {
 	recs := s.bus.List(caller.String(), query.Get("kind"))
-	if raw := query.Get("tag"); raw != "" {
-		labels, none, err := protocol.TagFilter(raw)
+	if query.Has("tag") {
+		labels, none, err := protocol.TagFilter(query.Get("tag"))
 		if err != nil {
 			return nil, err
 		}

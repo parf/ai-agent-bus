@@ -198,7 +198,9 @@ labels are separate from the envelope's message-correlation `tag`.
 - All/My counts ignore their own scope and tag choice.
 - Counts never include inaccessible records.
 - Tags sort by count descending then label ascending; the first 25 and the selected tag stay visible, with the rest expandable.
-- A multiple-tag query is comma-delimited (`ls --tag=a,b`, or the option repeated: `ls --tag=a --tag=b`) and selects the records carrying every label listed, in any order; one label selects what it always did. An unknown label gives an empty listing, and `no-tags` beside another tag is refused, since a record has no tags or has that one. An empty value (`--tag=`, alone or repeated, on `ls`, `call --tagged` and `#bus ls`) is refused by name rather than read as no filter. The web page selects one tag at a time.
+- A tag query selects records carrying every label in its comma-delimited list. Use `GET /ls?tag=a,b` over HTTP, or `ls --tag=a,b` or `ls --tag=a --tag=b` in the CLI. The web page selects one tag at a time.
+- Omit `tag` for an unfiltered HTTP listing. An empty value, a leading or trailing comma, and an empty segment between commas are refused in HTTP, `ls`, `call --tagged` and `#bus ls`.
+- An unknown label gives an empty listing. `no-tags` selects untagged records and cannot be combined with a label.
 
 </details>
 

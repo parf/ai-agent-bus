@@ -1178,9 +1178,8 @@ func splitOptionsJoined(args []string, asks bool, joined []string) ([]string, ma
 	flags := map[string]string{}
 	set := func(k, v string) error {
 		if slices.Contains(joined, k) {
-			// An empty tag would clear the filter, or drop the ones before it.
-			if strings.Trim(v, " ,") == "" {
-				return fmt.Errorf("--%s wants a tag; an empty one would drop the filter", k)
+			if err := protocol.CheckTagFilterSegments(v, k); err != nil {
+				return err
 			}
 			if old, again := flags[k]; again {
 				v = old + "," + v

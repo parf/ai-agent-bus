@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -63,7 +62,7 @@ func TestAnEmptyTagValueIsRefusedNotDropped(t *testing.T) {
 	refused := func(option string, args ...string) {
 		t.Helper()
 		out, code := run(args...)
-		if code == 0 || !strings.Contains(out, option+" wants a tag") {
+		if code == 0 || !strings.Contains(out, option+" wants a tag; an empty one would drop the filter") {
 			t.Errorf("%v: exit %d, want a refusal naming %s:\n%s", args, code, option, out)
 		}
 		for name := range agents {
@@ -76,26 +75,20 @@ func TestAnEmptyTagValueIsRefusedNotDropped(t *testing.T) {
 	refused("--tag", "ls", "--kind=agent", "--tag=", "--tag=alpha")
 	refused("--tag", "ls", "--kind=agent", "--tag=")
 	refused("--tag", "ls", "--kind=agent", "--tag", "")
+	refused("--tag", "ls", "--kind=agent", "--tag=alpha,,beta")
+	refused("--tag", "ls", "--kind=agent", "--tag=alpha,")
 	refused("--tagged", "call", "--tagged=alpha", "--tagged=", "--wait=300ms", "x")
 	refused("--tagged", "call", "--tagged=", "--wait=300ms", "x")
+	refused("--tagged", "call", "--tagged=alpha,,beta", "--wait=300ms", "x")
 	for name := range agents {
 		if r, _ := b.Lookup("owner@h", name); r.Queued != 0 {
 			t.Errorf("a refused call left %d message(s) for %s", r.Queued, name)
 		}
 	}
-	// A trailing comma is a list with one tag, as before.
-	out, code := run("ls", "--kind=agent", "--tag=alpha,")
-	var recs []protocol.Record
-	if err := json.Unmarshal([]byte(out), &recs); code != 0 || err != nil {
-		t.Fatalf("ls --tag=alpha, : exit %d, %v\n%s", code, err, out)
-	}
-	if n := strings.Count(out, `"name":"#`); n != 2 {
-		t.Errorf("ls --tag=alpha, listed %d records, want its 2:\n%s", n, out)
-	}
 	// #bus ls answers the refusal as its body; the call itself is answered.
-	for _, body := range []string{"ls --tag=alpha --tag=", "ls --tag=", "ls --tag= --tag=alpha"} {
+	for _, body := range []string{"ls --tag=alpha --tag=", "ls --tag=", "ls --tag= --tag=alpha", "ls --tag=alpha,,beta", "ls --tag=alpha,"} {
 		out, _ := run("call", core.DaemonAgent, "--wait=5s", body)
-		if !strings.Contains(out, "error: --tag wants a tag") {
+		if !strings.Contains(out, "error: --tag wants a tag; an empty one would drop the filter") {
 			t.Errorf("#bus %q: want the refusal, got:\n%s", body, out)
 		}
 		for name := range agents {

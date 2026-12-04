@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/core"
@@ -12,8 +13,7 @@ import (
 
 // GET /ls?tag= keeps the records carrying one label, the label normalised as
 // a stored one is; `no-tags` is the records with no label, `personal` the
-// personal ones, and a value that normalises to nothing matches nothing
-// rather than lifting the filter (docs/03-records.md#tags).
+// personal ones (docs/03-records.md#tags).
 func TestListingFiltersByTag(t *testing.T) {
 	bus := core.New()
 	s, tok := serverFor(t, bus, "owner@h")
@@ -124,6 +124,19 @@ func TestListingFiltersByEveryListedTag(t *testing.T) {
 	for _, query := range []string{"?tag=no-tags,build", "?tag=build,no-tags"} {
 		if code, _ := list(query); code != http.StatusBadRequest {
 			t.Errorf("GET /ls%s: %d, want 400: no-tags cannot be combined with a tag", query, code)
+		}
+	}
+}
+
+func TestListingRefusesEmptyTagSegments(t *testing.T) {
+	s, tok := serverFor(t, core.New(), "owner@h")
+	owner := tok("owner@h")
+	for _, query := range []string{"?tag", "?tag=", "?tag=,", "?tag=build,,ops", "?tag=,build", "?tag=build,", "?tag=build,%20,ops", "?tag=no-tags,"} {
+		code, body := send(s, owner, "GET", "/ls"+query, "", "")
+		var refusal map[string]string
+		const want = "--tag wants a tag; an empty one would drop the filter"
+		if code != http.StatusBadRequest || json.Unmarshal([]byte(body), &refusal) != nil || refusal["kind"] != "malformed" || refusal["error"] != want {
+			t.Errorf("GET /ls%s: %d %s, want 400 malformed with %q", query, code, strings.TrimSpace(body), want)
 		}
 	}
 }

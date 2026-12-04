@@ -35,11 +35,24 @@ func NormalizeTags(in []string) ([]string, error) {
 }
 func HasTag(tags []string, tag string) bool { return slices.Contains(tags, tag) }
 
+// CheckTagFilterSegments refuses empty parts before tag normalization can drop them.
+func CheckTagFilterSegments(raw, option string) error {
+	for _, word := range strings.Split(raw, ",") {
+		if strings.TrimSpace(word) == "" {
+			return fmt.Errorf("--%s wants a tag; an empty one would drop the filter", option)
+		}
+	}
+	return nil
+}
+
 // TagFilter reads a listing's comma-delimited tag query. It selects the
 // records carrying every label listed; "no-tags" alone selects the records
 // with none, and combined with a real label it is refused, since a record has
 // no tags or has that one.
 func TagFilter(raw string) (labels []string, none bool, err error) {
+	if err := CheckTagFilterSegments(raw, "tag"); err != nil {
+		return nil, false, err
+	}
 	var words []string
 	for _, word := range strings.Split(strings.ToLower(raw), ",") {
 		if word == "no-tags" {

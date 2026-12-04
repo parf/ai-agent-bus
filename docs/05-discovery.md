@@ -83,7 +83,7 @@ Record [tags](03-records.md#tags) narrow the CLI listing, and the readers rule s
 
 - `ls --tag t` keeps the records carrying that tag, and still only the agents being read now: a bus record does not mean it is running. Add `--all`, or `--kind`, to see the rest.
 - `ls --tag a,b`, or `ls --tag a --tag b`, keeps the records carrying both.
-- An empty `--tag=` is refused, never read as no filter.
+- Empty tag values and list segments are refused. See the [tag filter grammar](03-records.md#tags).
 - [Calling many agents](user/cli.md#calling-many-agents-at-once) uses the same caller-visible filter to select agents for one question.
 
 ## Faces

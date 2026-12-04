@@ -13,11 +13,8 @@ export function tagOption(args: string[]): { args: string[]; tags?: string[] } {
     if ((value === "" && seen) || clear) throw new Error("--tag '' cannot be combined with other --tag options");
     seen = true;
     if (value === "") { clear = true; continue; }
-    for (const word of value.split(",")) {
-      const tags = normalizeTags([word]);
-      if (!tags.length) throw new Error(`invalid tag ${JSON.stringify(word)}: use a-z, 0-9, - or _; no-tags is reserved`);
-      values.push(...tags);
-    }
+    if (value.split(",").some(word => word.trim() === "")) throw new Error("--tag wants a tag; an empty one would drop the filter");
+    values.push(...normalizeTags([value]));
   }
   return { args: forwarded, tags: seen ? normalizeTags(values) : undefined };
 }

@@ -514,7 +514,9 @@ test("launcher tags use the protocol vectors and repeatable comma options", asyn
   expect(tagOption(["resume"]).tags).toBeUndefined();
   expect(tagOption(["--tag", ""]).tags).toEqual([]);
   expect(tagOption(["--tag=review", "--", "--tag", "runtime"]).args).toEqual(["--", "--tag", "runtime"]);
-  for (const args of [["--tag"], ["--tag", "--help"], ["--tag", "no-tags"], ["--tag", "review,,billing"], ["--tag", "", "--tag=review"]]) expect(() => tagOption(args)).toThrow();
+  for (const args of [["--tag"], ["--tag", "--help"], ["--tag", "no-tags"], ["--tag", "", "--tag=review"]]) expect(() => tagOption(args)).toThrow();
+  for (const value of ["review,,billing", "review,", ",review", "review, ,billing"])
+    expect(() => tagOption([`--tag=${value}`])).toThrow("--tag wants a tag; an empty one would drop the filter");
 });
 
 test("Claude channel plugin loads the launcher-selected face and inherits its session environment", async () => {

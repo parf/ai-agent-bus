@@ -38,9 +38,6 @@ func parseCall(args []string) (callArgs, error) {
 		if err := only(flags, nil, "tagged", "wait"); err != nil {
 			return callArgs{}, fmt.Errorf("--tagged cannot be combined with other call options: %w", err)
 		}
-		if strings.TrimSpace(flags["tagged"]) == "" {
-			return callArgs{}, fmt.Errorf("--tagged wants a nonempty tag")
-		}
 		if len(pos) != 1 {
 			return callArgs{}, fmt.Errorf("--tagged wants exactly one body and no explicit target; quote a multi-word body")
 		}
