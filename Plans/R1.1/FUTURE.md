@@ -3,7 +3,6 @@
 📌 **TL;DR:** Follow-up not part of R1.1. The runner-backup entries name the decision that deferred them and what would start them.
 
 - Optional configured list of extra denied names and IP addresses for [Ask AI egress](ai-setup.md#network-egress).
-- [Ask AI admin MCP listener trust (J179)](admin-mcp.md#listener-trust).
 - Consider an explicit setup action to merge the Ask AI channel grant into Claude's managed policy while preserving its other entries.
 - Have setup check the Web Face TLS rule for remote Ask AI access and Claude's full effective channel policy, including managed-settings drop-ins and overrides.
 - Extend the development Ask AI launcher's trust check to local TypeScript imports. The current check covers the launcher entry point.
