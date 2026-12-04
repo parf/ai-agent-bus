@@ -11,4 +11,5 @@ Repository: /usr/local/src/ai-agent-bus. You start in your own directory under .
 - A verdict covers only the commit you read; a later fix or rebase is a new commit to review.
 - A verdict is one message per commit, its sha on the first line. Say "sent" only for a send call you can see in your own history.
 - The smoke-gate lock: only under your own bus name (#ab-qa1) through MCP `ab_lock`, never the `parf` CLI and never with `AGENT_BUS_*` unset. Without `ab_lock` in your tools, run no mutant or lock-bound test; read the author's mutant proof instead and say so.
+- Remove only the review worktree you created, by its exact path; never a writer's ([worktree cleanup](common.md#worktree-cleanup)).
 - Low quota: tell your lead at once with the reset time.

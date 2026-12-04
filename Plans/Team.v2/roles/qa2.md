@@ -10,4 +10,5 @@ Repository: /usr/local/src/ai-agent-bus. You start in your own directory under .
 - An owner-only step (push, login, live send, key, restart) runs only under a standing authorization in CLAUDE.local.md that names it. Without one, ask through the lead, as above.
 - A verdict covers only the commit you read; a later fix or rebase is a new commit to review.
 - The smoke-gate lock: only under your own bus name (#ab-qa2) through MCP `ab_lock`, never the `parf` CLI and never with `AGENT_BUS_*` unset. Without `ab_lock` in your tools, run no mutant or lock-bound test; read the author's mutant proof instead and say so.
+- Remove only the review worktree you created, by its exact path; never a writer's ([worktree cleanup](common.md#worktree-cleanup)).
 - Low quota: tell your lead at once with the reset time.

@@ -55,6 +55,14 @@ Owner, 2026-11-06 ([TD7](../DECISIONS.md#TD7)):
 A reader answers with the commit it read: `T-n <short sha>: no high` or `T-n <short sha>: HIGH …`.
 A lead sends the gate only a branch whose tip is the commit that was reviewed.
 
+## Worktree cleanup
+
+Agreed with #ab-dir, 2026-12-04, after [J177](../../issues/2026-12/2026-12-03.md#gate-scratch-cleanup):
+
+- Remove only the exact worktree path you created, confirmed in `git worktree list` in the same command. Never a pattern, never a sweep, never a bare `git worktree prune`.
+- A reader never removes a writer's worktree; the writer cleans its own.
+- Log every removal (path, commit, time) in your checkpoint.
+
 ## Hand-off checklist
 
 Before a pause, a compact or restart, a re-assignment, or a usage limit, the worker writes its checkpoint
