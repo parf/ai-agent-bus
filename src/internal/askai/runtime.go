@@ -35,14 +35,19 @@ func (r *RuntimeChoice) UnmarshalJSON(raw []byte) error {
 
 // EnabledRuntimes is the runner's start policy and the list offered to the face.
 func EnabledRuntimes() []RuntimeChoice {
-	return []RuntimeChoice{Claude} // Codex and OpenCode wait for J178 D1/D2.
+	return []RuntimeChoice{Claude, Codex, OpenCode}
 }
 
 func CheckRuntimeChoice(runtime RuntimeChoice) error {
+	return CheckEnabledRuntime(runtime, EnabledRuntimes())
+}
+
+// CheckEnabledRuntime applies the same gate to requested and saved choices.
+func CheckEnabledRuntime(runtime RuntimeChoice, enabled []RuntimeChoice) error {
 	if !runtime.known() {
 		return ErrUnknownRuntime
 	}
-	if !slices.Contains(EnabledRuntimes(), runtime) {
+	if !slices.Contains(enabled, runtime) {
 		return errDisabledRuntime
 	}
 	return nil

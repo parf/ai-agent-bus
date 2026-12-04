@@ -72,6 +72,10 @@ func Off() Result                   { return Result{State: Disabled, Message: Di
 func Failure(message string) Result { return Result{State: Failed, Message: message} }
 
 func Decode(body string) (Request, error) {
+	return decodeRequest(body, EnabledRuntimes())
+}
+
+func decodeRequest(body string, enabled []RuntimeChoice) (Request, error) {
 	var req Request
 	data := strings.TrimSpace(strings.TrimPrefix(body, Verb))
 	if len(data) > 48<<10 {
@@ -87,7 +91,7 @@ func Decode(body string) (Request, error) {
 		if req.Action != Open && req.Action != Reset {
 			return req, errors.New("Only an Ask AI start or reset takes a runtime choice.")
 		}
-		if err := CheckRuntimeChoice(req.Runtime); err != nil {
+		if err := CheckEnabledRuntime(req.Runtime, enabled); err != nil {
 			return req, err
 		}
 	}

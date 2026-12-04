@@ -129,20 +129,15 @@ func takeAskAILaunch(t *testing.T, launches <-chan runtimeLaunch, want askai.Run
 	}
 }
 
-func TestAskAIRuntimeRequestsUseOwnerAndEnabledList(t *testing.T) {
+func TestAskAIRuntimeRequestsRequireOwnerAndKnownRuntime(t *testing.T) {
 	clearTestAskAIRuntimeEnv(t)
-	const (
-		unknown  = "Unknown Ask AI runtime. Choose a runtime in the Ask AI panel."
-		disabled = "That Ask AI runtime is unavailable. Choose an enabled runtime in the Ask AI panel."
-	)
+	const unknown = "Unknown Ask AI runtime. Choose a runtime in the Ask AI panel."
 	for _, tc := range []struct{ name, from, action, field, want string }{
 		{"another_principal", "bob", "open", `,"runtime":"claude"`, "Ask AI is available only to this user-account runner's owner."},
 		{"unknown_runtime", "alice", "open", `,"runtime":"gemini"`, unknown},
 		{"a_path", "alice", "open", `,"runtime":"/usr/bin/claude"`, unknown},
 		{"empty_runtime", "alice", "open", `,"runtime":""`, unknown},
 		{"null_runtime", "alice", "open", `,"runtime":null`, unknown},
-		{"gated_codex", "alice", "open", `,"runtime":"codex"`, disabled},
-		{"gated_opencode", "alice", "reset", `,"runtime":"opencode"`, disabled},
 		{"non_start_action", "alice", "status", `,"runtime":"claude"`, "Only an Ask AI start or reset takes a runtime choice."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,13 +162,16 @@ func TestAskAIRuntimeRequestsUseOwnerAndEnabledList(t *testing.T) {
 
 func TestAskAIStoredRuntimeRefusalCanBeReplaced(t *testing.T) {
 	clearTestAskAIRuntimeEnv(t)
+	onlyClaude := func(runtime askai.RuntimeChoice) error {
+		return askai.CheckEnabledRuntime(runtime, []askai.RuntimeChoice{askai.Claude})
+	}
 	for _, tc := range []struct{ name, contents, refusal string }{
 		{"garbled", `{"oops":`, askAIBadSavedRuntime},
 		{"unknown", `"gemini"`, askAIBadSavedRuntime},
 		{"gated", `"codex"`, "That Ask AI runtime is unavailable. Choose an enabled runtime in the Ask AI panel."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, launches, path := runtimeChoiceRunner(t, t.TempDir(), askai.CheckRuntimeChoice)
+			r, launches, path := runtimeChoiceRunner(t, t.TempDir(), onlyClaude)
 			if err := os.WriteFile(path, []byte(tc.contents), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -212,17 +210,9 @@ func TestAskAIRuntimeLegacyEnvironmentIsRefused(t *testing.T) {
 func TestAskAIChoicePersistsAcrossRunnerRestartAndReopenKeepsItsRuntime(t *testing.T) {
 	clearTestAskAIRuntimeEnv(t)
 	home := t.TempDir()
-	// The fixture enables Codex so a saved choice differs from the default.
-	// The owner envelope tests pin the real enabled list separately.
-	enabled := func(runtime askai.RuntimeChoice) error {
-		if runtime == askai.Codex {
-			return nil
-		}
-		return askai.CheckRuntimeChoice(runtime)
-	}
-	first, launches, path := runtimeChoiceRunner(t, home, enabled)
+	first, launches, path := runtimeChoiceRunner(t, home, askai.CheckRuntimeChoice)
 	mask := syscall.Umask(0o277)
-	got := first.askAI.Dispatch(t.Context(), askai.Request{Action: askai.Open, Runtime: askai.Codex})
+	got := first.askAIResult(t.Context(), testRuntimeRequest("open", `,"runtime":"codex"`))
 	syscall.Umask(mask)
 	if got.State != askai.Starting {
 		t.Fatalf("the explicit choice did not start: %+v", got)
@@ -234,7 +224,7 @@ func TestAskAIChoicePersistsAcrossRunnerRestartAndReopenKeepsItsRuntime(t *testi
 		t.Fatalf("persisted choice must be a mode-0600 file: %v, %v", info, err)
 	}
 
-	restarted, newLaunches, _ := runtimeChoiceRunner(t, home, enabled)
+	restarted, newLaunches, _ := runtimeChoiceRunner(t, home, askai.CheckRuntimeChoice)
 	if got := restarted.askAIResult(t.Context(), testRuntimeRequest("open", "")); got.State != askai.Starting {
 		t.Fatalf("the current panel did not start from the persisted choice: %+v", got)
 	}
@@ -243,8 +233,9 @@ func TestAskAIChoicePersistsAcrossRunnerRestartAndReopenKeepsItsRuntime(t *testi
 	if got.Runtime != string(askai.Codex) {
 		t.Fatalf("ready status runtime = %q, want codex", got.Runtime)
 	}
-	if got.EnabledRuntimes == nil || !reflect.DeepEqual(*got.EnabledRuntimes, []askai.RuntimeChoice{askai.Claude}) {
-		t.Fatalf("enabled runtime advertisement = %v, want [claude]", got.EnabledRuntimes)
+	wantEnabled := []askai.RuntimeChoice{askai.Claude, askai.Codex, askai.OpenCode}
+	if got.EnabledRuntimes == nil || !reflect.DeepEqual(*got.EnabledRuntimes, wantEnabled) {
+		t.Fatalf("enabled runtime advertisement = %v, want %v", got.EnabledRuntimes, wantEnabled)
 	}
 	if got := restarted.askAIResult(t.Context(), testRuntimeRequest("open", `,"runtime":"claude"`)); got.State != askai.Ready || got.Runtime != string(askai.Codex) {
 		t.Fatalf("reopening replaced the live Codex session: %+v", got)
