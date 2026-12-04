@@ -1,5 +1,5 @@
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
-import { askAIControls } from "./ask-ai-controls.ts";
+import { askAIControls, askAISendsOn } from "./ask-ai-controls.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
@@ -223,7 +223,7 @@ export function initAskAI() {
       const action = control.dataset.askAiControl!;
       if (busy || jobPending() || !askAIControls(current?.state).includes(action)) return;
       setBusy(true);
-      status.textContent = action === "reset" ? "Starting a new conversation…" : "Requesting compaction…";
+      status.textContent = action === "reset" ? "Starting again…" : "Requesting compaction…";
       try {
         const reply = await request({ action });
         if (reply.state === "failed") {
@@ -245,6 +245,13 @@ export function initAskAI() {
       }
     });
   }
+
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  input.addEventListener("keydown", event => {
+    if (!askAISendsOn(event, mac)) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
 
   form.addEventListener("submit", async event => {
     event.preventDefault();

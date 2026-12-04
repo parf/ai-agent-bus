@@ -155,8 +155,9 @@ and example questions while the runner reports readiness. The panel accepts a
 question when its Claude session is ready and can include selected page text.
 The panel shows acknowledgement as soon as the question is accepted and
 then shows the whole answer or a plain-language delivery failure. The panel
-shows the runtime, sign-in state and idle timer. **New conversation** starts a
-fresh session. **Compact** requests that Claude compact the current context.
+shows the runtime, sign-in state and idle timer. **Start again**, shown only after a
+failure or stop, starts a fresh session. **Compact** requests that Claude compact the current context.
+Ctrl+Enter, or Cmd+Enter on macOS, sends the question.
 The panel shows the install or sign-in hint for a missing prerequisite.
 
 | # | Entry | Path | Mark | Keys |

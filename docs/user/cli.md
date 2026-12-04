@@ -100,7 +100,8 @@ Ask AI in the Web Face starts only when the face serves TLS or listens on loopba
   - Opening the panel, asking, and the session controls renew it. Checking status or recent questions does not.
   - A panel following an answer and an attached terminal hold it. It runs again from when they stop.
   - When it lapses, or you sign out of the Web Face, the session stops. A question still in flight is marked interrupted.
-- **New conversation** starts a fresh session. After a failed start it is the only control, and it retries starting the session.
+- **Start again** appears only when the session has failed or stopped, beside the reason. It retires a leftover session and starts a fresh one. Nothing restarts on its own.
+- In the question box, Ctrl+Enter sends, or Cmd+Enter on macOS. Enter starts a new line.
 - **Compact** requests context compaction in the selected CLI.
 - The panel shows when the runner accepts your question, updates the preview
   as the selected CLI produces visible text, and replaces it with the whole answer.

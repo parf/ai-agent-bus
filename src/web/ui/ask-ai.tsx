@@ -14,11 +14,11 @@ export const AskAIPanel = () => <dialog id="ask-ai" class="ask-ai" aria-labelled
   <p>I can explain the current page and answer questions about AgentBus setup.</p>
   <ul><li>Explain this page.</li><li>Why is this agent stopped?</li><li>How do I configure Telegram?</li></ul>
   <p class="ask-ai-status" data-ask-ai-health hidden></p>
+  <p class="ask-ai-status" data-ask-ai-status role="status"></p>
   <div class="ask-ai-controls" data-ask-ai-controls hidden>
-    <button type="button" class="btn btn-ghost" data-ask-ai-control="reset">New conversation</button>
+    <button type="button" class="btn btn-ghost" data-ask-ai-control="reset">Start again</button>
     <button type="button" class="btn btn-ghost" data-ask-ai-control="compact">Compact</button>
   </div>
-  <p class="ask-ai-status" data-ask-ai-status role="status"></p>
   <p class="ask-ai-status" data-ask-ai-stream-status role="status" hidden></p>
   <details data-ask-ai-audit-panel hidden>
     <summary>Recent questions</summary>

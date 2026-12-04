@@ -79,7 +79,7 @@ func (c *Controller) stop() error {
 
 // stopFailed is what a person sees when the runtime did not stop; the
 // runner logs the cause.
-const stopFailed = " The session did not stop cleanly and may still be running: New conversation retires it."
+const stopFailed = " The session did not stop cleanly and may still be running: Start again retires it."
 
 type resetting struct{}
 

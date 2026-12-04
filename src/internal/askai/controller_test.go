@@ -353,7 +353,7 @@ func TestAskAILeaseHeldByAnAttachedTerminalRunsFromTheDetach(t *testing.T) {
 	}
 }
 
-// A stop the runtime could not finish is said, and New conversation, which
+// A stop the runtime could not finish is said, and Start again, which
 // retires the surviving session, is the way on.
 func TestAskAIStopThatFailsSaysSoAndLeavesResetToRetireIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
