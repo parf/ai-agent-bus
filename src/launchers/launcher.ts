@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, codexAdminArgs, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, codexAdminArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -224,7 +224,7 @@ ${COPYRIGHT}`);
   // Ask AI acts as the person: their own token, from the account socket,
   // reaches the admin MCP through the environment of the process that holds
   // the MCP servers and nothing else's (an inherited one is gone above):
-  // Claude itself, or the Codex server, never its terminal client.
+  // Claude itself, or the Codex or OpenCode server, never their terminal client.
   const admin = askAI ? askAIAdminToken(runtime, process.env, process.env.AGENT_BUS_ADDR) : {};
   const adminToken = admin.token;
   if (askAI && !adminToken) warn(`Ask AI has no admin MCP: ${admin.reason}`);
@@ -328,13 +328,13 @@ ${COPYRIGHT}`);
     // argument is world-readable in ps.
     const password = randomUUID();
     // The launcher's enforced mode, the same promise the other two make.
-    const servers = opencodeFaceServers(!!askAI, faceCommand, envFile, v1, askClient);
+    const servers = { ...opencodeFaceServers(!!askAI, faceCommand, envFile, v1, askClient), ...opencodeAdminServers(!!adminToken, v1) };
     const serverConfig = {
       permission: "allow",
       mcp: v1 ? servers : { servers },
     };
     // An Ask AI turn runs in the server, so it finds the person's agent-bus CLI there too.
-    const serverEnv = { ...cleanEnv, ...askAIPath, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
+    const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {

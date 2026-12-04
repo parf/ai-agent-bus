@@ -17,7 +17,7 @@
 
 ## Connect your client
 
-Ask AI in the web face connects Claude Code or Codex to it for you; nothing to set up. For your own client:
+Ask AI in the web face connects Claude Code, Codex or OpenCode to it for you; nothing to set up. For your own client:
 
 Get your own token on the bus host:
 `agent-bus token`

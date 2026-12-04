@@ -209,11 +209,11 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean, env: NodeJS
 export const ASK_AI_NO_NAME = ASK_AI_LABEL;
 
 /**
- * Claude and Codex get the admin MCP. The launcher hands the person's token to
- * the process that holds the MCP servers alone: Claude itself, or the Codex
- * server, never its terminal client.
+ * Every Ask AI runtime gets the admin MCP. The launcher hands the person's token
+ * to the process that holds the MCP servers alone: Claude itself, or the Codex
+ * or OpenCode server, never their terminal client.
  */
-export const askAIAdminRuntime = (runtime: string) => runtime === "claude" || runtime === "codex";
+export const askAIAdminRuntime = (runtime: string) => runtime === "claude" || runtime === "codex" || runtime === "opencode";
 
 /** What the MCP holder's environment gains: the token by its variable, and loopback past any proxy. */
 export function askAIAdminEnv(token: string, env: NodeJS.ProcessEnv): Record<string, string> {
@@ -232,6 +232,17 @@ export function codexAdminArgs(admin: boolean): string[] {
   if (!admin) return [];
   return ["-c", `mcp_servers.${ASK_AI_ADMIN_SERVER}={url=${JSON.stringify(ASK_AI_ADMIN_URL)},bearer_token_env_var="${ASK_AI_ADMIN_TOKEN_ENV}",enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`,
     "-c", `shell_environment_policy.set.${ASK_AI_ADMIN_TOKEN_ENV}=""`];
+}
+
+/**
+ * OpenCode's admin MCP: a header OpenCode fills from the server's environment
+ * when it reads its config, so the config the launcher passes never holds the
+ * token. No admin MCP rather than an inlined token.
+ */
+export function opencodeAdminServers(admin: boolean, v1: boolean): Record<string, unknown> {
+  if (!admin) return {};
+  const server = { type: "remote", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer {env:${ASK_AI_ADMIN_TOKEN_ENV}}` } };
+  return { [ASK_AI_ADMIN_SERVER]: v1 ? { ...server, enabled: true } : server };
 }
 
 /** The admin MCP's unit, whose effective User= is the only account allowed to hold its port. */
