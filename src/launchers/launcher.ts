@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
+import { askAISession } from "../mcp/session-marks.ts";
 import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -272,8 +273,13 @@ ${COPYRIGHT}`);
   let session: Session, fresh = false;
   // Ask AI acts as the person, in their directory beside their own sessions. Each start opens a new session, as
   // Claude's does under the runner's new id, and never takes one of the person's (J185). An ordinary start, in turn,
-  // leaves the sessions Ask AI opened alone.
-  const ordinary = (sessions: Session[]) => sessions.filter(s => bindings!.saved(s)?.name !== ASK_AI_NO_NAME);
+  // never takes one Ask AI opened: not as the newest, and not by its id or name.
+  const ordinary = (sessions: Session[], requested?: string) => {
+    const theirs = sessions.filter(s => !askAISession(state, runtime, s.id));
+    if (requested && !theirs.some(s => s.id === requested || s.name === requested) && sessions.some(s => s.id === requested || s.name === requested))
+      throw new Error("that session was opened by Ask AI; an ordinary start does not resume it");
+    return theirs;
+  };
   let codexTurns: CodexTurns | undefined;
   const explicit = process.env.AGENT_BUS_NAME?.trim().toLowerCase();
   let remote: string | undefined;
@@ -355,7 +361,7 @@ ${COPYRIGHT}`);
     const sessions: Session[] = listed.map(o => ({ id: o.id, name: o.title }));
     const requested = option(["-s", "--session"]);
     if (has("--fork")) throw new Error("a forked session cannot be bound by the launcher; start or resume one");
-    session = bindings.select(asPerson ? [] : requested ? sessions : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
+    session = bindings.select(asPerson ? [] : requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
     if (fresh) {
       // OpenCode persists a new session before the first prompt, so attach
@@ -431,7 +437,7 @@ ${COPYRIGHT}`);
     const resumeIndex = tuiArgs.indexOf("resume");
     const requested = resumeIndex >= 0 && tuiArgs[resumeIndex + 1] && !tuiArgs[resumeIndex + 1]!.startsWith("-") ? tuiArgs[resumeIndex + 1] : undefined;
     if (tuiArgs.includes("fork") || tuiArgs.includes("exec")) throw new Error("the launcher supports interactive start and resume");
-    session = bindings.select(asPerson ? [] : requested ? sessions : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
+    session = bindings.select(asPerson ? [] : requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
     runtimeArgs = tuiArgs.filter((a, i) => a !== "--last" && i !== resumeIndex && !(requested && i === resumeIndex + 1));
   }

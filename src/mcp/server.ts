@@ -7,6 +7,7 @@
 // Tool names are ab_*: a client exposes them as mcp__<server>__<tool> and a
 // model's tool names may not contain a colon (docs/glossary.md).
 
+import { askAISession, sessionStateDir } from "./session-marks.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -997,6 +998,7 @@ if (mode === "claude") {
   readInbox();
 } else if (mode === "codex") {
   const codex = new Codex(process.env.AGENT_BUS_CWD ?? process.cwd(), log);
+  codex.exclude = id => askAISession(sessionStateDir(), "codex", id);
   await codex.start();
   if (!codex.shared) {
     log("codex: AGENT_BUS_CODEX_WS is not set, so this drives its own app-server — it will not reach a session someone is typing in");

@@ -1,4 +1,5 @@
 import { writeState } from "./state.ts";
+import { sessionMarkFile } from "../mcp/session-marks.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, rmSync, mkdtempSync, renameSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -118,7 +119,7 @@ export class Bindings {
     if (saved && explicit && saved.name !== explicit && !sameBase(saved, explicit)) throw new Error("resumed session has a different bus name; use its existing identity");
     return saved;
   }
-  file(id: string): string { return join(this.dir, `${hash(`${this.runtime}:${id}`)}.json`); }
+  file(id: string): string { return sessionMarkFile(this.dir, this.runtime, id); }
   save(id: string, name: string, base: string): void { writeState(this.file(id), JSON.stringify({ name, base })); }
   // Retire only the observed dead owner's file. A competing reclamation
   // publishes a different filename, so neither unlink nor rmdir can erase it.

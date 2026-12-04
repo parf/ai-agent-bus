@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { ASK_AI_LABEL } from "../mcp/session-marks.ts";
 import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
@@ -199,7 +200,7 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean): string {
 }
 
 /** What an Ask AI Codex or OpenCode session shows where a bus name would be: a label that is no bus name, so nothing addresses it (J178). */
-export const ASK_AI_NO_NAME = "Ask AI";
+export const ASK_AI_NO_NAME = ASK_AI_LABEL;
 
 /** Only Claude gets the admin MCP: the launcher hands the person's token to Claude's environment alone. */
 export const askAIAdminRuntime = (runtime: string) => runtime === "claude";

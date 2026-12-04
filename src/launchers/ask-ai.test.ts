@@ -679,8 +679,11 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       expect(await Bun.file(join(dir, "tui-fork.json")).json()).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to fork" });
       expect(await Bun.file(join(dir, "tui-rename.json")).json()).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to rename" });
       reset();
-      // An ordinary start leaves the session Ask AI opened alone and starts its own under a bus name (the fixture's
-      // new session has the same id).
+      // An ordinary start refuses it by id, and otherwise leaves it alone, starting its own under a bus name (the
+      // fixture's new session has the same id).
+      const pick = await runtimeRun(runtime, dir, bus.addr, { bridge: false, args: runtime === "codex" ? ["resume", id] : ["--session", id], env: { TEST_EXISTING: "1" } });
+      expect(await pick.finish()).not.toBe(0);
+      reset();
       const plain = await runtimeRun(runtime, dir, bus.addr, { bridge: false, env: { TEST_EXISTING: "1" } });
       expect(await plain.finish()).toBe(0);
       expect(await resumed()).toBe(false);

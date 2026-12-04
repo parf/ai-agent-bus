@@ -189,7 +189,7 @@ its collision suffix, even after a crash or long idle period.
 | `--fresh` with no bus configured | Refused: a plain runtime start binds no name |
 | `--fresh` against a live name | The same refusal as any start; `--take-over` is what takes a live name |
 
-Resume the old conversation by its ID with `--resume <id>` (or the runtime's own selector).
+Resume the old conversation by its ID with `--resume <id>` (or the runtime's own selector). A Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused.
 
 ## Session tags
 

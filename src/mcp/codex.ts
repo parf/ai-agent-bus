@@ -134,6 +134,9 @@ export class Codex {
     return this.#subscribed;
   }
 
+  /** A thread this connection never picks by itself: the face, run without a launcher, leaves Ask AI's alone (J185). */
+  exclude: (id: string) => boolean = () => false;
+
   /** Subscribe to the bound thread's events and return it with its turns, so
    *  a caller can catch up on what it missed. A thread another client started
    *  has no rollout until its first turn begins, and cannot be resumed before
@@ -256,7 +259,7 @@ export class Codex {
       sourceKinds: ["cli", "vscode"],
       archived: false,
     });
-    const found = (listed.data ?? []).find((t) => t.cwd && resolve(t.cwd) === this.#cwd);
+    const found = (listed.data ?? []).find((t) => t.cwd && resolve(t.cwd) === this.#cwd && !this.exclude(t.id));
     const res = found
       ? await this.#request<{ thread: Thread }>("thread/resume", { threadId: found.id, ...this.#policy }, 60_000)
       : await this.#request<{ thread: Thread }>("thread/start", { cwd: this.#cwd, ...this.#policy });

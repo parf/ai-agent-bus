@@ -387,3 +387,18 @@ test("subscribe gives up within its budget when the App Server does not answer a
   } finally { c.stop(); server.stop(true); }
 });
 
+// J185: the face, run without a launcher, picks the directory's newest thread, but never one Ask AI opened.
+test("a connection with no thread yet passes over an excluded thread when it picks one", async () => {
+  const listed = [{ id: "ask-ai", cwd: "/tmp" }, { id: "mine", cwd: "/tmp" }];
+  const f = fakeServer((method, params) => method === "thread/list" ? { result: { data: listed } }
+    : method === "thread/resume" ? { result: { thread: { id: params.threadId, turns: [] } } }
+    : method === "turn/start" ? { result: { turn: { id: "turn-1" } } } : base(method));
+  const c = new Codex("/tmp", () => {}, f.url, "t", quick);
+  try {
+    await c.start();
+    c.exclude = id => id === "ask-ai";
+    await c.deliver("hello", "m1");
+    expect(attempts(f, "thread/resume").map(a => a.params.threadId)).toEqual(["mine"]);
+    expect(attempts(f, "turn/start")[0]!.params.threadId).toBe("mine");
+  } finally { c.stop(); f.stop(); }
+});
