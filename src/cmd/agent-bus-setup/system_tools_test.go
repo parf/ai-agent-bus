@@ -248,3 +248,23 @@ func TestSetupNamesARelativeExecByItsAbsolutePath(t *testing.T) {
 		t.Fatalf("the unit does not start the daemon by its absolute path %q:\n%s", want, unit)
 	}
 }
+
+// A program setup runs sees only the system PATH, whatever PATH setup has;
+// the rest of the environment is kept. Asserted on the command, never run.
+func TestSystemCommandChildrenSeeOnlyTheSystemPath(t *testing.T) {
+	t.Setenv("PATH", "/home/installer/bin:/usr/bin")
+	t.Setenv("AB_G2_KEPT", "kept")
+	for _, name := range []string{"systemctl", "/opt/fixture/agent-busd"} {
+		var paths []string
+		kept := false
+		for _, kv := range systemCommand(name, "--version").Env {
+			if strings.HasPrefix(kv, "PATH=") {
+				paths = append(paths, kv)
+			}
+			kept = kept || kv == "AB_G2_KEPT=kept"
+		}
+		if len(paths) != 1 || paths[0] != "PATH=/usr/bin:/bin:/usr/sbin:/sbin" || !kept {
+			t.Errorf("%s runs with PATH %v (other variables kept: %v), want only the system PATH", name, paths, kept)
+		}
+	}
+}

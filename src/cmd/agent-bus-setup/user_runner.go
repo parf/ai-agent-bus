@@ -259,7 +259,23 @@ func systemCommand(name string, args ...string) *exec.Cmd {
 	if err != nil {
 		cmd.Err = err
 	}
+	cmd.Env = systemToolEnv(os.Environ())
 	return cmd
+}
+
+// systemPath is the only PATH a program setup runs sees, so a script tool
+// (ldd is one) or a tool's helpers cannot search a PATH root inherited.
+const systemPath = "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+
+// systemToolEnv is env with its PATH replaced by systemPath.
+func systemToolEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "PATH=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, systemPath)
 }
 
 // userCtlVerbs are the only things setup asks of a person's user manager,
