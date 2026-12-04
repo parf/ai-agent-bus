@@ -35,11 +35,12 @@ type tlsChoice struct {
 	cert, key, chain string
 	names            list
 	dir              string
+	carried          bool // the installed daemon job names this directory
 	written          bool // install changed the on-disk TLS state
 }
 
-func tlsFlags(fs *flag.FlagSet) *tlsChoice {
-	c := &tlsChoice{dir: tlsdir.Installed()}
+func tlsFlags(fs *flag.FlagSet, dir string) *tlsChoice {
+	c := &tlsChoice{dir: dir}
 	fs.StringVar(&c.mode, "tls", "", "TLS on the daemon's port beside plain HTTP: `off`, self-signed or files; without it setup keeps what the node has, and asks at a terminal")
 	fs.StringVar(&c.cert, "tls-cert", "", "with --tls files: the certificate `file`")
 	fs.StringVar(&c.key, "tls-key", "", "with --tls files: its private key `file`")
@@ -64,6 +65,9 @@ func (c *tlsChoice) check() error {
 	if len(c.names) > 0 && c.mode != "self-signed" {
 		return errors.New("--tls-name goes with --tls self-signed")
 	}
+	if c.carried {
+		return c.checkCarried()
+	}
 	// Absence may mean TLS is off. A directory we cannot inspect must not.
 	for _, name := range []string{tlsdir.CertFile, tlsdir.KeyFile, tlsdir.ChainFile, offMarker} {
 		if _, err := os.Stat(filepath.Join(c.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -71,6 +75,27 @@ func (c *tlsChoice) check() error {
 		}
 	}
 	return nil
+}
+
+func (c *tlsChoice) checkCarried() error {
+	if _, err := tlsdir.Load(c.dir); err != nil {
+		return fmt.Errorf("cannot keep TLS: installed daemon TLS directory %q is missing, unreadable, or invalid: %w", c.dir, err)
+	}
+	return nil
+}
+
+func (c *tlsChoice) repairExisting() error {
+	if c.carried {
+		if err := c.checkCarried(); err != nil {
+			return err
+		}
+		// A custom directory belongs to the operator. Reuse its certificate
+		// and key without changing how the directory is shared.
+		if c.dir != tlsdir.Dir {
+			return nil
+		}
+	}
+	return repairTLSDirectory(c.dir)
 }
 
 // offMarker in the TLS directory records that --tls off was asked for, so a
@@ -92,7 +117,7 @@ func terminal() bool {
 // ask settles an empty mode with a person at the terminal. A node that
 // already serves TLS keeps it without a question.
 func (c *tlsChoice) ask(in io.Reader, out io.Writer) error {
-	if c.mode != "" || tlsdir.Present(c.dir) || c.turnedOff() {
+	if c.mode != "" || c.carried || tlsdir.Present(c.dir) || c.turnedOff() {
 		return nil
 	}
 	r := bufio.NewReader(in)
@@ -124,7 +149,7 @@ func (c *tlsChoice) enabled() bool {
 	case "off":
 		return false
 	}
-	return tlsdir.Present(c.dir) && !c.turnedOff()
+	return c.carried || (tlsdir.Present(c.dir) && !c.turnedOff())
 }
 
 func (c *tlsChoice) step() string {
@@ -136,11 +161,11 @@ func (c *tlsChoice) step() string {
 	case "off":
 		return "serve plain HTTP only on the daemon's port, and mark " + c.dir + " off so later runs keep it so; its files are left as they are"
 	}
+	if c.enabled() {
+		return "keep TLS from " + c.dir
+	}
 	if c.turnedOff() {
 		return "keep TLS off, as an earlier --tls off asked"
-	}
-	if tlsdir.Present(c.dir) {
-		return "keep TLS from " + c.dir
 	}
 	return ""
 }
@@ -246,6 +271,9 @@ func provided(c *tlsChoice, warn io.Writer) (certPEM, chainPEM, keyPEM []byte, e
 // the key by root and that account alone. It answers the fingerprint served.
 func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
 	c.written = false
+	if c.mode == "" {
+		return "", c.repairExisting()
+	}
 	var certPEM, chainPEM, keyPEM []byte
 	var err error
 	// Only root can put anything at this path, but a link there would have
@@ -265,8 +293,6 @@ func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
 			return "", err
 		}
 		return "", nil
-	default:
-		return "", repairTLSDirectory(c.dir)
 	}
 	if err != nil {
 		return "", err

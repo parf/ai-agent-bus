@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,11 @@ func TestTLSSetupPermissionFixture(t *testing.T) {
 	}
 	os.Args = []string{"agent-bus-setup", "--print-unit", "--owner", "fixture@h", "--exec", os.Args[0]}
 	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
-	if err := setup(); err != nil {
+	dir := os.Getenv("AGENT_BUS_TLS_DIR")
+	if runtime.GOOS == "darwin" {
+		darwinInstall.plist = filepath.Join(filepath.Dir(dir), "no-installed-daemon.plist")
+	}
+	if err := setupFromUnit(filepath.Join(filepath.Dir(dir), "no-installed-daemon.service"), dir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

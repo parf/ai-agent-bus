@@ -93,7 +93,9 @@ func main() {
 	}
 }
 
-func setup() (err error) {
+func setup() error { return setupFromUnit(unitPath, tlsdir.Installed()) }
+
+func setupFromUnit(unitFile, defaultTLSDir string) (err error) {
 	fs := flag.CommandLine
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "agent-bus-setup %s — install, upgrade and maintain this node\n\nUsage of agent-bus-setup:\n", version.String)
@@ -115,7 +117,7 @@ func setup() (err error) {
 	purge := fs.Bool("purge", false, "with --runner uninstall, remove private state (shared agent.d is always kept)")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
 	layout := setupLayoutFlag(fs, runtime.GOOS)
-	tlsC := tlsFlags(fs)
+	tlsC := tlsFlags(fs, defaultTLSDir)
 	var users list
 	fs.Var(&users, "user", "a local account and the principal it is: `account=user[@realm]`; repeatable")
 	// Asked for help, it answers on stdout and succeeds, as every agent-bus
@@ -168,9 +170,6 @@ func setup() (err error) {
 		}
 		return removeSamples()
 	}
-	if err := tlsC.check(); err != nil {
-		return err
-	}
 	if tlsC.mode != "" && (*upgrade || *recover) {
 		return fmt.Errorf("--tls is set by setup; --upgrade keeps the node's TLS as it is")
 	}
@@ -191,7 +190,7 @@ func setup() (err error) {
 			return fmt.Errorf("%s needs root; run %s", map[bool]string{true: "--upgrade", false: "--recover"}[*upgrade], sudoLine())
 		}
 		if *recover {
-			return recoverUpgrade(unitPath)
+			return recoverUpgrade(unitFile)
 		}
 		self, err := os.Executable()
 		if err != nil {
@@ -202,6 +201,16 @@ func setup() (err error) {
 			return err
 		}
 		return upgradeBundle(bundle)
+	}
+	priorUnit, err := readDaemonJob(unitFile)
+	if err != nil {
+		return err
+	}
+	if err := tlsC.keepFromJob(unitFile, priorUnit, unitDaemonArgs); err != nil {
+		return err
+	}
+	if err := tlsC.check(); err != nil {
+		return err
 	}
 	me, err := protocol.ParseName(*owner)
 	if err != nil {
@@ -257,7 +266,7 @@ func setup() (err error) {
 			return err
 		}
 	}
-	if tlsC.enabled() && tlsC.mode == "" {
+	if tlsC.enabled() && tlsC.mode == "" && !tlsC.carried {
 		if _, err := tlsdir.Load(tlsC.dir); err != nil {
 			return fmt.Errorf("the node's TLS directory %s does not load, and the daemon would refuse to start: %w; fix it, or pass --tls off", tlsC.dir, err)
 		}
@@ -291,7 +300,7 @@ func setup() (err error) {
 		steps = append(steps, s)
 	}
 	steps = append(steps,
-		fmt.Sprintf("write %s", unitPath),
+		fmt.Sprintf("write %s", unitFile),
 		"reload systemd and start agent-busd, restarting a running one whose unit, release or TLS changed, and wait until it reports the installed release")
 	steps = append(steps, webSteps(webDirFor(*exe))...)
 	steps = append(steps, adminMCPSteps(webDirFor(*exe))...)
@@ -312,14 +321,10 @@ func setup() (err error) {
 		return fmt.Errorf("this needs root once, to %s and %s. Run:\n\n    %s\n\n"+
 			"Nothing after this step does: the daemon runs as %s.\n"+
 			"Use --dry-run to see the steps, or --print-unit for the unit alone",
-			steps[0], unitPath, sudoLine(), svcAccount)
+			steps[0], unitFile, sudoLine(), svcAccount)
 	}
 	// A current-format setup restarts a running node only when its inputs change.
-	priorUnit, unitErr := os.ReadFile(unitPath)
-	if unitErr != nil && !errors.Is(unitErr, os.ErrNotExist) {
-		return unitErr
-	}
-	hadUnit := unitErr == nil
+	hadUnit := priorUnit != nil
 	active := exec.Command("systemctl", "is-active", "--quiet", "agent-busd").Run() == nil
 	// sshd executes even a forced command through the account's shell. The
 	// daemon account therefore needs sh; restrict,command= on every issued key
@@ -385,10 +390,10 @@ func setup() (err error) {
 	if _, err := tlsC.install(svcAccount, os.Stderr); err != nil {
 		return fmt.Errorf("TLS: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(unitFile), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
+	if err := os.WriteFile(unitFile, []byte(unit), 0o644); err != nil {
 		return err
 	}
 	if err := run("systemctl", "daemon-reload"); err != nil {
@@ -630,7 +635,7 @@ ExecStart=%[3]s --addr %[4]s --socket %[6]s --db %[2]s/agent-bus.db --log-dir %[
 		fmt.Fprintf(&b, " --user %s", u)
 	}
 	if tlsDir != "" {
-		fmt.Fprintf(&b, " --tls-dir %s", tlsDir)
+		fmt.Fprintf(&b, " --tls-dir %s", unitTLSArgument(tlsDir))
 	}
 	// The account's own authorized_keys, so an Administrator may add a
 	// User's key from the web face as agent-bus-admin adds one on the host.

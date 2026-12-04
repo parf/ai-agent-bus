@@ -41,6 +41,13 @@ func upgradeBundle(b checkedBundle) error {
 	if err != nil {
 		return err
 	}
+	node := tlsChoice{dir: tlsdir.Installed()}
+	if err := node.keepFromJob(unitPath, unit, unitDaemonArgs); err != nil {
+		return err
+	}
+	if err := node.check(); err != nil {
+		return err
+	}
 	askHost, err := newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
 	if err != nil {
 		return err
@@ -48,7 +55,7 @@ func upgradeBundle(b checkedBundle) error {
 	if err := askHost.prepareLinux(linuxUpgrade, "", systemLinuxPrereqs(), bufio.NewReader(os.Stdin), linuxPrereqInteractive(os.Stdin, os.Stdout)); err != nil {
 		return fmt.Errorf("upgrade %w", err)
 	}
-	if err := repairTLSDirectory(tlsdir.Installed()); err != nil {
+	if err := node.repairExisting(); err != nil {
 		return fmt.Errorf("TLS directory permissions: %w", err)
 	}
 	if oldID == b.releaseID {
@@ -112,7 +119,6 @@ func upgradeBundle(b checkedBundle) error {
 	// The web face is its own unit; it follows the release it links to.
 	// The node keeps its TLS through an upgrade: the web face follows what
 	// the daemon has (docs/07-setup.md#tls).
-	node := tlsChoice{dir: tlsdir.Installed()}
 	web := filepath.Join(installRoot, "current", "web")
 	faceErr := installWeb(web, node.enabled(), node.dir)
 	if faceErr != nil {

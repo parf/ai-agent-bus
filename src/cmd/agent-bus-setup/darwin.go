@@ -137,6 +137,13 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	if err := darwinRefusesFlags(fs); err != nil {
 		return err
 	}
+	priorJob, err := readDaemonJob(l.plist)
+	if err != nil {
+		return err
+	}
+	if err := tlsC.keepFromJob(l.plist, priorJob, plistDaemonArgs); err != nil {
+		return err
+	}
 	if err := tlsC.check(); err != nil {
 		return err
 	}
@@ -158,7 +165,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			return err
 		}
 	}
-	if tlsC.enabled() && tlsC.mode == "" {
+	if tlsC.enabled() && tlsC.mode == "" && !tlsC.carried {
 		if _, err := tlsdir.Load(tlsC.dir); err != nil {
 			return fmt.Errorf("the node's TLS directory %s does not load, and the daemon would refuse to start: %w; fix it, or pass --tls off", tlsC.dir, err)
 		}
