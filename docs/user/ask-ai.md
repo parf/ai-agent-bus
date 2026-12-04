@@ -14,7 +14,7 @@
 
 ## What you get
 
-- 💬 A chat panel in the Web Face, for the signed-in person only. Answers render headings, lists, code and links to Web Face pages.
+- 💬 A chat panel in the Web Face, for the signed-in person only. Answers render headings, lists, quotes, code and links.
 - 🧵 One thread: your questions and the answers, kept even if you close the page mid-answer.
 - 🧑‍💻 `agent-bus cli`, which opens the same session in your terminal.
 - 🛑 A session that ends when you stop using it, and that signing out asks to stop.
@@ -83,6 +83,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - The question box stays in place and is disabled until the session is ready.
 - The thread is oldest first. It shows your question when the runner accepts it, a preview while Claude Code produces visible text, then the whole answer.
 - The thread follows the newest answer until you scroll up.
+- A link in an answer is clickable when it is a Web Face page or an `http` or `https` address. An outside address opens in a new tab, and its host is shown beside a label that does not spell it out. Check the host before you follow it: an AI wrote the answer, and text on a page can steer it. Any other kind of link stays plain text.
 - Reopen or reload to see the thread again, with the questions saved for your account. If the runner restarts mid-answer, the thread keeps the saved preview and marks the question interrupted.
 - Nothing restarts on its own.
 - A question is at most 4,000 characters.

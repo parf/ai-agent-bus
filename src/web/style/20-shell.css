@@ -136,7 +136,9 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 .ask-ai-msg-body :is(ul, ol) { margin: 0; padding-left: 1.3rem; }
 .ask-ai-msg-body code { font: .88em var(--mono); background: var(--surface-3); border-radius: 4px; padding: 0 .25em; }
 .ask-ai-msg-body pre { margin: 0; padding: .5rem .6rem; overflow-x: auto; font: .85em/1.45 var(--mono); background: var(--surface-3); border-radius: var(--radius-sm); white-space: pre; }
-.ask-ai-msg-body a { color: var(--accent-text); text-decoration: underline; }
+.ask-ai-msg-body a { color: var(--accent-text); text-decoration: underline; overflow-wrap: anywhere; }
+.ask-ai-link-host { color: var(--text-3); font-size: .9em; }
+.ask-ai-msg-body blockquote { margin: 0; padding-left: .7rem; border-left: 3px solid var(--surface-3); color: var(--text-2); display: grid; gap: .45rem; }
 .ask-ai-divider { align-self: center; font: .72rem var(--mono); color: var(--text-3); }
 .ask-ai [data-ask-ai-form] { display: grid; gap: .55rem; }
 /* A button's own display would otherwise show a hidden control. */

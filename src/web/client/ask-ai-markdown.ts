@@ -1,30 +1,36 @@
 // Ask AI answers are markdown a model wrote, partly from page text it does not
 // control. They are parsed into a small tree and built from DOM elements and
 // text nodes only: there is no HTML sink, so raw HTML in an answer shows as
-// the text it is. A link becomes an anchor only for a face-relative path, the
-// same rule as a bare path in the text (ask-ai-links.ts); any other target,
-// such as https:, //host, javascript: or data:, stays text.
-import { askAILinkParts, FACE_HREF } from "./ask-ai-links.ts";
+// the text it is. A link becomes an anchor only for a face-relative path or
+// an http or https URL, the same rule as a bare one in the text
+// (ask-ai-links.ts); any other target, such as //host, javascript:, data: or
+// vbscript:, stays text. An external link opens in a new tab and shows its
+// host beside a label that does not already say it.
+import { askAIExternalHost, askAILinkParts, FACE_HREF } from "./ask-ai-links.ts";
 
 export type AskAIInline =
   | string
   | { kind: "code"; text: string }
   | { kind: "strong" | "em"; parts: AskAIInline[] }
-  | { kind: "link"; href: string; parts: AskAIInline[] };
+  // host is set for an external link; show names it beside the label.
+  | { kind: "link"; href: string; parts: AskAIInline[]; host?: string; show?: boolean };
 
 export type AskAIBlock =
   | { kind: "heading"; level: number; parts: AskAIInline[] }
   | { kind: "paragraph"; parts: AskAIInline[] }
   | { kind: "list"; ordered: boolean; items: AskAIInline[][] }
+  | { kind: "quote"; blocks: AskAIBlock[] }
   | { kind: "code"; text: string };
 
 // Inline patterns can retry within a line. Cap their input and use only the
 // linear bare-link scan on longer lines.
 const INLINE_LIMIT = 4096;
-const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
 
 function plain(text: string): AskAIInline[] {
-  return askAILinkParts(text).map(part => typeof part === "string" ? part : { kind: "link", href: part.href, parts: [part.href] });
+  return askAILinkParts(text).map(part => typeof part === "string" ? part
+    : part.host === undefined ? { kind: "link", href: part.href, parts: [part.href] }
+    : { kind: "link", href: part.href, parts: [part.href], host: part.host });
 }
 
 export function askAIInline(text: string): AskAIInline[] {
@@ -38,8 +44,13 @@ export function askAIInline(text: string): AskAIInline[] {
     else if (strong !== undefined) node = { kind: "strong", parts: askAIInline(strong) };
     else if (em !== undefined) node = { kind: "em", parts: askAIInline(em) };
     else if (FACE_HREF.test(href!)) node = { kind: "link", href: href!, parts: [label!] };
-    // Not a face page: the link stays as the text the model wrote.
-    else node = whole;
+    else {
+      const host = askAIExternalHost(href!);
+      // The label is the model's word for the target, so the host goes beside it unless the label is the target.
+      if (host !== undefined) node = { kind: "link", href: href!, parts: [label!], host, show: label !== href && label !== host };
+      // Neither a face page nor an http or https URL: the link stays as the text the model wrote.
+      else node = whole;
+    }
     if (m.index! > at) parts.push(...plain(text.slice(at, m.index)));
     // Text kept as written is still only text: no link is made inside it.
     parts.push(node);
@@ -51,8 +62,11 @@ export function askAIInline(text: string): AskAIInline[] {
 
 const ITEM = /^\s*(?:([-*+])|\d{1,9}[.)])\s+(.*)$/;
 const HEADING = /^(#{1,6})\s+/;
+const QUOTE = /^\s*>\s?/;
+// A quote inside a quote parses again; deeper marks stay text.
+const QUOTE_DEPTH = 3;
 
-export function askAIMarkdown(text: string): AskAIBlock[] {
+export function askAIMarkdown(text: string, depth = 0): AskAIBlock[] {
   const blocks: AskAIBlock[] = [];
   let paragraph: string[] = [];
   const flush = () => {
@@ -86,6 +100,14 @@ export function askAIMarkdown(text: string): AskAIBlock[] {
       blocks.push({ kind: "heading", level: heading[1]!.length, parts: askAIInline(content) });
       continue;
     }
+    if (depth < QUOTE_DEPTH && QUOTE.test(line)) {
+      flush();
+      const quoted: string[] = [];
+      for (; i < lines.length && QUOTE.test(lines[i]!); i++) quoted.push(lines[i]!.replace(QUOTE, ""));
+      i--;
+      blocks.push({ kind: "quote", blocks: askAIMarkdown(quoted.join("\n"), depth + 1) });
+      continue;
+    }
     const item = ITEM.exec(line);
     if (item) {
       flush();
@@ -105,28 +127,41 @@ export function askAIMarkdown(text: string): AskAIBlock[] {
 }
 
 function inlineNodes(parts: AskAIInline[]): (Node | string)[] {
-  return parts.map(part => {
-    if (typeof part === "string") return part;
+  return parts.flatMap((part): (Node | string)[] => {
+    if (typeof part === "string") return [part];
     if (part.kind === "code") {
       const code = document.createElement("code");
       code.textContent = part.text;
-      return code;
+      return [code];
     }
     const node = document.createElement(part.kind === "link" ? "a" : part.kind);
-    // The href is a face-relative path by construction (FACE_HREF, askAILinkParts).
-    if (part.kind === "link") (node as HTMLAnchorElement).href = part.href;
     node.append(...inlineNodes(part.parts));
-    return node;
+    if (part.kind !== "link") return [node];
+    // The target is a face-relative path or an http or https URL by construction
+    // (FACE_HREF, askAIExternalHost), and reaches the anchor as an attribute only.
+    node.setAttribute("href", part.href);
+    if (part.host === undefined) return [node];
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+    if (!part.show) return [node];
+    const host = document.createElement("span");
+    host.className = "ask-ai-link-host";
+    host.textContent = ` (${part.host})`;
+    return [node, host];
   });
 }
 
-/** The answer as elements and text nodes; nothing here parses HTML. */
-export function askAIMarkdownNodes(text: string): Node[] {
-  return askAIMarkdown(text).map(block => {
+function blockNodes(blocks: AskAIBlock[]): Node[] {
+  return blocks.map(block => {
     if (block.kind === "code") {
       const pre = document.createElement("pre");
       pre.textContent = block.text;
       return pre;
+    }
+    if (block.kind === "quote") {
+      const quote = document.createElement("blockquote");
+      quote.append(...blockNodes(block.blocks));
+      return quote;
     }
     if (block.kind === "list") {
       const list = document.createElement(block.ordered ? "ol" : "ul");
@@ -142,4 +177,9 @@ export function askAIMarkdownNodes(text: string): Node[] {
     node.append(...inlineNodes(block.parts));
     return node;
   });
+}
+
+/** The answer as elements and text nodes; nothing here parses HTML. */
+export function askAIMarkdownNodes(text: string): Node[] {
+  return blockNodes(askAIMarkdown(text));
 }

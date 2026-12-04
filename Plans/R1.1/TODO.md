@@ -82,7 +82,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ☐ Whole answers only, with the preview stream removed. Waits on the owner.
   - ☐ The thread keeps 20 questions in the runner's journal.
   - ✅ The proposal card, the runner's proposal store and the session's `propose` tool are removed, per [Q450](QUESTIONS.md#Q450). [Verified](DONE.md#ask-ai)
-  - ✅ Answers render as markdown from elements and text nodes, with only face-relative links clickable ([Q454](QUESTIONS.md#Q454)).
+  - ✅ Answers render as markdown from elements and text nodes; face-relative links and `http` and `https` addresses are clickable, an outside one in a new tab with its host shown, and quotes render (T-84, RD230, [Q454](QUESTIONS.md#Q454)).
 
 - ☐ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli)
   - ✅ Slice 1 pins the request guard. [Verified](DONE.md#ask-ai)
