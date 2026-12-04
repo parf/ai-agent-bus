@@ -24,6 +24,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
+	"github.com/parf/ai-agent-bus/internal/execpath"
 )
 
 // The launcher is Ask AI's only start: no setting of the runner's Ask AI
@@ -203,7 +204,7 @@ func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
 		"/opt/local/bin/tmux":                {admin, 0o755},
 	}
 	check := func(goos, path string, tree fakeDirs) error {
-		_, err := askai.CheckProgramFor(path, me, askAIHomebrewOwner(goos, path, tree.stat), true, tree.resolver(nil), tree.stat)
+		_, err := askai.CheckProgramFor(path, me, execpath.HomebrewOwner(goos, path, tree.stat), true, tree.resolver(nil), tree.stat)
 		return err
 	}
 	if err := check("darwin", tmux, files); err != nil {
@@ -214,8 +215,8 @@ func TestAskAIAcceptsAMacHomebrewTmuxOwnedByItsAdmin(t *testing.T) {
 		change                 fakeDirs
 	}{
 		{"off macOS", "linux", tmux, "is owned by uid 501", nil},
-		{"a writable Homebrew directory", "darwin", tmux, "/opt/homebrew/Cellar is writable by group or others",
-			fakeDirs{"/opt/homebrew/Cellar": {admin, fs.ModeDir | 0o775}}},
+		{"an other-writable Homebrew directory", "darwin", tmux, "/opt/homebrew/Cellar is writable by group or others",
+			fakeDirs{"/opt/homebrew/Cellar": {admin, fs.ModeDir | 0o777}}},
 		{"another login's program there", "darwin", "/opt/homebrew/bin/other", "is owned by uid 503", nil},
 		{"outside Homebrew", "darwin", "/opt/local/bin/tmux", "is owned by uid 501", nil},
 	} {

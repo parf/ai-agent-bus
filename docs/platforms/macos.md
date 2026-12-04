@@ -38,6 +38,10 @@ Setup reuses an existing role user only with its matching group. A missing or mi
 - If the native temp path starts with `/var`, the daemon and discovery use `/private/var` after verifying that `/var` is a root-owned symlink to that exact directory. Discovery checks every component of the resulting path. A refusal for a directory owned by another user names the directory and its owner.
 - Outside Linux the bus child stops itself when its supervisor is gone, where Linux has the kernel's death signal ([how a child is started](../08-processes.md#how-a-child-is-started)).
 
+### Homebrew executable paths
+
+For Ask AI, backup and restore, `/opt/homebrew`, `/usr/local` and their subdirectories may be writable by the `admin` group (GID 80) if the directory has the same owner as that prefix's `bin` directory. The directory must have no other-write permission. The executable itself must have no group or other write permission.
+
 ### Ask AI
 
 `agent-bus cli` opens the Ask AI session in Terminal. The Web Face panel is not available on macOS.

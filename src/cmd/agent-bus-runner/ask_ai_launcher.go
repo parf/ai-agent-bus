@@ -22,6 +22,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
+	"github.com/parf/ai-agent-bus/internal/execpath"
 )
 
 // T-78: the person's own runner starts the bundled launcher (ab-claude,
@@ -42,23 +43,6 @@ func askAILauncherRuntime(selected string) (string, error) {
 		return selected, nil
 	}
 	return "", &askai.Prerequisite{Hint: "Set AGENT_BUS_ASK_AI_RUNTIME on your user-account runner to claude, codex, or opencode."}
-}
-
-// askAIHomebrewOwner is the login a macOS tmux under a Homebrew prefix may
-// also belong to: the owner of that prefix's bin directory, as MacTmux
-// accepts it (docs/platforms/macos.md). Elsewhere there is none: -1.
-func askAIHomebrewOwner(goos, tmux string, stat askai.ProgramStat) int {
-	if goos != "darwin" {
-		return -1
-	}
-	for _, prefix := range []string{"/opt/homebrew", "/usr/local"} {
-		if strings.HasPrefix(tmux, prefix+"/") {
-			if owner, mode, err := stat(prefix + "/bin"); err == nil && mode.IsDir() {
-				return owner
-			}
-		}
-	}
-	return -1
 }
 
 // askAILaunch is what a launcher start runs: the launcher command, by
@@ -198,7 +182,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int) (*aska
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
-	tmux, err := askai.CheckProgramFor(place.tmux, uid, askAIHomebrewOwner(goruntime.GOOS, place.tmux, askai.StatProgram), true, filepath.EvalSymlinks, askai.StatProgram)
+	tmux, err := askai.CheckProgramFor(place.tmux, uid, execpath.HomebrewOwner(goruntime.GOOS, place.tmux, askai.StatProgram), true, filepath.EvalSymlinks, askai.StatProgram)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}

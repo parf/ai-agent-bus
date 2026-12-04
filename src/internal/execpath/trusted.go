@@ -14,8 +14,8 @@ import (
 // FindTrusted looks in absolute PATH directories, then the known package
 // directories. It returns the resolved executable path. A package directory
 // may vouch for its owner's programs and directories. Other entries must
-// belong to root or uid. The canonical directory chain must be protected
-// from group and other writes.
+// belong to root or uid. CheckProgramDirFor checks the canonical directory
+// chain's ownership and write permissions.
 func FindTrusted(name string, pathDirs, packaged []string, uid int) (string, error) {
 	return findTrusted(name, pathDirs, packaged, uid, StatProgram)
 }
