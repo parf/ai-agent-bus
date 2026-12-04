@@ -2,59 +2,87 @@ package main
 
 import (
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// What each filesystem-view directive of the daemon unit hides from the
-// daemon, per systemd.exec(5). A directive that hides nothing has no paths.
-var unitViewDirectives = map[string][]string{
-	"ProtectSystem=strict": nil, // read-only, still readable
-	"ProtectHome=yes":      {"/home", "/root", "/run/user"},
-	"PrivateTmp=yes":       {"/tmp", "/var/tmp"},
-	"ReadWritePaths":       nil,
+func maskDriftFixtureUnit() string {
+	return unitFor("/usr/local/lib/agent-bus/current/agent-busd", "127.0.0.1:6767", "fixture@h", list{"alice", "bob"}, "/etc/agent-bus/tls")
 }
 
-// A directive of these families changes what the daemon can see or reach.
+func TestDaemonUnitMatchesBeforeFilesystemViewRefactor(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux daemon unit with Linux socket paths")
+	}
+	// Captured from unitFor at bf8354d6c, before moving the directives.
+	const want = `[Unit]
+Description=agent-bus: registry, broker and MCP server for agents
+After=network.target
+
+[Service]
+Type=simple
+# The account, never root and never whoever ran setup.
+User=agent-busd
+Group=agent-busd
+WorkingDirectory=/var/lib/agent-bus/daemon
+StateDirectory=agent-bus/daemon
+# 0700, stated: systemd re-applies its own default to a StateDirectory on
+# every start, so leaving it out silently widens the home setup made 0700.
+StateDirectoryMode=0700
+RuntimeDirectory=agent-bus
+# 0711: everyone walks through to their own socket, nobody reads the rest.
+RuntimeDirectoryMode=0711
+ExecStart=/usr/local/lib/agent-bus/current/agent-busd --addr 127.0.0.1:6767 --socket /run/agent-bus/bus.sock --db /var/lib/agent-bus/daemon/agent-bus.db --log-dir /var/log/agent-bus --owner fixture@h --syslog --user alice --user bob --tls-dir /etc/agent-bus/tls --ssh-keys /var/lib/agent-bus/daemon/.ssh/authorized_keys --ssh-token /usr/local/lib/agent-bus/current/agent-bus-token
+Restart=on-failure
+RestartSec=2
+# One capability, declared rather than taken: a per-account socket has to be
+# handed to its account. The supervisor keeps it and no child inherits it —
+# docs/08-processes.md#why-the-supervisor-holds-cap_chown
+AmbientCapabilities=CAP_CHOWN
+CapabilityBoundingSet=CAP_CHOWN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/agent-bus/daemon /var/log/agent-bus
+
+[Install]
+WantedBy=multi-user.target
+`
+	if got := maskDriftFixtureUnit(); got != want {
+		t.Fatalf("rendered daemon unit changed:\n--- before\n%s--- now\n%s", want, got)
+	}
+}
+
+// Catch any filesystem-view directive added to the template outside the table.
 var unitViewDirective = regexp.MustCompile(`^(Protect|Private|Inaccessible|ReadOnly|ReadWrite|NoExec|Exec.*Paths|Temporary|Root|Bind|Mount|ProcSubset|Extension)`)
 
-// The mask list setup checks carried TLS against is written by hand beside the
-// unit. It must name every path the unit setup renders hides, or setup would
-// keep a TLS directory the rewritten daemon cannot read.
-func TestTLSMasksCoverEveryPathTheDaemonUnitHides(t *testing.T) {
-	unit := unitFor("/usr/local/lib/agent-bus/current/agent-busd", "127.0.0.1:6767", "fixture@h", []string{"alice"}, "/etc/agent-bus/tls")
-	masked := map[daemonTLSMask]bool{}
-	for _, m := range linuxDaemonTLSMasks {
-		masked[m] = true
-	}
-	rendered := map[string]bool{}
-	seen := 0
-	for _, line := range strings.Split(unit, "\n") {
+func TestDaemonUnitRendersTheSharedFilesystemView(t *testing.T) {
+	var view strings.Builder
+	for line := range strings.SplitSeq(maskDriftFixtureUnit(), "\n") {
 		key, _, ok := strings.Cut(line, "=")
-		if !ok || strings.HasPrefix(line, "#") || !unitViewDirective.MatchString(key) {
-			continue
-		}
-		seen++
-		hidden, known := unitViewDirectives[line]
-		if !known {
-			hidden, known = unitViewDirectives[key]
-		}
-		if !known {
-			t.Fatalf("the daemon unit has %q, which this test does not classify: say what it hides, and mask those paths in linuxDaemonTLSMasks", line)
-		}
-		rendered[line] = true
-		for _, root := range hidden {
-			if !masked[daemonTLSMask{root, line}] {
-				t.Errorf("the daemon unit's %s hides %s, which linuxDaemonTLSMasks does not name", line, root)
-			}
+		if ok && unitViewDirective.MatchString(key) {
+			view.WriteString(line)
+			view.WriteByte('\n')
 		}
 	}
-	if seen < 3 {
-		t.Fatalf("read only %d filesystem-view directive(s) from the daemon unit:\n%s", seen, unit)
+	if got := view.String(); got != linuxDaemonUnitView {
+		t.Fatalf("rendered filesystem view differs from the shared view:\n--- shared\n%s--- rendered\n%s", linuxDaemonUnitView, got)
 	}
-	for _, m := range linuxDaemonTLSMasks {
-		if !rendered[m.setting] {
-			t.Errorf("linuxDaemonTLSMasks names %s for %s, which the daemon unit does not set", m.setting, m.root)
-		}
+}
+
+func TestTLSMasksCoverEveryPathTheDaemonUnitHides(t *testing.T) {
+	// Pin the existing TLS refusal roots independently of the unit bytes.
+	want := []daemonTLSMask{
+		{"/home", "ProtectHome=yes"},
+		{"/root", "ProtectHome=yes"},
+		{"/run/user", "ProtectHome=yes"},
+		{"/tmp", "PrivateTmp=yes"},
+		{"/var/tmp", "PrivateTmp=yes"},
+	}
+	if !slices.Equal(linuxDaemonTLSMasks, want) {
+		t.Fatalf("TLS masks changed: got %v, want %v", linuxDaemonTLSMasks, want)
 	}
 }

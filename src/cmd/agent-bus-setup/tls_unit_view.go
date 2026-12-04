@@ -11,14 +11,31 @@ type daemonTLSMask struct {
 	root, setting string
 }
 
-// The generated unit masks these paths. In-place upgrades keep the old unit
-// and its filesystem view, so only setup's replacement checks this list.
-var linuxDaemonTLSMasks = []daemonTLSMask{
-	{"/home", "ProtectHome=yes"},
-	{"/root", "ProtectHome=yes"},
-	{"/run/user", "ProtectHome=yes"},
-	{"/tmp", "PrivateTmp=yes"},
-	{"/var/tmp", "PrivateTmp=yes"},
+// The unit and the TLS preflight share one filesystem view. In-place
+// upgrades keep their installed unit, so only a rewrite checks these masks.
+var linuxDaemonUnitView, linuxDaemonTLSMasks = daemonUnitView()
+
+func daemonUnitView() (string, []daemonTLSMask) {
+	rules := []struct {
+		setting string
+		hidden  []string
+	}{
+		{"ProtectSystem=strict", nil}, // read-only, still readable
+		{"ProtectHome=yes", []string{"/home", "/root", "/run/user"}},
+		{"PrivateTmp=yes", []string{"/tmp", "/var/tmp"}},
+		{"ReadWritePaths=" + svcHome + " " + logDir, nil},
+	}
+
+	var lines strings.Builder
+	var masks []daemonTLSMask
+	for _, rule := range rules {
+		lines.WriteString(rule.setting)
+		lines.WriteByte('\n')
+		for _, root := range rule.hidden {
+			masks = append(masks, daemonTLSMask{root: root, setting: rule.setting})
+		}
+	}
+	return lines.String(), masks
 }
 
 func (c *tlsChoice) checkTLSUnitPaths(masks []daemonTLSMask) error {

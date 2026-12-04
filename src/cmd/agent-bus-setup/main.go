@@ -657,14 +657,10 @@ RestartSec=2
 AmbientCapabilities=CAP_CHOWN
 CapabilityBoundingSet=CAP_CHOWN
 NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-ReadWritePaths=%s %s
-
+%s
 [Install]
 WantedBy=multi-user.target
-`, svcHome, logDir)
+`, linuxDaemonUnitView)
 	return b.String()
 }
 
