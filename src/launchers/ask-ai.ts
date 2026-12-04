@@ -82,17 +82,17 @@ export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
 /** The environment variable that carries the person's own token to the runtime, never its argv or a file. */
 export const ASK_AI_ADMIN_TOKEN_ENV = "AGENT_BUS_ADMIN_TOKEN";
 
-// The admin MCP's tools, by its own naming: a destructive one, or one whose
-// answer carries a credential (an issued token, a registration's new bearer),
-// is denied in the session; every other one runs unasked.
+// The admin MCP's tools, by its own naming: a destructive one, or one that
+// issues a token, is denied in the session; every other one runs unasked.
+// Registration runs too, its new bearer returned as is (Q451).
 const offered = capabilities.filter(aiOffered);
-const CREDENTIAL_ANSWERS = ["credential.issue", "record.register", "group.register", "mount.create"];
+const CREDENTIAL_ANSWERS = ["credential.issue"];
 const deniedTool = (c: (typeof capabilities)[number]) => !!c.destructive || CREDENTIAL_ANSWERS.includes(c.id);
 export const askAIAdminAllowed = offered.filter(c => !deniedTool(c)).map(c => c.id.replace(/\./g, "_"));
 export const askAIAdminDenied = offered.filter(deniedTool).map(c => c.id.replace(/\./g, "_"));
 
-/** CLI verbs that only read, run as the person without a prompt. */
-export const ASK_AI_CLI_READS = ["ls", "status", "help", "logs", "holders"];
+/** CLI verbs that read, and register (Q451), run as the person without a prompt. */
+export const ASK_AI_CLI_READS = ["ls", "status", "help", "logs", "holders", "register"];
 /** CLI verbs that can remove, stop, deactivate, transfer or rotate: denied, as the destructive tools are. */
 export const ASK_AI_CLI_DENIED = ["unregister", "stop", "manage", "token", "call", "enrol"];
 

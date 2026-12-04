@@ -627,19 +627,20 @@ test("a runtime session that never binds is refused with its own text, not left 
 // Slice 5c: Ask AI acts as the person, through the admin MCP under its own
 // name; the safe tools and read verbs run unasked, the destructive ones are denied.
 const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
-// Destructive, or answering with a credential (an issued token, a registration's new bearer).
-const DESTRUCTIVE = ["record_register", "record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
-  "credential_issue", "credential_rotate", "group_register", "group_transfer", "mount_create", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
+// Destructive, or issuing a token; registration is allowed (Q451).
+const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
+  "credential_issue", "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
 
 test("Ask AI allows exactly the safe admin tools and the person's read verbs, by exact name and full prefix", () => {
-  expect(ASK_AI_CLI_READS).toEqual(["ls", "status", "help", "logs", "holders"]);
+  expect(ASK_AI_CLI_READS).toEqual(["ls", "status", "help", "logs", "holders", "register"]);
   expect(askAIClaudeAllowed()).toEqual([
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
-    ...["ls", "status", "help", "logs", "holders"].map(v => `Bash(${PERSON} ${v}:*)`),
+    ...["ls", "status", "help", "logs", "holders", "register"].map(v => `Bash(${PERSON} ${v}:*)`),
   ]);
   expect(askAIAdminAllowed).toContain("record_list");
   expect(askAIAdminAllowed).toContain("record_save");
+  for (const t of ["record_register", "group_register", "mount_create"]) expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
   // No bare prefix: every Bash rule is the full person form with one verb.
   for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z]+:\\*\\)$`));
 });
