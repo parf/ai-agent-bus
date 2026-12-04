@@ -4,7 +4,7 @@
 import { lstatSync, realpathSync, type Stats } from "node:fs";
 import { dirname, join } from "node:path";
 import { PERSON_CALL_WAIT } from "./ask-ai-instructions.ts";
-import { accountName, socketDirs, SYSTEM_RUNTIME_DIR } from "./bus.ts";
+import { accountName, DARWIN_SYSTEM_RUNTIME_DIR, socketDirs, SYSTEM_RUNTIME_DIR } from "./bus.ts";
 
 /** The switch the Ask AI launcher sets; refused beside any other identity. */
 export const PERSON_ENV = "AGENT_BUS_MCP_PERSON";
@@ -49,20 +49,20 @@ export function personRefusal(env: NodeJS.ProcessEnv, account = accountName()): 
 
 /**
  * The one socket person mode may speak on, or why there is none: the given
- * address, or else the first of the CLI's two places that passes. The face
+ * address, or else the first admitted login runtime or installed path. The face
  * hands Bus this exact path, so nothing is discovered again unchecked.
  */
-export function personAddress(env: NodeJS.ProcessEnv, account = accountName()): { addr: string } | { refusal: string } {
+export function personAddress(env: NodeJS.ProcessEnv, account = accountName(), host = personSocketHost()): { addr: string } | { refusal: string } {
   if (env[PERSON_ENV] !== "1") return { refusal: `${PERSON_ENV} takes only the value 1` };
   for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME"]) {
     if (env[key]) return { refusal: `${PERSON_ENV} is refused beside ${key}: it runs only as the account itself` };
   }
   if ((env.AGENT_BUS_PUSH ?? "off").trim().toLowerCase() !== "off") return { refusal: `${PERSON_ENV} takes no push` };
   if (!account) return { refusal: `${PERSON_ENV} needs an account the daemon can name` };
-  const candidates = env.AGENT_BUS_ADDR !== undefined ? [env.AGENT_BUS_ADDR] : socketDirs(env).map(dir => join(dir, `user-${account}.sock`));
+  const candidates = env.AGENT_BUS_ADDR !== undefined ? [env.AGENT_BUS_ADDR] : personSocketDirs(env, host.platform).map(dir => join(dir, `user-${account}.sock`));
   let first: string | undefined;
   for (const addr of candidates) {
-    const why = personSocketRefusal(addr, account, env.XDG_RUNTIME_DIR);
+    const why = personSocketRefusal(addr, account, env.XDG_RUNTIME_DIR, host);
     if (!why) return { addr };
     first ??= why;
   }
@@ -71,32 +71,63 @@ export function personAddress(env: NodeJS.ProcessEnv, account = accountName()): 
 
 /** The installed daemon's account on Linux, which the Go CLI admits as its socket directory's owner (src/internal/api/socket.go). */
 export const DAEMON_ACCOUNT = "agent-busd";
+const DARWIN_DAEMON_ACCOUNT = "_agentbusd";
+
+function personSocketDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  return socketDirs(env, platform === "darwin" ? DARWIN_SYSTEM_RUNTIME_DIR : SYSTEM_RUNTIME_DIR);
+}
 
 const uidOfAccount = (name: string): number | undefined => {
-  const found = Bun.spawnSync(["id", "-u", name], { stdout: "pipe", stderr: "ignore" });
+  const found = Bun.spawnSync([process.platform === "darwin" ? "/usr/bin/id" : "id", "-u", name], { stdout: "pipe", stderr: "ignore" });
   const uid = found.exitCode === 0 ? Number(found.stdout.toString().trim()) : NaN;
   return Number.isInteger(uid) ? uid : undefined;
 };
 
+type PersonSocketHost = {
+  platform: NodeJS.Platform;
+  uid: number;
+  uidOf: (name: string) => number | undefined;
+  realpath: (path: string) => string;
+  lstat: (path: string) => Stats;
+};
+
+function personSocketHost(): PersonSocketHost {
+  return { platform: process.platform, uid: process.getuid!(), uidOf: uidOfAccount, realpath: realpathSync, lstat: lstatSync };
+}
+
 /**
  * Why addr is not the account's own daemon socket, or undefined. Bun cannot
  * read the peer's uid, so the place vouches for the daemon: the account's
- * socket at one of the two paths the CLI discovers, reached through no link,
- * under a directory chain only admitted accounts can change, as the Go CLI
- * checks it (trustedSocketDir): the installed directory is root's or the
- * daemon's, the login's runtime directory is the login's own.
+ * socket at an admitted path, reached through no link, under a directory
+ * chain only admitted accounts can change. The fixed Mac installation
+ * keeps both the directory and the socket under the daemon's own UID.
  */
-export function personSocketRefusal(addr: string, account: string, xdg?: string, uid = process.getuid!(), uidOf = uidOfAccount): string | undefined {
-  const dirs = socketDirs({ XDG_RUNTIME_DIR: xdg });
-  const at = dirs.map(dir => join(dir, `user-${account}.sock`)).indexOf(addr);
-  if (at < 0 || !addr.startsWith("/")) return `${PERSON_ENV} speaks only on the account's own socket, ${dirs.map(dir => join(dir, `user-${account}.sock`)).join(" or ")}`;
+export function personSocketRefusal(addr: string, account: string, xdg?: string, host = personSocketHost()): string | undefined {
+  const dirs = personSocketDirs({ XDG_RUNTIME_DIR: xdg }, host.platform);
+  const candidates = dirs.map(dir => join(dir, `user-${account}.sock`));
+  const at = candidates.indexOf(addr);
+  if (at < 0 || !addr.startsWith("/")) return `${PERSON_ENV} speaks only on the account's own socket, ${candidates.join(" or ")}`;
+
+  // An XDG setting that spells the same installed path must use the
+  // installed Mac policy too, even with a redundant slash or ".".
+  const macInstalled = host.platform === "darwin" && dirname(addr) === DARWIN_SYSTEM_RUNTIME_DIR;
+  const daemonAccount = macInstalled ? DARWIN_DAEMON_ACCOUNT : dirs[at] === SYSTEM_RUNTIME_DIR ? DAEMON_ACCOUNT : undefined;
+  let daemonUID: number | undefined;
   try {
-    if (realpathSync(addr) !== addr) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
-    if (!lstatSync(addr).isSocket()) return `${PERSON_ENV} refuses ${addr}: it is not a socket`;
+    if (host.realpath(addr) !== addr) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
+    const socket = host.lstat(addr);
+    if (!socket.isSocket()) return `${PERSON_ENV} refuses ${addr}: it is not a socket`;
+    if (macInstalled) {
+      daemonUID = host.uidOf(DARWIN_DAEMON_ACCOUNT);
+      if (daemonUID === undefined || daemonUID <= 0 || socket.uid !== daemonUID) {
+        return `${PERSON_ENV} refuses ${addr}: socket is not owned by ${DARWIN_DAEMON_ACCOUNT} (owner uid ${socket.uid})`;
+      }
+    }
   } catch (err) {
     return `${PERSON_ENV} refuses ${addr}: ${(err as Error).message}`;
   }
-  const why = trustedSocketDir(dirname(addr), uid, dirs[at] === SYSTEM_RUNTIME_DIR ? DAEMON_ACCOUNT : undefined, uidOf);
+  const uidOf = macInstalled ? () => daemonUID : host.uidOf;
+  const why = trustedSocketDir(dirname(addr), host.uid, daemonAccount, uidOf, host.lstat, daemonUID);
   return why && `${PERSON_ENV} refuses ${addr}: ${why}`;
 }
 
@@ -108,13 +139,16 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string,
  * ancestor whose child is the caller's or root's. The Go CLI's checkSocketDir.
  */
 export function trustedSocketDir(path: string, uid: number, systemAccount: string | undefined, uidOf: (name: string) => number | undefined,
-  lstat: (p: string) => Stats = lstatSync): string | undefined {
+  lstat: (p: string) => Stats = lstatSync, requiredLeafOwner?: number): string | undefined {
   let child = -1;
   for (let c = path; ; c = dirname(c)) {
     let st: Stats;
     try { st = lstat(c); } catch (err) { return `${c}: ${(err as Error).message}`; }
     if (st.isSymbolicLink()) return `${c}: not a real directory (symlink)`;
     if (!st.isDirectory()) return `${c}: not a real directory`;
+    if (c === path && requiredLeafOwner !== undefined && st.uid !== requiredLeafOwner) {
+      return `${c}: directory is not owned by the installed daemon (owner uid ${st.uid})`;
+    }
     const admitted = st.uid === uid || (systemAccount !== undefined && (st.uid === 0 || st.uid === uidOf(systemAccount)));
     if (!admitted && (c === path || st.uid !== 0)) return `${c}: directory is not owned by an admitted account (owner uid ${st.uid})`;
     const sticky = c !== path && (st.mode & 0o1000) !== 0 && (child === uid || child === 0);

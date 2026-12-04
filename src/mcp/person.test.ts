@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { accountName } from "./bus.ts";
 import { PERSON_CALL_WAIT, PERSON_TOOLS, personAddress, personOffers, personRefusal, personSocketRefusal, trustedSocketDir } from "./person.ts";
 
@@ -117,6 +117,106 @@ test("a socket directory's whole chain is checked as the Go CLI checks it: owner
     "/var/tmp": [0, 0o1777], "/var/tmp/x": [childUid, 0o700], "/var/tmp/x/agent-bus": [me, 0o700] }));
   expect(sticky(me)).toBeUndefined();
   expect(sticky(other)).toBe("/var/tmp/x: directory is not owned by an admitted account (owner uid 1002)");
+});
+
+const macSocketDir = "/usr/local/var/run/agent-bus";
+const macAccountSocket = join(macSocketDir, "user-alice.sock");
+const macDaemonUID = 492;
+const macCallerUID = 501;
+const macPersonEnv = { AGENT_BUS_MCP_PERSON: "1", AGENT_BUS_ADDR: macAccountSocket };
+const macPersonEnvWithXDGAlias = { ...macPersonEnv, XDG_RUNTIME_DIR: "/usr/local/var/run/./" };
+
+function macSocketHost({
+  platform = "darwin", socketOwner = macDaemonUID, dirOwner = macDaemonUID, dirMode = 0o711,
+  parentMode = 0o755, parentOwner = 0, target = macAccountSocket, socket = true, daemonUID = macDaemonUID,
+}: {
+  platform?: NodeJS.Platform; socketOwner?: number; dirOwner?: number; dirMode?: number;
+  parentMode?: number; parentOwner?: number; target?: string; socket?: boolean; daemonUID?: number | null;
+} = {}) {
+  const ancestors = new Set<string>();
+  for (let parent = dirname(macSocketDir); ; parent = dirname(parent)) {
+    ancestors.add(parent);
+    if (parent === "/") break;
+  }
+  return {
+    platform,
+    uid: macCallerUID,
+    uidOf: (name: string) => name === "_agentbusd" ? daemonUID ?? undefined : undefined,
+    realpath: (path: string) => path === macAccountSocket ? target : path,
+    lstat: (path: string) => {
+      if (path !== macAccountSocket && path !== macSocketDir && !ancestors.has(path)) throw new Error(`ENOENT: ${path}`);
+      return {
+        uid: path === macAccountSocket ? socketOwner : path === macSocketDir ? dirOwner : parentOwner,
+        mode: path === macAccountSocket ? 0o600 : path === macSocketDir ? dirMode : parentMode,
+        isSocket: () => path === macAccountSocket && socket,
+        isDirectory: () => path !== macAccountSocket,
+        isSymbolicLink: () => false,
+      } as Stats;
+    },
+  };
+}
+
+test("Darwin person mode admits the installed daemon's own account socket, explicitly and by discovery", () => {
+  const host = macSocketHost();
+  expect(personAddress(macPersonEnv, "alice", host)).toEqual({ addr: macAccountSocket });
+  expect(personAddress({ AGENT_BUS_MCP_PERSON: "1" }, "alice", host)).toEqual({ addr: macAccountSocket });
+  expect(personAddress(macPersonEnvWithXDGAlias, "alice", host)).toEqual({ addr: macAccountSocket });
+});
+
+test("Darwin person mode refuses a linked or non-socket path and a different login", () => {
+  expect(personAddress(macPersonEnv, "alice", macSocketHost({ target: "/other/user-alice.sock" }))).toEqual({
+    refusal: expect.stringContaining("passes through a link"),
+  });
+  expect(personAddress(macPersonEnv, "alice", macSocketHost({ socket: false }))).toEqual({
+    refusal: expect.stringContaining("is not a socket"),
+  });
+  expect(personAddress({ ...macPersonEnv, AGENT_BUS_ADDR: `${macSocketDir}/./user-alice.sock` }, "alice", macSocketHost())).toEqual({
+    refusal: expect.stringContaining("only on the account's own socket"),
+  });
+  expect(personAddress(macPersonEnv, "bob", macSocketHost())).toEqual({
+    refusal: expect.stringContaining("only on the account's own socket"),
+  });
+});
+
+test("Darwin person mode requires the installed daemon to own both the socket and the directory", () => {
+  for (const socketOwner of [0, macCallerUID, 502]) {
+    expect(personAddress(macPersonEnv, "alice", macSocketHost({ socketOwner }))).toEqual({
+      refusal: expect.stringContaining("socket is not owned by _agentbusd"),
+    });
+  }
+  for (const dirOwner of [0, macCallerUID, 502]) {
+    expect(personAddress(macPersonEnv, "alice", macSocketHost({ dirOwner }))).toEqual({
+      refusal: expect.stringContaining("directory is not owned by the installed daemon"),
+    });
+  }
+  expect(personAddress(macPersonEnvWithXDGAlias, "alice", macSocketHost({ socketOwner: macCallerUID, dirOwner: macCallerUID }))).toEqual({
+    refusal: expect.stringContaining("socket is not owned by _agentbusd"),
+  });
+  expect(personAddress(macPersonEnv, "alice", macSocketHost({ daemonUID: null }))).toEqual({
+    refusal: expect.stringContaining("socket is not owned by _agentbusd"),
+  });
+});
+
+test("Darwin person mode checks the installed directory and its whole ancestor chain for write access", () => {
+  for (const host of [macSocketHost({ dirMode: 0o731 }), macSocketHost({ parentMode: 0o775 })]) {
+    expect(personAddress(macPersonEnv, "alice", host)).toEqual({
+      refusal: expect.stringContaining("group- or other-writable"),
+    });
+  }
+  expect(personAddress(macPersonEnv, "alice", macSocketHost({ parentOwner: 502 }))).toEqual({
+    refusal: expect.stringContaining("directory is not owned by an admitted account"),
+  });
+});
+
+test("the Darwin installed location is not an installed candidate on Linux or other platforms", () => {
+  for (const platform of ["linux", "freebsd"] as const) {
+    expect(personAddress(macPersonEnv, "alice", macSocketHost({ platform }))).toEqual({
+      refusal: expect.stringContaining("only on the account's own socket, /run/agent-bus/user-alice.sock"),
+    });
+    expect(personAddress(macPersonEnvWithXDGAlias, "alice", macSocketHost({ platform }))).toEqual({
+      refusal: expect.stringContaining("directory is not owned by an admitted account"),
+    });
+  }
 });
 
 test("person mode takes the first of the CLI's places that passes, and says why when none does", () => {

@@ -317,14 +317,15 @@ function exact(_key: string, v: unknown, ctx?: { source?: string }): unknown {
     ? (JSON as unknown as { rawJSON(s: string): unknown }).rawJSON(ctx.source) : v;
 }
 
-// SystemRuntimeDir in the Go CLI: where a daemon installed for the host listens.
+// Installed runtime directories in the Go CLI.
 export const SYSTEM_RUNTIME_DIR = "/run/agent-bus";
+export const DARWIN_SYSTEM_RUNTIME_DIR = "/usr/local/var/run/agent-bus";
 
 // The account this process runs as, from its uid, as the daemon names its
 // socket and the Go CLI finds it. Bun's userInfo() reports $USER instead, or
 // "unknown" without it, and a caller may unset or change that at will.
 export function accountName(uid = process.getuid!()): string | undefined {
-  const found = Bun.spawnSync(["id", "-nu", String(uid)], { stdout: "pipe", stderr: "ignore" });
+  const found = Bun.spawnSync([process.platform === "darwin" ? "/usr/bin/id" : "id", "-nu", String(uid)], { stdout: "pipe", stderr: "ignore" });
   return (found.exitCode === 0 && found.stdout.toString().trim()) || undefined;
 }
 
@@ -336,7 +337,8 @@ export function accountName(uid = process.getuid!()): string | undefined {
 export function defaultSocket(env: NodeJS.ProcessEnv): string {
   return clientSocket(socketDirs(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
 }
-export const socketDirs = (env: NodeJS.ProcessEnv) => [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), SYSTEM_RUNTIME_DIR];
+export const socketDirs = (env: NodeJS.ProcessEnv, installedDir = SYSTEM_RUNTIME_DIR) =>
+  [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), installedDir];
 export function clientSocket(dirs: string[], account?: string): string {
   const paths = dirs.map(dir => `${dir}/${account ? `user-${account}.sock` : "bus.sock"}`);
   return paths.find(path => { try { return statSync(path).isSocket(); } catch { return false; } }) ?? paths.at(-1)!;
