@@ -3,6 +3,7 @@ import { json } from "./http.ts";
 import { askAIRuntimes, decodeEnabledRuntimes, isAskAIRuntime, type AskAIRuntime } from "./ask-ai-runtime.ts";
 
 const disabled = "Ask AI is not enabled yet.";
+const notRunning = "Your user-account runner is not running. On a Mac it runs while you are logged in at the desktop: log in there, then reopen Ask AI.";
 const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub/channel", "/resource"]);
 const runtimeLabels = new Set<string>(askAIRuntimes.map(({ label }) => label));
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
@@ -179,6 +180,11 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       return unconfirmed("The runner did not confirm the question. Reopen Ask AI to see its result.");
     }
     if (result.kind !== "answer") {
+      // No answer, and the runner held no read when it was looked up: it is
+      // not running, such as a Mac desktop runner while its person is logged
+      // out. Said apart from a face failure; a runner between reads still
+      // answers, so only the missing answer counts.
+      if (opening && runner.readers === 0) return { state: "disabled", message: notRunning };
       const noAnswer = action === "prompt"
         ? "The runner did not confirm the question. Reopen Ask AI to see its result."
         : "The user-account runner did not answer.";

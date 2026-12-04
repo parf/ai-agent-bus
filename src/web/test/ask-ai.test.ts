@@ -291,6 +291,31 @@ test("a question the runner never confirms is unconfirmed, not failed, and sends
   }
 });
 
+// MACP1: a desktop runner whose person is logged out of the Mac holds no read. When it then does not answer, the
+// panel says so, apart from a face failure; a runner between reads that still answers is unaffected.
+test("a runner holding no read that does not answer is reported as not running", async () => {
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  // Return an empty consume answer at the end of the daemon's requested wait.
+  const expireWait = () => { now += 5000; };
+  try {
+    records[0] = { ...records[0]!, readers: 0 } as typeof records[0];
+    withholdReply = expireWait;
+    const r = await request("/ask-ai", ALICE, { action: "open" });
+    expect(await r.json()).toEqual({ state: "disabled", message: "Your user-account runner is not running. On a Mac it runs while you are logged in at the desktop: log in there, then reopen Ask AI." });
+    records[0] = { ...records[0]!, readers: 1 } as typeof records[0];
+    const live = await request("/ask-ai", ALICE, { action: "open" });
+    expect(await live.json()).toEqual({ state: "failed", message: "The user-account runner did not answer." });
+    withholdReply = undefined;
+    records[0] = { ...records[0]!, readers: 0 } as typeof records[0];
+    runnerReply = { state: "ready" };
+    const between = await request("/ask-ai", ALICE, { action: "open" });
+    expect(await between.json()).toMatchObject({ state: "ready" });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 // The daemon may have taken the send although its response never came: that too leaves the question in doubt.
 test("a question whose send gets no response from the daemon is unconfirmed, while a refused send stays failed", async () => {
   refuse = "the runner takes no messages";
