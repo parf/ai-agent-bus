@@ -26,6 +26,7 @@ import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
+import { PERSON_ENV, PERSON_INSTRUCTIONS, personOffers, personRefusal } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -41,6 +42,17 @@ if (process.argv.length > 2) {
   process.exit(2);
 }
 
+// Ask AI's person mode (person.ts): the account itself, or nothing. It is
+// decided before any session file or token is read, and refused beside one.
+const person = PERSON_ENV in process.env;
+if (person) {
+  const why = personRefusal(process.env);
+  if (why) {
+    console.error(`agent-bus-mcp: ${why}`);
+    process.exit(2);
+  }
+}
+
 // The launcher's private environment file keeps session credentials out of
 // command lines and the user's persistent runtime configuration.
 function loadSessionEnv(): void {
@@ -50,23 +62,23 @@ function loadSessionEnv(): void {
     if (typeof env[key] === "string") process.env[key] = env[key];
   }
 }
-loadSessionEnv();
+if (!person) loadSessionEnv();
 // No session file and no token: a plain `claude` started the local-scope
 // channel name an ab-claude session left in this directory
 // (docs/06-launchers.md#smart-launchers). There is nothing to serve, so the
 // face leaves quietly rather than dying with "set AGENT_BUS_TOKEN".
-if (!process.env.AGENT_BUS_SESSION_FILE && !process.env.AGENT_BUS_TOKEN) {
+if (!person && !process.env.AGENT_BUS_SESSION_FILE && !process.env.AGENT_BUS_TOKEN) {
   process.stderr.write("agent-bus: no launcher session and no token here; nothing to serve\n");
   process.exit(0);
 }
 // Cleared only when the runtime lets this face go; see face-mark.ts.
 const unmark = markFace(process.env.AGENT_BUS_SESSION_FILE);
 
-let bus = new Bus();
+let bus = new Bus(process.env, person);
 
 // Push mode is known before anything is served: ab_consume must not become
 // the reader in the window where a push adapter is still starting.
-const mode = (process.env.AGENT_BUS_PUSH ?? "off").trim().toLowerCase();
+const mode = person ? "off" : (process.env.AGENT_BUS_PUSH ?? "off").trim().toLowerCase();
 const pushing = mode === "claude" || mode === "codex";
 const log = (s: string) => process.stderr.write(`agent-bus: ${s}\n`);
 
@@ -397,12 +409,12 @@ const server = new Server(
       // connection outright, not just the notification.
       ...(mode === "claude" ? { experimental: { "claude/channel": {} } } : {}),
     },
-    instructions: general.instructions.replaceAll("{{name}}", bus.name) + (process.env.AGENT_BUS_TAB_LABEL
+    instructions: person ? PERSON_INSTRUCTIONS : general.instructions.replaceAll("{{name}}", bus.name) + (process.env.AGENT_BUS_TAB_LABEL
       ? ` ${general.tab.replaceAll("{{label}}", process.env.AGENT_BUS_TAB_LABEL)}` : ""),
   },
 );
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? tools.filter((t) => personOffers(t.name)) : tools }));
 
 server.setRequestHandler(ListResourcesRequestSchema, async () => {
   await refreshSession();
@@ -419,6 +431,7 @@ server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
 
 const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal }): Promise<any> => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;
+  if (person && !personOffers(req.params.name)) return { content: [{ type: "text", text: `${req.params.name} is not offered in Ask AI's person mode` }], isError: true };
   try {
     await refreshSession();
     if (refusal) throw new Error(refusal);
@@ -897,15 +910,18 @@ async function refreshSession(): Promise<void> {
 }
 
 // Registering on start is what makes "find each other by name" possible: the
-// name is this session's address for as long as it runs.
-const currentRecord = (await bus.ls()).find(r => r.name === bus.name);
-await bus.register({
-  name: bus.name,
-  kind: "agent",
-  descr: currentRecord?.descr ?? process.env.AGENT_BUS_DESCR ?? "",
-  allow: withOwnerACL(currentRecord?.allow),
-  tags: normalizeTags([...(currentRecord?.tags ?? []), ...runtimeTags(process.env.AGENT_BUS_RUNTIME)]),
-});
+// name is this session's address for as long as it runs. Person mode has no
+// session, so it registers nothing: the account is already who it is.
+if (!person) {
+  const currentRecord = (await bus.ls()).find(r => r.name === bus.name);
+  await bus.register({
+    name: bus.name,
+    kind: "agent",
+    descr: currentRecord?.descr ?? process.env.AGENT_BUS_DESCR ?? "",
+    allow: withOwnerACL(currentRecord?.allow),
+    tags: normalizeTags([...(currentRecord?.tags ?? []), ...runtimeTags(process.env.AGENT_BUS_RUNTIME)]),
+  });
+}
 
 await server.connect(new StdioServerTransport());
 

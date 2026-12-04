@@ -1,0 +1,95 @@
+import { afterEach, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { accountName } from "./bus.ts";
+import { PERSON_TOOLS, personOffers, personRefusal } from "./person.ts";
+
+// Ask AI's client MCP: the face as the person, on the account's own socket,
+// with only the tools that read or change as them (T-78).
+const account = accountName()!;
+const scratch = resolve(import.meta.dir, "../../tmp/person-face");
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
+
+const OFFERED = ["ab_ls", "ab_lock", "ab_lock_holders", "ab_lock_extend", "ab_kv_get", "ab_kv_set", "ab_kv_inc", "ab_bigfile_ls",
+  "ab_schedule_list", "ab_schedule_get"];
+
+test("every face tool is offered or refused in person mode, and only reads and changes are offered", () => {
+  const served = [...readFileSync(join(import.meta.dir, "server.ts"), "utf8").matchAll(/name: ?"(ab_[a-z_]+)"/g)].map(m => m[1]!);
+  expect(served.length).toBeGreaterThan(25);
+  expect(Object.keys(PERSON_TOOLS).sort()).toEqual([...new Set(served)].sort());
+  expect(Object.keys(PERSON_TOOLS).filter(personOffers).sort()).toEqual([...OFFERED].sort());
+  // Messages (Q457), the session's own name, and what removes, replaces or reaches host files.
+  for (const t of ["ab_send", "ab_call", "ab_reply", "ab_receipt", "ab_consume", "ab_schedule_add", "ab_schedule_edit", "ab_schedule_run",
+    "ab_rename", "ab_kv_delete", "ab_kv_json", "ab_bigfile_put", "ab_bigfile_get", "ab_bigfile_rm", "ab_lock_release"]) expect(personOffers(t), t).toBe(false);
+});
+
+test("person mode starts only as the account itself: never beside a token, a session file, a name or a push", () => {
+  const ok = { AGENT_BUS_MCP_PERSON: "1" };
+  expect(personRefusal(ok, "alice")).toBeUndefined();
+  expect(personRefusal({ ...ok, AGENT_BUS_ADDR: "/run/agent-bus/user-alice.sock" }, "alice")).toBeUndefined();
+  expect(personRefusal({ AGENT_BUS_MCP_PERSON: "yes" }, "alice")).toContain("takes only the value 1");
+  for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME"]) expect(personRefusal({ ...ok, [key]: "x" }, "alice")).toContain(`refused beside ${key}`);
+  expect(personRefusal({ ...ok, AGENT_BUS_PUSH: "claude" }, "alice")).toContain("takes no push");
+  for (const addr of ["/run/agent-bus/bus.sock", "/run/agent-bus/user-bob.sock", "http://127.0.0.1:1", "user-alice.sock"]) {
+    expect(personRefusal({ ...ok, AGENT_BUS_ADDR: addr }, "alice"), addr).toContain("only on the account's own socket");
+  }
+  expect(personRefusal(ok, "")).toContain("needs an account");
+});
+
+async function personFace(env: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(scratch, "face-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const seen: { path: string; auth: string | null }[] = [];
+  const socket = join(dir, `user-${account}.sock`);
+  const daemon = Bun.serve({ unix: socket, fetch: (req) => {
+    const url = new URL(req.url);
+    seen.push({ path: url.pathname, auth: req.headers.get("authorization") });
+    if (url.pathname === "/identity") return Response.json({ protocol: 1, protocol_min: 1 });
+    if (url.pathname === "/ls") return Response.json([{ name: "#helper@test", kind: "agent", owner: account }]);
+    return new Response("unexpected", { status: 500 });
+  } });
+  cleanup.push(() => daemon.stop(true));
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
+    env: { PATH: process.env.PATH ?? "", HOME: dir, AGENT_BUS_MCP_PERSON: "1", AGENT_BUS_ADDR: socket, ...env },
+  });
+  const client = new Client({ name: "person-test", version: "1" });
+  await client.connect(transport);
+  cleanup.push(() => client.close());
+  return { client, seen };
+}
+
+test("the person-mode face lists and serves only its offered tools, as the account, and binds no push or channel", async () => {
+  const { client, seen } = await personFace();
+  expect(client.getServerCapabilities()?.experimental).toBeUndefined();
+  expect(client.getInstructions()).toContain("as the signed-in person");
+  const listed = (await client.listTools()).tools.map(t => t.name).sort();
+  expect(listed).toEqual([...OFFERED].sort());
+  const ls = await client.callTool({ name: "ab_ls", arguments: { all: true } }) as { content: { text: string }[]; isError?: boolean };
+  expect(ls.isError).toBeFalsy();
+  expect(ls.content[0]!.text).toContain("#helper@test");
+  for (const name of ["ab_send", "ab_call", "ab_consume", "ab_rename", "ab_kv_delete", "ab_schedule_add"]) {
+    const r = await client.callTool({ name, arguments: { to: "#runner/x@test", body: "stop", record: "r", key: "k" } }) as { content: { text: string }[]; isError?: boolean };
+    expect(r.isError, name).toBe(true);
+    expect(r.content[0]!.text).toBe(`${name} is not offered in Ask AI's person mode`);
+  }
+  await Bun.sleep(300);
+  // The account socket names the caller: no credential rides on any request, and nothing reads an inbox.
+  expect(seen.every(s => s.auth === null)).toBe(true);
+  expect(seen.map(s => s.path).filter(p => p !== "/identity")).toEqual(["/ls"]);
+});
+
+test("the switch beside any other identity or a push stops the face before it serves", () => {
+  for (const env of [{ AGENT_BUS_TOKEN: "t" }, { AGENT_BUS_SESSION_FILE: "/s.json" }, { AGENT_BUS_NAME: "#x@test" }, { AGENT_BUS_PUSH: "claude" },
+    { AGENT_BUS_ADDR: "/run/agent-bus/bus.sock" }]) {
+    const run = Bun.spawnSync([process.execPath, `${import.meta.dir}/server.ts`], {
+      env: { PATH: process.env.PATH ?? "", AGENT_BUS_MCP_PERSON: "1", ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
+    });
+    expect(run.exitCode, JSON.stringify(env)).toBe(2);
+    expect(run.stdout.toString()).toBe("");
+    expect(run.stderr.toString()).toContain("agent-bus-mcp: AGENT_BUS_MCP_PERSON");
+  }
+});
