@@ -156,7 +156,17 @@ export class Forwarder {
         old.resolve(); // it left the queue; its mark was never advanced, so it is caught up next time
       }
       this.queue.push({ event, key, resolve, reject });
-      this.pumping ??= this.pump().finally(() => (this.pumping = undefined));
+      this.kick();
+    });
+  }
+
+  /** Run the pump unless it runs. An item admitted after the pump left its loop
+   *  but before it was marked done would otherwise wait for the next admit:
+   *  the end restarts the pump for whatever is still queued. */
+  private kick(): void {
+    this.pumping ??= this.pump().finally(() => {
+      this.pumping = undefined;
+      if (this.queue.length > 0) this.kick();
     });
   }
 
