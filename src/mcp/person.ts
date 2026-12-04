@@ -1,10 +1,11 @@
 // Ask AI's client MCP (T-78): this face as the signed-in person, on the
-// account's own socket, offering only the tools that read, change or message
+// account's own socket (personSocketRefusal), offering only the tools that read, change or message
 // as the person. Never a session agent, an inbox, a push, a resource, or a
 // message to a runner (RD227).
-import { basename } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isRunner } from "../web/agent-call.ts";
-import { accountName, BusError } from "./bus.ts";
+import { accountName, BusError, clientSocket, socketDirs } from "./bus.ts";
 
 /** The switch the Ask AI launcher sets; refused beside any other identity. */
 export const PERSON_ENV = "AGENT_BUS_MCP_PERSON";
@@ -54,9 +55,26 @@ export function personRefusal(env: NodeJS.ProcessEnv, account = accountName()): 
   }
   if ((env.AGENT_BUS_PUSH ?? "off").trim().toLowerCase() !== "off") return `${PERSON_ENV} takes no push`;
   if (!account) return `${PERSON_ENV} needs an account the daemon can name`;
-  const addr = env.AGENT_BUS_ADDR;
-  if (addr !== undefined && !(addr.startsWith("/") && basename(addr) === `user-${account}.sock`)) {
-    return `${PERSON_ENV} speaks only on the account's own socket, user-${account}.sock`;
+  return personSocketRefusal(env.AGENT_BUS_ADDR ?? clientSocket(socketDirs(env), account), account, env.XDG_RUNTIME_DIR);
+}
+
+/**
+ * Why addr is not the account's own daemon socket, or undefined. Bun cannot
+ * read the peer's uid, so the place vouches for the daemon: the account's
+ * socket at one of the two paths the CLI discovers, reached through no link,
+ * in a directory only its owner can write (the daemon's, under root's /run;
+ * or the login's own runtime directory), so only that owner made it.
+ */
+export function personSocketRefusal(addr: string, account: string, xdg?: string): string | undefined {
+  const own = socketDirs({ XDG_RUNTIME_DIR: xdg }).map(dir => join(dir, `user-${account}.sock`));
+  if (!own.includes(addr)) return `${PERSON_ENV} speaks only on the account's own socket, ${own.join(" or ")}`;
+  try {
+    if (realpathSync(addr) !== addr) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
+    if (!lstatSync(addr).isSocket()) return `${PERSON_ENV} refuses ${addr}: it is not a socket`;
+    const dir = lstatSync(dirname(addr));
+    if (!dir.isDirectory() || (dir.mode & 0o022) !== 0) return `${PERSON_ENV} refuses ${addr}: its directory is writable by others than its owner`;
+  } catch (err) {
+    return `${PERSON_ENV} refuses ${addr}: ${(err as Error).message}`;
   }
   return undefined;
 }

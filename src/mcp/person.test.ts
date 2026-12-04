@@ -1,15 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { accountName } from "./bus.ts";
-import { PERSON_TOOLS, personOffers, personRefusal } from "./person.ts";
+import { PERSON_TOOLS, personOffers, personRefusal, personSocketRefusal } from "./person.ts";
 
 // Ask AI's client MCP: the face as the person, on the account's own socket,
 // with only the tools that read or change as them (T-78).
 const account = accountName()!;
-const scratch = resolve(import.meta.dir, "../../tmp/person-face");
+// Short: a unix socket path has room for about 100 bytes.
+const scratch = resolve(import.meta.dir, "../../tmp/pf");
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
 
@@ -26,26 +27,63 @@ test("every face tool is offered or refused in person mode, and only reads, chan
     "ab_rename", "ab_kv_delete", "ab_kv_json", "ab_bigfile_put", "ab_bigfile_get", "ab_bigfile_rm", "ab_lock_release"]) expect(personOffers(t), t).toBe(false);
 });
 
+/** A login runtime directory holding a listening account socket, as a personal daemon makes it. */
+function runtimeDir(account: string): string {
+  mkdirSync(scratch, { recursive: true });
+  const xdg = mkdtempSync(join(scratch, "x-"));
+  cleanup.push(() => rmSync(xdg, { recursive: true, force: true }));
+  mkdirSync(join(xdg, "agent-bus"), { mode: 0o700 });
+  const daemon = Bun.serve({ unix: join(xdg, "agent-bus", `user-${account}.sock`), fetch: () => new Response("") });
+  cleanup.push(() => daemon.stop(true));
+  return xdg;
+}
+
 test("person mode starts only as the account itself: never beside a token, a session file, a name or a push", () => {
-  const ok = { AGENT_BUS_MCP_PERSON: "1" };
+  const xdg = runtimeDir("alice");
+  const ok = { AGENT_BUS_MCP_PERSON: "1", XDG_RUNTIME_DIR: xdg };
   expect(personRefusal(ok, "alice")).toBeUndefined();
-  expect(personRefusal({ ...ok, AGENT_BUS_ADDR: "/run/agent-bus/user-alice.sock" }, "alice")).toBeUndefined();
+  expect(personRefusal({ ...ok, AGENT_BUS_ADDR: join(xdg, "agent-bus", "user-alice.sock") }, "alice")).toBeUndefined();
   expect(personRefusal({ AGENT_BUS_MCP_PERSON: "yes" }, "alice")).toContain("takes only the value 1");
   for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME"]) expect(personRefusal({ ...ok, [key]: "x" }, "alice")).toContain(`refused beside ${key}`);
   expect(personRefusal({ ...ok, AGENT_BUS_PUSH: "claude" }, "alice")).toContain("takes no push");
-  for (const addr of ["/run/agent-bus/bus.sock", "/run/agent-bus/user-bob.sock", "http://127.0.0.1:1", "user-alice.sock"]) {
-    expect(personRefusal({ ...ok, AGENT_BUS_ADDR: addr }, "alice"), addr).toContain("only on the account's own socket");
-  }
   expect(personRefusal(ok, "")).toContain("needs an account");
+});
+
+test("person mode speaks only on the account's own socket, through no link, in a directory only its owner writes", () => {
+  const xdg = runtimeDir("alice"), own = join(xdg, "agent-bus", "user-alice.sock");
+  expect(personSocketRefusal(own, "alice", xdg)).toBeUndefined();
+  // Any other place, the right name included.
+  for (const addr of ["/run/agent-bus/bus.sock", "/run/agent-bus/user-bob.sock", "http://127.0.0.1:1", "user-alice.sock", join(scratch, "user-alice.sock"), own + "/"]) {
+    expect(personSocketRefusal(addr, "alice", xdg), addr).toContain("only on the account's own socket");
+  }
+  expect(personSocketRefusal(own, "alice", undefined)).toContain("only on the account's own socket, /run/agent-bus/user-alice.sock");
+  // The canonical path through a link to a real socket.
+  const linked = mkdtempSync(join(scratch, "l-"));
+  cleanup.push(() => rmSync(linked, { recursive: true, force: true }));
+  symlinkSync(join(xdg, "agent-bus"), join(linked, "agent-bus"));
+  expect(personSocketRefusal(join(linked, "agent-bus", "user-alice.sock"), "alice", linked)).toContain("passes through a link");
+  // A plain file in its place, and a missing one.
+  const plain = mkdtempSync(join(scratch, "p-"));
+  cleanup.push(() => rmSync(plain, { recursive: true, force: true }));
+  mkdirSync(join(plain, "agent-bus"), { mode: 0o700 });
+  writeFileSync(join(plain, "agent-bus", "user-alice.sock"), "");
+  expect(personSocketRefusal(join(plain, "agent-bus", "user-alice.sock"), "alice", plain)).toContain("is not a socket");
+  expect(personSocketRefusal(join(plain, "agent-bus", "user-bob.sock"), "bob", plain)).toContain("ENOENT");
+  // A directory others may write, where anyone could have put the socket.
+  chmodSync(join(xdg, "agent-bus"), 0o770);
+  expect(personSocketRefusal(own, "alice", xdg)).toContain("writable by others than its owner");
+  chmodSync(join(xdg, "agent-bus"), 0o700);
 });
 
 async function personFace(env: Record<string, string> = {}) {
   mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "face-"));
+  const dir = mkdtempSync(join(scratch, "f-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "agent-bus"), { mode: 0o700 });
   const seen: { path: string; auth: string | null }[] = [];
   const sent: { to: string; reply_to?: { name: string } }[] = [];
-  const socket = join(dir, `user-${account}.sock`);
+  // The login's runtime directory: the face finds the account's socket there as the CLI does.
+  const socket = join(dir, "agent-bus", `user-${account}.sock`);
   const daemon = Bun.serve({ unix: socket, fetch: async (req) => {
     const url = new URL(req.url), q = url.searchParams;
     seen.push({ path: url.pathname, auth: req.headers.get("x-agent-bus-token") });
@@ -81,7 +119,7 @@ async function personFace(env: Record<string, string> = {}) {
   cleanup.push(() => daemon.stop(true));
   const transport = new StdioClientTransport({
     command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
-    env: { PATH: process.env.PATH ?? "", HOME: dir, AGENT_BUS_MCP_PERSON: "1", AGENT_BUS_ADDR: socket, ...env },
+    env: { PATH: process.env.PATH ?? "", HOME: dir, XDG_RUNTIME_DIR: dir, AGENT_BUS_MCP_PERSON: "1", ...env },
   });
   const client = new Client({ name: "person-test", version: "1" });
   await client.connect(transport);

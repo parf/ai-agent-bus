@@ -335,9 +335,9 @@ export function accountName(uid = process.getuid!()): string | undefined {
 // a guess in world-writable /tmp, where a socket anyone made would be handed
 // the token; the call then fails naming that path.
 export function defaultSocket(env: NodeJS.ProcessEnv): string {
-  const dirs = [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), SYSTEM_RUNTIME_DIR];
-  return clientSocket(dirs, env.AGENT_BUS_TOKEN ? undefined : accountName());
+  return clientSocket(socketDirs(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
 }
+export const socketDirs = (env: NodeJS.ProcessEnv) => [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), SYSTEM_RUNTIME_DIR];
 export function clientSocket(dirs: string[], account?: string): string {
   const paths = dirs.map(dir => `${dir}/${account ? `user-${account}.sock` : "bus.sock"}`);
   return paths.find(path => { try { return statSync(path).isSocket(); } catch { return false; } }) ?? paths.at(-1)!;
