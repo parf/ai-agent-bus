@@ -21,10 +21,23 @@ import (
 func fakeFaces(t *testing.T) (darwinFacesLayout, string, *[]string) {
 	t.Helper()
 	_, ran := fakeDarwin(t)
+	// t.TempDir's own directory follows the umask; the chain check reads
+	// every mode up to root, so the fixture pins them whatever the umask.
 	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	fl := darwinFaceSet
 	fl.account = "_agentbusweb-test"
 	fl.home = filepath.Join(root, "var/agent-bus/web")
+	for _, d := range []string{filepath.Join(root, "var"), filepath.Dir(fl.home)} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fl.jobs = filepath.Join(root, "LaunchDaemons")
 	if err := os.MkdirAll(fl.jobs, 0o755); err != nil {
 		t.Fatal(err)
@@ -313,7 +326,7 @@ func TestDarwinFacesRefuseALinkedOrForeignHome(t *testing.T) {
 	t.Run("an ancestor is a link", func(t *testing.T) {
 		fl, ts, ran := fakeFaces(t)
 		parent := filepath.Dir(fl.home)
-		if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+		if err := os.Remove(parent); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(t.TempDir(), parent); err != nil {
@@ -327,9 +340,6 @@ func TestDarwinFacesRefuseALinkedOrForeignHome(t *testing.T) {
 	t.Run("an ancestor others can write", func(t *testing.T) {
 		fl, ts, ran := fakeFaces(t)
 		parent := filepath.Dir(fl.home)
-		if err := os.MkdirAll(parent, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.Chmod(parent, 0o775); err != nil {
 			t.Fatal(err)
 		}
