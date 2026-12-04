@@ -29,6 +29,7 @@ Install Homebrew first. The desktop layout also needs tmux, age and kitty. Setup
 | TLS | as on Linux ([TLS](../administration.md#tls)) |
 | Faces | `/Library/LaunchDaemons/agent-bus-web.plist` and `agent-bus-admin-mcp.plist`: the release's `agent-bus-ts web` and `agent-bus-ts admin-mcp` as `_agentbusweb`, a second hidden role account, on `127.0.0.1:6780` and `127.0.0.1:6782` over plain HTTP, through the shared `bus.sock`. Their home and logs are `/usr/local/var/agent-bus/web`, 0700. They come only from the installed release; a daemon installed with `--exec` gets none. A face whose port another process holds, or that does not start or answer, is named, and the daemon keeps running |
 | First user | Fresh setup maps the installer's login to the daemon Owner. If an SSH key is available, setup also registers it through `agent-bus-admin` |
+| Desktop runner | Setup also sets up the [desktop runner](../runner/setup.md#macos-desktop-runner) of the login that ran it through `sudo`, when sudo names that login by name and id and it is mapped to a bus User of the same name. Otherwise it names why and sets up none; another login adds its own with `--runner install --user-runner --for <login>` |
 
 Setup reuses an existing role user only with its matching group. A missing or mismatched group, or a failed lookup, refuses setup without changing the account.
 
