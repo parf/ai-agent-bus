@@ -115,12 +115,27 @@ class RagCalls(Base):
         self.assertEqual(self.agent.rag_calls,{})
 
     def test_same_target_delete_goes_before_new_upserts_once_the_open_call_finishes(self):
+        initial_round_finished=threading.Event()
+        tick=self.agent.tick
+
+        def tick_and_note_confirmation():
+            tick()
+            # The confirmation can be read before the delivery round releases the state hold.
+            if any(row['confirmed'] for row in self.agent.state.load()['subs'].values()):
+                initial_round_finished.set()
+
+        self.agent.tick=tick_and_note_confirmation
         self.put('z.md','known');self.start_timer(allow_scan=True)
         sub=self.add(RAG,extra='as rag')['id']
-        self.until(lambda:self.confirmed(sub)==1,'the initial upsert did not confirm')
-        entered,release=self.hold('b.md');self.put('b.md','held');self.call('scan')
+        self.until(initial_round_finished.is_set,'the initial upsert did not confirm')
+        self.assertEqual(self.confirmed(sub),1)
+        entered,release=self.hold('b.md');self.put('b.md','held')
+        scan=self.call('scan')
+        self.assertEqual(scan.get('created_or_changed'),1,scan)
         self.assertTrue(entered.wait(2),'the second upsert did not start')
-        (Path(self.root)/'z.md').unlink();self.put('a.md','fresh');self.call('scan')
+        (Path(self.root)/'z.md').unlink();self.put('a.md','fresh')
+        scan=self.call('scan')
+        self.assertEqual((scan.get('deleted'),scan.get('created_or_changed')),(1,1),scan)
         self.assertEqual([(method,path) for _,method,path,_ in self.requests],[('upsert','z.md'),('upsert','b.md')])
         release.set()
         self.until(lambda:self.confirmed(sub)==4,'the delete and fresh file did not confirm')
