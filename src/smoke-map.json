@@ -787,6 +787,13 @@
           "test",
           "agents/slack/forward.test.ts"
         ]
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "agents/slack/catchup.test.ts"
+        ]
       }
     ],
     "agent_server_info": [
