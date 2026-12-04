@@ -32,7 +32,7 @@
 ab-claude
 ```
 
-- The others: `ab-codex`, `ab-opencode`, and `ab-opencode1` for a host still on opencode 1.x.
+- The others: `ab-codex` and `ab-opencode`.
 - From another terminal, see the sessions that are listening:
 
 ```sh

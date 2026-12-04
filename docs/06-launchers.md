@@ -23,7 +23,7 @@ pushes into the *running* session.
 |---|---|
 | Claude Code | Channels — `claude --channel`, `notifications/claude/channel`, reply tool |
 | Codex | App Server — `turn/steer` if busy, `turn/start` if idle, `thread/resume` after restart. **Two transports**: told where a shared app-server is, it attaches over a loopback WebSocket; told nothing, it spawns `codex app-server` and speaks newline-delimited JSON-RPC on stdio. What is ruled out is a WebSocket over a **unix socket**, which bun cannot open |
-| opencode | HTTP. The launcher starts `opencode serve`, selects an existing session or creates one, and starts the TUI and pusher on that explicit session ID. `POST /api/session/{id}/prompt` with `delivery: "queue"` delivers into that session, waiting for an idle turn rather than steering one. Initial TUI startup need not emit a selection event. `ab-opencode1` speaks the 1.x API and its `attach` TUI for hosts still on it |
+| opencode | HTTP. The launcher starts `opencode serve`, selects an existing session or creates one, and starts the TUI and pusher on that explicit session ID. `POST /api/session/{id}/prompt` with `delivery: "queue"` delivers into that session, waiting for an idle turn rather than steering one. Initial TUI startup need not emit a selection event. |
 | ChatGPT | none — cannot be pushed; pull through the MCP inbox only |
 
 **Push stops rather than repeats a refusal about who is asking.** A credential the daemon does not know and an inbox somebody else already holds are answers that asking again cannot change, so the loop says so once and leaves the session running without a channel.
@@ -51,7 +51,6 @@ Follow the [receipt rules](04-messaging.md#receipts).
 ## Smart launchers
 
 `ab-claude`, `ab-codex` and `ab-opencode` start sessions as the current OS user.
-`ab-opencode1` supports the OpenCode 1.x runtime API.
 
 | Concern | Behavior |
 |---|---|
@@ -63,7 +62,7 @@ Follow the [receipt rules](04-messaging.md#receipts).
 | Accounts | `ab-claude` accepts `-2`, `-3` and `-4`: the Claude configuration home becomes `~/.claude2`, `~/.claude3` or `~/.claude4`, or a set `CLAUDE_CONFIG_DIR` with that digit appended, so several accounts run side by side with their own login, sessions and servers. The launcher consumes the flag; the runtime never receives it |
 | Session naming | Prefer an assigned session name under the [session naming contract](#session-names); use the launch directory as the fallback |
 | Claude wiring | Activate the installed channel and tools using the [loading contract](../src/mcp/README.md#loading-it) |
-| opencode wiring | Start the server the session runs on, and give it the face and the launcher's enforced permission through `OPENCODE_CONFIG_CONTENT`. The TUI starts on that server with `--server`; `ab-opencode1` attaches a 1.x TUI with `attach --dir`. The server binds loopback with a password passed by environment, never as an argument; authenticated access can drive the session |
+| opencode wiring | Start the server the session runs on, and give it the face and the launcher's enforced permission through `OPENCODE_CONFIG_CONTENT`. The TUI starts on that server with `--server`. The server binds loopback with a password passed by environment, never as an argument; authenticated access can drive the session |
 | Codex wiring | Connect the terminal and pusher to the same App Server, with the tools and inbox reader arranged as [documented](../src/mcp/README.md#one-app-server-two-clients) |
 | Readiness | Report whether bus integration is active. With no bus configuration, allow a plain runtime session with an explicit notice; failed integration must never be reported as connected |
 | Lifecycle | Wait for readiness before attaching, propagate the runtime's exit status and stop only this launch's helpers. Codex and both OpenCode versions choose a loopback port when they bind. The launcher checks that its helper owns the announced listener before sending credentials. Startup failures give the path to the private log |
@@ -85,7 +84,7 @@ Launchers set terminal titles and colors when the terminal supports them.
 | State: Claude | HTTP hooks (`Notification`, `Stop`, `UserPromptSubmit`, `PreToolUse`) post to the launcher's control endpoint under its bearer token, with a one-second timeout and an always-empty answer. They join the user's own `--settings` (an unreadable one fails the start); loopback is added to `NO_PROXY` when a proxy is set. `Stop` uses its last message, else reads only the last 64 KiB of a transcript under the account's `projects/` |
 | No bus | `<glyph> 🔇 <label>` while a Claude session has had no running agent-bus MCP server for 20 s; it outranks ❓ and 🟥 and clears when the server runs ([recovery](#runtime-isolation-and-recovery)) |
 | State: Codex | App Server notifications of the bound thread: thread status flags for ❓, the turn's last agent message for 🟥 |
-| State: OpenCode | Its server's event stream: permission and form requests for ❓. No 🟥: no turn-end event was observable without a model turn. The launcher runs OpenCode with permission `allow`, so ❓ comes from forms. A reconnect starts clear. `ab-opencode1` has neither marker |
+| State: OpenCode | Its server's event stream: permission and form requests for ❓. No 🟥: no turn-end event was observable without a model turn. The launcher runs OpenCode with permission `allow`, so ❓ comes from forms. A reconnect starts clear. |
 | tmux | The window is renamed `<name> <glyph>`; its name before the launcher is saved on the window and put back on exit. After a crash, the next launcher in that window starts from the saved name. A `#` is passed literally, never as a tmux format |
 | Nesting | A launcher started inside another live launcher's session leaves its tab, title and window name alone, and `AB_TAB_TITLE` is not passed on. In a tmux window another live launcher owns, from another pane, only the window name is left alone; that launcher still sets its own terminal and kitty title |
 | Ownership | Disable the runtime's own title updates while the launcher controls an interactive terminal |
@@ -211,7 +210,7 @@ ab-codex --tag review,billing --tag release-notes
 
 ## Restart after a crash
 
-`ab-claude`, `ab-codex`, `ab-opencode` and `ab-opencode1` accept `--restart`
+`ab-claude`, `ab-codex` and `ab-opencode` accept `--restart`
 (default 30 seconds), `--restart=10` (seconds) or `--restart=2m` (minutes).
 - Use a positive whole number; other timeout forms are refused.
 - The flag belongs to the launcher and is not passed to the runtime. After `--`, it is a runtime argument and is left untouched.
@@ -276,7 +275,7 @@ OpenCode executable selection honors `OPENCODE_BIN`, then tries
 settings even when an interactive shell function hides a system executable.
 An explicit override that cannot run is an error, not a fallback.
 
-- Run the installed `ab-claude`, `ab-codex` or `ab-opencode`; use `ab-opencode1` for OpenCode 1.x.
+- Run the installed `ab-claude`, `ab-codex` or `ab-opencode`.
 - Bun and the selected runtime must be installed.
 - Local socket discovery needs no environment setup; explicit addresses and tokens use the [face environment](../src/mcp/README.md#environment).
 

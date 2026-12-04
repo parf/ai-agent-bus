@@ -45,7 +45,7 @@ required=(
   plugin/skills/set-up-bundled-agent/SKILL.md
   agent-bus-ts # the compiled MCP face, launcher and web face
   agent-bus-mcp # starts that binary when Claude uses the release directory as PATH
-  launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-opencode1
+  launchers/ab-claude launchers/ab-codex launchers/ab-opencode
   internal/version/VERSION LICENSE.md licenses/NOTICE.md INSTALL.md
   internal/capabilities/capabilities.json # the admin capability list the web face imports
 )

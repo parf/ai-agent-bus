@@ -5,7 +5,6 @@
 // reconcile: the launcher starts `opencode serve`, the person's TUI connects
 // to it with `opencode --server <url>`, and a prompt posted to that server
 // lands in the turn they are watching (docs/06-launchers.md#adapters).
-// opencode 1.x is still spoken by opencode1.ts, behind `ab-opencode1`.
 //
 // | | |
 // |---|---|

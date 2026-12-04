@@ -35,7 +35,6 @@ export async function askAIBound<T>(bound: () => T | undefined, ms: number, refu
 export function askAIStart(runtime: string, bridge: string | undefined, sessionID: string | undefined): string | undefined {
   if (bridge === undefined) return undefined;
   if (!bridge.startsWith("/")) throw new Error("AGENT_BUS_ASK_AI_BRIDGE must be an absolute socket path");
-  if (runtime === "opencode1") throw new Error("an Ask AI start runs ab-claude, ab-codex or ab-opencode; ab-opencode1 does not take AGENT_BUS_ASK_AI_BRIDGE");
   // Claude's session id is the runner's; Codex and OpenCode name their own and say it with ready.
   if (runtime === "claude" && !sessionID) throw new Error("an Ask AI start needs --session-id <uuid>");
   return bridge;
@@ -213,11 +212,9 @@ export const ASK_AI_NO_NAME = ASK_AI_LABEL;
  * only in the environment of the process that holds the MCP servers: Claude
  * itself, or the Codex or OpenCode server, not their terminal client. The
  * session runs as the person, so it can read its own token: none of this is a
- * boundary against it, only against other accounts.
+ * boundary against it, only against other accounts. What the MCP holder's
+ * environment gains: the token by its variable, and loopback past any proxy.
  */
-export const askAIAdminRuntime = (runtime: string) => runtime === "claude" || runtime === "codex" || runtime === "opencode";
-
-/** What the MCP holder's environment gains: the token by its variable, and loopback past any proxy. */
 export function askAIAdminEnv(token: string, env: NodeJS.ProcessEnv): Record<string, string> {
   return { [ASK_AI_ADMIN_TOKEN_ENV]: token, ...askAIAdminNoProxy(env) };
 }
@@ -242,10 +239,9 @@ export function codexAdminArgs(admin: boolean): string[] {
  * token. No admin MCP rather than an inlined token. The server reports its
  * resolved config, token included, to a client holding its password.
  */
-export function opencodeAdminServers(admin: boolean, v1: boolean): Record<string, unknown> {
+export function opencodeAdminServers(admin: boolean): Record<string, unknown> {
   if (!admin) return {};
-  const server = { type: "remote", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer {env:${ASK_AI_ADMIN_TOKEN_ENV}}` } };
-  return { [ASK_AI_ADMIN_SERVER]: v1 ? { ...server, enabled: true } : server };
+  return { [ASK_AI_ADMIN_SERVER]: { type: "remote", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer {env:${ASK_AI_ADMIN_TOKEN_ENV}}` } } };
 }
 
 /** The admin MCP's unit, whose effective User= is the only account allowed to hold its port. */
@@ -336,9 +332,8 @@ export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefine
  * The token for this launch's admin MCP, or why there is none: checked on
  * every launch, the listener's owner first, and only then the token fetched.
  */
-export function askAIAdminToken(runtime: string, env: NodeJS.ProcessEnv, addr: string | undefined,
+export function askAIAdminToken(env: NodeJS.ProcessEnv, addr: string | undefined,
   listener: () => string | undefined = askAIAdminListener): { token?: string; reason?: string } {
-  if (!askAIAdminRuntime(runtime)) return { reason: `${runtime} gets no admin MCP in Ask AI` };
   const refused = listener();
   if (refused) return { reason: refused };
   if (!askAICLI(env)) return { reason: "the runner handed this launch no agent-bus CLI" };
@@ -431,13 +426,12 @@ export function codexFaceArgs(askAI: boolean, faceCommand: string[], envFile: st
 
 /**
  * OpenCode's MCP servers: the session's own bus face, or for an Ask AI
- * session the client face as the person (J178). v2 spells them
- * mcp.servers.<name> (enabled unless disabled), 1.x the flat mcp.<name> table
- * with an explicit enabled flag.
+ * session the client face as the person (J178), under mcp.servers.<name>,
+ * enabled unless disabled.
  */
-export function opencodeFaceServers(askAI: boolean, faceCommand: string[], envFile: string, v1: boolean, env: NodeJS.ProcessEnv = {}): Record<string, unknown> {
+export function opencodeFaceServers(askAI: boolean, faceCommand: string[], envFile: string, env: NodeJS.ProcessEnv = {}): Record<string, unknown> {
   const [name, command, environment] = askAI
     ? [ASK_AI_CLIENT_SERVER, askAIClientCommand(faceCommand, env), {}]
     : ["agent-bus", faceCommand, { AGENT_BUS_SESSION_FILE: envFile }];
-  return { [name]: v1 ? { type: "local", command, environment, enabled: true } : { type: "local", command, environment } };
+  return { [name]: { type: "local", command, environment } };
 }

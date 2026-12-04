@@ -58,7 +58,6 @@ export function ownedListener(port: number, child: number): boolean {
 const startup = {
   codex: { prefix: "listening on:", scheme: "ws", name: "App Server" },
   opencode: { prefix: "server listening on", scheme: "http", name: "OpenCode server" },
-  opencode1: { prefix: "opencode server listening on", scheme: "http", name: "OpenCode 1.x server" },
 } as const;
 export type ServerRuntime = keyof typeof startup;
 

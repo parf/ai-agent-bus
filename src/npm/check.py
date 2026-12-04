@@ -144,7 +144,7 @@ class Packages(unittest.TestCase):
             self.assertNotIn('unstamped', result.stdout, program)
         result = self.run_command([str(self.bin / 'agent-bus')])
         self.assertEqual(result.returncode, 1)
-        for program in ('agent-bus-mcp', 'ab-claude', 'ab-codex', 'ab-opencode', 'ab-opencode1'):
+        for program in ('agent-bus-mcp', 'ab-claude', 'ab-codex', 'ab-opencode'):
             self.assertTrue((self.bin / program).is_file(), program)
 
     def test_license_provenance_and_no_duplicate_release_bytes(self):

@@ -150,7 +150,7 @@ Use `--sandbox=on` to request confinement and `--network` for network access; st
 
 ## Putting an AI session on the bus
 
-Start `ab-claude`, `ab-codex` or `ab-opencode` in the project directory; the corresponding AI CLI must be installed. Use `ab-opencode1` for opencode 1.x.
+Start `ab-claude`, `ab-codex` or `ab-opencode` in the project directory; the corresponding AI CLI must be installed.
 
 See [AI CLI integration](ai-cli.md#try-this-first) for naming, messages, permissions and launcher settings.
 

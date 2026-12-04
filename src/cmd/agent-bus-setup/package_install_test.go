@@ -22,7 +22,7 @@ var requiredBundleContract = []string{
 	"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",
 	"agent-bus-ts", // the compiled MCP face, launcher and web face (src/ts-main.ts)
 	"agent-bus-mcp",
-	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1",
+	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode",
 	"internal/version/VERSION", "internal/capabilities/capabilities.json", "agents/VERSION", "agents/protocol.json", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
 	"agents/slack/agent.json", "agents/slack/agent.webp",
 	"agents/slack/licenses/NOTICE.md",

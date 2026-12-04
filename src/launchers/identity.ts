@@ -74,7 +74,7 @@ export async function claimIdentity(owner: Bus, bindings: Bindings, base: string
       // web pages (docs/03-records.md#personal-and-shared).
       const stored = existing?.descr ?? "";
       const automatic = /^(claude|codex|opencode) \/.*$/.test(stored);
-      const kind = runtime === "opencode1" ? "opencode" : runtime;
+      const kind = runtime;
       const purpose = description ?? (!stored || automatic ? (kind ? `${kind} ${cwd}` : "") : stored);
       const labels = normalizeTags([...(tags ?? existing?.tags ?? records.find(r => r.name === previous)?.tags ?? []), ...runtimeTags(runtime), ...(!existing || existing.tags?.includes("personal") ? ["personal"] : [])]);
       await owner.register({ name, kind: "agent", descr: purpose, allow: withOwnerACL(existing?.allow), tags: labels }, !saved);

@@ -5,15 +5,14 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { TabState } from "./state-events.ts";
 
-type Runtime = "claude" | "codex" | "opencode" | "opencode1";
+type Runtime = "claude" | "codex" | "opencode";
 // The glyph leads the title, so a narrow tab still shows which runtime and
 // account it is; Claude has one per account (-2, -3, -4).
-const glyphs = { claude: ["✴️", "🔶", "🌟", "🔷"], codex: ["❇️"], opencode: ["👾"], opencode1: ["👾"] };
+const glyphs = { claude: ["✴️", "🔶", "🌟", "🔷"], codex: ["❇️"], opencode: ["👾"] };
 const palettes = {
   claude: ["#0d47a1", "#00acc1", "#4fc3f7"],
   codex: ["#2e7d32", "#00a86b", "#66bb6a"],
   opencode: ["#512da8", "#7e57c2", "#9575cd"],
-  opencode1: ["#512da8", "#7e57c2", "#9575cd"],
 };
 export const LABEL_GRAPHEMES = 24;
 export const LABEL_UNITS = 96;

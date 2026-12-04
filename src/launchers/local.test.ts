@@ -108,7 +108,7 @@ test("runtime identity labels name the actual launcher",()=>{
  expect(runtimeTags("claude")).toEqual(["ai-cli", "claude"]);
  expect(runtimeTags("codex")).toEqual(["ai-cli", "codex"]);
  expect(runtimeTags("opencode")).toEqual(["ai-cli", "opencode"]);
- expect(runtimeTags("opencode1")).toEqual(["ai-cli", "opencode"]);
+ expect(runtimeTags("opencode1")).toEqual([]);
  expect(runtimeTags(undefined)).toEqual([]);
 });
 
@@ -473,7 +473,7 @@ test("session purpose is explicit and does not change a saved identity", async (
 });
 
 test("session tags are set explicitly, preserved on resume and inherited on rename", async () => {
-  for (const runtime of ["claude", "codex", "opencode", "opencode1"]) {
+  for (const runtime of ["claude", "codex", "opencode"]) {
     const name = `#${runtime}/tags@t`, next = `#${runtime}/renamed@t`;
     const records: any[] = [];
     const owner: any = {ls: async () => records, register: async (record: any) => {
@@ -481,7 +481,7 @@ test("session tags are set explicitly, preserved on resume and inherited on rena
       if (old) Object.assign(old, {...record, tags: [...new Set([...(old.tags ?? []), ...record.tags])].sort()}); else records.push({...record});
     }, post: async (path: string, change: any) => { expect(path).toBe("/manage"); Object.assign(records.find(r => r.name === change.name), change); }};
     const bindings: any = {lock: () => true, holds: () => false, unlock: () => {}};
-    const automatic = runtime === "opencode1" ? "opencode" : runtime;
+    const automatic = runtime;
     await claimIdentity(owner, bindings, name, "Tags", undefined, undefined, runtime, undefined, undefined, ["review", "billing"]);
     expect(records[0].tags).toEqual(["ai-cli", "billing", automatic, "personal", "review"].sort());
     records[0].tags.push("web-edit");
@@ -495,7 +495,7 @@ test("session tags are set explicitly, preserved on resume and inherited on rena
 });
 
 test("all launcher entrypoints refuse bad tags by name and advertise grouping", async () => {
-  for (const runtime of ["claude", "codex", "opencode", "opencode1"]) {
+  for (const runtime of ["claude", "codex", "opencode"]) {
     const bad = Bun.spawn([process.execPath, `${import.meta.dir}/launcher.ts`, runtime, "--tag", "bad tag", "--help"], {stdout: "pipe", stderr: "pipe"});
     expect(await bad.exited).toBe(1);
     expect(await new Response(bad.stderr).text()).toContain('invalid tag "bad tag"');
@@ -543,8 +543,8 @@ test("automatic runtime cwd descriptions refresh on resume and preserve a custom
  const records:any[]=[];
  const owner:any={ls:async()=>records,register:async(r:any)=>{const old=records.find(x=>x.name===r.name);if(old)Object.assign(old,r);else records.push(r)}};
  const bindings:any={lock:()=>true,holds:()=>false,unlock:()=>{}};
- for(const runtime of ["claude","codex","opencode","opencode1"]){
-  const kind=runtime==="opencode1"?"opencode":runtime,name=`#${runtime}/cwd@t`;
+ for(const runtime of ["claude","codex","opencode"]){
+  const kind=runtime,name=`#${runtime}/cwd@t`;
   await claimIdentity(owner,bindings,name,"Fixture",undefined,undefined,runtime,undefined,undefined,undefined,"/first/work");
   const record=records.find(r=>r.name===name);expect(record.descr).toBe(`${kind} /first/work`);
   await claimIdentity(owner,bindings,name,"Fixture",name,name,runtime,undefined,undefined,undefined,"/second/work");
@@ -745,7 +745,7 @@ test("non-object saved bindings refuse before a resumed identity can be claimed"
 
 
 test("launcher version accepts the canonical flag and refuses its retired alias", async () => {
-  for (const runtime of ["claude", "codex", "opencode", "opencode1"]) {
+  for (const runtime of ["claude", "codex", "opencode"]) {
     for (const args of [["--version"], ["-V"], ["-V", "--version"]]) {
       const proc = Bun.spawn([process.execPath, `${import.meta.dir}/launcher.ts`, runtime, ...args], { stdout: "pipe", stderr: "pipe" });
       const out = new Response(proc.stdout).text(), err = new Response(proc.stderr).text();
@@ -753,5 +753,17 @@ test("launcher version accepts the canonical flag and refuses its retired alias"
       if (args[0] === "--version") expect(await out).toContain("build_info:");
       else { expect(await err).toContain("use --version"); expect(await out).toBe(""); }
     }
+  }
+});
+
+test("launcher refuses the retired opencode1 runtime by name", async () => {
+  // opencode1 was removed; the single runtime gate rejects it before anything
+  // else runs, rather than silently falling through to another runtime.
+  for (const args of [["--version"], ["--help"], []]) {
+    const proc = Bun.spawn([process.execPath, `${import.meta.dir}/launcher.ts`, "opencode1", ...args], { stdout: "pipe", stderr: "pipe" });
+    const out = new Response(proc.stdout).text(), err = new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(1);
+    expect(await err).toContain("expected claude, codex, or opencode");
+    expect(await out).toBe("");
   }
 });

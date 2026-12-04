@@ -128,7 +128,7 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 		}
 		writeBuildFixture(t, filepath.Join(src, name), content, 0600)
 	}
-	launchers := []string{"ab-claude", "ab-codex", "ab-opencode", "ab-opencode1"}
+	launchers := []string{"ab-claude", "ab-codex", "ab-opencode"}
 	for _, name := range launchers {
 		writeBuildFixture(t, filepath.Join(src, "launchers", name), []byte("#!/bin/sh\nexit 0\n"), 0700)
 	}

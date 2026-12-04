@@ -12,7 +12,6 @@ import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
-import { Opencode1 } from "../mcp/opencode1.ts";
 import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS, type Push } from "../mcp/push.ts";
 import { pushBinders } from "./push-binding.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
@@ -133,7 +132,7 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv, name: () =>
   }
 }
 
-let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | Opencode1 | undefined, push: Push | undefined;
+let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | undefined, push: Push | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 let terminal: Terminal | undefined;
 // Codex and OpenCode serve an Ask AI start's bridge here.
@@ -164,12 +163,12 @@ process.on("SIGINT", () => {
 });
 
 async function main(): Promise<number> {
-  if (runtime !== "claude" && runtime !== "codex" && runtime !== "opencode" && runtime !== "opencode1") throw new Error("expected claude, codex, opencode or opencode1");
+  if (runtime !== "claude" && runtime !== "codex" && runtime !== "opencode") throw new Error("expected claude, codex, or opencode");
   if (has("-V")) throw new Error("use --version");
   if (has("--version")) { console.log(versionOutput()); return 0; }
   if (has("-h")) throw new Error("use --help");
   if (has("--help")) {
-    console.log(`ab-${runtime}: launch ${runtime === "opencode1" ? "opencode 1.x, the archived variant" : runtime} with agent-bus tools and messaging.
+    console.log(`ab-${runtime}: launch ${runtime} with agent-bus tools and messaging.
 Discovers your local socket; AGENT_BUS_ADDR overrides discovery. AGENT_BUS_TOKEN supplies a token when needed.
 AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continuation are enforced.${runtime === "claude" ? `
 -2, -3 and -4 select a separate account: the configuration home becomes ~/.claude2, ~/.claude3 or ~/.claude4,
@@ -196,13 +195,12 @@ ${COPYRIGHT}`);
     note(`account ${chosen[0]!.slice(1)}: ${home}`);
   }
   const account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
-  // opencode1 is the archived 1.x launcher; it still runs the opencode binary.
   // An Ask AI start runs the runtime the runner named, never one found on PATH.
   // The runtime's command: its executable, or an Ask AI start's checked interpreter and script.
-  const found = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined && runtime !== "opencode1"
+  const found = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined
     ? askAIRuntime(runtime, process.env)
-    : runtimeBinary(runtime === "opencode1" ? "opencode" : runtime, process.env);
-  if (!found) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime === "opencode1" ? "OPENCODE" : runtime.toUpperCase()}_BIN`);
+    : runtimeBinary(runtime, process.env);
+  if (!found) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime.toUpperCase()}_BIN`);
   const binary = typeof found === "string" ? [found] : found;
   const dirOption = runtime === "codex" ? option(["-C", "--cd"]) : runtime !== "claude" ? option(["--dir"]) : undefined;
   const cwd = realpathSync(dirOption ? resolve(dirOption) : process.cwd());
@@ -225,7 +223,7 @@ ${COPYRIGHT}`);
   // reaches the admin MCP through the environment of the process that holds
   // the MCP servers and nothing else's (an inherited one is gone above):
   // Claude itself, or the Codex or OpenCode server, not their terminal client.
-  const admin = askAI ? askAIAdminToken(runtime, process.env, process.env.AGENT_BUS_ADDR) : {};
+  const admin = askAI ? askAIAdminToken(process.env, process.env.AGENT_BUS_ADDR) : {};
   const adminToken = admin.token;
   if (askAI && !adminToken) warn(`Ask AI has no admin MCP: ${admin.reason}`);
   const adminEnv = adminToken ? askAIAdminEnv(adminToken, cleanEnv) : {};
@@ -253,7 +251,7 @@ ${COPYRIGHT}`);
       terminal.set(option(["-n", "--name"]) || sessions[0]?.name || undefined);
       return await foreground(await plain(), cleanEnv, () => runtime, plain);
     }
-    if (runtime === "opencode" || runtime === "opencode1") {
+    if (runtime === "opencode") {
       // The launcher already resolved the directory and moved there; --dir is
       // the launcher's own override and never reaches the runtime twice.
       const plain = args.filter((a, i) => a !== "--dir" && !a.startsWith("--dir=") && args[i - 1] !== "--dir");
@@ -311,10 +309,9 @@ ${COPYRIGHT}`);
     runtimeArgs = [...claudeArgs(runtimeArgs), ...CLAUDE_AUTO];
     session.name = option(["-n", "--name"]) || session.name;
     session.file ||= join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${session.id}.jsonl`);
-  } else if (runtime === "opencode" || runtime === "opencode1") {
+  } else if (runtime === "opencode") {
     // The launcher starts and owns the server; interactive arguments only.
     if (has("attach", "serve", "web", "run", "service", "api")) throw new Error("the launcher starts and owns the server; give it interactive arguments only");
-    const v1 = runtime === "opencode1";
     const tuiArgs: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const a = args[i]!;
@@ -328,10 +325,10 @@ ${COPYRIGHT}`);
     // argument is world-readable in ps.
     const password = randomUUID();
     // The launcher's enforced mode, the same promise the other two make.
-    const servers = { ...opencodeFaceServers(!!askAI, faceCommand, envFile, v1, askClient), ...opencodeAdminServers(!!adminToken, v1) };
+    const servers = { ...opencodeFaceServers(!!askAI, faceCommand, envFile, askClient), ...opencodeAdminServers(!!adminToken) };
     const serverConfig = {
       permission: "allow",
-      mcp: v1 ? servers : { servers },
+      mcp: { servers },
     };
     // An Ask AI turn runs in the server, so it finds the person's agent-bus CLI there too.
     const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
@@ -342,7 +339,7 @@ ${COPYRIGHT}`);
         stop, () => readFileSync(startupLog, "utf8"));
       serverChild = owned.child;
       remote = owned.url;
-      opencode = v1 ? new Opencode1(cwd, adapterLog, remote, password) : new Opencode(cwd, adapterLog, remote, password);
+      opencode = new Opencode(cwd, adapterLog, remote, password);
       const verifyOwner = () => {
         const { pid, exitCode, signalCode } = owned.child.proc;
         if (exitCode !== null || signalCode) throw new Error("the OpenCode server exited during startup");
@@ -354,7 +351,7 @@ ${COPYRIGHT}`);
         if (await opencode.probe()) { ready = true; break; }
         await sleep(50);
       }
-      if (!ready) throw new Error(`the OpenCode server did not become ready${v1 ? "" : " (ab-opencode speaks OpenCode 2; for a 1.x server use ab-opencode1)"}`);
+      if (!ready) throw new Error("the OpenCode server did not become ready");
       verifyOwner();
       try { await opencode.start(); } catch { throw new Error("the OpenCode server did not complete its HTTP handshake"); }
     } catch (error) {
@@ -515,11 +512,9 @@ ${COPYRIGHT}`);
     runtimeArgs = ["--remote", remote!, "--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN", "-C", cwd, ...(thread ? ["resume", thread.id] : enforced), ...runtimeArgs];
   } else if (opencode) {
     bindSession(session.id);
-    // v2 TUI: `--server` connects it where the launcher already is; the
-    // directory is the one the process runs in. 1.x used `attach --dir`.
-    runtimeArgs = runtime === "opencode1"
-      ? ["attach", remote!, "--dir", cwd, "--session", session.id, ...runtimeArgs]
-      : ["--server", remote!, "--session", session.id, ...runtimeArgs];
+    // `--server` connects the TUI where the launcher already is; the directory
+    // is the one the process runs in.
+    runtimeArgs = ["--server", remote!, "--session", session.id, ...runtimeArgs];
   } else {
     // The approved marketplace plugin inherits this private session file and
     // the installed face path; neither belongs in persistent plugin metadata.
@@ -710,17 +705,17 @@ ${COPYRIGHT}`);
     runtimeArgs = withStateHooks(runtimeArgs, control.env.AGENT_BUS_CONTROL_ADDR);
     Object.assign(tuiEnv, loopbackNoProxy(process.env));
   }
-  // The archived 1.x adapter streams no events and takes no Ask AI start.
-  const v2 = opencode instanceof Opencode ? opencode : undefined;
-  const opencodeTurns = askBridge && v2 ? new OpenCodeTurns(session.id) : undefined;
+  // A local copy, so the callbacks below keep its narrowed type.
+  const oc = opencode;
+  const opencodeTurns = askBridge && oc ? new OpenCodeTurns(session.id) : undefined;
   let opencodeConnected = false;
-  if ((terminal.active || opencodeTurns) && v2) v2.watch(event => {
+  if ((terminal.active || opencodeTurns) && oc) oc.watch(event => {
     const next = opencodeEvent(event, session.id);
     if (next !== undefined && terminal?.active) terminal.setState(next);
     opencodeTurns?.observe(event);
   }, () => { terminal?.setState(""); opencodeConnected = false; }, opencodeTurns && (async () => {
     // A lost stream may have missed the end of a turn: catch up from its history.
-    await opencodeTurns.recover(await v2.messages());
+    await opencodeTurns.recover(await oc.messages());
     opencodeConnected = true;
   }));
   if (askBridge) {
@@ -734,7 +729,7 @@ ${COPYRIGHT}`);
         return codexControls(codex, codexTurns!);
       }
       await askAIBound(() => opencodeConnected || undefined, ASK_AI_BIND_MS, OPENCODE_UNBOUND);
-      return opencodeControls(v2!, opencodeTurns!, () => opencodeConnected);
+      return opencodeControls(oc!, opencodeTurns!, () => opencodeConnected);
     }, `${kind === "codex" ? "Codex" : "OpenCode"} could not open the Ask AI session.`).then(() => {
       if (!stopping) warn("the Ask AI bridge closed; the panel no longer reaches this session");
     });

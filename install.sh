@@ -58,9 +58,9 @@ client_rollback() { # root bin
     say "rolled back from $current to $previous"
 }
 
-client_links="agent-bus agent-bus-runner agent-bus-mcp ab-claude ab-codex ab-opencode ab-opencode1"
+client_links="agent-bus agent-bus-runner agent-bus-mcp ab-claude ab-codex ab-opencode"
 # What those links point at, in the release.
-client_files="agent-bus agent-bus-runner agent-bus-ts launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-opencode1"
+client_files="agent-bus agent-bus-runner agent-bus-ts launchers/ab-claude launchers/ab-codex launchers/ab-opencode"
 
 # Refuse before anything is moved when a command name is a real file.
 client_preflight() { # bin
@@ -88,7 +88,7 @@ client_switch() { # root bin release
     for p in agent-bus agent-bus-runner; do ln -sfn "$1/current/$p" "$2/$p"; done
     # The Claude plugin starts the compiled MCP face by this name on PATH.
     ln -sfn "$1/current/agent-bus-ts" "$2/agent-bus-mcp"
-    for p in ab-claude ab-codex ab-opencode ab-opencode1; do ln -sfn "$1/current/launchers/$p" "$2/$p"; done
+    for p in ab-claude ab-codex ab-opencode; do ln -sfn "$1/current/launchers/$p" "$2/$p"; done
 }
 
 # Run as root on a full node: copy the archive into a root-owned directory,

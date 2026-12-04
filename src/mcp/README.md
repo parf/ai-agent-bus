@@ -209,7 +209,6 @@ See [module boundaries](../MODULES.md#languages) for the language split.
 | `catalogue.ts` | what `ab_ls` lists (by default only agents with a reader) and shows for each record |
 | `codex.ts` | the Codex App Server client, over a loopback WebSocket or stdio |
 | `opencode.ts` | the opencode 2 server client, over its loopback HTTP API; used by `ab-opencode` |
-| `opencode1.ts` | the archived 1.x client, identical in role; used by `ab-opencode1` |
 | `rpc.ts` | newline-delimited JSON-RPC line reader and request matcher |
 | `face-mark.ts` | the mark that tells a launcher its face is still alive |
 | `version.ts` | the shared release number, read from `../internal/version/VERSION` |

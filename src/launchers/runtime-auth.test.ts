@@ -56,7 +56,6 @@ async function stopRuntime(child: ServerChild) {
 const forms = [
   { runtime: "codex", banner: "  listening on:", scheme: "ws" },
   { runtime: "opencode", banner: "server listening on", scheme: "http" },
-  { runtime: "opencode1", banner: "opencode server listening on", scheme: "http" },
 ] as const;
 
 test.each(forms)("$runtime accepts only its complete loopback listener announcement", ({ runtime, banner, scheme }) => {

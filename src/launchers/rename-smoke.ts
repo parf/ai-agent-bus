@@ -150,7 +150,7 @@ try {
   } as unknown as Bus;
   check("rename retains an old live reader after bounded cancellation retries",
     (await releaseIdle(live, old)).startsWith(`kept ${old}:`) && attempts === 26);
-  for (const runtime of ["codex", "opencode", "opencode1"]) {
+  for (const runtime of ["codex", "opencode"]) {
     const cwd = join(dir, runtime);
     mkdirSync(cwd);
     const executable = join(dir, runtime + "-fixture");
@@ -211,7 +211,7 @@ try {
     if (resumedCode) console.log(diagnostic2);
     check(`${runtime} keeps its bound name when the bus realm changes`, resumedRows.some(r => r.kind === "identity" && r.data.name.endsWith(`@${realm}`)));
     await setRealm(realm);
-    check(`${runtime} resumes the renamed address without creating a duplicate`, resumedCode === 0 && resumedRows.some(r => r.kind === "identity" && r.data.name === after && r.data.label === `${runtime === "opencode1" ? "opencode" : runtime} ${cwd}`));
+    check(`${runtime} resumes the renamed address without creating a duplicate`, resumedCode === 0 && resumedRows.some(r => r.kind === "identity" && r.data.name === after && r.data.label === `${runtime} ${cwd}`));
   }
 } finally {
   if (first.realm) await setRealm(first.realm);

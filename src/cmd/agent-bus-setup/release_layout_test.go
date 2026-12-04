@@ -20,7 +20,7 @@ func TestReleaseSwitchRequiresCurrentLayout(t *testing.T) {
 	}
 	script := `progs=(agent-bus agent-busd agent-bus-admin agent-bus-runner agent-bus-setup)
 scripts=(agent-bus-token)
-launchers=(ab-claude ab-codex ab-opencode ab-opencode1)
+launchers=(ab-claude ab-codex ab-opencode)
 ` + text[start:end] + "\nvalidate_release \"$1\"\n"
 	switchEnd := strings.Index(text, "\nif [ \"${1:-}\" = --rollback ]")
 	if switchEnd < end {
@@ -42,7 +42,7 @@ switch "$1"
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	files := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", "agent-bus-ts", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1", "internal/version/VERSION", "agents/VERSION", "agents/protocol.json", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service"}
+	files := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", "agent-bus-ts", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "internal/version/VERSION", "agents/VERSION", "agents/protocol.json", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service"}
 	for _, name := range files {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

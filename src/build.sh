@@ -96,12 +96,11 @@ if [ "$out" != . ]; then
     find "$web_stage" -type f -exec chmod u=rwX,go=rX {} +
     mkdir -p "$out/web"
     cp -pR "$web_stage/." "$out/web/"
-    install -m 0755 launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-opencode1 "$out/launchers/"
+    install -m 0755 launchers/ab-claude launchers/ab-codex launchers/ab-opencode "$out/launchers/"
     install -m 0644 launchers/review-settings.json.dist "$out/launchers/"
     ln -sf launchers/ab-claude "$out/ab-claude"
     ln -sf launchers/ab-codex "$out/ab-codex"
     ln -sf launchers/ab-opencode "$out/ab-opencode"
-    ln -sf launchers/ab-opencode1 "$out/ab-opencode1"
     install -m 0644 ../LICENSE.md "$out/LICENSE.md"
     install -d -m 0755 "$out/licenses"
     install -m 0644 ../licenses/NOTICE.md "$out/licenses/NOTICE.md"

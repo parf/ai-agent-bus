@@ -41,7 +41,7 @@ module.exports = function launch(program, args) {
       trusted(process.argv[1], true);
       trusted(process.execPath, true);
     }
-    const clientCommand = ["agent-bus", "agent-bus-runner", "agent-bus-mcp", "ab-claude", "ab-codex", "ab-opencode", "ab-opencode1"].includes(program);
+    const clientCommand = ["agent-bus", "agent-bus-runner", "agent-bus-mcp", "ab-claude", "ab-codex", "ab-opencode"].includes(program);
     let client;
     if (meta.agentBus.kind === "bus" && (clientCommand || program === "agent-bus-setup")) {
       const clientPackage = require.resolve(`${meta.agentBus.client}/package.json`);

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { Codex } from "./codex.ts";
 import { Opencode } from "./opencode.ts";
-import { Opencode1 } from "./opencode1.ts";
 
 // The launcher prints an adapter line red unless the adapter marks it as a
 // status line, so "attached" must arrive marked and a failure must not.
@@ -88,26 +87,6 @@ test("opencode delivers one queued text prompt and acknowledges on acceptance", 
   }
 });
 
-test("opencode1's attach line is a status line, and a dropped event stream is not", async () => {
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) =>
-    new URL(req.url).pathname === "/config" ? Response.json({}) : new Response("gone", { status: 500 }) });
-  const lines: Line[] = [];
-  const o = new Opencode1("/tmp", (s, ok) => lines.push({ s, ok }), `http://127.0.0.1:${server.port}`);
-  try {
-    await o.start();
-    const attached = lines.filter((l) => l.s.startsWith("opencode: attached to"));
-    expect(attached).toHaveLength(1);
-    expect(attached[0]!.ok).toBe(true);
-    for (let i = 0; i < 100 && !lines.some((l) => l.s.includes("event stream dropped")); i++) await Bun.sleep(10);
-    const dropped = lines.find((l) => l.s.includes("event stream dropped"));
-    expect(dropped).toBeDefined();
-    expect(dropped!.ok).toBeFalsy();
-  } finally {
-    o.stop();
-    server.stop(true);
-  }
-});
-
 test("codex's attach line is a status line", async () => {
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1",
@@ -131,7 +110,6 @@ test("codex's attach line is a status line", async () => {
 });
 
 for (const [label, Adapter, wrap, error] of [
-  ["opencode1", Opencode1, (value: unknown) => value, "opencode 1.x: GET /session expected an array"],
   ["opencode", Opencode, (value: unknown) => ({ data: value }), "opencode: GET /api/session expected a data array"],
 ] as const) {
   test(`${label} refuses malformed session listings by name`, async () => {

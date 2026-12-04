@@ -14,7 +14,6 @@ test("titles lead with the runtime and account glyph, then the label, with no ru
   expect(terminalTitle("claude", "x", 4)).toBe("🔷 x");
   expect(terminalTitle("codex", "MDH-CEO")).toBe("❇️ MDH-CEO");
   expect(terminalTitle("opencode", "y")).toBe("👾 y");
-  expect(glyph("opencode1")).toBe("👾");
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude2" })).toBe(2);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude4/" })).toBe(4);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/cfg2" })).toBe(1);

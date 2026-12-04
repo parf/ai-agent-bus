@@ -33,15 +33,14 @@ const saveTitle = (title: string) => { if (process.env.TEST_TITLE_FILE) writeFil
 if (process.env.TEST_FAIL_START && (args[0] === "app-server" || args[0] === "serve")) { console.error("fixture server refuses to start: TEST_FAIL_START"); process.exit(7); }
 
 // opencode: the server the launcher owns, and the TUI attaches to it. The
-// fixture speaks v2 for TEST_RUNTIME=opencode and 1.x for opencode1: every
-// response wrapped as {data}, the API under /api, prompt bodies carry text.
+// fixture speaks v2: responses are wrapped as {data}, the API is under /api,
+// and prompt bodies carry text.
 if (args[0] === "serve") {
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
   event("permission", config.permission);
-  const v2 = process.env.TEST_RUNTIME !== "opencode1";
-  writeFileSync(file + ".mcp", JSON.stringify(v2 ? config.mcp?.servers?.["agent-bus"] : config.mcp?.["agent-bus"]));
+  writeFileSync(file + ".mcp", JSON.stringify(config.mcp?.servers?.["agent-bus"]));
   const id = process.env.TEST_SESSION_ID || "opencode-session";
-  const session = { id, title: savedTitle(), directory: process.cwd(), ...(v2 ? { location: { directory: process.cwd() } } : {}) };
+  const session = { id, title: savedTitle(), directory: process.cwd(), location: { directory: process.cwd() } };
   const expected = process.env.OPENCODE_SERVER_PASSWORD && "Basic " + Buffer.from(`opencode:${process.env.OPENCODE_SERVER_PASSWORD}`).toString("base64");
   const listener = Bun.serve({
     hostname: "127.0.0.1", port: Number(value("--port")),
@@ -50,23 +49,12 @@ if (args[0] === "serve") {
       // Anything that can reach this server can drive the session.
       if (expected && req.headers.get("authorization") !== expected) return new Response("unauthorized", { status: 401 });
       event("http", { method: req.method, path: url.pathname, query: url.search });
-      // v2 serves the API under /api; 1.x at the root.
-      const base = v2 ? "/api" : "";
-      const reply = <T>(data: T, status = 200) => new Response(v2 ? JSON.stringify({ data }) : JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
-      if (url.pathname === base + "/config") return reply(v2 ? [] : config);
+      // v2 serves the API under /api.
+      const base = "/api";
+      const reply = <T>(data: T, status = 200) => new Response(JSON.stringify({ data }), { status, headers: { "content-type": "application/json" } });
+      if (url.pathname === base + "/config") return reply([]);
       if (url.pathname === base + "/session" && req.method === "GET") return reply(process.env.TEST_NO_HISTORY ? [] : [session]);
       if (url.pathname === base + "/session" && req.method === "POST") return reply(session);
-      if (!v2 && url.pathname === "/event") {
-        return new Response(new ReadableStream({
-          async start(controller) {
-            // The TUI says which session it opened; that is what the launcher binds.
-            for (let i = 0; i < 600 && !existsSync(file + ".tui-ready"); i++) await Bun.sleep(50);
-            // The real TUI does not announce initial session creation through
-            // tui.session.select. The launcher must attach to an explicit ID.
-            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "server.connected", properties: {} })}\n\n`));
-          },
-        }), { headers: { "content-type": "text/event-stream" } });
-      }
       const one = url.pathname.match(/^\/(?:api\/)?session\/([^/]+)$/);
       if (one && req.method === "PATCH") {
         session.title = (await req.json() as any).title;
@@ -80,13 +68,14 @@ if (args[0] === "serve") {
         const body = await req.json() as any;
         // Strict per protocol: a launcher speaking the wrong shape must fail
         // its delivery check, not be papered over by a tolerant fixture.
-        writeFileSync(file + ".delivered", v2 ? (() => { if (typeof body.text !== "string") throw new Error("v2 prompt carries text"); return body.text; })() : (() => { if (!Array.isArray(body.parts)) throw new Error("1.x prompt carries parts"); return body.parts[0].text; })());
-        return v2 ? reply({ id: "msg_fixture", sessionID: prompt[2] }) : new Response(null, { status: 204 });
+        if (typeof body.text !== "string") throw new Error("v2 prompt carries text");
+        writeFileSync(file + ".delivered", body.text);
+        return reply({ id: "msg_fixture", sessionID: prompt[2] });
       }
       return new Response("not found", { status: 404 });
     },
   });
-  console.log(`${v2 ? "server" : "opencode server"} listening on http://127.0.0.1:${listener.port}`);
+  console.log(`server listening on http://127.0.0.1:${listener.port}`);
   event("server-ready");
 } else if (args[0] === "app-server") {
   let config: any;
@@ -142,16 +131,8 @@ if (args[0] === "serve") {
     config = { ...server, args: server.args.map((arg: string) => arg.replaceAll("${CLAUDE_PLUGIN_ROOT}", join(import.meta.dir, "../plugin"))), env: {...server.env, AGENT_BUS_SESSION_FILE: process.env.AGENT_BUS_SESSION_FILE} };
   }
   if (kind === "codex" && args.includes("--remote")) config = JSON.parse(readFileSync(file + ".mcp", "utf8"));
-  // v2 TUI connects with --server; 1.x attached as a subcommand.
+  // v2 TUI connects with --server.
   if (kind === "opencode" && args.includes("--server")) {
-    if (value("--session") !== (process.env.TEST_SESSION_ID || "opencode-session")) {
-      event("wrong-session"); process.exit(19);
-    }
-    // opencode declares one command array; the client here wants it split.
-    const declared = JSON.parse(readFileSync(file + ".mcp", "utf8"));
-    if (declared) config = { command: declared.command[0], args: declared.command.slice(1), env: declared.environment };
-  }
-  if (kind === "opencode1" && args[0] === "attach") {
     if (value("--session") !== (process.env.TEST_SESSION_ID || "opencode-session")) {
       event("wrong-session"); process.exit(19);
     }
@@ -188,7 +169,7 @@ if (args[0] === "serve") {
     });
   }
   // The TUI reaches its own server only because the launcher gave it the password.
-  if ((kind === "opencode" || kind === "opencode1") && !process.env.OPENCODE_SERVER_PASSWORD) { event("tools-not-authorized"); process.exit(18); }
+  if (kind === "opencode" && !process.env.OPENCODE_SERVER_PASSWORD) { event("tools-not-authorized"); process.exit(18); }
   const busEnv = JSON.parse(readFileSync(config.env.AGENT_BUS_SESSION_FILE, "utf8"));
   // The owner's real credential is the one the launcher itself runs with; the
   // smoke hands over only its hash, and no variable here, nor the session

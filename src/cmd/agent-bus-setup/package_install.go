@@ -28,7 +28,7 @@ var bundleFiles = []string{
 	"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",
 	"agent-bus-ts",  // the compiled MCP face, launcher and web face (src/ts-main.ts)
 	"agent-bus-mcp", // starts the compiled face beside the release binaries
-	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-opencode1",
+	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode",
 	"internal/version/VERSION", "internal/capabilities/capabilities.json", "agents/VERSION", "agents/protocol.json", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
 	"agents/slack/agent.json", "agents/slack/agent.webp",
 	"agents/slack/licenses/NOTICE.md",
@@ -356,7 +356,7 @@ var executableFiles = map[string]bool{
 	"agent-bus-token":     true, // fixed SSH shell entry; the sibling CLI carries build evidence
 	"agent-bus-ts":        true, // the compiled TypeScript faces
 	"agent-bus-mcp":       true,
-	"launchers/ab-claude": true, "launchers/ab-codex": true, "launchers/ab-opencode": true, "launchers/ab-opencode1": true,
+	"launchers/ab-claude": true, "launchers/ab-codex": true, "launchers/ab-opencode": true,
 }
 
 type checkedBundle struct {
@@ -701,7 +701,7 @@ func commandLinks() map[string]string {
 	for _, name := range []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token"} {
 		links[name] = filepath.Join(installRoot, "current", name)
 	}
-	for _, name := range []string{"ab-claude", "ab-codex", "ab-opencode", "ab-opencode1"} {
+	for _, name := range []string{"ab-claude", "ab-codex", "ab-opencode"} {
 		links[name] = filepath.Join(installRoot, "current", "launchers", name)
 	}
 	// The Claude plugin starts the MCP face by this name on PATH; the
