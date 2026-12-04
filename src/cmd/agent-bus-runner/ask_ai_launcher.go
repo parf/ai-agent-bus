@@ -295,7 +295,7 @@ func askAIFixedPath(goos string) string {
 
 // The launcher's environment: the runner's, as the person, without the
 // runner's own bus credential and address, an outer Ask AI session's
-// proposal pair, a runtime path it did not set, desktop styling, or its
+// variables, a runtime path it did not set, desktop styling, or its
 // service manager's variables; PATH is the fixed system one.
 func askAILauncherEnv(environ []string, home, login, goos string) []string {
 	var env []string
