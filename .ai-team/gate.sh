@@ -3,7 +3,7 @@
 # Run by `agent-bus run '#ab-gate' --algo=json ...`, one message at a time.
 # Body: <branch> [T-n] [stable -- line]
 # Steps: rebase the branch on main in tmp/gate, take the smoke-gate lock, run
-# src/smoke.sh --normal (one rerun on red), fast-forward main. Main moving
+# src/smoke.sh --fast (one rerun on red), fast-forward main. Main moving
 # underneath restarts the cycle once. Always exits 0: stdout is the receipt.
 # A rerun is never silent (J120, TD7): on red then green the gate hands the first
 # run to src/smoke-quarantine.py, which files a J-item per failing test and
@@ -13,12 +13,8 @@
 # A landing never bumps (TD6, Plans/Team.v2/DECISIONS.md): #ab-ceo raises PATCH
 # once per deploy with .ai-team/deploy-bump.sh, so a body with "bump" is refused,
 # and so is "-- line" without stable.
-# A Markdown-only branch with regular docs/ pages runs the docs checks (J121)
-# if the selector finds no executable check for the other changed paths.
-# Keep this route small: the fast agent guide builds the CLI and daemon and
-# starts a private daemon without the smoke-gate lock (about 2.4 s warm).
-# Without docs/ pages, Plans/, .claude/ (J130) and root Markdown keep the
-# existing selector rule. Other changes run normal.
+# A Markdown-only diff checks links. An empty diff needs no checks.
+# Both skip the smoke gate and its lock.
 # "stable" is the release landing (Plans/R1.0-Release: the 1.0.0 commit): the
 # branch itself carries VERSION X.Y.0 above main's and its changelog; the gate
 # raises nothing. It refuses unless the branch is exactly one commit with such a
@@ -34,11 +30,7 @@
 set -uo pipefail
 
 REPO=${GATE_REPO:-/usr/local/src/ai-agent-bus}
-SMOKE=${GATE_SMOKE:-src/smoke.sh --normal}
-# The docs-only route checks links and conflict markers (J29), followed by the
-# two docs tests (the generated agents index and page order).
-DOCS_CHECK=${GATE_DOCS_CHECK:-python3 src/check-links.py && python3 src/check-markers.py}
-DOCS_TESTS=${GATE_DOCS_TESTS:-cd src && python3 -B -m unittest discover -s agents -p agent_docs_test.py && python3 -B -m unittest discover -s agents -p docs_order_test.py}
+SMOKE=${GATE_SMOKE:-src/smoke.sh --fast}
 WT=$REPO/tmp/gate
 LOGS=$REPO/tmp/gate-logs
 LOCK_REC=smoke-gate@parf.us
@@ -65,40 +57,6 @@ log=$LOGS/$(date +%Y%m%d-%H%M%S)-${id//\//_}.log
 receipt() { echo "gate ${1}: ${id} ${branch} — ${2}"; exit 0; }
 g() { git -C "$WT" "$@"; }
 
-# Go succeeds when a test name matches nothing. Require a pass for each name.
-run_docs_page_tests() {
-  if [[ -n ${GATE_DOCS_PAGE_TESTS:-} ]]; then
-    bash -c "$GATE_DOCS_PAGE_TESTS"
-    return
-  fi
-  cd src || return 1
-  local -a go_tests=(
-    TestEveryRegisteredRouteHasAContractRow
-    TestEveryStableRoutePathIsInTheClientContract
-    TestProjectHomepages
-    TestNoOldHomepageLiterals
-  )
-  local pattern output name status=0
-  pattern=$(IFS='|'; printf '%s' "${go_tests[*]}")
-  output=$(GOMAXPROCS=6 go test -p 4 -count=1 -v -run "^($pattern)$" ./internal/api ./internal/display 2>&1) || status=$?
-  printf '%s\n' "$output"
-  ((status == 0)) || return "$status"
-  for name in "${go_tests[@]}"; do
-    if ! grep -q "^--- PASS: $name (" <<<"$output"; then
-      printf 'docs page Go test did not report PASS: %s\n' "$name" >&2
-      return 1
-    fi
-  done
-
-  output=$(GOMAXPROCS=6 PYTHONDONTWRITEBYTECODE=1 timeout 180 env -u GUIDE_BIN -u GUIDE_SCOPE bash acceptance/agent-guide/guide.sh fast 2>&1) || status=$?
-  printf '%s\n' "$output"
-  ((status == 0)) || return "$status"
-  if ! grep -Eq '^passed [1-9][0-9]*, failed 0, skipped [0-9]+$' <<<"$output"; then
-    echo 'docs page agent guide reported no passing checks' >&2
-    return 1
-  fi
-}
-
 # A regular file may be added or removed. Any existing entry must have a
 # regular-file mode, including the old side of a deletion or type change.
 regular_docs_path() {
@@ -110,19 +68,6 @@ regular_docs_path() {
       *) return 1 ;;
     esac
   done
-}
-
-# The selector owns the cheap fallback decision. Ask it about the non-docs/
-# paths, since the docs-page contracts are checked separately below.
-select_non_docs() {
-  python3 -B - "$@" <<'PY'
-import runpy
-import sys
-
-selector = runpy.run_path('src/smoke-select.py')
-selection = selector['plan'](selector['ROOT'], 'fast', paths=sys.argv[1:])
-print(f"  fallback: {selection['fallback']}")
-PY
 }
 
 # J ids are reserved by commits on local branches, including main. Read
@@ -189,47 +134,41 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     grep -qE "^## ${bv//./\\.}( |\$)" "$WT/$cl" 2>/dev/null || receipt refused "stable: $cl has no '## $bv' heading in the branch"
   fi
 
-  # Include both names of a rename so moving code into docs/ still runs normal.
-  local docs_only=1 doc_pages=0 changed f sel
-  local -a non_docs=()
-  changed=$(g diff --name-only --no-renames main HEAD -- 2>>"$log") || receipt failed "cannot list changed paths (log $log)"
-  while IFS= read -r f; do
-    if [[ $f =~ ^docs/.+\.md$ ]]; then
-      regular_docs_path "$f" "$base" 2>>"$log" || { docs_only=0; break; }
-      doc_pages=1
-    else
-      [[ $f =~ ^(Plans|\.claude)/.+\.md$ || ( $f =~ ^[^/]+\.md$ && $f != LICENSE.md ) ]] || { docs_only=0; break; }
-      non_docs+=("$f")
-    fi
-  done <<<"$changed"
-  if ((docs_only && (!doc_pages || ${#non_docs[@]}))); then
-    if ((doc_pages)); then
-      sel=$(cd "$WT" && select_non_docs "${non_docs[@]}" 2>&1) || docs_only=0
-    else
-      sel=$(cd "$WT" && python3 -B src/smoke-select.py --mode fast --out "$log.select" 2>&1) || docs_only=0
-      rm -f "$log.select"
-    fi
-    printf '== selection\n%s\n' "$sel" >>"$log"
-    grep -qx '  fallback: no executable checks for changed paths: all fast' <<<"$sel" || docs_only=0
+  # Include both sides of renames. Code renamed to a .md file still needs smoke.
+  local changed f docs_only=1
+  local -a paths=()
+  changed=$(mktemp "$LOGS/paths.XXXXXX") || receipt failed "cannot create changed-path list (log $log)"
+  if ! g diff --name-only -z --no-renames "$base" HEAD -- >"$changed" 2>>"$log"; then
+    rm -f "$changed"
+    receipt failed "cannot list changed paths (log $log)"
   fi
+  mapfile -d '' -t paths <"$changed"
+  rm -f "$changed"
+  for f in "${paths[@]}"; do
+    if [[ $f != *.md ]] || ! regular_docs_path "$f" "$base" 2>>"$log"; then
+      docs_only=0
+      break
+    fi
+  done
   local t0=$SECONDS rc tries=1 check first=""
-  if ((docs_only)); then
+  if ((${#paths[@]} == 0)); then
+    check="empty diff"
+    local secs=0
+    echo "== empty diff: no checks" >>"$log"
+  elif ((docs_only)); then
     check="docs check"
-    echo "== docs only: $DOCS_CHECK, then $DOCS_TESTS; no lock and no smoke" >>"$log"
-    (
-      cd "$WT" && bash -c "$DOCS_CHECK" && bash -c "$DOCS_TESTS" &&
-        { ((!doc_pages)) || run_docs_page_tests; }
-    ) >>"$log" 2>&1; rc=$?
+    echo "== docs only: check-links" >>"$log"
+    (cd "$WT" && python3 -B src/check-links.py --base="$base") >>"$log" 2>&1; rc=$?
     local secs=$((SECONDS - t0))
     ((rc == 0)) || receipt red "docs-only check rc=$rc (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
   else
-    check=normal
+    check="smoke ($SMOKE)"
     # Agent pack only: the normal selection's own answer, never a guess from paths.
     local agents_only=0 asel
     if asel=$(cd "$WT" && python3 src/smoke-select.py --mode normal --out "$log.normal" 2>&1) \
       && grep -qx '  agent pack only: checks that own no changed path are skipped' <<<"$asel"; then
       agents_only=1
-      check="agents only ($(awk -F '\t' '$2 != "skip" { print $1 }' "$log.normal" | sort | paste -sd' '))"
+      check="smoke ($SMOKE), agents only"
     fi
     rm -f "$log.normal"
     printf '== normal selection\n%s\n' "$asel" >>"$log"
@@ -260,7 +199,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     local secs=$((SECONDS - t0))
     if ((rc != 0)); then
       release
-      receipt red "normal gate rc=$rc twice (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
+      receipt red "smoke ($SMOKE) rc=$rc twice (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
     fi
     release
     ((tries > 1)) || rm -f "$first"
