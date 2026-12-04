@@ -83,7 +83,8 @@ func TestParsingALargeFileStaysLinear(t *testing.T) {
 			}
 			// Isolate the batch so pausing this child doesn't count as parser time.
 			cmd := exec.Command(exe, "-test.run=^TestParsingALargeFileStaysLinear$")
-			cmd.Env = append(os.Environ(), child+"=1", "GOMAXPROCS=1")
+			// A race-enabled child otherwise sleeps a second at exit.
+			cmd.Env = append(os.Environ(), child+"=1", "GOMAXPROCS=1", "GORACE=atexit_sleep_ms=0")
 			cmd.Stdin = strings.NewReader(src)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v\n%s", name, err, out)
