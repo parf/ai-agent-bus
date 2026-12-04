@@ -754,7 +754,7 @@ test("Ask AI names the installed docs beside the runner's CLI, or the published 
     mkdirSync(join(dir, "src")); mkdirSync(join(dir, "docs"));
     expect(askAIDocs(join(dir, "src/agent-bus"))).toBeUndefined();
     expect(askAIFace("/b", true, import.meta.dir, join(dir, "src/agent-bus")).AGENT_BUS_ASK_AI_DOCS).toBeUndefined();
-    writeFileSync(join(dir, "docs/00-overview.md"), "# Overview\n");
+    writeFileSync(join(dir, "docs", "00-overview.md"), "# Overview\n");
     expect(askAIDocs(join(dir, "src/agent-bus"))).toBe(join(dir, "docs"));
     expect(askAIFace("/b", true, import.meta.dir, join(dir, "src/agent-bus")).AGENT_BUS_ASK_AI_DOCS).toBe(join(dir, "docs"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
