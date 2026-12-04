@@ -27,7 +27,9 @@ func MacTmux(uid int, path string) (string, error) {
 // from a package directory may also belong to that directory's owner. No
 // accepted tmux is writable by group or others.
 func findTmux(own, packaged []string, uid int) (string, error) {
-	resolved, err := execpath.FindTrusted("tmux", own, packaged, uid)
+	// The Ask AI launcher checks the directory chain with its Homebrew owner
+	// rule after discovery.
+	resolved, err := execpath.FindTrustedFile("tmux", own, packaged, uid)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", errors.New("Ask AI requires tmux, and none is installed. Install it, for example with `brew install tmux`, then try again.")
 	}

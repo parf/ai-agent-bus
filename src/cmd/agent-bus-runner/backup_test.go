@@ -272,35 +272,52 @@ func TestBackupWithoutAgeIsRefusedByName(t *testing.T) {
 }
 
 func TestLinuxBackupAndRestoreRefuseWritableAge(t *testing.T) {
-	r, d, _ := backupFixture(t)
-	bin := canonicalTestPath(t, t.TempDir())
-	executable := filepath.Join(bin, "age")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 19\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(executable, 0777); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	checkRefusal := func(operation string, err error) {
-		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), executable) || !strings.Contains(err.Error(), "no write permission for group or others") {
-			t.Errorf("Linux %s did not refuse writable age by path: %v", operation, err)
-		}
-	}
-	_, err := r.backupForPlatform(context.Background(), "linux", nil)
-	checkRefusal("backup", err)
-	if len(d.bodies) != 0 || len(newBackups(t, r)) != 0 {
-		t.Error("backup with unsafe age reached the daemon or wrote a file")
-	}
-	root := t.TempDir()
-	archive := filepath.Join(root, "runner.tar.gz.age")
-	target := filepath.Join(root, "restored")
-	writeFile(t, archive, "age-encryption.org/v1\nfixture ciphertext\n")
-	_, err = restore(context.Background(), archive, filepath.Join(root, "identity"), target, "linux", nil)
-	checkRefusal("restore", err)
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("restore with unsafe age touched the target: %v", err)
+	for _, tc := range []struct {
+		name, reason      string
+		dirMode, fileMode os.FileMode
+	}{
+		{"writable file", "no write permission for group or others", 0o700, 0o777},
+		{"writable ancestor", "is writable by group or others", 0o775, 0o755},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, d, _ := backupFixture(t)
+			parent := canonicalTestPath(t, t.TempDir())
+			bin := filepath.Join(parent, "bin")
+			if err := os.Mkdir(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(parent, tc.dirMode); err != nil {
+				t.Fatal(err)
+			}
+			executable := filepath.Join(bin, "age")
+			if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 19\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(executable, tc.fileMode); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			checkRefusal := func(operation string, err error) {
+				t.Helper()
+				if err == nil || !strings.Contains(err.Error(), executable) || !strings.Contains(err.Error(), tc.reason) {
+					t.Errorf("Linux %s did not refuse unsafe age by path: %v", operation, err)
+				}
+			}
+			_, err := r.backupForPlatform(context.Background(), "linux", nil)
+			checkRefusal("backup", err)
+			if len(d.bodies) != 0 || len(newBackups(t, r)) != 0 {
+				t.Error("backup with unsafe age reached the daemon or wrote a file")
+			}
+			root := t.TempDir()
+			archive := filepath.Join(root, "runner.tar.gz.age")
+			target := filepath.Join(root, "restored")
+			writeFile(t, archive, "age-encryption.org/v1\nfixture ciphertext\n")
+			_, err = restore(context.Background(), archive, filepath.Join(root, "identity"), target, "linux", nil)
+			checkRefusal("restore", err)
+			if _, err := os.Stat(target); !os.IsNotExist(err) {
+				t.Fatalf("restore with unsafe age touched the target: %v", err)
+			}
+		})
 	}
 }
 
@@ -310,10 +327,7 @@ func TestDarwinBackupUsesHomebrewAgeOutsidePath(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(appleSilicon, "age"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	fakeAge := "#!/bin/sh\n/bin/cat >/dev/null\nprintf 'age-encryption.org/v1\\nfixture ciphertext\\n'\n"
-	if err := os.WriteFile(filepath.Join(intel, "age"), []byte(fakeAge), 0755); err != nil {
-		t.Fatal(err)
-	}
+	linkFixtureAge(t, intel)
 	t.Setenv("PATH", t.TempDir())
 	if _, err := r.backupForPlatform(context.Background(), "darwin", []string{appleSilicon, intel}); err != nil {
 		t.Fatalf("backup did not run the Homebrew age executable: %v", err)
@@ -326,7 +340,6 @@ func TestDarwinBackupUsesHomebrewAgeOutsidePath(t *testing.T) {
 func TestDarwinRestoreUsesHomebrewAgeOutsidePath(t *testing.T) {
 	root, homebrew := t.TempDir(), t.TempDir()
 	archive := filepath.Join(root, "runner.tar.gz.age")
-	key := filepath.Join(root, "identity")
 	target := filepath.Join(root, "restored")
 	const body = "fixture runner state\n"
 	packed, err := backup.Pack(backup.Info{Kind: backup.KindRunner}, map[string][]byte{
@@ -336,28 +349,17 @@ func TestDarwinRestoreUsesHomebrewAgeOutsidePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(homebrew, "packed"), packed, 0600); err != nil {
+	executable := linkFixtureAge(t, homebrew)
+	private, public := backupKey(t)
+	cipher, err := backup.EncryptWithAge(context.Background(), executable, packed, []string{public})
+	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, archive, "age-encryption.org/v1\nfixture ciphertext\n")
-	writeFile(t, key, "fixture identity\n")
-	fakeAge := `#!/bin/sh
-set -eu
-test "$#" = 3
-test "$1" = --decrypt
-test "$2" = --identity
-test "$(/bin/cat "$3")" = 'fixture identity'
-IFS= read -r header
-IFS= read -r ciphertext
-test "$header" = age-encryption.org/v1
-test "$ciphertext" = 'fixture ciphertext'
-exec /bin/cat "${0%/*}/packed"
-`
-	if err := os.WriteFile(filepath.Join(homebrew, "age"), []byte(fakeAge), 0755); err != nil {
+	if err := os.WriteFile(archive, cipher, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if _, err := restore(context.Background(), archive, key, target, "darwin", []string{homebrew}); err != nil {
+	if _, err := restore(context.Background(), archive, private, target, "darwin", []string{homebrew}); err != nil {
 		t.Fatalf("restore did not run the Homebrew age executable: %v", err)
 	}
 	restored, err := os.ReadFile(filepath.Join(target, "runner.env"))
@@ -366,10 +368,25 @@ exec /bin/cat "${0%/*}/packed"
 	}
 }
 
+// Stage a Homebrew-style link to the installed age. A fake executable
+// under scratch cannot pass the directory-chain check.
+func linkFixtureAge(t *testing.T, bin string) string {
+	t.Helper()
+	executable, err := exec.LookPath("age")
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable = canonicalTestPath(t, executable)
+	if err := os.Symlink(executable, filepath.Join(bin, "age")); err != nil {
+		t.Fatal(err)
+	}
+	return executable
+}
+
 func TestRunnerAgePrefersPathAndKeepsFallbackDarwinOnly(t *testing.T) {
 	bin, appleSilicon, intel := t.TempDir(), t.TempDir(), t.TempDir()
-	for _, dir := range []string{bin, appleSilicon, intel} {
-		if err := os.WriteFile(filepath.Join(dir, "age"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+	for dir, executable := range map[string]string{bin: "/bin/sh", appleSilicon: "/usr/bin/env", intel: "/bin/ls"} {
+		if err := os.Symlink(executable, filepath.Join(dir, "age")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -385,7 +402,11 @@ func TestRunnerAgePrefersPathAndKeepsFallbackDarwinOnly(t *testing.T) {
 	if _, err := runnerAge("linux", dirs, os.Geteuid()); err == nil || !strings.Contains(err.Error(), "install age") {
 		t.Fatalf("Linux must keep PATH-only lookup: %v", err)
 	}
-	if err := os.Chmod(filepath.Join(appleSilicon, "age"), 0644); err != nil {
+	firstFallback := filepath.Join(appleSilicon, "age")
+	if err := os.Remove(firstFallback); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(firstFallback, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := runnerAge("darwin", dirs, os.Geteuid()); got != "" || err == nil || !strings.Contains(err.Error(), "executable file") {
@@ -455,10 +476,17 @@ func TestDarwinAgeChecksSymlinkTargetsOnPathAndInHomebrew(t *testing.T) {
 		!strings.Contains(err.Error(), fmt.Sprintf("user ID %d", owner)) {
 		t.Fatalf("age owned by a different login on PATH was not refused by name: %q, %v", got, err)
 	}
+	// The package owner rule is pinned with a protected home chain in
+	// internal/execpath. Here any writable or foreign ancestor must refuse.
+	if err := os.Chmod(root, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "")
 	for _, dir := range []string{apple, intel} {
-		t.Setenv("PATH", dir)
-		if got, err := runnerAge("darwin", []string{dir}, caller); err != nil || got != target {
-			t.Fatalf("Homebrew owner's age in %s = %q, %v; want %s", dir, got, err, target)
+		got, err := runnerAge("darwin", []string{dir}, caller)
+		if got != "" || err == nil || !strings.Contains(err.Error(), target) ||
+			!(strings.Contains(err.Error(), "is writable by group or others") || strings.Contains(err.Error(), "is owned by uid")) {
+			t.Fatalf("unsafe package-owned age in %s not refused: %q, %v", dir, got, err)
 		}
 	}
 }

@@ -2,11 +2,27 @@ package execpath
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// Model a protected directory above the fixture. The checkout's scratch
+// parent can be group-writable, while every path inside the fixture is real.
+func protectedFixtureAncestors(t *testing.T, root string) ProgramStat {
+	t.Helper()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func(path string) (int, fs.FileMode, error) {
+		if path == "/" || strings.HasPrefix(root, path+"/") {
+			return 0, fs.ModeDir | 0o755, nil
+		}
+		return StatProgram(path)
+	}
+}
 
 func TestFindTrustedChecksResolvedFileAndStopsOnUnsafeFirstMatch(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -42,7 +58,7 @@ func TestFindTrustedChecksResolvedFileAndStopsOnUnsafeFirstMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(root, "missing")
-	if got, err := FindTrusted(name, []string{missing, first}, nil, owner); err != nil || got != target {
+	if got, err := findTrusted(name, []string{missing, first}, nil, owner, protectedFixtureAncestors(t, root)); err != nil || got != target {
 		t.Fatalf("caller-owned candidate after a missing one = %q, %v, want %q", got, err, target)
 	}
 	if got, err := FindTrusted(name, []string{missing, later}, nil, owner); err != nil || got != rootTool {
@@ -79,8 +95,105 @@ func TestFindTrustedSkipsRelativePathEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := FindTrusted("age", []string{"relative", absolute}, nil, os.Geteuid())
+	got, err := findTrusted("age", []string{"relative", absolute}, nil, os.Geteuid(), protectedFixtureAncestors(t, root))
 	if want := filepath.Join(absolute, "age"); err != nil || got != want {
 		t.Fatalf("relative PATH entry was not skipped: got %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestFindTrustedRefusesWritableCanonicalAncestors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+		link bool
+	}{
+		{"PATH directory with group write", 0o775, false},
+		{"symlink target under a sticky writable ancestor", os.ModeSticky | 0o777, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			unsafe := filepath.Join(root, "untrusted")
+			targetDir, pathDir := unsafe, unsafe
+			if tc.link {
+				targetDir = filepath.Join(unsafe, "nested", "bin")
+				pathDir = filepath.Join(root, "on-path")
+			}
+			for _, dir := range []string{targetDir, pathDir} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(unsafe, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(targetDir, "age")
+			if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link {
+				if err := os.Symlink(target, filepath.Join(pathDir, "age")); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := findTrusted("age", []string{pathDir, "/usr/bin"}, nil, os.Geteuid(), protectedFixtureAncestors(t, root))
+			if got != "" || err == nil || !strings.Contains(err.Error(), unsafe+" is writable by group or others") {
+				t.Fatalf("unsafe age ancestor should be refused by name; got %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestFindTrustedAcceptsCallersAgeUnderProtectedHomeChain(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(bin, "age")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	caller := os.Geteuid()
+	if caller == 0 {
+		caller = 12345
+		if err := os.Chown(target, caller, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{home, filepath.Dir(bin), bin} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if os.Geteuid() == 0 {
+			if err := os.Chown(dir, caller, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	stat := protectedFixtureAncestors(t, root)
+	path := []string{bin}
+	if got, err := findTrusted("age", path, nil, caller, stat); err != nil || got != target {
+		t.Fatalf("caller's own age = %q, %v; want %s", got, err, target)
+	}
+	if got, err := findTrusted("age", nil, path, caller+1, stat); err != nil || got != target {
+		t.Fatalf("package directory owner's age = %q, %v; want %s", got, err, target)
+	}
+	foreignHome := func(path string) (int, fs.FileMode, error) {
+		if path == home {
+			return caller + 1, fs.ModeDir | 0o755, nil
+		}
+		return stat(path)
+	}
+	if got, err := findTrusted("age", path, nil, caller, foreignHome); got != "" || err == nil ||
+		!strings.Contains(err.Error(), home+" is owned by uid") {
+		t.Fatalf("foreign home directory not refused by name: %q, %v", got, err)
 	}
 }

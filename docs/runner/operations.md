@@ -212,7 +212,7 @@ agent-bus call '#runner/<you>@<realm>' --wait 2m backup
 - **To whom:** the Owner's keys enrolled on the daemon ([SSH admin](../administration.md#ssh-admin)). The runner asks the daemon for them and never holds a private key; with none enrolled the call is refused by name.
 - **Where:** `runner/backups/runner-<host>-<time>.tar.gz.age` and its public `.info`, both new files, never replaced. **An archive stays on this disk until you copy it off.**
 - **The answer** is the `.info` sidecar: host, time, package names, what is left out and the recipient fingerprints, never a value.
-- **Needs `age` on the host:** backup and restore use absolute PATH directories on Linux. On macOS they also check the Apple Silicon and Intel Homebrew bin directories. The resolved file must be a regular executable, protected from group and other writes. Its owner must be root, the calling login or, for a Homebrew path, the owner of that bin directory. An unsafe executable is refused by path.
+- **Needs `age` on the host:** backup and restore use absolute PATH directories on Linux. On macOS they also check the Apple Silicon and Intel Homebrew bin directories. The resolved file must be a regular executable, protected from group and other writes. Its owner must be root, the calling login or, for a Homebrew path, the owner of that bin directory. Every directory above the resolved file must also belong to one of those owners and be protected from group and other writes. An unsafe file or directory is refused by path.
   If an `age` executable you installed has mode `0775`, run `chmod g-w /path/to/age` on the resolved file to remove group write permission.
 - **A symbolic link or special file under `runner/`** refuses the backup by name.
 

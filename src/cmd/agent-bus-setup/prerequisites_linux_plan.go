@@ -76,7 +76,7 @@ func runLinuxPackageManager(path string, args ...string) ([]byte, error) {
 // both the command location and its resolved executable before running it.
 func (h linuxPrereqHost) program(name string, dirs []string) (string, error) {
 	for _, dir := range dirs {
-		path, err := execpath.FindTrusted(name, []string{dir}, nil, h.uid)
+		path, err := execpath.FindTrustedFile(name, []string{dir}, nil, h.uid)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
