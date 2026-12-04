@@ -22,7 +22,10 @@ fi
 # The hooks belong to the checkout owner. Never install them as a root Git job.
 checkout=$(cd "$here/../.." && pwd -P)
 if [ -d "$checkout/.git" ] && [ ! -L "$checkout/.git" ]; then
-  if runuser -u "$(stat -c %U -- "$checkout")" -- /bin/sh "$checkout/src/checkout-trust.sh" --install "$checkout"; then
+  owner=$(stat -c %U -- "$checkout")
+  if ! owner_uid=$(id -u "$owner") || [ "$owner_uid" -eq 0 ]; then
+    echo "web install: refusing Ask AI Git hooks in a checkout without a non-root owner" >&2
+  elif runuser -u "$owner" -- /bin/sh "$checkout/src/checkout-trust.sh" --install "$checkout"; then
     echo "web install: Ask AI Git hooks installed with .git, .git/hooks and .git/config protected"
   else
     echo "web install: could not install this checkout's Ask AI Git hooks" >&2

@@ -9,6 +9,7 @@
 - Runner-side confirmation of a runner verb lets Ask AI message runners too ([RD227](DECISIONS.md#recorded-decisions), [J180](../issues/2026-12/2026-12-03.md#launchers)).
 - Consider an explicit setup action to merge the Ask AI channel grant into Claude's managed policy while preserving its other entries.
 - Have setup check the Web Face TLS rule for remote Ask AI access and Claude's full effective channel policy, including managed-settings drop-ins and overrides.
+- Extend the development Ask AI launcher's trust check to local TypeScript imports. The current check covers the launcher entry point.
 - Investigate a first-use Claude sign-in flow under the installing person's account, with their approval.
 
 ## Where each package came from

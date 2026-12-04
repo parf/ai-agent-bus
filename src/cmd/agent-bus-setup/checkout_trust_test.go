@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -41,7 +42,7 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 			t.Errorf("Git hook trust path remains writable by group or others: %s mode %#o", name, got)
 		}
 	}
-	for _, hook := range []string{"post-merge", "post-checkout", "post-rewrite", "agent-bus-checkout-trust"} {
+	for _, hook := range []string{"post-merge", "post-checkout", "post-rewrite", "post-index-change", "post-commit", "agent-bus-checkout-trust"} {
 		checkBuildMode(t, repo, ".git/hooks/"+hook, 0o755)
 	}
 	for _, name := range []string{".", "src", "src/launchers", "src/agent-bus", "src/agent-bus-runner", launcher} {
@@ -67,6 +68,24 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	if got := mode(repo, launcher); got != 0o644 {
 		t.Errorf("Ask AI trust check FAIL after rewrite: launcher mode %#o", got)
 	}
+	git("reset", "--hard", "unprotected")
+	if got := mode(repo, launcher); got != 0o644 {
+		t.Errorf("Ask AI trust check FAIL after reset --hard: launcher mode %#o", got)
+	}
+	git("cherry-pick", "protected")
+	if got := mode(repo, launcher); got != 0o644 {
+		t.Errorf("Ask AI trust check FAIL after cherry-pick: launcher mode %#o", got)
+	}
+	writeBuildFixture(t, filepath.Join(repo, launcher), []byte("pending edit"), 0o644)
+	git("stash", "push", "-q")
+	if got := mode(repo, launcher); got != 0o644 {
+		t.Errorf("Ask AI trust check FAIL after stash: launcher mode %#o", got)
+	}
+	git("stash", "pop", "-q")
+	if got := mode(repo, launcher); got != 0o644 {
+		t.Errorf("Ask AI trust check FAIL after stash pop: launcher mode %#o", got)
+	}
+	git("checkout", "-q", "--", launcher)
 
 	worktree := filepath.Join(filepath.Dir(repo), "linked")
 	git("worktree", "add", "-q", "--detach", worktree)
@@ -91,8 +110,44 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	if err := os.Symlink(filepath.Join(repo, launcher), binary); err != nil {
 		t.Fatal(err)
 	}
-	if out := git("checkout", "-q", "main"); out != "" {
-		t.Errorf("hook failure appeared in Git output: %q", out)
+	cmd := exec.Command(filepath.Join(repo, ".git", "hooks", "post-checkout"))
+	cmd.Dir = repo
+	out, err := cmd.CombinedOutput()
+	const diagnostic = "checkout trust: refusing a symbolic link at src/agent-bus\n"
+	if err != nil || string(out) != diagnostic {
+		t.Errorf("want a successful hook with one line naming the link, got %v, %q", err, out)
+	}
+	git("checkout", "-q", "main") // Git can invoke both post-checkout and post-index-change.'
+}
+
+func TestDevelopmentHookReinstallReplacesWritableManagedHooks(t *testing.T) {
+	repo, _ := checkoutTrustFixture(t)
+	installTrustHooks(t, repo)
+	names := []string{"post-merge", "post-checkout", "post-rewrite", "post-index-change", "post-commit", "agent-bus-checkout-trust"}
+	stale := make(map[string]os.FileInfo)
+	for _, name := range names {
+		path := filepath.Join(repo, ".git", "hooks", name)
+		if err := os.Chmod(path, 0o775); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale[name] = info
+	}
+	installTrustHooks(t, repo)
+	for _, name := range names {
+		path := filepath.Join(repo, ".git", "hooks", name)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		uid := int(info.Sys().(*syscall.Stat_t).Uid)
+		if info.Mode().Perm() != 0o755 || uid != os.Geteuid() || os.SameFile(info, stale[name]) {
+			t.Errorf("managed hook %s mode = %#o, uid = %d, old inode reused = %t; want a new 0755 file owned by the checkout login",
+				name, info.Mode().Perm(), uid, os.SameFile(info, stale[name]))
+		}
 	}
 }
 
@@ -106,6 +161,106 @@ func TestDevelopmentHookInstallerKeepsAnExistingHook(t *testing.T) {
 	body, readErr := os.ReadFile(custom)
 	if err == nil || !strings.Contains(string(out), "keeping existing .git/hooks/post-checkout") || readErr != nil || string(body) != original {
 		t.Fatalf("existing hook was not preserved and named: %v, %s, read %v, body %q", err, out, readErr, body)
+	}
+}
+
+func TestDevelopmentHookInstallerReplacesOlderManagedVersion(t *testing.T) {
+	repo, _ := checkoutTrustFixture(t)
+	installTrustHooks(t, repo)
+	hook := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	helper := filepath.Join(repo, ".git", "hooks", "agent-bus-checkout-trust")
+	for _, path := range []string{hook, helper} {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.WriteString("\n# older managed release\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installTrustHooks(t, repo)
+	for path, source := range map[string]string{hook: "checkout-trust-hook.sh", helper: "checkout-trust.sh"} {
+		got, err := os.ReadFile(path)
+		want, sourceErr := os.ReadFile(filepath.Join(repo, "src", source))
+		if err != nil || sourceErr != nil || string(got) != string(want) {
+			t.Errorf("%s did not refresh from the current tracked source: %v, %v", path, err, sourceErr)
+		}
+	}
+}
+
+func TestDevelopmentCheckoutTrustRejectsHardLinks(t *testing.T) {
+	repo, _ := checkoutTrustFixture(t)
+	launcher := filepath.Join(repo, "src", "launchers", "launcher.ts")
+	outside := filepath.Join(filepath.Dir(repo), "outside")
+	writeBuildFixture(t, outside, []byte("outside"), 0o644)
+	if err := os.Chmod(outside, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(outside, launcher); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), repo)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "src/launchers/launcher.ts must be a regular file") ||
+		!strings.Contains(string(out), "only one hard link") {
+		t.Errorf("normalizer did not refuse the hard link: %v, %s", err, out)
+	}
+	checkBuildMode(t, filepath.Dir(outside), filepath.Base(outside), 0o664)
+}
+
+func TestDevelopmentCheckoutTrustRefusesRoot(t *testing.T) {
+	repo, _ := checkoutTrustFixture(t)
+	tools := t.TempDir()
+	writeBuildFixture(t, filepath.Join(tools, "id"), []byte("#!/bin/sh\necho 0\n"), 0o755)
+	cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), repo)
+	cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "refusing to run as root") {
+		t.Fatalf("normalizer did not refuse uid 0: %v, %s", err, out)
+	}
+}
+
+func TestDevelopmentCheckoutTrustSecuresParentsBeforeLookingAtChildren(t *testing.T) {
+	repo, _ := checkoutTrustFixture(t)
+	tools := t.TempDir()
+	realFind, err := exec.LookPath("find")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{repo, filepath.Join(repo, "src"), filepath.Join(repo, "src", "launchers")} {
+		if err := os.Chmod(dir, 0o775); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Check the invariant at the actual child lookup, not just at script exit.
+	spy := `#!/bin/sh
+case "$2" in
+    src) parent=. ;;
+    src/*) parent=${2%/*} ;;
+    *) exec "$REAL_FIND" "$@" ;;
+esac
+if "$REAL_FIND" -P "$parent" -prune -perm -020 -print | grep -q .; then
+    printf '%s\n' "$2 inspected before $parent was protected" >> "$ORDER_LOG"
+fi
+exec "$REAL_FIND" "$@"
+`
+	writeBuildFixture(t, filepath.Join(tools, "find"), []byte(spy), 0o755)
+	log := filepath.Join(tools, "order")
+	cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), repo)
+	cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"), "REAL_FIND="+realFind, "ORDER_LOG="+log)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("normalizer: %v, %s", err, out)
+	}
+	if checked, err := os.ReadFile(log); err == nil {
+		t.Errorf("unsafe order:\n%s", checked)
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }
 

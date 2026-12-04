@@ -103,7 +103,7 @@ agent-bus call '#hi' --wait 10s ping
 
 - Development needs git, Go with gcc, and Bun at `/usr/bin/bun`.
 - Keep the checkout outside `/home`: the daemon's account cannot see a home directory.
-- The in-place build clears group and other write on the checkout's launcher trust paths. The development Web Face installer sets up Git hooks in the main checkout to keep those paths safe after merges, checkouts and rewrites.
+- The in-place build clears group and other write on the checkout's launcher trust paths. The development Web Face installer sets up Git hooks in the main checkout to keep those paths safe after merges, checkouts, rewrites and index updates. If your checkout uses custom hooks, rerun `sh src/checkout-trust.sh .` from its root or rebuild.
 
 #### Install
 
@@ -116,6 +116,9 @@ src/build.sh
 sudo src/agent-bus-setup --exec "$PWD/src/agent-busd"
 sudo src/git-install.sh --no-build
 ```
+
+`--exec` skips automatic user-runner installation. After installing a root-owned
+release, run `sudo /usr/local/bin/agent-bus-setup --runner install --user-runner --for "$USER"`.
 
 #### Update
 

@@ -2,65 +2,102 @@
 # Repair only the paths Ask AI executes from a development checkout.
 set -eu
 
+fail() {
+    printf 'checkout trust: %s\n' "$*" >&2
+    return 1
+}
+
+secure_directory() {
+    if [ -L "$1" ]; then
+        fail "refusing a symbolic link at $1"
+        return 1
+    fi
+    if [ "$(find -P "$1" -prune -type d -user "$uid" -print)" != "$1" ]; then
+        fail "$1 must be a directory owned by the checkout login"
+        return 1
+    fi
+    chmod go-w -- "$1"
+}
+
+secure_file() {
+    if [ -L "$1" ]; then
+        fail "refusing a symbolic link at $1"
+        return 1
+    fi
+    if [ "$(find -P "$1" -prune -type f -user "$uid" -links 1 -print)" != "$1" ]; then
+        fail "$1 must be a regular file owned by the checkout login with only one hard link"
+        return 1
+    fi
+    chmod go-w -- "$1"
+}
+
 normalize_checkout() {
-    for path in . src src/launchers src/launchers/launcher.ts src/checkout-trust.sh src/checkout-trust-hook.sh src/agent-bus-runner src/agent-bus; do
-        if [ -L "$path" ]; then
-            echo "checkout trust: refusing a symbolic link at $path" >&2
-            return 1
-        fi
-    done
-    chmod go-w . src src/launchers src/launchers/launcher.ts || return
+    # Secure each parent before inspecting or changing any of its children.
+    secure_directory . || return
+    secure_directory src || return
+    secure_directory src/launchers || return
+    secure_file src/launchers/launcher.ts || return
     for path in src/checkout-trust.sh src/checkout-trust-hook.sh src/agent-bus-runner src/agent-bus; do
-        if [ -f "$path" ]; then chmod go-w "$path" || return; fi
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            secure_file "$path" || return
+        fi
     done
 }
 
+install_hook_file() (
+    tmp=$(mktemp .git/hooks/.agent-bus-hook.XXXXXXXX) || exit
+    trap 'rm -f "$tmp"' EXIT
+    install -m 0755 "$1" "$tmp" && mv -f "$tmp" "$2"
+)
+
 install_hooks() {
-    # A linked worktree shares these hooks but must never manage them.
-    [ -d .git ] && [ ! -L .git ] || return 0
+    # A linked worktree shares the hooks but must never manage them.
+    secure_directory . || return
+    if [ ! -d .git ] && [ ! -L .git ]; then return 0; fi
+    normalize_checkout || return
+    secure_directory .git || return
+    secure_file .git/config || return
     if git config --get core.hooksPath >/dev/null; then
-        echo "checkout trust: existing core.hooksPath is set; add 'sh src/checkout-trust.sh .' to its post-merge, post-checkout and post-rewrite hooks" >&2
+        fail "existing core.hooksPath is set; add 'sh src/checkout-trust.sh .' to the checkout's Git hooks"
+        return 1
+    elif [ "$?" -ne 1 ]; then
+        fail "could not read Git hook configuration"
         return 1
     fi
-    if [ -L .git/hooks ] || [ -L .git/config ]; then
-        echo "checkout trust: refusing a symbolic link at .git/hooks or .git/config" >&2
-        return 1
+    if [ ! -e .git/hooks ] && [ ! -L .git/hooks ]; then
+        mkdir -m 0755 .git/hooks || return
     fi
-    for name in post-merge post-checkout post-rewrite; do
+    secure_directory .git/hooks || return
+    hooks="post-merge post-checkout post-rewrite post-index-change post-commit"
+    marker="# Managed by Agent Bus checkout trust."
+    for name in $hooks; do
         hook=.git/hooks/$name
-        if [ -L "$hook" ] || { [ -e "$hook" ] && ! cmp -s src/checkout-trust-hook.sh "$hook"; }; then
-            echo "checkout trust: keeping existing $hook; add 'sh src/checkout-trust.sh .' to the existing development hooks" >&2
+        if [ -L "$hook" ] || { [ -e "$hook" ] && { [ ! -f "$hook" ] || ! grep -Fxq "$marker" "$hook"; }; }; then
+            fail "keeping existing $hook; add 'sh src/checkout-trust.sh .' to the existing development hooks"
             return 1
         fi
     done
-    normalize_checkout || return
-    # Protect the hooks and their lookup, from the outer directory in.
-    chmod go-w .git || return
-    if [ -L .git/hooks ] || [ -L .git/config ]; then
-        echo "checkout trust: refusing a symbolic link at .git/hooks or .git/config" >&2
-        return 1
-    fi
-    mkdir -p .git/hooks || return
-    chmod go-w .git/hooks .git/config || return
-    # A merge can replace tracked source files while using umask 002. Hook
-    # entry points use this protected copy of the build's normalizer.
+    # The hook entry points run this protected copy even after Git has just
+    # populated the checkout's tracked scripts under a permissive umask.
     helper=.git/hooks/agent-bus-checkout-trust
-    if [ -L "$helper" ]; then
-        echo "checkout trust: refusing a symbolic link at $helper" >&2
+    if [ -L "$helper" ] || { [ -e "$helper" ] && [ ! -f "$helper" ]; }; then
+        fail "refusing an unsafe existing helper at $helper"
         return 1
     fi
-    install -m 0755 src/checkout-trust.sh "$helper" || return
-    for name in post-merge post-checkout post-rewrite; do
-        hook=.git/hooks/$name
-        if [ ! -x "$hook" ]; then
-            install -m 0755 src/checkout-trust-hook.sh "$hook" || return
-        fi
+    install_hook_file src/checkout-trust.sh "$helper" || return
+    for name in $hooks; do
+        install_hook_file src/checkout-trust-hook.sh ".git/hooks/$name" || return
     done
     printf '%s\n' "checkout trust: protected .git, .git/hooks and .git/config from group and other writes"
 }
 
+uid=$(id -u)
+if [ "$uid" -eq 0 ]; then
+    fail "refusing to run as root; use the non-root checkout owner"
+    exit 1
+fi
 case $# in
-    1) cd "$1"; normalize_checkout ;;
-    2) [ "$1" = --install ] || exit 2; cd "$2"; install_hooks ;;
+    1) cd -P "$1"; normalize_checkout ;;
+    2) [ "$1" = --install ] || exit 2; cd -P "$2"; install_hooks ;;
     *) exit 2 ;;
 esac
