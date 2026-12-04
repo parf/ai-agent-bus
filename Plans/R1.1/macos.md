@@ -33,15 +33,15 @@ A design note for `setup --upgrade` and `--recover` on macOS. No code until the 
 |---|---|---|
 | 1. Preflight | Every [refusal](#what-it-refuses) is checked. Nothing is changed | old, serving |
 | 2. Stage | The new release is copied beside the old one and checked against its manifest. `current` is untouched | old, serving |
-| 3. Journal | The interrupted-upgrade marker is written: old release, new release, a hash of the launchd job file | old, serving |
-| 4. Stop | The daemon job is booted out and waited for ([launchd](#launchd-order)) | stopped |
+| 3. Journal | The interrupted-upgrade marker is written, the one Linux writes today (`upgradeJournal`), bound to the launchd job file as Linux binds it to the unit | old, serving |
+| 4. Stop | Each loaded user-account runner job is booted out, then the daemon job; each is waited for ([launchd](#launchd-order)) | stopped |
 | 5. Snapshot | The daemon's state is copied and the copy is named in the journal ([snapshot](#state-snapshot)) | stopped |
 | 6. Switch | `current` is replaced in one rename ([swap](#the-current-swap)) | stopped |
 | 7. Start | The same job file is bootstrapped | new |
 | 8. Verify | The daemon answers on its address with the new release's version and build, within a bounded wait. The job file still has the journal's hash | new, serving |
-| 9. Finish | The journal is removed. User-account runners are refreshed; a failure there is a warning | new, serving |
+| 9. Finish | The journal is removed. The runner jobs stopped in step 4 are bootstrapped; a failure there is a warning | new, serving |
 
-A failure in steps 1–3 leaves the old release serving and removes what the step made. A failure in steps 4–8 runs the [rollback](#rollback).
+A failure in steps 1–3 leaves the old release serving and no journal; a staged release stays on disk, unselected, as on Linux. A failure in steps 4–8 runs the [rollback](#rollback).
 
 ### The current swap
 
@@ -52,7 +52,8 @@ A failure in steps 1–3 leaves the old release serving and removes what the ste
 
 | Reboot during | The Mac comes up on | Then |
 |---|---|---|
-| steps 1–5 | the old release, with its own state | `--upgrade` refuses and names `--recover`, which confirms the old release and clears the journal |
+| steps 1–2 | the old release, with its own state | no journal exists; `--upgrade` simply runs again |
+| steps 3–5 | the old release, with its own state | `--upgrade` refuses and names `--recover`, which confirms the old release and clears the journal |
 | steps 6–8 | the new release, staged and checked, on the same state | `--recover` returns to the old release and the snapshot |
 
 - Limit: after a reboot in steps 6–8 the new release may serve for a while before `--recover` runs, and `--recover` drops what was written in that time. Linux has the same limit. Completing the upgrade from the journal instead is a possible later refinement, not part of this task.
@@ -63,7 +64,10 @@ A failure in steps 1–3 leaves the old release serving and removes what the ste
 - Stop is `bootout` of the daemon job, then a poll until launchd no longer knows the job, bounded by the same deadline setup uses today (`unloadLaunchdJob`, `src/cmd/agent-bus-setup/launchd_control.go`). The job is kept alive by launchd, so only a bootout stops it.
 - Start is `bootstrap` of the same file. launchd can refuse it with error 5 for a moment after it reports the job gone; only that error is retried, a bounded number of times (`bootstrapLaunchdJob`). Any other error goes to rollback.
 - The job file stays in place while the job is booted out, so a reboot loads it again.
-- User-account runners live in each person's login domain, which exists only while that person is logged in at the desktop. They are not stopped for the upgrade: a running runner keeps its old program, which stays on disk, and reconnects. After verification each installed runner job is restarted where its domain exists; one whose person is logged out starts from `current` at the next login. The macOS runner verbs have no refresh today; this restart is new work inside the task.
+- A user-account runner is a launch agent in its person's desktop login domain, which exists only while that person is signed in at the desktop. Its job starts the installed command link, which follows `current` (`src/cmd/agent-bus-setup/user_runner_launchd.go`).
+- Order, as the 2026-12-04 reinstall on the Mac ran it: runner jobs out, daemon job out, daemon job in, verify, runner jobs in. A runner whose person is signed out has no job loaded and nothing to stop; it starts on the new release at the next login.
+- The rollback bootstraps the same runner jobs after the old daemon verifies.
+- The macOS runner verbs have no refresh today; stopping and starting the loaded runner jobs is new work inside the task.
 
 ### TLS
 
@@ -112,13 +116,13 @@ The same version from a different build is another release, and is accepted.
 
 Setup is a ⚠️ area: two readers, and a mutant for every row below.
 
-- The macOS setup code builds on Linux and takes its system commands and launchd calls through recorded fakes, so these tests run in the Linux gate. The gate's macOS vet and build covers the rest.
+- The macOS setup code builds on Linux and takes its system commands and launchd calls through recorded fakes, so these tests run in the Linux gate, as the existing macOS setup tests do. The gate's macOS vet and build covers the rest.
 
 | Test | Mutant that must fail it |
 |---|---|
 | A failed stage or a refusal leaves `current`, the job and the daemon untouched, and no journal | select the new release before staging is checked |
 | With the rename made to fail, `current` still names the old release | remove `current`, then make the link |
-| The recorded order is journal, bootout, wait until gone, snapshot, switch, bootstrap | take the snapshot before the bootout; write the journal after the stop |
+| The recorded order is journal, runner bootout, daemon bootout, wait until gone, snapshot, switch, daemon bootstrap, verify, runner bootstrap | take the snapshot before the bootout; write the journal after the stop; start the runner before the daemon verifies |
 | Bootstrap is retried on error 5 only, and stops at its limit | retry every error; do not wait for the job to go |
 | A new daemon that never reports the new version and build ends on the old release with the snapshot restored | skip the state restore in rollback |
 | Each refusal in the table, one case each | drop that check |

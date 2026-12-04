@@ -172,7 +172,7 @@ Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS
 <a id="Q464"></a>
 
 - ❓ Q464 Whether `setup --upgrade` refuses a bundle older than the installed one
-  - Context: Linux `--upgrade` refuses only the same release today, so an older bundle is selected like a newer one. The older daemon then opens a database the newer one has written. The [Mac upgrade design](macos.md#mac-setup-upgrade) needs the rule before its refusal table is final
+  - Context: Linux `--upgrade` refuses only the same release today, so an older bundle is selected like a newer one. The older daemon then opens a database the newer one has written; the design read found no daemon check that refuses such a database. The [Mac upgrade design](macos.md#mac-setup-upgrade) needs the rule before its refusal table is final
   - Settled by: the owner
   - ( ) Refuse an older version on macOS and Linux alike; the way back is the rollback, which restores the state that release wrote 🌟
   - ( ) Refuse it on macOS only, and leave Linux as it is
