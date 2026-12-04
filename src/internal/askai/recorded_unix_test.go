@@ -13,10 +13,7 @@ import (
 // The fixed name is read the same way by every caller, and nothing it does
 // not vouch for is followed.
 func TestAskAIRecordedSocketFollowsOnlyALinkToAStartsOwnSocket(t *testing.T) {
-	dir, err := os.MkdirTemp(t.TempDir(), "r")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := shortSocketDir(t)
 	fixed := filepath.Join(dir, "tmux.sock")
 	socket := func(path string) {
 		t.Helper()
@@ -88,4 +85,24 @@ func TestAskAIRecordedSocketFollowsOnlyALinkToAStartsOwnSocket(t *testing.T) {
 	if _, err := RecordedSocket(fixed); err == nil || !strings.Contains(err.Error(), "neither a socket nor a link") {
 		t.Fatalf("a file under the fixed name = %v", err)
 	}
+}
+
+// Socket fixtures cannot inherit TMPDIR: a temp root under a deep checkout
+// exceeds sun_path.
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "ab-go-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
 }
