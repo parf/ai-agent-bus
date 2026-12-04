@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,7 +187,17 @@ func TestInstalledTLSChoiceDoesNotChangeCustomDirectoryPermissions(t *testing.T)
 	dir := filepath.Join(t.TempDir(), "tls")
 	carryTLSFixture(t, dir)
 	c := tlsChoice{dir: dir, carried: true}
-	if _, err := c.install("", io.Discard); err != nil {
+	saved := readTLSAsDaemon
+	t.Cleanup(func() { readTLSAsDaemon = saved })
+	var seen []string
+	readTLSAsDaemon = func(account, path string) error {
+		if account != "_agentbusd" {
+			t.Fatalf("checked TLS access as %q, want _agentbusd", account)
+		}
+		seen = append(seen, filepath.Base(path))
+		return nil
+	}
+	if _, err := c.install("_agentbusd", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(dir)
@@ -194,5 +206,104 @@ func TestInstalledTLSChoiceDoesNotChangeCustomDirectoryPermissions(t *testing.T)
 	}
 	if st.Mode().Perm() != 0o700 {
 		t.Fatalf("setup changed the custom TLS directory mode to %#o", st.Mode().Perm())
+	}
+	if want := []string{tlsdir.CertFile, tlsdir.KeyFile}; !slices.Equal(seen, want) {
+		t.Fatalf("checked TLS files %q, want %q", seen, want)
+	}
+}
+
+func TestInstalledDaemonTLSRefusesAnExplicitEmptyLastValue(t *testing.T) {
+	t.Setenv("AGENT_BUS_TLS_DIR", "")
+	dir := filepath.Join(t.TempDir(), "default-tls")
+	carryTLSFixture(t, dir)
+	for _, tc := range []struct {
+		name string
+		argv string
+	}{
+		{"empty alone", "--tls-dir="},
+		{"empty last", "--tls-dir=/another --tls-dir="},
+		{"empty separate argument", `--tls-dir=/another --tls-dir ""`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tlsChoice{dir: dir}
+			unit := []byte("[Service]\nExecStart=/fixture/agent-busd " + tc.argv + "\n")
+			err := c.keepFromJob("/fixture.service", unit, unitDaemonArgs)
+			if err == nil || !strings.Contains(err.Error(), "installed --tls-dir is empty") {
+				t.Fatalf("setup did not refuse the explicit empty TLS argument: %v (enabled=%v)", err, c.enabled())
+			}
+		})
+	}
+	c := tlsChoice{dir: dir}
+	unit := []byte("[Service]\nExecStart=/fixture/agent-busd --tls-dir= --tls-dir=" + dir + "\n")
+	if err := c.keepFromJob("/fixture.service", unit, unitDaemonArgs); err != nil || !c.carried || c.dir != dir {
+		t.Fatalf("later nonempty TLS path was not selected: %v, dir=%q, carried=%v", err, c.dir, c.carried)
+	}
+}
+
+func TestLaunchdDaemonTLSRefusesNonStringProgramArguments(t *testing.T) {
+	for _, item := range []string{"<integer>7</integer>", "<array/>", "<string><integer>7</integer></string>", "text"} {
+		t.Run(item, func(t *testing.T) {
+			plist := []byte("<plist><dict><key>ProgramArguments</key><array>" +
+				"<string>/fixture/agent-busd</string><string>--tls-dir</string>" + item +
+				"<string>/fixture/tls</string></array></dict></plist>")
+			args, err := plistDaemonArgs(plist)
+			if err == nil || !strings.Contains(err.Error(), "ProgramArguments must contain only strings") {
+				t.Fatalf("launchd ProgramArguments accepted %s: args=%q, err=%v", item, args, err)
+			}
+		})
+	}
+}
+
+func TestInstalledTLSFilesMustBeReadableByTheDaemon(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "site-tls")
+	carryTLSFixture(t, dir)
+	key := filepath.Join(dir, tlsdir.KeyFile)
+	chain := filepath.Join(dir, tlsdir.ChainFile)
+	if err := os.WriteFile(chain, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := readTLSAsDaemon
+	t.Cleanup(func() { readTLSAsDaemon = saved })
+
+	for _, unreadable := range []string{key, chain} {
+		t.Run(filepath.Base(unreadable), func(t *testing.T) {
+			c := tlsChoice{dir: dir, carried: true}
+			readTLSAsDaemon = func(account, path string) error {
+				if account != svcAccount {
+					t.Fatalf("checked the TLS file as %q, want %q", account, svcAccount)
+				}
+				if path == unreadable {
+					return os.ErrPermission
+				}
+				return nil
+			}
+			_, err := c.install(svcAccount, io.Discard)
+			if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), unreadable) ||
+				!strings.Contains(err.Error(), svcAccount) {
+				t.Fatalf("setup accepted the TLS file the daemon cannot read: path=%q err=%v", unreadable, err)
+			}
+			st, err := os.Stat(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Mode().Perm() != 0o600 {
+				t.Fatalf("setup changed the custom key to mode %#o", st.Mode().Perm())
+			}
+		})
+	}
+}
+
+func TestTLSReadProbeUsesTheDaemonUserAndGroup(t *testing.T) {
+	const file = "/fixtures/tls store/key.pem"
+	for _, tc := range []struct {
+		os, account string
+		want        []string
+	}{
+		{"linux", svcAccount, []string{tool("runuser"), "-u", svcAccount, "-g", svcAccount, "--", tool("test"), "-r", file}},
+		{"darwin", "_agentbusd", []string{tool("sudo"), "-n", "-u", "_agentbusd", "-g", "_agentbusd", "--", tool("test"), "-r", file}},
+	} {
+		if got := daemonTLSReadArgv(tc.os, tc.account, file); !slices.Equal(got, tc.want) {
+			t.Errorf("%s daemon readability argv = %q, want %q", tc.os, got, tc.want)
+		}
 	}
 }

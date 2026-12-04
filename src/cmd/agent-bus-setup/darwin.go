@@ -190,6 +190,11 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 			"Use --dry-run to see the steps, or --print-unit for the launchd job alone",
 			steps[0], l.plist, "sudo "+strings.Join(os.Args, " "), l.account)
 	}
+	if !printJob && tlsC.dir != tlsdir.Dir {
+		if err := tlsC.checkDaemonAccess(l.account); err != nil {
+			return err
+		}
+	}
 	if !explicitExe && !printJob {
 		self, _ := os.Executable()
 		bundle, err := checkBundle(filepath.Dir(self))

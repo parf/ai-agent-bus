@@ -48,6 +48,11 @@ func upgradeBundle(b checkedBundle) error {
 	if err := node.check(); err != nil {
 		return err
 	}
+	if node.dir != tlsdir.Dir {
+		if err := node.checkDaemonAccess(svcAccount); err != nil {
+			return err
+		}
+	}
 	askHost, err := newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
 	if err != nil {
 		return err
@@ -55,7 +60,7 @@ func upgradeBundle(b checkedBundle) error {
 	if err := askHost.prepareLinux(linuxUpgrade, "", systemLinuxPrereqs(), bufio.NewReader(os.Stdin), linuxPrereqInteractive(os.Stdin, os.Stdout)); err != nil {
 		return fmt.Errorf("upgrade %w", err)
 	}
-	if err := node.repairExisting(); err != nil {
+	if err := node.repairExisting(svcAccount); err != nil {
 		return fmt.Errorf("TLS directory permissions: %w", err)
 	}
 	if oldID == b.releaseID {

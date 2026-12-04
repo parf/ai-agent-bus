@@ -84,18 +84,20 @@ func (c *tlsChoice) checkCarried() error {
 	return nil
 }
 
-func (c *tlsChoice) repairExisting() error {
+func (c *tlsChoice) repairExisting(account string) error {
 	if c.carried {
 		if err := c.checkCarried(); err != nil {
 			return err
 		}
-		// A custom directory belongs to the operator. Reuse its certificate
-		// and key without changing how the directory is shared.
-		if c.dir != tlsdir.Dir {
-			return nil
+	}
+	// A carried custom directory belongs to the operator. Verify the
+	// daemon can read its files without changing how they are shared.
+	if !c.carried || c.dir == tlsdir.Dir {
+		if err := repairTLSDirectory(c.dir); err != nil {
+			return err
 		}
 	}
-	return repairTLSDirectory(c.dir)
+	return c.checkDaemonAccess(account)
 }
 
 // offMarker in the TLS directory records that --tls off was asked for, so a
@@ -272,7 +274,7 @@ func provided(c *tlsChoice, warn io.Writer) (certPEM, chainPEM, keyPEM []byte, e
 func (c *tlsChoice) install(account string, warn io.Writer) (string, error) {
 	c.written = false
 	if c.mode == "" {
-		return "", c.repairExisting()
+		return "", c.repairExisting(account)
 	}
 	var certPEM, chainPEM, keyPEM []byte
 	var err error

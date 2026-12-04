@@ -43,6 +43,7 @@ func daemonTLSArg(args []string) (string, error) {
 		return "", nil
 	}
 	var dir string
+	var specified bool
 	for i := 1; i < len(args) && args[i] != "--"; i++ {
 		key, value, assigned := strings.Cut(args[i], "=")
 		if key != "--tls-dir" && key != "-tls-dir" {
@@ -55,7 +56,10 @@ func daemonTLSArg(args []string) (string, error) {
 			}
 			value = args[i]
 		}
-		dir = value
+		dir, specified = value, true
+	}
+	if specified && dir == "" {
+		return "", errors.New("installed --tls-dir is empty; pass --tls off or choose a TLS directory explicitly")
 	}
 	if dir != "" && (!filepath.IsAbs(dir) || strings.ContainsRune(dir, 0)) {
 		return "", errors.New("--tls-dir must name an absolute directory")
@@ -69,8 +73,12 @@ func plistDaemonArgs(job []byte) ([]string, error) {
 		Dict    *struct {
 			Entries []struct {
 				XMLName xml.Name
-				Text    string   `xml:",chardata"`
-				Items   []string `xml:"string"`
+				Text    string `xml:",chardata"`
+				Items   []struct {
+					XMLName xml.Name
+					Text    string     `xml:",chardata"`
+					Nested  []struct{} `xml:",any"`
+				} `xml:",any"`
 			} `xml:",any"`
 		} `xml:"dict"`
 	}
@@ -90,7 +98,16 @@ func plistDaemonArgs(job []byte) ([]string, error) {
 			return nil, errors.New("expected one ProgramArguments array")
 		}
 		seen = true
-		args = plist.Dict.Entries[i+1].Items
+		array := plist.Dict.Entries[i+1]
+		if strings.TrimSpace(array.Text) != "" {
+			return nil, errors.New("ProgramArguments must contain only strings")
+		}
+		for _, item := range array.Items {
+			if item.XMLName.Local != "string" || item.XMLName.Space != "" || len(item.Nested) != 0 {
+				return nil, errors.New("ProgramArguments must contain only strings")
+			}
+			args = append(args, item.Text)
+		}
 	}
 	return args, nil
 }

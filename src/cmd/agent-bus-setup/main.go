@@ -226,6 +226,11 @@ func setupFromUnit(unitFile, defaultTLSDir string) (err error) {
 	input := bufio.NewReader(os.Stdin)
 	var askHost setupInstallHost
 	if !*printUnit && !*dry && os.Geteuid() == 0 {
+		if tlsC.dir != tlsdir.Dir {
+			if err := tlsC.checkDaemonAccess(svcAccount); err != nil {
+				return err
+			}
+		}
 		askHost, err = newSetupInstallHost(os.Geteuid(), user.Lookup, os.Getenv("PATH"))
 		if err != nil {
 			return err
