@@ -144,16 +144,6 @@ func askAILauncherEnv(environ []string, home, login, goos string) []string {
 	return env
 }
 
-// The person's Claude profile, where the session's transcript lands.
-func askAIClaudeProfile(environ []string, home string) string {
-	for _, kv := range environ {
-		if dir, ok := strings.CutPrefix(kv, "CLAUDE_CONFIG_DIR="); ok && filepath.IsAbs(dir) {
-			return filepath.Clean(dir)
-		}
-	}
-	return filepath.Join(home, ".claude")
-}
-
 func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice askai.RuntimeChoice) (*askai.Session, error) {
 	runtime := string(choice)
 	exe, err := os.Executable()
@@ -185,7 +175,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 	}
 	environ := os.Environ()
 	return launchLauncherAskAI(ctx, uid, place, runtime, askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux, cli),
-		askAIClaudeProfile(environ, home), func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+		func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 			proc, err := askaiexec.LaunchLauncher(ctx, opts)
 			if err != nil {
 				return nil, err
@@ -291,7 +281,7 @@ type askAIProcess interface {
 // launchLauncherAskAI binds the bridge, starts the launcher, and keeps the
 // bridge for the session's life: every connection is checked as the person's
 // own, a restarted channel reconnects, and a second live one is refused.
-func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime string, opts askaiexec.LauncherOptions, claudeProfile string,
+func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime string, opts askaiexec.LauncherOptions,
 	launch func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error), peerUID func(*net.UnixConn) (int, error), run askAIRun) (*askai.Session, error) {
 	// Codex and OpenCode say a missing sign-in over the bridge; Claude's
 	// bridge is its channel, which a signed-out Claude never opens.
@@ -405,7 +395,6 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		Attached: func(ctx context.Context) bool { return askAITerminalAttached(ctx, place.tmux, serverSocket) },
 	}
 	if runtime == "claude" {
-		session.Preview = askai.ClaudePreview(claudeProfile, opts.WorkDir, sessionID)
 		session.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, place.tmux, serverSocket) }
 	} else {
 		session.Name = name

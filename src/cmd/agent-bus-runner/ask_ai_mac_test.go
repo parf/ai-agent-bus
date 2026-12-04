@@ -38,7 +38,7 @@ func TestAskAIMacSocketsFitTheSystemLimit(t *testing.T) {
 		t.Fatal("an unbindable layout reached the launch")
 		return nil, nil
 	}
-	_, err := launchLauncherAskAI(t.Context(), uid, askAIMacPlace(deep, "/usr/bin/tmux"), "codex", askaiexec.LauncherOptions{}, "", launch, askAIPeerUID, askAIRunAs)
+	_, err := launchLauncherAskAI(t.Context(), uid, askAIMacPlace(deep, "/usr/bin/tmux"), "codex", askaiexec.LauncherOptions{}, launch, askAIPeerUID, askAIRunAs)
 	if err == nil || !strings.Contains(err.Error(), "longer than this system allows") {
 		t.Errorf("an unbindable socket path was not refused by name: %v", err)
 	}

@@ -6,7 +6,7 @@ const accepted: AskAIJob = {
   id: "72300000-0000-4000-8000-000000000001", owner: "alice", session: "fixture", started: 1, sequence: 1,
   question: "fixture question", state: "accepted",
 };
-const working: AskAIJob = { ...accepted, sequence: 4, state: "progress" };
+const working: AskAIJob = { ...accepted, sequence: 4 };
 
 test("the latest update wins over an older snapshot and duplicate updates", () => {
   const stale = { ...accepted, sequence: 2 };
@@ -37,7 +37,7 @@ test("subscribe first, then recover on a new subscription without a second snaps
     if (view[0]!.state === "answer") stop.abort();
   }, () => {});
   expect(calls, "the first subscription must precede the snapshot").toEqual(["watch-job", "jobs", "watch-job"]);
-  expect(statuses).toEqual(["accepted", "progress", "answer"]);
+  expect(statuses).toEqual(["accepted", "answer"]);
   expect(view).toEqual([final]);
 }, 4000);
 

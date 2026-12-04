@@ -3,6 +3,7 @@ package askai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -85,21 +86,6 @@ func checkAskAIDelivery(t *testing.T, name string, runtime Runtime) {
 		t.Fatalf("intended session did not receive quoted page data: %+v", req)
 	}
 	sequence := 1
-	if runtime.Name != "" {
-		for _, preview := range []string{"first", "first and second"} {
-			if err := write.Encode(packet{Kind: Progress, ID: "previous", Text: "wrong output"}); err != nil {
-				t.Fatal(err)
-			}
-			if err := write.Encode(packet{Kind: Progress, ID: req.ID, Text: preview}); err != nil {
-				t.Fatal(err)
-			}
-			got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: sequence}).Job
-			sequence++
-			if got == nil || got.State != Progress || got.Sequence != sequence || got.Preview != preview {
-				t.Fatalf("expected whole preview for the bound job, got %+v", got)
-			}
-		}
-	}
 	for _, frame := range []packet{
 		{Kind: Answer, ID: "previous", Text: "stale answer"},
 		{Kind: Answer, ID: req.ID, Text: "answer to this prompt"},
@@ -113,26 +99,92 @@ func checkAskAIDelivery(t *testing.T, name string, runtime Runtime) {
 	}
 }
 
-// Ask AI builds no proposals (RD222). A runtime that still sends the retired
-// packet is not answered: the session ends its read and reports the close.
-func TestAskAISessionEndsOnTheRetiredProposePacket(t *testing.T) {
-	runner, peer := net.Pipe()
-	defer peer.Close()
-	_ = peer.SetDeadline(time.Now().Add(time.Second))
-	session := NewSession(runner, Runtime{})
-	defer session.Close()
-	write := json.NewEncoder(peer)
-	if err := write.Encode(packet{Kind: Ready}); err != nil {
-		t.Fatal(err)
+// Ask AI builds no proposals (RD222) and a turn sends its whole answer only
+// (RD220). A runtime that still sends a retired packet is not answered: the
+// session ends its read and reports the close.
+func TestAskAISessionEndsOnARetiredPacket(t *testing.T) {
+	for name, retired := range map[string]string{
+		"propose":  `{"kind":"propose","id":"fixture-proposal","proposal":{"action":"agent-description","target":"#target","value":"x"}}`,
+		"progress": `{"kind":"progress","id":"fixture-turn","text":"partial text"}`,
+	} {
+		for _, runtime := range []Runtime{{}, {Name: "Codex"}} {
+			t.Run(name+" "+runtime.Name, func(t *testing.T) {
+				runner, peer := net.Pipe()
+				defer peer.Close()
+				_ = peer.SetDeadline(time.Now().Add(time.Second))
+				session := NewSession(runner, runtime)
+				defer session.Close()
+				write := json.NewEncoder(peer)
+				if err := write.Encode(packet{Kind: Ready}); err != nil {
+					t.Fatal(err)
+				}
+				waitState(t, session, Ready)
+				if _, err := peer.Write([]byte(retired + "\n")); err != nil {
+					t.Fatal(err)
+				}
+				waitState(t, session, Failed)
+				var reply packet
+				if err := json.NewDecoder(peer).Decode(&reply); err == nil {
+					t.Fatalf("the retired %s packet was answered: %+v", name, reply)
+				}
+			})
+		}
 	}
-	waitState(t, session, Ready)
-	if _, err := peer.Write([]byte(`{"kind":"propose","id":"fixture-proposal","proposal":{"action":"agent-description","target":"#target","value":"x"}}` + "\n")); err != nil {
-		t.Fatal(err)
-	}
-	waitState(t, session, Failed)
-	var reply packet
-	if err := json.NewDecoder(peer).Decode(&reply); err == nil {
-		t.Fatalf("the retired propose packet was answered: %+v", reply)
+}
+
+// A reconnectable session is not taken back after a retired packet: the
+// launcher that sent it cannot return the session to ready on a new connection.
+func TestAskAIRetiredPacketEndsAReconnectableSession(t *testing.T) {
+	for name, retired := range map[string]string{
+		"propose":  `{"kind":"propose","id":"fixture-proposal","proposal":{"action":"agent-description","target":"#target","value":"x"}}`,
+		"progress": `{"kind":"progress","id":"fixture-turn","text":"partial text"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner, first := net.Pipe()
+			defer first.Close()
+			rebind, next := net.Pipe()
+			defer next.Close()
+			incoming := make(chan net.Conn, 1)
+			stopping := make(chan struct{})
+			session := NewSession(runner, Runtime{
+				Name: "Codex",
+				// Long enough that only the retired packet, never the outage deadline, ends the session here.
+				Reconnect: time.Minute,
+				Accept: func() (net.Conn, error) {
+					select {
+					case conn := <-incoming:
+						return conn, nil
+					case <-stopping:
+						return nil, errors.New("fixture stopped")
+					}
+				},
+				Stop: func() error { close(stopping); return nil },
+			})
+			defer session.Close()
+			_ = first.SetDeadline(time.Now().Add(time.Second))
+			if err := json.NewEncoder(first).Encode(packet{Kind: Ready}); err != nil {
+				t.Fatal(err)
+			}
+			waitState(t, session, Ready)
+			if _, err := first.Write([]byte(retired + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			waitState(t, session, Failed)
+			// A second connection, offered after the end, does not revive it.
+			incoming <- rebind
+			_ = next.SetDeadline(time.Now().Add(300 * time.Millisecond))
+			if err := json.NewEncoder(next).Encode(packet{Kind: Ready}); err == nil {
+				// The ended session read the new connection's ready: it must not act on it.
+				for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+					if session.state() == Ready {
+						t.Fatalf("the session returned to ready after a retired %s packet", name)
+					}
+				}
+			}
+			if state := session.state(); state != Failed {
+				t.Fatalf("the session is %s after a retired %s packet and a new connection", state, name)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,7 @@
 package askai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,20 +17,20 @@ import (
 
 const (
 	Accepted     = "accepted"
-	Progress     = "progress"
 	Interrupted  = "interrupted"
 	History      = "jobs"
 	Watch        = "watch-job"
 	jobLimit     = 6
-	previewLimit = 16_000
+	messageLimit = 16_000
 	jobFileLimit = 1 << 20
 )
 
-func limitPreview(text string) string {
-	if len(text) <= previewLimit {
+// limitMessage bounds an answer or a failure text, on a character boundary.
+func limitMessage(text string) string {
+	if len(text) <= messageLimit {
 		return text
 	}
-	text = text[:previewLimit]
+	text = text[:messageLimit]
 	for !utf8.ValidString(text) {
 		text = text[:len(text)-1]
 	}
@@ -44,11 +45,12 @@ type Job struct {
 	Started  int64  `json:"started"`
 	Sequence int    `json:"sequence"`
 	State    string `json:"state"`
-	Preview  string `json:"preview,omitempty"`
 	Message  string `json:"message,omitempty"`
 }
 
-func (j Job) pending() bool { return j.State == Accepted || j.State == Progress }
+// A job is accepted until its whole answer, a failure or an interruption ends it: no state carries partial text
+// (RD220).
+func (j Job) pending() bool { return j.State == Accepted }
 
 // Jobs is the runner's bounded owner-only journal. Subscribers wait on a
 // change signal and take a copy of the latest state, so they hold no delivery
@@ -60,6 +62,12 @@ type Jobs struct {
 	rows    []Job // oldest first
 	changed chan struct{}
 	failed  bool
+}
+
+// refused names the file, so the person can remove a journal this runner does
+// not read: one written in a retired form, or damaged.
+func (j *Jobs) refused() error {
+	return &Prerequisite{Hint: "The Ask AI job history " + j.file + " is not a journal this runner reads. Remove the file, then restart this runner."}
 }
 
 func OpenJobs(dir, owner string) (*Jobs, error) {
@@ -84,27 +92,30 @@ func OpenJobs(dir, owner string) (*Jobs, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > jobFileLimit || json.Unmarshal(raw, &j.rows) != nil || j.rows == nil || len(j.rows) > jobLimit {
-		return nil, errors.New("invalid Ask AI job history")
+	read := json.NewDecoder(bytes.NewReader(raw))
+	// The journal holds only the current fields: a row with the retired preview is refused, not read around.
+	read.DisallowUnknownFields()
+	if len(raw) > jobFileLimit || read.Decode(&j.rows) != nil || !errors.Is(read.Decode(new(json.RawMessage)), io.EOF) || j.rows == nil || len(j.rows) > jobLimit {
+		return nil, j.refused()
 	}
 	seen := make(map[string]bool, len(j.rows))
 	recovered := false
 	for i := range j.rows {
 		row := &j.rows[i]
 		if row.Owner != owner || !jobID.MatchString(row.ID) || seen[row.ID] || row.Sequence < 1 || row.Started < 1 ||
-			!validQuestion(row.Question) || len(row.Preview) > previewLimit || len(row.Message) > 16_000 {
-			return nil, errors.New("invalid Ask AI job history entry")
+			!validQuestion(row.Question) || len(row.Message) > messageLimit {
+			return nil, j.refused()
 		}
 		seen[row.ID] = true
 		switch row.State {
-		case Accepted, Progress:
+		case Accepted:
 			row.State = Interrupted
 			row.Sequence++
 			row.Message = "The runner restarted before this question finished."
 			recovered = true
 		case Answer, Failed, Interrupted:
 		default:
-			return nil, errors.New("invalid Ask AI job history state")
+			return nil, j.refused()
 		}
 	}
 	if recovered {
@@ -190,26 +201,21 @@ func (j *Jobs) start(id, session, question string) Result {
 	return Result{State: "job", Job: &row}
 }
 
+// update ends the newest job: with its whole answer, a failure or an
+// interruption. Nothing else is a job's state, so nothing else is written.
 func (j *Jobs) update(id, state, text string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.failed || len(j.rows) == 0 {
+	if j.failed || len(j.rows) == 0 || (state != Answer && state != Failed && state != Interrupted) {
 		return
 	}
 	row := j.rows[len(j.rows)-1]
-	if row.ID != id || !row.pending() || (state == Progress && row.Preview == text) {
+	if row.ID != id || !row.pending() {
 		return
 	}
 	row.Sequence++
 	row.State = state
-	if state == Progress {
-		row.Preview = text
-	} else {
-		row.Message = text
-		if state == Answer {
-			row.Preview = ""
-		}
-	}
+	row.Message = text
 	next := slices.Clone(j.rows)
 	next[len(next)-1] = row
 	_ = j.replace(next)

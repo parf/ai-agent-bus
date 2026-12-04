@@ -27,19 +27,21 @@ async function runner() {
   return { bridge, next, write, close };
 }
 
-test("the bridge says ready with the runtime's session id and returns a turn's preview and answer", async () => {
+test("the bridge says ready with the runtime's session id and returns a turn's whole answer, with no packet before it", async () => {
   const r = await runner();
   let job: NativeJob | undefined;
   const controls: Controls = {
     id: "thread-1",
-    async deliver(j, text) { job = j; j.preview("half of " + text); },
+    async deliver(j) { job = j; },
     async compact() {},
   };
   const served = r.bridge.serve(async () => controls, "unused");
   try {
     expect(await r.next()).toEqual({ kind: "ready", id: "thread-1" });
     r.write({ kind: "prompt", id: first, text: "the question" });
-    expect(await r.next()).toEqual({ kind: "progress", id: first, text: "half of the question" });
+    // A turn sends its whole answer only (RD220): the job offers the runtime no way to send partial text.
+    await Bun.sleep(5);
+    expect(Object.keys(job!).sort()).toEqual(["answer", "fail", "id"]);
     // One question at a time.
     r.write({ kind: "prompt", id: second, text: "another" });
     expect(await r.next()).toEqual({ kind: "failed", id: second, text: "The selected Ask AI session is still processing the previous question." });

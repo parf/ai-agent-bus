@@ -297,7 +297,7 @@ Source — `#md/cto`, 2026-12-02, and the MDHouse files
 |---|---|
 | S1 | The Web Face and `agent-bus cli` use the same owner-bound Linux user runner session. The panel greets and reports channel readiness without a model turn. It sends quoted page context, optionally with the selected range, acknowledges daemon admission and shows the whole answer or plain-language failure. Fake runtime tests exercise the Claude channel. Real startup reports “Ask AI is not enabled yet” until the launcher is wired in S3. |
 | S2 | Confine the runtime away from Bus credentials and sockets, and restrict its network egress. |
-| S2.1 | [Stream Ask AI job progress](streaming.md#ask-ai-job-progress) after S2. Keep recent per-user jobs and their audit on the trusted side, with catch-up on reconnect. |
+| S2.1 | [Follow each Ask AI job](streaming.md#ask-ai-jobs) after S2. Keep recent per-user jobs and their audit on the trusted side, with catch-up on reconnect. |
 | S3 | Connect the Linux owner-bound runner to the confined Claude launcher. Provision its dedicated CLI profile and approved channel. Show install and sign-in hints, session health, idle stop, reset and compact. |
 | S3.1 | Add proposals and one-click Web Face confirmation, with the daemon deciding whether the user's request is allowed. |
 | S3.2 | [Use the admin MCP](admin-mcp.md#ask-ai-uses-it) after AM3. |

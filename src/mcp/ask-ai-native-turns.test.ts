@@ -5,7 +5,6 @@ function fixtureJob() {
   const frames: [string, string][] = [];
   const job: NativeJob = {
     id: "current-job",
-    preview: text => frames.push(["preview", text]),
     answer: text => frames.push(["answer", text]),
     fail: text => frames.push(["failed", text]),
   };
@@ -14,7 +13,8 @@ function fixtureJob() {
 
 describe("Ask AI native readers", () => {
   for (const runtime of ["codex", "opencode"] as const) {
-    test(`${runtime} emits whole previews and one full answer for only the current job`, () => {
+    // A turn sends nothing until it ends (RD220): text as it streams reaches no sink, and the sink has no way to take it.
+    test(`${runtime} emits one whole answer and nothing before it, for only the current job`, () => {
       const { job, frames } = fixtureJob();
       if (runtime === "codex") {
         const turns = new CodexTurns("thread");
@@ -32,7 +32,9 @@ describe("Ask AI native readers", () => {
         emit("item/agentMessage/delta", { itemId: item.id, delta: "foreign text" }, "foreign");
         emit("item/agentMessage/delta", { itemId: item.id, delta: "first" });
         emit("item/agentMessage/delta", { itemId: item.id, delta: " preview" });
+        expect(frames, "streamed text must not leave the reader").toEqual([]);
         emit("item/completed", { item: { ...item, text: "first preview and final" } });
+        expect(frames, "an ended part is not the answer yet").toEqual([]);
         emit("turn/completed", { turn: { id: "older", status: "completed" }, turnId: "older" });
         emit("turn/completed", { turn: { id: "turn", status: "completed" } });
         emit("turn/completed", { turn: { id: "turn", status: "completed" } });
@@ -51,15 +53,15 @@ describe("Ask AI native readers", () => {
         emit("session.text.delta", { ...item, delta: "foreign text" }, undefined, "foreign");
         emit("session.text.delta", { ...item, delta: "first" });
         emit("session.text.delta", { ...item, delta: " preview" });
+        expect(frames, "streamed text must not leave the reader").toEqual([]);
         emit("session.text.ended", { ...item, text: "first preview and final" }, 4);
+        expect(frames, "an ended part is not the answer yet").toEqual([]);
         emit("session.text.ended", { ...item, text: "duplicate" }, 4);
         emit("session.execution.succeeded", {}, 5);
         emit("session.execution.succeeded", {}, 6);
       }
-      expect(frames.filter(([, text]) => text)).toEqual([
-        ["preview", "first"], ["preview", "first preview"],
-        ["preview", "first preview and final"], ["answer", "first preview and final"],
-      ]);
+      expect(frames).toEqual([["answer", "first preview and final"]]);
+      expect(Object.keys(job).sort()).toEqual(["answer", "fail", "id"]);
     });
   }
 

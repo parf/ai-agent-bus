@@ -63,7 +63,7 @@ export function askAIThread(jobs: readonly { session?: string; question: string;
     if (session !== undefined && job.session !== undefined && job.session !== session) lines.push({ who: "", text: "New session" });
     session = job.session ?? session;
     lines.push({ who: "You", text: job.question, at: job.started });
-    const working = job.state === "accepted" || job.state === "progress";
+    const working = job.state === "accepted";
     // The job records when the question was asked; the answer's header shows that time.
     lines.push({ who: "Ask AI", text: working ? "Working…" : job.message ?? "", at: job.started });
   }

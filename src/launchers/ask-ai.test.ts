@@ -353,7 +353,6 @@ test("ab-codex answers a panel question from the turn its own connection started
   try {
     expect(await r.next()).toEqual({ kind: "ready", id: "thread-7" });
     r.write({ kind: "prompt", id: question, text: "how?" });
-    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
     expect(delivered).toEqual([[askAITurnText("how?"), question]]);
     expect(delivered[0]![0]).toStartWith("Ask AI instructions: You are the person's AgentBus assistant");
@@ -396,7 +395,6 @@ for (const found of ["finished", "running", "ending"] as const) test(`ab-codex a
   try {
     expect(await r.next()).toEqual({ kind: "ready", id: "thread-tui" });
     r.write({ kind: "prompt", id: question, text: "how?" });
-    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
     expect(codex.subscribed).toBe(true);
   } finally { await r.close(); }
@@ -434,11 +432,9 @@ test("ab-codex answers the next panel question after one caught up from a finish
   try {
     expect(await r.next()).toEqual({ kind: "ready", id: "thread-tui" });
     r.write({ kind: "prompt", id: question, text: "A?" });
-    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer A" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer A" });
     expect(turns.active).toBe("");
     r.write({ kind: "prompt", id: question, text: "B?" });
-    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer B" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer B" });
   } finally { await r.close(); }
 }, 20_000);
@@ -466,7 +462,6 @@ test("ab-opencode answers a panel question from its own server's session events"
     expect((await r.next()).kind).toBe("failed");
     connected = true;
     r.write({ kind: "prompt", id: question, text: "how?" });
-    expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
   } finally { await r.close(); }
 }, 20_000);
@@ -658,7 +653,6 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
         r.write({ kind: "prompt", id: question, text: "how?" });
         // The fixture echoes the turn it got: the person-mode instructions, then the question.
         const turn = "answer to: " + askAITurnText("how?");
-        expect(await r.next()).toEqual({ kind: "progress", id: question, text: turn });
         expect(await r.next()).toEqual({ kind: "answer", id: question, text: turn });
       } finally { expect(await r.finish()).toBe(0); }
       // Ask AI builds no proposals (RD222): the runtime gets no ask-ai MCP server. The bridge stays with the launcher.

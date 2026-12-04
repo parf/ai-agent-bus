@@ -488,12 +488,6 @@ func TestAskAILauncherGetsThePersonsEnvironmentWithoutTheRunnersCredential(t *te
 	if darwin := askAILauncherEnv(environ, "/Users/alice", "alice", "darwin"); !slices.Contains(darwin, "PATH=/usr/bin:/bin:/usr/sbin:/sbin") {
 		t.Fatalf("macOS launcher environment %q", darwin)
 	}
-	if got := askAIClaudeProfile(env, "/home/alice"); got != "/home/alice/.claude-work" {
-		t.Fatalf("Claude profile = %q", got)
-	}
-	if got := askAIClaudeProfile(nil, "/home/alice"); got != "/home/alice/.claude" {
-		t.Fatalf("default Claude profile = %q", got)
-	}
 }
 
 // A short private base in the checkout's tmp/: a test's own temporary
@@ -605,7 +599,7 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	defer cancel()
 	var started *askai.Session
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, base, launch, peer, signedIn)
+		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
 		started = s
 		return s, err
 	}, nil)
@@ -670,7 +664,7 @@ func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testi
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, base, launch, peer, signedIn)
+		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
@@ -740,7 +734,7 @@ func TestAskAILauncherStopSaysWhenTheServerDidNotStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, base, launch, peer, signedIn)
+		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
@@ -857,7 +851,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 	}
 	place := askAIPlace{base: base, job: "si-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	peer := func(*net.UnixConn) (int, error) { return os.Geteuid(), nil }
-	_, err = launchLauncherAskAI(ctx, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base}, base, launch, peer, askAIRunAs)
+	_, err = launchLauncherAskAI(ctx, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base}, launch, peer, askAIRunAs)
 	var prerequisite *askai.Prerequisite
 	if !errors.As(err, &prerequisite) || prerequisite.Hint != askAISignInRequired || launched != 0 {
 		t.Fatalf("a signed-out Claude start = %v, launched %d", err, launched)
@@ -866,7 +860,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		t.Fatalf("a refused start left its bridge: %q", jobs)
 	}
 	asked := false
-	_, _ = launchLauncherAskAI(ctx, os.Geteuid(), place, "codex", askaiexec.LauncherOptions{Env: env, WorkDir: base}, base, launch, peer,
+	_, _ = launchLauncherAskAI(ctx, os.Geteuid(), place, "codex", askaiexec.LauncherOptions{Env: env, WorkDir: base}, launch, peer,
 		func(context.Context, []string, []string, string) ([]byte, error) { asked = true; return nil, nil })
 	if asked || launched != 1 {
 		t.Fatalf("a Codex start asked Claude's sign-in (%v) or did not launch (%d)", asked, launched)

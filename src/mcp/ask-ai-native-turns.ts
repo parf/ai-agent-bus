@@ -6,7 +6,6 @@ export function record(value: unknown): NativeEvent {
 
 export type NativeJob = {
   id: string;
-  preview(text: string): void;
   answer(text: string): void;
   fail(message: string): void;
 };
@@ -22,20 +21,22 @@ export function boundedText(text: string): string {
   return bytes.subarray(0, end).toString();
 }
 
+// The answer's parts in the order they began. Only an ended part has text: a turn sends its whole answer, never
+// what it has so far (RD220).
 class AnswerText {
   #parts = new Map<string, { text: string; complete: boolean }>();
 
-  update(id: string, text: string, complete: boolean, append = false) {
+  update(id: string, text: string, complete: boolean) {
     const old = this.#parts.get(id);
     if ((old?.complete && !complete) || (this.#parts.size >= 128 && !old)) return;
-    this.#parts.set(id, { text: boundedText((append ? old?.text ?? "" : "") + text), complete });
+    this.#parts.set(id, { text: boundedText(text), complete });
   }
 
   has(id: string) { return this.#parts.has(id); }
 
-  whole(complete = false) {
+  whole() {
     return boundedText([...this.#parts.values()]
-      .filter(part => !complete || part.complete).map(part => part.text).filter(Boolean).join("\n\n"));
+      .filter(part => part.complete).map(part => part.text).filter(Boolean).join("\n\n"));
   }
 }
 
@@ -117,9 +118,8 @@ export class CodexTurns {
         job.text.update(item.id, item.text, true);
         if (item.phase === "final_answer") job.final = boundedText(item.text);
       }
-      if (job.text.whole()) job.sink.preview(job.text.whole());
       if (turn.status === "inProgress") return;
-      const answer = job.final || job.text.whole(true);
+      const answer = job.final || job.text.whole();
       this.#job = undefined;
       if (turn.status === "completed" && answer.trim()) job.sink.answer(answer);
       else job.sink.fail(unknownDelivery);
@@ -149,7 +149,7 @@ export class CodexTurns {
       return;
     }
     if (event.method === "turn/completed" && job.turn === turnId) {
-      const answer = job.final || job.text.whole(true);
+      const answer = job.final || job.text.whole();
       this.#job = undefined;
       if (turn.status === "completed" && job.matching && answer.trim()) job.sink.answer(answer);
       else job.sink.fail(unknownDelivery);
@@ -159,16 +159,10 @@ export class CodexTurns {
     if (event.method === "item/started" && item.type === "agentMessage" && typeof item.id === "string") {
       job.text.update(item.id, "", false);
     }
-    if (event.method === "item/agentMessage/delta" && typeof params.itemId === "string" &&
-        typeof params.delta === "string" && job.text.has(params.itemId)) {
-      job.text.update(params.itemId, params.delta, false, true);
-      job.sink.preview(job.text.whole());
-    }
     if (event.method === "item/completed" && item.type === "agentMessage" && typeof item.id === "string" &&
         typeof item.text === "string" && job.text.has(item.id)) {
       job.text.update(item.id, item.text, true);
       if (item.phase === "final_answer") job.final = boundedText(item.text);
-      job.sink.preview(job.text.whole());
     }
   }
 }
@@ -213,7 +207,7 @@ export class OpenCodeTurns {
     job.text = new AnswerText();
     for (const row of rows.slice(0, input).reverse()) {
       if (row.type === "idle" || row.type === "user") {
-        const answer = job.text.whole(true);
+        const answer = job.text.whole();
         this.#job = undefined;
         if ((row.type === "idle" ? row.outcome === "succeeded" : job.finalStep) && answer.trim()) job.sink.answer(answer);
         else job.sink.fail(unknownDelivery);
@@ -227,8 +221,6 @@ export class OpenCodeTurns {
       }
       job.finalStep = row.finish === "stop";
     }
-    const preview = job.text.whole();
-    if (preview) job.sink.preview(preview);
   }
 
   observe(event: NativeEvent) {
@@ -252,7 +244,7 @@ export class OpenCodeTurns {
       else if (job.started) {
         // A queued terminal message may start in the same execution after
         // our terminal step. It must not add its answer to this job.
-        const answer = job.text.whole(true);
+        const answer = job.text.whole();
         this.#job = undefined;
         if (job.finalStep && answer.trim()) job.sink.answer(answer);
         else job.sink.fail(unknownDelivery);
@@ -264,7 +256,7 @@ export class OpenCodeTurns {
       return;
     }
     if (event.type === "session.execution.succeeded") {
-      const answer = job.text.whole(true);
+      const answer = job.text.whole();
       this.#job = undefined;
       if (answer.trim()) job.sink.answer(answer);
       else job.sink.fail(unknownDelivery);
@@ -277,10 +269,6 @@ export class OpenCodeTurns {
       case "session.text.started":
         job.text.update(key, "", false);
         break;
-      case "session.text.delta":
-        if (typeof data.delta !== "string" || !job.text.has(key)) return;
-        job.text.update(key, data.delta, false, true);
-        break;
       case "session.text.ended":
         if (typeof data.text !== "string") return;
         job.text.update(key, data.text, true);
@@ -288,6 +276,5 @@ export class OpenCodeTurns {
       default:
         return;
     }
-    job.sink.preview(job.text.whole());
   }
 }

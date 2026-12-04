@@ -230,7 +230,7 @@ func (c *Controller) submit(req Request) Result {
 	c.active, c.activeJob = true, req.JobID
 	c.work.Go(func() {
 		wait, cancel := context.WithTimeout(c.ctx, 90*time.Second)
-		answer := session.deliver(wait, req, func(preview string) { c.jobs.update(req.JobID, Progress, preview) })
+		answer := session.deliver(wait, req)
 		cancel()
 		if c.ctx.Err() != nil && answer.State != Answer {
 			answer = Result{State: Interrupted, Message: "The runner stopped before this question finished."}

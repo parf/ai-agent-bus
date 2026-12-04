@@ -2,7 +2,7 @@
 
 📌 **TL;DR:** This item runs one prompt over many items, and indexes many texts into RAG, through a provider's batch API. The requests go in at once and the answers come back within hours, at about half price.
 OpenRouter has a batch API, so `#ai`'s existing key can use it. Jev classification has no batch path. No agent today can keep a job for hours.
-A job reports back the same way as [Ask AI job progress](streaming.md#ask-ai-job-progress). The open choices are [Q427–Q431](QUESTIONS.md#batch-ai-operations).
+A job names, orders and recovers its updates the way [Ask AI jobs](streaming.md#ask-ai-jobs) do. The open choices are [Q427–Q431](QUESTIONS.md#batch-ai-operations).
 
 ## Scope
 
@@ -69,13 +69,13 @@ This is a proposal. Where the job lives, the first slice, unfinished items, the 
 
 ## Reporting back
 
-The job follows [Ask AI job progress](streaming.md#ask-ai-job-progress) (RD195, Q426). It does not add a second pattern.
+The job follows [Ask AI jobs](streaming.md#ask-ai-jobs) in how it names, orders and recovers its updates. It does not add a second pattern. Unlike an Ask AI job (RD220), a batch job reports its state while it runs.
 
-| S2.1 rule | For a batch job |
+| Ask AI job rule | For a batch job |
 |---|---|
 | Each update names its job and an increasing sequence; older or duplicate updates are discarded | Same |
-| Each update carries the whole preview so far | Each update carries the whole state so far: items done, failed and waiting, and the provider's status |
-| The final answer arrives whole and replaces the preview | The final state names every item's outcome and the result's bigfile |
+| An update carries the job's state and no partial answer | Each update carries the whole state so far: items done, failed and waiting, and the provider's status |
+| The final answer arrives whole | The final state names every item's outcome and the result's bigfile |
 | On reconnect, the latest state comes without a resubmit | Same: the caller asks for the job by name |
 | A second user cannot read or subscribe to the job | Only the caller who started the job can read it |
 | An unfinished job with no surviving worker after a restart is interrupted | The work runs at the provider, so a restart resumes polling. A job is interrupted only when its provider batch can no longer be found |

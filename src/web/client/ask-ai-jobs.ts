@@ -65,7 +65,7 @@ export async function followAskAIJobs(post: AskAIPost, signal: AbortSignal,
             if (reply.job) {
               receive([reply.job]);
               id = reply.job.id;
-              if (reply.job.state !== "accepted" && reply.job.state !== "progress") return;
+              if (reply.job.state !== "accepted") return;
               if (!active) {
                 active = true;
                 // The runner bounds the turn to 90 seconds. Stop polling if a

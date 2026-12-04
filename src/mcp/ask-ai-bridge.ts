@@ -1,6 +1,6 @@
 // The runtime's end of the runner's Ask AI bridge, for a runtime with no
 // channel of its own: the runner's prompts become native turns, and the turn's
-// previews and answer go back. The launcher's Codex and OpenCode starts
+// whole answer goes back. The launcher's Codex and OpenCode starts
 // serve it.
 import { once } from "node:events";
 import { createConnection, type Socket } from "node:net";
@@ -78,33 +78,13 @@ export class AskAIBridge {
           continue;
         }
         pending = id;
-        let latest = "";
-        let delivered = "";
-        let timer: Timer | undefined;
         const end = (kind: "answer" | "failed", text: string) => {
           if (pending !== id) return;
-          clearTimeout(timer);
           pending = undefined;
           this.#emit({ kind, id, text: boundedText(text) });
         };
         void controls.deliver({
           id,
-          preview: value => {
-            if (pending !== id || !value || value === latest) return;
-            latest = value;
-            if (!delivered) {
-              delivered = latest;
-              this.#emit({ kind: "progress", id, text: latest });
-              return;
-            }
-            timer ??= setTimeout(() => {
-              timer = undefined;
-              if (pending === id && delivered !== latest) {
-                delivered = latest;
-                this.#emit({ kind: "progress", id, text: latest });
-              }
-            }, 120);
-          },
           answer: text => end("answer", text),
           fail: text => end("failed", text),
         }, text).catch(() => end("failed", unknownDelivery));

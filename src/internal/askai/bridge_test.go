@@ -57,7 +57,7 @@ func answerOne(t *testing.T, s *Session, channel net.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	result := make(chan Result, 1)
-	go func() { result <- s.deliver(ctx, Request{Prompt: "q"}, nil) }()
+	go func() { result <- s.deliver(ctx, Request{Prompt: "q"}) }()
 	var req packet
 	if err := json.NewDecoder(channel).Decode(&req); err != nil || req.Kind != "prompt" {
 		t.Fatalf("the channel got no prompt: %+v, %v", req, err)

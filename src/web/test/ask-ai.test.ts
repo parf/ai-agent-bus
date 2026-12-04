@@ -359,12 +359,21 @@ test("the face forwards only runtime IDs on starts and trusts only valid runtime
   expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual(runnerReply);
 });
 
-test("the Web Face serves numbered job updates and audit as the authenticated owner, without the runner's preview", async () => {
-  // Q452: the panel shows the whole answer only, so the runner's preview never reaches the browser.
-  const latest = { ...acceptedJob, sequence: 4, state: "progress" };
-  const sentByRunner = { ...latest, preview: "The complete preview." };
-  watchFrames = [{ state: "job", job: sentByRunner }];
-  history = [sentByRunner];
+// RD220: a job carries no partial text. A runner that still sends the retired state or field is refused whole.
+test("the Web Face refuses a job in the retired progress state or with a preview", async () => {
+  for (const retired of [{ ...acceptedJob, sequence: 4, state: "progress" }, { ...acceptedJob, sequence: 4, preview: "partial text" }]) {
+    history = [retired as AskAIJob];
+    expect(await (await request("/ask-ai", ALICE, { action: "jobs" })).json()).toEqual({ state: "failed", message: "The user-account runner returned invalid Ask AI history." });
+    runnerReply = { state: "job", job: retired as AskAIJob };
+    const reply = await (await request("/ask-ai", ALICE, { action: "prompt", job_id: jobID, prompt: "Explain this page" })).json();
+    expect(reply).toEqual({ state: "unconfirmed", message: "The user-account runner returned an invalid Ask AI job." });
+  }
+});
+
+test("the Web Face serves numbered job updates and audit as the authenticated owner", async () => {
+  const latest = { ...acceptedJob, sequence: 4 };
+  watchFrames = [{ state: "job", job: latest }];
+  history = [latest];
   const response = await request("/ask-ai", ALICE, { action: "watch-job" });
   expect(response.headers.get("content-type")).toContain("application/x-ndjson");
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -391,7 +400,7 @@ test("the runner's admission must name the exact submitted job", async () => {
   expect(await r.json()).toMatchObject({ state: "unconfirmed", message: expect.stringContaining("invalid Ask AI job") });
 });
 
-test("a stalled Ask AI subscription fetches no backlog and another viewer still gets progress", async () => {
+test("a stalled Ask AI subscription fetches no backlog and another viewer still gets updates", async () => {
   watchFrames = [{ state: "job", job: acceptedJob }];
   const stalled = await request("/ask-ai", ALICE, { action: "watch-job" });
   const slow = stalled.body!.getReader();
@@ -403,7 +412,7 @@ test("a stalled Ask AI subscription fetches no backlog and another viewer still 
     await Bun.sleep(30);
     expect(sent.length, "a stalled browser must not queue Ask AI updates").toBe(1);
 
-    const latest = { ...acceptedJob, sequence: 6, state: "progress" };
+    const latest = { ...acceptedJob, sequence: 6 };
     watchFrames = [{ state: "job", job: latest }];
     const active = await request("/ask-ai", ALICE, { action: "watch-job" });
     const fast = active.body!.pipeThrough(new TextDecoderStream()).getReader();

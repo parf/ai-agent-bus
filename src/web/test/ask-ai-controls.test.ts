@@ -60,11 +60,10 @@ test("the thread runs oldest first, shows Working until the answer, and marks wh
     { who: "", text: "New session" },
     { who: "You", text: "third" }, { who: "Ask AI", text: "Working…" },
   ]);
-  // Q452: a preview renders nothing, working or interrupted; only the whole answer is shown.
-  const previewed = (state: string, message?: string) => ({ ...job("s1", "q", state, message), preview: "so far" });
-  expect(askAIThread([previewed("progress")]).at(-1)).toEqual({ who: "Ask AI", text: "Working…", at: undefined });
-  expect(askAIThread([previewed("interrupted", "Interrupted.")]).at(-1)).toEqual({ who: "Ask AI", text: "Interrupted.", at: undefined });
-  expect(askAIThread([previewed("answer", "the whole answer")]).at(-1)).toEqual({ who: "Ask AI", text: "the whole answer", at: undefined });
+  // Q452: only an accepted job is being worked on; an ended one shows its message and nothing else.
+  expect(askAIThread([job("s1", "q", "accepted")]).at(-1)).toEqual({ who: "Ask AI", text: "Working…", at: undefined });
+  expect(askAIThread([job("s1", "q", "interrupted", "Interrupted.")]).at(-1)).toEqual({ who: "Ask AI", text: "Interrupted.", at: undefined });
+  expect(askAIThread([job("s1", "q", "answer", "the whole answer")]).at(-1)).toEqual({ who: "Ask AI", text: "the whole answer", at: undefined });
 });
 
 test("a live update follows the newest message only from the bottom of the thread", () => {

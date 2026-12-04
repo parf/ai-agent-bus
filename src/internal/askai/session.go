@@ -42,7 +42,6 @@ type turn struct {
 	id       string
 	answer   chan Result
 	finished bool
-	preview  func(string)
 }
 
 type packet struct {
@@ -53,14 +52,13 @@ type packet struct {
 }
 
 type Runtime struct {
-	// Name is empty for the original Claude channel, which reads its own
-	// transcript. Native adapters stream events over the same bridge.
+	// Name is empty for the original Claude channel. Native adapters answer
+	// over the same bridge.
 	Name string
 	// Stop ends the runtime; an error means it may still be running.
 	Stop     func() error
 	Attached func(context.Context) bool
 	Compact  func(context.Context) error
-	Preview  func(string) func(context.Context, func(string))
 	// Accept returns the bridge's next connection, already checked as the
 	// person's own, and fails once the bridge is closed. Nil: one connection.
 	Accept func() (net.Conn, error)
@@ -209,22 +207,16 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 				s.outage = 0
 			}
 			s.mu.Unlock()
-		case Answer, Progress, Failed:
+		case Answer, Failed:
 			if msg.Kind != Answer && s.runtime.Name == "" {
 				return
 			}
 			s.mu.Lock()
 			if current := s.turn; current != nil && msg.ID == current.id && msg.Text != "" && !current.finished {
-				if msg.Kind == Progress {
-					if current.preview != nil {
-						current.preview(limitPreview(msg.Text))
-					}
-				} else {
-					current.finished = true
-					select {
-					case current.answer <- Result{State: msg.Kind, Message: limitPreview(msg.Text)}:
-					default:
-					}
+				current.finished = true
+				select {
+				case current.answer <- Result{State: msg.Kind, Message: limitMessage(msg.Text)}:
+				default:
 				}
 			}
 			s.mu.Unlock()
@@ -251,7 +243,13 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 			s.mu.Unlock()
 		default:
 			// An unknown packet ends the read. That includes the retired
-			// "propose": Ask AI builds no proposals (RD222).
+			// "propose": Ask AI builds no proposals (RD222). And the retired
+			// "progress": a turn sends its whole answer only (RD220). It ends
+			// the session too: a launcher that speaks a retired form is not
+			// taken back on a reconnect.
+			s.mu.Lock()
+			s.refused = true
+			s.mu.Unlock()
 			return
 		}
 	}
@@ -278,7 +276,7 @@ func (s *Session) writeTo(conn net.Conn, deadline time.Time, p packet) error {
 
 // deliver waits for the reply from the same channel and prompt. A write to
 // the bridge alone does not establish delivery.
-func (s *Session) deliver(ctx context.Context, req Request, preview func(string)) Result {
+func (s *Session) deliver(ctx context.Context, req Request) Result {
 	if s.state() != Ready {
 		return Failure("The question was not delivered. The Ask AI session is not ready.")
 	}
@@ -287,7 +285,7 @@ func (s *Session) deliver(ctx context.Context, req Request, preview func(string)
 		s.mu.Unlock()
 		return Failure("The question was not delivered. The Ask AI session is answering another question.")
 	}
-	current := &turn{id: rand.Text(), answer: make(chan Result, 1), preview: preview}
+	current := &turn{id: rand.Text(), answer: make(chan Result, 1)}
 	s.turn = current
 	s.mu.Unlock()
 	defer func() {
@@ -299,26 +297,10 @@ func (s *Session) deliver(ctx context.Context, req Request, preview func(string)
 	if ctx.Err() != nil {
 		return Failure("The question could not be delivered to the Ask AI session.")
 	}
-	var followPreview func(context.Context, func(string))
-	if s.runtime.Preview != nil {
-		followPreview = s.runtime.Preview(current.id)
-	}
 	conn, gone := s.current()
 	if s.writeTo(conn, deadline, packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
 		_ = conn.Close()
 		return Failure("The question could not be delivered to the Ask AI session.")
-	}
-	if followPreview != nil {
-		follow, stop := context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			followPreview(follow, preview)
-		}()
-		defer func() {
-			stop()
-			<-done
-		}()
 	}
 	select {
 	case answer := <-current.answer:

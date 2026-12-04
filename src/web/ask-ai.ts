@@ -10,7 +10,8 @@ const jobStates = new Set(["disabled", "job", "failed"]);
 const historyStates = new Set(["disabled", "jobs", "failed"]);
 const watchStates = new Set([...jobStates, "watching"]);
 const jobID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const publicJobStates = new Set(["accepted", "progress", "answer", "failed", "interrupted"]);
+// A job is accepted until its whole answer, a failure or an interruption (RD220).
+const publicJobStates = new Set(["accepted", "answer", "failed", "interrupted"]);
 
 export type AskAIJob = {
   id: string;
@@ -111,7 +112,7 @@ function watchJobs(ctx: Ctx, id: string): Response {
       controller.enqueue(encoder.encode(JSON.stringify(reply) + "\n"));
       // Idle and terminal jobs require no subscription. An unattended
       // tab must not keep its sign-in alive by polling a finished job.
-      if (empty || (latest && latest.state !== "accepted" && latest.state !== "progress") ||
+      if (empty || (latest && latest.state !== "accepted") ||
           reply.state === "failed" || reply.state === "disabled") controller.close();
     },
     cancel() { controllerAbort.abort(); },
@@ -128,6 +129,8 @@ function decodeJob(value: unknown, owner: string): AskAIJob | undefined {
       typeof row.state !== "string" || !publicJobStates.has(row.state) ||
       typeof row.started !== "number" || !Number.isSafeInteger(row.started) || row.started < 1 ||
       typeof row.sequence !== "number" || !Number.isSafeInteger(row.sequence) || row.sequence < 1) return;
+  // The retired preview is refused with its job, not read around.
+  if ("preview" in row) return;
   if (row.message !== undefined && (typeof row.message !== "string" || row.message.length > 16_000)) return;
   return {
     id: row.id, owner, session: row.session, question: row.question, state: row.state,

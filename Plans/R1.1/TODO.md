@@ -47,7 +47,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 - ☐ BAT1 Batch AI operations: [plan](batch.md#batch-ai-operations), owner 2026-12-02; waits on [Q427–Q431](QUESTIONS.md#batch-ai-operations).
   - Acceptance, against a fixture provider with no paid call:
     - A job over N items gets its name at once and submits exactly one fixture batch. The fixture returns the results shuffled, and the final result still lists every item in the caller's order.
-    - Updates follow [Ask AI job progress](streaming.md#ask-ai-job-progress): each names the job with an increasing sequence and carries the whole state. A reconnect gets the latest state without a second submit. A second user cannot read the job.
+    - Updates follow [Ask AI jobs](streaming.md#ask-ai-jobs): each names the job with an increasing sequence and carries the whole state. A reconnect gets the latest state without a second submit. A second user cannot read the job.
     - Restarting the agent while the fixture batch runs resumes polling it: the fixture still counts one submit.
     - The fixture expires the batch with part done. The final state lists the done items' results and names the unfinished ones, and nothing is resubmitted.
     - A job over the configured cap is refused before any provider call: the fixture counts none.
@@ -79,9 +79,9 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 - ☐ T-83 Rebuild the Ask AI panel as a Q&A chat thread (owner, 2026-12-03). The runner stays the transport and keeps the durable questions (`#ab-dir`, 2026-12-03).
   - ✅ Slice 1: one thread with the question box under it, help as the first message, **(i)**, the `a` key, Start again only after a failure, Ctrl or Cmd+Enter. [Verified](DONE.md#ask-ai)
-  - ☐ Whole answers only, with the preview stream removed ([Q452](QUESTIONS.md#Q452), RD220).
+  - ✅ Whole answers only, with the preview stream removed ([Q452](QUESTIONS.md#Q452), RD220).
     - ✅ Slice A: the Web Face panel shows only the whole answer and drops the runner's preview. [Verified](DONE.md#ask-ai)
-    - ☐ Slice B: the runner and the launchers stop producing previews.
+    - ✅ Slice B: the runner and the launchers produce no preview and no progress; the retired state, field and packet are refused. [Verified](DONE.md#ask-ai)
   - ☐ The thread keeps 20 questions in the runner's journal.
   - ✅ The proposal card, the runner's proposal store and the session's `propose` tool are removed, per [Q450](QUESTIONS.md#Q450). [Verified](DONE.md#ask-ai)
   - ✅ Answers render as markdown from elements and text nodes; face-relative links and `http` and `https` addresses are clickable, an outside one in a new tab with its host shown, and quotes render (T-84, RD230, [Q454](QUESTIONS.md#Q454)).
@@ -111,11 +111,11 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - Home: [Web Face chat](ai-setup.md#web-face-chat), [the backing session](ai-setup.md#the-backing-session).
   - Depends: [T-33's Markdown workflow](../../AI-SETUP.md#how-to-start) and the [MDHouse integration read](ai-setup.md#mdhouse-pattern).
   - ☐ T-73 Extend T-34 with the Ask AI panel, page context, session confinement and Web Face confirmation. Follow the [authority plan](ai-setup.md#authority-and-confirmation).
-  - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, job progress, confirmation and runtime adapters.
-  - S2.1 acceptance exercises the [whole-preview contract](streaming.md#ask-ai-job-progress) with the Claude transcript reader, durable owner-only jobs and reconnect without resubmission.
+  - [Build slices](ai-setup.md#build-slices) stage the shared session, confinement, Linux activation, jobs, confirmation and runtime adapters.
+  - S2.1 acceptance exercises the [whole-answer job contract](streaming.md#ask-ai-jobs) with durable owner-only jobs and reconnect without resubmission.
   - S3.1 verifies dedicated panel and terminal proposals, one-click approval, one mutation per proposal and a real daemon refusal under the visitor's credential. The [authority checks](ai-setup.md#acceptance) include replay, cross-user and stale approval mutants.
   - S3.2 is superseded by RD222 ([Q450](QUESTIONS.md#Q450)): there are no proposals to draw from the list. The earlier plan: After AM3, [Ask AI uses the admin MCP](admin-mcp.md#ask-ai-uses-it). AM1a's shared capability list is the sole source of proposal actions. Proposals draw only from capabilities `aiOffered` (Go `Capability.AIOffered`, TS `aiOffered`): a Web-Face-only one, such as reading the host's files, is never proposed, even though the Web Face executes proposals. Use the acceptance and mutants in the [Ask AI (T-73 S3.2) row](admin-mcp.md#acceptance).
-  - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-preview contract](streaming.md#ask-ai-job-progress) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
+  - S4 qualifies the detected Linux CLI, binds each native delivery to the attached terminal, and runs Codex and OpenCode through the same [whole-answer job contract](streaming.md#ask-ai-jobs) and [proposal confirmation](ai-setup.md#authority-and-confirmation). The confined fixtures check native tool policy, session attribution and refusal of an unqualified build.
   - V1 requires the [network egress build part](ai-setup.md#network-egress).
   - [Acceptance and mutants](ai-setup.md#acceptance) cover the shared session, actual delivery, setup flow and authority boundary.
   - S5 macOS unconfined Ask AI, CLI only, is superseded by T-78: slice 5 removed the dedicated-profile start this acceptance targets. The [session plan](ai-setup.md#s5-macos-session) is history.
