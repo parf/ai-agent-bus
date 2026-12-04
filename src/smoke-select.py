@@ -39,6 +39,31 @@ def changed(root):
         return None
 
 
+def smoke_functions(root):
+    return {name for script in ('src/smoke.sh', 'src/agents/smoke.sh')
+            for name in re.findall(r'^(\w+)\(\) *\{', (root/script).read_text(), re.M)}
+
+
+def use_owned_sets(root, config, paths, levels):
+    # Reverse dependencies may need their fast checks. A normal set can only
+    # replace a missing fast allowlist when its own paths actually changed.
+    owned = [name for name, row in config['checks'].items()
+             if any(path.startswith(tuple(row.get('paths', ()))) for path in paths)]
+    needs_set = [name for name in owned if not config['fast'].get(name)]
+    normal = smoke_functions(root) if needs_set else set()
+    release_only = []
+    for name in owned:
+        if config['fast'].get(name):
+            levels[name] = 'fast'
+        elif name not in normal:
+            raise ValueError(f'{name}: mapped check has no fast or normal set')
+        elif name in config.get('release', {}):
+            release_only.append(name)
+        else:
+            levels[name] = 'normal'
+    return release_only
+
+
 def plan(root, mode, targets='', paths=None):
     config = json.loads((root/'src/smoke-map.json').read_text())
     paths = changed(root) if paths is None else paths
@@ -115,6 +140,7 @@ def plan(root, mode, targets='', paths=None):
     for check in levels:
         if levels[check] == 'fast' and check not in config['fast']:
             levels[check] = 'skip'
+    release_only = use_owned_sets(root, config, paths, levels) if mode == 'fast' and not targets and paths else []
     # Stateful core sections share fixture prerequisites; retain those at fast.
     if any(level in ('normal','slow') for check,level in levels.items() if check.startswith('core_')):
         for check in levels:
@@ -125,7 +151,8 @@ def plan(root, mode, targets='', paths=None):
         for check in config.get('release', {}):
             if levels[check] != 'skip':
                 levels[check] = 'fast' if check in config['fast'] else 'skip'
-    return {'action': 'checks', 'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels, 'agents_only': agents_only}
+    return {'action': 'checks', 'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels,
+            'agents_only': agents_only, 'release_only': release_only}
 
 
 if __name__ == '__main__':
@@ -155,3 +182,5 @@ if __name__ == '__main__':
         print(f"  {letter}: {level if args.mode != 'fast' or letter in result['reasons'] else 'not selected'} — {result['reasons'].get(letter,'unchanged')}")
     for name, level in result['checks'].items():
         if level != 'skip': print(f'  check {name}: {level}')
+    for name in result.get('release_only', ()):
+        print(f'  release-only: {name}')

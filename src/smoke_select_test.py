@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('select_checks', Path(__file__).with_name('smoke-select.py'))
 selector = importlib.util.module_from_spec(spec)
@@ -159,7 +160,7 @@ class Selection(unittest.TestCase):
         # Owner, 2026-11-06: "no release bundles until the release".
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
         self.assertEqual(set(config['release']), {'go_release', 'container_image', 'distro_install', 'install_md'})
-        self.assertEqual(set(config['release']) & set(config['fast']), {'container_image'})
+        self.assertEqual(set(config['release']) & set(config['fast']), {'container_image', 'distro_install'})
         paths = ['install.sh', 'src/acceptance/distro/in-container.sh', 'src/cmd/agent-bus-setup/upgrade.go',
                  'src/build.sh', 'src/package.sh', 'src/container/Containerfile', 'src/smoke.sh',
                  'src/INSTALL.md', 'src/acceptance/install_md_test.py', 'src/git-install.sh']
@@ -167,8 +168,10 @@ class Selection(unittest.TestCase):
         plans += [('', mode + ':' + t, self.plan([], mode, t)) for mode in ('fast', 'normal', 'slow') for t in selector.ALL]
         for path, mode, p in plans:
             with self.subTest(path=path, mode=mode):
-                self.assertEqual({p['checks'][n] for n in ('go_release', 'distro_install', 'install_md')}, {'skip'})
+                self.assertEqual({p['checks'][n] for n in ('go_release', 'install_md')}, {'skip'})
+                self.assertIn(p['checks']['distro_install'], ('skip', 'fast'))
                 self.assertIn(p['checks']['container_image'], ('skip', 'fast'))
+        self.assertEqual(self.plan(['src/acceptance/distro/run.sh'], 'fast')['checks']['distro_install'], 'fast')
         checks = self.plan([], 'slow', 'all')['checks']
         self.assertEqual({checks[n] for n in config['release']}, {'slow'})
 
@@ -275,6 +278,28 @@ class Selection(unittest.TestCase):
                 self.assertEqual(checks[other], 'skip')
         checks = self.plan([*paths, 'Plans/issues/2026-12/2026-12-04.md'], 'fast')['checks']
         self.assertEqual([checks[name] for name in names], ['fast', 'fast'])
+
+    def test_each_path_scoped_check_selects_work_for_an_owned_path(self):
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        for name, row in config['checks'].items():
+            if not row.get('paths'):
+                continue
+            path = row['paths'][0]
+            if path.endswith('/'):
+                path += 'changed-file'
+            with self.subTest(check=name, path=path):
+                self.assertNotEqual(self.plan([path], 'fast')['checks'][name], 'skip')
+
+    def test_a_python_client_change_promotes_only_its_own_check(self):
+        checks = self.plan(['src/clients/python/tests/test_transport.py'], 'fast')['checks']
+        self.assertEqual({name for name, level in checks.items() if level == 'normal'}, {'client_python'})
+        self.assertEqual(checks['client_php'], 'skip')
+        self.assertEqual(checks['mcp_rpc'], 'fast')
+
+    def test_a_mapped_check_without_any_executable_set_is_named(self):
+        with patch.object(selector, 'smoke_functions', return_value=set()):
+            with self.assertRaisesRegex(ValueError, 'client_python: mapped check has no fast or normal set'):
+                self.plan(['src/clients/python/tests/test_transport.py'], 'fast')
 
     def test_docs_and_empty_driver_do_no_shard_work(self):
         (ROOT/'tmp').mkdir(exist_ok=True)

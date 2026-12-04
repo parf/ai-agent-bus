@@ -238,7 +238,11 @@ if [ -z "$SHARD" ]; then
     echo "QUARANTINED $(wc -l <"$SMOKE_QUARANTINE") checks, skipped until their J lands: $(awk -F '\t' '{ printf "%s%s / %s (%s)", (NR > 1 ? ", " : ""), $1, $2, $3 }' "$SMOKE_QUARANTINE")"
   fi
   if [ "$MODE" = fast ]; then
-    awk '$1 > 15000 { print "FAST OVER 15s: " $2 " " $1/1000 "s (needs a narrower allowlist)" }' "$SMOKE_OUT"/*.wall
+    for name in "${SHARDS[@]}"; do
+      if [ "${LEVELS[$name]:-normal}" = fast ] && [ -f "$SMOKE_OUT/$name.wall" ]; then
+        awk '$1 > 15000 { print "FAST OVER 15s: " $2 " " $1/1000 "s (needs a narrower allowlist)" }' "$SMOKE_OUT/$name.wall"
+      fi
+    done
   fi
   echo; echo "passed $pass, failed $fail"
   [ "$fail" -eq 0 ]

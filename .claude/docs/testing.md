@@ -18,7 +18,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 
 - Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install) are selected only by `--slow all`.
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
-- Fast checks use explicit essential-operation allowlists in that map; they can overlap normal.
+- Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A fast candidate over 15 seconds fails with a report and must be narrowed, never given a bigger budget.
 - Normal retains its regression and security checks; slow-set moves require proving the same production mutant fails a faster normal check.
 - Documentation-only changes run `src/check-links.py` without a version bump or runtime gate. It checks links in changed Markdown and inbound links to moved or deleted paths and removed anchors.
