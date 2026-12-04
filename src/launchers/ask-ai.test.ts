@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -305,7 +306,7 @@ import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
 import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { CODEX_UNBOUND, askAIBound, askAIClientCommand, askAIClientEnv, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
+import { CODEX_UNBOUND, askAIBound, askAIClientCommand, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
 const question = "Q".repeat(26);
@@ -872,13 +873,45 @@ test("Ask AI's settings file carries the person's auto mode and exactly the flag
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Ask AI's client face runs as the person with the session's identity and push unset; the admin MCP takes the token from the environment, never a value", () => {
-  const client = { type: "stdio", command: "/usr/bin/env", args: ["-u", "AGENT_BUS_TOKEN", "-u", "AGENT_BUS_SESSION_FILE", "-u", "AGENT_BUS_NAME",
-    "-u", "AGENT_BUS_PUSH", "-u", "AGENT_BUS_ADMIN_TOKEN", "-u", "AGENT_BUS_CONTROL_TOKEN", "-u", "AGENT_BUS_CODEX_AUTH_TOKEN", "-u", "OPENCODE_SERVER_PASSWORD",
+test("Ask AI's client face runs as the person from an empty environment with only the allowed paths; the admin MCP takes the token from the environment, never a value", () => {
+  const env = { HOME: "/home/alice", PATH: "/usr/bin:/bin", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", AGENT_BUS_TOKEN: "t", OPENAI_API_KEY: "k" };
+  const client = { type: "stdio", command: "/usr/bin/env", args: ["-i", "HOME=/home/alice", "PATH=/usr/bin:/bin", "AGENT_BUS_ADDR=/run/user/1/agent-bus/user-alice.sock",
     "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
-  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
-  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
+  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false, env))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
+  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true, env))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
     "agent-bus-ask-ai-admin": { type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
+});
+
+test("no secret of the runtime's environment reaches the client face of any runtime, however the runtime passes its environment on", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "client-env-"));
+  try {
+    const dump = join(dir, "face");
+    writeFileSync(dump, `#!/bin/sh\n/usr/bin/env > "$1"\n`, { mode: 0o755 });
+    const allowed = { HOME: dir, PATH: "/usr/bin:/bin", USER: "alice", LOGNAME: "alice", LANG: "C.UTF-8", TMPDIR: dir, XDG_RUNTIME_DIR: "/run/user/1",
+      AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock" };
+    const canaries = { OPENAI_API_KEY: "canary-1", ANTHROPIC_API_KEY: "canary-2", CLAUDE_CODE_MESSAGING_TOKEN: "canary-3", FOO_TOKEN: "canary-4",
+      AGENT_BUS_TOKEN: "canary-5", AGENT_BUS_ADMIN_TOKEN: "canary-6", AGENT_BUS_SESSION_FILE: "canary-7", OPENCODE_SERVER_PASSWORD: "canary-8",
+      AGENT_BUS_CODEX_AUTH_TOKEN: "canary-9", AGENT_BUS_PUSH: "on", OPENCODE_CONFIG_CONTENT: '{"canary":10}', CLAUDE_CODE_SESSION_ID: "canary-11" };
+    const parent = { ...allowed, ...canaries };
+    const toml = codexFaceArgs(true, [dump], "/x", parent)[1]!;
+    const commands: Record<string, string[]> = {
+      claude: (({ command, args }) => [command, ...args])(JSON.parse(askAIClaudeMcpConfig([dump], false, parent)).mcpServers["agent-bus-ask-ai-client"]),
+      codex: [JSON.parse(toml.match(/command=("[^"]*")/)![1]!), ...JSON.parse(`[${toml.match(/args=\[(.*?)\],enabled/)![1]}]`)],
+      opencode: (opencodeFaceServers(true, [dump], "/x", false, parent)["agent-bus-ask-ai-client"] as { command: string[] }).command,
+    };
+    for (const [runtime, command] of Object.entries(commands)) {
+      const out = join(dir, `${runtime}.env`);
+      // The runtime hands its whole environment on: the worst case, as Claude and OpenCode do.
+      const r = spawnSync(command[0]!, [...command.slice(1), out], { env: parent, encoding: "utf8" });
+      expect(r.status, `${runtime}: ${r.stderr}`).toBe(0);
+      const got = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+      delete got.PWD; delete got.SHLVL; delete got._;
+      expect(got, runtime).toEqual({ ...allowed, AGENT_BUS_MCP_PERSON: "1" });
+      // Nothing that names a credential is taken, whatever its name's case.
+      for (const name of Object.keys(got)) expect(name, runtime).not.toMatch(/KEY|TOKEN|SECRET|PASSWORD/i);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("Ask AI fetches the person's token on the account socket with no session identity, and none on a refusal", () => {
@@ -998,20 +1031,16 @@ test("Codex's and OpenCode's Ask AI text works through the person's CLI and mess
 
 test("an Ask AI Codex or OpenCode session gets the client face as the person instead of a bus face of its own, and an ordinary one keeps it (J178)", () => {
   const face = ["/opt/ab/agent-bus", "mcp"], file = "/run/user/1/ab/session.json";
-  const where = { AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", XDG_RUNTIME_DIR: "/run/user/1" };
-  const client = askAIClientCommand(face);
-  expect(client).toEqual(["/usr/bin/env", "-u", "AGENT_BUS_TOKEN", "-u", "AGENT_BUS_SESSION_FILE", "-u", "AGENT_BUS_NAME", "-u", "AGENT_BUS_PUSH",
-    "-u", "AGENT_BUS_ADMIN_TOKEN", "-u", "AGENT_BUS_CONTROL_TOKEN", "-u", "AGENT_BUS_CODEX_AUTH_TOKEN", "-u", "OPENCODE_SERVER_PASSWORD", "AGENT_BUS_MCP_PERSON=1", ...face]);
-  // Only the socket's paths are named, never a token, and only those set.
-  expect(askAIClientEnv({ ...where, AGENT_BUS_TOKEN: "t", AGENT_BUS_ADMIN_TOKEN: "a", HOME: "/home/alice" })).toEqual(where);
-  expect(askAIClientEnv({ XDG_RUNTIME_DIR: "/run/user/1" })).toEqual({ XDG_RUNTIME_DIR: "/run/user/1" });
-  const [askFlag, askTable] = codexFaceArgs(true, face, file, where);
+  const env = { HOME: "/home/alice", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", XDG_RUNTIME_DIR: "/run/user/1", AGENT_BUS_TOKEN: "t", OPENAI_API_KEY: "k" };
+  const client = askAIClientCommand(face, env);
+  expect(client).toEqual(["/usr/bin/env", "-i", "HOME=/home/alice", "XDG_RUNTIME_DIR=/run/user/1", "AGENT_BUS_ADDR=/run/user/1/agent-bus/user-alice.sock", "AGENT_BUS_MCP_PERSON=1", ...face]);
+  const [askFlag, askTable] = codexFaceArgs(true, face, file, env);
   expect(askFlag).toBe("-c");
   expect(askTable).toBe(`mcp_servers.agent-bus-ask-ai-client={command="/usr/bin/env",args=[${client.slice(1).map(a => JSON.stringify(a)).join(",")}],` +
-    `env={AGENT_BUS_ADDR="/run/user/1/agent-bus/user-alice.sock",XDG_RUNTIME_DIR="/run/user/1"},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`);
+    `enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`);
   expect(askTable).not.toContain("session.json");
-  expect(opencodeFaceServers(true, face, file, false, where)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: where } });
-  expect(opencodeFaceServers(true, face, file, true, where)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: where, enabled: true } });
+  expect(opencodeFaceServers(true, face, file, false, env)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: {} } });
+  expect(opencodeFaceServers(true, face, file, true, env)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: {}, enabled: true } });
   const [flag, table] = codexFaceArgs(false, face, file);
   expect(flag).toBe("-c");
   expect(table).toStartWith('mcp_servers.agent-bus={command="/opt/ab/agent-bus",args=["mcp"],env={AGENT_BUS_SESSION_FILE="/run/user/1/ab/session.json"},enabled=true,');

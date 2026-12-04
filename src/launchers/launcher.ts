@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, askAIClientEnv, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -215,8 +215,8 @@ ${COPYRIGHT}`);
   // An Ask AI Codex or OpenCode session acts as the person: it registers no agent, takes no token and
   // gets no bus identity, on a start, a resume or a rename alike (J178).
   const asPerson = !!askAI && runtime !== "claude";
-  // Where the client face finds the account's socket, read before the bus environment is cleared below.
-  const askClient = askAIClientEnv(process.env);
+  // What the client face may take of this environment, read before the bus environment is cleared below.
+  const askClient = { ...process.env };
   const cleanEnv = { ...process.env };
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
@@ -533,7 +533,7 @@ ${COPYRIGHT}`);
       catch (error) { warn(`Ask AI starts without its settings file: ${(error as Error).message}`); }
     }
     const askRules = askAI ? [...askSettings, "--disallowedTools", askAIClaudeDenied().join(","),
-      "--mcp-config", askAIClaudeMcpConfig(compiled ? [face, "mcp"] : [process.execPath, face], !!adminToken)] : [];
+      "--mcp-config", askAIClaudeMcpConfig(compiled ? [face, "mcp"] : [process.execPath, face], !!adminToken, askClient)] : [];
     runtimeArgs =["--allowedTools", tools.join(","), ...askRules, "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
       const forwarded: string[] = [];
