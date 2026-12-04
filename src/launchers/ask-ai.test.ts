@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_DENIED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -266,8 +266,10 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(settings).toBe(join(dir, "ask", "state", "agent-bus", "ask-ai", "settings.json"));
     expect(readFileSync(settings, "utf8")).toBe(askAIClaudeSettings());
     expect(statSync(settings).mode & 0o777).toBe(0o600);
-    // The scratch bus gives no token without one, so no admin MCP is attached and none is inherited.
-    expect(args).not.toContain("--mcp-config");
+    // The client face as the person always; the scratch bus gives no token, so no admin MCP is attached and none is inherited.
+    const servers = JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers;
+    expect(Object.keys(servers)).toEqual([ASK_AI_CLIENT_SERVER]);
+    expect(servers[ASK_AI_CLIENT_SERVER].args).toContain("AGENT_BUS_MCP_PERSON=1");
     // The runner's checked CLI leads the session's PATH, for the instructions' person form.
     expect(env.PATH).toStartWith("/srv/ab/src:");
     expect(env.AGENT_BUS_ADMIN_TOKEN).toBeUndefined();
@@ -642,6 +644,8 @@ test("Ask AI allows exactly the safe admin tools and the person's listed verbs, 
   expect(askAIClaudeAllowed()).toEqual([
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
+    ...["ab_ls", "ab_lock", "ab_lock_holders", "ab_lock_extend", "ab_kv_get", "ab_kv_set", "ab_kv_inc", "ab_bigfile_ls", "ab_schedule_list", "ab_schedule_get"]
+      .map(t => "mcp__agent-bus-ask-ai-client__" + t),
     ...CLI.map(v => `Bash(${PERSON} ${v}:*)`),
   ]);
   expect(askAIAdminAllowed).toContain("record_list");
@@ -667,6 +671,11 @@ test("Ask AI denies every destructive admin tool, issuing a token, and the destr
     // Claude matches a deny past the env wrapper: the bare form denies the stripped one too.
     expect(denied).toContain(`Bash(agent-bus ${v}:*)`);
     expect(ASK_AI_CLI_ALLOWED).not.toContain(v);
+  }
+  // The client face's refused tools, messages first (Q457), denied by name as well as unserved.
+  for (const t of ["ab_send", "ab_call", "ab_reply", "ab_schedule_add", "ab_kv_delete", "ab_bigfile_rm"]) {
+    expect(denied).toContain("mcp__agent-bus-ask-ai-client__" + t);
+    expect(allowed).not.toContain("mcp__agent-bus-ask-ai-client__" + t);
   }
   // No blanket deny: it would refuse every stripped verb as well.
   expect(denied).not.toContain("Bash(agent-bus:*)");
@@ -695,9 +704,12 @@ test("Ask AI's settings file carries the person's auto mode and exactly the flag
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Ask AI's admin MCP has its own name and takes the person's token from the environment, never a value", () => {
-  expect(JSON.parse(askAIClaudeAdminConfig())).toEqual({ mcpServers: { "agent-bus-ask-ai-admin": {
-    type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
+test("Ask AI's client face runs as the person with the session's identity and push unset; the admin MCP takes the token from the environment, never a value", () => {
+  const client = { type: "stdio", command: "/usr/bin/env", args: ["-u", "AGENT_BUS_TOKEN", "-u", "AGENT_BUS_SESSION_FILE", "-u", "AGENT_BUS_NAME",
+    "-u", "AGENT_BUS_PUSH", "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
+  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
+  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
+    "agent-bus-ask-ai-admin": { type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
 });
 
 test("Ask AI fetches the person's token on the account socket with no session identity, and none on a refusal", () => {

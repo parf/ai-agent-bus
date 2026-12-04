@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { ASK_AI_ADMIN_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { PERSON_ENV, PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 import { aiOffered, capabilities } from "../web/capability-list.ts";
 import { CLAUDE_TOOL_PREFIX } from "../mcp/tool-access.ts";
 
@@ -144,6 +145,8 @@ export const ASK_AI_CLI_DENIED = Object.entries(ASK_AI_CLI_EFFECTS).flatMap(([ve
 export const ASK_AI_CLI_GLOBAL = ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"];
 
 const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
+const claudeClient = (tool: string) => `mcp__${ASK_AI_CLIENT_SERVER}__${tool}`;
+const clientTools = (offered: boolean) => Object.keys(PERSON_TOOLS).filter(t => personOffers(t) === offered);
 const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
 // Claude matches a deny rule past an `env` wrapper, so the bare form denies
 // the command in either spelling. A bare `agent-bus` is never allowed, only
@@ -153,10 +156,10 @@ const anyCLI = (command: string) => `Bash(agent-bus ${command}:*)`;
 
 /** Claude's Ask AI rules, by flag: the channel, the safe admin tools and the listed verbs allowed; the destructive ones denied. */
 export function askAIClaudeAllowed(): string[] {
-  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
+  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...clientTools(true).map(claudeClient), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
-  return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL];
+  return [...askAIAdminDenied.map(claudeAdmin), ...clientTools(false).map(claudeClient), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL];
 }
 
 /** Claude's Ask AI permissions as a settings file: the person's own auto mode, with the flags' allow and deny lists. */
@@ -187,11 +190,23 @@ export function writeAskAISettings(stateHome: string): string {
   return file;
 }
 
-/** Claude's inline admin MCP: the header names the variable, which Claude expands; no file holds it. */
-export function askAIClaudeAdminConfig(): string {
-  return JSON.stringify({ mcpServers: { [ASK_AI_ADMIN_SERVER]: {
-    type: "http", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer \${${ASK_AI_ADMIN_TOKEN_ENV}}` },
-  } } });
+/** The client MCP's server name in an Ask AI session: the face as the person (mcp/person.ts). */
+export const ASK_AI_CLIENT_SERVER = "agent-bus-ask-ai-client";
+// The session's own identity, which the client face refuses beside its switch:
+// Claude passes its environment to an MCP server, and a config can only add.
+const ASK_AI_CLIENT_UNSET = ["AGENT_BUS_TOKEN", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_NAME", "AGENT_BUS_PUSH"];
+
+/**
+ * Claude's inline MCP servers: the client face as the person, on the account's
+ * socket with no session identity; and, given the person's token, the admin
+ * MCP, whose header names the variable Claude expands, so no file holds it.
+ */
+export function askAIClaudeMcpConfig(face: string[], admin: boolean): string {
+  const servers: Record<string, object> = {
+    [ASK_AI_CLIENT_SERVER]: { type: "stdio", command: "/usr/bin/env", args: [...ASK_AI_CLIENT_UNSET.flatMap(k => ["-u", k]), `${PERSON_ENV}=1`, ...face] },
+  };
+  if (admin) servers[ASK_AI_ADMIN_SERVER] = { type: "http", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer \${${ASK_AI_ADMIN_TOKEN_ENV}}` } };
+  return JSON.stringify({ mcpServers: servers });
 }
 
 /** Only Claude gets the admin MCP: Codex and OpenCode sessions still take bus delivery into the same thread. */

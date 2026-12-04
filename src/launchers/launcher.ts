@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeAdminConfig, writeAskAISettings } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, writeAskAISettings } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -512,7 +512,8 @@ ${COPYRIGHT}`);
       try { askSettings = ["--settings", writeAskAISettings(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"))]; }
       catch (error) { warn(`Ask AI starts without its settings file: ${(error as Error).message}`); }
     }
-    const askRules = askAI ? [...askSettings, "--disallowedTools", askAIClaudeDenied().join(","), ...(adminToken ? ["--mcp-config", askAIClaudeAdminConfig()] : [])] : [];
+    const askRules = askAI ? [...askSettings, "--disallowedTools", askAIClaudeDenied().join(","),
+      "--mcp-config", askAIClaudeMcpConfig(compiled ? [face, "mcp"] : [process.execPath, face], !!adminToken)] : [];
     runtimeArgs =["--allowedTools", tools.join(","), ...askRules, "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
       const forwarded: string[] = [];
