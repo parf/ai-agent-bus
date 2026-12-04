@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -157,6 +157,34 @@ export function askAIClaudeAllowed(): string[] {
 }
 export function askAIClaudeDenied(): string[] {
   return [...askAIAdminDenied.map(claudeAdmin), ...ASK_AI_CLI_DENIED.map(anyCLI), ...ASK_AI_CLI_GLOBAL];
+}
+
+/** Claude's Ask AI permissions as a settings file: the person's own auto mode, with the flags' allow and deny lists. */
+export function askAIClaudeSettings(): string {
+  return JSON.stringify({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() } }, null, 2) + "\n";
+}
+
+/**
+ * Writes the settings file under the launcher's own state directory, never in
+ * the person's Claude profile: a private directory this account owns, a
+ * 0600 temporary file synced and renamed over the last start's. Returns its path.
+ */
+export function writeAskAISettings(stateHome: string): string {
+  const dir = join(stateHome, "agent-bus", "ask-ai");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (!st.isDirectory() || st.uid !== process.getuid!() || (st.mode & 0o077) !== 0) throw new Error(`${dir} must be a private directory of this account`);
+  const file = join(dir, "settings.json"), temp = `${file}.${process.pid}.tmp`;
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    writeSync(fd, askAIClaudeSettings());
+    fsyncSync(fd);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  } finally { closeSync(fd); }
+  renameSync(temp, file);
+  return file;
 }
 
 /** Claude's inline admin MCP: the header names the variable, which Claude expands; no file holds it. */
