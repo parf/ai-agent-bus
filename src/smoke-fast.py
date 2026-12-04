@@ -44,6 +44,8 @@ def run(check):
         print(output, end='', flush=True)
         argv = command['argv']
         empty = ('bun' == argv[0] and not re.search(r'^\s*[1-9]\d* pass$',output,re.M)) or '[no tests to run]' in output or 'Ran 0 tests' in output
+        if argv[:2] == ['cargo', 'test'] and not re.search(r'^test result: ok\. [1-9]\d* passed;', output, re.M):
+            empty = True
         if code or empty:
             print('FAIL fast command '+check+' (nonzero exit or empty test selection)', flush=True)
             return 1

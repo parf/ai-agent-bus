@@ -744,6 +744,32 @@
         "cwd": "web"
       }
     ],
+    "client_rust": [
+      {
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "--manifest-path",
+          "clients/rust/Cargo.toml",
+          "--test",
+          "client",
+          "on_reply_gets_an_unclaimed_answer_exactly_once_and_answers_nothing",
+          "--",
+          "--exact"
+        ]
+      }
+    ],
+    "client_php": [
+      {
+        "argv": [
+          "bash",
+          "clients/check.sh",
+          "php-fast"
+        ]
+      }
+    ],
     "client_go": [
       {
         "argv": [

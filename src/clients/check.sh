@@ -32,6 +32,13 @@ case ${1:-} in
   rust)
     cargo test --locked --manifest-path "${AB_RUST_CLIENT_PATH:-$here/rust}/Cargo.toml"
     ;;
+  php-fast)
+    # Protocol tests start their own PHP-only socket fixtures.
+    export SASL_PATH=$work/empty-sasl
+    mkdir "$SASL_PATH"
+    AB_TEST_DIR=$work php -d log_errors=0 -d display_errors=stderr \
+      "$here/php/tests/run.php" --fast
+    ;;
   php)
     # The host's memcached extension initializes Cyrus SASL even for HTTP
     # tests. Its DIGEST-MD5 plugin logs at shutdown, outside PHP's logging.
@@ -54,5 +61,5 @@ case ${1:-} in
   go)
     (cd "${AB_GO_CLIENT_PATH:-$here/go}" && go vet ./... && go test -race ./...)
     ;;
-  *) echo 'usage: clients/check.sh python|rust|php|typescript|java|go|examples' >&2; exit 2 ;;
+  *) echo 'usage: clients/check.sh python|rust|php|php-fast|typescript|java|go|examples' >&2; exit 2 ;;
 esac

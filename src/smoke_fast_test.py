@@ -27,6 +27,18 @@ class Fast(unittest.TestCase):
             with patch.object(fast,'ROOT',root),contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(fast.run('missing'),1)
 
+    def test_cargo_must_run_an_allowlisted_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commands = {'fast': {'probe': [{'argv': ['cargo', 'test', '--test', 'client']}]}}
+            (root/'smoke-map.json').write_text(json.dumps(commands))
+            process = Mock(returncode=0)
+            for count, expected in [(0, 1), (1, 0)]:
+                with self.subTest(count=count):
+                    process.communicate.return_value = (f'test result: ok. {count} passed; 0 failed\n', None)
+                    with patch.object(fast, 'ROOT', root), patch.object(fast.subprocess, 'Popen', return_value=process), contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(fast.run('probe'), expected)
+
     def test_budget_is_shared_across_commands(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -11,7 +11,7 @@ use AgentBus\{Bus, Record, Message, SendOptions, ConsumeOptions, CallOptions, Se
     Answer, Done, TimedOut, Kind, How, Op, Secret, Refusal, NotFound, Forbidden, Busy, Exists, Invalid,
     Unauthenticated, IdentityMismatch, InvalidArgument, UncertainOutcome, Transport, LeaseExpired, DaemonTooNew, ProtocolError};
 
-$addr = getenv('AB_TEST_ADDR') ?: exit("run me through tests/daemon.sh\n");
+$addr = getenv('AB_TEST_ADDR');
 $owner = getenv('AB_TEST_OWNER');
 $ownerToken = getenv('AB_TEST_OWNER_TOKEN');
 $dir = getenv('AB_TEST_DIR');
@@ -140,6 +140,18 @@ function fake(string $sock, callable $script, int $max = 200, bool $identity = t
 function seen(string $sock): int { return (int) @file_get_contents("$sock.count"); }
 
 function unfake(int $pid): void { posix_kill($pid, SIGKILL); pcntl_waitpid($pid, $status); }
+
+if ($filter === '--fast') {
+    if (!$dir || !is_dir($dir)) {
+        fwrite(STDERR, "run me through clients/check.sh php-fast\n");
+        exit(2);
+    }
+    $filter = 'protocol rule and refusal kind';
+    section($filter, fn() => protocolRefusals($dir));
+    echo "passed $pass, failed $fail\n";
+    exit($fail === 0 && $pass > 0 ? 0 : 1);
+}
+if (!$addr) { exit("run me through tests/daemon.sh\n"); }
 
 section('test process logging', function () use ($dir) {
     // A private log is a backstop for the flag-removal mutant: it must never
@@ -835,7 +847,8 @@ section('the README example, run as written', function () use ($addr, $me) {
     rmdir($dir);
 });
 
-section('protocol rule and refusal kind', function () use ($dir) {
+function protocolRefusals(string $dir): void
+{
     $sock = "$dir/php-protocol.sock";
     /** A daemon that answers /identity with $identity and every other call with [$code, $body]. */
     $serve = fn(string $identity, int $code = 200, string $body = '{}') => fake($sock, function ($line) use ($identity, $code, $body) {
@@ -900,7 +913,9 @@ section('protocol rule and refusal kind', function () use ($dir) {
     $e = thrown(fn() => Bus::connect($sock, 't')->list());
     check('a 503 that names its kind keeps its words', $e instanceof Refusal && $e->kind() === 'unavailable' && $e->getMessage() === 'store down', $e ? $e->getMessage() : 'none');
     unfake($pid);
-});
+}
+
+section('protocol rule and refusal kind', fn() => protocolRefusals($dir));
 
 require __DIR__ . '/vectors.php';
 

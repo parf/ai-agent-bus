@@ -265,6 +265,17 @@ class Selection(unittest.TestCase):
         self.assertEqual(plan['checks']['web_ts'], 'fast')
         self.assertEqual(plan['checks']['agent_telegram'], 'skip')
 
+    def test_rust_and_php_client_only_diffs_select_their_fast_checks(self):
+        paths = ('src/clients/rust/tests/client.rs', 'src/clients/php/tests/replaced_reader.php')
+        names = ('client_rust', 'client_php')
+        for path, own, other in zip(paths, names, reversed(names)):
+            with self.subTest(path=path):
+                checks = self.plan([path], 'fast')['checks']
+                self.assertEqual(checks[own], 'fast')
+                self.assertEqual(checks[other], 'skip')
+        checks = self.plan([*paths, 'Plans/issues/2026-12/2026-12-04.md'], 'fast')['checks']
+        self.assertEqual([checks[name] for name in names], ['fast', 'fast'])
+
     def test_docs_and_empty_driver_do_no_shard_work(self):
         (ROOT/'tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as scratch:
