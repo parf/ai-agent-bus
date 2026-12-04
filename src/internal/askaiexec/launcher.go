@@ -209,7 +209,7 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 var beforeRecord = func(LauncherOptions) {}
 
 // ErrSessionRunning: the Ask AI tmux socket already has a live server.
-var ErrSessionRunning = errors.New("an Ask AI session is already running; Reset ends it")
+var ErrSessionRunning = errors.New("an Ask AI session is already running; Start again ends it")
 
 // serverWithin reports whether a server answers on the socket, waiting up to
 // wait for one that is shutting down to go.

@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIRuntime, askAIStart, askAITools, codexControls, opencodeControls } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIProposalCommand, askAIRuntime, askAIStart, codexControls, opencodeControls, ASK_AI_ADMIN_TOKEN_ENV, askAIAdminNoProxy, askAIAdminToken, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeAdminConfig } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { nativeProposalListener } from "../mcp/ask-ai-native-proposal.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
@@ -215,6 +215,16 @@ ${COPYRIGHT}`);
   // An outer Ask AI session's proposal endpoint and credential are its own; this launcher's Ask AI backend gets a fresh pair.
   delete cleanEnv.ASK_AI_PROPOSAL_URL;
   delete cleanEnv.ASK_AI_PROPOSAL_AUTH;
+  // Ask AI acts as the person: their own token, from the account socket,
+  // reaches Claude's admin MCP through Claude's own environment and nothing
+  // else's (an inherited one is gone above).
+  const admin = askAI ? askAIAdminToken(runtime, process.env, process.env.AGENT_BUS_ADDR) : {};
+  const adminToken = admin.token;
+  if (askAI && !adminToken) warn(`Ask AI has no admin MCP: ${admin.reason}`);
+  // The session's own `agent-bus`, for the instructions' person form: the
+  // runner's checked CLI ahead of the launch's fixed PATH.
+  const askCLI = askAI ? askAICLI(process.env) : undefined;
+  const askAIPath = askCLI ? { PATH: [dirname(askCLI), process.env.PATH].filter(Boolean).join(":") } : {};
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
     cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
@@ -515,8 +525,9 @@ ${COPYRIGHT}`);
     faceEnv.AGENT_BUS_MCP_ENTRY = face;
     if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir));
     ensureClaudePlugin(binary, cleanEnv);
-    const tools = askAI ? askAITools : allowedTools(Object.keys(descriptions));
-    runtimeArgs =["--allowedTools", tools.join(","), "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
+    const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
+    const askRules = askAI ? ["--disallowedTools", askAIClaudeDenied().join(","), ...(adminToken ? ["--mcp-config", askAIClaudeAdminConfig()] : [])] : [];
+    runtimeArgs =["--allowedTools", tools.join(","), ...askRules, "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
       const forwarded: string[] = [];
       for (let i = 0; i < runtimeArgs.length; i++) {
@@ -721,7 +732,7 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv }, () => name, async () => {
+  return await foreground([...binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv, ...(adminToken ? { [ASK_AI_ADMIN_TOKEN_ENV]: adminToken, ...askAIAdminNoProxy(cleanEnv) } : {}), ...askAIPath }, () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {

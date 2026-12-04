@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { askAIFace, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_DENIED, ASK_AI_CLI_READS, askAIAdminAllowed, askAIAdminDenied, askAIAdminListener, askAIAdminNoProxy, askAIAdminToken, askAIClaudeAdminConfig, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -195,7 +195,7 @@ if (args[0] === "plugin") {
   else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
   process.exit(0);
 }
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_") || k === "CLAUDE_CONFIG_DIR"));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_") || k === "CLAUDE_CONFIG_DIR" || k === "PATH"));
 writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args, env }));
 if (!process.env.TEST_START_CHANNEL) process.exit(0);
 const root = ${JSON.stringify(root)};
@@ -232,7 +232,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined) {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
-  if (bridge) env.AGENT_BUS_ASK_AI_BRIDGE = bridge;
+  if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus" });
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
@@ -259,7 +259,13 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(ready && JSON.parse(ready.value!)).toEqual({ kind: "ready" });
     const { args, env } = await ran;
     expect(args.slice(args.indexOf("--session-id"), args.indexOf("--session-id") + 2)).toEqual(["--session-id", session]);
-    expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAITools.join(","));
+    expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAIClaudeAllowed().join(","));
+    expect(args[args.indexOf("--disallowedTools") + 1]).toBe(askAIClaudeDenied().join(","));
+    // The scratch bus gives no token without one, so no admin MCP is attached and none is inherited.
+    expect(args).not.toContain("--mcp-config");
+    // The runner's checked CLI leads the session's PATH, for the instructions' person form.
+    expect(env.PATH).toStartWith("/srv/ab/src:");
+    expect(env.AGENT_BUS_ADMIN_TOKEN).toBeUndefined();
     expect(env.AGENT_BUS_ASK_AI_BRIDGE).toBe(bridge);
     expect(env.AGENT_BUS_TOKEN).not.toBe(callerToken);
     expect(env.AGENT_BUS_SESSION_ID).toBe(session);
@@ -282,6 +288,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
+import { ASK_AI_CHANNEL_INSTRUCTIONS, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_UNBOUND, askAIBound, askAILogin, askAIProposalCommand, codexControls, opencodeControls } from "./ask-ai.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
@@ -329,7 +336,8 @@ test("ab-codex answers a panel question from the turn its own connection started
     r.write({ kind: "prompt", id: question, text: "how?" });
     expect(await r.next()).toEqual({ kind: "progress", id: question, text: "the answer" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
-    expect(delivered).toEqual([["how?", question]]);
+    expect(delivered).toEqual([[askAITurnText("how?"), question]]);
+    expect(delivered[0]![0]).toStartWith("Ask AI instructions: You are the person's AgentBus assistant");
   } finally { await r.close(); }
 }, 20_000);
 
@@ -405,6 +413,7 @@ if (args[0] === "login") process.exit(process.env.TEST_LOGGED_OUT ? 1 : 0);
 if (args[0] === "app-server") {
   const config = args.filter((a, i) => args[i - 1] === "-c");
   writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
+    admin: config.some(c => c.includes("agent-bus-ask-ai-admin")) || !!process.env.AGENT_BUS_ADMIN_TOKEN,
     proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null,
     proposalUrl: process.env.ASK_AI_PROPOSAL_URL ?? null, noProxy: [process.env.NO_PROXY ?? null, process.env.no_proxy ?? null] }));
   const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
@@ -447,6 +456,7 @@ if (args[0] === "auth") { console.log(process.env.TEST_LOGGED_OUT ? "[]" : JSON.
 if (args[0] === "serve") {
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
   writeFileSync(dir + "/server.json", JSON.stringify({ askAI: config.mcp?.servers?.["ask-ai"] ?? null,
+    admin: JSON.stringify(config).includes("agent-bus-ask-ai-admin") || !!process.env.AGENT_BUS_ADMIN_TOKEN,
     proposal: !!process.env.ASK_AI_PROPOSAL_URL && !!process.env.ASK_AI_PROPOSAL_AUTH, bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null,
     proposalUrl: process.env.ASK_AI_PROPOSAL_URL ?? null, noProxy: [process.env.NO_PROXY ?? null, process.env.no_proxy ?? null] }));
   const session = { id: "ses_fromopencode", title: null, directory: process.cwd(), location: { directory: process.cwd() } };
@@ -536,8 +546,10 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       try {
         expect(await r.next()).toEqual({ kind: "ready", id });
         r.write({ kind: "prompt", id: question, text: "how?" });
-        expect(await r.next()).toEqual({ kind: "progress", id: question, text: "answer to: how?" });
-        expect(await r.next()).toEqual({ kind: "answer", id: question, text: "answer to: how?" });
+        // The fixture echoes the turn it got: the person-mode instructions, then the question.
+        const turn = "answer to: " + askAITurnText("how?");
+        expect(await r.next()).toEqual({ kind: "progress", id: question, text: turn });
+        expect(await r.next()).toEqual({ kind: "answer", id: question, text: turn });
       } finally { expect(await r.finish()).toBe(0); }
       // The proposal tool is configured, its credential by environment; the bridge itself stays with the launcher.
       const server = await r.server();
@@ -549,6 +561,8 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
         expect(server.askAI.command.at(-1)).toBe("ask-ai-proposal");
       }
       expect(server.proposal).toBe(true);
+      // No admin MCP and no person token for a runtime whose session still takes bus delivery.
+      expect(server.admin).toBe(false);
       expect(server.proposalUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
       expect(server.proposalUrl).not.toBe(stale.url);
       expect((await r.tui()).proposal).toBe(false);
@@ -608,4 +622,126 @@ test("a runtime session that never binds is refused with its own text, not left 
     setTimeout(() => { thread = "thread-late"; }, 150);
     expect(await askAIBound(() => thread, 5_000, CODEX_UNBOUND)).toBe("thread-late");
   } finally { listener.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Slice 5c: Ask AI acts as the person, through the admin MCP under its own
+// name; the safe tools and read verbs run unasked, the destructive ones are denied.
+const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
+// Destructive, or answering with a credential (an issued token, a registration's new bearer).
+const DESTRUCTIVE = ["record_register", "record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
+  "credential_issue", "credential_rotate", "group_register", "group_transfer", "mount_create", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
+
+test("Ask AI allows exactly the safe admin tools and the person's read verbs, by exact name and full prefix", () => {
+  expect(ASK_AI_CLI_READS).toEqual(["ls", "status", "help", "logs", "holders"]);
+  expect(askAIClaudeAllowed()).toEqual([
+    ...askAITools,
+    ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
+    ...["ls", "status", "help", "logs", "holders"].map(v => `Bash(${PERSON} ${v}:*)`),
+  ]);
+  expect(askAIAdminAllowed).toContain("record_list");
+  expect(askAIAdminAllowed).toContain("record_save");
+  // No bare prefix: every Bash rule is the full person form with one verb.
+  for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z]+:\\*\\)$`));
+});
+
+test("Ask AI denies every destructive admin tool and CLI verb, and the plain agent-bus", () => {
+  expect(askAIAdminDenied).toEqual(DESTRUCTIVE);
+  const allowed = askAIClaudeAllowed(), denied = askAIClaudeDenied();
+  for (const t of DESTRUCTIVE) {
+    expect(denied).toContain("mcp__agent-bus-ask-ai-admin__" + t);
+    expect(allowed).not.toContain("mcp__agent-bus-ask-ai-admin__" + t);
+    expect(askAIAdminAllowed).not.toContain(t);
+  }
+  for (const v of ["unregister", "stop", "manage", "token", "call", "enrol"]) {
+    expect(ASK_AI_CLI_DENIED).toContain(v);
+    expect(denied).toContain(`Bash(${PERSON} ${v}:*)`);
+    expect(ASK_AI_CLI_READS).not.toContain(v);
+  }
+  expect(denied).toContain("Bash(agent-bus:*)");
+});
+
+test("Ask AI's admin MCP has its own name and takes the person's token from the environment, never a value", () => {
+  expect(JSON.parse(askAIClaudeAdminConfig())).toEqual({ mcpServers: { "agent-bus-ask-ai-admin": {
+    type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
+});
+
+test("Ask AI fetches the person's token on the account socket with no session identity, and none on a refusal", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "token-"));
+  try {
+    // A stand-in agent-bus: it answers only `token`, only on the given socket, and only without a session identity.
+    writeFileSync(join(dir, "agent-bus"), `#!/bin/sh
+[ "$1" = token ] && [ "$AGENT_BUS_ADDR" = /run/acct.sock ] && [ -z "$AGENT_BUS_TOKEN$AGENT_BUS_SESSION_FILE$AGENT_BUS_NAME" ] || exit 1
+echo person-token
+`, { mode: 0o755 });
+    // Run by the runner's path under the launch's fixed PATH, which has no agent-bus of its own.
+    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus"), AGENT_BUS_TOKEN: "session", AGENT_BUS_SESSION_FILE: "/s", AGENT_BUS_NAME: "#claude/x" };
+    expect(askAIPersonToken(env, "/run/acct.sock")).toBe("person-token");
+    expect(askAIPersonToken({ ...env, ASK_AI_CLI: undefined, PATH: dir }, "/run/acct.sock")).toBeUndefined();
+    expect(askAIPersonToken({ ...env, ASK_AI_CLI: "agent-bus" }, "/run/acct.sock")).toBeUndefined();
+    expect(askAIPersonToken(env, "/run/other.sock")).toBeUndefined();
+    expect(askAIPersonToken(env, undefined)).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Ask AI attaches the admin MCP only while the unit's effective account alone holds its port, on 127.0.0.1 or ::1", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "listener-"));
+  try {
+    const tcp = join(dir, "tcp"), tcp6 = join(dir, "tcp6");
+    const head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+    const row = (local: string, st: string, uid: number) => `   0: ${local} 00000000:0000 ${st} 00000000:00000000 00:00000000 00000000   ${uid}        0 1 1 0000000000000000 100 0 0 10 0\n`;
+    const v4 = "0100007F:1A7E", v6 = "00000000000000000000000001000000:1A7E";
+    // The unit's effective User= (systemctl show, drop-ins included) and its uid through NSS.
+    const accounts: Record<string, string> = { "agent-bus-web": "490", other: "1001" };
+    const sources = (user: string | null) => ({ user: () => user ?? undefined, uid: (u: string) => accounts[u], tcp, tcp6 });
+    const check = (v4rows: string, v6rows: string, user: string | null = "agent-bus-web") => {
+      writeFileSync(tcp, head + v4rows); writeFileSync(tcp6, head + v6rows);
+      return askAIAdminListener(sources(user), "linux");
+    };
+    expect(check(row(v4, "0A", 490) + row(v4, "01", 1001), "")).toBeUndefined();
+    expect(check("", row(v6, "0A", 490))).toBeUndefined();
+    expect(check(row(v4, "0A", 490), row(v6, "0A", 490))).toBeUndefined();
+    expect(check(row(v4, "0A", 1001), "")).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check("", row(v6, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check(row(v4, "0A", 490), row(v6, "0A", 1001))).toBe("the admin MCP's port 6782 is not held by agent-bus-web alone");
+    expect(check(row("0100007F:1A7F", "0A", 490), "")).toBe("nothing listens on 127.0.0.1:6782 or [::1]:6782");
+    // A drop-in that runs the unit as another account moves the check to it.
+    expect(check(row(v4, "0A", 490), "", "other")).toBe("the admin MCP's port 6782 is not held by other alone");
+    expect(check(row(v4, "0A", 490), "", null)).toBe("no User= for agent-bus-admin-mcp.service");
+    expect(check(row(v4, "0A", 490), "", "nobody-here")).toBe("no account nobody-here");
+    expect(askAIAdminListener(sources("agent-bus-web"), "darwin")).toBe("the admin MCP's listener owner is checked only on Linux");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Claude's admin MCP bypasses any proxy the person set, keeping their own exceptions", () => {
+  expect(askAIAdminNoProxy({ HTTP_PROXY: "http://proxy:3128", NO_PROXY: "corp.example" }))
+    .toEqual({ NO_PROXY: "corp.example,127.0.0.1,localhost,::1", no_proxy: "corp.example,127.0.0.1,localhost,::1" });
+  expect(askAIAdminNoProxy({})).toEqual({ NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
+});
+
+test("Ask AI fetches no token when the listener check refuses, and none for Codex or OpenCode", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "gate-"));
+  try {
+    const fetched = join(dir, "fetched");
+    writeFileSync(join(dir, "agent-bus"), `#!/bin/sh\ntouch ${fetched}\necho person-token\n`, { mode: 0o755 });
+    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus") };
+    expect(askAIAdminToken("claude", { PATH: dir }, "/run/acct.sock", () => undefined)).toEqual({ reason: "the runner handed this launch no agent-bus CLI" });
+    expect(askAIAdminToken("claude", env, "/run/acct.sock", () => "127.0.0.1:6782 is not held by agent-bus-web alone"))
+      .toEqual({ reason: "127.0.0.1:6782 is not held by agent-bus-web alone" });
+    expect(existsSync(fetched)).toBe(false);
+    for (const runtime of ["codex", "opencode"]) expect(askAIAdminToken(runtime, env, "/run/acct.sock", () => undefined)).toEqual({ reason: `${runtime} gets no admin MCP in Ask AI` });
+    expect(existsSync(fetched)).toBe(false);
+    expect(askAIAdminToken("claude", env, "/run/acct.sock", () => undefined)).toEqual({ token: "person-token" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Codex's and OpenCode's Ask AI text offers no bus command, and Claude's does", () => {
+  const native = askAITurnText("q");
+  expect(native).not.toContain(PERSON);
+  expect(native).not.toContain("agent-bus-ask-ai-admin");
+  expect(native).toContain("Use no agent-bus tool or command here: in this session they act as its own agent, not as the person.");
+  expect(native).toContain("tell the person to do it in the web UI.");
+  expect(ASK_AI_CHANNEL_INSTRUCTIONS).toContain(PERSON);
 });

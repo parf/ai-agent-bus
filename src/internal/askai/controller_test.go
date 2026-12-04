@@ -104,7 +104,7 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 	starts := make(chan bool, 4)
 	controller := NewController(ctx, testLease, func(start context.Context) (*Session, error) {
 		starts <- Resetting(start)
-		return nil, &Prerequisite{Hint: "an Ask AI session is already running; Reset ends it"}
+		return nil, &Prerequisite{Hint: "an Ask AI session is already running; Start again ends it"}
 	}, nil)
 	defer controller.Close()
 	if got := controller.Dispatch(ctx, Request{Action: Reset}); got.State != Failed || len(starts) != 0 {
@@ -125,7 +125,7 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("%d %s never started", i, c.action)
 		}
-		if got := awaitAskAIState(t, ctx, controller, Failed); !strings.Contains(got.Message, "Reset ends it") {
+		if got := awaitAskAIState(t, ctx, controller, Failed); !strings.Contains(got.Message, "Start again ends it") {
 			t.Fatalf("%d %s failed with %+v", i, c.action, got)
 		}
 	}
