@@ -50,6 +50,34 @@ install_hook_file() (
     install -m 0755 "$1" "$tmp" && mv -f "$tmp" "$2"
 )
 
+check_hook_config() {
+    # Git can read additional repo-controlled files even when hooksPath is
+    # unset today. Do not install hooks if those files could override them.
+    if git config --local --no-includes --get-all extensions.worktreeConfig >/dev/null; then
+        fail "extensions.worktreeConfig is set; the installer cannot protect the per-worktree Git config"
+        return 1
+    elif [ "$?" -ne 1 ]; then
+        fail "could not read extensions.worktreeConfig"
+        return 1
+    fi
+    if git config --local --no-includes --get-regexp '^include(if\..*)?\.path$' >/dev/null; then
+        fail "repository Git config has include.path or includeIf; the installer cannot protect included files"
+        return 1
+    elif [ "$?" -ne 1 ]; then
+        fail "could not check repository Git config includes"
+        return 1
+    fi
+    if origins=$(git config --show-origin --get-all core.hooksPath); then
+        origin=$(printf '%s\n' "$origins" | cut -f1 | tail -n 1)
+        fail "existing core.hooksPath is set in $origin; add 'sh src/checkout-trust.sh .' to the checkout's Git hooks"
+        return 1
+    elif [ "$?" -ne 1 ]; then
+        fail "could not read Git hook configuration"
+        return 1
+    fi
+    return 0
+}
+
 install_hooks() {
     # A linked worktree shares the hooks but must never manage them.
     secure_directory . || return
@@ -57,13 +85,7 @@ install_hooks() {
     normalize_checkout || return
     secure_directory .git || return
     secure_file .git/config || return
-    if git config --get core.hooksPath >/dev/null; then
-        fail "existing core.hooksPath is set; add 'sh src/checkout-trust.sh .' to the checkout's Git hooks"
-        return 1
-    elif [ "$?" -ne 1 ]; then
-        fail "could not read Git hook configuration"
-        return 1
-    fi
+    check_hook_config || return
     if [ ! -e .git/hooks ] && [ ! -L .git/hooks ]; then
         mkdir -m 0755 .git/hooks || return
     fi

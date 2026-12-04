@@ -264,6 +264,45 @@ exec "$REAL_FIND" "$@"
 	}
 }
 
+func TestDevelopmentHookInstallerRefusesIndirectRepositoryConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, value, file, reason string
+	}{
+		{"worktree", "extensions.worktreeConfig", "true", ".git/config.worktree", "extensions.worktreeConfig is set"},
+		{"include", "include.path", "hooks-include", ".git/hooks-include", "include.path or includeIf"},
+		{"conditional include", "includeIf.gitdir:/unused/.path", "hooks-include", ".git/hooks-include", "include.path or includeIf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, git := checkoutTrustFixture(t)
+			writeBuildFixture(t, filepath.Join(repo, tc.file), []byte("[core]\n"), 0o600)
+			if err := os.Chmod(filepath.Join(repo, tc.file), 0o664); err != nil {
+				t.Fatal(err)
+			}
+			git("config", "--local", tc.key, tc.value)
+			cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), "--install", repo)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.reason) {
+				t.Fatalf("unprotected Git config %s was not refused: %v, %s", tc.file, err, out)
+			}
+			if _, err := os.Lstat(filepath.Join(repo, ".git", "hooks", "post-checkout")); !os.IsNotExist(err) {
+				t.Fatalf("a managed hook was installed despite the indirect config: %v", err)
+			}
+		})
+	}
+}
+
+func TestDevelopmentHookInstallerReportsConfiguredHookOrigin(t *testing.T) {
+	repo, git := checkoutTrustFixture(t)
+	git("config", "--local", "core.hooksPath", "./existing-hooks")
+	cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), "--install", repo)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "core.hooksPath is set in file:.git/config") {
+		t.Fatalf("configured hooks were not preserved and their origin named: %v, %s", err, out)
+	}
+}
+
 func installTrustHooks(t *testing.T, repo string) {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), "--install", repo)
