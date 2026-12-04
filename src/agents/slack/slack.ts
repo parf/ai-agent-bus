@@ -99,8 +99,8 @@ function deadlineOf(e?: Message): number {
 }
 
 /** Every Slack call goes through here, inside the call's deadline. */
-function web(ctx: Ctx, kind: "write" | "read", method: string, params: Record<string, unknown> = {}) {
-  return slackWeb(ctx.env.SLACK_BOT_TOKEN!, ctx.env.SLACK_API_URL, kind, method, params, ctx.deadline);
+function web(ctx: Ctx, kind: "write" | "read", method: string, params: Record<string, unknown> = {}, once = false) {
+  return slackWeb(ctx.env.SLACK_BOT_TOKEN!, ctx.env.SLACK_API_URL, kind, method, params, ctx.deadline, once);
 }
 
 type Channel = { id: string; name: string; num_members?: number; is_member?: boolean; topic?: string };
@@ -531,12 +531,13 @@ const forwarder = new Forwarder({
   },
   identity: () => ensureIdentity(),
   identityRetryable: () => identityEventRetryable,
-  // One bounded lookup for a thread this agent never saw a root for; its result
-  // is cached by the forwarder. The parent is messages[0] and its ts must be
-  // the thread's. No history or replies polling anywhere.
+  // One bounded, ONE-ATTEMPT lookup for a thread this agent never saw a root
+  // for; its result is cached by the forwarder (a failure negatively, briefly).
+  // No retry: a 429 or 5xx is a failure, so one hiccup costs one request, not
+  // two. The parent is messages[0] and its ts must be the thread's.
   async replyParent(channel, thread_ts) {
     try {
-      const page: any = await web(await eventCtx(), "read", "conversations.replies", { channel, ts: thread_ts, limit: 1 });
+      const page: any = await web(await eventCtx(), "read", "conversations.replies", { channel, ts: thread_ts, limit: 1 }, true);
       const m = page?.ok === true && Array.isArray(page.messages) ? page.messages[0] : undefined;
       if (!m || String(m.ts) !== thread_ts) return undefined;
       return { user: typeof m.user === "string" ? m.user : undefined, bot_id: typeof m.bot_id === "string" ? m.bot_id : undefined };

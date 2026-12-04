@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { BusUnreachable, UncertainOutcome } from "../../clients/typescript/src/index.js";
 import { SlackRouter } from "./routing.ts";
 process.env.SLACK_AGENT_QUEUE = "3";
@@ -146,7 +146,8 @@ test("the start-up identity wait takes only a positive whole number; anything el
 });
 
 // --- T-87: mentions, thread-reply permalink, and the event-driven parent cache ---
-const { mentionedIds, permalinkOf } = await import("./forward.ts?queue-fixture");
+const { mentionedIds, permalinkOf, ParentCache } = await import("./forward.ts?queue-fixture");
+const { routeLifetimeMs } = await import("../shared/router.ts");
 
 // A forwarder whose mock subscriptions behaves like a thread-reply subscription
 // on channel C1: it always consults the parents supplier and records the facts
@@ -154,6 +155,7 @@ const { mentionedIds, permalinkOf } = await import("./forward.ts?queue-fixture")
 function audienceFixture(over: any = {}) {
   const facts: any[] = [], logs: string[] = [];
   let replyCalls = 0;
+  const { parent, ...deps } = over; // `parent` sets the lookup result; the counter always runs
   const subscriptions = {
     deliver: async (_c: string, _a: string, _t: string, body: string, _topic: string, f: any) => {
       const parents = f?.parents ? await f.parents() : undefined;
@@ -162,10 +164,11 @@ function audienceFixture(over: any = {}) {
     },
     close: () => {},
   };
-  const replyParent = async (_c: string, _thread_ts: string) => { replyCalls++; return { user: "UPARENT" }; };
+  const result = parent ?? (async () => ({ user: "UPARENT" }));
+  const replyParent = async (c: string, t: string) => { replyCalls++; return result(c, t); };
   const f = new Forwarder({ subscriptions, userName: async () => "", channelName: async () => "#dev",
     identity: async () => ({ botUser: "UBOT", url: "https://t" }), posted: async () => false,
-    replyParent, log: (s: string) => logs.push(s), scrub: (s: string) => s, ...over });
+    replyParent, log: (s: string) => logs.push(s), scrub: (s: string) => s, ...deps });
   return { f, facts, logs, replyCalls: () => replyCalls };
 }
 
@@ -231,11 +234,66 @@ test("event-driven parent: an unseen thread is looked up exactly once, then cach
   expect(x.facts.map(f => f.parents)).toEqual([["UPARENT"], ["UPARENT"]]);
 });
 
-test("event-driven parent: a lookup failure is counted and logged, and forwards no parent", async () => {
-  const x = audienceFixture({ replyParent: async () => undefined });
+test("event-driven parent: a reply hours after a seen root still needs no lookup", async () => {
+  // A parent author never changes, so a seen root's entry lives the thread-link
+  // lifetime, not minutes: a bot asks, the answer comes hours later, no lookup.
+  try {
+    setSystemTime(new Date(0));
+    const x = audienceFixture();
+    x.f.admit(event("root", { ts: "t1", user: "UROOT" }), "root");
+    for (let i = 0; i < 200 && x.facts.length < 1; i++) await Bun.sleep(5); // root recorded
+    setSystemTime(new Date(6 * 60 * 60 * 1000)); // six hours later
+    x.f.admit(event("re", { ts: "r1", thread_ts: "t1" }), "re");
+    await x.f.stop(1000);
+    expect(x.replyCalls()).toBe(0);
+    expect(x.facts.find(f => f.body.ts === "r1").parents).toEqual(["UROOT"]);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("event-driven parent: a lookup failure forwards no parent, counted and logged", async () => {
+  const x = audienceFixture({ parent: async () => undefined });
   x.f.admit(event("re", { ts: "r1", thread_ts: "t9" }), "re");
   await x.f.stop(1000);
-  expect(x.facts[0].parents).toBeUndefined(); // the supplier signals failure; the engine coalesces to [] (audience.test)
+  expect(x.facts[0].parents).toEqual([]); // no parent, so the thread arm cannot match
   expect(x.f.parentFailures).toBe(1);
   expect(x.logs.filter(l => l.includes("could not be read"))).toHaveLength(1);
+});
+
+test("event-driven parent: a failed lookup is cached negatively; a second reply makes no new call", async () => {
+  const x = audienceFixture({ parent: async () => undefined });
+  x.f.admit(event("re1", { ts: "r1", thread_ts: "t9" }), "re1");
+  x.f.admit(event("re2", { ts: "r2", thread_ts: "t9" }), "re2");
+  await x.f.stop(1000);
+  expect(x.replyCalls()).toBe(1); // one lookup total: the second reply hit the negative cache
+  expect(x.facts.map(f => f.parents)).toEqual([[], []]); // neither forwarded by thread-reply
+  expect(x.logs.filter(l => l.includes("could not be read"))).toHaveLength(1); // only the real failure logs
+});
+
+test("event-driven parent: the negative cache is short-lived; after its window, one new try", async () => {
+  try {
+    setSystemTime(new Date(0));
+    const x = audienceFixture({ parent: async () => undefined });
+    x.f.admit(event("re1", { ts: "r1", thread_ts: "t9" }), "re1");
+    for (let i = 0; i < 200 && x.facts.length < 1; i++) await Bun.sleep(5);
+    expect(x.replyCalls()).toBe(1);
+    setSystemTime(new Date(11 * 60 * 1000)); // eleven minutes later, past the ten-minute window
+    x.f.admit(event("re2", { ts: "r2", thread_ts: "t9" }), "re2");
+    await x.f.stop(1000);
+    expect(x.replyCalls()).toBe(2); // exactly one new try
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("event-driven parent: replies never evict their own root from the bounded cache", async () => {
+  const cache = new ParentCache(routeLifetimeMs, 10 * 60_000, 2); // a tiny size bound
+  const x = audienceFixture({ parentCache: cache, parent: async () => ({ user: "ULOOKED_UP" }) });
+  x.f.admit(event("root", { ts: "t1", user: "UROOT" }), "root");
+  for (let i = 0; i < 5; i++) x.f.admit(event(`re${i}`, { ts: `r${i}`, thread_ts: "t1" }), `re${i}`);
+  await x.f.stop(2000);
+  // Replies are not recorded, so the root is never evicted and never looked up.
+  expect(x.replyCalls()).toBe(0);
+  expect(x.facts.filter(f => f.body.thread_ts === "t1").every(f => f.parents.includes("UROOT"))).toBe(true);
 });

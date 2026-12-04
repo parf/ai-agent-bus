@@ -28,6 +28,8 @@ let acks: string[] = [];
 let envelope = 0;
 let posts = 0;
 let lists = 0;
+let repliesHits = 0; // conversations.replies requests the fake served
+let repliesStatus = 0; // 0 = answer a parent; >=400 = that HTTP status (429 carries retry-after)
 
 function push(event: any, eventId = `Ev${++envelope}`): string {
   const id = `env-${envelope}-${Math.random()}`;
@@ -69,6 +71,12 @@ beforeAll(async () => {
       }
       if (method === "conversations.list") lists++;
       if (method === "conversations.list") return Response.json({ ok: true, channels: [{ id: "C1", name: "dev" }, { id: "C2", name: "ops" }] });
+      if (method === "conversations.replies") {
+        repliesHits++;
+        if (repliesStatus >= 400) return new Response(JSON.stringify({ ok: false, error: "err" }), { status: repliesStatus, headers: { "content-type": "application/json", ...(repliesStatus === 429 ? { "retry-after": "1" } : {}) } });
+        const args = new URLSearchParams(await req.text());
+        return Response.json({ ok: true, messages: [{ ts: args.get("ts"), user: "UPARENT" }] });
+      }
       return Response.json({ ok: false, error: "no route" });
     },
     websocket: {
@@ -199,6 +207,27 @@ t("a reply under a foreign bot's parent forwards by thread-reply with thread_ts 
   expect(got).toHaveLength(1);
   const body = JSON.parse(got[0]!.body);
   expect(body).toMatchObject({ channel: "C1", ts: "1700.9", thread_ts: "1600.1", text: "a human reply", permalink: "https://t/archives/C1/p17009?thread_ts=1600.1&cid=C1" });
+  await call(`sub delete ${id}`);
+});
+
+t("a thread-reply parent lookup is one attempt: a 503 makes exactly one HTTP request and no forward", async () => {
+  const id = await addSub(`C1 ${target} thread-reply=@buildbot`);
+  repliesHits = 0; repliesStatus = 503;
+  push(msg({ text: "reply under an unseen root", ts: "1800.1", thread_ts: "1800.0" }));
+  expect(await drain(target, 800)).toEqual([]); // the parent could not be read; not forwarded
+  expect(repliesHits).toBe(1); // one attempt, no retry on a 5xx read
+  repliesStatus = 0;
+  await call(`sub delete ${id}`);
+});
+
+t("a 429 parent lookup is one request, then the thread is negatively cached (no second request)", async () => {
+  const id = await addSub(`C1 ${target} thread-reply=@buildbot`);
+  repliesHits = 0; repliesStatus = 429;
+  push(msg({ text: "r1", ts: "1900.1", thread_ts: "1900.0" }));
+  push(msg({ text: "r2", ts: "1900.2", thread_ts: "1900.0" }));
+  expect(await drain(target, 800)).toEqual([]);
+  expect(repliesHits).toBe(1); // 429 is not retried, and the second reply hit the negative cache
+  repliesStatus = 0;
   await call(`sub delete ${id}`);
 });
 

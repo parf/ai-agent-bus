@@ -43,7 +43,9 @@ export type RouterDeps<Id = number> = {
   fallback: (message: Incoming<Id>, chat: string, title?: string) => Promise<boolean>;
   log: (line: string) => void;
 };
-const lifetime = 7 * 24 * 60 * 60 * 1000;
+/** Posted-message routes and thread links last seven days (router.ts header). */
+export const routeLifetimeMs = 7 * 24 * 60 * 60 * 1000;
+const lifetime = routeLifetimeMs;
 // One KV value holds at most 512 KiB (docs/03-records-kv.md#rules). The state stays under half of it,
 // and the record of gone routes under an eighth of that, evicting the routes that expire first.
 export const kvValueLimit = 512 * 1024;

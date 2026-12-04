@@ -99,13 +99,17 @@ export function httpStatusOf(result: unknown): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
-export async function slackWeb(token: string, api: string | undefined, kind: "write" | "read", method: string, params: Record<string, unknown> = {}, deadline = Date.now() + perAttemptMs): Promise<any> {
+export async function slackWeb(token: string, api: string | undefined, kind: "write" | "read", method: string, params: Record<string, unknown> = {}, deadline = Date.now() + perAttemptMs, once = false): Promise<any> {
   let first: Attempt;
   try {
     first = await attempt(token, api, method, params, deadline);
   } catch (e) {
     throw unanswered(method, e);
   }
+  // A one-attempt caller never retries: a 429 or a 5xx is the answer as it came,
+  // for the caller to treat as a failure. Used where a retry would cost a second
+  // request the caller does not need (the thread-parent lookup).
+  if (once) return withStatus(first.parsed, first.status);
   if (first.status === 429) {
     // The wait and a second attempt must both fit the caller's deadline:
     // a retry the caller will never hear of is a write done for nobody.
