@@ -138,7 +138,7 @@ func TestAskAIBridgeRejectsQueuedPeerAfterDeadline(t *testing.T) {
 
 func askAIBridgeFixture(t *testing.T, wait time.Duration) (*net.UnixListener, func() *net.UnixConn) {
 	t.Helper()
-	addr := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "bridge"), Net: "unix"}
+	addr := &net.UnixAddr{Name: filepath.Join(shortSocketDir(t), "bridge"), Net: "unix"}
 	listener, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 		t.Skip("tmux unavailable")
 	}
 	dir := t.TempDir()
-	socket := filepath.Join(dir, "tmux.sock")
+	socket := filepath.Join(shortSocketDir(t), "tmux.sock")
 	note := filepath.Join(dir, "command")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
