@@ -194,8 +194,13 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		return fmt.Errorf("%s is not a regular database file", db)
 	}
 	if ops.terminalTools != nil {
-		if _, _, err := ops.terminalTools(context.Background(), ops.home, l.releasePaths().bin, current); err != nil {
-			return err
+		tmux, kitty, err := ops.terminalTools(context.Background(), ops.home, l.releasePaths().bin, current)
+		if err != nil {
+			return fmt.Errorf("terminal tools: %w", err)
+		}
+		fmt.Printf("tmux: %s\n", tmux)
+		if kitty != "" {
+			fmt.Printf("kitty: %s\n", kitty)
 		}
 	}
 	if err := l.installUserDaemon(ops.service, current, addr, me, key, alreadyServing, ops.uid); err != nil {
@@ -325,6 +330,14 @@ func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 	}, me, dry)
 }
 
-// darwinUserTerminalTools is UI.3's tmux and kitty resolution, wired once
-// team 2's resolveTerminalTools lands; until then user mode skips it.
-var darwinUserTerminalTools func(ctx context.Context, home, binDir, releaseDir string) (string, string, error)
+// darwinUserTerminalTools is UI.3's tmux and kitty for the login: a tmux
+// on PATH, else the release's tools/tmux linked through current into the
+// command folder, so the link survives an upgrade and uninstall removes it;
+// kitty when it can be had, else a warning on stderr that names the manual
+// step. Only a missing tmux or a write fault fails the install.
+var darwinUserTerminalTools = func(ctx context.Context, home, binDir, releaseDir string) (string, string, error) {
+	return resolveTerminalTools(ctx, home, binDir, releaseDir, darwinUserTerminalOps())
+}
+
+// darwinUserTerminalOps is the host the terminal tools use; tests replace it.
+var darwinUserTerminalOps = defaultTerminalOps
