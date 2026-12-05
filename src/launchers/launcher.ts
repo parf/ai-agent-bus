@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -210,8 +210,8 @@ ${COPYRIGHT}`);
   if (address) process.env.AGENT_BUS_ADDR = address;
   // Read before the bus environment is cleared below.
   const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
-  // An Ask AI Codex or OpenCode session acts as the person: it registers no agent, takes no token and
-  // gets no bus identity, on a start, a resume or a rename alike (J178).
+  // An Ask AI Codex or OpenCode session acts as the person: it holds the person's fixed Ask AI name,
+  // reachable only by the person, but takes no token and speaks only as the person (J178, T-96).
   const asPerson = !!askAI && runtime !== "claude";
   // What the client face may take of this environment, read before the bus environment is cleared below.
   const askClient = { ...process.env };
@@ -244,6 +244,9 @@ ${COPYRIGHT}`);
   if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : ["-c", "--continue", "-s", "--session"]))))
     throw new Error(configured ? "--fresh starts a new session; it cannot be combined with a resume selector" : "--fresh starts a named session, and the bus is not configured");
   if (askAI && !configured) throw new Error("an Ask AI start needs the bus: set AGENT_BUS_ADDR or AGENT_BUS_TOKEN");
+  // Every Ask AI runtime runs under the person's one fixed name, #bus/ask-ai-<login>@<realm>,
+  // which the runner hands it (askai.SessionName); there is no derived or numbered one.
+  if (askAI && !process.env.AGENT_BUS_NAME?.trim()) throw new Error("an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME");
   if (!configured) {
     warn("bus is not configured; starting a plain runtime session");
     if (runtime === "claude") {
@@ -452,12 +455,17 @@ ${COPYRIGHT}`);
   const previous = bound?.name === ASK_AI_NO_NAME ? undefined : bound;
   let base = asPerson ? "" : explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
   const saved = explicit || (previous && sameBase(previous, base) ? previous.name : undefined);
-  // The person's session shows a label only, never a bus name: nothing can address it.
-  let { name, label, description: purpose } = asPerson ? { name: ASK_AI_NO_NAME, label: ASK_AI_NO_NAME, description }
-    : await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver);
+  // A Codex or OpenCode Ask AI session holds the person's fixed name and still acts as the
+  // person: the record is its presence, reachable only by the person (owner-only allow, J178).
+  // A second live session under the name is refused by claimIdentity, by name.
+  let { name, label, description: purpose } = asPerson
+    ? await claimIdentity(owner, bindings, explicit!, ASK_AI_NO_NAME, undefined, explicit, runtime, undefined, description, tags, cwd, false, true)
+    : await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver, !!askAI);
   description = purpose;
   if (!asPerson) bindings.save(session.id, name, base);
-  terminal.setBus(asPerson ? undefined : name);
+  terminal.setBus(name);
+  // The tab names the tool; the bus name is the same for all three (T-96).
+  if (askAI) terminal.setLabel(askAITabLabel(runtime));
   if (previous && previous.name !== name) {
     try { await owner.unregister(previous.name); }
     catch (e) {
@@ -557,7 +565,7 @@ ${COPYRIGHT}`);
     : opencode ? opencode.title() : claudeTitle(session.file!);
   control = serveControl(title => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
-    if (asPerson) throw new Error("an Ask AI session acts as the person and has no bus name to rename");
+    if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not renamed");
     if (explicit) throw new Error("AGENT_BUS_NAME pins this address; remove it and restart the launcher before renaming");
     if (codex && !codex.thread) {
       const thread = await codex.loadedThread();
@@ -605,7 +613,7 @@ ${COPYRIGHT}`);
     return `registered as ${name} (${label}); ${released}`;
   }), forkId => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
-    if (asPerson) throw new Error("an Ask AI session acts as the person and has no bus name to fork");
+    if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not forked");
     const claimed = await claimFork(owner, bindings!, session, base, forkId, `${label} fork`, runtime, description, tags, cwd);
     const forkToken = await owner.token(claimed.name);
     // The fork's own credential, beside this launcher's: the parent's file and

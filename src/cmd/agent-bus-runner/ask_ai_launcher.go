@@ -23,6 +23,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/askaiexec"
+	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
 // T-78: the person's own runner starts the bundled launcher (ab-claude,
@@ -188,10 +189,14 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 	opts.WorkDir = work
 	// The session's bus name, which its tmux session shares (askai.SessionName).
 	opts.TmuxSession = askai.SessionName(login, askAIRealm)
-	askAITmuxName = opts.TmuxSession
-	if runtime == "claude" {
-		opts.BusName = opts.TmuxSession
+	// The name is a bus name of at most 64 characters, login and realm included.
+	if _, err := protocol.ParseName(opts.TmuxSession); err != nil {
+		return nil, &askai.Prerequisite{Hint: "Ask AI cannot name your session: " + err.Error() + ". A shorter login or realm fits."}
 	}
+	askAITmuxName = opts.TmuxSession
+	// Every runtime runs under this one name (T-96); a Codex or OpenCode
+	// session holds it as the person's presence and still acts as the person.
+	opts.BusName = opts.TmuxSession
 	// The guides tell the runtime about agent-bus; a start never waits on them.
 	if err := askai.WriteGuides(work, askai.ReleaseRoot(exe)); err != nil {
 		log.Printf("Ask AI guides: %v", err)

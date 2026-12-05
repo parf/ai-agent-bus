@@ -33,7 +33,7 @@ func TestLauncherCommandCarriesNoValueAndTheEnvironmentCarriesTheBridge(t *testi
 	}
 	// A Claude session gets its bus name from the runner, the tmux session's
 	// own; any other AGENT_BUS_ entry is still refused.
-	name := "#claude/ask-ai-pat@parf.us"
+	name := "#bus/ask-ai-pat@parf.us"
 	opts.TmuxPath, opts.TmuxSocket, opts.WorkDir, opts.TmuxSession, opts.BusName = "/usr/bin/tmux", "/run/user/1000/t.sock", "/home/pat/w", name, name
 	// The check goes on to the directories, which this test does not make.
 	if err := checkLauncher(opts, 1000); err != nil && (strings.Contains(err.Error(), "environment") || strings.Contains(err.Error(), "session name")) {
@@ -522,7 +522,7 @@ func TestLauncherThatExitsKeepsItsPaneUntilClosed(t *testing.T) {
 	if err := os.WriteFile(opts.Command[0], []byte("#!/bin/sh\necho 'Ask AI fixture: trust this folder?'\nexit 3\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	opts.TmuxSession = "#claude/ask-ai-pat@parf.us"
+	opts.TmuxSession = "#bus/ask-ai-pat@parf.us"
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	process, err := launchLauncher(ctx, opts, os.Geteuid())
@@ -538,7 +538,7 @@ func TestLauncherThatExitsKeepsItsPaneUntilClosed(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(run, "tmux.sock")); err != nil || target != own {
 		t.Fatalf("the record no longer names the kept server: %q %v", target, err)
 	}
-	out, err := exec.Command(tmux, "-f", "/dev/null", "-S", own, "capture-pane", "-p", "-J", "-S", "-", "-t", "=#claude/ask-ai-pat@parf.us:").CombinedOutput()
+	out, err := exec.Command(tmux, "-f", "/dev/null", "-S", own, "capture-pane", "-p", "-J", "-S", "-", "-t", "=#bus/ask-ai-pat@parf.us:").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Ask AI fixture: trust this folder?") {
 		t.Fatalf("the exited launcher's pane was not kept: %v %s", err, out)
 	}

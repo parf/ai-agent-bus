@@ -182,7 +182,7 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 	// The session is named by its bus name, whose realm has dots: every target must be exact.
 	defer func(was string) { askAITmuxName = was }(askAITmuxName)
 	askAITmuxName = askai.SessionName("Alice", "parf.us")
-	if askAITmuxName != "#claude/ask-ai-alice@parf.us" {
+	if askAITmuxName != "#bus/ask-ai-alice@parf.us" {
 		t.Fatalf("session name = %q", askAITmuxName)
 	}
 	if _, err := askAITmux(ctx, "/usr/bin/tmux", socket, "new-session", "-d", "-s", askAITmuxName, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {

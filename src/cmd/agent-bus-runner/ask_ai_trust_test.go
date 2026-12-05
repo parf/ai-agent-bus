@@ -133,7 +133,7 @@ func TestAskAIStartThatDoesNotConnectNamesTheAttachCommandAndStays(t *testing.T)
 	defer cancel()
 	_, err := launchLauncherAskAI(ctx, uid, place, "claude", opts, launch, peer, signedIn)
 	var refusal *askai.Prerequisite
-	want := "tmux -S '" + askai.TmuxSocketIn(base) + "' attach -t '=#claude/ask-ai-alice@parf.us:'"
+	want := "tmux -S '" + askai.TmuxSocketIn(base) + "' attach -t '=#bus/ask-ai-alice@parf.us:'"
 	if !errors.As(err, &refusal) || !strings.Contains(refusal.Hint, want) || strings.Contains(refusal.Hint, "once in a terminal") {
 		t.Fatalf("hint = %v, want it to end with %s", err, want)
 	}

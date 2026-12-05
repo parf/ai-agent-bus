@@ -36,7 +36,10 @@ export async function automaticBase(owner: Bus, env: NodeJS.ProcessEnv, runtime:
 
 // Conditional registration arbitrates new names across launchers. Existing
 // records belong to their saved sessions until explicitly released.
-export async function claimIdentity(owner: Bus, bindings: Bindings, base: string, title: string, previous?: string, saved?: string, runtime?: string, active?: string, description?: string, tags?: string[], cwd = process.cwd(), takeover = false) {
+// ownerOnly is Ask AI's claim: its record's allow list is empty, so only the
+// person (its Owner) and their Maintainers reach it, never the person's other
+// agents, which "@owner" would admit (J178, docs/02-access.md#acl).
+export async function claimIdentity(owner: Bus, bindings: Bindings, base: string, title: string, previous?: string, saved?: string, runtime?: string, active?: string, description?: string, tags?: string[], cwd = process.cwd(), takeover = false, ownerOnly = false) {
   let records = await owner.ls();
   let name = saved || base, number = 1;
   // Only an in-process rename can already own this reader. A saved binding
@@ -77,7 +80,7 @@ export async function claimIdentity(owner: Bus, bindings: Bindings, base: string
       const kind = runtime;
       const purpose = description ?? (!stored || automatic ? (kind ? `${kind} ${cwd}` : "") : stored);
       const labels = normalizeTags([...(tags ?? existing?.tags ?? records.find(r => r.name === previous)?.tags ?? []), ...runtimeTags(runtime), ...(!existing || existing.tags?.includes("personal") ? ["personal"] : [])]);
-      await owner.register({ name, kind: "agent", descr: purpose, allow: withOwnerACL(existing?.allow), tags: labels }, !saved);
+      await owner.register({ name, kind: "agent", descr: purpose, allow: ownerOnly ? [] : withOwnerACL(existing?.allow), tags: labels }, !saved);
       // Register adds labels; only an explicit --tag replaces the custom set.
       // Keep the Owner's existing Personal classification unchanged.
       if (tags !== undefined && existing) await owner.post("/manage", { name, tags: normalizeTags([

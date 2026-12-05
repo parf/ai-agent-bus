@@ -205,8 +205,13 @@ export function askAIClaudeMcpConfig(face: string[], admin: boolean, env: NodeJS
   return JSON.stringify({ mcpServers: servers });
 }
 
-/** What an Ask AI Codex or OpenCode session shows where a bus name would be: a label that is no bus name, so nothing addresses it (J178). */
+/** The mark an Ask AI Codex or OpenCode transcript is saved under, so an ordinary start never resumes it; never a bus name. */
 export const ASK_AI_NO_NAME = ASK_AI_LABEL;
+
+/** An Ask AI session's tab: the tool, since every runtime shares the person's one bus name (T-96). */
+export function askAITabLabel(runtime: string): string {
+  return `${ASK_AI_LABEL} · ${runtime === "codex" ? "Codex" : runtime === "opencode" ? "OpenCode" : "Claude"}`;
+}
 
 /**
  * Every Ask AI runtime gets the admin MCP. The launcher puts the person's token
