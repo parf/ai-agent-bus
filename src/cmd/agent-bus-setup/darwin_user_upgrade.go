@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,6 +41,9 @@ func darwinUserUpgradeCommand(l darwinLayout, service darwinUserServiceOps, proc
 		return err
 	}
 	if err := upgradeDarwinBundle(l, bundle, ops); err != nil {
+		return err
+	}
+	if err := l.dropDarwinSandboxKeys(service.out); err != nil {
 		return err
 	}
 	l.prepareAskAI(uid)
@@ -225,4 +232,47 @@ var darwinUserHome = func(uid int) (string, error) {
 		return "", err
 	}
 	return account.HomeDir, nil
+}
+
+// dropDarwinSandboxKeys removes the sandbox key from every entry of the user
+// runner's agents.json: macOS has no managed sandbox, and the runner refuses
+// the key by name there. Every other key stays as written.
+func (l darwinLayout) dropDarwinSandboxKeys(out io.Writer) error {
+	path := filepath.Join(l.selfRunnerState(), "agents.json")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := l.checkUserDaemonFile(path); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	entries := map[string]map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	var dropped []string
+	for key, entry := range entries {
+		if _, ok := entry["sandbox"]; ok {
+			delete(entry, "sandbox")
+			dropped = append(dropped, key)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	slices.Sort(dropped)
+	data, err = json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := l.writeUserDaemonFile(path, append(data, '\n')); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Removed the sandbox setting from %s (%s): macOS has no managed sandbox.\n", path, strings.Join(dropped, ", "))
+	return nil
 }
