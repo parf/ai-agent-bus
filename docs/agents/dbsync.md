@@ -4,7 +4,7 @@
 
 📌 **TL;DR:**
 - **Problem:** an orders, products or tickets table changes all day, and the agents that should react (an index, a chat alert, an event log) never hear about it.
-- **Outcome:** `#dbsync/<name>` reads one table through a read-only [DB agent](../../src/agents/db/guide.md#what-it-does) and sends new, changed and soft-deleted rows to each subscribed queue. It records delivery when the bus accepts the message.
+- **Outcome:** `#dbsync/<name>` reads one table through a read-only [DB agent](db.md#what-it-does) and sends new, changed and soft-deleted rows to each subscribed queue. It records delivery when the bus accepts the message.
 - **Start:** `agent-bus call '#dbsync/orders@node.example' 'sub add orders-feed'` ([Try this first](#try-this-first)).
 
 ## What it does
@@ -27,7 +27,7 @@
 ## You'll need
 
 - A bus runner with Python 3.
-- A [DB agent](../../src/agents/db/guide.md#what-it-does) for the database, MySQL or PostgreSQL, that grants this instance its `read` role.
+- A [DB agent](db.md#what-it-does) for the database, MySQL or PostgreSQL, that grants this instance its `read` role.
 - In the table: a unique key that is a number or a timestamp, and an `updated` column the application sets on every insert and update.
 - A grant with `read` or `write` on this instance, may-send to the DB agent yourself, and a queue that admits both you and this instance.
 

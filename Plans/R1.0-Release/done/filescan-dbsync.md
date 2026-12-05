@@ -43,7 +43,7 @@ Owner, 2026-11-01; approved 2026-11-05 ([Q334](../../R1.2/resolved.md#Q334)); pl
 
 Owner, 2026-11-02; approved 2026-11-05 ([Q334](../../R1.2/resolved.md#Q334)); plan in [dbsync](../dbsync.md#steps-and-estimate), answers [Q314–Q320](../../R1.2/resolved.md#Q314). Stage S3, after the shared core and FileScan; MySQL and PostgreSQL first.
 
-- ✅ DS.1 `#dbsync/<name>`: a runner agent that tracks new and changed rows of one table by an `updated` column, asks through a read-only [DB agent](../../../src/agents/db/guide.md#what-it-does), and hands the rows to subscribed agents; steps D0–D3 with an estimate of four to five hours of agent time
+- ✅ DS.1 `#dbsync/<name>`: a runner agent that tracks new and changed rows of one table by an `updated` column, asks through a read-only [DB agent](../../../docs/agents/db.md#what-it-does), and hands the rows to subscribed agents; steps D0–D3 with an estimate of four to five hours of agent time
   - State: built in 1.0.37 (`23cf6ff3`), proven on the fake DB agent and the MariaDB and PostgreSQL fixtures; readers `#ab-w1c`, `#ab-w1b`. A live run waits for the owner: #db is not deployed on this node
   - Depends: the DB agent (built); the S1 shared core library from [FS.1](#filescan) ([Q314](../../R1.2/resolved.md#Q314))
   - Deploy: a kept process serving itself with its own token, handed over once like FileScan's; it holds no database credential, which stays in the read-only DB agent
