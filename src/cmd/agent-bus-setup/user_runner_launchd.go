@@ -326,7 +326,7 @@ func darwinUpgradeRunnerJob(who darwinUpgradeUser) (darwinRunnerJob, error) {
 	}}, nil
 }
 
-func loadedDarwinUpgradeRunners() ([]darwinRunnerJob, error) {
+func loadedDarwinUpgradeRunners() ([]darwinRunnerJob, []darwinUpgradeUser, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 	defer cancel()
 	// Probe each ordinary account's exact GUI target, including sessions
@@ -336,11 +336,11 @@ func loadedDarwinUpgradeRunners() ([]darwinRunnerJob, error) {
 	cmd.WaitDelay = time.Second
 	data, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("enumerate macOS accounts for runner jobs: %w", err)
+		return nil, nil, fmt.Errorf("enumerate macOS accounts for runner jobs: %w", err)
 	}
 	users, err := darwinUpgradeUsers(string(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return loadedDarwinRunners(ctx, users, daemonLaunchctl, darwinUpgradeRunnerJob)
 }
@@ -367,33 +367,46 @@ func darwinUpgradeUsers(data string) ([]darwinUpgradeUser, error) {
 	return users, nil
 }
 
-func loadedDarwinRunners(ctx context.Context, users []darwinUpgradeUser, control launchdControl, resolve func(darwinUpgradeUser) (darwinRunnerJob, error)) ([]darwinRunnerJob, error) {
+// loadedDarwinRunners is every user's loaded runner job, and the users with
+// no login session: their gui domain does not exist, so their runner is not
+// loaded and starts the installed release at their next login. A runner
+// that is not in its domain is not loaded either; any other answer refuses.
+func loadedDarwinRunners(ctx context.Context, users []darwinUpgradeUser, control launchdControl, resolve func(darwinUpgradeUser) (darwinRunnerJob, error)) ([]darwinRunnerJob, []darwinUpgradeUser, error) {
 	var jobs []darwinRunnerJob
+	var loggedOut []darwinUpgradeUser
 	seen := make(map[int]bool)
 	for _, who := range users {
 		if seen[who.UID] {
 			continue
 		}
+		seen[who.UID] = true
 		target := "gui/" + strconv.Itoa(who.UID) + "/" + darwinRunnerLabel
-		if err := control(ctx, "print", target); errors.Is(err, errLaunchdAbsent) {
+		if err := control(ctx, "print", target); errors.Is(err, errLaunchdNoDomain) {
+			loggedOut = append(loggedOut, who)
+			continue
+		} else if errors.Is(err, errLaunchdAbsent) {
 			continue
 		} else if err != nil {
-			return nil, fmt.Errorf("inspect %s's runner job: %w", who.Login, err)
+			return nil, nil, fmt.Errorf("inspect %s's runner job: %w", who.Login, err)
 		}
 		job, err := resolve(who)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		seen[who.UID] = true
 		jobs = append(jobs, job)
 	}
-	return jobs, nil
+	return jobs, loggedOut, nil
 }
 
-func (ops darwinUpgradeOps) restoreRunnerList(jobs []darwinRunnerJob, saved []darwinUpgradeUser) []darwinRunnerJob {
+// restoreRunnerList adds the runners the upgrade stopped to those loaded now.
+// A user the journal records as logged out is never started by setup.
+func (ops darwinUpgradeOps) restoreRunnerList(jobs []darwinRunnerJob, saved, loggedOut []darwinUpgradeUser) []darwinRunnerJob {
 	seen := make(map[int]bool)
 	for _, job := range jobs {
 		seen[job.u.uid] = true
+	}
+	for _, who := range loggedOut {
+		seen[who.UID] = true
 	}
 	for _, who := range saved {
 		if seen[who.UID] {

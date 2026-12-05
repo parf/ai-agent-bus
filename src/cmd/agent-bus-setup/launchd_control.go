@@ -21,7 +21,10 @@ type launchdControl func(context.Context, ...string) error
 
 var (
 	errLaunchdAbsent = errors.New("launchd target is absent")
-	errLaunchdIO     = errors.New("launchctl bootstrap failed with error 5")
+	// errLaunchdNoDomain is an absent target whose whole domain is missing:
+	// a gui/<uid> domain exists only while that user has a login session.
+	errLaunchdNoDomain = fmt.Errorf("launchd domain is absent: %w", errLaunchdAbsent)
+	errLaunchdIO       = errors.New("launchctl bootstrap failed with error 5")
 )
 
 func launchdRetry(ctx context.Context, delay time.Duration) {
@@ -89,6 +92,9 @@ func runLaunchctl(ctx context.Context, argv, args []string) error {
 	var exited *exec.ExitError
 	if errors.As(err, &exited) {
 		diagnostic := string(out)
+		if missingLaunchdDomain(args[0], exited.ExitCode(), diagnostic) {
+			return errLaunchdNoDomain
+		}
 		if missingLaunchdTarget(args[0], exited.ExitCode(), diagnostic) {
 			return errLaunchdAbsent
 		}
@@ -100,12 +106,20 @@ func runLaunchctl(ctx context.Context, argv, args []string) error {
 	return fmt.Errorf("launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 }
 
+// missingLaunchdDomain is print's answer for a domain that does not exist,
+// such as gui/<uid> of a user with no login session. macOS words it either
+// way; any other 125 is a real failure.
+func missingLaunchdDomain(verb string, code int, diagnostic string) bool {
+	return verb == "print" && code == 125 &&
+		(strings.Contains(diagnostic, "Could not find domain for") || strings.Contains(diagnostic, "Could not print domain"))
+}
+
 func missingLaunchdTarget(verb string, code int, diagnostic string) bool {
 	switch verb {
 	case "print":
 		return code == int(syscall.ESRCH) ||
 			(code == 113 && strings.Contains(diagnostic, "Could not find service")) ||
-			(code == 125 && strings.Contains(diagnostic, "Could not find domain for"))
+			missingLaunchdDomain(verb, code, diagnostic)
 	case "bootout":
 		return code == int(syscall.ESRCH) || code == 113
 	default:

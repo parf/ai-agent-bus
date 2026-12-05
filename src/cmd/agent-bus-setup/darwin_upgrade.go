@@ -23,7 +23,7 @@ type darwinUpgradeOps struct {
 	daemonUID        func(string) (uint32, error)
 	exchangeState    func(string, string) error
 	launchd          launchdControl
-	loadedRunners    func() ([]darwinRunnerJob, error)
+	loadedRunners    func() ([]darwinRunnerJob, []darwinUpgradeUser, error)
 	runnerJob        func(darwinUpgradeUser) (darwinRunnerJob, error)
 	version          func(string) (string, string, error)
 	space            func(string, string) error
@@ -146,11 +146,11 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 	if err := makeDarwinBackupRoot(l); err != nil {
 		return err
 	}
-	runners, err := ops.loadedRunners()
+	runners, loggedOut, err := ops.loadedRunners()
 	if err != nil {
 		return err
 	}
-	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job)}
+	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job), MacLoggedOut: loggedOut}
 	for _, runner := range runners {
 		j.MacRunners = append(j.MacRunners, darwinUpgradeUser{Login: runner.u.person, UID: runner.u.uid})
 	}
@@ -276,7 +276,7 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 	if err := verifyDarwinUpgradeJob(l, j); err != nil {
 		return false, err
 	}
-	runners, err := ops.loadedRunners()
+	runners, _, err := ops.loadedRunners()
 	if err != nil {
 		return false, err
 	}
@@ -308,7 +308,7 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 	if err := completeDarwinUpgrade(); err != nil {
 		return false, err
 	}
-	runners = ops.restoreRunnerList(runners, j.MacRunners)
+	runners = ops.restoreRunnerList(runners, j.MacRunners, j.MacLoggedOut)
 	ops.startRunners(runners)
 	return restored, nil
 }

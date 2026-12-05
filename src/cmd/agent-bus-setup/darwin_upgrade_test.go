@@ -21,6 +21,7 @@ type darwinUpgradeFixture struct {
 	old, next checkedBundle
 	jobs      []darwinRunnerJob
 	loaded    map[int]bool
+	loggedOut []darwinUpgradeUser
 	serving   string
 	trace     []string
 	out       bytes.Buffer
@@ -167,14 +168,14 @@ func (f *darwinUpgradeFixture) ops() darwinUpgradeOps {
 		daemonUID:     func(string) (uint32, error) { return uint32(os.Geteuid()), nil },
 		exchangeState: exchangeDarwinUpgradeHome,
 		launchd:       f.daemonControl,
-		loadedRunners: func() ([]darwinRunnerJob, error) {
+		loadedRunners: func() ([]darwinRunnerJob, []darwinUpgradeUser, error) {
 			var out []darwinRunnerJob
 			for _, job := range f.jobs {
 				if f.loaded[job.u.uid] {
 					out = append(out, job)
 				}
 			}
-			return out, nil
+			return out, f.loggedOut, nil
 		},
 		runnerJob: func(who darwinUpgradeUser) (darwinRunnerJob, error) {
 			for _, job := range f.jobs {
@@ -548,7 +549,7 @@ func TestDarwinUpgradeProbesExactRunnerTargets(t *testing.T) {
 		}
 		return nil
 	}
-	jobs, err := loadedDarwinRunners(t.Context(), users, control, func(who darwinUpgradeUser) (darwinRunnerJob, error) {
+	jobs, _, err := loadedDarwinRunners(t.Context(), users, control, func(who darwinUpgradeUser) (darwinRunnerJob, error) {
 		return darwinRunnerJob{u: userRunner{person: who.Login, uid: who.UID}}, nil
 	})
 	if err != nil || len(jobs) != 2 || jobs[0].u.person != "alice" || jobs[1].u.person != "carol" {
@@ -557,5 +558,94 @@ func TestDarwinUpgradeProbesExactRunnerTargets(t *testing.T) {
 	want := []string{"print gui/501/" + darwinRunnerLabel, "print gui/502/" + darwinRunnerLabel, "print gui/503/" + darwinRunnerLabel}
 	if !slices.Equal(probes, want) {
 		t.Fatalf("launchd probes = %v, want %v", probes, want)
+	}
+}
+
+// fakeLaunchctl is a launchctl stand-in that answers print for each user's
+// GUI target as macOS does: a logged-out user's domain does not exist.
+func fakeLaunchctl(t *testing.T, answers map[string]string) launchdControl {
+	t.Helper()
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\ncase \"$2\" in\n")
+	for target, answer := range answers {
+		fmt.Fprintf(&script, "%s) %s ;;\n", target, answer)
+	}
+	script.WriteString("esac\nexit 0\n")
+	path := filepath.Join(t.TempDir(), "launchctl")
+	if err := os.WriteFile(path, []byte(script.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context, args ...string) error {
+		return runLaunchctl(ctx, append([]string{path}, args...), args)
+	}
+}
+
+func TestDarwinUpgradeSkipsTheRunnersOfLoggedOutUsers(t *testing.T) {
+	users := []darwinUpgradeUser{{"alice", 501}, {"bob", 502}, {"carol", 503}}
+	control := fakeLaunchctl(t, map[string]string{
+		"gui/502/" + darwinRunnerLabel: `echo "Could not print domain: 125: Domain does not support specified action"; exit 125`,
+		"gui/503/" + darwinRunnerLabel: `echo 'Could not find service "` + darwinRunnerLabel + `" in domain for user gui: 503'; exit 113`,
+	})
+	jobs, loggedOut, err := loadedDarwinRunners(t.Context(), users, control, func(who darwinUpgradeUser) (darwinRunnerJob, error) {
+		return darwinRunnerJob{u: userRunner{person: who.Login, uid: who.UID}}, nil
+	})
+	if err != nil {
+		t.Fatalf("a logged-out user refused the upgrade: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].u.person != "alice" {
+		t.Fatalf("loaded runner jobs = %v, want alice's alone", jobs)
+	}
+	if !slices.Equal(loggedOut, []darwinUpgradeUser{{"bob", 502}}) {
+		t.Fatalf("logged-out users = %v, want bob", loggedOut)
+	}
+}
+
+func TestDarwinUpgradeRefusesAnyOtherRunnerInspectionFailure(t *testing.T) {
+	users := []darwinUpgradeUser{{"alice", 501}, {"bob", 502}}
+	for name, answer := range map[string]string{
+		"other 125":     `echo "Domain does not support specified action"; exit 125`,
+		"not permitted": `echo "Operation not permitted"; exit 1`,
+		"other 113":     `echo "another launchctl error"; exit 113`,
+	} {
+		control := fakeLaunchctl(t, map[string]string{"gui/502/" + darwinRunnerLabel: answer})
+		_, _, err := loadedDarwinRunners(t.Context(), users, control, func(who darwinUpgradeUser) (darwinRunnerJob, error) {
+			return darwinRunnerJob{u: userRunner{person: who.Login, uid: who.UID}}, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "inspect bob's runner job") || errors.Is(err, errLaunchdAbsent) {
+			t.Errorf("%s: inspection returned %v, want a refusal naming bob", name, err)
+		}
+	}
+}
+
+func TestDarwinUpgradeJournalsLoggedOutUsersAndRollbackNeverStartsThem(t *testing.T) {
+	f := newDarwinUpgradeFixture(t)
+	carol := darwinUpgradeUser{Login: "carol", UID: 503}
+	f.loggedOut = []darwinUpgradeUser{carol}
+	f.interruptAfterSwitch()
+	j := f.journal()
+	if !slices.Equal(j.MacLoggedOut, []darwinUpgradeUser{carol}) || len(j.MacRunners) != 2 {
+		t.Fatalf("journal = %+v, want carol recorded as logged out beside two runners", j)
+	}
+	// Carol logs in before the recovery; the journal still says setup
+	// stopped no runner of hers, so it starts none.
+	f.loggedOut = nil
+	f.trace = nil
+	if err := recoverDarwinUpgrade(f.layout, f.ops()); err != nil {
+		t.Fatal(err)
+	}
+	f.assertFinished(f.old.releaseID)
+	for _, step := range f.trace {
+		if strings.HasSuffix(step, " carol") {
+			t.Fatalf("recovery touched carol's runner: %v", f.trace)
+		}
+	}
+}
+
+func TestRestoreRunnerListLeavesLoggedOutUsersAlone(t *testing.T) {
+	f := newDarwinUpgradeFixture(t)
+	saved := []darwinUpgradeUser{{"alice", 501}, {"carol", 503}}
+	got := f.ops().restoreRunnerList(nil, saved, []darwinUpgradeUser{{"carol", 503}})
+	if len(got) != 1 || got[0].u.person != "alice" {
+		t.Fatalf("restored runners = %v, want alice alone", got)
 	}
 }

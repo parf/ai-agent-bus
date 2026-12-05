@@ -351,7 +351,9 @@ func TestDarwinLaunchctlOnlyTreatsKnownMissingTargetsAsAbsent(t *testing.T) {
 		absent     bool
 	}{
 		{"print", 125, "Could not find domain for user gui: 501", true},
+		{"print", 125, "Could not print domain: 125: Domain does not support specified action", true},
 		{"print", 125, "Domain does not support specified action", false},
+		{"print", 125, "Could not print service", false},
 		{"print", int(syscall.ESRCH), "No such process", true},
 		{"print", 113, `Could not find service "agent-busd" in domain for system`, true},
 		{"print", 113, "another launchctl error", false},
