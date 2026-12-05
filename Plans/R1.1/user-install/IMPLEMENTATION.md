@@ -18,6 +18,8 @@ UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.6 (owner, on the Mac). UI.3 runs in par
 | UI.5 | the upgrade journal, lock, `current` selector and launchd domain become layout fields; upgrade, switch, rollback and `--recover` run unchanged against the user layout. The per-user runner list does not apply: one user, one LaunchAgent |
 | UI.3 hook | `resolveTerminalTools()` in one team-2 file in the setup package; team 1 only calls it from the user flow |
 
+If the daemon was started without a GUI session, run `agent-bus-setup --user-install start` after logging in. Setup hands the recorded detached daemon over to its LaunchAgent. New user jobs wait 60 seconds between launch attempts while the detached daemon still holds the port.
+
 ## First run on macOS
 
 For the UI.6 user-install check, download the release archive with `curl` and verify its SHA-256 before unpacking. If a browser download has left the unpacked release quarantined and macOS blocks setup, run `xattr -dr com.apple.quarantine <dir>` on that verified unpacked release directory before starting `agent-bus-setup --user-install`.

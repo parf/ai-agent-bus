@@ -133,6 +133,8 @@ func (l darwinLayout) daemonArgs(exe, addr, owner, tlsDir string) []string {
 	return args
 }
 
+const darwinUserLaunchdThrottle = "\t<key>ThrottleInterval</key>\n\t<integer>60</integer>\n"
+
 // launchdJob keeps the daemon alive with a umask that keeps its files private.
 func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 	args := l.daemonArgs(exe, addr, owner, tlsDir)
@@ -160,7 +162,11 @@ func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 	fmt.Fprintf(&b, "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>%s</string>\n\t</dict>\n", html.EscapeString(l.home))
 	// 077: the database, its logs and its dumps are the account's alone.
 	b.WriteString("\t<key>Umask</key>\n\t<integer>63</integer>\n")
-	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n</dict>\n</plist>\n")
+	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n")
+	if l.self {
+		b.WriteString(darwinUserLaunchdThrottle)
+	}
+	b.WriteString("</dict>\n</plist>\n")
 	return b.String()
 }
 

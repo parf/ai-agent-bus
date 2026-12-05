@@ -34,6 +34,7 @@ type darwinUserServiceOps struct {
 	spawn    func(darwinLayout, []string) error
 	admin    func(context.Context, []string, []string, []byte) error
 	isAdmin  func(context.Context, string, string) (bool, error)
+	process  darwinUserProcessOps
 	out      io.Writer
 }
 
@@ -41,7 +42,7 @@ func hostDarwinUserService() darwinUserServiceOps {
 	return darwinUserServiceOps{
 		launchd: daemonLaunchctl, port: availableDarwinUserPort, version: programVersion,
 		identity: probeDarwinUserDaemon, spawn: spawnDarwinUserDaemon,
-		admin: runDarwinUserAdmin, isAdmin: darwinUserIsAdministrator, out: os.Stdout,
+		admin: runDarwinUserAdmin, isAdmin: darwinUserIsAdministrator, process: hostDarwinUserProcess(), out: os.Stdout,
 	}
 }
 
@@ -170,7 +171,9 @@ func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
 	exe := filepath.Join(l.releasePaths().root, "current", "agent-busd")
 	addr, addrErr := darwinUserAddress(darwinJobValue(args[1:], "addr"))
 	owner, ownerErr := protocol.ParseName(darwinJobValue(args[1:], "owner"))
-	if addrErr != nil || ownerErr != nil || string(data) != l.launchdJob(exe, addr, owner.String(), "") {
+	want := l.launchdJob(exe, addr, owner.String(), "")
+	previous := strings.Replace(want, darwinUserLaunchdThrottle, "", 1)
+	if addrErr != nil || ownerErr != nil || (string(data) != want && string(data) != previous) {
 		return darwinUserDaemonJob{}, fmt.Errorf("%s does not match this user install's daemon job", l.plist)
 	}
 	if err := l.checkParents(exe); err != nil {
@@ -209,6 +212,13 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 		if err := matchDarwinUserIdentity(identity, version, build, job.owner); err != nil {
 			return err
 		}
+		handedOver, err := l.handoverDetachedUserDaemon(ctx, ops, job)
+		if err != nil {
+			return err
+		}
+		if handedOver {
+			return l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid)
+		}
 		return l.enrolPendingUser(ops, exe, job.owner, uid)
 	}
 	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
@@ -221,6 +231,35 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 		return err
 	}
 	return l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid)
+}
+
+func (l darwinLayout) handoverDetachedUserDaemon(ctx context.Context, ops darwinUserServiceOps, job darwinUserDaemonJob) (bool, error) {
+	identity, err := l.readDetachedUserDaemon()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := ops.launchd(ctx, "print", l.launchdDomain()); errors.Is(err, errLaunchdNoDomain) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	actual, err := ops.process.inspect(identity.PID)
+	if errors.Is(err, os.ErrNotExist) || err == nil && actual != identity {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := l.stopUserService(ctx, ops, ops.process); err != nil {
+		return false, err
+	}
+	if err := ops.port(job.addr); err != nil {
+		return false, darwinUserPortError(job.addr, err)
+	}
+	return true, l.launchUserDaemon(ctx, ops, job)
 }
 
 func (l darwinLayout) launchUserDaemon(ctx context.Context, ops darwinUserServiceOps, job darwinUserDaemonJob) error {

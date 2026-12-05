@@ -233,6 +233,64 @@ func TestDarwinUserStartUsesLaunchdWhenTheDomainExists(t *testing.T) {
 	}
 }
 
+func TestDarwinUserStartHandsTheDetachedDaemonToLaunchd(t *testing.T) {
+	for _, previousJob := range []bool{false, true} {
+		t.Run(fmt.Sprintf("previous=%v", previousJob), func(t *testing.T) {
+			f := newUserDaemonFixture(t)
+			l := f.layout
+			if err := darwinUserSetup(l, f.install, alice(t), false); err != nil {
+				t.Fatal(err)
+			}
+			data := readUpgradeFixtureFile(t, l.plist)
+			if !strings.Contains(data, darwinUserLaunchdThrottle) || strings.Contains(darwinInstall.launchdJob("/fixture/agent-busd", "127.0.0.1:6767", "alice", ""), "ThrottleInterval") {
+				t.Fatal("the throttle must be present only in the user job")
+			}
+			if previousJob {
+				old := strings.Replace(data, darwinUserLaunchdThrottle, "", 1)
+				if err := l.writeUserDaemonFile(l.plist, []byte(old)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := l.writeUserDaemonFile(l.detachedRecordPath(), []byte(`{"pid":101,"start_sec":42}`)); err != nil {
+				t.Fatal(err)
+			}
+			f.gui, f.loaded, f.running = true, true, true
+			detached := true
+			f.install.service.launchd = func(ctx context.Context, args ...string) error {
+				err := f.launchd(ctx, args...)
+				if args[0] == "bootout" {
+					f.running = detached
+				}
+				return err
+			}
+			f.install.service.process = darwinUserProcessOps{
+				inspect: func(int) (darwinDetachedProcess, error) {
+					if !detached {
+						return darwinDetachedProcess{}, os.ErrNotExist
+					}
+					return darwinDetachedProcess{PID: 101, Seconds: 42}, nil
+				},
+				term: func(pid int) error {
+					f.trace = append(f.trace, fmt.Sprintf("SIGTERM %d", pid))
+					detached, f.running = false, false
+					return nil
+				},
+			}
+			f.trace = nil
+			if err := f.start(); err != nil {
+				t.Fatal(err)
+			}
+			stop, start := slices.Index(f.trace, "SIGTERM 101"), slices.Index(f.trace, "bootstrap gui/501 "+l.plist)
+			if stop < 0 || start <= stop || detached || !f.running || !f.loaded || len(f.spawned) != 0 {
+				t.Fatalf("invalid detached handover: actions=%v, detached=%v, running=%v, loaded=%v", f.trace, detached, f.running, f.loaded)
+			}
+			if _, err := os.Lstat(l.detachedRecordPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("detached PID record survived handover: %v", err)
+			}
+		})
+	}
+}
+
 func TestDarwinUserStartCompletesOnlyPendingEnrolmentWhenLaunchdStartedFirst(t *testing.T) {
 	for _, alreadyEnrolled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("enrolled=%v", alreadyEnrolled), func(t *testing.T) {
