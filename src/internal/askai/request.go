@@ -179,7 +179,37 @@ func RunnerNameOn(goos, person, realm string) string {
 	return runner
 }
 
-const TmuxSession = "ask-ai"
+// SessionName is a login's Ask AI bus name, #claude/ask-ai-<login>@<realm>.
+// The tmux session has the same name, so every tmux target is TmuxTarget's
+// exact form: a plain target would split the name at the realm's dots.
+func SessionName(login, realm string) string {
+	clean := strings.Map(func(r rune) rune {
+		if ('a' <= r && r <= 'z') || ('0' <= r && r <= '9') {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(login))
+	return "#claude/ask-ai-" + strings.Trim(clean, "-") + "@" + realm
+}
+
+// TmuxTarget is the exact tmux target of a session name.
+func TmuxTarget(name string) string { return "=" + name + ":" }
+
+// AttachCommand is the copyable command that attaches a terminal to the
+// session: what a failed or slow start ends with.
+func AttachCommand(socket, name string) string {
+	return "tmux -S " + shellQuote(socket) + " attach -t " + shellQuote(TmuxTarget(name))
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// RealmOf is the realm of a bus name, the text after its '@'.
+func RealmOf(name string) string {
+	if at := strings.LastIndex(name, "@"); at >= 0 {
+		return name[at+1:]
+	}
+	return ""
+}
 
 // TmuxSocket is the Linux session's control socket, in the login's runtime
 // directory.

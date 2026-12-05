@@ -74,7 +74,7 @@ func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 	never := func(int, string) (string, error) { t.Error("Linux looked for a macOS tmux"); return "", nil }
 	noTemp := func(int) (string, error) { t.Error("Linux asked for a macOS temp directory"); return "", nil }
 	got, err := askAITerminalFor("linux", 1001, "/opt/bin", never, noTemp)
-	if want := (askAITerminal{"/usr/bin/tmux", "/run/user/1001/agent-bus-ask-ai/tmux.sock", "Linux host"}); err != nil || got != want {
+	if want := (askAITerminal{tmux: "/usr/bin/tmux", socket: "/run/user/1001/agent-bus-ask-ai/tmux.sock", host: "Linux host"}); err != nil || got != want {
 		t.Errorf("the Linux attach changed: %+v, %v", got, err)
 	}
 	tmux := func(uid int, path string) (string, error) {
@@ -85,7 +85,7 @@ func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 	}
 	temp := func(int) (string, error) { return "/private/var/folders/zz/pat/T", nil }
 	got, err = askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, temp)
-	if want := (askAITerminal{"/opt/homebrew/Cellar/tmux/3.5/bin/tmux", "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock", "Mac"}); err != nil || got != want {
+	if want := (askAITerminal{tmux: "/opt/homebrew/Cellar/tmux/3.5/bin/tmux", socket: "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock", host: "Mac"}); err != nil || got != want {
 		t.Errorf("the macOS attach = %+v, %v", got, err)
 	}
 	// The same socket the runner binds from the same directory.

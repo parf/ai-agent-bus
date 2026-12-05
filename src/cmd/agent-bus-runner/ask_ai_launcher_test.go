@@ -606,7 +606,7 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
 	waitAskAIState(t, controller, askai.Ready)
-	if started == nil || got.SessionID == "" || got.TmuxSession != askai.TmuxSession || !strings.HasPrefix(got.BridgeSocket, base+"/") || got.WorkDir != base {
+	if started == nil || got.SessionID == "" || !strings.HasPrefix(got.BridgeSocket, base+"/") || got.WorkDir != base {
 		t.Fatalf("launcher options = %+v", got)
 	}
 
@@ -775,7 +775,7 @@ func TestAskAILauncherSessionThatNeverGetsReadyFailsAndIsStopped(t *testing.T) {
 	waitAskAIState(t, controller, askai.Starting)
 	waitAskAIState(t, controller, askai.Failed)
 	got := controller.Dispatch(ctx, askai.Request{Action: askai.Status})
-	if !strings.Contains(got.Message, "connected but did not get ready") || !strings.Contains(got.Message, "ab-claude") || got.Runtime != "Claude Code" || !got.StartAgain {
+	if !strings.Contains(got.Message, "connected but did not get ready") || !strings.Contains(got.Message, "attach -t ") || got.Runtime != "Claude Code" || !got.StartAgain {
 		t.Fatalf("status of a session that never got ready = %+v", got)
 	}
 	// The stop follows the failure.

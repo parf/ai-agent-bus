@@ -39,8 +39,10 @@ func askAICLI(args []string) error {
 		return errors.New("run agent-bus cli on your user-account runner's " + terminal.host + ", using your local account socket")
 	}
 
+	// Each call waits 45 s; the start as a whole is followed past the runner's
+	// own bound (sign-in, connection and first ready), so its reason arrives.
 	const wait = 45 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	person, err := whoamiContext(ctx)
 	if err != nil {
@@ -64,6 +66,7 @@ func askAICLI(args []string) error {
 	if err != nil {
 		return err
 	}
+	terminal.session = askai.SessionName(account.Username, askai.RealmOf(name))
 	if err := openAskAI(ctx, person, name, wait); err != nil {
 		return err
 	}
@@ -81,6 +84,7 @@ func askAICLI(args []string) error {
 // same socket from the same directory, and on macOS finds the same tmux.
 type askAITerminal struct {
 	tmux, socket, host string
+	session            string // the session's bus name (askai.SessionName)
 }
 
 // attach is tmux's arguments for the server the fixed name records, checked
@@ -93,7 +97,7 @@ func (t askAITerminal) attach() ([]string, error) {
 	if socket == "" {
 		return nil, errors.New("the Ask AI session has no tmux server to attach to")
 	}
-	return []string{"-f", "/dev/null", "-S", socket, "attach-session", "-t", "=" + askai.TmuxSession}, nil
+	return []string{"-f", "/dev/null", "-S", socket, "attach-session", "-t", askai.TmuxTarget(t.session)}, nil
 }
 
 func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {

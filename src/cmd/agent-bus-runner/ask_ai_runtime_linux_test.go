@@ -179,7 +179,13 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 	defer cancel()
 	t.Cleanup(func() { _, _ = askAITmux(context.Background(), "/usr/bin/tmux", socket, "kill-server") })
 	script := `IFS= read -r command; printf '%s' "$command" > "$1"; sleep 1`
-	if _, err := askAITmux(ctx, "/usr/bin/tmux", socket, "new-session", "-d", "-s", askai.TmuxSession, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
+	// The session is named by its bus name, whose realm has dots: every target must be exact.
+	defer func(was string) { askAITmuxName = was }(askAITmuxName)
+	askAITmuxName = askai.SessionName("Alice", "parf.us")
+	if askAITmuxName != "#claude/ask-ai-alice@parf.us" {
+		t.Fatalf("session name = %q", askAITmuxName)
+	}
+	if _, err := askAITmux(ctx, "/usr/bin/tmux", socket, "new-session", "-d", "-s", askAITmuxName, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
 		t.Fatalf("starting private tmux fixture: %v", err)
 	}
 	if askAITerminalAttached(ctx, "/usr/bin/tmux", socket) {

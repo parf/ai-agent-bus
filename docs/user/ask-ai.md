@@ -129,7 +129,9 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 ### How a session is started
 
 - The person's own user-account runner starts it, as that person. A system runner never does, and root never does.
-- The runner reads the person's saved runtime choice each time it starts a session. It starts the bundled launcher in tmux in their home directory, using `agent-bus-ts launcher <runtime>` from its own installation or the checked `bun` with `launcher.ts` in a checkout.
+- The runner reads the person's saved runtime choice each time it starts a session. It starts the bundled launcher in tmux in Ask AI's own folder, `~/.local/state/agent-bus/ask-ai/work`, using `agent-bus-ts launcher <runtime>` from its own installation or the checked `bun` with `launcher.ts` in a checkout.
+- Before the start, the runner readies the folder: `CLAUDE.md` and `AGENTS.md` that point at these docs (a file without their first-line marker is yours and is left alone), and Claude Code's first-run answers for it in its own config: onboarding done, a theme if none is set, and trust in that folder. Codex is told to trust the folder for each run. Setup of a Mac user install does the same at install and upgrade.
+- A Claude Code session is `#claude/ask-ai-<login>@<realm>`, and its tmux session has the same name.
 - `AGENT_BUS_ASK_AI_RUNTIME` has been retired. If you set it before, remove it and restart the user runner once. Changes made in the panel use the next session start and need no runner restart.
 - The session gets the person's own bus socket and nothing of the runner's: no runner credential and no `AGENT_BUS_*` setting is passed on.
 - Each start has a tmux socket of its own in the person's private runtime directory. `agent-bus cli` attaches only to the socket the runner recorded for the current start.
@@ -178,8 +180,8 @@ A refusal names the program and the first unsafe path:
 | `Ask AI requires tmux, and none is installed. …` | macOS only: `brew install tmux`. On Linux a missing `/usr/bin/tmux` is an `Ask AI refuses tmux: …` |
 | ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel.`` | Run `ab-claude` as the person, finish signing in, then select **Start** or **Start again** |
 | `Claude's sign-in check did not answer in <time>; try again.` | Select **Start** or **Start again**. If it repeats, run `ab-claude` in a terminal to see what it waits on |
-| `Your Claude Code session did not connect to Ask AI. Run ab-claude once in a terminal to see why.` | Run `ab-claude` as the person. The usual cause is a channel policy that does not allow the plugin |
-| `Your Claude Code session connected but did not get ready for Ask AI. Run ab-claude once in a terminal to see why.` | The channel connected but its tools did not start within 90 seconds, for example on a full `/tmp`; the session was stopped. Run `ab-claude` as the person, fix what it reports, then select **Start again** |
+| `Your Claude Code session did not connect to Ask AI within 30s. See it with: tmux -S '<socket>' attach -t '=<name>:' — then select Start again.` | Run the command to see what holds the session, such as a question on its screen; answer or close it, then select **Start again**. The session is left running for this |
+| `Your Claude Code session connected but did not get ready for Ask AI within 1m30s; it was stopped. Select Start again, and if it happens again, attach while it starts: tmux -S '<socket>' …` | The channel connected but its tools did not start within 90 seconds, for example on a full `/tmp`. Select **Start again**, and attach with the command while it starts to see what it reports |
 | `Ask AI could not find your own bus socket: …` | Check that the daemon is running and maps this login to its User |
 | `Ask AI could not start your session: an Ask AI session is already running; Start again ends it` | Choose **Start again** |
 | `The Ask AI session closed. Select Start or Start again in the Ask AI panel.` | The runtime's connection to Ask AI ended. Select **Start again** |

@@ -32,7 +32,7 @@ var askAIStartLauncher = startLauncherAskAI
 
 // How long the launcher has to connect its first bridge connection: it starts
 // the runtime and, for Claude, the channel inside it.
-const askAILauncherConnect = 30 * time.Second
+var askAILauncherConnect = 30 * time.Second
 
 // askAILauncherReady is askai.FirstReadyWithin; a test shortens it.
 var askAILauncherReady = askai.FirstReadyWithin
@@ -186,6 +186,12 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not make its working directory: " + err.Error()}
 	}
 	opts.WorkDir = work
+	// The session's bus name, which its tmux session shares (askai.SessionName).
+	opts.TmuxSession = askai.SessionName(login, askAIRealm)
+	askAITmuxName = opts.TmuxSession
+	if runtime == "claude" {
+		opts.Env = append(opts.Env, "AGENT_BUS_NAME="+opts.TmuxSession)
+	}
 	// The guides tell the runtime about agent-bus; a start never waits on them.
 	if err := askai.WriteGuides(work, askai.ReleaseRoot(exe)); err != nil {
 		log.Printf("Ask AI guides: %v", err)
@@ -393,13 +399,14 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		id[8] = id[8]&0x3f | 0x80
 		sessionID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	}
-	opts.SessionID, opts.BridgeSocket, opts.TmuxSocket, opts.TmuxSession = sessionID, path, tmuxSocket, askai.TmuxSession
+	opts.SessionID, opts.BridgeSocket, opts.TmuxSocket = sessionID, path, tmuxSocket
 	proc, err := launch(ctx, opts)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not start your session: " + err.Error()}
 	}
+	keep := false // a session that did not connect stays, so the person can see why
 	defer func() {
-		if !handedOff {
+		if !handedOff && !keep {
 			_ = proc.Close()
 		}
 	}()
@@ -415,19 +422,23 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		return nil, err
 	}
 	name := askAILauncherName(runtime)
+	// The session's own server, which the attach command names.
+	serverSocket := proc.Socket()
+	if serverSocket == "" {
+		serverSocket = tmuxSocket
+	}
+	see := " See it with: " + askai.AttachCommand(serverSocket, opts.TmuxSession) + " — then select Start again."
 	conn, err := acceptAskAIBridge(listener, uid, peerUID)
 	if err != nil {
-		return nil, &askai.Prerequisite{Hint: "Your " + name + " session did not connect to Ask AI. Run ab-" + runtime + " once in a terminal to see why.", Runtime: name}
+		// Left running: whatever holds it, such as a question on its screen, is there to see.
+		keep = true
+		return nil, &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session did not connect to Ask AI within %s.%s", name, askAILauncherConnect, see), Runtime: name}
 	}
 	if err := listener.SetDeadline(time.Time{}); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	// The runner speaks to its own server, never to whatever the fixed name records later.
-	serverSocket := proc.Socket()
-	if serverSocket == "" {
-		serverSocket = tmuxSocket
-	}
 	var stop sync.Once
 	session := askai.Runtime{
 		Accept: func() (net.Conn, error) {
@@ -439,7 +450,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		},
 		Reconnect:   askAILauncherConnect,
 		ReadyWithin: askAILauncherReady,
-		NotReady:    &askai.Prerequisite{Hint: "Your " + name + " session connected but did not get ready for Ask AI. Run ab-" + runtime + " once in a terminal to see why.", Runtime: name},
+		NotReady:    &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session connected but did not get ready for Ask AI within %s; it was stopped. Select Start again, and if it happens again, attach while it starts: %s", name, askAILauncherReady, askai.AttachCommand(serverSocket, opts.TmuxSession)), Runtime: name},
 		Stop: func() error {
 			var err error
 			stop.Do(func() {

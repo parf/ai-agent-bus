@@ -14,7 +14,8 @@ const startupWait = 12 * time.Second
 
 var claudeSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
-var sessionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+// An Ask AI session is named by its bus name (askai.SessionName); no colon, which a target would split at.
+var sessionName = regexp.MustCompile(`^[#A-Za-z0-9_./@-]{1,128}$`)
 var tmuxID = regexp.MustCompile(`^\$[0-9]+$`)
 
 type tmuxSession struct {

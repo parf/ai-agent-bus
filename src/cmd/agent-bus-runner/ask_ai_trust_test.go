@@ -115,3 +115,30 @@ func TestAskAIWorkDirIsAPrivateAgentBusFolderNotHome(t *testing.T) {
 		t.Fatalf("work dir mode = %v, %v", info.Mode(), err)
 	}
 }
+
+// A session that never connects (say, a question on its screen) is left
+// running, and the failure ends with the exact command that shows it.
+func TestAskAIStartThatDoesNotConnectNamesTheAttachCommandAndStays(t *testing.T) {
+	defer func(was time.Duration) { askAILauncherConnect = was }(askAILauncherConnect)
+	askAILauncherConnect = 200 * time.Millisecond
+	base := shortAskAIBase(t)
+	uid := os.Geteuid()
+	place := askAIPlace{base: base, job: "nc-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
+	proc := &fakeLauncherProcess{done: make(chan struct{})}
+	launch := func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error) { return proc, nil }
+	peer := func(*net.UnixConn) (int, error) { return uid, nil }
+	name := askai.SessionName("alice", "parf.us")
+	opts := askaiexec.LauncherOptions{Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base, TmuxSession: name}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := launchLauncherAskAI(ctx, uid, place, "claude", opts, launch, peer, signedIn)
+	var refusal *askai.Prerequisite
+	want := "tmux -S '" + askai.TmuxSocketIn(base) + "' attach -t '=#claude/ask-ai-alice@parf.us:'"
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Hint, want) || strings.Contains(refusal.Hint, "once in a terminal") {
+		t.Fatalf("hint = %v, want it to end with %s", err, want)
+	}
+	if proc.closed.Load() {
+		t.Fatal("the session that did not connect was stopped, so the command shows nothing")
+	}
+	proc.Close()
+}

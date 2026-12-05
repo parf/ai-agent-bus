@@ -52,6 +52,7 @@ func (r *runner) configureAskAI() {
 		}
 		return state, uid, nil
 	}
+	askAIRealm = askai.RealmOf(r.name)
 	r.askAI = newAskAIController(r.ctx, func(ctx context.Context, runtime askai.RuntimeChoice) (*askai.Session, error) {
 		return startRunnerAskAI(ctx, r.person, runtime)
 	}, jobs, func(requested askai.RuntimeChoice) (askai.RuntimeChoice, error) {
@@ -149,7 +150,15 @@ type askAIPlace struct {
 	tmux      string
 }
 
-const askAITmuxPane = askai.TmuxSession + ":0.0"
+// askAIRealm is the runner's realm, which the session's bus name and tmux
+// session carry; askAITmuxName is the tmux session of the last start.
+var (
+	askAIRealm    string
+	askAITmuxName string
+)
+
+// askAITmuxPane is the exact target of the session: its name has dots.
+func askAITmuxPane() string { return askai.TmuxTarget(askAITmuxName) }
 
 func askAITmux(ctx context.Context, tmux, socket string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -160,7 +169,7 @@ func askAITmux(ctx context.Context, tmux, socket string, args ...string) ([]byte
 }
 
 func askAITerminalAttached(ctx context.Context, tmux, socket string) bool {
-	out, err := askAITmux(ctx, tmux, socket, "display-message", "-p", "-t", askAITmuxPane, "#{session_attached}")
+	out, err := askAITmux(ctx, tmux, socket, "display-message", "-p", "-t", askAITmuxPane(), "#{session_attached}")
 	if err != nil {
 		// An unconfirmed terminal state cannot authorize reset or compaction.
 		return true
@@ -169,9 +178,9 @@ func askAITerminalAttached(ctx context.Context, tmux, socket string) bool {
 }
 
 func compactAskAITerminal(ctx context.Context, tmux, socket string) error {
-	if _, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane, "-l", "/compact"); err != nil {
+	if _, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane(), "-l", "/compact"); err != nil {
 		return err
 	}
-	_, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane, "Enter")
+	_, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane(), "Enter")
 	return err
 }
