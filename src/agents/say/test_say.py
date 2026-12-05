@@ -40,6 +40,14 @@ class Say(unittest.TestCase):
                                       'AGENT_BUS_WORK': directory.name, 'STUB_LOG': str(self.log)})
         env.start()
         self.addCleanup(env.stop)
+        # The outputs this machine has: a configured device must be one of them.
+        self.sinks('hdmi.lg', 'bose.analog-5.1', 'alsa_output.usb-Bose_Corporation_Bose_USB_Audio-00.analog-surround-51')
+
+    def sinks(self, *names):
+        rows = ''.join(f'{i}\\t{name}\\tPipeWire\\ts32le 2ch 48000Hz\\tSUSPENDED\\n' for i, name in enumerate(names))
+        (self.bin / 'pactl').write_text(f'#!/bin/sh\ncase "$*" in\n"list short sinks") printf \'{rows}\' ;;\n'
+                                        f'"get-default-sink") echo {names[0]} ;;\nesac\n')
+        (self.bin / 'pactl').chmod(0o755)
 
     def stub(self, name, rc=0, copy=False):
         # A player stub copies the file it was given (its last argument), so a test can check the bytes that
@@ -150,6 +158,40 @@ class Say(unittest.TestCase):
                 {'name': 'hdmi.lg', 'state': 'RUNNING'}, {'name': 'bose.analog-5.1', 'state': 'SUSPENDED'}]})
         (self.bin / 'pactl').unlink()
         self.assertIn('needs pactl', fake.call(say, 'devices', key='')[0])
+
+    def test_an_unknown_device_is_refused_with_the_outputs_there_are(self):
+        self.stub('pw-play')
+        answer = fake.call(say, 'bell', {'device': 'usb.gone'}, key='')[0]
+        self.assertIn("no output named 'usb.gone' here; outputs: hdmi.lg, bose.analog-5.1", answer)
+        self.assertEqual(self.ran(), [])
+
+    def mac(self):
+        """This test runs as on macOS: its players, voice, sound theme and device names."""
+        mac = patch.multiple(say, MAC=True, PLAYERS=say.MAC_PLAYERS, ENGINES=say.MAC_ENGINES, THEME_FILES='*.aiff')
+        mac.start()
+        self.addCleanup(mac.stop)
+        (self.theme / 'Glass.aiff').write_bytes(b'FORMglass')
+        (self.bin / 'say').write_text('#!/bin/sh\necho "say $*" >>"$STUB_LOG"\n'
+                                      '[ "$*" = "-a ?" ] && printf \'   71 MacBook Pro Speakers\\n  112 Ann\\047s AirPods\\n\'\nexit 0\n')
+        (self.bin / 'say').chmod(0o755)
+
+    def test_on_macos_say_speaks_and_plays_on_the_chosen_output(self):
+        self.mac()
+        self.assertEqual(self.reply('Hi')['engine'], 'say')
+        self.assertEqual(self.ran()[-1], 'say -- Hi')
+        self.reply('Hi', {'device': "Ann's AirPods"})
+        self.assertEqual(self.ran()[-1], "say -a Ann's AirPods -- Hi")
+        self.assertEqual(self.reply('devices')['devices'], [{'name': 'MacBook Pro Speakers', 'id': '71'}, {'name': "Ann's AirPods", 'id': '112'}])
+        # afplay plays the theme on the default output; a chosen output goes through sox's coreaudio output.
+        self.stub('afplay')
+        self.assertEqual(self.reply('glass')['player'], 'afplay')
+        self.assertEqual(self.ran()[-1], f'afplay {self.theme}/Glass.aiff')
+        self.assertIn('needs sox', fake.call(say, 'glass', {'device': 'MacBook Pro Speakers'}, key='')[0])
+        self.stub('sox')
+        self.reply('glass', {'device': 'MacBook Pro Speakers'})
+        self.assertEqual(self.ran()[-1], f'sox -q {self.theme}/Glass.aiff -t coreaudio MacBook Pro Speakers')
+        self.assertIn("no output named 'HDMI' here; outputs: MacBook Pro Speakers, Ann's AirPods",
+                      fake.call(say, 'Hi', {'device': 'HDMI'}, key='')[0])
 
     def test_missing_pieces_are_refused_by_name(self):
         self.assertIn('no audio player here', fake.call(say, 'bell', key='')[0])

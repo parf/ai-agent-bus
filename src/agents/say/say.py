@@ -23,22 +23,29 @@ MAX_TEXT = 2000
 # A WAV of the longest text: 2000 characters is about three minutes at 24 kHz, 16 bits, mono.
 MAX_AUDIO = 16 << 20
 CEILING = 300.0
+MAC = sys.platform == 'darwin'
 # Each player with how it names an output device; aplay cannot reach a PipeWire or PulseAudio output by name.
-PLAYERS = ((['pw-play'], '--target={}'), (['paplay'], '--device={}'), (['aplay', '-q'], None))
+# On macOS afplay plays on the default output only, so a chosen device plays through sox's coreaudio output.
+MAC_PLAYERS = ((['sox', '-q'], ['-t', 'coreaudio', '{}']), (['afplay'], None))
+PLAYERS = MAC_PLAYERS if MAC else ((['pw-play'], ['--target={}']), (['paplay'], ['--device={}']), (['aplay', '-q'], None))
 # espeak-ng writes a WAV that a player plays, so it reaches the chosen device; spd-say speaks through
-# speech-dispatcher's own output and waits until it has finished.
-ENGINES = {'espeak-ng': ['espeak-ng', '-w'], 'spd-say': ['spd-say', '-w']}
-# The freedesktop sound theme every desktop ships: bell, complete, message, dialog-warning and the rest.
-THEME = Path('/usr/share/sounds/freedesktop/stereo')
+# speech-dispatcher's own output and waits until it has finished; macOS say speaks on the chosen device itself.
+MAC_ENGINES = {'say': ['say']}
+ENGINES = MAC_ENGINES if MAC else {'espeak-ng': ['espeak-ng', '-w'], 'spd-say': ['spd-say', '-w']}
+# The sound theme the system ships: freedesktop's bell, complete, message and the rest; macOS's glass, ping and the rest.
+THEME = Path('/System/Library/Sounds') if MAC else Path('/usr/share/sounds/freedesktop/stereo')
+THEME_FILES = '*.aiff' if MAC else '*.og[ag]'
 MODEL = re.compile(r'[a-z0-9][a-z0-9.-]{0,63}')
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
 DEVICE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:@-]{0,199}')
+# A macOS output name has spaces and apostrophes, such as "Ann's AirPods"; it is never given to a shell.
+MAC_DEVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 '._:@()-]{0,199}")
 METHODS = {'play': {'sound', 'audio_base64'}, 'say': {'text', 'model', 'engine'}, 'sounds': set(), 'devices': set()}
 
 
 def sounds(config):
     """Every name play accepts, mapped to its file: the theme's, then the Configuration's, which win."""
-    found = {path.name.split('.')[0]: path for path in sorted(THEME.glob('*.og[ag]'))} if THEME.is_dir() else {}
+    found = {path.name.split('.')[0].lower(): path for path in sorted(THEME.glob(THEME_FILES))} if THEME.is_dir() else {}
     for name, path in config.get('sounds', {}).items():
         found[name] = Path(path)
     return found
@@ -47,7 +54,7 @@ def sounds(config):
 def check(config):
     if not isinstance(config, dict) or set(config) - {'engine', 'model', 'sounds', 'device'}:
         raise ProxyError('Configuration accepts only engine, model, sounds and device')
-    if config.get('device', '') != '' and not (isinstance(config['device'], str) and DEVICE.fullmatch(config['device'])):
+    if config.get('device', '') != '' and not (isinstance(config['device'], str) and (MAC_DEVICE if MAC else DEVICE).fullmatch(config['device'])):
         raise ProxyError('Configuration device is an output name from devices')
     named = config.get('sounds', {})
     if not isinstance(named, dict) or not all(isinstance(k, str) and NAME.fullmatch(k) and isinstance(v, str) and v.startswith('/')
@@ -101,18 +108,36 @@ def run(argv, envelope):
 
 
 def player(config):
-    """The first player installed, aimed at the configured device when there is one."""
+    """The first player installed, and a function giving its command for a file on the configured device."""
     device = config.get('device')
+    if device:
+        known(device)
     for argv, target in PLAYERS:
         if shutil.which(argv[0]) and (target or not device):
-            return [*argv, target.format(device)] if device else argv
+            if not device:
+                return argv[0], lambda file, argv=argv: [*argv, file]
+            # sox reads the file first and writes to the device after it; pw-play and paplay take the device first.
+            if MAC:
+                return argv[0], lambda file, argv=argv: [*argv, file, *[t.format(device) for t in target]]
+            return argv[0], lambda file, argv=argv: [*argv, *[t.format(device) for t in target], file]
+    if MAC:
+        raise ProxyError('playing on a chosen device needs sox (brew install sox); afplay plays only on the default output')
     if device:
         raise ProxyError('playing on a chosen device needs pipewire-utils (pw-play) or pulseaudio-utils (paplay)')
     raise ProxyError('no audio player here: install pipewire-utils (pw-play), pulseaudio-utils (paplay) or alsa-utils (aplay)')
 
 
+def known(device):
+    """Refuse a configured device this machine does not have, naming the ones it has."""
+    names = [d['name'] for d in devices()['devices']]
+    if device not in names:
+        raise ProxyError(f'no output named {device!r} here; outputs: ' + (', '.join(names) or 'none'))
+
+
 def devices():
     """The outputs a device setting may name, with the system default."""
+    if MAC:
+        return mac_devices()
     if not shutil.which('pactl'):
         raise ProxyError('listing devices needs pactl (pulseaudio-utils, or pipewire-pulseaudio)')
     try:
@@ -126,13 +151,26 @@ def devices():
     return {'devices': [{'name': row[1], 'state': row[-1]} for row in rows], 'default': default.stdout.strip()}
 
 
+def mac_devices():
+    """macOS outputs as say lists them, each line an ID and a name; the default is the system's choice."""
+    try:
+        listed = subprocess.run(['say', '-a', '?'], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError() from None
+    if listed.returncode:
+        raise ProxyError('say -a ? failed: ' + (listed.stderr.strip().splitlines() or ['no message'])[-1][:200])
+    rows = [line.strip().split(None, 1) for line in listed.stdout.splitlines()]
+    return {'devices': [{'name': row[1], 'id': row[0]} for row in rows if len(row) == 2 and row[0].isdigit()], 'default': ''}
+
+
 def play_bytes(audio, envelope, config):
-    argv = player(config)
-    with tempfile.NamedTemporaryFile(suffix='.audio', dir=os.environ.get('AGENT_BUS_WORK') or None) as file:
+    name, command = player(config)
+    # sox and afplay pick the format from the suffix; Deepgram and espeak-ng give WAV.
+    with tempfile.NamedTemporaryFile(suffix='.wav' if MAC else '.audio', dir=os.environ.get('AGENT_BUS_WORK') or None) as file:
         file.write(audio)
         file.flush()
-        run([*argv, file.name], envelope)
-    return argv[0]
+        run(command(file.name), envelope)
+    return name
 
 
 def play(value, config, envelope):
@@ -145,9 +183,9 @@ def play(value, config, envelope):
             raise ProxyError(f'no sound named {str(name)[:64]!r}; ask for sounds to list them')
         if not known[name].is_file():
             raise ProxyError(f'sound {name!r} names {known[name]}, which is not a file here')
-        argv = player(config)
-        run([*argv, str(known[name])], envelope)
-        return {'played': name, 'player': argv[0]}
+        player_name, command = player(config)
+        run(command(str(known[name])), envelope)
+        return {'played': name, 'player': player_name}
     try:
         audio = base64.b64decode(value['audio_base64'], validate=True)
     except (binascii.Error, TypeError, ValueError):
@@ -172,6 +210,13 @@ def speak(value, config, envelope, key):
         engine = 'deepgram' if key else next((name for name, argv in ENGINES.items() if shutil.which(argv[0])), None)
         if engine is None:
             raise ProxyError('nothing can speak here: set DEEPGRAM_API_KEY, or install speech-dispatcher (spd-say) or espeak-ng')
+    if engine == 'say':
+        # macOS say speaks on the chosen output itself (-a), so no player is involved.
+        device = config.get('device')
+        if device:
+            known(device)
+        run(['say', *(['-a', device] if device else []), '--', text], envelope)
+        return {'spoken': len(text), 'engine': engine, 'player': engine}
     if engine != 'deepgram':
         argv = ENGINES[engine]
         if not shutil.which(argv[0]):
@@ -179,11 +224,11 @@ def speak(value, config, envelope, key):
         if engine == 'spd-say':
             run([*argv, '--', text], envelope)
             return {'spoken': len(text), 'engine': engine, 'player': engine}
-        play_argv = player(config)
+        player_name, command = player(config)
         with tempfile.NamedTemporaryFile(suffix='.wav', dir=os.environ.get('AGENT_BUS_WORK') or None) as file:
             run([*argv, file.name, '--', text], envelope)
-            run([*play_argv, file.name], envelope)
-        return {'spoken': len(text), 'engine': engine, 'player': play_argv[0]}
+            run(command(file.name), envelope)
+        return {'spoken': len(text), 'engine': engine, 'player': player_name}
     if not key:
         raise ProxyError('engine deepgram needs DEEPGRAM_API_KEY in this agent\'s private host env file')
     player(config)
@@ -204,7 +249,7 @@ def answer(envelope, config, key):
     method, value = request(envelope['body'], config)
     if method == 'sounds':
         return json.dumps({'sounds': sorted(sounds(config))})
-    if not os.environ.get('XDG_RUNTIME_DIR'):
+    if not MAC and not os.environ.get('XDG_RUNTIME_DIR'):
         raise ProxyError('no desktop audio session: run say in the user-account runner of the person at this machine, with its sandbox off')
     if method == 'devices':
         return json.dumps(devices())
