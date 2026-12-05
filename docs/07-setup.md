@@ -24,8 +24,9 @@ Already installed? Use the same instruction to **update AgentBus or configure th
 |---|---|
 | Client for an existing bus | `npm install -g ai-agent-bus-client` |
 | Linux node | `npm install -g ai-agent-bus`, then run its `agent-bus-setup --owner <user>` with sudo |
-| Checked archive | Follow [archive installation](../src/INSTALL.md#from-a-release-archive) |
-| macOS node | Use the full archive and the [macOS instructions](platforms/macos.md#the-daemon) |
+| Checked Linux archive | Follow [Linux installation](../src/INSTALL-linux.md#from-a-release-archive) |
+| macOS node for every login | Follow [system-wide Mac installation](../src/INSTALL-macos.md#install) |
+| macOS, your login only | Follow [Mac user installation](../src/INSTALL-macos-user.md#install), with no `sudo` |
 
 On a fresh system-wide macOS install, run `agent-bus status` as the login that ran setup. It uses the login's local socket.
 
@@ -35,7 +36,7 @@ Installing an npm package creates no service accounts or units until you explici
 
 ### Install for one macOS login
 
-User installation is macOS only. It gives your login a local bus and Web Face without `sudo`. Follow the [macOS user installation steps](platforms/macos.md#install-for-your-login).
+User installation is macOS only. It gives your login a local bus and Web Face without `sudo`. Follow the [Mac user installation steps](../src/INSTALL-macos-user.md#install); paths and limits are in [macOS](platforms/macos.md#install-for-your-login).
 
 ### Check an existing installation
 

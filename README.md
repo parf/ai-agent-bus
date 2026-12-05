@@ -112,8 +112,7 @@ flowchart LR
 
 - **Recommended: let your AI do the setup.** Start your AI agent on the target computer and ask: “Read and execute [AI-SETUP.md](AI-SETUP.md#how-to-start) to install AgentBus.” Answer any questions about your preferences or accounts; the AI reads the main docs and does the applicable work.
 - **Already installed? Use the same entry point.** Ask your AI to execute `AI-SETUP.md` to update AgentBus, configure the bus or tune any agent. It checks what exists, preserves working settings and asks only for missing choices. Updates happen when you request them.
-- **Manual installation:** [INSTALL](src/INSTALL.md), with details in [setup](docs/07-setup.md#install).
-- **On a Mac without admin rights:** install for your login alone, with no `sudo` ([user install](docs/platforms/macos.md#install-for-your-login)).
+- **Manual installation:** [INSTALL](src/INSTALL.md#choose-your-install) picks Linux, a Mac for your login with no `sudo`, or a whole Mac; details in [setup](docs/07-setup.md#install).
 - **Try a few commands:** [the examples below](#cli-tools-and-examples).
 
 ## Details

@@ -177,7 +177,7 @@ Replace the angle-bracket placeholders before running the command. `account list
 | `--user=account=user[@realm]` | seed a local account mapping on the first start; repeat per person |
 | `--key=path` | a different public key for the first user |
 | `--addr` · `--exec` | the network address, and which `agent-busd` to run |
-| `--upgrade` · `--recover` | replace the installed release with automatic rollback; finish an interrupted one ([INSTALL](../../src/INSTALL.md#from-a-release-archive)) |
+| `--upgrade` · `--recover` | replace the installed release with automatic rollback; finish an interrupted one ([update an installed release](../../src/INSTALL-linux.md#update-an-installed-release)) |
 | `--tls=off\|self-signed\|files` · `--tls-cert` · `--tls-key` · `--tls-chain` · `--tls-name` | TLS on the bus and dashboard ports: your own files, or more names for a generated certificate ([setup § TLS](../administration.md#tls)) |
 | `--dry-run` · `--print-unit` | say what would happen, or print the unit; change nothing |
 | `--samples` · `--remove-samples` | add or remove the sample data |

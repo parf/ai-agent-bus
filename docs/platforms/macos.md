@@ -6,34 +6,7 @@
 
 Use a user install for a private bus on your Mac, including on a standard account. Setup needs no `sudo` and keeps the installation in your home folder.
 
-1. Download the full Darwin archive for your Mac and its checksum from the same release. Use `curl` for the download. Verify the SHA-256 before unpacking.
-2. If Gatekeeper blocks setup after a browser download, clear the quarantine attribute. Run this from inside the verified, unpacked release directory.
-
-   ```sh
-   xattr -dr com.apple.quarantine .
-   ```
-
-3. Run setup as your ordinary login from the unpacked release.
-
-   ```sh
-   ./agent-bus-setup --user-install
-   ```
-
-Open the Web Face at <http://127.0.0.1:6781/> while logged in at the desktop. Use your own bus token to sign in. Get it from your account socket so the CLI selects your installation even when the Mac also has a system-wide bus.
-
-```sh
-"$HOME/.local/bin/agent-bus" --addr "$HOME/.local/state/agent-bus/user-$(id -un).sock" token
-```
-
-### Start over SSH
-
-When setup runs without a desktop login, it writes the service files for the next login. To bring the bus up immediately over SSH, run the installed setup from the same account.
-
-```sh
-"$HOME/.local/bin/agent-bus-setup" --user-install start
-```
-
-Without a desktop session, this starts a detached daemon that can outlive the SSH connection. The runner and Web Face wait for a graphical login. After logging in at the desktop, run the same command to hand the daemon back to launchd.
+Follow the [user install steps](../../src/INSTALL-macos-user.md#install): download and verify the full Darwin archive, then run `./agent-bus-setup --user-install` from your login. The same page covers signing in to the Web Face and [starting over SSH](../../src/INSTALL-macos-user.md#start-over-ssh).
 
 ### Upgrade, recover and uninstall
 
@@ -70,7 +43,7 @@ To delete the data and upgrade backups too, use `--user-install --purge uninstal
 | LaunchAgents | `~/Library/LaunchAgents/` contains `org.agent-bus.daemon.plist`, `org.agent-bus.self-runner.plist` and `org.agent-bus.self-web.plist` |
 
 - **Ports.** The daemon defaults to `127.0.0.1:6768`. If that port is taken, choose another loopback port above 1024 with `--addr 127.0.0.1:<port>` at setup. The Web Face needs port 6781. Both listeners use plain HTTP on loopback.
-- **Login lifetime.** The LaunchAgents run in your graphical login session and stop at logout. The explicit SSH start above is for the daemon alone.
+- **Login lifetime.** The LaunchAgents run in your graphical login session and stop at logout. The explicit [start over SSH](../../src/INSTALL-macos-user.md#start-over-ssh) is for the daemon alone.
 - **Isolation.** The daemon, runner, Web Face and agents share your login's permissions. User installation uses neither the system-wide install's separate service accounts nor its root-owned path checks.
 - **tmux.** Setup uses your runnable tmux on `PATH` or links the archive's bundled tmux through `current` into `~/.local/bin`. A conflicting, unusable tmux path is named so you can repair it.
 - **Kitty.** Setup uses an existing kitty when available. Otherwise it downloads a pinned DMG, verifies its checksum and app signature, and installs `kitty.app` in `~/Applications`. If this fails, setup warns and continues.
@@ -91,7 +64,7 @@ Downloaded binaries are unsigned and not notarized, so Gatekeeper may warn.
 
 Use the full Darwin archive to install the daemon with `agent-bus-setup`. It runs under launchd as its own account. The macOS npm package supplies the client.
 
-Install Homebrew first. The desktop layout also needs tmux, age and kitty. Setup uses Homebrew as the installing login to add missing tools. Follow the [archive installation prerequisites](../../src/INSTALL.md#from-a-release-archive) for mdhouse and its runtimes.
+Follow the [system-wide install steps](../../src/INSTALL-macos.md#install), including Homebrew and the tools setup adds with it.
 
 | Part | macOS |
 |---|---|

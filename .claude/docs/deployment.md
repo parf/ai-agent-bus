@@ -94,7 +94,7 @@ A live Git checkout is never a reset/clean/push/autopull test fixture.
 
 ### From a checkout
 
-Use the contributor [checkout installation procedure](../../src/INSTALL.md#contributor-checkout).
+Use the contributor [checkout installation procedure](../../src/INSTALL-linux.md#contributor-checkout).
 
 ### Other agent configs
 

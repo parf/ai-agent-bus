@@ -1,136 +1,30 @@
 # Install agent-bus
 
 📌 **TL;DR:**
-- **Problem:** you want a working bus on a Linux host or a Mac without building it or assembling accounts and services by hand.
-- **Outcome:** the release archive installs the daemon, web panel and CLI; your ordinary login can use them immediately.
-- **Start:** follow [From a release archive](#from-a-release-archive); on a Mac without `sudo`, use the [user install](../docs/platforms/macos.md#install-for-your-login).
+- **Problem:** there are three ways to install a bus, and the steps differ by system and by whether you have `sudo`.
+- **Outcome:** you pick the one that fits and follow one page from download to a working bus.
+- **Start:** pick your install in [Choose your install](#choose-your-install).
 
 Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP.md](https://github.com/parf/ai-agent-bus/blob/main/AI-SETUP.md#how-to-start).
 
 ## Why you'd want it
 
-- 🚀 **A node in minutes.** Setup creates the accounts, tree, services and web panel for you.
-- 🔁 **Keep your data when updating.** Setup upgrades an installed release with a backup and rollback.
-- 🧰 **Your first agent right away.** [Try it](#try-it) runs a two-line script as an agent.
+- 🧭 **One page per path.** Each page holds its steps end to end and ships in the release archive, so it works offline.
 
 ## What you get
 
-- ✅ **A running daemon and web panel** at <http://127.0.0.1:6780/>, with the [admin MCP](https://github.com/parf/ai-agent-bus/blob/main/docs/admin-mcp.md#what-you-get) beside the panel.
-- ✅ **The CLI** linked into `/usr/local/bin`.
-- ✅ **Your own bus account**, reached from your ordinary local login. The Linux release also enables [your user-account runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner) when your login and node Owner are the same plain name.
+- ✅ **A running bus** with its Web Face and CLI, on Linux or macOS.
 
 ## How to start
 
-### From a release archive
+### Choose your install
 
-- Use a Linux system with systemd, `sudo`, `tar`, `gzip` and `sha256sum`.
-- Run these commands from your ordinary login, not a root shell; only setup uses `sudo`, and the macOS user install below uses none.
-- Put the full Linux archive for your CPU and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Do not mix it with the client archive.
-- Native bundled agents need Python 3. Their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The Agent Bus archive includes its compiled runtime.
-- An active X11 or Wayland session for the installing login selects desktop on Linux. Otherwise setup selects headless. Use `--layout=desktop` or `--layout=headless` to override.
-- Linux setup offers to install missing `/usr/bin/tmux` with the system's `dnf` or `apt-get`. It prints the commands and asks once when both input and output are terminals. For a non-interactive install, run the printed commands for any missing required tools before rerunning setup.
-- Setup also offers `age` for runner backup and restore. If you skip it, setup prints the install command and continues. On RHEL or AlmaLinux, if age or kitty is unavailable through your repositories, setup points to `sudo dnf install epel-release` for the administrator to run.
-- Linux desktop setup also installs missing kitty and, when mdhouse is absent, Node.js and npm. mdhouse needs Bun 1.4 or newer. If `/usr/bin/bun` is absent, setup downloads Bun 1.4.5, checks its pinned SHA-256 and installs it there. A headless release uses its compiled runtime without a system Bun install.
-- Setup installs mdhouse with npm as the installing login and checks `mdhouse --help`. If setup cannot use a writable npm prefix, it uses `$HOME/.local`. Add that prefix's `bin` directory to your login PATH if needed. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
-- On macOS, install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout. It runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and `oven-sh/bun/bun` as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later. Finish with `mdhouse --help` from that login. [macOS setup](../docs/platforms/macos.md#the-daemon)
-- On macOS you can instead install for your login alone, with no `sudo` and everything in your home folder: `./agent-bus-setup --user-install`. Follow [Install for your login](../docs/platforms/macos.md#install-for-your-login).
-
-Check and unpack that archive, then install it:
-
-```sh
-sha256sum --ignore-missing -c SHA256SUMS
-mkdir agent-bus-install
-tar -xzf agent-bus-*.tar.gz -C agent-bus-install --strip-components=1
-sudo ./agent-bus-install/agent-bus-setup --owner "$USER"
-```
-
-For a locally packaged archive supplied with an individual `.sha256` sidecar,
-use `sha256sum -c agent-bus-*.tar.gz.sha256` for the checksum step instead.
-
-- Use your plain login name for Ask AI. A different or qualified node Owner leaves automatic runner installation off and is named in setup's readiness line.
-- Setup uses your SSH public key when present. To create one first, run `ssh-keygen -t ed25519`, or add it later with `agent-bus-admin user add`.
-- The installed release includes `agents/` and its shared Python helpers and client.
-
-### Get Ask AI ready
-
-- Install Claude Code as your own login. After setup, run `ab-claude` once in a terminal on the runner host and finish sign-in.
-- Your effective [Claude channel policy](https://github.com/parf/ai-agent-bus/blob/main/docs/06-launchers.md#allowlist-warning) must allow the Agent Bus plugin. Setup checks for the grant in the base managed settings or local remote-policy cache. Your Claude administrator manages the policy.
-- Claude's executable, its interpreter if it has one, and their parent directories must belong to you or root, with group and other write access disabled. Setup names the first unsafe path and prints the command when you need to remove group write.
-- On Linux, Ask AI uses `/usr/bin/tmux` and the admin MCP at `http://127.0.0.1:6782/mcp`. The packaged channel runs from the installed program directory.
-
-### Check
-
-```sh
-agent-bus status
-systemctl is-active agent-busd agent-bus-web
-```
-
-- Setup reports **Ask AI ready (not checked: TLS rule for remote access, managed-settings drop-ins)** once its local checks pass. If it prints **Ask AI not ready**, follow the reason and run setup again.
-
-### Try it
-
-Turn a two-line script into an agent:
-
-```sh
-printf '#!/bin/sh\necho "hi: $1"\n' > ~/hi.sh && chmod +x ~/hi.sh
-agent-bus run '#hi' ~/hi.sh --no-asks
-```
-
-In another terminal, call it:
-
-```sh
-agent-bus call '#hi' --wait 10s ping
-```
-
-- The answer's body is `hi: ping`.
-- To keep an agent running without your terminal, follow the [runner getting-started guide](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/getting-started.md).
-
-### Update an installed release
-
-- Unpack the new archive into a new directory the same way, then run its `agent-bus-setup --upgrade` with `sudo`.
-- On Linux, upgrade needs tmux. It offers to install missing age for runner backup and restore, and continues if you skip age.
-- It keeps the node's configuration and TLS, backs up the state, and rolls back if the new release fails to start.
-- After an interrupted upgrade, run `--recover`, then `--upgrade` again; use the unpacked setup program for both commands.
+| Install | For | Page |
+|---|---|---|
+| Linux | A node with systemd services, set up with `sudo`; also the contributor checkout | [INSTALL-linux.md](INSTALL-linux.md#from-a-release-archive) |
+| macOS for your login | Your own bus in your home folder, with no `sudo`: `agent-bus-setup --user-install` | [INSTALL-macos-user.md](INSTALL-macos-user.md#install) |
+| macOS system-wide | One bus for every login of the Mac, set up with `sudo` | [INSTALL-macos.md](INSTALL-macos.md#install) |
 
 ## Technical details
 
-### More setup options
-
-| Need | Start here |
-|---|---|
-| npm installation | [npm packages](https://github.com/parf/ai-agent-bus/blob/main/docs/07-setup.md#manual-installation) |
-| TLS | [setup TLS](https://github.com/parf/ai-agent-bus/blob/main/docs/administration.md#tls) |
-| Sample data | `sudo /usr/local/bin/agent-bus-setup --samples`; `--remove-samples` takes it away |
-| Preview | `--dry-run` prints the plan; `--print-unit` prints the daemon unit |
-| Native agents | Installers under `/usr/local/lib/agent-bus/current/agents/standalone/`; Slack and Telegram are bundled under `agents/slack/` and `agents/telegram/` |
-
-### Contributor checkout
-
-- The checkout build needs git, Go with gcc, and Bun. Linux `--exec` setup offers to install missing tmux and age, and installs the verified Bun at `/usr/bin/bun` if it is absent.
-- Keep the checkout outside `/home`: the daemon's account cannot see a home directory.
-- The in-place build clears group and other write on the checkout's launcher trust paths. The development Web Face installer sets up Git hooks in the main checkout to keep those paths safe after merges, checkouts, rewrites and index updates. If your checkout uses custom hooks, rerun `sh src/checkout-trust.sh .` from its root or rebuild.
-
-#### Install
-
-```sh
-sudo mkdir -p /usr/local/src/ai-agent-bus && sudo chown "$USER" /usr/local/src/ai-agent-bus
-git clone https://github.com/parf/ai-agent-bus /usr/local/src/ai-agent-bus
-cd /usr/local/src/ai-agent-bus
-bun install --cwd src/mcp
-src/build.sh
-sudo src/agent-bus-setup --exec "$PWD/src/agent-busd"
-sudo src/git-install.sh --no-build
-```
-
-`--exec` skips automatic user-runner installation. After installing a root-owned
-release, run `sudo /usr/local/bin/agent-bus-setup --runner install --user-runner --for "$USER"`.
-
-#### Update
-
-Update that checkout, build it and restart its services:
-
-```sh
-cd /usr/local/src/ai-agent-bus
-git pull && bun install --cwd src/mcp && src/build.sh
-sudo systemctl restart agent-busd agent-bus-web
-```
+To use an existing bus from another computer, install only the client: `npm install -g ai-agent-bus-client` ([setup](https://github.com/parf/ai-agent-bus/blob/main/docs/07-setup.md#manual-installation)).

@@ -43,7 +43,7 @@ Initial test source `b5b39ff2`, Debian 13 systemd fixture, historical pre-review
 GOCACHE=/usr/local/src/ai-agent-bus/tmp/gocache bash src/acceptance/install-md-container.sh src/INSTALL.md -f
 ```
 
-The check extracts the actual fenced shell blocks from [INSTALL.md](../../../src/INSTALL.md#install), then runs them verbatim as an ordinary fixture user with sudo. A private served repository redirects the GitHub clone URL to this branch without editing that command. Go and Bun caches supply prerequisites; container networking is off. D-Bus provides the normal unprivileged systemctl transport. There is no preinstalled bus, live daemon or host-root action.
+The check extracts the actual fenced shell blocks from [INSTALL.md](../../../src/INSTALL-linux.md#install), then runs them verbatim as an ordinary fixture user with sudo. A private served repository redirects the GitHub clone URL to this branch without editing that command. Go and Bun caches supply prerequisites; container networking is off. D-Bus provides the normal unprivileged systemctl transport. There is no preinstalled bus, live daemon or host-root action.
 
 | Document acceptance | Owning assertion |
 |---|---|

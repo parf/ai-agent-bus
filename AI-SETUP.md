@@ -38,8 +38,8 @@ Give your AI this instruction: **Read AI-SETUP.md, inspect this computer, and he
 
 ### 3. Install only on the fresh path
 
-- Read the [installation choices](docs/07-setup.md#install), the [release archive instructions](src/INSTALL.md#from-a-release-archive) and the target platform's limits before choosing commands. Use the selected released package or the exact candidate supplied for a test; do not silently substitute another version or build from source.
-- On a Mac, offer the [user install](docs/platforms/macos.md#install-for-your-login) (`agent-bus-setup --user-install`) when the user has no administrator rights or wants the bus for one login only. It needs no `sudo` and keeps everything in that login's home folder.
+- Read the [installation choices](docs/07-setup.md#install), the [install page for the platform](src/INSTALL.md#choose-your-install) and the target platform's limits before choosing commands. Use the selected released package or the exact candidate supplied for a test; do not silently substitute another version or build from source.
+- On a Mac, offer the [user install](src/INSTALL-macos-user.md#install) (`agent-bus-setup --user-install`) when the user has no administrator rights or wants the bus for one login only. It needs no `sudo` and keeps everything in that login's home folder.
 - Check that the selected package and platform artifact are available and installable. If unavailable, use a supplied verified archive with the user's agreement; report the actual result rather than relying only on npm's exit status.
 - Execute the chosen guide's installation steps yourself where access permits. Request the needed host-change approval once, or give the exact privileged command for the user to run when interactive authorization cannot be delegated. Do not ask the user to repeat work you can perform.
 - Verify checksums, manifests and build information as that installation path requires. Do not bypass a refused integrity check. A checksum error is an incomplete install, not a reason to continue with unchecked bytes.
@@ -69,7 +69,7 @@ Give your AI this instruction: **Read AI-SETUP.md, inspect this computer, and he
 
 ### 5. Update only when requested
 
-- First read [release installation details](src/INSTALL.md#from-a-release-archive) and [backup and restore](docs/administration.md#backup-and-restore). Record current and target versions, installation method and the applicable recovery procedure. An update request is not permission to discard state or replace credentials.
+- First read the installed platform's [install page](src/INSTALL.md#choose-your-install) and [backup and restore](docs/administration.md#backup-and-restore). Record current and target versions, installation method and the applicable recovery procedure. An update request is not permission to discard state or replace credentials.
 - Use the existing installation's supported update method, verify the target artifact and protect state before replacing it. Do not apply Linux-only upgrade options on macOS.
 - Verify the resulting version and connection, selected agents, unchanged Configuration, inventory, credentials and saved state. After a failure, use the documented recovery or rollback path and report the outcome; never hide a failed update behind a fresh install.
 - On a second setup run, return to inspection and offer tuning. Reuse working settings; no duplicate instance or automatic reinstall/update should result.
