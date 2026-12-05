@@ -83,7 +83,7 @@ agent-bus manage '#sms-telnyx@node.example' --remove-allow '*'
 | `unknown`, a bus timeout or no usable answer | Do not send again; it may already have been sent |
 | `failed` | Telnyx refused it; the administrator checks the provider account |
 | `invalid` | Check sender, recipient and 1–1600 character text; no provider call was made |
-| `needs TELNYX_API_KEY` | The administrator sets the host file and reloads |
+| `error: #sms-telnyx@… is not configured` | `TELNYX_API_KEY` is missing; the runner stops offering the helper until the administrator sets the host file and reloads |
 
 ## Warnings and alerts
 
@@ -91,17 +91,15 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 | Level | When | What to do |
 |---|---|---|
-| alert | `TELNYX_API_KEY` is missing, or Telnyx rejects the key | Set the key in the host file, then reload the runner |
-| alert | `from` is missing or not a valid number | Set `from` in Configuration |
-| warning | A send's outcome is `unknown` (timeout, server error, redirect) | Check the provider portal before anyone sends again |
-| warning | Telnyx refused one message (`failed`) | Check the recipient and the provider account |
+| alert | `process exited unexpectedly, code 78`: `TELNYX_API_KEY` is missing | Set the key in the host file, then reload the runner |
+| warning | One line per call: caller, last four digits, `status` and message id | Read the `status`: `unknown` means check the provider portal before anyone sends again; `failed` (also a rejected key) means check the recipient and the provider account; `invalid` means check `from`, the recipient and the text |
 
 ## Technical details
 
 <details>
 <summary>Call forms and answer</summary>
 
-- Method `send <to> <text>`, or JSON `{"method":"send","to":"+12025550142","text":"Hello"}`; bare `{to,text}` and `<to> <text>` remain supported, including the send-sms wrapper; all forms use the same one-attempt handler.
+- Method `send <to> <text>`, or JSON `{"method":"send","to":"+12025550142","text":"Hello"}`; bare `{to,text}` and `<to> <text>` work too, all with the same one attempt.
 - Use JSON when a formatted number contains spaces; text is 1–1600 characters.
 - A US format such as `202-555-0100` becomes `+12025550100`.
 - The JSON answer has `status`, `to`, `from` and `provider_message_id`.
