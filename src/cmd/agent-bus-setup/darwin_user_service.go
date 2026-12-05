@@ -19,6 +19,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/authkeys"
+	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"golang.org/x/sys/unix"
 )
@@ -32,6 +33,7 @@ type darwinUserServiceOps struct {
 	identity func(context.Context, string) (protocol.NodeIdentity, error)
 	spawn    func(darwinLayout, []string) error
 	admin    func(context.Context, []string, []string, []byte) error
+	isAdmin  func(context.Context, string, string) (bool, error)
 	out      io.Writer
 }
 
@@ -39,7 +41,7 @@ func hostDarwinUserService() darwinUserServiceOps {
 	return darwinUserServiceOps{
 		launchd: daemonLaunchctl, port: availableDarwinUserPort, version: programVersion,
 		identity: probeDarwinUserDaemon, spawn: spawnDarwinUserDaemon,
-		admin: runDarwinUserAdmin, out: os.Stdout,
+		admin: runDarwinUserAdmin, isAdmin: darwinUserIsAdministrator, out: os.Stdout,
 	}
 }
 
@@ -435,23 +437,58 @@ func (l darwinLayout) enrolPendingUser(ops darwinUserServiceOps, exe, owner stri
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
 	for _, line := range lines {
-		if name, _ := authkeys.Whose(line); name == owner {
-			return os.Remove(marker)
+		if authkeys.MatchesPublicKey(line, owner, "agent-bus-admin", string(key)) {
+			admin, err := ops.isAdmin(ctx, l.userDaemonSocket(), owner)
+			if err != nil {
+				return fmt.Errorf("check first user's Administrators membership: %w", err)
+			}
+			if admin {
+				return os.Remove(marker)
+			}
+			break
 		}
 	}
 	admin := filepath.Join(filepath.Dir(exe), "agent-bus-admin")
 	if err := l.checkParents(admin); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	argv := []string{admin, "user", "add", owner, "-", "--admin"}
 	env := []string{systemPath, "LC_ALL=C", "HOME=" + l.home, "AGENT_BUS_HOME=" + l.home, "AGENT_BUS_ADDR=" + l.userDaemonSocket()}
 	if err := ops.admin(ctx, argv, env, key); err != nil {
 		return fmt.Errorf("enrol first user: %w", err)
 	}
 	return os.Remove(marker)
+}
+
+func darwinUserIsAdministrator(ctx context.Context, socket, owner string) (bool, error) {
+	client, base := api.Dial(socket)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/groups", nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("user daemon group list answered HTTP %d", resp.StatusCode)
+	}
+	var groups map[string][]string
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&groups); err != nil {
+		return false, err
+	}
+	for _, name := range groups[core.AdministratorsGroup] {
+		if name == owner {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func runDarwinUserAdmin(ctx context.Context, argv, env []string, key []byte) error {

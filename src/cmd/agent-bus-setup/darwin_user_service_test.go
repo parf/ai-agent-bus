@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -25,6 +26,7 @@ type userDaemonFixture struct {
 	trace                    []string
 	spawned, admin, adminEnv []string
 	gui, loaded, running     bool
+	ownerAdmin               bool
 	portErr                  error
 }
 
@@ -67,7 +69,15 @@ func newUserDaemonFixture(t *testing.T) *userDaemonFixture {
 					t.Fatalf("invalid enrolment: running=%v, key=%q", f.running, key)
 				}
 				f.admin, f.adminEnv = slices.Clone(argv), slices.Clone(env)
+				f.ownerAdmin = true
 				return nil
+			},
+			isAdmin: func(_ context.Context, socket, owner string) (bool, error) {
+				if socket != l.userDaemonSocket() || owner != "alice@localhost" {
+					t.Fatalf("unexpected first-user membership query for %s at %s", owner, socket)
+				}
+				f.trace = append(f.trace, "membership")
+				return f.ownerAdmin, nil
 			},
 			out: &f.output,
 		},
@@ -233,6 +243,7 @@ func TestDarwinUserStartCompletesOnlyPendingEnrolmentWhenLaunchdStartedFirst(t *
 			}
 			f.gui, f.loaded, f.running = true, true, true
 			if alreadyEnrolled {
+				f.ownerAdmin = true
 				admin := filepath.Join(f.layout.root, "current", "agent-bus-admin")
 				line, err := authkeys.Line(admin, "alice@localhost", darwinFixturePublicKey)
 				if err != nil {
@@ -247,9 +258,50 @@ func TestDarwinUserStartCompletesOnlyPendingEnrolmentWhenLaunchdStartedFirst(t *
 			want := []string{"identity"}
 			if !alreadyEnrolled {
 				want = append(want, "enrol")
+			} else {
+				want = append(want, "membership")
 			}
 			if !slices.Equal(f.trace, want) || len(f.spawned) != 0 {
 				t.Fatalf("start ran %v, want %v", f.trace, want)
+			}
+			if _, err := os.Lstat(f.layout.pendingUserKey()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("pending key was not cleared: %v", err)
+			}
+		})
+	}
+}
+
+func TestDarwinUserStartRetriesPartialAndDifferentKeyEnrolment(t *testing.T) {
+	_, encoded, _ := strings.Cut(darwinFixturePublicKey, " ")
+	wire, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire[len(wire)-1]++
+	for _, tc := range []struct {
+		name, key string
+		admin     bool
+		want      []string
+	}{
+		{"same-key-needs-membership", darwinFixturePublicKey, false, []string{"identity", "membership", "enrol"}},
+		{"different-key", "ssh-ed25519 " + base64.StdEncoding.EncodeToString(wire), true, []string{"identity", "enrol"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUserDaemonFixture(t)
+			f.addKey()
+			if err := darwinUserSetup(f.layout, f.install, alice(t), false); err != nil {
+				t.Fatal(err)
+			}
+			admin := filepath.Join(f.layout.root, "current", "agent-bus-admin")
+			line, err := authkeys.Line(admin, "alice@localhost", tc.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeBuildFixture(t, filepath.Join(f.layout.home, ".ssh", "authorized_keys"), []byte(line+"\n"), 0o600)
+			f.gui, f.loaded, f.running, f.ownerAdmin = true, true, true, tc.admin
+			f.trace = nil
+			if err := f.start(); err != nil || !slices.Equal(f.trace, tc.want) || !f.ownerAdmin {
+				t.Fatalf("enrolment retry: %v, actions=%v, admin=%v", err, f.trace, f.ownerAdmin)
 			}
 			if _, err := os.Lstat(f.layout.pendingUserKey()); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("pending key was not cleared: %v", err)

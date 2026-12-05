@@ -127,6 +127,18 @@ func Whose(line string) (name, program string) {
 	return fields[1], filepath.Base(fields[0])
 }
 
+// MatchesPublicKey compares the canonical key of a managed line, including
+// its owner and forced program, while ignoring any comment after the key.
+func MatchesPublicKey(line, name, program, key string) bool {
+	owner, forced := Whose(line)
+	if owner != name || forced != program {
+		return false
+	}
+	line = strings.TrimLeft(line, " \t")
+	publicKey, err := CanonicalPublicKey(strings.TrimSpace(strings.TrimPrefix(line, optionsField(line))))
+	return err == nil && publicKey == strings.TrimSpace(key)
+}
+
 // commandOption is the value of the line's command="..." option, read only
 // from its options field: text after the key, a comment included, is never
 // an option, so it cannot make a line look like someone's.
