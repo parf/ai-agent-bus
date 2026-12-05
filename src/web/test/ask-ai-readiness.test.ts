@@ -1,0 +1,34 @@
+import { expect, test } from "bun:test";
+import type { AskAIReply } from "../ask-ai.ts";
+import { ASK_AI_START_TIMEOUT, ASK_AI_START_WAIT_MS, checkAskAIReadiness } from "../client/ask-ai-readiness.ts";
+
+function clock() {
+  let t = 0;
+  return { now: () => t, sleep: async (ms: number) => { t += ms; } };
+}
+
+// The runner bounds its own start and then says why it failed: the panel must
+// still be following when it does, and show that reason, never wait forever.
+test("the panel shows the runner's own reason for a start that failed after a long wait", async () => {
+  const replies: AskAIReply[] = [];
+  let calls = 0;
+  const { now, sleep } = clock();
+  const runnerBound = 130_000;
+  const ask = async () => {
+    calls++;
+    return now() < runnerBound ? { state: "starting" } as AskAIReply
+      : { state: "failed", message: "Your Claude Code session did not connect to Ask AI." } as AskAIReply;
+  };
+  await checkAskAIReadiness(false, r => replies.push(r), new AbortController().signal, ask, ASK_AI_START_WAIT_MS, now, sleep);
+  expect(replies.at(-1)).toEqual({ state: "failed", message: "Your Claude Code session did not connect to Ask AI." });
+  expect(replies[1]!.message).toMatch(/^Waiting for Ask AI to start… \d+ s$/);
+  expect(calls).toBeGreaterThan(1);
+});
+
+test("a runner that answers starting forever ends in a bounded failure", async () => {
+  const replies: AskAIReply[] = [];
+  const { now, sleep } = clock();
+  await checkAskAIReadiness(false, r => replies.push(r), new AbortController().signal, async () => ({ state: "starting" }) as AskAIReply, ASK_AI_START_WAIT_MS, now, sleep);
+  expect(replies.at(-1)).toEqual({ state: "failed", message: ASK_AI_START_TIMEOUT });
+  expect(now()).toBeLessThanOrEqual(ASK_AI_START_WAIT_MS + 750);
+});

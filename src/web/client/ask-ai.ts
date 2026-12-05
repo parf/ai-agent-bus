@@ -4,6 +4,7 @@ import { askAIRuntimes, isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runt
 import { askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
+import { checkAskAIReadiness } from "./ask-ai-readiness.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
   return fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields), signal });
@@ -127,13 +128,13 @@ export function initAskAI() {
       showReady({ state: "starting" });
       status.textContent = "Checking your Ask AI session…";
     }
-    void checkReadiness(action === "reopen", reply => {
+    void checkAskAIReadiness(action === "reopen", reply => {
       if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
         status.textContent = reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…");
       }
-    }, readiness.signal);
+    }, readiness.signal, request);
   }
   button.addEventListener("click", () => {
     // The `a` key clicks this button, also while the panel is open.
@@ -392,26 +393,4 @@ export function initAskAI() {
       if (dialog.open && current?.state === "ready") observe("status", true);
     }
   });
-}
-
-async function checkReadiness(renewLive: boolean, update: (reply: Reply) => void, signal: AbortSignal) {
-  const deadline = Date.now() + 45_000;
-  try {
-    while (!signal.aborted) {
-      let reply = await request({ action: "status" }, signal);
-      if (signal.aborted) return;
-      // Renew can only extend a ready session, even if it stopped after status.
-      if (renewLive && reply.state === "ready") reply = await request({ action: "renew" }, signal);
-      renewLive = false;
-      if (signal.aborted) return;
-      update(reply);
-      if (reply.state !== "starting") return;
-      if (Date.now() >= deadline) break;
-      await new Promise(resolve => setTimeout(resolve, 750));
-    }
-  } catch {
-    if (!signal.aborted) update({ state: "failed", message: "The user-account runner could not be reached." });
-    return;
-  }
-  if (!signal.aborted) update({ state: "failed", message: "Ask AI did not become ready. Reopen Ask AI to check again." });
 }

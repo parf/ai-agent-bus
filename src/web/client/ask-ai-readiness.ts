@@ -1,0 +1,47 @@
+import type { AskAIReply as Reply } from "../ask-ai.ts";
+
+/**
+ * How long the panel follows a start. The runner bounds its own start: the
+ * sign-in check (10 s), the session's connection (30 s) and its first ready
+ * (90 s), each ending in a failure that names why. The panel waits past that,
+ * so the runner's own reason reaches it; the panel's own deadline is only for
+ * a runner that never answers at all.
+ */
+export const ASK_AI_START_WAIT_MS = 150_000;
+
+/** The panel's line while a start runs: what it waits on, and for how long. */
+export function askAIStartingText(elapsedMs: number): string {
+  return `Waiting for Ask AI to start… ${Math.floor(elapsedMs / 1000)} s`;
+}
+
+export const ASK_AI_START_TIMEOUT = "Ask AI did not start within 150 s and the runner gave no reason. Reopen Ask AI to check again.";
+
+/**
+ * Follows the runner's state until it is no longer starting, showing each
+ * reply: a failure carries the runner's own reason to the panel. A start the
+ * runner still calls starting after the deadline is shown as failed.
+ */
+export async function checkAskAIReadiness(renewLive: boolean, update: (reply: Reply) => void, signal: AbortSignal,
+  ask: (fields: Record<string, string>, signal?: AbortSignal) => Promise<Reply>,
+  waitMs = ASK_AI_START_WAIT_MS, now: () => number = Date.now, sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))) {
+  const started = now();
+  try {
+    while (!signal.aborted) {
+      let reply = await ask({ action: "status" }, signal);
+      if (signal.aborted) return;
+      // Renew can only extend a ready session, even if it stopped after status.
+      if (renewLive && reply.state === "ready") reply = await ask({ action: "renew" }, signal);
+      renewLive = false;
+      if (signal.aborted) return;
+      if (reply.state === "starting" && !reply.message) reply = { ...reply, message: askAIStartingText(now() - started) };
+      update(reply);
+      if (reply.state !== "starting") return;
+      if (now() - started >= waitMs) break;
+      await sleep(750);
+    }
+  } catch {
+    if (!signal.aborted) update({ state: "failed", message: "The user-account runner could not be reached." });
+    return;
+  }
+  if (!signal.aborted) update({ state: "failed", message: ASK_AI_START_TIMEOUT });
+}
