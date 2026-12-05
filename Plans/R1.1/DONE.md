@@ -12,6 +12,13 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
   - Mutants, each failing an assertion: plaintext instead of `age`, a wrong recipient, another user's runner answered, a key in the call accepted, `backups/` backed up, no `age` check, a restore over a non-empty target, `backups` not reserved, `backup` open to any caller, a link skipped quietly.
   - Not built: [origin records](FUTURE.md#where-each-package-came-from), [`age` on macOS](FUTURE.md#runner-backups-on-macos-need-age).
 
+## Mac setup upgrade
+
+- ✅ MACUPG native acceptance passed in S5-mac Rev 20 on Darwin arm64, from 1.0.63 `5ed4ec82` to 1.0.66 `515bc5bc`. [Upgrade design](macos.md#mac-setup-upgrade)
+  - Recovery drill: setup wrote the journal and was interrupted before stopping either job. `--recover` cleared the journal and brought the old release and desktop runner back while keeping the existing state.
+  - Real upgrade and same-release setup rerun passed with another user's GUI domain absent. The daemon plist, database identity, visible records and stored and served TLS fingerprints matched. The old release and stopped-state snapshot were retained. The native protected-path check passed for `/`, `/usr`, `/Library` and `/usr/local`.
+  - Runbook phases: MACUPG drill, real upgrade, rerun and native ACL check. Reader: `#ab-w1b`. [J207 Mac proof](../issues/done/2026-12/2026-12-04.md#setup)
+
 ## Ask AI
 
 - ✅ T-34 and T-73 closed (#ab-dir, 2026-12-04): the Web Face AI chat is the Ask AI panel. Its slices are listed below; its confinement and the macOS dedicated-profile start were superseded by T-78, and proposals by Q450. [Plan history](done/t34-ai-chat.md).
