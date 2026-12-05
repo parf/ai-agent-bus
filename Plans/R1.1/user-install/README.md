@@ -19,7 +19,7 @@
 | Files | release unpacked to `~/.local/lib/agent-bus/releases/<version>`, a `current` link, program links in `~/.local/bin` |
 | Data | `~/Library/Application Support/agent-bus`; owner-only permissions |
 | Service | a LaunchAgent; `setup --user-install start` when no GUI session or device management blocks it |
-| Network | a private socket in the user's own directory; the web face on loopback, a port above 1024 |
+| Network | a private socket in the user's own directory; the daemon on `127.0.0.1:6768` by default, beside a root install's 6767; the web face on loopback, a port above 1024 |
 | Runner, faces | run as the user; Ask AI keeps full user access ([Q463](../resolved.md#Q463) settled "local, trusted") |
 | Upgrade, recover | the existing release flow, confined to `~`: switch `current`, restart the user service, roll back on failure |
 | Dependencies | none installed system-wide: no Homebrew, no root-owned Node; the release carries what it needs |

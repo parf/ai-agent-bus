@@ -11,6 +11,10 @@
 - ⏳ UI.2 Per-user service
   - Builds: a LaunchAgent; the explicit `setup --user-install start` fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
+- ⏳ UI.2b Runner and faces as the user
+  - Builds: the person's runner and the web face (for Ask AI) as LaunchAgents in user mode
+  - Depends: UI.2
+  - Acceptance: after login the runner and web face are up as the user; Ask AI answers on loopback; no service file outside `~`
 - ⏳ UI.3 Bundled tools
   - Builds: our static tmux build in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
   - Acceptance: on a Mac with no Homebrew, team windows start in kitty and tmux with no admin prompt
@@ -21,5 +25,5 @@
   - Builds: the existing upgrade and recover flow against the user layout
   - Acceptance: upgrade to the next release, a forced failure rolls back to the previous `current`, uninstall leaves no service and no links
 - ⏳ UI.6 Acceptance on a real non-admin account
-  - Depends: UI.1–UI.5
+  - Depends: UI.1–UI.5, UI.2b
   - Acceptance: a fresh standard (non-admin) Mac account passes install, run, Ask AI, upgrade, recover and uninstall; no password prompt is seen
