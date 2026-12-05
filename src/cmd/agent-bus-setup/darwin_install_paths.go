@@ -206,7 +206,13 @@ func checkDarwinInstallExe(id string) (string, error) {
 }
 
 func installDarwinBundle(bundle checkedBundle) (string, error) {
-	return installBundleChecked(bundle, func(id string) error {
+	return darwinInstall.installBundle(bundle)
+}
+
+// installBundle installs the release into the layout's tree; the root
+// install also proves the release executable sits in its protected tree.
+func (l darwinLayout) installBundle(bundle checkedBundle) (string, error) {
+	return l.releasePaths().installBundleChecked(bundle, func(id string) error {
 		_, err := checkDarwinInstallExe(id)
 		return err
 	})

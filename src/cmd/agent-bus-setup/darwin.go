@@ -32,7 +32,16 @@ type darwinLayout struct {
 	run     string // the sockets, 0711
 	plist   string // the launchd job
 	label   string
+	root    string // release trees and current; empty: installRoot
+	bin     string // command links; empty: installBin
+	domain  string // launchd domain of the daemon job; empty: system
+	lock    string // the upgrade and recovery lock; empty: darwinUpgradeLock
+	// parentCheck admits a path setup writes; nil: the root-owned chain.
+	parentCheck func(string) error
+	self        bool // the daemon runs as the installing login: no role account
 }
+
+const darwinUpgradeLock = "/var/run/agent-bus-setup-upgrade.lock"
 
 var darwinInstall = darwinLayout{
 	account: "_agentbusd",
@@ -40,6 +49,46 @@ var darwinInstall = darwinLayout{
 	run:     api.SystemRuntimeDir,
 	plist:   "/Library/LaunchDaemons/agent-busd.plist",
 	label:   "agent-busd",
+	domain:  "system",
+	lock:    darwinUpgradeLock,
+}
+
+// releasePaths is the layout's release root and command links, guarded by
+// its parentCheck when the layout has its own. The root install's checks run
+// through checkSetupParents and the protected executable instead.
+func (l darwinLayout) releasePaths() releasePaths {
+	p := systemReleasePaths()
+	if l.root != "" {
+		p.root = l.root
+	}
+	if l.bin != "" {
+		p.bin = l.bin
+	}
+	p.guard = l.parentCheck
+	return p
+}
+
+func (l darwinLayout) launchdDomain() string {
+	if l.domain == "" {
+		return "system"
+	}
+	return l.domain
+}
+
+func (l darwinLayout) upgradeLock() string {
+	if l.lock == "" {
+		return darwinUpgradeLock
+	}
+	return l.lock
+}
+
+// checkParents is the layout's write check, read when called so a test's
+// replacement of the root chain applies.
+func (l darwinLayout) checkParents(path string) error {
+	if l.parentCheck != nil {
+		return l.parentCheck(path)
+	}
+	return darwinInstallParentChain(path)
 }
 
 // darwinCommand runs one system command for the macOS setup; a test records
@@ -113,7 +162,7 @@ func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, installs bool) []string {
 	var steps []string
 	if installs {
-		steps = append(steps, "install the complete release under "+installRoot)
+		steps = append(steps, "install the complete release under "+l.releasePaths().root)
 	}
 	steps = append(steps,
 		fmt.Sprintf("create the hidden role account %s, with no login shell and no password", l.account),
@@ -148,7 +197,8 @@ const darwinExecFaces = "they run only from the installed release, not from --ex
 func (l darwinLayout) checkSetupParents(archive bool, check func(string) error) error {
 	paths := []string{l.plist, l.home, l.run}
 	if archive {
-		paths = append(paths, filepath.Join(installRoot, "releases", ".guard"), filepath.Join(installBin, "agent-bus"))
+		rp := l.releasePaths()
+		paths = append(paths, filepath.Join(rp.root, "releases", ".guard"), filepath.Join(rp.bin, "agent-bus"))
 	}
 	for _, path := range paths {
 		if err := check(path); err != nil {
@@ -159,7 +209,7 @@ func (l darwinLayout) checkSetupParents(archive bool, check func(string) error) 
 }
 
 func (l darwinLayout) checkInstallParents(archive bool) error {
-	return l.checkSetupParents(archive, darwinInstallParentChain)
+	return l.checkSetupParents(archive, l.checkParents)
 }
 
 // darwinSetup is setup on macOS, from the parsed flags.
@@ -256,7 +306,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		if err := l.checkInstallParents(true); err != nil {
 			return err
 		}
-		installed, err := installDarwinBundle(bundle)
+		installed, err := l.installBundle(bundle)
 		if err != nil {
 			return fmt.Errorf("install package: %w", err)
 		}
@@ -336,13 +386,13 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if err != nil {
 		return err
 	}
-	if err := darwinInstallParentChain(l.home); err != nil {
+	if err := l.checkParents(l.home); err != nil {
 		return err
 	}
 	if err := walkableParents(l.home); err != nil {
 		return err
 	}
-	home, err := prepareDarwinRoleDir(l.home, uid, gid, 0o700, darwinInstallParentChain)
+	home, err := prepareDarwinRoleDir(l.home, uid, gid, 0o700, l.checkParents)
 	if err != nil {
 		return err
 	}
@@ -353,13 +403,13 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	}
 	logs.Close()
 
-	if err := darwinInstallParentChain(l.run); err != nil {
+	if err := l.checkParents(l.run); err != nil {
 		return err
 	}
 	if err := walkableParents(l.run); err != nil {
 		return err
 	}
-	run, err := prepareDarwinRoleDir(l.run, uid, gid, 0o711, darwinInstallParentChain)
+	run, err := prepareDarwinRoleDir(l.run, uid, gid, 0o711, l.checkParents)
 	if err != nil {
 		return err
 	}
@@ -378,23 +428,23 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 	if _, err := tlsC.installTLS(l.account, os.Stderr, true); err != nil {
 		return fmt.Errorf("TLS: %w", err)
 	}
-	if err := darwinInstallParentChain(l.plist); err != nil {
+	if err := l.checkParents(l.plist); err != nil {
 		return err
 	}
-	staged, err := stageDarwinSetupJob(l.plist, job, darwinInstallParentChain)
+	staged, err := stageDarwinSetupJob(l.plist, job, l.checkParents)
 	if err != nil {
 		return err
 	}
-	defer removeDarwinSetupJob(staged, darwinInstallParentChain)
-	if err := publishDarwinSetupJob(staged, l.plist, darwinInstallParentChain); err != nil {
+	defer removeDarwinSetupJob(staged, l.checkParents)
+	if err := publishDarwinSetupJob(staged, l.plist, l.checkParents); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 	defer cancel()
-	if err := unloadLaunchdJob(ctx, daemonLaunchctl, "system/"+l.label); err != nil {
+	if err := unloadLaunchdJob(ctx, daemonLaunchctl, l.launchdDomain()+"/"+l.label); err != nil {
 		return err
 	}
-	return bootstrapLaunchdJob(ctx, daemonLaunchctl, "system", l.plist)
+	return bootstrapLaunchdJob(ctx, daemonLaunchctl, l.launchdDomain(), l.plist)
 }
 
 // ensureAccount creates the daemon's hidden role account and its group.

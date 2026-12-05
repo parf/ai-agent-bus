@@ -35,7 +35,7 @@ type darwinUpgradeOps struct {
 func darwinUpgradeCommand(recovering bool) error {
 	// Serialize recovery and upgrades across setup processes. Closing the
 	// descriptor releases the lock even if setup is interrupted.
-	lock, err := os.OpenFile("/var/run/agent-bus-setup-upgrade.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	lock, err := os.OpenFile(darwinInstall.upgradeLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
-	err = ops.launchd(ctx, "print", "system/"+l.label)
+	err = ops.launchd(ctx, "print", l.launchdDomain()+"/"+l.label)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("refusing upgrade: launchd job %s is not loaded: %w", l.label, err)
@@ -330,12 +330,12 @@ func stopDarwinUpgradeJobs(l darwinLayout, ops darwinUpgradeOps, runners []darwi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 	defer cancel()
-	return unloadLaunchdJob(ctx, ops.launchd, "system/"+l.label)
+	return unloadLaunchdJob(ctx, ops.launchd, l.launchdDomain()+"/"+l.label)
 }
 
 func startDarwinUpgradeDaemon(l darwinLayout, ops darwinUpgradeOps, id, addr string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
-	err := bootstrapLaunchdJob(ctx, ops.launchd, "system", l.plist)
+	err := bootstrapLaunchdJob(ctx, ops.launchd, l.launchdDomain(), l.plist)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("start release %s: %w", id, err)

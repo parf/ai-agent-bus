@@ -15,10 +15,34 @@ import (
 	"github.com/parf/ai-agent-bus/internal/version"
 )
 
+// The system install's release root and command-link folder. A layout that
+// names neither uses these, read at the time of each call.
 var (
 	installRoot = "/usr/local/lib/agent-bus"
 	installBin  = "/usr/local/bin"
 )
+
+// releasePaths is where one install keeps its release trees, its current
+// selector and its command links. guard, when set, is asked before setup
+// writes under root or bin, and refuses a target outside the install.
+type releasePaths struct {
+	root, bin string
+	guard     func(string) error
+}
+
+func systemReleasePaths() releasePaths { return releasePaths{root: installRoot, bin: installBin} }
+
+func (p releasePaths) check(paths ...string) error {
+	if p.guard == nil {
+		return nil
+	}
+	for _, path := range paths {
+		if err := p.guard(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 var bundleFiles = []string{
 	"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", // includes the fixed SSH script, not another Go binary
@@ -506,17 +530,26 @@ func fileSHA256(root *os.Root, name string) (string, error) {
 }
 
 func installBundle(b checkedBundle) (string, error) {
-	return installBundleChecked(b, nil)
+	return systemReleasePaths().installBundleChecked(b, nil)
 }
 
-func installBundleChecked(b checkedBundle, checkExe func(string) error) (string, error) {
-	if current, err := currentReleaseID(); err == nil && current != b.releaseID {
+func stageBundle(b checkedBundle) (string, error) { return systemReleasePaths().stageBundle(b) }
+func selectBundle(releaseID string) (string, error) {
+	return systemReleasePaths().selectBundle(releaseID)
+}
+func currentReleaseID() (string, error) { return systemReleasePaths().currentReleaseID() }
+func commandLinks() map[string]string   { return systemReleasePaths().commandLinks() }
+func preflightCommandLinks() error      { return systemReleasePaths().preflightCommandLinks() }
+func installCommandLinks() error        { return systemReleasePaths().installCommandLinks() }
+
+func (p releasePaths) installBundleChecked(b checkedBundle, checkExe func(string) error) (string, error) {
+	if current, err := p.currentReleaseID(); err == nil && current != b.releaseID {
 		return "", fmt.Errorf("release %s is already installed; use --upgrade to select %s", current, b.releaseID)
 	} else if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
 	if checkExe != nil {
-		path := filepath.Join(installRoot, "releases", b.releaseID)
+		path := filepath.Join(p.root, "releases", b.releaseID)
 		if _, err := os.Lstat(path); err == nil {
 			if err := checkExe(b.releaseID); err != nil {
 				return "", err
@@ -525,7 +558,7 @@ func installBundleChecked(b checkedBundle, checkExe func(string) error) (string,
 			return "", err
 		}
 	}
-	if _, err := stageBundle(b); err != nil {
+	if _, err := p.stageBundle(b); err != nil {
 		return "", err
 	}
 	if checkExe != nil {
@@ -533,25 +566,28 @@ func installBundleChecked(b checkedBundle, checkExe func(string) error) (string,
 			return "", err
 		}
 	}
-	if err := installCommandLinks(); err != nil {
+	if err := p.installCommandLinks(); err != nil {
 		return "", err
 	}
-	return selectBundle(b.releaseID)
+	return p.selectBundle(b.releaseID)
 }
 
 // stageBundle installs and verifies immutable release content without selecting
 // it. Upgrade uses this before stopping the old daemon, so a bad package cannot
 // turn a running node into downtime.
-func stageBundle(b checkedBundle) (string, error) {
-	releases := filepath.Join(installRoot, "releases")
+func (p releasePaths) stageBundle(b checkedBundle) (string, error) {
+	releases := filepath.Join(p.root, "releases")
 	final := filepath.Join(releases, b.releaseID)
-	if err := preflightCommandLinks(); err != nil {
+	if err := p.preflightCommandLinks(); err != nil {
+		return "", err
+	}
+	if err := p.check(p.root, releases, final); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(releases, 0o755); err != nil {
 		return "", err
 	}
-	for _, dir := range []string{installRoot, releases} {
+	for _, dir := range []string{p.root, releases} {
 		if err := os.Chmod(dir, 0o755); err != nil {
 			return "", err
 		}
@@ -611,30 +647,33 @@ func stageBundle(b checkedBundle) (string, error) {
 	return final, nil
 }
 
-func selectBundle(releaseID string) (string, error) {
-	if err := os.MkdirAll(installRoot, 0o755); err != nil {
+func (p releasePaths) selectBundle(releaseID string) (string, error) {
+	if err := p.check(p.root, filepath.Join(p.root, "current")); err != nil {
 		return "", err
 	}
-	if err := os.Chmod(installRoot, 0o755); err != nil {
+	if err := os.MkdirAll(p.root, 0o755); err != nil {
 		return "", err
 	}
-	tmp := filepath.Join(installRoot, fmt.Sprintf(".current-%d", os.Getpid()))
+	if err := os.Chmod(p.root, 0o755); err != nil {
+		return "", err
+	}
+	tmp := filepath.Join(p.root, fmt.Sprintf(".current-%d", os.Getpid()))
 	_ = os.Remove(tmp)
 	if err := os.Symlink(filepath.Join("releases", releaseID), tmp); err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp, filepath.Join(installRoot, "current")); err != nil {
+	if err := os.Rename(tmp, filepath.Join(p.root, "current")); err != nil {
 		_ = os.Remove(tmp)
 		return "", err
 	}
-	if err := syncDir(installRoot); err != nil {
+	if err := syncDir(p.root); err != nil {
 		return "", err
 	}
-	return filepath.Join(installRoot, "current"), nil
+	return filepath.Join(p.root, "current"), nil
 }
 
-func currentReleaseID() (string, error) {
-	current := filepath.Join(installRoot, "current")
+func (p releasePaths) currentReleaseID() (string, error) {
+	current := filepath.Join(p.root, "current")
 	target, err := os.Readlink(current)
 	if err != nil {
 		return "", err
@@ -724,23 +763,23 @@ func syncTree(root string) error {
 	return nil
 }
 
-func commandLinks() map[string]string {
+func (p releasePaths) commandLinks() map[string]string {
 	links := make(map[string]string)
 	for _, name := range []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token"} {
-		links[name] = filepath.Join(installRoot, "current", name)
+		links[name] = filepath.Join(p.root, "current", name)
 	}
 	for _, name := range []string{"ab-claude", "ab-codex", "ab-opencode"} {
-		links[name] = filepath.Join(installRoot, "current", "launchers", name)
+		links[name] = filepath.Join(p.root, "current", "launchers", name)
 	}
 	// The Claude plugin starts the MCP face by this name on PATH; the
 	// compiled binary takes its part from the name it is run under.
-	links["agent-bus-mcp"] = filepath.Join(installRoot, "current", "agent-bus-ts")
+	links["agent-bus-mcp"] = filepath.Join(p.root, "current", "agent-bus-ts")
 	return links
 }
 
-func preflightCommandLinks() error {
-	for name := range commandLinks() {
-		path := filepath.Join(installBin, name)
+func (p releasePaths) preflightCommandLinks() error {
+	for name := range p.commandLinks() {
+		path := filepath.Join(p.bin, name)
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			continue
@@ -755,20 +794,23 @@ func preflightCommandLinks() error {
 	return nil
 }
 
-func installCommandLinks() error {
-	if err := os.MkdirAll(installBin, 0o755); err != nil {
+func (p releasePaths) installCommandLinks() error {
+	if err := p.check(p.bin); err != nil {
 		return err
 	}
-	if err := os.Chmod(installBin, 0o755); err != nil {
+	if err := os.MkdirAll(p.bin, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(p.bin, 0o755); err != nil {
 		return err
 	}
 	// The Go dashboard's link, from before 0.8.50, would dangle.
-	if old := filepath.Join(installBin, "agent-bus-web"); isSymlink(old) {
+	if old := filepath.Join(p.bin, "agent-bus-web"); isSymlink(old) {
 		_ = os.Remove(old)
 	}
-	for name, target := range commandLinks() {
-		path := filepath.Join(installBin, name)
-		tmp := filepath.Join(installBin, fmt.Sprintf(".agent-bus-%s-%d", name, os.Getpid()))
+	for name, target := range p.commandLinks() {
+		path := filepath.Join(p.bin, name)
+		tmp := filepath.Join(p.bin, fmt.Sprintf(".agent-bus-%s-%d", name, os.Getpid()))
 		_ = os.Remove(tmp)
 		if err := os.Symlink(target, tmp); err != nil {
 			return err
