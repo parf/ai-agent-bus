@@ -34,7 +34,7 @@ Inspect each agent's `sandbox` and `limits`. `sandbox: on` applies the Linux iso
 
 ## Isolation today
 
-**On Linux, `agent-bus-runner` uses bubblewrap by default for each managed agent.** The host can set `"sandbox": "off"` for an entry. This is not the optional `agent-bus run` sandbox described at the end of this section; the [macOS runner](../platforms/macos.md#client-and-runner) has no Linux sandbox or cgroup limits.
+**On Linux, `agent-bus-runner` uses bubblewrap by default for each managed agent.** The host can set `"sandbox": "off"` for an entry; an agent with [`needs.desktop`](configuration.md#package-options), such as `say`, runs with it off unless its entry says `on`. This is not the optional `agent-bus run` sandbox described at the end of this section; the [macOS runner](../platforms/macos.md#client-and-runner) has no Linux sandbox or cgroup limits.
 
 ### Network reach
 

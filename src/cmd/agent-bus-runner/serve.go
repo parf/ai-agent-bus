@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1082,12 +1083,19 @@ func (r *runner) runOne(s *served, e protocol.Envelope) {
 // off for that agent, and a refusal, never a quiet run unconfined, on a host
 // that cannot give one (Plans/R1.0-Release/runner.md#sandboxing).
 func (r *runner) sandboxFor(in installed) (ports.Sandbox, string) {
-	switch in.Host.Sandbox {
-	case "off":
+	if err := checkSandboxKey(in.Key, in.Host.Sandbox); err != nil {
+		return nil, err.Error()
+	}
+	// macOS has no managed sandbox: an agent runs as the runner's account.
+	if runnerGOOS == "darwin" {
 		return sandbox.Off{}, ""
-	case "", "on":
-	default:
-		return nil, fmt.Sprintf("agents.json: sandbox %q is on or off", in.Host.Sandbox)
+	}
+	switch {
+	case in.Host.Sandbox == "off":
+		return sandbox.Off{}, ""
+	case in.Host.Sandbox == "" && in.Agent.Needs != nil && in.Agent.Needs.Desktop:
+		// An agent of the person's desktop session, such as say, needs what a sandbox hides.
+		return sandbox.Off{}, ""
 	}
 	r.probe.Do(func() { r.noSandbox = sandbox.ProbeBwrap() })
 	if r.noSandbox != nil {
@@ -1416,4 +1424,24 @@ func jailChanged(s *served, in installed, box ports.Sandbox) bool {
 	before, _ := limitsFor(s.in)
 	after, _ := limitsFor(in)
 	return !reflect.DeepEqual(before, after)
+}
+
+// runnerGOOS is the system the runner manages agents on; tests set it.
+var runnerGOOS = goruntime.GOOS
+
+// checkSandboxKey is an agents.json entry's sandbox: on or off on Linux, and
+// no setting at all on macOS, which has no managed sandbox. A key there is
+// refused by name, never ignored (docs/platforms/macos.md#client-and-runner).
+func checkSandboxKey(key, value string) error {
+	if runnerGOOS == "darwin" {
+		if value != "" {
+			return fmt.Errorf("agents.json: %s: sandbox is not a setting on macOS, where agents run as the runner's account; remove the key", key)
+		}
+		return nil
+	}
+	switch value {
+	case "", "on", "off":
+		return nil
+	}
+	return fmt.Errorf("agents.json: %s: sandbox %q is on or off", key, value)
 }

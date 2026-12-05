@@ -9,7 +9,8 @@
   "needs": {
     "network": [
       "api.deepgram.com"
-    ]
+    ],
+    "desktop": true
   },
   "tags": [],
   "license": "LicenseRef-PolyForm-Strict-1.0.0",

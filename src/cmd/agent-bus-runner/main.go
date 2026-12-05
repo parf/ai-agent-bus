@@ -432,7 +432,8 @@ func (r *runner) status() statusAnswer {
 		case "itself":
 			a.Serves = "itself"
 		}
-		if s := r.served[a.Name]; s != nil {
+		// macOS has no sandbox to report: status names none there.
+		if s := r.served[a.Name]; s != nil && runnerGOOS != "darwin" {
 			a.Sandbox = "off"
 			if s.box.Name() != "off" {
 				a.Sandbox = "on"

@@ -49,7 +49,7 @@ agent-bus call '#say@node.example' 'The build is green.'
 ## Installing it
 
 - Say is included in the installed agent bundle; no build or package copy is needed.
-- Enable `say` in the user-account runner's [inventory](../runner/configuration.md#inventory) with `"sandbox": "off"`, then reload that runner.
+- Enable `say` in the user-account runner's [inventory](../runner/configuration.md#inventory), then reload that runner. It runs with its sandbox off by default, since the sandbox hides the sound server.
 - For the Deepgram voice, put `DEEPGRAM_API_KEY` in the instance's [private host env file](../runner/configuration.md#environment-files), owned by the runner account with mode 0600.
 - Ask for help to check the instance, then play `message`.
 

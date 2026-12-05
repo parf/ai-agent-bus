@@ -112,6 +112,10 @@ type Needs struct {
 	// Dir asks the runner to bind the directory named by the agent's
 	// Configuration key "dir" read-only, after resolving and checking it.
 	Dir bool `json:"dir,omitempty"`
+	// Desktop says the agent works only in the desktop session of the person
+	// at the machine, such as its sound server, which a sandbox hides: the
+	// runner runs it with the sandbox off unless the host entry says on.
+	Desktop bool `json:"desktop,omitempty"`
 }
 
 // Manifest includes the existing runner fields so both consumers reject the

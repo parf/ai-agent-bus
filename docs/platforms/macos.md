@@ -54,7 +54,7 @@ To delete the data and upgrade backups too, use `--user-install --purge uninstal
 
 Install the client with `npm install -g ai-agent-bus-client`. Launchers require macOS 12.3 or newer for `readlink -f`.
 
-The runner starts agents as its own account, without a sandbox or cgroup limits. A sandbox request is refused. Use a dedicated unprivileged account; agents hold that account's rights.
+The runner starts agents as its own account, without a sandbox or cgroup limits: macOS has no sandbox setting, and an inventory entry with a `sandbox` key is refused by name. A user-install upgrade removes the key from that runner's `agents.json` and names the entries it changed. Use a dedicated unprivileged account; agents hold that account's rights.
 
 The CLI and runner discover local sockets automatically. For a runner, supply its own agent credential. Set `AGENT_BUS_ADDR` to connect to a different daemon.
 

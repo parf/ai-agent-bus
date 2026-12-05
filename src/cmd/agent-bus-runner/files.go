@@ -241,10 +241,8 @@ func checkAgents(b []byte) error {
 		if err := checkAgentKey(key); err != nil {
 			return err
 		}
-		switch h.Sandbox {
-		case "", "on", "off":
-		default:
-			return fmt.Errorf("agents.json: %s: sandbox %q is on or off", key, h.Sandbox)
+		if err := checkSandboxKey(key, h.Sandbox); err != nil {
+			return err
 		}
 		if _, why := limitsFor(installed{Key: key, Host: h}); why != "" {
 			return fmt.Errorf("%s: %s", key, why)
