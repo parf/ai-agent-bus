@@ -5,18 +5,17 @@
 ## Slices
 
 - ⏳ UI.1 User-mode layout and setup verb
-  - Builds: `setup --user`; paths under `~`; refuses any write outside `~`
+  - Builds: `setup --user`; paths under `~`; refuses any write outside `~`; without root and without `--user`, setup stops and names `--user`
   - Acceptance: run as a non-admin user, setup completes and `find / -newer <stamp> -user root` lists nothing it wrote
   - Mutant: point one path at `/usr/local` and the check must fail
 - ⏳ UI.2 Per-user service
   - Builds: a LaunchAgent, on-demand fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
 - ⏳ UI.3 Bundled tools
-  - Builds: static tmux in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
-  - Depends: [Q468](QUESTIONS.md#open-questions)
+  - Builds: our static tmux build in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
   - Acceptance: on a Mac with no Homebrew, team windows start in kitty and tmux with no admin prompt
 - ⏳ UI.4 Gatekeeper
-  - Depends: [Q467](QUESTIONS.md#open-questions)
+  - Builds: setup clears the quarantine attribute on its own unpacked files
   - Acceptance: a downloaded archive runs with no "cannot be opened" dialog
 - ⏳ UI.5 Upgrade, recover, uninstall in `~`
   - Builds: the existing upgrade and recover flow against the user layout

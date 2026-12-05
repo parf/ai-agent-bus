@@ -20,6 +20,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD220 Ask AI shows the whole answer only; replaces RD195 (Q452) | [The panel](../../docs/user/ask-ai.md#the-panel) | Owner, 2026-12-03: "Whole answer only" |
 | MACP1 faces on macOS run as one hidden role account (Q461) | [Setup and remaining gaps](macos.md#setup-and-remaining-gaps), [Mac setup](../../docs/platforms/macos.md#the-daemon) | Owner, 2026-12-04 |
 | MACP1 browser reaches the Mac's Web Face over local HTTP by default; HTTPS through setup (Q462) | [Setup and remaining gaps](macos.md#setup-and-remaining-gaps) | Owner, 2026-12-04 |
+| User install on macOS: a separate no-sudo mode in `~`, Mac only for now, security of the root mode accepted as off (Q466–Q469) | [User install](user-install/README.md#scope), [its decisions](user-install/DECISIONS.md#decisions) | Owner, 2026-12-04 |
 | MACP1 Ask AI trusts the Mac's loopback admin MCP as on Linux, with no connection-time check (Q463) | [Risks and boundaries](macos.md#risks-and-boundaries) | Owner, 2026-12-04: "its all local - we do trust" |
 | MACP1 Mac faces run with their role account's access and no confinement | [Risks and boundaries](macos.md#risks-and-boundaries) | Owner, 2026-12-04: "Ask AI - 100% user access; this is admin panel; no limitations; already discussed" |
 | RD197 R1.1 adds Telegram inline buttons | [Buttons](../../docs/agents/telegram.md#buttons) | Owner, 2026-12-02 |

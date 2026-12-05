@@ -1,6 +1,6 @@
 # User install
 
-📌 **TL;DR:** Install and run agent-bus from a release archive entirely inside the user's home folder, with no `sudo` at any step, on macOS only for now; Linux is [follow-up](FUTURE.md#follow-up). It targets company developers whose laptops deny root. It is a second setup mode beside the root install, not a replacement. Release placement is open: [Q466](QUESTIONS.md#open-questions).
+📌 **TL;DR:** Install and run agent-bus from a release archive entirely inside the user's home folder, with no `sudo` at any step, on macOS only for now; Linux is [follow-up](FUTURE.md#follow-up). It targets company developers whose laptops deny root. It is a second setup mode beside the root install, not a replacement. It ships in R1.1 ([UID.5](DECISIONS.md#decisions)).
 
 ## Why
 
@@ -20,11 +20,11 @@
 | Data | `~/Library/Application Support/agent-bus`; owner-only permissions |
 | Service | a LaunchAgent; an on-demand start when device management blocks it |
 | Network | a private socket in the user's own directory; the web face on loopback, a port above 1024 |
-| Runner, faces | run as the user; Ask AI keeps full user access ([Q463](../../R1.1/resolved.md#Q463) settled "local, trusted") |
+| Runner, faces | run as the user; Ask AI keeps full user access ([Q463](../resolved.md#Q463) settled "local, trusted") |
 | Upgrade, recover | the existing release flow, confined to `~`: switch `current`, restart the user service, roll back on failure |
 | Dependencies | none installed system-wide: no Homebrew, no root-owned Node; the release carries what it needs |
 | Terminals | kitty from its official per-user installer (`~/Applications/kitty.app`); tmux bundled in the release (static build); a tmux or kitty already on `PATH` is used as is |
-| Gatekeeper | either notarized release archives or setup clearing the quarantine attribute on its own unpacked files: [Q467](QUESTIONS.md#open-questions) |
+| Gatekeeper | setup clears the quarantine attribute on its own unpacked files; notarization comes before public distribution ([UID.6](DECISIONS.md#decisions)) |
 | Uninstall | removes the service, links and release tree; data only when asked |
 
 ## Trade-offs
@@ -39,4 +39,4 @@
 
 ## Work
 
-Slices and acceptance: [TODO](TODO.md#slices). Choices: [QUESTIONS](QUESTIONS.md#open-questions). Decisions: [DECISIONS](DECISIONS.md#decisions).
+Slices and acceptance: [TODO](TODO.md#slices). Decisions: [DECISIONS](DECISIONS.md#decisions).

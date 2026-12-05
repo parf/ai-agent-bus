@@ -9,6 +9,7 @@
 5. [Telegram inline buttons](../../docs/agents/telegram.md#buttons): a session asks with choices and the tap comes back to it ([TGB1](TODO.md#telegram-buttons)).
 6. [Linear](TODO.md#linear), a bundled agent for issue reads and writes.
 7. The [admin MCP](admin-mcp.md#admin-mcp): a person's AI client administers the bus by URL, with that person's rights (T-75).
+8. [User install on macOS](user-install/README.md#user-install): from a release into the home folder, no `sudo` at any step (T-89).
 
 ## R1.1.1
 
