@@ -33,6 +33,7 @@ type linuxPrereqHost struct {
 	distro, major, arch string
 	checkDir            func(string, int) error
 	run                 func(string, ...string) ([]byte, error)
+	probe               func(setupInstallHost, string, ...string) ([]byte, error)
 	download            func(string) (io.ReadCloser, error)
 }
 
@@ -43,7 +44,7 @@ func systemLinuxPrereqs() linuxPrereqHost {
 		bunLock: "/run/agent-bus-setup-bun.lock",
 		distro:  distro, major: major, arch: runtime.GOARCH,
 		checkDir: func(path string, uid int) error { return askai.CheckProgramDir(path, uid, askai.StatProgram) },
-		run:      runLinuxPackageManager, download: downloadLinuxBun,
+		run:      runLinuxPackageManager, probe: setupInstallHost.runAskAIProbe, download: downloadLinuxBun,
 	}
 }
 
@@ -327,6 +328,13 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 			fmt.Fprintf(h.stdout, "Installed Linux prerequisites: %s\n", strings.Join(installed, ", "))
 		}
 	}()
+	installedBwrap, err := h.ensureLinuxBubblewrap(host)
+	if err != nil {
+		return err
+	}
+	if installedBwrap {
+		installed = append(installed, "bubblewrap")
+	}
 	if len(missing) != 0 {
 		verified, err := h.installLinuxPackages(host, manager, kind, pkgArgs, missing)
 		installed = append(installed, verified...)
@@ -369,6 +377,41 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		}
 	}
 	return nil
+}
+
+func (h setupInstallHost) ensureLinuxBubblewrap(host linuxPrereqHost) (bool, error) {
+	path, err := host.program("bwrap", []string{host.bin})
+	missing := errors.Is(err, fs.ErrNotExist)
+	if missing {
+		manager, _, err := host.manager()
+		if err != nil {
+			return false, fmt.Errorf("bubblewrap is required at %s: %w", filepath.Join(host.bin, "bwrap"), err)
+		}
+		args := []string{"-y", "install", "bubblewrap"}
+		command := displayLinuxCommand(manager, args...)
+		fmt.Fprintf(h.stdout, "Installing bubblewrap: %s\n", command)
+		if out, err := host.run(manager, args...); err != nil {
+			return false, prerequisiteCommandError(command, out, err)
+		}
+		path, err = host.program("bwrap", []string{host.bin})
+		if err != nil {
+			return false, fmt.Errorf("%s did not provide usable bubblewrap at %s: %w", command, filepath.Join(host.bin, "bwrap"), err)
+		}
+	} else if err != nil {
+		return false, fmt.Errorf("check bubblewrap: %w", err)
+	}
+	// Require an actual user namespace even when setup was started from a root
+	// shell. Use the installing login when setup was invoked through sudo.
+	args := []string{"--unshare-all", "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "--chdir", "/", "--", "/usr/bin/true"}
+	if out, err := host.probe(h, path, args...); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
+			out = exit.Stderr
+		}
+		cause := prerequisiteCommandError(displayLinuxCommand(path, args...), out, err)
+		return false, fmt.Errorf("bubblewrap cannot create a Linux sandbox as %s: %w", h.login, cause)
+	}
+	return missing, nil
 }
 
 func (h setupInstallHost) installLinuxPackages(host linuxPrereqHost, manager, kind string, args, tools []string) ([]string, error) {

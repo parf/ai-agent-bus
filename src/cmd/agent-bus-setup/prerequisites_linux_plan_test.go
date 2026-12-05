@@ -16,6 +16,77 @@ func linuxPrereqAnswer(reply string) *bufio.Reader {
 	return bufio.NewReader(strings.NewReader(reply + "\n"))
 }
 
+func TestLinuxSetupBubblewrap(t *testing.T) {
+	const probeArgs = "--unshare-all --unshare-user --die-with-parent --ro-bind / / --chdir / -- /usr/bin/true"
+	for _, tc := range []struct {
+		name, manager, installFailure, probeFailure string
+		missing                                     bool
+	}{
+		{name: "present and working", manager: "dnf"},
+		{name: "missing then installed with dnf", manager: "dnf", missing: true},
+		{name: "missing then installed with apt", manager: "apt-get", missing: true},
+		{name: "install fails", manager: "apt-get", missing: true, installFailure: "package unavailable"},
+		{name: "present but broken", manager: "dnf", probeFailure: "creating a new namespace failed: Operation not permitted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tmux", "age", "tar", tc.manager)
+			bwrap := filepath.Join(f.bin, "bwrap")
+			f.script(f.bin, "bwrap", fmt.Sprintf(`printf 'bwrap %%s\n' "$*" >> %q
+test "$*" = %q`, f.log, probeArgs))
+			if tc.probeFailure != "" {
+				f.script(f.bin, "bwrap", fmt.Sprintf("printf 'bwrap %%s\\n' \"$*\" >> %q\nprintf '%%s\\n' %q >&2\nexit 1", f.log, tc.probeFailure))
+			}
+			var wantLog string
+			if tc.missing {
+				if err := os.Rename(bwrap, filepath.Join(f.tools, "bwrap")); err != nil {
+					t.Fatal(err)
+				}
+				wantLog = tc.manager + " -y install bubblewrap\n"
+			}
+			host := f.linuxPrereq()
+			installCalls := 0
+			host.run = func(path string, args ...string) ([]byte, error) {
+				installCalls++
+				if installCalls != 1 || !tc.missing || path != filepath.Join(f.bin, tc.manager) || !slices.Equal(args, []string{"-y", "install", "bubblewrap"}) {
+					t.Fatalf("unexpected package command %q %q", path, args)
+				}
+				if err := os.WriteFile(f.log, []byte(wantLog), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if tc.installFailure != "" {
+					return []byte(tc.installFailure), errors.New("exit status 1")
+				}
+				return nil, os.Rename(filepath.Join(f.tools, "bwrap"), bwrap)
+			}
+
+			err := f.host.prepareLinux(linuxRelease, headlessLayout, host, nil, false)
+			if tc.installFailure != "" {
+				want := filepath.Join(f.bin, tc.manager) + " -y install bubblewrap: " + tc.installFailure
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("install refusal = %v, want %q", err, want)
+				}
+			} else {
+				wantLog += "bwrap " + probeArgs + "\n"
+				if tc.probeFailure == "" {
+					if err != nil {
+						t.Fatalf("working bubblewrap blocked setup: %v", err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "bubblewrap cannot create a Linux sandbox as installer") || !strings.Contains(err.Error(), tc.probeFailure) {
+					t.Fatalf("broken bubblewrap refusal = %v, want %q for installer", err, tc.probeFailure)
+				}
+			}
+			if got := f.commandLog(); got != wantLog {
+				t.Fatalf("package and probe calls = %q, want %q", got, wantLog)
+			}
+			wantInstalled := tc.missing && tc.installFailure == ""
+			if got := strings.Contains(f.output.String(), "Installed Linux prerequisites: bubblewrap\n"); got != wantInstalled {
+				t.Fatalf("installed summary = %v, want %v, output %q", got, wantInstalled, f.output.String())
+			}
+		})
+	}
+}
+
 func TestLinuxPrerequisitesRequireTerminalConsent(t *testing.T) {
 	for _, test := range []struct {
 		name, response, reason string

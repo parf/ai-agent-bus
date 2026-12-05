@@ -193,6 +193,7 @@ func TestSetupAskAIProvisioningUsesVerifiedDaemon(t *testing.T) {
 func TestSetupAskAIRequiresTmuxAtTheRunnersPath(t *testing.T) {
 	f := newSetupPrereqFixture(t)
 	f.available("tmux", "dnf")
+	f.script(f.tools, "bwrap", "exit 0")
 	f.script(f.tools, "age", "exit 0")
 	host := f.linuxPrereq()
 	host.bin = f.tools

@@ -60,6 +60,7 @@ func newSetupPrereqFixture(t *testing.T) *setupPrereqFixture {
 		return cmd.CombinedOutput()
 	}
 	f.host = host
+	f.available("bwrap")
 	return f
 }
 
@@ -98,6 +99,7 @@ func (f *setupPrereqFixture) linuxPrereq() linuxPrereqHost {
 		distro: "test", arch: "amd64",
 		checkDir: func(string, int) error { return nil },
 		run:      runLinuxPackageManager,
+		probe:    setupInstallHost.asInstaller,
 	}
 }
 
