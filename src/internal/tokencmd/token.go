@@ -11,10 +11,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/user"
 	"strings"
 	"time"
 
@@ -145,45 +147,57 @@ func printFingerprint() error {
 	return nil
 }
 
-// Resolve only a login socket; environment names never select a principal.
+// With no name, the caller is the login: the principal its login socket
+// answers as, else the login account of this process's uid. Environment names
+// never select a principal, and nothing is ever asked on the terminal.
 func loginPrincipal() (string, error) {
-	const instruction = "no name given and no login socket: pass <name>"
 	addr := os.Getenv("AGENT_BUS_ADDR")
 	if addr == "" {
 		var err error
 		addr, err = api.DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != "")
 		if err != nil {
-			return "", fmt.Errorf("%s", instruction)
+			return "", err
 		}
 	}
+	if name, ok := socketPrincipal(addr); ok {
+		return name, nil
+	}
+	current, err := user.Current()
+	if err != nil || current.Username == "" {
+		return "", errors.New("no name given and no login account found: pass <name>")
+	}
+	return current.Username, nil
+}
+
+func socketPrincipal(addr string) (string, bool) {
 	if api.IsTCP(addr) || !api.IsUserSocket(addr) {
-		return "", fmt.Errorf("%s", instruction)
+		return "", false
 	}
 	client, base := api.Dial(addr)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"/status", nil)
 	if err != nil {
-		return "", fmt.Errorf("%s", instruction)
+		return "", false
 	}
 	if token := os.Getenv("AGENT_BUS_TOKEN"); token != "" {
 		req.Header.Set(api.HeaderToken, token)
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%s", instruction)
+		return "", false
 	}
 	defer response.Body.Close()
 	var status struct {
 		You string `json:"you"`
 	}
 	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&status) != nil {
-		return "", fmt.Errorf("%s", instruction)
+		return "", false
 	}
 	if _, err := protocol.ParseName(status.You); err != nil {
-		return "", fmt.Errorf("%s", instruction)
+		return "", false
 	}
-	return status.You, nil
+	return status.You, true
 }
 
 // parse reads a name and the two flags out of one argument list, whether it
