@@ -266,10 +266,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	}
 	steps := l.steps(tlsC, me, key, !explicitExe)
 	if os.Geteuid() != 0 && !printJob && !dry {
-		return fmt.Errorf("this needs root once, to %s and %s. Run:\n\n    %s\n\n"+
-			"Nothing after this step does: the daemon runs as %s.\n"+
-			"Use --dry-run to see the steps, or --print-unit for the launchd job alone",
-			steps[0], l.plist, "sudo "+strings.Join(os.Args, " "), l.account)
+		return darwinNeedsRoot(steps[0], l, os.Args)
 	}
 	var keyBytes []byte
 	if !printJob && key != "" {
@@ -445,6 +442,16 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 		return err
 	}
 	return bootstrapLaunchdJob(ctx, daemonLaunchctl, l.launchdDomain(), l.plist)
+}
+
+// darwinNeedsRoot is why setup without root stops, and the two ways on:
+// sudo for the system install, or --user for one inside the home folder.
+func darwinNeedsRoot(first string, l darwinLayout, args []string) error {
+	return fmt.Errorf("this needs root once, to %s and %s. Run:\n\n    %s\n\n"+
+		"Nothing after this step does: the daemon runs as %s.\n"+
+		"Use --dry-run to see the steps, or --print-unit for the launchd job alone.\n"+
+		"Without root, %s --user installs everything inside your home folder",
+		first, l.plist, "sudo "+strings.Join(args, " "), l.account, filepath.Base(args[0]))
 }
 
 // ensureAccount creates the daemon's hidden role account and its group.

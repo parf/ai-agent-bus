@@ -132,7 +132,8 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 		fs.Usage()
 		os.Exit(0)
 	}
-	if err := display.ParseFlags(fs, os.Args[1:]); err != nil {
+	args, userMode := takeUserMode(runtime.GOOS, os.Args[1:])
+	if err := display.ParseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -172,6 +173,9 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 			return err
 		}
 		return upgradeBundle(bundle)
+	}
+	if userMode {
+		return darwinUserCommand(fs, *owner, *dry)
 	}
 	if runtime.GOOS == "darwin" {
 		return darwinSetupWithRunner(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
