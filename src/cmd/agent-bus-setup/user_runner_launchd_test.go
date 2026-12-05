@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"os"
 	"os/user"
@@ -350,10 +351,7 @@ func TestDarwinLaunchctlOnlyTreatsKnownMissingTargetsAsAbsent(t *testing.T) {
 		diagnostic string
 		absent     bool
 	}{
-		{"print", 125, "Could not find domain for user gui: 501", true},
-		{"print", 125, "Could not print domain: 125: Domain does not support specified action", true},
-		{"print", 125, "Domain does not support specified action", false},
-		{"print", 125, "Could not print service", false},
+		{"print", 125, "Could not find domain for user gui: 501", false},
 		{"print", int(syscall.ESRCH), "No such process", true},
 		{"print", 113, `Could not find service "agent-busd" in domain for system`, true},
 		{"print", 113, "another launchctl error", false},
@@ -365,6 +363,52 @@ func TestDarwinLaunchctlOnlyTreatsKnownMissingTargetsAsAbsent(t *testing.T) {
 		if got := missingLaunchdTarget(tc.verb, tc.code, tc.diagnostic); got != tc.absent {
 			t.Errorf("%s exit %d (%s): absent=%v, want %v", tc.verb, tc.code, tc.diagnostic, got, tc.absent)
 		}
+	}
+}
+
+func TestDarwinLaunchctlReadsOnlyAMissingGUIDomainAsNoSession(t *testing.T) {
+	const observed = "Could not print domain: 125: Domain does not support specified action"
+	for _, tc := range []struct {
+		args       []string
+		code       int
+		diagnostic string
+		absent     bool
+	}{
+		{[]string{"print", "gui/502/" + darwinRunnerLabel}, 125, observed + "\n", true},
+		{[]string{"print", "gui/502"}, 125, "Could not find domain for user gui: 502", true},
+		{[]string{"print", "gui/502/" + darwinRunnerLabel}, 125, "Domain does not support specified action", false},
+		{[]string{"print", "gui/502/" + darwinRunnerLabel}, 125, "Could not print domain: 125: something else", false},
+		{[]string{"print", "gui/502/" + darwinRunnerLabel}, 113, observed, false},
+		{[]string{"print", "system/agent-busd"}, 125, observed, false},
+		{[]string{"print", "system/agent-busd"}, 125, "Could not find domain for system", false},
+		{[]string{"bootout", "gui/502/" + darwinRunnerLabel}, 125, observed, false},
+	} {
+		if got := missingLaunchdDomain(tc.args, tc.code, tc.diagnostic); got != tc.absent {
+			t.Errorf("%q exit %d (%s): no session=%v, want %v", tc.args, tc.code, tc.diagnostic, got, tc.absent)
+		}
+	}
+}
+
+// A user whose login ends between the domain print and the job print has no
+// session: resume stops there rather than bootstrapping into nothing.
+func TestDarwinRunnerResumeStopsWhenTheSessionEndsBetweenPrints(t *testing.T) {
+	var ops []string
+	job := darwinRunnerJob{u: userRunner{uid: 501, home: "/Users/alice"}, ctl: func(_ context.Context, args ...string) error {
+		ops = append(ops, strings.Join(args, " "))
+		if args[0] == "print" && args[1] == "gui/501" {
+			return nil
+		}
+		if args[0] == "print" {
+			return errLaunchdNoDomain
+		}
+		return fmt.Errorf("unexpected launchctl %q", args)
+	}}
+	if err := job.resumeUpgrade(t.Context()); err != nil {
+		t.Fatalf("resume returned %v", err)
+	}
+	want := []string{"print gui/501", "print gui/501/" + darwinRunnerLabel}
+	if !slices.Equal(ops, want) {
+		t.Fatalf("resume calls = %q, want %q", ops, want)
 	}
 }
 

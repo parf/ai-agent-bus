@@ -92,7 +92,7 @@ func runLaunchctl(ctx context.Context, argv, args []string) error {
 	var exited *exec.ExitError
 	if errors.As(err, &exited) {
 		diagnostic := string(out)
-		if missingLaunchdDomain(args[0], exited.ExitCode(), diagnostic) {
+		if missingLaunchdDomain(args, exited.ExitCode(), diagnostic) {
 			return errLaunchdNoDomain
 		}
 		if missingLaunchdTarget(args[0], exited.ExitCode(), diagnostic) {
@@ -106,20 +106,24 @@ func runLaunchctl(ctx context.Context, argv, args []string) error {
 	return fmt.Errorf("launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 }
 
-// missingLaunchdDomain is print's answer for a domain that does not exist,
-// such as gui/<uid> of a user with no login session. macOS words it either
-// way; any other 125 is a real failure.
-func missingLaunchdDomain(verb string, code int, diagnostic string) bool {
-	return verb == "print" && code == 125 &&
-		(strings.Contains(diagnostic, "Could not find domain for") || strings.Contains(diagnostic, "Could not print domain"))
+// missingLaunchdDomain is print's answer for a gui/<uid> domain, or a target
+// in it, when that user has no login session: the domain does not exist.
+// macOS words it one of two ways. Only a user's GUI domain comes and goes, so
+// a system target never reads as absent this way, and any other 125 fails.
+func missingLaunchdDomain(args []string, code int, diagnostic string) bool {
+	if len(args) < 2 || args[0] != "print" || !strings.HasPrefix(args[1], "gui/") || code != 125 {
+		return false
+	}
+	diagnostic = strings.TrimSpace(diagnostic)
+	return diagnostic == "Could not print domain: 125: Domain does not support specified action" ||
+		strings.HasPrefix(diagnostic, "Could not find domain for")
 }
 
 func missingLaunchdTarget(verb string, code int, diagnostic string) bool {
 	switch verb {
 	case "print":
 		return code == int(syscall.ESRCH) ||
-			(code == 113 && strings.Contains(diagnostic, "Could not find service")) ||
-			missingLaunchdDomain(verb, code, diagnostic)
+			(code == 113 && strings.Contains(diagnostic, "Could not find service"))
 	case "bootout":
 		return code == int(syscall.ESRCH) || code == 113
 	default:

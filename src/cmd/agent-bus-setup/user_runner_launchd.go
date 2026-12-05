@@ -439,7 +439,10 @@ func (j darwinRunnerJob) resumeUpgrade(ctx context.Context) error {
 	if err != nil || !active {
 		return err
 	}
-	if err := j.ctl(ctx, "print", j.target()); err == nil || !errors.Is(err, errLaunchdAbsent) {
+	// The login can end between the two prints: no domain is no session.
+	if err := j.ctl(ctx, "print", j.target()); errors.Is(err, errLaunchdNoDomain) {
+		return nil
+	} else if err == nil || !errors.Is(err, errLaunchdAbsent) {
 		return err
 	}
 	if err := bootstrapLaunchdJob(ctx, j.ctl, j.domain(), j.path()); err != nil {

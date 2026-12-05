@@ -604,6 +604,7 @@ func TestDarwinUpgradeRefusesAnyOtherRunnerInspectionFailure(t *testing.T) {
 	users := []darwinUpgradeUser{{"alice", 501}, {"bob", 502}}
 	for name, answer := range map[string]string{
 		"other 125":     `echo "Domain does not support specified action"; exit 125`,
+		"generic 125":   `echo "Could not print domain: 125: other"; exit 125`,
 		"not permitted": `echo "Operation not permitted"; exit 1`,
 		"other 113":     `echo "another launchctl error"; exit 113`,
 	} {
@@ -617,6 +618,16 @@ func TestDarwinUpgradeRefusesAnyOtherRunnerInspectionFailure(t *testing.T) {
 	}
 }
 
+func TestDarwinSystemTargetNeverReadsAsAMissingDomain(t *testing.T) {
+	control := fakeLaunchctl(t, map[string]string{
+		"system/agent-busd": `echo "Could not print domain: 125: Domain does not support specified action"; exit 125`,
+	})
+	err := control(t.Context(), "print", "system/agent-busd")
+	if err == nil || errors.Is(err, errLaunchdAbsent) {
+		t.Fatalf("system print returned %v, want a failure that is not absence", err)
+	}
+}
+
 func TestDarwinUpgradeJournalsLoggedOutUsersAndRollbackNeverStartsThem(t *testing.T) {
 	f := newDarwinUpgradeFixture(t)
 	carol := darwinUpgradeUser{Login: "carol", UID: 503}
@@ -626,9 +637,8 @@ func TestDarwinUpgradeJournalsLoggedOutUsersAndRollbackNeverStartsThem(t *testin
 	if !slices.Equal(j.MacLoggedOut, []darwinUpgradeUser{carol}) || len(j.MacRunners) != 2 {
 		t.Fatalf("journal = %+v, want carol recorded as logged out beside two runners", j)
 	}
-	// Carol logs in before the recovery; the journal still says setup
-	// stopped no runner of hers, so it starts none.
-	f.loggedOut = nil
+	// Carol is still logged out at recovery: setup stopped no runner of
+	// hers, so it starts none.
 	f.trace = nil
 	if err := recoverDarwinUpgrade(f.layout, f.ops()); err != nil {
 		t.Fatal(err)
@@ -638,6 +648,26 @@ func TestDarwinUpgradeJournalsLoggedOutUsersAndRollbackNeverStartsThem(t *testin
 		if strings.HasSuffix(step, " carol") {
 			t.Fatalf("recovery touched carol's runner: %v", f.trace)
 		}
+	}
+}
+
+func TestDarwinRecoveryHandlesARunnerLoadedByALoginLikeAnyOther(t *testing.T) {
+	f := newDarwinUpgradeFixture(t)
+	f.loggedOut = []darwinUpgradeUser{{Login: "carol", UID: 503}}
+	f.interruptAfterSwitch()
+	// Carol logs in before the recovery and launchd loads her runner.
+	f.loggedOut = nil
+	f.loaded[503] = true
+	f.trace = nil
+	if err := recoverDarwinUpgrade(f.layout, f.ops()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"runner bootout carol", "daemon bootout", "daemon print", "daemon bootstrap", "verify 1.0.63", "runner bootstrap carol", "runner bootstrap alice", "runner bootstrap bob"}
+	if !slices.Equal(f.trace, want) {
+		t.Fatalf("recovery launchd order = %v, want %v", f.trace, want)
+	}
+	if !f.loaded[501] || !f.loaded[502] || !f.loaded[503] {
+		t.Fatalf("runners after recovery = %v, want all three", f.loaded)
 	}
 }
 
