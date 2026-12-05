@@ -8,6 +8,7 @@
   - Builds: `setup --user-install`; paths under `~`; refuses any write outside `~`; without root and without `--user-install`, setup stops and names `--user-install`
   - Acceptance: run as a non-admin user, setup completes and `find / -newer <stamp> -user root` lists nothing it wrote
   - Mutant: point one path at `/usr/local` and the check must fail
+  - Plan: [implementation](IMPLEMENTATION.md#approach)
 - ⏳ UI.2 Per-user service
   - Builds: a LaunchAgent; the explicit `setup --user-install start` fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
