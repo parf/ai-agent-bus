@@ -37,10 +37,10 @@ For a bus shared by several logins of the Mac, use the [system-wide Mac install]
 
 ### Sign in to the Web Face
 
-Open the Web Face at <http://127.0.0.1:6781/> while logged in at the desktop. Use your own bus token to sign in. Get it from your account socket so the CLI selects your installation even when the Mac also has a system-wide bus.
+Open the Web Face at <http://127.0.0.1:6781/> while logged in at the desktop. Use your own bus token to sign in. The installed CLI finds your installation's socket first, even when the Mac also has a system-wide bus.
 
 ```sh
-"$HOME/.local/bin/agent-bus" --addr "$HOME/.local/state/agent-bus/user-$(id -un).sock" token
+"$HOME/.local/bin/agent-bus" token
 ```
 
 ### Start over SSH

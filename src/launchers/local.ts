@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { accountName, SYSTEM_RUNTIME_DIR } from "../mcp/bus.ts";
+import { accountName, installedRuntimeDir, socketDirs } from "../mcp/bus.ts";
 
 // Shell functions are invisible to Bun.which. Prefer OpenCode's user wrapper
 // so a system binary earlier in PATH does not bypass its runtime settings.
@@ -19,11 +19,12 @@ export function runtimeBinary(runtime: string, env: NodeJS.ProcessEnv, home = ho
 // One account lookup and one installed directory, shared with the face.
 export { accountName };
 
-// Prefer a per-login daemon, then the installed daemon. Explicit addresses
+// The same order as discovery (src/mcp/bus.ts socketDirs): a per-login daemon,
+// then the installed daemon and a Mac user install. Explicit addresses
 // always win, including failures: never silently connect to a different bus.
-export function localAddress(env: NodeJS.ProcessEnv, systemDir = SYSTEM_RUNTIME_DIR): string | undefined {
+export function localAddress(env: NodeJS.ProcessEnv, systemDir = installedRuntimeDir()): string | undefined {
   if (env.AGENT_BUS_ADDR) return env.AGENT_BUS_ADDR;
-  const dirs = [...(env.XDG_RUNTIME_DIR ? [join(env.XDG_RUNTIME_DIR, "agent-bus")] : []), systemDir];
+  const dirs = socketDirs(env, systemDir);
   const account = env.AGENT_BUS_TOKEN ? "" : accountName();
   if (account === undefined) return undefined;
   const filename = env.AGENT_BUS_TOKEN ? "bus.sock" : `user-${account}.sock`;

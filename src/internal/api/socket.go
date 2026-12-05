@@ -56,7 +56,16 @@ func socketDirs(goos string, getenv func(string) string, uid int, darwinTempDir 
 	if xdg := getenv("XDG_RUNTIME_DIR"); xdg != "" {
 		dirs = append(dirs, SocketDir{Path: filepath.Join(xdg, "agent-bus")})
 	}
-	dirs = append(dirs, SocketDir{Path: installed, systemAccount: systemAccount})
+	system := SocketDir{Path: installed, systemAccount: systemAccount}
+	// A Mac user install binds in its own state directory. Its own CLI tries
+	// that first; any other CLI tries the system install first. Both are tried.
+	if user := userStateSocketDir(goos, getenv); user.Path == "" {
+		dirs = append(dirs, system)
+	} else if runningFromUserInstall(getenv) {
+		dirs = append(dirs, user, system)
+	} else {
+		dirs = append(dirs, system, user)
+	}
 	if goos == "darwin" {
 		base, err := darwinTempDir()
 		temp := SocketDir{admissionErr: err}
@@ -73,6 +82,47 @@ func socketDirs(goos string, getenv func(string) string, uid int, darwinTempDir 
 		dirs = append(dirs, temp)
 	}
 	return dirs
+}
+
+// userStateSocketDir is a macOS user install's socket directory:
+// $XDG_STATE_HOME/agent-bus, else ~/.local/state/agent-bus (docs/platforms/macos.md).
+// Discovery admits it only when the caller owns it and nobody else can write it.
+func userStateSocketDir(goos string, getenv func(string) string) SocketDir {
+	if goos != "darwin" {
+		return SocketDir{}
+	}
+	base := getenv("XDG_STATE_HOME")
+	if base == "" {
+		home := getenv("HOME")
+		if home == "" || !filepath.IsAbs(home) {
+			return SocketDir{}
+		}
+		base = filepath.Join(home, ".local/state")
+	}
+	if !filepath.IsAbs(base) {
+		return SocketDir{}
+	}
+	return SocketDir{Path: filepath.Join(base, "agent-bus")}
+}
+
+// runningFromUserInstall says whether this program is a user install's own:
+// its executable, links resolved, lies under ~/.local/lib/agent-bus.
+var runningFromUserInstall = func(getenv func(string) string) bool {
+	home := getenv("HOME")
+	exe, err := os.Executable()
+	if home == "" || err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	root := filepath.Join(home, ".local/lib/agent-bus") + string(filepath.Separator)
+	if resolvedHome, err := filepath.EvalSymlinks(home); err == nil {
+		if strings.HasPrefix(exe, filepath.Join(resolvedHome, ".local/lib/agent-bus")+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return strings.HasPrefix(exe, root)
 }
 
 func legacyTempDir(getenv func(string) string) string {

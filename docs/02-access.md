@@ -304,12 +304,12 @@ never performs cleanup.
 The installed directory is `/run/agent-bus` on Linux and `/usr/local/var/run/agent-bus` on [macOS](platforms/macos.md#the-daemon).
 
 - The CLI chooses global `--addr`, then `AGENT_BUS_ADDR`, then discovery. In a launcher session it reaches the session's own bus alone ([launchers](06-launchers.md#the-sessions-shell-after-a-rename)).
-- Discovery checks `$XDG_RUNTIME_DIR/agent-bus` when set, then the installed directory. macOS also checks `agent-bus` under the native directory from `getconf DARWIN_USER_TEMP_DIR`. It uses this fallback only when you own the `agent-bus` directory and group and other users lack write access.
+- Discovery checks `$XDG_RUNTIME_DIR/agent-bus` when set, then the installed directory. On macOS it also checks a [user install's](platforms/macos.md#user-install-paths-and-limits) `~/.local/state/agent-bus` (under `XDG_STATE_HOME` when set): after the installed directory, or before it for the user install's own programs. A directory you cannot reach is listed as tried and does not stop the search. macOS also checks `agent-bus` under the native directory from `getconf DARWIN_USER_TEMP_DIR`. It uses this fallback only when you own the `agent-bus` directory and group and other users lack write access.
 - Discovery looks for your account socket when you have no token. With a token, it accepts your own `bus.sock` or the installed shared socket. The installed directory and socket may belong to root or the daemon account.
 - Discovery checks the directory and every ancestor. Ancestors must belong to you or root, or to the daemon account for the installed path. Group and other write access is refused, except on a sticky ancestor whose immediate child belongs to you or root. Symlinks are refused except for the verified macOS system alias described in [macOS daemon setup](platforms/macos.md#the-daemon).
 - Discovery probes each candidate without sending credentials. On Linux and macOS it reports `no agent-bus daemon found; tried: …` when none answers, with a reason for each rejected path.
 - An explicit address failure never falls back to another bus. An explicit or forwarded account socket can still accept a token for an agent owned by its mapped principal.
-- The token helper uses discovery when its address is unset; daemon bind defaults are separate from discovery.
+- The token helper uses discovery when its address is unset; daemon bind defaults are separate from discovery. With no name it asks for the principal its login socket answers as, else your login account's, and never prompts.
 
 - The daemon creates its runtime directory and maps identity by the listener used; `status` reports that identity.
 - Its own account gets a socket too.

@@ -22,6 +22,9 @@ import { X509Certificate } from "node:crypto";
 import { isIP } from "node:net";
 import { addAdminPrompts } from "./admin-skills.ts";
 import { version } from "./version.ts";
+import { runningFromUserInstall, userStateSocketDir } from "./bus.ts";
+import { statSync } from "node:fs";
+import { join } from "node:path";
 
 export const PATH = "/mcp";
 /** The daemon's own JSON request limit (protocol.MaxJSONRequestBytes): no
@@ -300,6 +303,17 @@ export const sharedSocket = (platform: NodeJS.Platform = process.platform) =>
   platform === "darwin" ? "/usr/local/var/run/agent-bus/bus.sock" : "/run/agent-bus/bus.sock";
 export const SHARED_SOCKET = sharedSocket();
 
+/** The shared sockets in discovery order: a Mac user install's bus.sock beside
+ *  the installed one (src/mcp/bus.ts socketDirs). The first listening one is
+ *  the default; with none listening, the installed one. */
+export function sharedSockets(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+  const shared = sharedSocket(platform);
+  const user = userStateSocketDir(env, platform);
+  if (!user) return [shared];
+  return runningFromUserInstall(env) ? [join(user, "bus.sock"), shared] : [shared, join(user, "bus.sock")];
+}
+const listening = (path: string) => { try { return statSync(path).isSocket(); } catch { return false; } };
+
 /** The daemon address: the shared socket, or a daemon listener where a
  *  request is its token's caller: over https://, or plain http:// only on
  *  loopback, since the caller's token rides in every request. An account's
@@ -307,16 +321,17 @@ export const SHARED_SOCKET = sharedSocket();
  *  (docs/02-access.md#local-socket), so it would lend that account's rights to
  *  any token: it is never used. */
 export function daemonAddress(addr: string | undefined, platform: NodeJS.Platform = process.platform): string {
-  const shared = sharedSocket(platform);
+  const sockets = sharedSockets(platform);
+  const shared = sockets.find(listening) ?? sharedSocket(platform);
   const a = addr || shared;
-  if (a === shared || a.startsWith("https://")) return a;
+  if (sockets.includes(a) || a.startsWith("https://")) return a;
   if (a.startsWith("http://")) {
     let host: string;
     try { host = new URL(a).hostname; } catch { host = ""; }
     if (loopback(host)) return a;
     throw new Error(`AGENT_BUS_ADDR=${a}: plain http:// would carry each caller's token in the clear off loopback; use https:// there`);
   }
-  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${shared}, an https:// daemon listener, or http:// on loopback, where every request carries its own token; an account socket answers as its account`);
+  throw new Error(`AGENT_BUS_ADDR=${a}: the admin MCP needs ${sockets.join(" or ")}, an https:// daemon listener, or http:// on loopback, where every request carries its own token; an account socket answers as its account`);
 }
 
 /** Whether the daemon refuses a request with no token, as a token-taking

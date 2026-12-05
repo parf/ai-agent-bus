@@ -5,7 +5,7 @@ import os from "node:os";
 import {createHash} from "node:crypto";
 import {open,mkdtemp,rename,rm,stat} from "node:fs/promises";
 import {dirname,join} from "node:path";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 
 export const ownerACL = "@owner";
 export function runtimeTags(runtime?: string): string[] {
@@ -83,6 +83,7 @@ export class Bus {
   readonly name: string;
   readonly #token: string;
   readonly #addr: string;
+  readonly #tried?: string;
   readonly #env: Record<string, string | undefined>;
   #ca?: Promise<string>;
   #protocolFlight?: Promise<void>;
@@ -92,6 +93,7 @@ export class Bus {
     this.name = (env.AGENT_BUS_NAME || defaultName(env)).trim().toLowerCase();
     this.#token = env.AGENT_BUS_TOKEN ?? "";
     this.#addr = env.AGENT_BUS_ADDR ?? defaultSocket(env);
+    if (env.AGENT_BUS_ADDR === undefined) this.#tried = triedSockets(socketDirs(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
     this.#env = env;
     if (!this.#token && !(allowLocal && !isTCP(this.#addr))) throw new Error("set AGENT_BUS_TOKEN");
   }
@@ -154,7 +156,8 @@ export class Bus {
       if (signal?.aborted) throw err;
       // Nothing listening at a unix path is said as the Go CLI says it.
       const where = !overTCP && ["FailedToOpenSocket", "ENOENT"].includes((err as { code?: string }).code ?? "") ? "no daemon found at" : "failed at";
-      throw new Error(`agent-bus ${method} ${path.split("?")[0]} ${where} ${this.#addr}: ${err.message}`, { cause: err });
+      const tried = where === "no daemon found at" && this.#tried ? `; tried: ${this.#tried}` : "";
+      throw new Error(`agent-bus ${method} ${path.split("?")[0]} ${where} ${this.#addr}: ${err.message}${tried}`, { cause: err });
     });
     if (res.status === 204) return null; // nothing arrived before the deadline
 
@@ -329,19 +332,52 @@ export function accountName(uid = process.getuid!()): string | undefined {
   return (found.exitCode === 0 && found.stdout.toString().trim()) || undefined;
 }
 
+/** The installed (system) runtime directory for a platform. */
+export const installedRuntimeDir = (platform: NodeJS.Platform = process.platform) =>
+  platform === "darwin" ? DARWIN_SYSTEM_RUNTIME_DIR : SYSTEM_RUNTIME_DIR;
+
+/** A macOS user install's socket directory: $XDG_STATE_HOME/agent-bus, else
+ *  ~/.local/state/agent-bus (docs/platforms/macos.md), as the Go CLI finds it. */
+export function userStateSocketDir(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (platform !== "darwin") return undefined;
+  const home = env.HOME ?? process.env.HOME;
+  const base = env.XDG_STATE_HOME || (home?.startsWith("/") ? join(home, ".local/state") : undefined);
+  return base?.startsWith("/") ? join(base, "agent-bus") : undefined;
+}
+
+/** Whether this program runs from a user install: its script, links
+ *  resolved, lies under ~/.local/lib/agent-bus. */
+export function runningFromUserInstall(env: NodeJS.ProcessEnv = process.env, script = process.argv[1] ?? ""): boolean {
+  const home = env.HOME ?? process.env.HOME;
+  if (!home || !script) return false;
+  let path = script;
+  try { path = realpathSync(script); } catch { /* keep the given path */ }
+  const roots = [join(home, ".local/lib/agent-bus") + "/"];
+  try { roots.push(join(realpathSync(home), ".local/lib/agent-bus") + "/"); } catch { /* no resolved home */ }
+  return roots.some(root => path.startsWith(root));
+}
+
 // The Go CLI's discovery (docs/02-access.md#local-socket): the login's
-// directory, then the installed one; bus.sock with a token, the account's own
-// socket without. With nothing listening it answers the installed path, never
-// a guess in world-writable /tmp, where a socket anyone made would be handed
-// the token; the call then fails naming that path.
+// directory, then the installed one and a Mac user install's state directory,
+// the user install's own programs trying theirs first; bus.sock with a token,
+// the account's own socket without. With nothing listening it answers the last
+// path, never a guess in world-writable /tmp, where a socket anyone made would
+// be handed the token; the call then fails naming every path tried.
 export function defaultSocket(env: NodeJS.ProcessEnv): string {
   return clientSocket(socketDirs(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
 }
-export const socketDirs = (env: NodeJS.ProcessEnv, installedDir = SYSTEM_RUNTIME_DIR) =>
-  [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), installedDir];
+export function socketDirs(env: NodeJS.ProcessEnv, installedDir = installedRuntimeDir(), platform: NodeJS.Platform = process.platform, fromUserInstall = runningFromUserInstall(env)): string[] {
+  const user = userStateSocketDir(env, platform);
+  const rest = !user ? [installedDir] : fromUserInstall ? [user, installedDir] : [installedDir, user];
+  return [...(env.XDG_RUNTIME_DIR ? [`${env.XDG_RUNTIME_DIR}/agent-bus`] : []), ...rest];
+}
 export function clientSocket(dirs: string[], account?: string): string {
   const paths = dirs.map(dir => `${dir}/${account ? `user-${account}.sock` : "bus.sock"}`);
   return paths.find(path => { try { return statSync(path).isSocket(); } catch { return false; } }) ?? paths.at(-1)!;
+}
+/** Every path discovery would try, for a not-found message. */
+export function triedSockets(dirs: string[], account?: string): string {
+  return dirs.map(dir => `${dir}/${account ? `user-${account}.sock` : "bus.sock"}`).join(", ");
 }
 
 const BIG_CAP=32*1024*1024;

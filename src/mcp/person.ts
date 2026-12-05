@@ -74,7 +74,7 @@ export const DAEMON_ACCOUNT = "agent-busd";
 const DARWIN_DAEMON_ACCOUNT = "_agentbusd";
 
 function personSocketDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
-  return socketDirs(env, platform === "darwin" ? DARWIN_SYSTEM_RUNTIME_DIR : SYSTEM_RUNTIME_DIR);
+  return socketDirs(env, platform === "darwin" ? DARWIN_SYSTEM_RUNTIME_DIR : SYSTEM_RUNTIME_DIR, platform);
 }
 
 const uidOfAccount = (name: string): number | undefined => {
@@ -103,7 +103,7 @@ function personSocketHost(): PersonSocketHost {
  * admitted by its socket entry alone, owned by the daemon's own UID.
  */
 export function personSocketRefusal(addr: string, account: string, xdg?: string, host = personSocketHost()): string | undefined {
-  const dirs = personSocketDirs({ XDG_RUNTIME_DIR: xdg }, host.platform);
+  const dirs = personSocketDirs({ XDG_RUNTIME_DIR: xdg, HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME }, host.platform);
   const candidates = dirs.map(dir => join(dir, `user-${account}.sock`));
   const at = candidates.indexOf(addr);
   if (at < 0 || !addr.startsWith("/")) return `${PERSON_ENV} speaks only on the account's own socket, ${candidates.join(" or ")}`;
