@@ -27,7 +27,7 @@
 ## You'll need
 
 - A bus runner with Python 3.
-- A [DB agent](db.md#what-it-does) for the database, MySQL or PostgreSQL, that grants this instance its `read` role.
+- An instance of the bundled [DB agent](db.md#what-it-does) for the database, MySQL or PostgreSQL, that grants this instance its `read` role.
 - In the table: a unique key that is a number or a timestamp, and an `updated` column the application sets on every insert and update.
 - A grant with `read` or `write` on this instance, may-send to the DB agent yourself, and a queue that admits both you and this instance.
 

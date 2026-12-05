@@ -3,9 +3,7 @@
 📌 **TL;DR:**
 - **Problem:** your AI or a teammate needs numbers from a database that lives elsewhere, and sharing the password grants that account's database access.
 - **Outcome:** they ask SQL questions through a door to one database account; the password stays on the server and the database itself decides what each caller may do.
-- **Start:** [install an instance from a checkout](#installing-it), then [ask for its help](#try-this-first).
-
-The database proxy is installed from a source checkout; it is not in the release archive.
+- **Start:** [enable an instance](#installing-it), then [ask for its help](#try-this-first).
 
 ## Why you'd want it
 
@@ -19,12 +17,13 @@ The database proxy is installed from a source checkout; it is not in the release
 - ✅ **Run one statement:** you get columns and rows, or how many rows changed (`query <SQL>`).
 - ✅ **Capped results:** long results are cut at `max_rows` rows or about 512 KiB, and the answer says so with `truncated`; one value is cut at 64 KiB.
 - ✅ **Best practice:** one agent per real database account, such as `#mysql/billing-ro` (read only) and `#mysql/billing-rw` (read and write); who may read or write is set by [roles](#who-may-use-it).
+- ✅ **Bundled:** the release archive carries it with its pinned drivers, their licenses and a notice; it installs, enables and upgrades with the bus like every bundled agent.
 - 🚫 **Not for:** bulk export or big data moves (results are capped), long transactions over several calls (one statement per call). For a shared notebook with keyword search, use [RAG](rag.md#what-it-does).
 
 ## You'll need
 
 - A running database, and a database account for each access level you want to offer.
-- A runner with Python 3; the package brings its own drivers.
+- A runner with Python 3; the package brings its own drivers. PostgreSQL needs Python 3.10 or newer ([drivers](#technical-details)).
 
 ## Try this first
 
@@ -46,8 +45,12 @@ agent-bus help '#mysql/billing-ro@node.example'
 
 ## Installing it
 
-- An administrator builds the package from a checkout once per database account, sets where the database is and puts the account's password in the runner's private file.
-- It is not in the release archive, which does not ship its native drivers. Build and enable it with the [checkout steps](../../src/agents/db/guide.md#installing-it).
+1. Use the database proxy included with the bus installation; one instance serves one database account.
+2. Put the account's login in this instance's private [host environment file](../runner/configuration.md#environment-files), owned by the runner account with mode 0600 ([Secret keys](#secret-keys)).
+3. Set `enabled:true` for `db` in the [runner inventory](../runner/configuration.md#inventory), preserving other entries, then reload the runner.
+4. Set where the database is ([Configuration](#configuration)), then check the [access list](#who-may-use-it).
+
+- A nonempty `needs.network` in `agent.json` enables network access; it is not a host filter. A unix socket needs none.
 
 ## Configuration
 
@@ -95,7 +98,7 @@ agent-bus help '#mysql/billing-ro@node.example'
 | `error: database request timed out` | The deadline passed; a write may have happened, check before retrying; the database also stops the statement on its own limit |
 | `error: DB_USER is not set` | No account at all; add `DB_USER` and `DB_PASSWORD`, or per-tier keys, to the host `db/env` file |
 | `error: Configuration …` | The named key is wrong: `engine`, `host` or `socket`, `port` 1–65535, `max_rows` 1–10000, or an unknown key |
-| `error: the … driver is not installed` | The package lacks that engine's driver; rebuild it with `package.sh` |
+| `error: the … driver is not installed` | The package lacks that engine's driver, or PostgreSQL runs on a Python older than 3.10; use a newer `python3` or [replace the driver](#technical-details) |
 | `error: database answer exceeds 1048576 bytes` | Ask for fewer rows or columns, or lower `max_rows` |
 | A database error | The database's own message on one line, with every configured password and account name replaced by `***` |
 
@@ -108,11 +111,27 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 | Level | When | What to do |
 |---|---|---|
-| warning | One line per call: engine, tier, byte count and `status` | Read the `status`: `unavailable` means check `host`, `port` or `socket` and the account; `timeout` means check the database load, since a write may have happened; `refused` means a Configuration, account or request error, as in [Troubleshooting](#troubleshooting); `missing driver` means rebuild the package |
+| warning | One line per call: engine, tier, byte count and `status` | Read the `status`: `unavailable` means check `host`, `port` or `socket` and the account; `timeout` means check the database load, since a write may have happened; `refused` means a Configuration, account or request error, as in [Troubleshooting](#troubleshooting); `missing driver` means the engine's driver cannot load, as in [Troubleshooting](#troubleshooting) |
 
 It adds no alerts of its own: every call ends normally and answers with its error.
 
 ## Technical details
+
+<details>
+<summary>Drivers and Python versions</summary>
+
+| Engine | Driver | Python |
+|---|---|---|
+| MySQL, MariaDB | `pymysql` (MIT) | any Python 3 |
+| PostgreSQL | `psycopg` 3 with its binary build (LGPL-3.0-only, [psycopg.org](https://psycopg.org)), which bundles `libpq` | 3.10 to 3.14 |
+| ClickHouse | none: HTTP from the Python standard library | any Python 3 |
+
+- The drivers are vendored in the package's `support/lib`, with each one's license files; `agents/db/NOTICE` lists them. The host's own Python packages are never read.
+- macOS's system `python3` is 3.9, too old for PostgreSQL: install a newer `python3` for the runner there.
+- To replace a driver, install another build of it into `support/lib`.
+- The drivers add about 24 MB unpacked (about 7 MB compressed) to a release archive.
+
+</details>
 
 <details>
 <summary>How read-only is enforced, and what it does not stop</summary>

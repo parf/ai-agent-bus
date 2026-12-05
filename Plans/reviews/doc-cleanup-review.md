@@ -51,7 +51,7 @@ This ledger reconciles the earlier full-block Astra reviews with the completed f
 | [docs/agents/bus.md](../../docs/agents/bus.md) | Users | Reviewed — Agents | Removed repeated built-in scope claims; kept callable operations and event/subscription examples. |
 | [docs/agents/create-agent-prompt.md](../../docs/agents/create-agent-prompt.md) | Agent authors | Reviewed — Agents | Condensed repeated generation instructions; prompt uses canonical agent checklist. |
 | [docs/agents/cron.md](../../docs/03-records-schedules.md#schedules) | Users | Reviewed — Agents | Removed repeated transcripts; kept schedule semantics and bounded delivery outcome window. |
-| [src/agents/db/guide.md](../../src/agents/db/guide.md) | Source-package users | Reviewed — Source | Moved from user catalogue; trimmed repeated setup/history; source installation explicitly scoped. |
+| [src/agents/db/guide.md](https://github.com/parf/ai-agent-bus/blob/d282a3cb6/src/agents/db/guide.md) | Source-package users | Reviewed — Source | Moved from user catalogue; trimmed repeated setup/history; source installation explicitly scoped. |
 | [docs/agents/debug.md](../../docs/agents/debug.md) | Users | Reviewed — Agents | Removed duplicated capability lists; installed checks and diagnostic limitations retained. |
 | [docs/agents/eventlog.md](../../docs/agents/eventlog.md) | Users | Reviewed — Agents | Merged event/forwarding descriptions; retained stored-event and one-attempt delivery distinctions. |
 | [docs/agents/fetch.md](../../docs/agents/fetch.md) | Users | Reviewed — Agents | Removed repeated examples/provenance; preserved target restrictions and request bounds. |
@@ -147,7 +147,7 @@ This ledger reconciles the earlier full-block Astra reviews with the completed f
 
 | Former path | Disposition |
 |---|---|
-| `docs/agents/db.md` | Moved to [source-package guide](../../src/agents/db/guide.md); excluded from shipped catalogue |
+| `docs/agents/db.md` | Moved to [source-package guide](https://github.com/parf/ai-agent-bus/blob/d282a3cb6/src/agents/db/guide.md); excluded from shipped catalogue |
 | `docs/agents/discord.md` | Moved to [deferred guide](../R1.2/discord-user-guide.md); excluded from shipped catalogue |
 | Dated entries in `docs/decisions.md` | Moved to [decision archive](../done/decisions-archive.md); current index links contracts |
 | Setup deployment/history blocks | Maintainer procedure in [.claude/docs/deployment.md](../../.claude/docs/deployment.md); prior transitions in [setup history](../done/setup-upgrade-history.md) |
