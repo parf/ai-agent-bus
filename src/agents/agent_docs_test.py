@@ -13,7 +13,7 @@ import agent_docs  # noqa: E402
 HEADINGS = ['What it does', 'Try this first', 'Installing it', 'Who may use it', 'Troubleshooting']
 PAGES = agent_docs.ROOT / 'docs' / 'agents'
 # Agents built from a checkout, never in the release archive: a user page and a table row, but no bundled-list line.
-SOURCE_BUILT = {'db': 'db.md', 'discord': 'discord.md'}
+SOURCE_BUILT = {'discord': 'discord.md'}
 
 
 def headings(text):
@@ -92,7 +92,7 @@ class AgentDocs(unittest.TestCase):
 
     def test_catalogue_excludes_source_only_and_deferred_agents(self):
         names = {name for name, *_ in self.agents}
-        self.assertNotIn('db', names)
+        self.assertIn('db', names)
         self.assertNotIn('discord', names)
         self.assertIn('slack', names)
         self.assertIn('git', names)
