@@ -88,9 +88,12 @@ for arch in $archs; do
 		die "ncurses ($arch) failed; see $build/ncurses.log"
 
 	unpack "tmux-$TMUX_VERSION.tar.gz" "$build/tmux"
-	# No utf8proc: no further dependency, at the cost of macOS's rougher
-	# width for emoji and other complex characters.
-	(cd "$build/tmux" && ./configure --host="$host" --prefix="$prefix" --disable-utf8proc \
+	# macOS configure demands a choice for utf8proc and jemalloc: neither,
+	# so no further dependency, at the cost of macOS's rougher width for
+	# emoji. The default TERM is fixed, so both slices agree whatever the
+	# build host's terminfo, on a name every macOS terminfo carries.
+	(cd "$build/tmux" && ./configure --host="$host" --prefix="$prefix" \
+		--disable-utf8proc --disable-jemalloc --with-TERM=screen-256color \
 		>"$build/tmux.log" 2>&1 && make -j"$jobs" >>"$build/tmux.log" 2>&1) ||
 		die "tmux ($arch) failed; see $build/tmux.log"
 	slices+=("$build/tmux/tmux")
