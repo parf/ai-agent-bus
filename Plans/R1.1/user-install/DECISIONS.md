@@ -11,4 +11,5 @@
 - ✅ UID.5 Ships in R1.1, beside the macOS work (Q466; owner, 2026-12-04)
 - ✅ UID.6 Gatekeeper: setup clears the quarantine attribute on its own files; notarize before public distribution (Q467; owner, 2026-12-04)
 - ✅ UID.7 tmux: our static build ships in the release; a per-user package manager only as fallback (Q468; owner, 2026-12-04)
-- ✅ UID.8 With no root and no `--user`, setup stops and names `--user` (Q469; owner, 2026-12-04)
+- ✅ UID.8 With no root and no mode flag, setup stops and names `--user-install` (Q469; owner, 2026-12-04)
+- ✅ UID.9 The mode flag is `--user-install`; the shipped `--user=a=b` account mapping keeps its name (#ab-ceo, 2026-12-04; the `--user` spelling was only plan wording)

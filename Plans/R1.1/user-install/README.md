@@ -15,7 +15,7 @@
 
 | Part | Shape |
 |---|---|
-| Mode | `setup --user`, chosen explicitly or offered when setup finds no root |
+| Mode | `setup --user-install`, chosen explicitly; without root and without it, setup stops and names it |
 | Files | release unpacked to `~/.local/lib/agent-bus/releases/<version>`, a `current` link, program links in `~/.local/bin` |
 | Data | `~/Library/Application Support/agent-bus`; owner-only permissions |
 | Service | a LaunchAgent; an on-demand start when device management blocks it |

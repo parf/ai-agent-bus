@@ -5,7 +5,7 @@
 ## Slices
 
 - ⏳ UI.1 User-mode layout and setup verb
-  - Builds: `setup --user`; paths under `~`; refuses any write outside `~`; without root and without `--user`, setup stops and names `--user`
+  - Builds: `setup --user-install`; paths under `~`; refuses any write outside `~`; without root and without `--user-install`, setup stops and names `--user-install`
   - Acceptance: run as a non-admin user, setup completes and `find / -newer <stamp> -user root` lists nothing it wrote
   - Mutant: point one path at `/usr/local` and the check must fail
 - ⏳ UI.2 Per-user service
