@@ -24,8 +24,15 @@ func TestAPersonOwnsTheirBusAskAIName(t *testing.T) {
 			t.Fatalf("%s reached the person's Ask AI session", from)
 		}
 	}
-	if _, err := b.RegisterNew(protocol.Record{Kind: protocol.KindAgent, Name: DaemonAgent, Owner: "alice@h"}); err == nil {
-		t.Fatal("a person registered #bus")
+	// Both a create and a re-registration of #bus itself are refused: the prefix grants nothing over it.
+	for _, register := range []func(protocol.Record) (protocol.Record, error){b.RegisterNew, b.Register} {
+		if _, err := register(protocol.Record{Kind: protocol.KindAgent, Name: DaemonAgent, Owner: "alice@h"}); err == nil {
+			t.Fatal("a person registered #bus")
+		}
+	}
+	// Not even the daemon's Owner rewrites #bus by registering it: only the daemon writes that record.
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: DaemonAgent, Owner: "owner@h", Descr: "rewritten"}); err == nil {
+		t.Fatal("ordinary registration rewrote #bus")
 	}
 	if b.records[DaemonAgent].Owner != "owner@h" {
 		t.Fatalf("#bus changed owner: %+v", b.records[DaemonAgent])
