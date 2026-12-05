@@ -46,6 +46,19 @@ func TestEveryFileTheAgentPackagerWritesIsInTheBundleContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(unlisted)
+	// And the other way: every agent file the contract requires is written, so a
+	// file a packager stops writing, such as a vendored driver, fails here, not at install.
+	var missing []string
+	for _, name := range bundleFiles {
+		if strings.HasPrefix(name, "agents/") {
+			if _, err := os.Stat(filepath.Join(dest, name)); err != nil {
+				missing = append(missing, name)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("setup's bundleFiles requires %d agent files agents/package.sh does not write: %s", len(missing), strings.Join(missing[:min(len(missing), 8)], ", "))
+	}
 	if len(unlisted) > 0 {
 		t.Fatalf("agents/package.sh writes %d files setup's bundleFiles does not list, so setup would refuse the archive: %s", len(unlisted), strings.Join(unlisted[:min(len(unlisted), 8)], ", "))
 	}
