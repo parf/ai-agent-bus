@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -314,5 +315,22 @@ func TestDarwinDetachedStopRequiresMatchingProcessIdentity(t *testing.T) {
 	}
 	if err := l.stopUserService(context.Background(), f.install.service, process); err != nil || !slices.Equal(signals, []int{101}) {
 		t.Fatalf("matched stop = %v, signals %v", err, signals)
+	}
+}
+
+// An upgrade refreshes Ask AI's folder as an install readies it.
+func TestDarwinUserUpgradeReadiesAskAIFolder(t *testing.T) {
+	home := t.TempDir()
+	defer func(was func(int) (string, error)) { darwinUserHome = was }(darwinUserHome)
+	darwinUserHome = func(int) (string, error) { return home, nil }
+	darwinLayout{root: filepath.Join(home, "lib")}.prepareAskAI(501)
+	work := askai.WorkDir(home)
+	guide, err := os.ReadFile(filepath.Join(work, "CLAUDE.md"))
+	if err != nil || !strings.HasPrefix(string(guide), askai.GuideMarker) {
+		t.Fatalf("no guide after the upgrade: %v", err)
+	}
+	config, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil || !strings.Contains(string(config), `"hasTrustDialogAccepted": true`) || !strings.Contains(string(config), work) {
+		t.Fatalf("Claude does not trust Ask AI's folder after the upgrade: %s %v", config, err)
 	}
 }

@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -33,7 +36,24 @@ func darwinUserUpgradeCommand(l darwinLayout, service darwinUserServiceOps, proc
 	if err != nil {
 		return err
 	}
-	return upgradeDarwinBundle(l, bundle, ops)
+	if err := upgradeDarwinBundle(l, bundle, ops); err != nil {
+		return err
+	}
+	l.prepareAskAI(uid)
+	return nil
+}
+
+// prepareAskAI refreshes Ask AI's folder for the login after an upgrade, as
+// at install: the guides and Claude's first-run answers. A failure waits for
+// the first Start, which does the same.
+func (l darwinLayout) prepareAskAI(uid int) {
+	home, err := darwinUserHome(uid)
+	if err == nil {
+		err = askai.PrepareWorkDir(home, filepath.Join(l.releasePaths().root, "current"))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: Ask AI is set up at its next Start instead: %v\n", err)
+	}
 }
 
 func (l darwinLayout) userUpgradeOps(service darwinUserServiceOps, process darwinUserProcessOps, uid int) (darwinUpgradeOps, error) {
@@ -196,4 +216,13 @@ func (p releasePaths) removeOwnCommandLinks() error {
 		}
 	}
 	return nil
+}
+
+// darwinUserHome is the login's home; tests give a temporary one.
+var darwinUserHome = func(uid int) (string, error) {
+	account, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return "", err
+	}
+	return account.HomeDir, nil
 }
