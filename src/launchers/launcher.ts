@@ -532,7 +532,8 @@ ${COPYRIGHT}`);
       try { askSettings = ["--settings", writeAskAISettings(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"))]; }
       catch (error) { warn(`Ask AI starts without its settings file: ${(error as Error).message}`); }
     }
-    const askRules = askAI ? [...askSettings, "--disallowedTools", askAIClaudeDenied().join(","),
+    // Ask AI's hidden terminal answers no question: browser tools stay off, so Claude never asks about Chrome.
+    const askRules = askAI ? [...askSettings, "--no-chrome", "--disallowedTools", askAIClaudeDenied().join(","),
       "--mcp-config", askAIClaudeMcpConfig(compiled ? [face, "mcp"] : [process.execPath, face], !!adminToken, askClient)] : [];
     runtimeArgs =["--allowedTools", tools.join(","), ...askRules, "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
