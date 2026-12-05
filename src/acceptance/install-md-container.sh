@@ -1,7 +1,7 @@
 #!/bin/bash
-# src/INSTALL.md's checkout install and update, run as printed in a clean systemd container: the commands are read
+# src/INSTALL-linux.md's checkout install and update, run as printed in a clean systemd container: the commands are read
 # out of the document, never copied here, so the document cannot drift from what works.
-# Usage: install-md-container.sh [INSTALL.md]   (the document to run; default: this checkout's)
+# Usage: install-md-container.sh [INSTALL-linux.md]   (the document to run; default: this checkout's)
 # The container has no network. The checkout it clones is this commit, served to the document's own `git clone` URL
 # through git's url.<base>.insteadOf; Go modules and Bun packages come from the host's caches, mounted read-only.
 set -euo pipefail
@@ -12,7 +12,7 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 common=$(cd "$root" && cd "$(git rev-parse --git-common-dir)/.." && pwd)
-doc=$(realpath "${1:-$root/src/INSTALL.md}")
+doc=$(realpath "${1:-$root/src/INSTALL-linux.md}")
 goroot=$(go env GOROOT)
 gomod=$(go env GOMODCACHE)
 bunbin=$(command -v bun)
