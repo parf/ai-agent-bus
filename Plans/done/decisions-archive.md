@@ -139,6 +139,7 @@ History only; these rows are never a current contract. See [current decisions](.
 
 | Decision topic | Substance | Why |
 |---|---|---|
+|  RD229 Ask AI starts Codex and OpenCode, whose sessions hold no bus identity, work through the person's CLI with no admin or client MCP yet, and follow its rules as instructions only (Q459) | [Which CLI it runs](../../docs/user/ask-ai.md#which-cli-it-runs) | Owner, 2026-12-03, via #ab-dir: enable Codex and OpenCode after J178 part A ; replaced by RD233 on 2026-12-05: every Ask AI session takes `#bus/ask-ai-<login>` |
 | RD194 macOS Ask AI runs as the user's ordinary process (Q424) | The panel and CLI warn before starting the unconfined session. [Earlier context](../R1.1/resolved.md#Q435) | Owner, 2026-12-02. The owner removed the warning on 2026-12-03 in Q435. The revised row follows. |
 | RD194 macOS Ask AI confinement and S5 scope (Q424, Q435) | [Session confinement](../R1.1/ai-setup.md#session-confinement), [S5 macOS session](../R1.1/ai-setup.md#s5-macos-session), both history | Owner, 2026-12-02, revised 2026-12-03; replaced the same day by [RD224](../R1.1/DECISIONS.md#recorded-decisions), when T-78 removed the dedicated profile and the sandbox. |
 | RD226 Ask AI sends no message: call, send, reply, publish and sending schedules are denied, the command given instead (Q457) | [Admin MCP and CLI fallback](../R1.1/ai-setup.md#admin-mcp-and-cli-fallback) | Owner, 2026-12-03; reversed the same evening by [RD227](../R1.1/DECISIONS.md#recorded-decisions), which keeps only messages to a runner out. |
