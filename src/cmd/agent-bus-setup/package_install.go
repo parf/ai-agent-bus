@@ -381,7 +381,12 @@ var executableFiles = map[string]bool{
 	"agent-bus-ts":        true, // the compiled TypeScript faces
 	"agent-bus-mcp":       true,
 	"launchers/ab-claude": true, "launchers/ab-codex": true, "launchers/ab-opencode": true,
+	"tools/tmux": true,
 }
+
+// optionalBundleFiles may appear in a release but are not required: macOS
+// full archives carry the static tmux that a user install links.
+var optionalBundleFiles = map[string]bool{"tools/tmux": true}
 
 type checkedBundle struct {
 	root       string
@@ -459,7 +464,7 @@ func validateBundle(path, expectedVersion string, rollback bool) (checkedBundle,
 		}
 	}
 	for name := range b.fileHashes {
-		if !rollback && !required[name] && !strings.HasPrefix(name, "web/") && !strings.HasPrefix(name, "agents/debug/") {
+		if !rollback && !required[name] && !optionalBundleFiles[name] && !strings.HasPrefix(name, "web/") && !strings.HasPrefix(name, "agents/debug/") {
 			return b, fmt.Errorf("package manifest names %s, which is not a release artifact", name)
 		}
 	}

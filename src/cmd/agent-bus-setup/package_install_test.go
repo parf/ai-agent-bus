@@ -489,6 +489,27 @@ func TestBundleManifestIsAnExactAllowlist(t *testing.T) {
 	}
 }
 
+// A macOS full archive carries tools/tmux: it is checked, installed and
+// stays runnable; an archive without it is still complete.
+func TestBundleCarriesTheOptionalTmux(t *testing.T) {
+	withInstallPaths(t)
+	bundle, err := checkBundle(fixtureBundleInventory(t, version.String, "tmux", append(slices.Clone(bundleFiles), "tools/tmux")))
+	if err != nil {
+		t.Fatalf("archive with tools/tmux: %v", err)
+	}
+	current, err := installBundle(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(current, "tools", "tmux"))
+	if err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("installed tools/tmux = %v, %v; want a runnable file", info, err)
+	}
+	if _, err := checkBundle(fixtureBundle(t, "plain")); err != nil {
+		t.Fatalf("archive without tools/tmux: %v", err)
+	}
+}
+
 // The web face's tree rides along: every file under web/ the manifest names
 // is checked and installed, and a changed one is refused.
 func TestWebSourcesAreInstalledAndChecked(t *testing.T) {
