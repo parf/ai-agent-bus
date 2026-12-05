@@ -6,7 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools, askAITabLabel } from "./ask-ai.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
@@ -180,8 +180,11 @@ function scratchBus() {
     }
     return Response.json({ error: `no ${url.pathname} in the scratch bus` }, { status: 404 });
   } });
-  return { server, addr: `http://127.0.0.1:${server.port}`, seen };
+  return { server, addr: `http://127.0.0.1:${server.port}`, seen, records };
 }
+
+// The person's one Ask AI name, which the runner hands every runtime (askai.SessionName, T-96).
+const ASK_NAME = "#bus/ask-ai-owner@test";
 
 // Claude as the launcher runs it: the plugin setup it answers, then the
 // session, which records what it was given and, asked to, starts the channel.
@@ -235,7 +238,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
-  if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus" });
+  if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session, ...extra], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
@@ -257,6 +260,8 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
   try {
     await once(listener, "listening");
     const rows = once(listener, "connection").then(([s]) => createInterface({ input: s as Socket })[Symbol.asyncIterator]().next());
+    // A stored record that admits the person's other agents: the Ask AI claim replaces its allow list (J178).
+    bus.records.set(ASK_NAME, { name: ASK_NAME, kind: "agent", allow: ["@owner"], owner: "owner@test" });
     const ran = launch(join(dir, "ask"), bus.addr, bridge, ["--permission-mode", "plan", "--enable-auto-mode"]);
     const ready = await within(rows, 20_000);
     expect(ready && JSON.parse(ready.value!)).toEqual({ kind: "ready" });
@@ -287,6 +292,9 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(env.AGENT_BUS_SESSION_ID).toBe(session);
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(Object.keys(env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
+    // T-96: the session is the person's one Ask AI name, reachable only by the person.
+    expect(env.AGENT_BUS_NAME).toBe(ASK_NAME);
+    expect(bus.records.get(ASK_NAME)?.allow).toEqual([]);
 
     // An ordinary start is unchanged: the bus face, the bus tools, no bridge.
     const plain = await launch(join(dir, "plain"), bus.addr, undefined);
@@ -296,6 +304,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
     expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
     expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
+    expect(bus.records.get(plain.env.AGENT_BUS_NAME!)?.allow).toContain("@owner");
   } finally {
     for (const run of ["ask", "plain"]) reap(join(dir, run, "claude.json.pids"));
     listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
@@ -620,7 +629,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && !/_proxy$/i.test(k))) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
-  if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus" });
+  if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
   else writeFileSync(join(dir, "done"), "");
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(opts.args ?? [])], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
   const finish = async () => {
@@ -664,13 +673,15 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       expect(server.bridge).toBeNull();
       // The turn runs in the server: it finds the person's agent-bus CLI there, first on PATH.
       expect(server.path.split(":")[0]).toBe("/srv/ab/src");
-      // J178: the session acts as the person, so the launcher registers no agent, mints no token and
-      // hands the TUI no bus identity; a rename has no bus name to move. Only reads reach the bus.
-      expect([...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p))).toEqual([]);
+      // J178, T-96: the session acts as the person. The launcher's one write registers the person's fixed
+      // Ask AI name with an empty allow list, so the person's other agents cannot reach it; it mints no token
+      // and hands the TUI no bus identity, and the name is never renamed.
+      expect([...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p))).toEqual(["/register"]);
+      expect(bus.records.get(ASK_NAME)?.allow).toEqual([]);
       const tuiEnv = await Bun.file(join(dir, "in", "tui-env.json")).json() as Record<string, string>;
       for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_SESSION_FILE"]) expect(tuiEnv[key], key).toBeUndefined();
       const renamed = await Bun.file(join(dir, "in", "tui-rename.json")).json() as { status: number; text: string };
-      expect(renamed).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to rename" });
+      expect(renamed).toEqual({ status: 400, text: "an Ask AI session keeps the person's fixed Ask AI name; it is not renamed" });
 
       const out = await runtimeRun(runtime, join(dir, "out"), bus.addr, { bridge: true, loggedOut: true });
       try { expect(await out.next()).toMatchObject({ kind: "unavailable", login: "Sign-in required" }); }
@@ -709,13 +720,15 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       // and its TUI crashes once and is restarted.
       await askAI({ TEST_CRASH_ONCE: "1" }, ["--restart=1"]);
       expect(await resumed()).toBe(false);
-      expect(writes()).toEqual([]);
+      // One owner-only registration of the fixed name, even across the TUI restart.
+      expect(writes()).toEqual(["/register"]);
+      expect(bus.records.get(ASK_NAME)?.allow).toEqual([]);
       for (const run of [1, 2]) {
         const tuiEnv = await Bun.file(join(dir, `tui-env-${run}.json`)).json() as Record<string, string>;
         for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_SESSION_FILE"]) expect(tuiEnv[key], `run ${run} ${key}`).toBeUndefined();
       }
-      expect(await Bun.file(join(dir, "tui-fork.json")).json()).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to fork" });
-      expect(await Bun.file(join(dir, "tui-rename.json")).json()).toEqual({ status: 400, text: "an Ask AI session acts as the person and has no bus name to rename" });
+      expect(await Bun.file(join(dir, "tui-fork.json")).json()).toEqual({ status: 400, text: "an Ask AI session keeps the person's fixed Ask AI name; it is not forked" });
+      expect(await Bun.file(join(dir, "tui-rename.json")).json()).toEqual({ status: 400, text: "an Ask AI session keeps the person's fixed Ask AI name; it is not renamed" });
       reset();
       // An ordinary start refuses it by id, and otherwise leaves it alone, starting its own under a bus name (the
       // fixture's new session has the same id).
@@ -1154,4 +1167,41 @@ test("Ask AI's Claude settings answer auto mode's first-use question and change 
   expect(settings.skipAutoPermissionPrompt).toBe(true);
   expect(settings.permissions.defaultMode).toBe("auto");
   expect(Object.keys(settings).sort()).toEqual(["permissions", "skipAutoPermissionPrompt"]);
+});
+
+// T-96: an Ask AI start runs only under the name the runner hands it, and never beside a live session of that name.
+async function refusedStart(env: Record<string, string>, records: [string, Record<string, unknown>][] = []) {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "refused-"));
+  const bus = scratchBus();
+  for (const [name, record] of records) bus.records.set(name, record);
+  try {
+    const base: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE")) as Record<string, string>;
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], {
+      cwd: dir, stdout: "pipe", stderr: "pipe",
+      env: { ...base, HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: "/bin/false", AGENT_BUS_ADDR: bus.addr, AGENT_BUS_TOKEN: callerToken,
+        AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), ASK_AI_CLI: "/srv/ab/src/agent-bus", ...env },
+    });
+    const code = await within(proc.exited, 20_000);
+    if (code === undefined) proc.kill("SIGKILL");
+    return { code, stderr: await new Response(proc.stderr).text(), writes: [...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p)) };
+  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("an Ask AI start without the runner's bus name is refused before any bus write (T-96)", async () => {
+  const r = await refusedStart({ AGENT_BUS_NAME: "" });
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("an Ask AI start needs its bus name");
+  expect(r.writes).toEqual([]);
+}, 30_000);
+
+test("an Ask AI start is refused by name while the person's Ask AI session is live (T-96)", async () => {
+  const r = await refusedStart({ AGENT_BUS_NAME: ASK_NAME }, [[ASK_NAME, { name: ASK_NAME, kind: "agent", allow: [], owner: "owner@test", readers: 1 }]]);
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain(`${ASK_NAME} is already live`);
+  expect(r.writes).toEqual([]);
+}, 30_000);
+
+test("an Ask AI tab names the tool, since every runtime shares the one bus name (T-96)", () => {
+  expect(["claude", "codex", "opencode"].map(askAITabLabel)).toEqual(["Ask AI · Claude", "Ask AI · Codex", "Ask AI · OpenCode"]);
 });
