@@ -412,7 +412,10 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		sessionID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	}
 	opts.SessionID, opts.BridgeSocket, opts.TmuxSocket = sessionID, path, tmuxSocket
-	proc, err := launch(ctx, opts)
+	// The session outlives a start that fails, so the person can see why: its
+	// server ends by Close (the session's Stop) or by Start again, never by
+	// the start's own context.
+	proc, err := launch(context.WithoutCancel(ctx), opts)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not start your session: " + err.Error()}
 	}
@@ -446,7 +449,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	conn, err := acceptAskAIBridge(listener, uid, peerUID)
 	if err != nil {
 		// Left running: whatever holds it, such as a question on its screen, is there to see.
-		keep = true
+		keep = ctx.Err() == nil // a cancelled start's session is not the person's to see
 		return nil, &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session did not connect to Ask AI within %s.%s", name, connect, see), Runtime: name}
 	}
 	if err := listener.SetDeadline(time.Time{}); err != nil {
