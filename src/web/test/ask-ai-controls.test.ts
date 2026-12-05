@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { askAIAtNewest, askAIControlFields, askAIControls, askAIKeyInHelp, askAIOpensOn, HELP_POPUP_OPEN, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
-test("the panel offers Start for the first session and Start again for a ready or failed earlier session", () => {
+test("the panel opens the first session and can reset a ready or failed earlier session", () => {
   expect(askAIControls("failed", false)).toEqual(["open"]);
   expect(askAIControls("ready", true)).toEqual(["compact", "reset"]);
   expect(askAIControls("failed", true)).toEqual(["reset"]);
   for (const state of ["starting", "disabled", undefined]) expect(askAIControls(state, true)).toEqual([]);
 });
 
-test("Start and Start again send only an enabled runtime choice, and an empty selection uses the saved choice", () => {
+test("the start and reset actions send only an enabled runtime choice, and an empty selection uses the saved choice", () => {
   expect(askAIControlFields("open", "claude", ["claude"])).toEqual({ action: "open", runtime: "claude" });
   expect(askAIControlFields("reset", "opencode", ["claude", "opencode"])).toEqual({ action: "reset", runtime: "opencode" });
   expect(askAIControlFields("open", "", ["claude"])).toEqual({ action: "open" });

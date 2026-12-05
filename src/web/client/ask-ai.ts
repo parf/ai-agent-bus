@@ -21,7 +21,7 @@ function setStatus(target: HTMLElement, message: string) {
   const lines = message.split("\n");
   if (lines.length !== 3 || lines[2] !== runnerSetupURL) {
     target.textContent = message;
-    return;
+    return false;
   }
   const guide = document.createElement("a");
   guide.href = runnerSetupURL;
@@ -29,6 +29,7 @@ function setStatus(target: HTMLElement, message: string) {
   guide.target = "_blank";
   guide.rel = "noopener noreferrer";
   target.replaceChildren(lines[0]!, document.createElement("br"), lines[1]!, document.createElement("br"), guide);
+  return true;
 }
 
 function pageSelection(): { text: string; anchor: string } | undefined {
@@ -64,6 +65,8 @@ export function initAskAI() {
   const form = dialog.querySelector<HTMLFormElement>("[data-ask-ai-form]");
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
   const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");
+  const settings = dialog.querySelector<HTMLElement>("#ask-ai-settings");
+  const gear = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-settings-toggle]");
   const controlButtons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-ask-ai-control]")];
   const startControls = dialog.querySelector<HTMLElement>("[data-ask-ai-start]");
   const runtimeControls = dialog.querySelector<HTMLElement>("[data-ask-ai-runtime]");
@@ -88,10 +91,27 @@ export function initAskAI() {
   let hasStarted = false;
   let enabledRuntimes: AskAIRuntime[] = [];
 
+  function setSettingsOpen(open: boolean) {
+    if (!settings || !gear) return;
+    settings.hidden = !open;
+    gear.setAttribute("aria-expanded", String(open));
+    toNewest();
+  }
+  gear?.addEventListener("click", () => setSettingsOpen(settings?.hidden === true));
+
+  function showStatus(message: string) {
+    const label = current?.state === "ready" ? "Restart" : "Start";
+    const text = message.replace(/\b([Ss]elect) (?:Start or Start again|Start again)\b/g, `$1 ${label}`)
+      .replace(/\bStart again (ends|retires) it\b/g, `${label} $1 it`);
+    if (status && setStatus(status, text)) setSettingsOpen(true);
+  }
+
   function setHealth(reply: Reply) {
-    if (!health) return;
     current = reply;
-    const info = [reply.runtime, reply.login];
+    if (!health) return;
+    const runtime = reply.state === "ready" ? (reply.runtime ? `${reply.runtime}, running` : "Running")
+      : reply.runtime ?? (reply.state === "failed" || reply.state === "disabled" ? "No active session" : "");
+    const info = [runtime, reply.login];
     if (reply.attached) info.push("Terminal attached");
     else if (reply.idle_until) {
       const minutes = Math.max(0, Math.ceil((reply.idle_until - Date.now()) / 60_000));
@@ -116,10 +136,17 @@ export function initAskAI() {
   }
 
   function showReady(reply: Reply) {
+    const needsSetup = reply.state === "failed" || reply.state === "disabled" || reply.login === "Sign-in required";
+    // Let the user close settings while the same sign-in status is polled.
+    if (needsSetup && (reply.state !== current?.state || reply.login !== current?.login || reply.message !== current?.message)) setSettingsOpen(true);
     setHealth(reply);
     if (reply.enabled_runtimes) showRuntimes(reply.enabled_runtimes);
     const offered = askAIControls(reply.state, hasStarted || reply.start_again === true);
-    for (const control of controlButtons) control.hidden = !offered.includes(control.dataset.askAiControl!);
+    for (const control of controlButtons) {
+      const action = control.dataset.askAiControl!;
+      control.hidden = !offered.includes(action);
+      if (action === "reset") control.textContent = reply.state === "ready" ? "Restart" : "Start";
+    }
     if (startControls) startControls.hidden = !offered.includes("open") && !offered.includes("reset");
     updateButtons();
     toNewest();
@@ -149,7 +176,7 @@ export function initAskAI() {
       if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
-        setStatus(status, reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
+        showStatus(reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
       }
     }, readiness.signal, request);
   }
@@ -163,6 +190,7 @@ export function initAskAI() {
     }
     exchanges = history.read();
     dialog.showModal();
+    setSettingsOpen(false);
     showThread();
     observe("reopen");
     if (form) void recoverJobs();
@@ -181,7 +209,7 @@ export function initAskAI() {
 
   function reportJobs(message: string) {
     if (!streamStatus) return;
-    setStatus(streamStatus, message);
+    if (setStatus(streamStatus, message)) setSettingsOpen(true);
     streamStatus.hidden = !message;
   }
 
@@ -333,7 +361,8 @@ export function initAskAI() {
         if (signingOut) return;
         if (reply.state === "failed") {
           if (reply.enabled_runtimes) showRuntimes(reply.enabled_runtimes);
-          setStatus(status, reply.message ?? "The session could not apply the request.");
+          setSettingsOpen(true);
+          showStatus(reply.message ?? "The session could not apply the request.");
           return;
         }
         const stillRunning = action === "open" && !!fields.runtime && reply.state === "ready";
@@ -342,14 +371,14 @@ export function initAskAI() {
           if (runtimeChoice && !stillRunning) runtimeChoice.value = "";
         }
         showReady(reply);
-        setStatus(status, stillRunning ? "Select Start again to apply your runtime choice."
+        showStatus(stillRunning ? "Select Restart to apply your runtime choice."
           : reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
         if (starting && reply.state === "starting") {
           setBusy(false);
           if (dialog.open) observe("status");
         }
       } catch {
-        setStatus(status, runnerContact(runnerUnreachable));
+        showStatus(runnerContact(runnerUnreachable));
       } finally {
         setBusy(false);
       }
@@ -400,7 +429,7 @@ export function initAskAI() {
         exchanges = history.change(rows => rows.map(row =>
           row.id === id && row.status === "pending" ? { ...row, status: "failed", answer: refusal } : row));
         showThread();
-        setStatus(status, refusal);
+        showStatus(refusal);
         if (reply.state === "disabled") showReady(reply);
       }
     } catch {

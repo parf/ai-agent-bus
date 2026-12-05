@@ -15,6 +15,7 @@ class Element extends EventTarget {
   hidden = false;
   readonly controls: Element[] = [];
   readonly fields = new Map<string, Element>();
+  readonly attributes = new Map<string, string>();
   dataset: Record<string, string> = {};
   children: (Element | string)[] = [];
   textContent = "";
@@ -24,6 +25,7 @@ class Element extends EventTarget {
   focus() {}
   querySelector(selector: string) { return this.fields.get(selector) ?? null; }
   querySelectorAll(selector: string) { return selector === "[data-ask-ai-control]" ? this.controls : []; }
+  setAttribute(name: string, value: string) { this.attributes.set(name, value); }
   append(...children: (Element | string)[]) { this.children.push(...children); }
   replaceChildren(...children: (Element | string)[]) { this.textContent = ""; this.children = children; }
   click() { this.dispatchEvent(new Event("click")); }
@@ -33,6 +35,8 @@ class Element extends EventTarget {
 async function panel(storage: Map<string, string>, run: (page: {
   open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
   status(): string; statusLinks(): string[]; sendDisabled(): boolean; visibleControls(): string[];
+  settingsOpen(): boolean; toggleSettings(): void; settingsExpanded(): string | undefined;
+  health(): string; startLabel(): string | undefined; clickStart(): void;
 }) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] }),
   prompt?: () => Response | Promise<Response>, shape: "panel" | "signed out" | "no panel" = "panel",
   session: AskAIReply = { state: "ready" }) {
@@ -48,10 +52,16 @@ async function panel(storage: Map<string, string>, run: (page: {
   for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history"]) {
     dialog.fields.set(`[data-ask-ai-${field}]`, new Element());
   }
+  const gear = new Element(), settings = new Element();
+  gear.setAttribute("aria-expanded", "false");
+  settings.hidden = true;
+  dialog.fields.set("[data-ask-ai-settings-toggle]", gear);
+  dialog.fields.set("#ask-ai-settings", settings);
   for (const action of ["open", "reset", "compact"]) {
     const control = new Element();
     control.dataset.askAiControl = action;
     control.hidden = true;
+    control.textContent = action === "open" ? "Start" : action === "reset" ? "Restart" : "Compact";
     dialog.controls.push(control);
   }
   const input = new Element();
@@ -90,6 +100,8 @@ async function panel(storage: Map<string, string>, run: (page: {
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
   try {
     initAskAI();
+    const start = () => settings.hidden ? undefined : dialog.controls.find(control =>
+      !control.hidden && control.dataset.askAiControl !== "compact");
     await run({
       open: () => button.click(),
       submit: question => {
@@ -104,6 +116,12 @@ async function panel(storage: Map<string, string>, run: (page: {
         child instanceof Element && child.tag === "a" ? [child.href] : []),
       sendDisabled: () => (dialog.querySelector("[data-ask-ai-send]") as unknown as { disabled: boolean }).disabled,
       visibleControls: () => dialog.controls.filter(control => !control.hidden).map(control => control.dataset.askAiControl),
+      settingsOpen: () => !settings.hidden,
+      toggleSettings: () => gear.click(),
+      settingsExpanded: () => gear.attributes.get("aria-expanded"),
+      health: () => dialog.querySelector("[data-ask-ai-health]")!.text(),
+      startLabel: () => start()?.textContent,
+      clickStart: () => start()?.click(),
       calls,
     });
   } finally {
@@ -124,11 +142,61 @@ test("the panel shows the runner's action and makes only the setup guide clickab
     await panel(new Map(), async page => {
       page.open();
       await Bun.sleep(0);
+      expect(page.settingsOpen()).toBe(true);
+      expect(page.health()).toBe("No active session");
       expect(page.status()).toContain(reason);
       expect(page.status()).toContain(action);
       expect(page.statusLinks()).toEqual(url === guide ? [guide] : []);
     }, noJobs(), undefined, "panel", { state: "disabled", message: `${reason}\n${action}\n${url}` });
   }
+});
+
+test("Ask AI settings open automatically when no session exists, with Start", async () => {
+  const session = { state: "failed", message: "The Ask AI session is stopped. Select Start or Start again in the Ask AI panel." };
+  await panel(new Map(), async page => {
+    page.open();
+    expect(page.settingsOpen()).toBe(false);
+    await Bun.sleep(0);
+    expect(page.settingsOpen()).toBe(true);
+    expect(page.settingsExpanded()).toBe("true");
+    expect(page.startLabel()).toBe("Start");
+    expect(page.status()).toBe("The Ask AI session is stopped. Select Start in the Ask AI panel.");
+    expect(page.calls).toEqual(["status"]);
+    page.clickStart();
+    expect(page.calls).toEqual(["status", "open"]);
+    await Bun.sleep(0);
+  }, undefined, undefined, "panel", session);
+});
+
+test("Ask AI settings stay closed for a ready session and the gear exposes Restart and the runtime", async () => {
+  await panel(new Map(), async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(page.settingsOpen()).toBe(false);
+    expect(page.startLabel()).toBeUndefined();
+    page.toggleSettings();
+    expect(page.settingsExpanded()).toBe("true");
+    expect(page.health()).toBe("Claude Code, running · Signed in");
+    expect(page.startLabel()).toBe("Restart");
+    page.clickStart();
+    expect(page.calls).toEqual(["status", "renew", "reset"]);
+    await Bun.sleep(0);
+    page.toggleSettings();
+    expect(page.settingsOpen()).toBe(false);
+    expect(page.settingsExpanded()).toBe("false");
+  }, undefined, undefined, "panel", { state: "ready", runtime: "Claude Code", login: "Signed in" });
+});
+
+test("Ask AI settings open while a start is waiting for sign-in", async () => {
+  const message = "Sign in to Claude: run `agent-bus cli` in a terminal on your runner host and finish signing in there.";
+  await panel(new Map(), async page => {
+    page.open();
+    await Bun.sleep(0);
+    expect(page.settingsOpen()).toBe(true);
+    expect(page.health()).toBe("Claude Code · Sign-in required");
+    expect(page.status()).toBe(message);
+    expect(page.calls).toEqual(["status"]);
+  }, undefined, undefined, "panel", { state: "starting", runtime: "Claude Code", login: "Sign-in required", message });
 });
 
 test("Ask AI restores the person's saved plain-text exchange on reload", async () => {
@@ -161,13 +229,17 @@ test("a question and its whole answer are stored as text, and reopen renews the 
   });
 });
 
-test("reopening a failed session only reads status and offers Start again when the runner reports it", async () => {
-  const session = { state: "failed", start_again: true, message: "This session could not start." };
+test("Ask AI settings open after a failed start and keep the terminal command", async () => {
+  const attach = "tmux -S '/fixture/tmux.sock' attach -t '=#claude/ask-ai-alice@fixture:'";
+  const message = `Your Claude Code session did not connect to Ask AI within 30s. See it with: ${attach}`;
+  const session = { state: "failed", start_again: true, message: `${message} — then select Start again.` };
   await panel(new Map(), async page => {
     page.open();
     await Bun.sleep(0);
     expect(page.calls).toEqual(["status"]);
-    expect(page.status()).toBe(session.message);
+    expect(page.settingsOpen()).toBe(true);
+    expect(page.status()).toBe(`${message} — then select Start.`);
+    expect(page.startLabel()).toBe("Start");
     expect(page.visibleControls()).toEqual(["reset"]);
   }, undefined, undefined, "panel", session);
 });

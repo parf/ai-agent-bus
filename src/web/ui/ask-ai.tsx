@@ -13,6 +13,8 @@ export const AskAIPanel = ({ principal }: { principal: string }) => <dialog id="
   <div class="ask-ai-heading">
     <h2 id="ask-ai-title">Ask AI</h2>
     <div class="ask-ai-heading-buttons">
+      <button type="button" class="icon-btn" data-ask-ai-settings-toggle aria-label="Ask AI settings" title="Ask AI settings"
+        aria-controls="ask-ai-settings" aria-expanded="false"><Icon name="settings" /></button>
       <button type="button" class="btn btn-ghost" data-ask-ai-clear-history>Clear history</button>
       <Help id="ask-ai-help" label="Help and examples" title="Ask AI" items={[
         "I act as you on the bus: I can look, explain this page and make changes for you.",
@@ -26,21 +28,23 @@ export const AskAIPanel = ({ principal }: { principal: string }) => <dialog id="
       </form>
     </div>
   </div>
+  <div class="ask-ai-settings" id="ask-ai-settings" hidden>
+    <p class="ask-ai-status" data-ask-ai-health hidden></p>
+    <div class="ask-ai-start" data-ask-ai-start hidden>
+      <div class="ask-ai-runtime" data-ask-ai-runtime hidden>
+        <label for="ask-ai-runtime">Runtime</label>
+        <select id="ask-ai-runtime" aria-describedby="ask-ai-runtime-hint">
+          <option value="">Use saved choice (Claude Code by default)</option>
+        </select>
+        <p class="ask-ai-status" id="ask-ai-runtime-hint">Your choice applies when you select Start or Restart.</p>
+      </div>
+      <button type="button" class="btn btn-ghost" data-ask-ai-control="open" hidden>Start</button>
+      <button type="button" class="btn btn-ghost" data-ask-ai-control="reset" hidden>Restart</button>
+    </div>
+  </div>
+  <p class="ask-ai-status" data-ask-ai-status role="status"></p>
   <div class="ask-ai-messages" data-ask-ai-messages>
     <div class="ask-ai-thread" data-ask-ai-thread aria-live="polite"></div>
-  </div>
-  <p class="ask-ai-status" data-ask-ai-health hidden></p>
-  <p class="ask-ai-status" data-ask-ai-status role="status"></p>
-  <div class="ask-ai-start" data-ask-ai-start hidden>
-    <div class="ask-ai-runtime" data-ask-ai-runtime hidden>
-      <label for="ask-ai-runtime">Runtime</label>
-      <select id="ask-ai-runtime" aria-describedby="ask-ai-runtime-hint">
-        <option value="">Use saved choice (Claude Code by default)</option>
-      </select>
-      <p class="ask-ai-status" id="ask-ai-runtime-hint">For a running session, select Start again to apply your choice.</p>
-    </div>
-    <button type="button" class="btn btn-ghost" data-ask-ai-control="open" hidden>Start</button>
-    <button type="button" class="btn btn-ghost" data-ask-ai-control="reset" hidden>Start again</button>
   </div>
   <p class="ask-ai-status" data-ask-ai-stream-status role="status" hidden></p>
   <form method="post" action="/ask-ai" data-ask-ai-form>

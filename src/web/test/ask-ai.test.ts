@@ -155,7 +155,7 @@ test("only signed-in visitors see Ask AI, which greets without a model turn", as
   expect(signedIn).toContain('data-ask-ai-status role="status"');
   expect(signedIn).toContain('<label for="ask-ai-runtime">Runtime</label>');
   expect(signedIn).toMatch(/<select id="ask-ai-runtime" aria-describedby="ask-ai-runtime-hint">/);
-  expect(signedIn).toContain("For a running session, select Start again to apply your choice.");
+  expect(signedIn).toContain("Your choice applies when you select Start or Restart.");
   const chooser = signedIn.match(/<select id="ask-ai-runtime"[^>]*>.*?<\/select>/s)?.[0];
   expect(chooser).toContain("Use saved choice (Claude Code by default)");
   expect(chooser?.match(/<option\b/g)).toHaveLength(1); // options arrive from the runner
@@ -183,7 +183,18 @@ test("the panel is one thread, and its help is the web face's own help popup wit
   expect(panel.match(/<form[^>]*data-ask-ai-form[^>]*>/)![0]).not.toContain("hidden");
   expect(panel).toMatch(/<textarea[^>]*disabled/);
   for (const gone of ["Recent questions", "New conversation", "data-ask-ai-audit"]) expect(panel).not.toContain(gone);
-  // Start again and Compact start hidden; the session state shows them.
+  const gear = panel.match(/<button[^>]*data-ask-ai-settings-toggle[^>]*>/)?.[0];
+  expect(gear).toContain('aria-label="Ask AI settings"');
+  expect(gear).toContain('aria-controls="ask-ai-settings"');
+  expect(gear).toContain('aria-expanded="false"');
+  const settings = panel.slice(at('id="ask-ai-settings"'), at("data-ask-ai-messages"));
+  expect(settings).toMatch(/^id="ask-ai-settings" hidden>/);
+  expect(settings).toContain('id="ask-ai-runtime"');
+  expect(settings).toContain("data-ask-ai-health");
+  expect(settings).toMatch(/<button[^>]*data-ask-ai-control="open"[^>]*>Start<\/button>/);
+  expect(settings).toMatch(/<button[^>]*data-ask-ai-control="reset"[^>]*>Restart<\/button>/);
+  expect(settings).not.toContain("Start again");
+  // Start, Restart and Compact start hidden; the session state shows them.
   for (const control of ["open", "reset", "compact"]) expect(panel).toMatch(new RegExp(`<button[^>]*data-ask-ai-control="${control}"[^>]*hidden`));
 });
 

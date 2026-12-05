@@ -82,10 +82,12 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | **Include selected page text** | Sends the text you selected on the page with the question |
 | **Compact** | Asks the active runtime to compact the conversation |
 | **Clear history** | Clears this browser's Ask AI thread |
-| **Runtime** | Chooses which CLI the next **Start** or **Start again** uses. **Use saved choice** keeps the runner's saved preference |
+| **Settings** (gear at the top) | Opens the runtime settings and shows which runtime is running |
+| **Runtime** | Chooses the CLI for the next **Start** or **Restart**. **Use saved choice** keeps the runner's preference |
 | **Start** | Starts a session with the selected runtime |
-| **Start again** | Starts a fresh session and ends the previous one. Finish any question and detach the terminal first |
+| **Restart** | Ends the running session and starts a fresh one. Finish any question and detach the terminal first |
 
+- Settings open on their own when you have no session, need to sign in, or the runner refuses or fails to start. A failed start can show a terminal command for inspecting the session.
 - The question box stays in place and is disabled until the session is ready.
 - The thread is oldest first. It shows your question as soon as you send it, **Working…** until the answer is ready, then the whole answer. A question that was interrupted shows no partial text.
 - The thread follows the newest answer until you scroll up.

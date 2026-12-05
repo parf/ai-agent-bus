@@ -1,7 +1,7 @@
 import { isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runtime.ts";
 
-// Start opens a session. Start again retires the earlier one, including a
-// survivor the runner found after trying to start.
+// Reset can also start a session after a failure. The runner may need to
+// retire the failed start before it can open a fresh session.
 export function askAIControls(state: string | undefined, hasStarted: boolean): string[] {
   if (state === "ready") return ["compact", "reset"];
   if (state === "failed") return [hasStarted ? "reset" : "open"];

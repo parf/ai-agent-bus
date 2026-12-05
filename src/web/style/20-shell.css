@@ -114,6 +114,7 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 .ask-ai[open] { display: flex; flex-direction: column; gap: .75rem; }
 .ask-ai-heading, .ask-ai-heading-buttons { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .ask-ai-send-row [data-ask-ai-send] { width: 100%; justify-content: center; }
+.ask-ai-settings { display: grid; gap: .5rem; }
 .ask-ai-start { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }
 .ask-ai-runtime { display: grid; gap: .25rem; min-width: 0; }
 .ask-ai-runtime select { width: 100%; }
