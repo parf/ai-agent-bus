@@ -137,7 +137,14 @@ func TestForcedWrapperNeverDispatchesSSHVerbs(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, binary, "--addr="+server.URL, "token", "alice@realm")
-		cmd.Env = append(os.Environ(), "AGENT_BUS_ADDR=/missing-token-test.sock", "AGENT_BUS_TOKEN=fixture-bus-credential", "SSH_ORIGINAL_COMMAND=")
+		// The caller's own bus session must not leak in: its bus would refuse --addr.
+		env := []string{}
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "AGENT_BUS_") && !strings.HasPrefix(kv, "SSH_ORIGINAL_COMMAND=") {
+				env = append(env, kv)
+			}
+		}
+		cmd.Env = append(env, "AGENT_BUS_ADDR=/missing-token-test.sock", "AGENT_BUS_TOKEN=fixture-bus-credential", "SSH_ORIGINAL_COMMAND=")
 		out, err := cmd.Output()
 		if err != nil || strings.TrimSpace(string(out)) != "fixture-token" {
 			t.Fatal("token transport did not use the explicit CLI address")
