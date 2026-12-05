@@ -129,7 +129,7 @@ func replaceIfUnchanged(path string, before, body []byte) (bool, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".claude.json.ask-ai-*")
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".ask-ai-*")
 	if err != nil {
 		return false, err
 	}

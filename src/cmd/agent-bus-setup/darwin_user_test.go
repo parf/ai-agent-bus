@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -150,6 +151,14 @@ func TestUserInstallWritesOnlyInsideTheHomeFolder(t *testing.T) {
 	want := []string{home, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".local", "lib", "agent-bus", "current")}
 	if !slices.Equal(hooked, want) {
 		t.Fatalf("terminal tools hook got %q, want %q", hooked, want)
+	}
+	// Ask AI works out of the box: its folder, its guides and Claude's trust in it.
+	work := filepath.Join(home, ".local", "state", "agent-bus", "ask-ai", "work")
+	if body, err := os.ReadFile(filepath.Join(work, "CLAUDE.md")); err != nil || !strings.HasPrefix(string(body), askai.GuideMarker) {
+		t.Fatalf("Ask AI guide not written: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(home, ".claude.json")); err != nil || !strings.Contains(string(body), work) {
+		t.Fatalf("Claude does not trust Ask AI's folder: %v %s", err, body)
 	}
 }
 

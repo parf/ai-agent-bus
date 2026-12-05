@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -208,6 +209,11 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 	}
 	if err := l.syncSelfJobs(ops.service, true); err != nil {
 		return err
+	}
+	// Ask AI works out of the box: its folder, guides and Claude's first-run
+	// answers, written as this login. A failure waits for the first Start.
+	if err := askai.PrepareWorkDir(ops.home, current); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: Ask AI is set up at its first Start instead: %v\n", err)
 	}
 	fmt.Printf("agent-bus is installed in %s for %s; its data is in %s\n", l.releasePaths().root, ops.login, l.home)
 	return nil

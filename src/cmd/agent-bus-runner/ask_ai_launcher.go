@@ -186,6 +186,10 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not make its working directory: " + err.Error()}
 	}
 	opts.WorkDir = work
+	// The guides tell the runtime about agent-bus; a start never waits on them.
+	if err := askai.WriteGuides(work, askai.ReleaseRoot(exe)); err != nil {
+		log.Printf("Ask AI guides: %v", err)
+	}
 	return launchLauncherAskAI(ctx, uid, place, runtime, opts,
 		func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 			proc, err := askaiexec.LaunchLauncher(ctx, opts)
