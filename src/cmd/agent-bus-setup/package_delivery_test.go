@@ -277,6 +277,11 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 		"agents/ai/support/clients/python/agent_bus/transport.py",
 		"agents/sms-telnyx/support/agents/shared/metadata.py", "agents/sms-telnyx/support/agents/VERSION", "agents/sms-telnyx/support/agents/protocol.json",
 		"agents/sms-telnyx/agent.json", "agents/sms-telnyx/agent.webp", "agents/sms-telnyx/env.dist", "agents/sms-telnyx/sms.py", "agents/sms-telnyx/LICENSE.md", "agents/sms-telnyx/licenses/NOTICE.md",
+		"agents/db/support/agents/shared/metadata.py", "agents/db/support/agents/shared/provider_http.py", "agents/db/support/agents/VERSION", "agents/db/support/agents/protocol.json",
+		"agents/db/agent.json", "agents/db/agent.webp", "agents/db/env.dist", "agents/db/db.py", "agents/db/NOTICE", "agents/db/LICENSE.md", "agents/db/licenses/NOTICE.md",
+		"agents/db/support/lib/pymysql/__init__.py", "agents/db/support/lib/psycopg/__init__.py", "agents/db/support/lib/psycopg_binary/__init__.py",
+		// A vendored file beyond the named markers, accepted by its tree's prefix.
+		"agents/db/support/lib/psycopg/sql.py",
 		"agents/debug/agent.json",
 		"agents/debug/licenses/NOTICE.md",
 		"agents/debug/env.dist",

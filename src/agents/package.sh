@@ -23,6 +23,7 @@ dest=$(realpath "$dest")
 "$here/webhook/package.sh" "$dest/agents/webhook"
 "$here/fetch/package.sh" "$dest/agents/fetch"
 "$here/sms-telnyx/package.sh" "$dest/agents/sms-telnyx"
+"$here/db/package.sh" "$dest/agents/db"
 if [ -x "$here/debug/package.sh" ]; then
   "$here/debug/package.sh" "$dest/agents/debug"
 else

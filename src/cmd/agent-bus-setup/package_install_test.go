@@ -273,6 +273,10 @@ var requiredBundleContract = []string{
 	"agents/ai/support/clients/python/agent_bus/transport.py",
 	"agents/sms-telnyx/support/agents/shared/metadata.py", "agents/sms-telnyx/support/agents/VERSION", "agents/sms-telnyx/support/agents/protocol.json",
 	"agents/sms-telnyx/agent.json", "agents/sms-telnyx/agent.webp", "agents/sms-telnyx/env.dist", "agents/sms-telnyx/sms.py", "agents/sms-telnyx/LICENSE.md", "agents/sms-telnyx/licenses/NOTICE.md",
+	"agents/db/support/agents/shared/metadata.py", "agents/db/support/agents/shared/provider_http.py", "agents/db/support/agents/VERSION", "agents/db/support/agents/protocol.json",
+	"agents/db/agent.json", "agents/db/agent.webp", "agents/db/env.dist", "agents/db/db.py", "agents/db/NOTICE", "agents/db/LICENSE.md", "agents/db/licenses/NOTICE.md",
+	// One file of each vendored driver proves it is there; the rest of agents/db/support/lib is a vendored tree.
+	"agents/db/support/lib/pymysql/__init__.py", "agents/db/support/lib/psycopg/__init__.py", "agents/db/support/lib/psycopg_binary/__init__.py",
 	"agents/debug/agent.json",
 	"agents/debug/licenses/NOTICE.md",
 	"agents/debug/env.dist",
@@ -488,6 +492,63 @@ func TestBundleManifestIsAnExactAllowlist(t *testing.T) {
 	if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), "not a release artifact") {
 		t.Fatalf("extra manifest entry: %v", err)
 	}
+}
+
+// The db drivers are a vendored tree: a listed file under it is accepted by its
+// prefix and checked against the manifest, an unlisted one refuses the bundle,
+// and the prefix admits nothing outside that tree.
+func TestVendoredTreeIsCheckedFileByFile(t *testing.T) {
+	appendArtifact := func(t *testing.T, root, name string, body []byte, listed bool) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !listed {
+			return
+		}
+		f, err := os.OpenFile(filepath.Join(root, "MANIFEST.sha256"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := fmt.Fprintf(f, "%x  %s\n", sha256.Sum256(body), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("listed", func(t *testing.T) {
+		root := fixtureBundle(t, "vendored")
+		appendArtifact(t, root, "agents/db/support/lib/psycopg/sql.py", []byte("driver\n"), true)
+		if _, err := checkBundle(root); err != nil {
+			t.Fatalf("a listed vendored file was refused: %v", err)
+		}
+	})
+	t.Run("changed", func(t *testing.T) {
+		root := fixtureBundle(t, "vendored")
+		appendArtifact(t, root, "agents/db/support/lib/psycopg/sql.py", []byte("driver\n"), true)
+		if err := os.WriteFile(filepath.Join(root, "agents/db/support/lib/psycopg/sql.py"), []byte("changed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), "does not match MANIFEST.sha256") {
+			t.Fatalf("a changed vendored file: %v", err)
+		}
+	})
+	t.Run("unlisted", func(t *testing.T) {
+		root := fixtureBundle(t, "vendored")
+		appendArtifact(t, root, "agents/db/support/lib/psycopg/extra.py", []byte("planted\n"), false)
+		if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), "agents/db/support/lib/psycopg/extra.py is not in MANIFEST.sha256") {
+			t.Fatalf("an unlisted vendored file: %v", err)
+		}
+	})
+	t.Run("outside the tree", func(t *testing.T) {
+		root := fixtureBundle(t, "vendored")
+		appendArtifact(t, root, "agents/db/support/libextra.py", []byte("planted\n"), true)
+		if _, err := checkBundle(root); err == nil || !strings.Contains(err.Error(), "not a release artifact") {
+			t.Fatalf("a file beside the vendored tree: %v", err)
+		}
+	})
 }
 
 // A macOS full archive carries tools/tmux: it is checked, installed and

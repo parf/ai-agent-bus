@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -301,6 +303,10 @@ var bundleFiles = []string{
 	"agents/ai/support/clients/python/agent_bus/transport.py",
 	"agents/sms-telnyx/support/agents/shared/metadata.py", "agents/sms-telnyx/support/agents/VERSION", "agents/sms-telnyx/support/agents/protocol.json",
 	"agents/sms-telnyx/agent.json", "agents/sms-telnyx/agent.webp", "agents/sms-telnyx/env.dist", "agents/sms-telnyx/sms.py", "agents/sms-telnyx/LICENSE.md", "agents/sms-telnyx/licenses/NOTICE.md",
+	"agents/db/support/agents/shared/metadata.py", "agents/db/support/agents/shared/provider_http.py", "agents/db/support/agents/VERSION", "agents/db/support/agents/protocol.json",
+	"agents/db/agent.json", "agents/db/agent.webp", "agents/db/env.dist", "agents/db/db.py", "agents/db/NOTICE", "agents/db/LICENSE.md", "agents/db/licenses/NOTICE.md",
+	// One file of each vendored driver proves it is there; the rest of agents/db/support/lib is a vendored tree.
+	"agents/db/support/lib/pymysql/__init__.py", "agents/db/support/lib/psycopg/__init__.py", "agents/db/support/lib/psycopg_binary/__init__.py",
 	"agents/debug/agent.json",
 	"agents/debug/licenses/NOTICE.md",
 	"agents/debug/env.dist",
@@ -350,6 +356,7 @@ var executableFiles = map[string]bool{
 	"agents/filescan/filescan.py":                  true,
 	"agents/fetch/fetch.py":                        true,
 	"agents/sms-telnyx/sms.py":                     true,
+	"agents/db/db.py":                              true,
 	"agents/standalone/tmux-sessions/sessions.py":  true,
 	"agents/standalone/tmux-sessions/install.py":   true,
 	"agents/standalone/tmux-sessions/package.sh":   true,
@@ -383,6 +390,46 @@ var executableFiles = map[string]bool{
 	"agent-bus-mcp":       true,
 	"launchers/ab-claude": true, "launchers/ab-codex": true, "launchers/ab-opencode": true,
 	"tools/tmux": true,
+}
+
+// vendoredTrees hold third-party code with too many files to name here. A file
+// under one is a release artifact by its prefix, and every file in the tree must
+// still be in MANIFEST.sha256, where it is checked like any other.
+var vendoredTrees = []string{"agents/db/support/lib/"}
+
+func inVendoredTree(name string) bool {
+	for _, tree := range vendoredTrees {
+		if strings.HasPrefix(name, tree) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkVendoredTrees refuses a file in a vendored tree that the manifest does not name.
+func checkVendoredTrees(root *os.Root, hashes map[string]string) error {
+	for _, tree := range vendoredTrees {
+		dir := strings.TrimSuffix(tree, "/")
+		if _, err := root.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		err := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if _, ok := hashes[name]; !ok {
+				return fmt.Errorf("package artifact %s is not in MANIFEST.sha256", name)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // optionalBundleFiles may appear in a release but are not required: macOS
@@ -465,7 +512,7 @@ func validateBundle(path, expectedVersion string, rollback bool) (checkedBundle,
 		}
 	}
 	for name := range b.fileHashes {
-		if !rollback && !required[name] && !optionalBundleFiles[name] && !strings.HasPrefix(name, "web/") && !strings.HasPrefix(name, "agents/debug/") {
+		if !rollback && !required[name] && !optionalBundleFiles[name] && !inVendoredTree(name) && !strings.HasPrefix(name, "web/") && !strings.HasPrefix(name, "agents/debug/") {
 			return b, fmt.Errorf("package manifest names %s, which is not a release artifact", name)
 		}
 	}
@@ -485,6 +532,9 @@ func validateBundle(path, expectedVersion string, rollback bool) (checkedBundle,
 		if got != want {
 			return b, fmt.Errorf("package artifact %s does not match MANIFEST.sha256", name)
 		}
+	}
+	if err := checkVendoredTrees(root, b.fileHashes); err != nil {
+		return b, err
 	}
 	v, err := root.ReadFile("internal/version/VERSION")
 	if err != nil {

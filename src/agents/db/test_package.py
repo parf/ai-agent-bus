@@ -68,6 +68,62 @@ class Package(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertFalse(dest.exists(), 'a refused build left a package behind')
 
+    def abi_wheels(self, differ=None):
+        """psycopg-binary as the archives get it: one wheel per CPython 3.10..3.14 for linux x86_64."""
+        for path in self.wheels.glob('psycopg_binary-*'):
+            path.unlink()
+        pins = [(d, h) for d, h in self.pins if d != 'psycopg-binary']
+        for minor in range(10, 15):
+            path = self.wheels / f'psycopg_binary-1.0-cp3{minor}-cp3{minor}-manylinux_2_17_x86_64.whl'
+            info = 'psycopg_binary-1.0.dist-info'
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('psycopg_binary/__init__.py', "MARK = 'wheel'\n" if minor != differ else "MARK = 'other'\n")
+                z.writestr(f'psycopg_binary/_psycopg.cpython-3{minor}-x86_64-linux-gnu.so', f'abi {minor}\n')
+                z.writestr('psycopg_binary/_psycopg.c', f'generated for {minor}\n')
+                z.writestr('psycopg_binary.libs/libpq-0123.so.5', 'shared libpq\n')
+                z.writestr(f'{info}/METADATA', 'Metadata-Version: 2.1\nName: psycopg-binary\nVersion: 1.0\n')
+                z.writestr(f'{info}/WHEEL', f'Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp3{minor}-cp3{minor}-manylinux_2_17_x86_64\n')
+                z.writestr(f'{info}/licenses/LICENSE', 'licence of psycopg-binary\n')
+                z.writestr(f'{info}/RECORD', '')
+            pins.append(('psycopg-binary', hashlib.sha256(path.read_bytes()).hexdigest()))
+        path = self.root / 'requirements.txt'
+        lines = {}
+        for d, h in pins:
+            lines.setdefault(d, []).append(h)
+        path.write_text(''.join(f'{d}==1.0 ' + ' '.join(f'--hash=sha256:{h}' for h in hs) + '\n' for d, hs in lines.items()))
+        return path
+
+    def build_for(self, requirements, goos='linux', goarch='amd64'):
+        os.environ['GOOS'], os.environ['GOARCH'] = goos, goarch
+        try:
+            return self.build(requirements)
+        finally:
+            del os.environ['GOOS'], os.environ['GOARCH']
+
+    def test_every_python_abi_lands_side_by_side_with_one_libpq(self):
+        run, dest = self.build_for(self.abi_wheels())
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        lib = dest / 'support/lib/psycopg_binary'
+        self.assertEqual(sorted(p.name for p in lib.glob('_psycopg.cpython-*.so')),
+                         [f'_psycopg.cpython-3{m}-x86_64-linux-gnu.so' for m in range(10, 15)])
+        self.assertTrue((dest / 'support/lib/psycopg_binary.libs/libpq-0123.so.5').is_file())
+        self.assertFalse((lib / '_psycopg.c').exists(), 'generated C sources are not shipped')
+        self.assertFalse((dest / '.wheels').exists())
+
+    def test_code_that_differs_between_abi_wheels_is_refused(self):
+        run, dest = self.build_for(self.abi_wheels(differ=12))
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('psycopg_binary/__init__.py differs between wheels', run.stderr)
+        self.assertFalse(dest.exists(), 'a refused build left a package behind')
+
+    def test_a_missing_abi_wheel_is_named(self):
+        self.abi_wheels()
+        (self.wheels / 'psycopg_binary-1.0-cp313-cp313-manylinux_2_17_x86_64.whl').unlink()
+        run, dest = self.build_for(self.root / 'requirements.txt')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('lacks a pinned wheel for CPython 3.13 on linux/amd64', run.stderr)
+        self.assertFalse(dest.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

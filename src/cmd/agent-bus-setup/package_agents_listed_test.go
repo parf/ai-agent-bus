@@ -36,8 +36,8 @@ func TestEveryFileTheAgentPackagerWritesIsInTheBundleContract(t *testing.T) {
 			return err
 		}
 		name := filepath.ToSlash(rel)
-		// The debug agent's tree is tolerated by setup's acceptance rule.
-		if !listed[name] && !strings.HasPrefix(name, "agents/debug/") {
+		// The debug agent's tree and the vendored trees are accepted by setup by prefix.
+		if !listed[name] && !inVendoredTree(name) && !strings.HasPrefix(name, "agents/debug/") {
 			unlisted = append(unlisted, name)
 		}
 		return nil
@@ -72,7 +72,8 @@ func TestEveryFileTheAgentPackagerWritesIsInTheBundleContract(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, "agents/discord")); err == nil {
 		t.Fatal("agents/discord is in the release: Discord moved to R1.1, so the R1 archives hold no discord tree")
 	}
-	if _, err := os.Stat(filepath.Join(dest, "agents/db")); err == nil {
-		t.Fatal("agents/db is in the release: its native libraries are copied from the host, so it ships from a checkout until the owner decides (Q)")
+	// db ships like every bundled agent (RD232), with its drivers vendored from pinned wheels.
+	if _, err := os.Stat(filepath.Join(dest, "agents/db/db.py")); err != nil {
+		t.Fatalf("agents/db is not in the release: %v", err)
 	}
 }
