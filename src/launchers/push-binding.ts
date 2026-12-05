@@ -5,6 +5,7 @@ import type { Bus } from "../mcp/bus.ts";
 import { sidecarMessage } from "../mcp/messages.ts";
 import { transientDelivery } from "../mcp/codex.ts";
 import { startPush, type Deliver, type Held, type Push } from "../mcp/push.ts";
+import { ASK_AI_LABEL } from "../mcp/session-marks.ts";
 
 export type PushBinding = {
   runtime: string;
@@ -35,8 +36,9 @@ export function pushBinders(b: PushBinding) {
   const claim = (id: string) => {
     if (id !== b.session.id) {
       if (!b.bindings.lock(`${b.runtime}:${id}`)) throw new Error("runtime selected an already launched session");
-      // An Ask AI session has no bus name: its label marks the thread as Ask AI's, which an ordinary start leaves alone (J185).
-      b.bindings.save(id, b.name(), b.inbox === false ? b.name() : b.base());
+      // An Ask AI thread is saved under the Ask AI mark, never its bus name, so an ordinary start leaves it alone (J185, T-96).
+      if (b.inbox === false) b.bindings.save(id, ASK_AI_LABEL, ASK_AI_LABEL);
+      else b.bindings.save(id, b.name(), b.base());
       b.session.id = id;
     }
   };
