@@ -188,15 +188,10 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 	}
 	opts.WorkDir = work
 	// The session's bus name, which its tmux session shares (askai.SessionName).
-	opts.TmuxSession = askai.SessionName(login, askAIRealm)
-	// The name is a bus name of at most 64 characters, login and realm included.
-	if _, err := protocol.ParseName(opts.TmuxSession); err != nil {
-		return nil, &askai.Prerequisite{Hint: "Ask AI cannot name your session: " + err.Error() + ". A shorter login or realm fits."}
+	if err := nameAskAISession(&opts, login, askAIRealm); err != nil {
+		return nil, err
 	}
 	askAITmuxName = opts.TmuxSession
-	// Every runtime runs under this one name (T-96); a Codex or OpenCode
-	// session holds it as the person's presence and still acts as the person.
-	opts.BusName = opts.TmuxSession
 	// The guides tell the runtime about agent-bus; a start never waits on them.
 	if err := askai.WriteGuides(work, askai.ReleaseRoot(exe)); err != nil {
 		log.Printf("Ask AI guides: %v", err)
@@ -505,4 +500,17 @@ func askAILauncherName(runtime string) string {
 		return "OpenCode"
 	}
 	return "Claude Code"
+}
+
+// nameAskAISession gives every runtime the person's one Ask AI name, which its
+// tmux session shares (T-96): a Codex or OpenCode session holds it as the
+// person's presence and still acts as the person. The name is a bus name of
+// at most 64 characters, login and realm included.
+func nameAskAISession(opts *askaiexec.LauncherOptions, login, realm string) error {
+	name := askai.SessionName(login, realm)
+	if _, err := protocol.ParseName(name); err != nil {
+		return &askai.Prerequisite{Hint: "Ask AI cannot name your session: " + err.Error() + ". A shorter login or realm fits."}
+	}
+	opts.TmuxSession, opts.BusName = name, name
+	return nil
 }

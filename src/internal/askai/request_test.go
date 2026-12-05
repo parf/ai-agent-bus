@@ -62,3 +62,10 @@ func TestAskAIStopDecodesAloneAsTheFaceSendsIt(t *testing.T) {
 		t.Fatal("stop with a prompt was accepted")
 	}
 }
+
+// T-96: one Ask AI name per person, the same for every runtime.
+func TestSessionNameIsThePersonsBusAskAIName(t *testing.T) {
+	if got := SessionName("Alice.Smith", "parf.us"); got != "#bus/ask-ai-alice-smith@parf.us" {
+		t.Fatalf("SessionName = %q", got)
+	}
+}
