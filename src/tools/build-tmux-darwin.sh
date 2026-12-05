@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Build the tmux that macOS releases carry in tools/tmux: one universal
+# (arm64 + x86_64) binary with libevent and ncurses linked statically, so it
+# needs only libSystem. Runs on a Mac with Xcode's command line tools; no
+# Homebrew, no sudo. Everything stays under WORK.
+#
+#   src/tools/build-tmux-darwin.sh WORK OUTPUT
+#
+# Tarballs already in WORK/src with the pinned hash are used as they are.
+# TMUX_ARCHS narrows the slices (default "arm64 x86_64").
+set -euo pipefail
+
+TMUX_VERSION=3.8
+TMUX_URL=https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/tmux-$TMUX_VERSION.tar.gz
+TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+LIBEVENT_VERSION=2.1.13-stable
+LIBEVENT_URL=https://github.com/libevent/libevent/releases/download/release-$LIBEVENT_VERSION/libevent-$LIBEVENT_VERSION.tar.gz
+LIBEVENT_SHA256=f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c
+NCURSES_VERSION=6.6
+NCURSES_URL=https://ftp.gnu.org/gnu/ncurses/ncurses-$NCURSES_VERSION.tar.gz
+NCURSES_SHA256=355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11
+
+die() { echo "build-tmux-darwin: $*" >&2; exit 1; }
+
+[ $# -eq 2 ] || die "usage: $0 WORK OUTPUT"
+[ "$(uname -s)" = Darwin ] || die "runs only on macOS"
+mkdir -p "$1"
+work=$(cd "$1" && pwd)
+output=$2
+archs=${TMUX_ARCHS:-arm64 x86_64}
+jobs=$(sysctl -n hw.ncpu)
+export MACOSX_DEPLOYMENT_TARGET=11.0
+
+fetch() { # name url sha256
+	local file=$work/src/$1 got
+	mkdir -p "$work/src"
+	if [ ! -f "$file" ]; then
+		curl -fsSL --proto =https --retry 3 -o "$file.part" "$2"
+		mv "$file.part" "$file"
+	fi
+	got=$(shasum -a 256 "$file" | cut -d' ' -f1)
+	[ "$got" = "$3" ] || die "$1: sha256 $got, want $3"
+}
+
+fetch "tmux-$TMUX_VERSION.tar.gz" "$TMUX_URL" "$TMUX_SHA256"
+fetch "libevent-$LIBEVENT_VERSION.tar.gz" "$LIBEVENT_URL" "$LIBEVENT_SHA256"
+fetch "ncurses-$NCURSES_VERSION.tar.gz" "$NCURSES_URL" "$NCURSES_SHA256"
+
+unpack() { # tarball dir
+	rm -rf "$2"
+	mkdir -p "$2"
+	tar -xzf "$work/src/$1" -C "$2" --strip-components=1
+}
+
+slices=()
+for arch in $archs; do
+	case $arch in
+	arm64) host=aarch64-apple-darwin ;;
+	x86_64) host=x86_64-apple-darwin ;;
+	*) die "unknown arch $arch" ;;
+	esac
+	build=$work/build/$arch
+	prefix=$build/prefix
+	export CC="clang -arch $arch" BUILD_CC=clang
+	# Only this prefix's libraries: a Homebrew pkg-config or library on the
+	# build host must not be linked.
+	export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH=
+	export CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib"
+
+	unpack "libevent-$LIBEVENT_VERSION.tar.gz" "$build/libevent"
+	(cd "$build/libevent" && ./configure --host="$host" --prefix="$prefix" \
+		--disable-shared --enable-static --disable-openssl --disable-mbedtls \
+		--disable-samples --disable-libevent-regress --disable-debug-mode >"$build/libevent.log" 2>&1 &&
+		make -j"$jobs" >>"$build/libevent.log" 2>&1 && make install >>"$build/libevent.log" 2>&1) ||
+		die "libevent ($arch) failed; see $build/libevent.log"
+
+	# A separate libtinfo is what tmux searches first; terminfo comes from
+	# the system's /usr/share/terminfo, or TERMINFO (kitty sets it).
+	unpack "ncurses-$NCURSES_VERSION.tar.gz" "$build/ncurses"
+	(cd "$build/ncurses" && ./configure --host="$host" --prefix="$prefix" \
+		--without-shared --with-normal --with-termlib --without-debug --without-cxx \
+		--without-cxx-binding --without-ada --without-manpages --without-progs \
+		--without-tests --disable-db-install --enable-pc-files \
+		--with-pkg-config-libdir="$prefix/lib/pkgconfig" \
+		--with-default-terminfo-dir=/usr/share/terminfo \
+		--with-terminfo-dirs=/usr/share/terminfo >"$build/ncurses.log" 2>&1 &&
+		make -j"$jobs" >>"$build/ncurses.log" 2>&1 && make install >>"$build/ncurses.log" 2>&1) ||
+		die "ncurses ($arch) failed; see $build/ncurses.log"
+
+	unpack "tmux-$TMUX_VERSION.tar.gz" "$build/tmux"
+	(cd "$build/tmux" && ./configure --host="$host" --prefix="$prefix" \
+		>"$build/tmux.log" 2>&1 && make -j"$jobs" >>"$build/tmux.log" 2>&1) ||
+		die "tmux ($arch) failed; see $build/tmux.log"
+	slices+=("$build/tmux/tmux")
+done
+
+mkdir -p "$(dirname "$output")"
+lipo -create "${slices[@]}" -output "$output"
+strip -S "$output"
+chmod 0755 "$output"
+
+# Proof: only libSystem is dynamic, in every slice.
+libs=$(otool -L -arch all "$output" | awk 'NR > 1 && $1 !~ /:$/ { print $1 }' | sort -u)
+[ "$libs" = /usr/lib/libSystem.B.dylib ] || die "$output links more than libSystem: $libs"
+for arch in $archs; do
+	lipo "$output" -verify_arch "$arch" || die "$output has no $arch slice"
+done
+
+# Run test: the version, then a session on a private socket.
+[ "$("$output" -V)" = "tmux $TMUX_VERSION" ] || die "$output -V: $("$output" -V)"
+sock=$work/tmux-test.sock
+"$output" -S "$sock" -f /dev/null new-session -d -s build-check 'sleep 30'
+"$output" -S "$sock" has-session -t build-check
+"$output" -S "$sock" kill-server
+rm -f "$sock"
+
+echo "$output: tmux $TMUX_VERSION ($(lipo -archs "$output")), $(shasum -a 256 "$output" | cut -d' ' -f1)"
