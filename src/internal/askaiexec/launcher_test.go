@@ -31,6 +31,21 @@ func TestLauncherCommandCarriesNoValueAndTheEnvironmentCarriesTheBridge(t *testi
 	if got := launcherEnv(opts); !slices.Equal(got, want) {
 		t.Fatalf("launcher environment = %q, want %q", got, want)
 	}
+	// A Claude session gets its bus name from the runner, the tmux session's
+	// own; any other AGENT_BUS_ entry is still refused.
+	name := "#claude/ask-ai-pat@parf.us"
+	opts.TmuxPath, opts.TmuxSocket, opts.WorkDir, opts.TmuxSession, opts.BusName = "/usr/bin/tmux", "/run/user/1000/t.sock", "/home/pat/w", name, name
+	// The check goes on to the directories, which this test does not make.
+	if err := checkLauncher(opts, 1000); err != nil && (strings.Contains(err.Error(), "environment") || strings.Contains(err.Error(), "session name")) {
+		t.Fatalf("a Claude session with its bus name was refused: %v", err)
+	}
+	if got := launcherEnv(opts); got[len(got)-1] != "AGENT_BUS_NAME="+name {
+		t.Fatalf("launcher environment = %q, want its bus name", got)
+	}
+	opts.Env = append(opts.Env, "AGENT_BUS_NAME=#other")
+	if err := checkLauncher(opts, 1000); err == nil || !strings.Contains(err.Error(), "environment entry refused") {
+		t.Fatalf("an AGENT_BUS_NAME in the passed environment was accepted: %v", err)
+	}
 }
 
 // A stand-in launcher: it writes its arguments, environment and directory,

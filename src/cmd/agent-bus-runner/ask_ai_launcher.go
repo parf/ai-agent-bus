@@ -190,7 +190,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 	opts.TmuxSession = askai.SessionName(login, askAIRealm)
 	askAITmuxName = opts.TmuxSession
 	if runtime == "claude" {
-		opts.Env = append(opts.Env, "AGENT_BUS_NAME="+opts.TmuxSession)
+		opts.BusName = opts.TmuxSession
 	}
 	// The guides tell the runtime about agent-bus; a start never waits on them.
 	if err := askai.WriteGuides(work, askai.ReleaseRoot(exe)); err != nil {

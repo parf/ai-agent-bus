@@ -35,7 +35,10 @@ type LauncherOptions struct {
 	// socket of the server this start begins, one of its own each start.
 	TmuxSocket  string
 	TmuxSession string
-	WorkDir     string // the person's own directory, where the runtime starts
+	// BusName is the session's bus name, set only for a runtime that takes one
+	// (askai.SessionName); the tmux session has the same name.
+	BusName string
+	WorkDir string // the person's own directory, where the runtime starts
 	// Retire is Reset's: a live server the link records is stopped, not refused.
 	Retire bool
 }
@@ -55,7 +58,11 @@ func launcherCommand(opts LauncherOptions) []string {
 // launcherEnv is the exec environment of the session's own tmux server, which
 // its pane inherits.
 func launcherEnv(opts LauncherOptions) []string {
-	return append(slices.Clip(opts.Env), "AGENT_BUS_ASK_AI_BRIDGE="+opts.BridgeSocket, "AGENT_BUS_ADDR="+opts.BusAddress)
+	env := append(slices.Clip(opts.Env), "AGENT_BUS_ASK_AI_BRIDGE="+opts.BridgeSocket, "AGENT_BUS_ADDR="+opts.BusAddress)
+	if opts.BusName != "" {
+		env = append(env, "AGENT_BUS_NAME="+opts.BusName)
+	}
+	return env
 }
 
 // checkLauncher refuses a root runner before anything starts: the session
@@ -67,7 +74,7 @@ func checkLauncher(opts LauncherOptions, euid int) error {
 	if opts.SessionID != "" && !claudeSessionID.MatchString(opts.SessionID) {
 		return errors.New("invalid Ask AI Claude session ID")
 	}
-	if !sessionName.MatchString(opts.TmuxSession) {
+	if !sessionName.MatchString(opts.TmuxSession) || opts.BusName != "" && opts.BusName != opts.TmuxSession {
 		return errors.New("invalid Ask AI tmux session name")
 	}
 	if len(opts.Command) < 2 {
