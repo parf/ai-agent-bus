@@ -109,9 +109,14 @@ agent-bus help '#mysql/billing-ro@node.example'
 | `error: no <tier> account is configured on this instance` | Per-tier accounts are in use and that tier has none; add its keys or use one account |
 | `error: database connection or authentication failed` | Host, port or password is wrong; the answer never says which or names the account |
 | `error: database request timed out` | The deadline passed; a write may have happened, check before retrying; the database also stops the statement on its own limit |
-| A database error | Returned unchanged, minus the password |
+| `error: DB_USER is not set` | No account at all; add `DB_USER` and `DB_PASSWORD`, or per-tier keys, to the host `db/env` file |
+| `error: Configuration …` | The named key is wrong: `engine`, `host` or `socket`, `port` 1–65535, `max_rows` 1–10000, or an unknown key |
+| `error: the … driver is not installed` | The package lacks that engine's driver; rebuild it with `package.sh` |
+| `error: database answer exceeds 1048576 bytes` | Ask for fewer rows or columns, or lower `max_rows` |
+| A database error | The database's own message on one line, with every configured password and account name replaced by `***` |
 
 - Logs hold only the engine, tier, byte count and status, never the SQL or password.
+- Passwords are also masked in returned rows, in column names and values alike.
 
 ## Warnings and alerts
 
@@ -119,10 +124,9 @@ Besides the [entries every runner agent gets](../../../docs/agents/README.md#war
 
 | Level | When | What to do |
 |---|---|---|
-| alert | The database refuses the connection or the login | Check `host`, `port` or `socket`, and the account in the host `db/env` file |
-| alert | Configuration is invalid, or the engine's driver is missing from the package | Fix `engine` and the address; reinstall the package |
-| warning | A statement reached its deadline | Check the database load; a write may have happened |
-| warning | A caller was refused because their tier has no account on this instance | Add that tier's keys, or stop granting that role |
+| warning | One line per call: engine, tier, byte count and `status` | Read the `status`: `unavailable` means check `host`, `port` or `socket` and the account; `timeout` means check the database load, since a write may have happened; `refused` means a Configuration, account or request error, as in [Troubleshooting](#troubleshooting); `missing driver` means rebuild the package |
+
+It adds no alerts of its own: every call ends normally and answers with its error.
 
 ## Technical details
 
