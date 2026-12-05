@@ -222,42 +222,56 @@ var userInstallCommand = func(goos string, fs *flag.FlagSet, owner string, dry b
 	return darwinUserCommand(fs, owner, dry)
 }
 
-// darwinUserCommand runs user mode for the login running setup.
-func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
-	start := fs.NArg() == 1 && fs.Arg(0) == "start"
-	if fs.NArg() != 0 && !start {
-		return fmt.Errorf("--user-install takes only the start verb, not %v", fs.Args())
+type darwinUserAction struct {
+	verb, addr, key string
+	purge           bool
+}
+
+func parseDarwinUserAction(fs *flag.FlagSet) (darwinUserAction, error) {
+	action := darwinUserAction{verb: "install"}
+	if fs.NArg() != 0 {
+		if fs.NArg() != 1 || (fs.Arg(0) != "start" && fs.Arg(0) != "uninstall") {
+			return action, fmt.Errorf("--user-install takes only the start or uninstall verb, not %v", fs.Args())
+		}
+		action.verb = fs.Arg(0)
+	}
+	for _, verb := range []string{"upgrade", "recover"} {
+		if f := fs.Lookup(verb); f != nil && f.Value.String() == "true" {
+			if action.verb != "install" {
+				return action, fmt.Errorf("--user-install --%s cannot be combined with %s", verb, action.verb)
+			}
+			action.verb = verb
+		}
 	}
 	var contrary []string
-	var addr, key string
-	later := false
 	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "user-install":
-		case "owner", "dry-run", "addr", "key":
-			if start {
-				contrary = append(contrary, "--"+f.Name)
-			}
-			if f.Name == "addr" {
-				addr = f.Value.String()
-			}
-			if f.Name == "key" {
-				key = f.Value.String()
-			}
-		case "upgrade", "recover":
-			later = true
+		switch {
+		case f.Name == "user-install", f.Name == action.verb:
+		case action.verb == "uninstall" && f.Name == "purge":
+			action.purge = f.Value.String() == "true"
+		case action.verb == "install" && f.Name == "addr":
+			action.addr = f.Value.String()
+		case action.verb == "install" && f.Name == "key":
+			action.key = f.Value.String()
+		case action.verb == "install" && (f.Name == "owner" || f.Name == "dry-run"):
 		default:
 			contrary = append(contrary, "--"+f.Name)
 		}
 	})
-	if later {
-		return errors.New("--user-install cannot upgrade or recover yet: a user install's upgrade and recovery come in a later release")
-	}
 	if len(contrary) != 0 {
-		if start {
-			return fmt.Errorf("--user-install start uses the installed job, not %s", strings.Join(contrary, ", "))
-		}
-		return fmt.Errorf("--user-install takes only --owner, --addr, --key and --dry-run, not %s", strings.Join(contrary, ", "))
+		return action, fmt.Errorf("--user-install %s does not take %s", action.verb, strings.Join(contrary, ", "))
+	}
+	return action, nil
+}
+
+// darwinUserCommand runs user mode for the login running setup.
+func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
+	action, err := parseDarwinUserAction(fs)
+	if err != nil {
+		return err
+	}
+	if os.Geteuid() == 0 {
+		return errors.New("--user-install is for the login that invokes it; run it without sudo")
 	}
 	u, err := user.Current()
 	if err != nil {
@@ -275,11 +289,13 @@ func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 		return err
 	}
 	service := hostDarwinUserService()
-	if start {
-		if os.Geteuid() == 0 {
-			return errors.New("--user-install start runs for the login that invokes it; run it without sudo")
-		}
+	switch action.verb {
+	case "start":
 		return l.startUserDaemon(service, uid)
+	case "upgrade", "recover":
+		return darwinUserUpgradeCommand(l, service, hostDarwinUserProcess(), uid, action.verb == "recover")
+	case "uninstall":
+		return l.uninstallUserDaemon(service, hostDarwinUserProcess(), action.purge)
 	}
 	me, err := protocol.ParseName(owner)
 	if err != nil {
@@ -291,7 +307,7 @@ func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 	}
 	return darwinUserSetup(l, darwinUserOps{
 		home: filepath.Clean(u.HomeDir), login: u.Username, uid: uid, euid: os.Geteuid(),
-		bundleDir: filepath.Dir(self), addr: addr, key: key, service: service, terminalTools: darwinUserTerminalTools,
+		bundleDir: filepath.Dir(self), addr: action.addr, key: action.key, service: service, terminalTools: darwinUserTerminalTools,
 	}, me, dry)
 }
 

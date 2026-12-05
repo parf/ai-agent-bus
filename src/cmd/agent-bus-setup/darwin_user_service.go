@@ -142,6 +142,7 @@ func (l darwinLayout) installUserDaemon(ops darwinUserServiceOps, current, addr 
 type darwinUserDaemonJob struct {
 	args        []string
 	addr, owner string
+	plist       []byte
 }
 
 func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
@@ -173,7 +174,7 @@ func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
 	if err := l.checkParents(exe); err != nil {
 		return darwinUserDaemonJob{}, err
 	}
-	return darwinUserDaemonJob{args: args, addr: addr, owner: owner.String()}, nil
+	return darwinUserDaemonJob{args: args, addr: addr, owner: owner.String(), plist: data}, nil
 }
 
 func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
@@ -182,6 +183,11 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 		return err
 	}
 	defer lock.Close()
+	if _, err := os.Lstat(l.releasePaths().upgradeJournalPath()); err == nil {
+		return fmt.Errorf("an interrupted upgrade is recorded; run %s first", l.recoverCommand())
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	job, err := l.readUserDaemonJob()
 	if err != nil {
 		return fmt.Errorf("read installed user job: %w", err)
@@ -209,33 +215,31 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 	if err := ops.port(job.addr); err != nil {
 		return darwinUserPortError(job.addr, err)
 	}
+	if err := l.launchUserDaemon(ctx, ops, job); err != nil {
+		return err
+	}
+	return l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid)
+}
+
+func (l darwinLayout) launchUserDaemon(ctx context.Context, ops darwinUserServiceOps, job darwinUserDaemonJob) error {
 	domain := l.launchdDomain()
 	switch err := ops.launchd(ctx, "print", domain); {
 	case errors.Is(err, errLaunchdNoDomain):
-		if err := ops.spawn(l, job.args); err != nil {
-			return err
-		}
+		return ops.spawn(l, job.args)
+	case err != nil:
+		return err
+	}
+	target := domain + "/" + l.label
+	switch err := ops.launchd(ctx, "print", target); {
+	case errors.Is(err, errLaunchdNoDomain):
+		return ops.spawn(l, job.args)
+	case errors.Is(err, errLaunchdAbsent):
+		return bootstrapLaunchdJob(ctx, ops.launchd, domain, l.plist)
 	case err != nil:
 		return err
 	default:
-		target := domain + "/" + l.label
-		err := ops.launchd(ctx, "print", target)
-		switch {
-		case errors.Is(err, errLaunchdNoDomain):
-			return fmt.Errorf("the desktop session ended during start; run agent-bus-setup --user-install start again")
-		case errors.Is(err, errLaunchdAbsent):
-			if err := bootstrapLaunchdJob(ctx, ops.launchd, domain, l.plist); err != nil {
-				return err
-			}
-		case err != nil:
-			return err
-		default:
-			if err := ops.launchd(ctx, "kickstart", target); err != nil {
-				return err
-			}
-		}
+		return ops.launchd(ctx, "kickstart", target)
 	}
-	return l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid)
 }
 
 func (l darwinLayout) finishUserDaemonStart(ops darwinUserServiceOps, exe, owner string, uid int) error {
@@ -483,6 +487,11 @@ func spawnDarwinUserDaemon(l darwinLayout, args []string) error {
 	unix.Umask(oldUmask)
 	if err != nil {
 		return fmt.Errorf("start the detached user daemon: %w", err)
+	}
+	if err := l.recordDetachedUserDaemon(cmd.Process.Pid); err != nil {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = cmd.Process.Release()
+		return err
 	}
 	return cmd.Process.Release()
 }

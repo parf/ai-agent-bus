@@ -118,7 +118,7 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	removeSamplesF := fs.Bool("remove-samples", false, "take the sample data away again: unregister its records, empty its groups, deactivate its users")
 	runnerV := fs.String("runner", "", "a person's runner: `install`, uninstall, enable or disable (docs/07-setup.md#a-persons-runner)")
 	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; the installer by default")
-	purge := fs.Bool("purge", false, "with --runner uninstall, remove private state (shared agent.d is always kept)")
+	purge := fs.Bool("purge", false, "remove private data with --runner uninstall or --user-install uninstall")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
 	userInstall := fs.Bool("user-install", false, "install for this login only, inside its home folder, with no sudo (macOS)")
 	layout := setupLayoutFlag(fs, runtime.GOOS)

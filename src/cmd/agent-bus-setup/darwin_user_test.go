@@ -262,20 +262,16 @@ func TestUserInstallIsDispatchedBeforeTheSystemVerbs(t *testing.T) {
 	userInstallGOOS = "darwin"
 	var reached []string
 	userInstallCommand = func(goos string, fs *flag.FlagSet, owner string, dry bool) error {
-		var set []string
-		fs.Visit(func(f *flag.Flag) { set = append(set, f.Name) })
-		reached = append(reached, strings.Join(set, ","))
-		return savedCommand(goos, fs, owner, dry)
+		action, err := parseDarwinUserAction(fs)
+		reached = append(reached, action.verb)
+		return err
 	}
 	for _, verb := range []string{"--upgrade", "--recover"} {
 		for _, args := range [][]string{{"--user-install", verb}, {verb, "--user-install"}} {
 			reached = nil
 			err := runSetupArgs(t, args...)
-			if len(reached) != 1 {
-				t.Fatalf("%q did not reach user mode first: %v", args, err)
-			}
-			if err == nil || !strings.Contains(err.Error(), "cannot upgrade or recover yet") {
-				t.Fatalf("%q: %v", args, err)
+			if err != nil || !slices.Equal(reached, []string{strings.TrimPrefix(verb, "--")}) {
+				t.Fatalf("%q did not reach user mode first: %v, reached %v", args, err, reached)
 			}
 		}
 	}
@@ -288,7 +284,7 @@ func TestUserInstallTakesOnlyItsOwnFlags(t *testing.T) {
 	if err := fs.Parse([]string{"--user-install", "--tls", "self-signed"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := darwinUserCommand(fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "not --tls") {
+	if err := darwinUserCommand(fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "does not take --tls") {
 		t.Fatalf("--user-install --tls: %v", err)
 	}
 	if err := userInstallCommand("linux", fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "macOS") {

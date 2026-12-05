@@ -303,7 +303,11 @@ func upgradeReleasePreflight(incoming string) (string, checkedBundle, error) {
 }
 
 func upgradeReleasePreflightWith(incoming string, validate func(string) (checkedBundle, error)) (string, checkedBundle, error) {
-	oldID, err := currentReleaseID()
+	return systemReleasePaths().upgradePreflight(incoming, validate)
+}
+
+func (p releasePaths) upgradePreflight(incoming string, validate func(string) (checkedBundle, error)) (string, checkedBundle, error) {
+	oldID, err := p.currentReleaseID()
 	if err != nil {
 		return "", checkedBundle{}, fmt.Errorf("read current release: %w", err)
 	}
@@ -314,7 +318,7 @@ func upgradeReleasePreflightWith(incoming string, validate func(string) (checked
 	if err != nil {
 		return "", checkedBundle{}, fmt.Errorf("current release is not a valid rollback target: %w", err)
 	}
-	if err := preflightCommandLinks(); err != nil {
+	if err := p.preflightCommandLinks(); err != nil {
 		return "", checkedBundle{}, err
 	}
 	if oldID == incoming {
@@ -374,11 +378,18 @@ func rollbackUpgrade(j upgradeJournal, addr string, cause error) error {
 
 // Both preflight and recovery bind the installed directory to its manifest.
 func validateRollbackRelease(id string) (checkedBundle, error) {
+	return systemReleasePaths().validateRollbackRelease(id)
+}
+
+func (p releasePaths) validateRollbackRelease(id string) (checkedBundle, error) {
 	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
 		return checkedBundle{}, fmt.Errorf("invalid rollback release name")
 	}
-	releases := filepath.Join(installRoot, "releases")
+	releases := filepath.Join(p.root, "releases")
 	path := filepath.Join(releases, id)
+	if err := p.check(releases, path); err != nil {
+		return checkedBundle{}, err
+	}
 	for _, dir := range []string{releases, path} {
 		info, err := os.Lstat(dir)
 		if err != nil {
@@ -625,18 +636,28 @@ func commandOutput(name string, args ...string) (string, error) {
 	return string(b), nil
 }
 
-func upgradeJournalPath() string { return filepath.Join(installRoot, upgradeJournalName) }
+func upgradeJournalPath() string { return systemReleasePaths().upgradeJournalPath() }
+
+func (p releasePaths) upgradeJournalPath() string { return filepath.Join(p.root, upgradeJournalName) }
 
 func writeUpgradeJournal(j upgradeJournal) error {
+	return systemReleasePaths().writeUpgradeJournal(j)
+}
+
+func (p releasePaths) writeUpgradeJournal(j upgradeJournal) error {
 	b, err := json.MarshalIndent(j, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.MkdirAll(installRoot, 0o755); err != nil {
+	journal := p.upgradeJournalPath()
+	if err := p.check(p.root, journal); err != nil {
 		return err
 	}
-	tmp := upgradeJournalPath() + fmt.Sprintf(".tmp-%d", os.Getpid())
+	if err := os.MkdirAll(p.root, 0o755); err != nil {
+		return err
+	}
+	tmp := journal + fmt.Sprintf(".tmp-%d", os.Getpid())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -651,11 +672,11 @@ func writeUpgradeJournal(j upgradeJournal) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, upgradeJournalPath()); err != nil {
+	if err := os.Rename(tmp, journal); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return syncDir(installRoot)
+	return syncDir(p.root)
 }
 
 func bytesSHA256(b []byte) string {

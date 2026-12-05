@@ -22,8 +22,8 @@
 - ⏳ UI.4 Gatekeeper
   - Builds: pin that setup's release copies omit the source quarantine attribute, and document the [first run](IMPLEMENTATION.md#first-run-on-macos)
   - Acceptance: a downloaded archive runs with no "cannot be opened" dialog
-- ⏳ UI.5 Upgrade, recover, uninstall in `~`
-  - Builds: the existing upgrade and recover flow against the user layout
+- 🟡 UI.5 Upgrade, recover, uninstall in `~` — fake-service fixtures checked off-Mac
+  - Builds: `setup --user-install --upgrade` and `setup --user-install --recover` use the user layout. `setup --user-install uninstall` removes the job, managed links and releases. Use `setup --user-install --purge uninstall` to also remove data and backups
   - Acceptance: upgrade to the next release, a forced failure rolls back to the previous `current`, uninstall leaves no service and no links
 - ⏳ UI.6 Acceptance on a real non-admin account
   - Depends: UI.1–UI.5, UI.2b
