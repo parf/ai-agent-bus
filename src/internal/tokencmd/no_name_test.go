@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -74,16 +75,73 @@ func TestNoNameUsesLoginSocketPrincipalNotUSER(t *testing.T) {
 		t.Fatalf("mint requests=%d", len(names))
 	}
 }
-func TestNoNameWithoutLoginSocketGivesSafeInstruction(t *testing.T) {
+func TestNoNameWithoutLoginSocketAsksForTheLoginAccount(t *testing.T) {
+	dir, err := os.MkdirTemp("", "nn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	// A token-taking socket, not a login socket: it cannot say who the caller is.
+	path := filepath.Join(dir, "bus.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	var mu sync.Mutex
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct{ Name string }
+		json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		asked = append(asked, req.Name)
+		mu.Unlock()
+		io.WriteString(w, `{"token":"fixture-token"}`)
+	})}
+	go server.Serve(l)
+	t.Cleanup(func() { server.Close() })
+	t.Setenv("AGENT_BUS_ADDR", path)
+	t.Setenv("AGENT_BUS_TOKEN", "")
+	t.Setenv("SSH_ORIGINAL_COMMAND", "")
+	t.Setenv("USER", "not-the-login")
+	// Stdin is closed: a prompt would fail or hang instead of answering.
+	stdin, stdout := os.Stdin, os.Stdout
+	defer func() { os.Stdin, os.Stdout = stdin, stdout }()
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devnull.Close()
+	out, err := os.Create(filepath.Join(dir, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	os.Stdin, os.Stdout = devnull, out
+	if err := issue(nil); err != nil {
+		t.Fatalf("no-name issue failed: %v", err)
+	}
+	login, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || asked[0] != login.Username {
+		t.Fatalf("asked for %q, want the login account %q", asked, login.Username)
+	}
+}
+
+func TestNoNameWithNoDaemonSaysSoWithoutTheToken(t *testing.T) {
 	t.Setenv("AGENT_BUS_ADDR", filepath.Join(t.TempDir(), "user-missing.sock"))
 	t.Setenv("AGENT_BUS_TOKEN", "fixture-secret-token")
 	t.Setenv("SSH_ORIGINAL_COMMAND", "")
-	args := os.Args
-	defer func() { os.Args = args }()
-	os.Args = []string{"agent-bus-token"}
-	err := issue(os.Args[1:])
-	if err == nil || !strings.Contains(err.Error(), "no name given and no login socket: pass <name>") || strings.Contains(err.Error(), "fixture-secret-token") {
-		t.Fatal("missing socket must give a safe explicit-name instruction")
+	err := issue(nil)
+	if err == nil || !strings.Contains(err.Error(), "user-missing.sock") || strings.Contains(err.Error(), "fixture-secret-token") {
+		t.Fatalf("a missing daemon must be named, without the token: %v", err)
 	}
 }
 

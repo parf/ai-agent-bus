@@ -108,21 +108,27 @@ func userStateSocketDir(goos string, getenv func(string) string) SocketDir {
 // runningFromUserInstall says whether this program is a user install's own:
 // its executable, links resolved, lies under ~/.local/lib/agent-bus.
 var runningFromUserInstall = func(getenv func(string) string) bool {
-	home := getenv("HOME")
 	exe, err := os.Executable()
-	if home == "" || err != nil {
+	return err == nil && isUserInstallProgram(getenv("HOME"), exe)
+}
+
+func isUserInstallProgram(home, exe string) bool {
+	if home == "" || exe == "" {
 		return false
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
-	root := filepath.Join(home, ".local/lib/agent-bus") + string(filepath.Separator)
-	if resolvedHome, err := filepath.EvalSymlinks(home); err == nil {
-		if strings.HasPrefix(exe, filepath.Join(resolvedHome, ".local/lib/agent-bus")+string(filepath.Separator)) {
+	roots := []string{home}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		roots = append(roots, resolved)
+	}
+	for _, root := range roots {
+		if strings.HasPrefix(exe, filepath.Join(root, ".local/lib/agent-bus")+string(filepath.Separator)) {
 			return true
 		}
 	}
-	return strings.HasPrefix(exe, root)
+	return false
 }
 
 func legacyTempDir(getenv func(string) string) string {

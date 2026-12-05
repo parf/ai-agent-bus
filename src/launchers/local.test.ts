@@ -1,8 +1,9 @@
 import "./restart.test.ts";
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Bus, BusError, clientSocket, defaultSocket, runtimeTags, SYSTEM_RUNTIME_DIR } from "../mcp/bus.ts";
+import { Bus, BusError, clientSocket, DARWIN_SYSTEM_RUNTIME_DIR, defaultSocket, runningFromUserInstall, runtimeTags, socketDirs, SYSTEM_RUNTIME_DIR, triedSockets } from "../mcp/bus.ts";
 import { channelRegistered, gitRoot, localAddress, runtimeBinary } from "./local.ts";
 
 test("OpenCode uses the user wrapper ahead of PATH, with explicit executable overrides authoritative", () => {
@@ -767,5 +768,55 @@ test("launcher refuses the retired opencode1 runtime by name", async () => {
     expect(await proc.exited).toBe(1);
     expect(await err).toContain("expected claude, codex, or opencode");
     expect(await out).toBe("");
+  }
+});
+
+// A Mac user install binds in ~/.local/state/agent-bus (docs/platforms/macos.md):
+// discovery tries it after the system directory, or first for the user
+// install's own programs, the order the Go CLI uses (src/internal/api/socket.go).
+test("discovery orders a Mac user install's directory beside the system one", () => {
+  const env = { HOME: "/Users/alice", XDG_RUNTIME_DIR: "/run/user/501" };
+  expect(socketDirs(env, DARWIN_SYSTEM_RUNTIME_DIR, "darwin", false))
+    .toEqual(["/run/user/501/agent-bus", DARWIN_SYSTEM_RUNTIME_DIR, "/Users/alice/.local/state/agent-bus"]);
+  expect(socketDirs(env, DARWIN_SYSTEM_RUNTIME_DIR, "darwin", true))
+    .toEqual(["/run/user/501/agent-bus", "/Users/alice/.local/state/agent-bus", DARWIN_SYSTEM_RUNTIME_DIR]);
+  expect(socketDirs({ ...env, XDG_STATE_HOME: "/Users/alice/state" }, DARWIN_SYSTEM_RUNTIME_DIR, "darwin", true))
+    .toEqual(["/run/user/501/agent-bus", "/Users/alice/state/agent-bus", DARWIN_SYSTEM_RUNTIME_DIR]);
+  expect(socketDirs(env, SYSTEM_RUNTIME_DIR, "linux", true)).toEqual(["/run/user/501/agent-bus", SYSTEM_RUNTIME_DIR]);
+});
+
+test("an unreachable system directory does not hide the user install's socket, and a miss lists every path", () => {
+  const base = mkdtempSync(join(tmpdir(), "ui-"));
+  const system = join(base, "sys"), state = join(base, "state");
+  mkdirSync(system, { mode: 0o700 });
+  mkdirSync(join(state, "agent-bus"), { recursive: true, mode: 0o700 });
+  const own = join(state, "agent-bus", "user-me.sock");
+  const server = Bun.listen({ unix: own, socket: { data() {} } });
+  chmodSync(system, 0);
+  try {
+    const dirs = socketDirs({ XDG_STATE_HOME: state }, system, "darwin", false);
+    expect(dirs).toEqual([system, join(state, "agent-bus")]);
+    expect(clientSocket(dirs, "me")).toBe(own);
+    expect(triedSockets(dirs, "me")).toBe(`${join(system, "user-me.sock")}, ${own}`);
+  } finally {
+    server.stop(true);
+    chmodSync(system, 0o700);
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a compiled program knows its user install by its own executable", () => {
+  const home = mkdtempSync(join(tmpdir(), "uh-"));
+  const release = join(home, ".local/lib/agent-bus/releases/r1");
+  mkdirSync(release, { recursive: true });
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  writeFileSync(join(release, "agent-bus-ts"), "");
+  symlinkSync(join(release, "agent-bus-ts"), join(home, ".local/bin/agent-bus-ts"));
+  try {
+    // Bun names a compiled program's script by a virtual path; its executable is real.
+    expect(runningFromUserInstall({ HOME: home }, ["/$bunfs/root/agent-bus-ts", join(home, ".local/bin/agent-bus-ts")])).toBe(true);
+    expect(runningFromUserInstall({ HOME: home }, ["/$bunfs/root/agent-bus-ts", "/usr/local/bin/agent-bus-ts"])).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
