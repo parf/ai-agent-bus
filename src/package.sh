@@ -33,6 +33,14 @@ name="agent-bus-$version-$os-$arch"
 root="$work/$name"
 mkdir "$root"
 ./build.sh "$root" >&2
+# macOS full releases carry the static tmux built by
+# tools/build-tmux-darwin.sh on a Mac; the release workflow names it.
+tools=()
+if [ -n "${AGENT_BUS_DARWIN_TMUX:-}" ]; then
+  [ "$os" = darwin ] || { echo "AGENT_BUS_DARWIN_TMUX is for darwin archives only" >&2; exit 1; }
+  install -D -m 0755 "$AGENT_BUS_DARWIN_TMUX" "$root/tools/tmux"
+  tools=(tools/tmux)
+fi
 
 required=(
   agent-bus agent-busd agent-bus-admin agent-bus-runner agent-bus-setup
@@ -55,7 +63,7 @@ required=(
   # listed as they are, each checked like any other artifact.
   mapfile -t webfiles < <(find web -type f ! -path web/server.ts ! -path web/agent-bus-web.service | sort)
   mapfile -t agentfiles < <(find agents clients -type f | sort)
-  sha256sum "${required[@]}" "${webfiles[@]}" "${agentfiles[@]}" > MANIFEST.sha256
+  sha256sum "${required[@]}" "${tools[@]}" "${webfiles[@]}" "${agentfiles[@]}" > MANIFEST.sha256
   sha256sum -c MANIFEST.sha256 >/dev/null
 )
 

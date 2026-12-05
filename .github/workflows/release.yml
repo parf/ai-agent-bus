@@ -63,7 +63,23 @@ jobs:
         with:
           name: archives-${{ matrix.runner }}
           path: dist/*.tar.gz
+  darwin-tmux:
+    # The static universal tmux the macOS full archives carry in tools/tmux.
+    # It needs a Mac: Xcode's clang, lipo and otool. The script pins and
+    # checks every source tarball and refuses any library beyond libSystem.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build tmux
+        run: src/tools/build-tmux-darwin.sh "$RUNNER_TEMP/tmux-build" dist-tools/tmux
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: darwin-tmux
+          path: dist-tools/tmux
   darwin:
+    needs: [darwin-tmux]
     strategy:
       matrix:
         include:
@@ -92,11 +108,16 @@ jobs:
           bun install --frozen-lockfile --cwd src/mcp
           bun install --frozen-lockfile --cwd src/clients/typescript
           bun install --frozen-lockfile --cwd src/web
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: darwin-tmux
+          path: dist-tools
       - name: Cross-build stamped macOS full and client archives
         env:
           BUILD_COMMIT: ${{ github.sha }}
           GOOS: darwin
           GOARCH: ${{ matrix.goarch }}
+          AGENT_BUS_DARWIN_TMUX: ${{ github.workspace }}/dist-tools/tmux
         run: src/package.sh "$PWD/dist"
       - name: Verify both macOS editions before upload
         shell: bash
@@ -108,6 +129,8 @@ jobs:
             expected="dist/$edition-$version-darwin-$ARCHIVE_ARCH.tar.gz"
             test -f "$expected" || { echo "missing expected archive: $expected" >&2; exit 1; }
           done
+          tar -tzf "dist/agent-bus-$version-darwin-$ARCHIVE_ARCH.tar.gz" | grep -qx "agent-bus-$version-darwin-$ARCHIVE_ARCH/tools/tmux" ||
+            { echo "the macOS full archive carries no tools/tmux" >&2; exit 1; }
           src/release-verify.sh dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -125,6 +148,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
+          pattern: archives-*
           merge-multiple: true
       - name: Publish checked build artifacts
         env:
