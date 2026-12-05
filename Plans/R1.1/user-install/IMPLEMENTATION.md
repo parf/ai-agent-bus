@@ -1,10 +1,10 @@
 # User install: implementation
 
-📌 **TL;DR:** Team 1 builds UI.1, UI.2, UI.4 and UI.5 inside `src/cmd/agent-bus-setup`; team 2 builds UI.3 in one file of its own there. User mode reuses the darwin install and upgrade code through layout fields, so the root checks are simply not called. UI.6 is the owner's acceptance on a real Mac.
+📌 **TL;DR:** Team 1 builds UI.1, UI.2, UI.2b, UI.4 and UI.5 inside `src/cmd/agent-bus-setup`; team 2 builds UI.3 in one file of its own there. User mode reuses the darwin install and upgrade code through layout fields, so the root checks are simply not called. UI.6 is the owner's acceptance on a real Mac.
 
 ## Order
 
-UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.6 (owner, on the Mac). UI.3 runs in parallel (team 2).
+UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.2b → UI.6 (owner, on the Mac). UI.3 runs in parallel (team 2).
 
 ## Approach
 
@@ -14,8 +14,9 @@ UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.6 (owner, on the Mac). UI.3 runs in par
 | UI.1 user mode | `setup --user-install`: releases under `~/.local/lib/agent-bus`, links in `~/.local/bin`, data in `~/Library/Application Support/agent-bus`, the socket at a short path in `~/.local/state/agent-bus` (macOS limits a socket path to 104 bytes; longer refuses by name), owner self, domain `gui/<uid>`. No account creation, no `sudo`, no root-chain or ACL checks: they are not called. Without root and without `--user-install`, setup stops and names `--user-install` (UID.8) |
 | Outside `~` | `insideHome`: the cleaned path and the resolved existing parent must lie under the home folder. It is the user layout's `parentCheck` and also guards the package and TLS writers |
 | UI.2 | a LaunchAgent in `~/Library/LaunchAgents`, bootstrapped in `gui/<uid>`. Without a GUI login (an ssh run), setup writes the plist, says so and names `setup --user-install start`; the install does not fail. The fallback is that explicit verb; starting the daemon on demand from the CLI is [follow-up](FUTURE.md#follow-up) |
+| UI.2b | The person’s runner and Web Face use LaunchAgents in the daemon’s GUI domain. The face listens on `127.0.0.1:6781` and uses the user install’s shared socket. The runner provisions its own credential through the login’s account socket. Ask AI uses that same account socket for its client and CLI |
 | UI.4 | setup copies bytes into new files under `releases/`, so the source's quarantine attribute stays on the source. The first run of setup uses the download steps below |
-| UI.5 | the upgrade journal, lock, `current` selector and launchd domain become layout fields; upgrade, switch, rollback and `--recover` run unchanged against the user layout. The per-user runner list does not apply: one user, one LaunchAgent |
+| UI.5 | the upgrade journal, lock, `current` selector and launchd domain become layout fields; upgrade, switch, rollback and `--recover` run unchanged against the user layout. The per-user runner list for a system install does not apply. The user install stops its own jobs before the state snapshot and starts them after the selected daemon is healthy |
 | UI.3 hook | `resolveTerminalTools()` in one team-2 file in the setup package; team 1 only calls it from the user flow |
 
 If the daemon was started without a GUI session, run `agent-bus-setup --user-install start` after logging in. Setup hands the recorded detached daemon over to its LaunchAgent. New user jobs wait 60 seconds between launch attempts while the detached daemon still holds the port.

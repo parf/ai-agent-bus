@@ -182,7 +182,7 @@ func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
 	return darwinUserDaemonJob{args: args, addr: addr, owner: owner.String(), plist: data}, nil
 }
 
-func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
+func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int, companions func(darwinUserServiceOps, bool) error) error {
 	lock, err := l.lockUserDaemon(false)
 	if err != nil {
 		return err
@@ -199,6 +199,12 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 	}
 	if err := l.checkUserDaemonPaths(); err != nil {
 		return err
+	}
+	finish := func(err error) error {
+		if err != nil || companions == nil {
+			return err
+		}
+		return companions(ops, false)
 	}
 	exe := job.args[0]
 	version, build, err := ops.version(exe)
@@ -217,9 +223,9 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 			return err
 		}
 		if handedOver {
-			return l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid)
+			return finish(l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid))
 		}
-		return l.enrolPendingUser(ops, exe, job.owner, uid)
+		return finish(l.enrolPendingUser(ops, exe, job.owner, uid))
 	}
 	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
 		return fmt.Errorf("check for an existing user daemon: %w", err)
@@ -230,7 +236,7 @@ func (l darwinLayout) startUserDaemon(ops darwinUserServiceOps, uid int) error {
 	if err := l.launchUserDaemon(ctx, ops, job); err != nil {
 		return err
 	}
-	return l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid)
+	return finish(l.waitAndEnrolUser(ops, exe, job.owner, version, build, uid))
 }
 
 func (l darwinLayout) handoverDetachedUserDaemon(ctx context.Context, ops darwinUserServiceOps, job darwinUserDaemonJob) (bool, error) {

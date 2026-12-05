@@ -6,7 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, codexAdminArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
@@ -1055,6 +1055,30 @@ test("Ask AI fetches no token when the listener check refuses or the runner hand
       .toEqual({ reason: "127.0.0.1:6782 is not held by agent-bus-web alone" });
     expect(existsSync(fetched)).toBe(false);
     expect(askAIAdminToken(env, "/run/acct.sock", () => undefined)).toEqual({ token: "person-token" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a user-install Ask AI launch never probes the system admin MCP and keeps its own CLI socket", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "user-install-"));
+  try {
+    const fetched = join(dir, "fetched");
+    writeFileSync(join(dir, "agent-bus"), `#!/bin/sh\nprintf '%s' "$AGENT_BUS_ADDR" > '${fetched}'\necho person-token\n`, { mode: 0o755 });
+    const addr = "/Users/alice/.local/state/agent-bus/user-alice.sock";
+    const env = { PATH: "/usr/bin:/bin", ASK_AI_CLI: join(dir, "agent-bus"), AGENT_BUS_ADDR: addr };
+    const userEnv = { ...env, ASK_AI_NO_SYSTEM_ADMIN_MCP: "1" };
+    let probes = 0;
+    const systemListener = () => { probes++; return undefined; };
+    expect(askAIAdminToken(userEnv, addr, systemListener).token).toBeUndefined();
+    expect(probes).toBe(0);
+    expect(existsSync(fetched)).toBe(false);
+    expect(askAIUserInstallBus(userEnv)).toEqual({ AGENT_BUS_ADDR: addr });
+    expect(askAIUserInstallBus(env)).toEqual({});
+    // The root installation still probes and fetches its own user's token.
+    const systemAddr = "/usr/local/var/run/agent-bus/user-alice.sock";
+    expect(askAIAdminToken(env, systemAddr, systemListener)).toEqual({ token: "person-token" });
+    expect(probes).toBe(1);
+    expect(readFileSync(fetched, "utf8")).toBe(systemAddr);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

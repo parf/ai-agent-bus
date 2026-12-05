@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, codexAdminArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -230,7 +230,10 @@ ${COPYRIGHT}`);
   // The session's own `agent-bus`, for the instructions' person form: the
   // runner's checked CLI ahead of the launch's fixed PATH.
   const askCLI = askAI ? askAICLI(process.env) : undefined;
-  const askAIPath = askCLI ? { PATH: [dirname(askCLI), process.env.PATH].filter(Boolean).join(":") } : {};
+  const askAIPath = askAI ? {
+    ...askAIUserInstallBus(process.env),
+    ...(askCLI ? { PATH: [dirname(askCLI), process.env.PATH].filter(Boolean).join(":") } : {}),
+  } : {};
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
     cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";

@@ -49,7 +49,13 @@ func (l darwinLayout) userUpgradeOps(service darwinUserServiceOps, process darwi
 		space:            enoughBackupSpace,
 		out:              service.out,
 		warnings:         service.out,
-		stopUserDaemon:   func(ctx context.Context) error { return l.stopUserService(ctx, service, process) },
+		stopUserDaemon: func(ctx context.Context) error {
+			if err := l.stopSelfJobs(ctx, service.launchd, false); err != nil {
+				return err
+			}
+			return l.stopUserService(ctx, service, process)
+		},
+		resumeSelfJobs: func() { l.restartInstalledSelfJobs(service) },
 		startUserDaemon: func(ctx context.Context) error {
 			if err := service.port(job.addr); err != nil {
 				return darwinUserPortError(job.addr, err)
@@ -131,6 +137,9 @@ func (l darwinLayout) uninstallUserDaemon(service darwinUserServiceOps, process 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 	defer cancel()
+	if err := l.stopSelfJobs(ctx, service.launchd, true); err != nil {
+		return err
+	}
 	if err := l.stopUserService(ctx, service, process); err != nil {
 		return err
 	}

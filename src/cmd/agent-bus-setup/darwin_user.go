@@ -130,6 +130,9 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 	if err != nil {
 		return err
 	}
+	if addr == darwinSelfWebAddress {
+		return fmt.Errorf("port 6781 is reserved for the user Web Face; choose a daemon port with --addr 127.0.0.1:<port>")
+	}
 	key, err := readDarwinUserKey(ops.home, ops.key, uint32(ops.uid))
 	if err != nil {
 		return err
@@ -140,6 +143,7 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		"make " + l.run + " yours, 0700: the bus sockets",
 		fmt.Sprintf("initialize the database %s, owned by %s", filepath.Join(l.home, "agent-bus.db"), me),
 		"write " + l.plist + " and start the daemon at " + addr + " when the desktop domain is available",
+		"write the user runner and Web Face LaunchAgents (Web Face at http://" + darwinSelfWebAddress + ")",
 	}
 	if dry {
 		for _, s := range steps {
@@ -158,6 +162,13 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 	defer lock.Close()
 	alreadyServing, err := l.checkUserInstallPort(ops.service, addr, me)
 	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(l.selfJobPath(darwinSelfWebLabel)); errors.Is(err, os.ErrNotExist) {
+		if err := l.checkSelfWebPort(ops.service); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	current, err := l.releasePaths().installBundleChecked(bundle, nil)
@@ -188,6 +199,9 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		}
 	}
 	if err := l.installUserDaemon(ops.service, current, addr, me, key, alreadyServing, ops.uid); err != nil {
+		return err
+	}
+	if err := l.syncSelfJobs(ops.service, true); err != nil {
 		return err
 	}
 	fmt.Printf("agent-bus is installed in %s for %s; its data is in %s\n", l.releasePaths().root, ops.login, l.home)
@@ -291,7 +305,7 @@ func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 	service := hostDarwinUserService()
 	switch action.verb {
 	case "start":
-		return l.startUserDaemon(service, uid)
+		return l.startUserDaemon(service, uid, l.syncSelfJobs)
 	case "upgrade", "recover":
 		return darwinUserUpgradeCommand(l, service, hostDarwinUserProcess(), uid, action.verb == "recover")
 	case "uninstall":

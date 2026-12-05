@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
@@ -163,7 +164,7 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 	}
 	// The person's own account socket, as their own client finds it on this
 	// system; the launcher gets its address, never the runner's credential.
-	bus, err := api.AccountSocket(api.SocketDirs(goruntime.GOOS, os.Getenv, uid), login, uid)
+	bus, err := askAIAccountSocket(goruntime.GOOS, os.Getenv, login, uid, os.Lstat, api.AccountSocket)
 	if err != nil {
 		return nil, &askai.Prerequisite{Hint: "Ask AI could not find your own bus socket: " + err.Error()}
 	}
@@ -185,6 +186,33 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 			}
 			return proc, nil
 		}, askAIPeerUID, askAIRunAs)
+}
+
+func userInstallAskAI(goos string, getenv func(string) string) bool {
+	return goos == "darwin" && getenv("AGENT_BUS_USER_INSTALL") == "1"
+}
+
+func askAIAccountSocket(goos string, getenv func(string) string, login string, uid int,
+	lstat func(string) (os.FileInfo, error), discover func([]api.SocketDir, string, int) (string, error)) (string, error) {
+	if !userInstallAskAI(goos, getenv) {
+		return discover(api.SocketDirs(goos, getenv, uid), login, uid)
+	}
+	xdg := getenv("XDG_RUNTIME_DIR")
+	dir := filepath.Join(xdg, "agent-bus")
+	if !filepath.IsAbs(xdg) || filepath.Clean(xdg) != xdg || getenv("AGENT_BUS_ADDR") != filepath.Join(dir, "bus.sock") {
+		return "", errors.New("the user install's socket directory is missing or does not match the runner's address")
+	}
+	path := api.UserSocket(dir, login)
+	info, err := lstat(path)
+	if err != nil {
+		return "", err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || info.Mode()&os.ModeSocket == 0 || stat.Uid != uint32(uid) {
+		return "", fmt.Errorf("%s is not a socket owned by the login", path)
+	}
+	// Restrict discovery to the private candidate even if it disappears.
+	return discover([]api.SocketDir{{Path: dir}}, login, uid)
 }
 
 // askAIRun runs a short check as the person, with the launch's environment.
@@ -268,6 +296,9 @@ func askAICLIFor(exe string, uid int, resolve func(string) (string, error), stat
 // given (launchers/ask-ai.ts), and only Reset's start retires a surviving server.
 func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux, cli string) askaiexec.LauncherOptions {
 	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime, "ASK_AI_CLI="+cli)
+	if goruntime.GOOS == "darwin" && slices.Contains(environ, "AGENT_BUS_USER_INSTALL=1") {
+		env = append(env, "ASK_AI_NO_SYSTEM_ADMIN_MCP=1")
+	}
 	if launch.interpreter != "" {
 		env = append(env, strings.ToUpper(runtime)+"_INTERPRETER="+launch.interpreter)
 	}

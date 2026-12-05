@@ -28,6 +28,7 @@ type userDaemonFixture struct {
 	gui, loaded, running     bool
 	ownerAdmin               bool
 	portErr                  error
+	selfLoaded               map[string]bool
 }
 
 func newUserDaemonFixture(t *testing.T) *userDaemonFixture {
@@ -38,12 +39,20 @@ func newUserDaemonFixture(t *testing.T) *userDaemonFixture {
 		t.Fatal(err)
 	}
 	uid := os.Geteuid()
-	f := &userDaemonFixture{t: t, base: base, home: home, layout: l}
+	f := &userDaemonFixture{t: t, base: base, home: home, layout: l, selfLoaded: make(map[string]bool)}
 	f.install = darwinUserOps{
 		home: home, login: "alice", uid: uid, euid: 501, bundleDir: fixtureBundle(t, "user-service"),
 		service: darwinUserServiceOps{
 			launchd: f.launchd,
-			port:    func(string) error { return f.portErr },
+			port: func(addr string) error {
+				if addr == darwinSelfWebAddress {
+					if f.selfLoaded[darwinSelfWebLabel] {
+						return syscall.EADDRINUSE
+					}
+					return nil
+				}
+				return f.portErr
+			},
 			version: func(string) (string, string, error) { return "1.0.66", "fixture-build", nil },
 			identity: func(_ context.Context, socket string) (protocol.NodeIdentity, error) {
 				if socket != l.userDaemonSocket() {
@@ -109,6 +118,22 @@ func (f *userDaemonFixture) launchd(_ context.Context, args ...string) error {
 	case slices.Equal(args, []string{"kickstart", target}):
 		f.running = true
 	default:
+		for _, job := range f.layout.selfJobs() {
+			target := domain + "/" + job.label
+			switch {
+			case slices.Equal(args, []string{"print", target}):
+				if !f.selfLoaded[job.label] {
+					return errLaunchdAbsent
+				}
+				return nil
+			case slices.Equal(args, []string{"bootout", target}):
+				delete(f.selfLoaded, job.label)
+				return nil
+			case slices.Equal(args, []string{"bootstrap", domain, f.layout.selfJobPath(job.label)}):
+				f.selfLoaded[job.label] = true
+				return nil
+			}
+		}
 		f.t.Fatalf("unexpected launchctl command: %v", args)
 	}
 	return nil
@@ -121,7 +146,7 @@ func (f *userDaemonFixture) addKey() {
 }
 
 func (f *userDaemonFixture) start() error {
-	return f.layout.startUserDaemon(f.install.service, f.install.uid)
+	return f.layout.startUserDaemon(f.install.service, f.install.uid, nil)
 }
 
 func TestDarwinUserInstallLoadsThePlistAndEnrolsWithoutSudo(t *testing.T) {
@@ -136,7 +161,9 @@ func TestDarwinUserInstallLoadsThePlistAndEnrolsWithoutSudo(t *testing.T) {
 		t.Fatalf("paths outside the login home changed: %v -> %v", before, after)
 	}
 	target := "gui/501/org.agent-bus.daemon"
-	want := []string{"print gui/501", "bootout " + target, "print " + target, "bootstrap gui/501 " + f.layout.plist, "identity", "enrol"}
+	want := []string{"print gui/501", "bootout " + target, "print " + target, "bootstrap gui/501 " + f.layout.plist, "identity", "enrol",
+		"print gui/501", "print gui/501/" + darwinSelfRunnerLabel, "print gui/501/" + darwinSelfWebLabel,
+		"bootstrap gui/501 " + f.layout.selfJobPath(darwinSelfRunnerLabel), "bootstrap gui/501 " + f.layout.selfJobPath(darwinSelfWebLabel)}
 	if !slices.Equal(f.trace, want) {
 		t.Fatalf("actions = %v, want %v", f.trace, want)
 	}
@@ -173,13 +200,14 @@ func TestDarwinUserInstallDefersWithoutAGUIDomain(t *testing.T) {
 	if err := darwinUserSetup(f.layout, f.install, alice(t), false); err != nil {
 		t.Fatal(err)
 	}
-	if f.running || len(f.admin) != 0 || !slices.Equal(f.trace, []string{"print gui/501"}) {
+	if f.running || len(f.admin) != 0 || !slices.Equal(f.trace, []string{"print gui/501", "print gui/501"}) {
 		t.Fatalf("no-GUI install tried to start or enrol: %v", f.trace)
 	}
 	if !strings.Contains(f.output.String(), "agent-bus-setup --user-install start") {
 		t.Fatalf("no-GUI install did not name start: %s", f.output.String())
 	}
-	for _, file := range []string{f.layout.plist, f.layout.pendingUserKey()} {
+	for _, file := range []string{f.layout.plist, f.layout.pendingUserKey(),
+		f.layout.selfJobPath(darwinSelfRunnerLabel), f.layout.selfJobPath(darwinSelfWebLabel)} {
 		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v, %v, want mode 0600", file, info, err)
 		}
@@ -398,7 +426,11 @@ func TestDarwinUserReinstallReplacesItsOwnOccupiedLaunchAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := "gui/501/org.agent-bus.daemon"
-	want := []string{"identity", "print gui/501", "print " + target, "bootout " + target, "print " + target, "bootstrap gui/501 " + f.layout.plist, "identity"}
+	want := []string{"identity", "print gui/501", "print " + target, "bootout " + target, "print " + target, "bootstrap gui/501 " + f.layout.plist, "identity",
+		"print gui/501", "print gui/501/" + darwinSelfRunnerLabel, "print gui/501/" + darwinSelfWebLabel,
+		"bootout gui/501/" + darwinSelfWebLabel, "print gui/501/" + darwinSelfWebLabel,
+		"bootout gui/501/" + darwinSelfRunnerLabel, "print gui/501/" + darwinSelfRunnerLabel,
+		"bootstrap gui/501 " + f.layout.selfJobPath(darwinSelfRunnerLabel), "bootstrap gui/501 " + f.layout.selfJobPath(darwinSelfWebLabel)}
 	if len(f.spawned) != 0 || !slices.Equal(f.trace, want) {
 		t.Fatalf("reinstall actions = %v, want %v", f.trace, want)
 	}

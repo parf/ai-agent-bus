@@ -12,9 +12,10 @@
 - 🟡 UI.2 Per-user service — fake launchd and detached start checked off-Mac
   - Builds: a LaunchAgent; the explicit `setup --user-install start` fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
-- ⏳ UI.2b Runner and faces as the user
+- 🟡 UI.2b Runner and Web Face as the user — fake-service fixtures checked off-Mac
   - Builds: the person's runner and the web face (for Ask AI) as LaunchAgents in user mode
-  - Depends: UI.2
+  - Depends: UI.2, UI.5
+  - Mutant: probe the system admin MCP from a user install; the token-isolation test fails
   - Acceptance: after login the runner and web face are up as the user; Ask AI answers on loopback; no service file outside `~`
 - ⏳ UI.3 Bundled tools
   - Builds: our static tmux build in the release archives; kitty through its per-user installer; prefer tools already on `PATH`

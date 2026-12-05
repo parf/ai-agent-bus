@@ -361,6 +361,7 @@ export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefine
  */
 export function askAIAdminToken(env: NodeJS.ProcessEnv, addr: string | undefined,
   listener: () => string | undefined = askAIAdminListener): { token?: string; reason?: string } {
+  if (env.ASK_AI_NO_SYSTEM_ADMIN_MCP === "1") return { reason: "the user install uses its own account socket" };
   const refused = listener();
   if (refused) return { reason: refused };
   if (!askAICLI(env)) return { reason: "the runner handed this launch no agent-bus CLI" };
@@ -368,6 +369,12 @@ export function askAIAdminToken(env: NodeJS.ProcessEnv, addr: string | undefined
   return token ? { token } : { reason: "the bus gave no token for you" };
 }
 
+
+/** Keep the CLI on the same account socket as the person-mode client in a user install. */
+export function askAIUserInstallBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env.ASK_AI_NO_SYSTEM_ADMIN_MCP === "1" && env.AGENT_BUS_ADDR) return { AGENT_BUS_ADDR: env.AGENT_BUS_ADDR };
+  return {};
+}
 
 /** The person's own login, checked before ready: without one, the panel says how to sign in. */
 export function askAILogin(runtime: "codex" | "opencode", binary: string[], env: NodeJS.ProcessEnv): void {

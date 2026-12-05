@@ -26,6 +26,7 @@ type darwinUpgradeOps struct {
 	launchd          launchdControl
 	stopUserDaemon   func(context.Context) error
 	startUserDaemon  func(context.Context) error
+	resumeSelfJobs   func()
 	loadedRunners    func() ([]darwinRunnerJob, []darwinUpgradeUser, error)
 	runnerJob        func(darwinUpgradeUser) (darwinRunnerJob, error)
 	version          func(string) (string, string, error)
@@ -188,7 +189,11 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 	if err := completeDarwinUpgrade(p); err != nil {
 		return err
 	}
-	ops.startRunners(runners)
+	if l.self {
+		ops.resumeSelfJobs()
+	} else {
+		ops.startRunners(runners)
+	}
 	fmt.Fprintf(ops.out, "upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), bundle.releaseIDVersion(), j.Backup)
 	return nil
 }
@@ -336,7 +341,9 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 	if err := completeDarwinUpgrade(p); err != nil {
 		return false, err
 	}
-	if !l.self {
+	if l.self {
+		ops.resumeSelfJobs()
+	} else {
 		runners = ops.restoreRunnerList(runners, j.MacRunners, j.MacLoggedOut)
 		ops.startRunners(runners)
 	}
