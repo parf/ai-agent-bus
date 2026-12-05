@@ -152,6 +152,9 @@ func printFingerprint() error {
 // never select a principal, and nothing is ever asked on the terminal.
 func loginPrincipal() (string, error) {
 	addr := os.Getenv("AGENT_BUS_ADDR")
+	if err := api.ExplicitSocketMissing(addr); err != nil {
+		return "", err
+	}
 	if addr == "" {
 		var err error
 		addr, err = api.DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != "")
@@ -295,6 +298,9 @@ func post(path string, body any, token string) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	addr := os.Getenv("AGENT_BUS_ADDR")
+	if err := api.ExplicitSocketMissing(addr); err != nil {
+		return nil, 0, err
+	}
 	if addr == "" {
 		// The token presented here may come from a key proof. Auto-discovery
 		// uses a trusted shared socket when presenting a token.

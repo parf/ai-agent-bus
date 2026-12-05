@@ -66,6 +66,9 @@ func Dial(addr string) (*http.Client, string) {
 
 // DialClient respects an explicit address or discovers the local socket.
 func DialClient(addr string) (*http.Client, string) {
+	if err := ExplicitSocketMissing(addr); err != nil {
+		return failedSocketDial(err)
+	}
 	if addr == "" {
 		var err error
 		addr, err = DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != "")

@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -145,5 +146,34 @@ func TestUserInstallProgramIsKnownByItsResolvedExecutable(t *testing.T) {
 	}
 	if isUserInstallProgram(home, "/usr/local/bin/agent-bus") || isUserInstallProgram("", link) {
 		t.Fatal("a program outside the user install was taken for it")
+	}
+}
+
+// An explicit address is never replaced, but a missing one names its source
+// and the search that unsetting it would run.
+func TestMissingExplicitSocketNamesItsSourceAndTheSearch(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "bus.sock")
+	t.Setenv("AGENT_BUS_ADDR", missing)
+	err := ExplicitSocketMissing(missing)
+	if err == nil || !strings.HasPrefix(err.Error(), "AGENT_BUS_ADDR="+missing+" (from the environment) not found; unset it to search: ") {
+		t.Fatalf("environment address: %v", err)
+	}
+	for _, dir := range SocketDirs(runtime.GOOS, os.Getenv, os.Getuid()) {
+		if dir.Path != "" && !strings.Contains(err.Error(), dir.Path) {
+			t.Fatalf("the search list lacks %s: %v", dir.Path, err)
+		}
+	}
+	t.Setenv("AGENT_BUS_ADDR", "")
+	if err := ExplicitSocketMissing(missing); err == nil || !strings.HasPrefix(err.Error(), "--addr "+missing+" not found; unset it to search: ") {
+		t.Fatalf("flag address: %v", err)
+	}
+	client, base := DialClient(missing)
+	if _, err := client.Get(base + "/status"); err == nil || !strings.Contains(err.Error(), "--addr "+missing+" not found") {
+		t.Fatalf("a dial of the missing address does not say so: %v", err)
+	}
+	for _, addr := range []string{"", "http://127.0.0.1:1", t.TempDir()} {
+		if err := ExplicitSocketMissing(addr); err != nil {
+			t.Fatalf("%q: %v", addr, err)
+		}
 	}
 }

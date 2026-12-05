@@ -442,6 +442,43 @@ func probeSocket(path string, uid int, systemAccount string, hasToken bool) erro
 	return nil
 }
 
+// ExplicitSocketMissing says, for an explicit socket path that does not
+// exist, where the address came from and how to search instead. An explicit
+// address is still never replaced by discovery; the caller fixes or unsets it.
+func ExplicitSocketMissing(addr string) error {
+	if addr == "" || IsTCP(addr) {
+		return nil
+	}
+	if _, err := os.Lstat(addr); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	source := fmt.Sprintf("--addr %s", addr)
+	if os.Getenv("AGENT_BUS_ADDR") == addr {
+		source = fmt.Sprintf("AGENT_BUS_ADDR=%s (from the environment)", addr)
+	}
+	account := ""
+	if current, err := user.Current(); err == nil {
+		account = current.Username
+	}
+	return fmt.Errorf("%s not found; unset it to search: %s", source, strings.Join(searchList(SocketDirs(runtime.GOOS, os.Getenv, os.Getuid()), account, os.Getenv("AGENT_BUS_TOKEN") != ""), ", "))
+}
+
+// searchList is every socket discovery would try, in order.
+func searchList(dirs []SocketDir, account string, hasToken bool) []string {
+	var paths []string
+	for _, dir := range dirs {
+		if dir.Path == "" {
+			continue
+		}
+		if !hasToken && account != "" {
+			paths = append(paths, UserSocket(dir.Path, account))
+		} else {
+			paths = append(paths, filepath.Join(dir.Path, sharedSocket))
+		}
+	}
+	return paths
+}
+
 // UserSocket is one account's own socket in the daemon's socket directory.
 // See docs/02-access.md#local-socket.
 func UserSocket(dir, account string) string {

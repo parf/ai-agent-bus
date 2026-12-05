@@ -83,7 +83,8 @@ export class Bus {
   readonly name: string;
   readonly #token: string;
   readonly #addr: string;
-  readonly #tried?: string;
+  readonly #tried: string;
+  readonly #explicit: boolean;
   readonly #env: Record<string, string | undefined>;
   #ca?: Promise<string>;
   #protocolFlight?: Promise<void>;
@@ -93,7 +94,8 @@ export class Bus {
     this.name = (env.AGENT_BUS_NAME || defaultName(env)).trim().toLowerCase();
     this.#token = env.AGENT_BUS_TOKEN ?? "";
     this.#addr = env.AGENT_BUS_ADDR ?? defaultSocket(env);
-    if (env.AGENT_BUS_ADDR === undefined) this.#tried = triedSockets(socketDirs(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
+    this.#tried = triedSockets(socketDirs(env), env.AGENT_BUS_TOKEN ? undefined : accountName());
+    this.#explicit = env.AGENT_BUS_ADDR !== undefined;
     this.#env = env;
     if (!this.#token && !(allowLocal && !isTCP(this.#addr))) throw new Error("set AGENT_BUS_TOKEN");
   }
@@ -156,7 +158,9 @@ export class Bus {
       if (signal?.aborted) throw err;
       // Nothing listening at a unix path is said as the Go CLI says it.
       const where = !overTCP && ["FailedToOpenSocket", "ENOENT"].includes((err as { code?: string }).code ?? "") ? "no daemon found at" : "failed at";
-      const tried = where === "no daemon found at" && this.#tried ? `; tried: ${this.#tried}` : "";
+      if (where === "no daemon found at" && this.#explicit)
+        throw new Error(`agent-bus ${method} ${path.split("?")[0]}: ${explicitSocketMissing(this.#addr, this.#tried)}`, { cause: err });
+      const tried = where === "no daemon found at" ? `; tried: ${this.#tried}` : "";
       throw new Error(`agent-bus ${method} ${path.split("?")[0]} ${where} ${this.#addr}: ${err.message}${tried}`, { cause: err });
     });
     if (res.status === 204) return null; // nothing arrived before the deadline
@@ -376,6 +380,11 @@ export function socketDirs(env: NodeJS.ProcessEnv, installedDir = installedRunti
 export function clientSocket(dirs: string[], account?: string): string {
   const paths = dirs.map(dir => `${dir}/${account ? `user-${account}.sock` : "bus.sock"}`);
   return paths.find(path => { try { return statSync(path).isSocket(); } catch { return false; } }) ?? paths.at(-1)!;
+}
+/** A missing explicit socket: where it came from and the search unsetting it
+ *  would run, as the Go CLI says it. An explicit address is never replaced. */
+export function explicitSocketMissing(addr: string, search: string): string {
+  return `AGENT_BUS_ADDR=${addr} (from the environment) not found; unset it to search: ${search}`;
 }
 /** Every path discovery would try, for a not-found message. */
 export function triedSockets(dirs: string[], account?: string): string {

@@ -35,6 +35,10 @@ For a bus shared by several logins of the Mac, use the [system-wide Mac install]
    ./agent-bus-setup --user-install
    ```
 
+### Moving from a system-wide install
+
+Remove any `AGENT_BUS_ADDR` and `AGENT_BUS_TOKEN` exports from your shell profile, such as `~/.zshrc`, and open a new shell. An explicit address always wins, so an old one points the commands at the system-wide bus instead of yours.
+
 ### Sign in to the Web Face
 
 Open the Web Face at <http://127.0.0.1:6781/> while logged in at the desktop. Use your own bus token to sign in. The installed CLI finds your installation's socket first, even when the Mac also has a system-wide bus.

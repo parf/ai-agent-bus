@@ -113,6 +113,9 @@ func parseTransfer(verb string, args []string) (transferArgs, error) {
 // daemon account's socket after sudo, establishes the export/import authority.
 func transferCall(path string, body any) ([]byte, error) {
 	addr := os.Getenv("AGENT_BUS_ADDR")
+	if err := api.ExplicitSocketMissing(addr); err != nil {
+		return nil, err
+	}
 	if addr == "" {
 		addr = api.ClientSocket()
 	}

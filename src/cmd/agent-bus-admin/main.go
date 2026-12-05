@@ -598,6 +598,9 @@ func call(method, path string, body any) ([]byte, int, error) {
 		r = bytes.NewReader(b)
 	}
 	addr := os.Getenv("AGENT_BUS_ADDR")
+	if err := api.ExplicitSocketMissing(addr); err != nil {
+		return nil, 0, err
+	}
 	if addr == "" {
 		addr = api.ClientSocket()
 	}
