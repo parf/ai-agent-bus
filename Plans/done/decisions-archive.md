@@ -127,6 +127,7 @@ History only; these rows are never a current contract. See [current decisions](.
 
 | Decision topic | Substance | Why |
 |---|---|---|
+| RD143 The db agent is installed from a checkout, never shipped in the release archive; drivers come from the packaging host or pip (settled Q209) | [db guide at the time](https://github.com/parf/ai-agent-bus/blob/e681fc144/src/agents/db/guide.md#installing-it) | Owner, 2026-10-29: bundling native psycopg libraries needs a reproducible, license-checked build, and a checkout install kept the release small. Replaced by RD232 on 2026-12-05: db ships in the release archive |
 | RD142 Every successful `#fetch` answer starts with the fixed untrusted-content warning line and a blank line (Q208) | [Original Fetch result](../R1.0-Release/done/fetch.md#result) | Manager, 2026-10-28, under the owner's batch hand-off ("do everything yourself"); follows the owner's mail choice in RD136, since AI sessions read fetched pages. RD192 retains the plain get line and moves the warning inside metadata get and curl JSON on 2026-12-02 |
 | RD132 `#qdrant` passes the whole API with no finer grant than the ACL | [R.4](../R1.0-Release/rag/TODO.md#steps) | 2026-10-28 owner choice, replaced the same day by RD133: the same pass-through, gated by `read`, `write` and `admin` roles |
 | RD130 Qdrant runs setup-managed with host networking bound to loopback | [R.3 history](../R1.0-Release/rag/TODO.md#steps) | 2026-10-28 owner choice, replaced the same day by RD131: Qdrant is plain podman anywhere, outside the bus |

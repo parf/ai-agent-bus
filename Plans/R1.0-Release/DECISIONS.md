@@ -208,8 +208,7 @@
 
 Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical rows are consolidated by their owning decision topic; original dates were not recorded consistently. An indexed target may still be pending implementation. The linked substance wins.
 
-- ✅ RD143 The db agent is installed from a checkout, never shipped in the release archive; drivers come from the packaging host or pip ([db § installing it](../../src/agents/db/guide.md#installing-it); owner, 2026-10-29; settles Q209)
-  - Why: owner, 2026-10-29 ("do it all yourself"), the recommended option: bundling native psycopg libraries needs a reproducible, license-checked build; a checkout install keeps the release small
+- ✅ RD232 The db agent ships in the release archive with its pinned drivers, their licenses and a NOTICE, and installs, enables and bumps like every bundled agent ([database proxy](../../docs/agents/db.md#what-it-does); owner, 2026-12-05: "db should be our usual agent; bundled"; replaces RD143, now in the [decision archive](../done/decisions-archive.md#bundled-agents))
 - ✅ RD144 `#fetch` gets a `curl` method with caller-supplied HTTP method, headers and body, and returns status, headers and raw body ([fetch calls](../../docs/agents/fetch.md#use-examples), owner, 2026-10-29). №RD192 sets the response framing.
 - ✅ RD145 A `#fetch` instance may carry an allowlist of sites/URLs with `*`; an exact host entry, without `*`, may reach a private address or another port, while `*` entries and the default stay public-only ([fetch configuration](../../docs/agents/fetch.md#configuration); owner, 2026-10-29)
 - ✅ RD146 `#imap` shows read/unread from the server; `read` marks a mail read unless told not to; `mark` sets or clears it; the read flag is its only server write ([B.24](TODO.md#bundled-agents); owner, 2026-10-29)
