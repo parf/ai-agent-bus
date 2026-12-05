@@ -158,7 +158,11 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	own := filepath.Join(dir, fmt.Sprintf("tmux-%x.sock", name))
 	ctx, cancel := context.WithCancel(ctx)
 	connection := tmuxSession{program: opts.TmuxPath, socket: own, work: opts.WorkDir}
-	argv := append([]string{"new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.TmuxSession, "-c", opts.WorkDir},
+	// A launcher that exits leaves its pane, and what it last said, to be
+	// seen: remain-on-exit is set in the same command list, before tmux
+	// can reap the launcher.
+	argv := append([]string{"set-option", "-g", "remain-on-exit", "on", ";",
+		"new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.TmuxSession, "-c", opts.WorkDir},
 		launcherCommand(opts)...)
 	out, err := connection.runEnv(start, launcherEnv(opts), argv...)
 	if err != nil {
@@ -196,7 +200,22 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	}
 	process := &Process{done: make(chan struct{}), cancel: cancel, socket: own}
 	go func() {
-		connection.wait(ctx)
+		// A launcher that exited on its own is kept on its server, which
+		// the record still names, for the person to see; Close ends it.
+		if connection.wait(ctx) && ctx.Err() == nil {
+			process.kept = func() error {
+				err := connection.closeServer()
+				if err == nil {
+					if target, rerr := os.Readlink(opts.TmuxSocket); rerr == nil && target == own {
+						_ = os.Remove(opts.TmuxSocket)
+					}
+					_ = os.Remove(own)
+				}
+				return err
+			}
+			process.finish(nil)
+			return
+		}
 		err := connection.closeServer()
 		// A server that did not stop keeps its socket and the record naming
 		// it, so a later start refuses it and Reset retires it. Otherwise only

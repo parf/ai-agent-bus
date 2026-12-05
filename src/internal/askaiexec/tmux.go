@@ -40,19 +40,24 @@ func (s tmuxSession) runEnv(ctx context.Context, env []string, args ...string) (
 	return cmd.CombinedOutput()
 }
 
-func (s tmuxSession) wait(ctx context.Context) {
+// wait returns when the session ends: true when its launcher exited and
+// left its pane (remain-on-exit), false when the session itself is gone.
+func (s tmuxSession) wait(ctx context.Context) bool {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-tick.C:
 			check, cancel := context.WithTimeout(ctx, time.Second)
-			_, err := s.run(check, "has-session", "-t", s.id)
+			out, err := s.run(check, "display-message", "-p", "-t", s.id, "#{pane_dead}")
 			cancel()
 			if err != nil {
-				return
+				return false
+			}
+			if strings.TrimSpace(string(out)) == "1" {
+				return true
 			}
 		}
 	}

@@ -513,3 +513,39 @@ func testScratch(t *testing.T) string {
 	})
 	return dir
 }
+
+// A launcher that exits on its own leaves its pane, and what it said, on its
+// server, which the record still names; Close ends that server.
+func TestLauncherThatExitsKeepsItsPaneUntilClosed(t *testing.T) {
+	tmux := launcherTmux(t)
+	opts, run := sleepingLauncher(t, tmux)
+	if err := os.WriteFile(opts.Command[0], []byte("#!/bin/sh\necho 'Ask AI fixture: trust this folder?'\nexit 3\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	opts.TmuxSession = "#claude/ask-ai-pat@parf.us"
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	process, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-process.Done():
+	case <-ctx.Done():
+		t.Fatal("the exited launcher's session never said it ended")
+	}
+	own := process.Socket()
+	if target, err := os.Readlink(filepath.Join(run, "tmux.sock")); err != nil || target != own {
+		t.Fatalf("the record no longer names the kept server: %q %v", target, err)
+	}
+	out, err := exec.Command(tmux, "-f", "/dev/null", "-S", own, "capture-pane", "-p", "-J", "-S", "-", "-t", "=#claude/ask-ai-pat@parf.us:").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "Ask AI fixture: trust this folder?") {
+		t.Fatalf("the exited launcher's pane was not kept: %v %s", err, out)
+	}
+	if err := process.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if exec.Command(tmux, "-f", "/dev/null", "-S", own, "has-session").Run() == nil {
+		t.Fatal("Close left the kept server running")
+	}
+}
