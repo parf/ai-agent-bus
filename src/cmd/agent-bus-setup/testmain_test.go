@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -34,6 +35,24 @@ func TestMain(m *testing.M) {
 	// The faces ask the real lsof by its absolute path; a face test sets its
 	// own answer.
 	darwinPortHeld = func(int) (bool, error) { return false, errors.New("a test reached the host's lsof") }
+	// Terminal tools bypass toolDirs too. Model a Mac with no terminal tools
+	// so a missing fixture fails here on Linux as well as on macOS.
+	darwinUserTerminalOps = func() terminalOps {
+		return terminalOps{
+			goos: "darwin",
+			lookPath: func(string) (string, error) {
+				return "", os.ErrNotExist
+			},
+			applications: empty,
+			warnings:     os.Stderr,
+			fetch: func(_ context.Context, url, _ string) error {
+				panic("unexpected terminal-tool fetch in setup test: " + url + "; install a fake terminalOps")
+			},
+			run: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+				panic("unexpected terminal-tool command in setup test: " + name + "; install a fake terminalOps")
+			},
+		}
+	}
 	code := m.Run()
 	_ = os.RemoveAll(empty)
 	os.Exit(code)
