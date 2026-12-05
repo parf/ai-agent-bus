@@ -86,6 +86,10 @@ for arch in $archs; do
 		--with-terminfo-dirs=/usr/share/terminfo >"$build/ncurses.log" 2>&1 &&
 		make -j"$jobs" >>"$build/ncurses.log" 2>&1 && make install >>"$build/ncurses.log" 2>&1) ||
 		die "ncurses ($arch) failed; see $build/ncurses.log"
+	# tmux's configure appends -lncurses beside the tinfow it found; point
+	# that name at our static ncursesw, so the SDK's libncurses dylib is
+	# never linked.
+	ln -sf libncursesw.a "$prefix/lib/libncurses.a"
 
 	unpack "tmux-$TMUX_VERSION.tar.gz" "$build/tmux"
 	# macOS configure demands a choice for utf8proc and jemalloc: neither,
@@ -104,9 +108,22 @@ lipo -create "${slices[@]}" -output "$output"
 strip -S "$output"
 chmod 0755 "$output"
 
-# Proof: only libSystem is dynamic, in every slice.
-libs=$(otool -L -arch all "$output" | awk '$NF !~ /:$/ { print $1 }' | sort -u)
-[ "$libs" = /usr/lib/libSystem.B.dylib ] || die "$output links more than libSystem: $libs"
+# Proof: no third-party library is dynamic, in any slice. Only libSystem and
+# libresolv (base64), both part of every macOS, may be linked.
+allowed_libs="/usr/lib/libSystem.B.dylib /usr/lib/libresolv.9.dylib"
+check_linkage() { # otool -L output on stdin; names each library outside the allowlist
+	local lib bad=
+	while read -r lib; do
+		case " $allowed_libs " in
+		*" $lib "*) ;;
+		*) bad="$bad $lib" ;;
+		esac
+	done < <(awk '$NF !~ /:$/ { print $1 }' | sort -u)
+	[ -z "$bad" ] || { echo "links outside the allowlist:$bad"; return 1; }
+}
+linkage=$(otool -L -arch all "$output") || die "otool -L $output failed"
+grep -q '/usr/lib/libSystem.B.dylib' <<<"$linkage" || die "$output does not link libSystem"
+problem=$(check_linkage <<<"$linkage") || die "$output $problem"
 for arch in $archs; do
 	lipo "$output" -verify_arch "$arch" || die "$output has no $arch slice"
 done
