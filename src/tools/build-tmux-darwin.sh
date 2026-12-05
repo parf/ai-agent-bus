@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the tmux that macOS releases carry in tools/tmux: one universal
 # (arm64 + x86_64) binary with libevent and ncurses linked statically, so it
-# needs only libSystem. Runs on a Mac with Xcode's command line tools; no
+# needs only macOS's own libSystem and libresolv. Runs on a Mac with Xcode's command line tools; no
 # Homebrew, no sudo. Everything stays under WORK.
 #
 #   src/tools/build-tmux-darwin.sh WORK OUTPUT

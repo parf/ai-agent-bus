@@ -66,7 +66,7 @@ jobs:
   darwin-tmux:
     # The static universal tmux the macOS full archives carry in tools/tmux.
     # It needs a Mac: Xcode's clang, lipo and otool. The script pins and
-    # checks every source tarball and refuses any library beyond libSystem.
+    # checks every source tarball and refuses any dylib but libSystem and libresolv.
     runs-on: macos-14
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
