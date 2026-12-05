@@ -9,7 +9,7 @@
   - Acceptance: run as a non-admin user, setup completes and `find / -newer <stamp> -user root` lists nothing it wrote
   - Mutant: point one path at `/usr/local` and the check must fail
 - ⏳ UI.2 Per-user service
-  - Builds: a LaunchAgent, on-demand fallback
+  - Builds: a LaunchAgent; the explicit `setup --user-install start` fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
 - ⏳ UI.3 Bundled tools
   - Builds: our static tmux build in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
