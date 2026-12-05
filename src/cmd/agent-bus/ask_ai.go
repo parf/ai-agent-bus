@@ -67,8 +67,16 @@ func askAICLI(args []string) error {
 		return err
 	}
 	terminal.session = askai.SessionName(account.Username, askai.RealmOf(name))
-	if err := openAskAI(ctx, person, name, wait); err != nil {
-		return err
+	// A live session, whatever state the runner has it in, is attached as it
+	// is; only none at all is started, through the runner's zero-prompt path.
+	if !terminal.live(account.HomeDir) {
+		if err := openAskAI(ctx, person, name, wait); err != nil {
+			// A start that failed but left its session shows it: attach and see why.
+			if !terminal.live(account.HomeDir) {
+				return errors.New(cliWords(err.Error()))
+			}
+			fmt.Fprintln(os.Stderr, cliWords(err.Error()))
+		}
 	}
 	attach, err := terminal.attach()
 	if err != nil {
@@ -98,6 +106,31 @@ func (t askAITerminal) attach() ([]string, error) {
 		return nil, errors.New("the Ask AI session has no tmux server to attach to")
 	}
 	return []string{"-f", "/dev/null", "-S", socket, "attach-session", "-t", askai.TmuxTarget(t.session)}, nil
+}
+
+// live reports whether the recorded server holds the person's session.
+func (t askAITerminal) live(home string) bool {
+	socket, err := askai.RecordedSocket(t.socket)
+	if err != nil || socket == "" {
+		return false
+	}
+	cmd := exec.Command(t.tmux, "-f", "/dev/null", "-S", socket, "has-session", "-t", askai.TmuxTarget(t.session))
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home}
+	return cmd.Run() == nil
+}
+
+// cliWords puts the runner's panel wording in terms of this command: the
+// panel's Start again is, here, running agent-bus cli again.
+func cliWords(message string) string {
+	return strings.NewReplacer(
+		"then select Start or Start again in the Ask AI panel", "then run agent-bus cli again",
+		"select Start or Start again in the Ask AI panel", "run agent-bus cli again",
+		"Select Start or Start again in the Ask AI panel", "Run agent-bus cli again",
+		"then select Start again", "then run agent-bus cli again",
+		"Select Start again", "Run agent-bus cli again",
+		"select Start again", "run agent-bus cli again",
+		"Start again ends it", "agent-bus cli attaches to it",
+	).Replace(message)
 }
 
 func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
