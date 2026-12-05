@@ -345,16 +345,18 @@ export function userStateSocketDir(env: NodeJS.ProcessEnv, platform: NodeJS.Plat
   return base?.startsWith("/") ? join(base, "agent-bus") : undefined;
 }
 
-/** Whether this program runs from a user install: its script, links
- *  resolved, lies under ~/.local/lib/agent-bus. */
-export function runningFromUserInstall(env: NodeJS.ProcessEnv = process.env, script = process.argv[1] ?? ""): boolean {
+/** Whether this program runs from a user install: its script or, compiled,
+ *  its executable, links resolved, lies under ~/.local/lib/agent-bus. */
+export function runningFromUserInstall(env: NodeJS.ProcessEnv = process.env, programs = [process.argv[1] ?? "", process.execPath]): boolean {
   const home = env.HOME ?? process.env.HOME;
-  if (!home || !script) return false;
-  let path = script;
-  try { path = realpathSync(script); } catch { /* keep the given path */ }
+  if (!home) return false;
   const roots = [join(home, ".local/lib/agent-bus") + "/"];
   try { roots.push(join(realpathSync(home), ".local/lib/agent-bus") + "/"); } catch { /* no resolved home */ }
-  return roots.some(root => path.startsWith(root));
+  return programs.filter(Boolean).some(program => {
+    let path = program;
+    try { path = realpathSync(program); } catch { /* keep the given path */ }
+    return roots.some(root => path.startsWith(root));
+  });
 }
 
 // The Go CLI's discovery (docs/02-access.md#local-socket): the login's
