@@ -20,7 +20,7 @@
 - ⏳ UI.3 Bundled tools
   - Builds: our static tmux build in the release archives; kitty from its pinned, verified `.dmg`; prefer tools already on `PATH`
   - Built (T-89): `src/tools/build-tmux-darwin.sh`, the `darwin-tmux` release job (not yet run), `tools/tmux` in macOS full archives, notices, and `resolveTerminalTools` in setup with fake-driven tests
-  - Native build (W1C on the owner's Mac, 2026-12-04, the script as in `0ff5a5893`): universal x86_64+arm64, `otool -L` lists only libSystem and libresolv, `tmux -V` is 3.8, a session on a private socket starts and stops; earlier runs found tmux's macOS configure choices (utf8proc, jemalloc) and an unused SDK libncurses, all fixed in the script
+  - Native build (W1C on the owner's Mac, 2026-12-04, the script as in `bbf368755`): universal x86_64+arm64, `otool -L` lists only libSystem and libresolv, `tmux -V` is 3.8, a session on a private socket starts and stops; earlier runs found tmux's macOS configure choices (utf8proc, jemalloc) and an unused SDK libncurses, all fixed in the script
   - Open: the release job's first run; the hook wired by UI.1; the acceptance on a Mac with no Homebrew
   - Acceptance: on a Mac with no Homebrew, team windows start in kitty and tmux with no admin prompt
 - ⏳ UI.4 Gatekeeper
