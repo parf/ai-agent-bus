@@ -121,17 +121,21 @@ func darwinRefusesFlags(fs *flag.FlagSet) error {
 	return nil
 }
 
-// launchdJob is the daemon's job: as its account, never root, kept alive,
-// with a umask that keeps what it writes its own.
-func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
+func (l darwinLayout) daemonArgs(exe, addr, owner, tlsDir string) []string {
 	args := []string{exe, "--addr", addr, "--socket", filepath.Join(l.run, "bus.sock"),
 		"--db", filepath.Join(l.home, "agent-bus.db"), "--log-dir", filepath.Join(l.home, "logs"), "--owner", owner}
 	if tlsDir != "" {
 		args = append(args, "--tls-dir", tlsDir)
 	}
-	if l.login != "" && l.login != l.account {
+	if l.login != "" && (l.self || l.login != l.account) {
 		args = append(args, "--user", l.login+"="+owner)
 	}
+	return args
+}
+
+// launchdJob keeps the daemon alive with a umask that keeps its files private.
+func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
+	args := l.daemonArgs(exe, addr, owner, tlsDir)
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -147,9 +151,10 @@ func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 		fmt.Fprintf(&b, "\t\t<string>%s</string>\n", html.EscapeString(a))
 	}
 	b.WriteString("\t</array>\n")
-	// The account, never root and never whoever ran setup.
-	str("UserName", l.account)
-	str("GroupName", l.account)
+	if !l.self {
+		str("UserName", l.account)
+		str("GroupName", l.account)
+	}
 	str("WorkingDirectory", l.home)
 	str("StandardErrorPath", filepath.Join(l.home, "logs", "stderr.log"))
 	fmt.Fprintf(&b, "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>HOME</key>\n\t\t<string>%s</string>\n\t</dict>\n", html.EscapeString(l.home))

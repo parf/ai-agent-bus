@@ -136,13 +136,13 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	if err := display.ParseFlags(fs, os.Args[1:]); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
-	}
 	// User mode is dispatched before any system verb: nothing it is given
 	// may reach the root install, its upgrade or its recovery.
 	if *userInstall {
 		return userInstallCommand(userInstallGOOS, fs, *owner, *dry)
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
 	}
 	if tlsC.mode != "" && (*upgrade || *recover) {
 		return fmt.Errorf("--tls is set by setup; --upgrade keeps the node's TLS as it is")

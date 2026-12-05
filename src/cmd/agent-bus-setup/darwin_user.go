@@ -114,6 +114,8 @@ type darwinUserOps struct {
 	home, login string
 	uid, euid   int
 	bundleDir   string // the unpacked release setup runs from
+	addr, key   string
+	service     darwinUserServiceOps
 	// terminalTools is UI.3's hook (team 2): tmux and kitty for the login.
 	// Nil skips it.
 	terminalTools func(ctx context.Context, home, binDir, releaseDir string) (tmux, kitty string, err error)
@@ -124,11 +126,20 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 	if ops.euid == 0 {
 		return errors.New("--user-install installs for the login that runs it; run it without sudo")
 	}
+	addr, err := darwinUserAddress(ops.addr)
+	if err != nil {
+		return err
+	}
+	key, err := readDarwinUserKey(ops.home, ops.key, uint32(ops.uid))
+	if err != nil {
+		return err
+	}
 	steps := []string{
 		"install the complete release under " + l.releasePaths().root + ", its commands in " + l.releasePaths().bin,
 		"make " + l.home + " yours, 0700: the database and its logs",
 		"make " + l.run + " yours, 0700: the bus sockets",
 		fmt.Sprintf("initialize the database %s, owned by %s", filepath.Join(l.home, "agent-bus.db"), me),
+		"write " + l.plist + " and start the daemon at " + addr + " when the desktop domain is available",
 	}
 	if dry {
 		for _, s := range steps {
@@ -137,6 +148,15 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		return nil
 	}
 	bundle, err := checkBundle(ops.bundleDir)
+	if err != nil {
+		return err
+	}
+	lock, err := l.lockUserDaemon(true)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	alreadyServing, err := l.checkUserInstallPort(ops.service, addr, me)
 	if err != nil {
 		return err
 	}
@@ -150,10 +170,10 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		}
 	}
 	db := filepath.Join(l.home, "agent-bus.db")
+	if err := l.checkUserDaemonPaths(); err != nil {
+		return err
+	}
 	if info, err := os.Lstat(db); errors.Is(err, os.ErrNotExist) {
-		if err := l.checkParents(db); err != nil {
-			return err
-		}
 		if err := darwinCommand(nil, filepath.Join(current, "agent-busd"), "--owner", me.String(), "--db", db, "--init"); err != nil {
 			return err
 		}
@@ -166,6 +186,9 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		if _, _, err := ops.terminalTools(context.Background(), ops.home, l.releasePaths().bin, current); err != nil {
 			return err
 		}
+	}
+	if err := l.installUserDaemon(ops.service, current, addr, me, key, alreadyServing, ops.uid); err != nil {
+		return err
 	}
 	fmt.Printf("agent-bus is installed in %s for %s; its data is in %s\n", l.releasePaths().root, ops.login, l.home)
 	return nil
@@ -201,11 +224,26 @@ var userInstallCommand = func(goos string, fs *flag.FlagSet, owner string, dry b
 
 // darwinUserCommand runs user mode for the login running setup.
 func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
+	start := fs.NArg() == 1 && fs.Arg(0) == "start"
+	if fs.NArg() != 0 && !start {
+		return fmt.Errorf("--user-install takes only the start verb, not %v", fs.Args())
+	}
 	var contrary []string
+	var addr, key string
 	later := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "user-install", "owner", "dry-run":
+		case "user-install":
+		case "owner", "dry-run", "addr", "key":
+			if start {
+				contrary = append(contrary, "--"+f.Name)
+			}
+			if f.Name == "addr" {
+				addr = f.Value.String()
+			}
+			if f.Name == "key" {
+				key = f.Value.String()
+			}
 		case "upgrade", "recover":
 			later = true
 		default:
@@ -216,21 +254,16 @@ func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 		return errors.New("--user-install cannot upgrade or recover yet: a user install's upgrade and recovery come in a later release")
 	}
 	if len(contrary) != 0 {
-		return fmt.Errorf("--user-install takes only --owner and --dry-run, not %s", strings.Join(contrary, ", "))
-	}
-	me, err := protocol.ParseName(owner)
-	if err != nil {
-		return err
+		if start {
+			return fmt.Errorf("--user-install start uses the installed job, not %s", strings.Join(contrary, ", "))
+		}
+		return fmt.Errorf("--user-install takes only --owner, --addr, --key and --dry-run, not %s", strings.Join(contrary, ", "))
 	}
 	u, err := user.Current()
 	if err != nil {
 		return err
 	}
 	uid, err := strconv.Atoi(u.Uid)
-	if err != nil {
-		return err
-	}
-	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
@@ -241,9 +274,24 @@ func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 	if err := l.checkSocketPaths(); err != nil {
 		return err
 	}
+	service := hostDarwinUserService()
+	if start {
+		if os.Geteuid() == 0 {
+			return errors.New("--user-install start runs for the login that invokes it; run it without sudo")
+		}
+		return l.startUserDaemon(service, uid)
+	}
+	me, err := protocol.ParseName(owner)
+	if err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	return darwinUserSetup(l, darwinUserOps{
 		home: filepath.Clean(u.HomeDir), login: u.Username, uid: uid, euid: os.Geteuid(),
-		bundleDir: filepath.Dir(self), terminalTools: darwinUserTerminalTools,
+		bundleDir: filepath.Dir(self), addr: addr, key: key, service: service, terminalTools: darwinUserTerminalTools,
 	}, me, dry)
 }
 

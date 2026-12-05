@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -89,7 +90,12 @@ func alice(t *testing.T) protocol.Name {
 func runUserInstall(t *testing.T, l darwinLayout, home string, hook func(context.Context, string, string, string) (string, string, error)) error {
 	t.Helper()
 	bundle := fixtureBundle(t, "user")
-	return darwinUserSetup(l, darwinUserOps{home: home, login: "alice", uid: 501, euid: 501, bundleDir: bundle, terminalTools: hook},
+	service := darwinUserServiceOps{
+		launchd: func(context.Context, ...string) error { return errLaunchdNoDomain },
+		port:    func(string) error { return nil },
+		out:     io.Discard,
+	}
+	return darwinUserSetup(l, darwinUserOps{home: home, login: "alice", uid: 501, euid: 501, bundleDir: bundle, terminalTools: hook, service: service},
 		alice(t), false)
 }
 
@@ -278,15 +284,31 @@ func TestUserInstallIsDispatchedBeforeTheSystemVerbs(t *testing.T) {
 func TestUserInstallTakesOnlyItsOwnFlags(t *testing.T) {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.Bool("user-install", false, "")
-	fs.String("addr", "", "")
-	if err := fs.Parse([]string{"--user-install", "--addr", "0.0.0.0:1"}); err != nil {
+	fs.String("tls", "", "")
+	if err := fs.Parse([]string{"--user-install", "--tls", "self-signed"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := darwinUserCommand(fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "not --addr") {
-		t.Fatalf("--user-install --addr: %v", err)
+	if err := darwinUserCommand(fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "not --tls") {
+		t.Fatalf("--user-install --tls: %v", err)
 	}
 	if err := userInstallCommand("linux", fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "macOS") {
 		t.Fatalf("--user-install on linux: %v", err)
+	}
+}
+
+func TestUserInstallStartIsPositionalOnlyInUserMode(t *testing.T) {
+	saved := userInstallCommand
+	t.Cleanup(func() { userInstallCommand = saved })
+	var args []string
+	userInstallCommand = func(_ string, fs *flag.FlagSet, _ string, _ bool) error {
+		args = slices.Clone(fs.Args())
+		return nil
+	}
+	if err := runSetupArgs(t, "start"); err == nil || !strings.Contains(err.Error(), "unexpected positional arguments") || args != nil {
+		t.Fatalf("start without --user-install = %v, user dispatch %v", err, args)
+	}
+	if err := runSetupArgs(t, "--user-install", "start"); err != nil || !slices.Equal(args, []string{"start"}) {
+		t.Fatalf("user start = %v, user dispatch %v", err, args)
 	}
 }
 

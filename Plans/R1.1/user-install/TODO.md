@@ -9,7 +9,7 @@
   - Acceptance: run as a non-admin user, setup completes and `find / -newer <stamp> -user root` lists nothing it wrote
   - Mutant: point one path at `/usr/local` and the check must fail
   - Plan: [implementation](IMPLEMENTATION.md#approach)
-- ⏳ UI.2 Per-user service
+- 🟡 UI.2 Per-user service — fake launchd and detached start checked off-Mac
   - Builds: a LaunchAgent; the explicit `setup --user-install start` fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
 - ⏳ UI.2b Runner and faces as the user
