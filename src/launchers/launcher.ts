@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Codex } from "../mcp/codex.ts";
@@ -409,7 +409,7 @@ ${COPYRIGHT}`);
     const password = authentication.token;
     serverArgs.push(...authentication.args);
     tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = password;
-    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken));
+    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken), ...codexTrustArgs(!!askAI, cwd));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -512,7 +512,7 @@ ${COPYRIGHT}`);
     const enforced = ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'];
     const userArgs = [...runtimeArgs];
     resumedArgs = () => ["--remote", remote!, "--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN", "-C", cwd, ...(codex!.thread ? ["resume", session.id] : enforced), ...userArgs];
-    runtimeArgs = ["--remote", remote!, "--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN", "-C", cwd, ...(thread ? ["resume", thread.id] : enforced), ...runtimeArgs];
+    runtimeArgs = ["--remote", remote!, "--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN", "-C", cwd, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(!!askAI, cwd)]), ...runtimeArgs];
   } else if (opencode) {
     bindSession(session.id);
     // `--server` connects the TUI where the launcher already is; the directory

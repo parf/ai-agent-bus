@@ -153,7 +153,8 @@ export function askAIClaudeDenied(): string[] {
 
 /** Claude's Ask AI permissions as a settings file: the person's own auto mode, with the flags' allow and deny lists. */
 export function askAIClaudeSettings(): string {
-  return JSON.stringify({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() } }, null, 2) + "\n";
+  // skipAutoPermissionPrompt answers auto mode's first-use question: auto is the mode Ask AI already runs in.
+  return JSON.stringify({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() }, skipAutoPermissionPrompt: true }, null, 2) + "\n";
 }
 
 /**
@@ -231,6 +232,15 @@ export function codexAdminArgs(admin: boolean): string[] {
   if (!admin) return [];
   return ["-c", `mcp_servers.${ASK_AI_ADMIN_SERVER}={url=${JSON.stringify(ASK_AI_ADMIN_URL)},bearer_token_env_var="${ASK_AI_ADMIN_TOKEN_ENV}",enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`,
     "-c", `shell_environment_policy.set.${ASK_AI_ADMIN_TOKEN_ENV}=""`];
+}
+
+/**
+ * Codex's trust in Ask AI's own working directory, per run: its documented
+ * config override, so the person's config.toml is never edited and nothing
+ * wider than that one directory is trusted. Only for an Ask AI start.
+ */
+export function codexTrustArgs(askAI: boolean, cwd: string): string[] {
+  return askAI ? ["-c", `projects.${JSON.stringify(cwd)}.trust_level="trusted"`] : [];
 }
 
 /**

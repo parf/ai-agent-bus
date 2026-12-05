@@ -6,7 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
+import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools } from "./ask-ai.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
@@ -844,7 +844,7 @@ test("Ask AI denies only --addr in either spelling and the client tools a sessio
 });
 
 test("Ask AI's settings file carries the person's auto mode and exactly the flags' rules, written privately and whole", () => {
-  expect(JSON.parse(askAIClaudeSettings())).toEqual({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() } });
+  expect(JSON.parse(askAIClaudeSettings())).toEqual({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() }, skipAutoPermissionPrompt: true });
   const dir = mkdtempSync(join(scratch, "settings-"));
   try {
     const file = writeAskAISettings(join(dir, "state"));
@@ -1140,4 +1140,16 @@ test("an Ask AI Codex or OpenCode session gets the client face as the person ins
   expect(launcher.match(/opencodeFaceServers\([^)]*\)/g)).toEqual(["opencodeFaceServers(!!askAI, faceCommand, envFile, askClient)"]);
   expect(launcher).not.toContain("mcp_servers.agent-bus");
   expect(launcher).not.toContain('"agent-bus": {');
+});
+
+test("Ask AI trusts its own working directory in Codex per run, and only in an Ask AI start", () => {
+  expect(codexTrustArgs(true, "/Users/a/.local/state/agent-bus-ask-ai/work")).toEqual(["-c", 'projects."/Users/a/.local/state/agent-bus-ask-ai/work".trust_level="trusted"']);
+  expect(codexTrustArgs(false, "/Users/a")).toEqual([]);
+});
+
+test("Ask AI's Claude settings answer auto mode's first-use question and change no permission", () => {
+  const settings = JSON.parse(askAIClaudeSettings());
+  expect(settings.skipAutoPermissionPrompt).toBe(true);
+  expect(settings.permissions.defaultMode).toBe("auto");
+  expect(Object.keys(settings).sort()).toEqual(["permissions", "skipAutoPermissionPrompt"]);
 });
