@@ -1,6 +1,6 @@
 # User install: TODO
 
-📌 **TL;DR:** Six slices, macOS and Linux together. The release gate is one real non-admin Mac account that installs, runs, upgrades, recovers and uninstalls from a release archive with no password prompt anywhere.
+📌 **TL;DR:** Six slices, macOS only. The release gate is one real non-admin Mac account that installs, runs, upgrades, recovers and uninstalls from a release archive with no password prompt anywhere.
 
 ## Slices
 
@@ -9,7 +9,7 @@
   - Acceptance: run as a non-admin user, setup completes and `find / -newer <stamp> -user root` lists nothing it wrote
   - Mutant: point one path at `/usr/local` and the check must fail
 - ⏳ UI.2 Per-user service
-  - Builds: LaunchAgent (macOS), `systemd --user` unit (Linux), on-demand fallback
+  - Builds: a LaunchAgent, on-demand fallback
   - Acceptance: after login the daemon is up; `agent-bus status` answers; no service file exists outside `~`
 - ⏳ UI.3 Bundled tools
   - Builds: static tmux in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
@@ -23,4 +23,4 @@
   - Acceptance: upgrade to the next release, a forced failure rolls back to the previous `current`, uninstall leaves no service and no links
 - ⏳ UI.6 Acceptance on a real non-admin account
   - Depends: UI.1–UI.5
-  - Acceptance: a fresh standard (non-admin) Mac account and a Linux account without `sudo` each pass install, run, Ask AI, upgrade, recover and uninstall; no password prompt is seen
+  - Acceptance: a fresh standard (non-admin) Mac account passes install, run, Ask AI, upgrade, recover and uninstall; no password prompt is seen
