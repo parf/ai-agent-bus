@@ -9,7 +9,8 @@
 
 - ✅ **Post and reply:** the AI sends a message to a channel or into a thread and gets the message's link back.
 - ✅ **Read a channel or a thread:** recent messages, oldest first.
-- ✅ **Forward alerts:** matching messages from a channel go to an AI session, optionally from chosen authors only.
+- ✅ **Forward alerts:** send matching channel messages to an AI session. Filter by author, @mention or who started the thread.
+- ✅ **Catch up after a disconnect:** recover recent messages from subscribed channels within the [catch-up limits](#catching-up-after-a-disconnect).
 - ✅ **Talk to a session from Slack:** a DM, a mention of the bot, or a reply in a session's thread reaches that AI session; the answer comes back in the same thread.
 - ✅ **Look up people and channels:** names, ids and channel details.
 - ✅ **Control:** only listed people pick sessions with tags; one channel can be opened to everyone for that channel's session only.
@@ -59,8 +60,10 @@ agent-bus help '#slack@node.example'
 
 - `read` also accepts JSON, `{"method":"read","channel":"#alerts","limit":10}`, and then answers in JSON.
 - To select authors, put `from=@ann,U012AB3CDE4` before the filter; a bot is named by its bot id or @name. Names are checked before saving.
-- `mentions=<names>` forwards a message that @mentions one of those users or bots; `thread-reply=<names>` forwards a reply whose thread parent one of them posted. Either is combined with `from=` and the filter, and a name is checked and resolved at `sub add` like `from=`; a bot resolves to both its user id and bot id. An edited message, and a user-group (`<!subteam^…>`) mention, do not count. Every forwarded copy carries a `permalink`.
-- `thread-reply` works from live events and the [catch-up](#catching-up-after-a-disconnect); nothing polls history on a timer. The agent knows a parent from the event, or from the root messages it has already seen (remembered about a week), or from a single lookup the first time it meets an unseen thread; a lookup that fails is retried no sooner than ten minutes, so those replies are not forwarded meanwhile. The parent memory holds 2,000 threads, failed lookups included, so many failing threads can push out known parents.
+- `mentions=<names>` matches a message that @mentions any listed user or bot. `thread-reply=<names>` matches a reply in a thread started by any listed user or bot. Names are checked when you add the subscription. Bots resolve to both their user ID and bot ID.
+- When both selectors are set, either can match. `from=` still checks the current message's author, and the text filter still applies. A message that matches both selectors produces one copy per subscription. Edits and user-group mentions do not count.
+- A forwarded copy includes a `permalink` when the workspace URL is known. On a reply, the link opens the message in its thread.
+- Slack gives the parent author in some events. Otherwise the agent uses a root it remembers or makes one lookup for an unknown thread. A failed lookup cannot match `thread-reply=`. The agent remembers known parents for up to seven days and failed lookups for up to ten minutes, with 2,000 entries shared between them.
 - An AI's posted question ends with its tag, such as `#b`. Your reply in that thread reaches the session only if your user id is listed; the answer comes back into the same thread.
 - `refused` is for the owner and maintainers only.
 
@@ -212,7 +215,7 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 | “we do not know you” | Owner adds your Slack user id to `users`; the notice comes at most once an hour |
 | “not understood” | Use a known tag, reply in the session's thread, or set a route |
 | Missing channel messages | Invite the bot; check scopes and event subscriptions |
-| `catch-up: <channel>: stopped at …` in the log | A catch-up hit a cap or a failed read; the messages past that point were not forwarded. See [catching up](#catching-up-after-a-disconnect) |
+| `catch-up: <channel>: stopped at …` in the log | The pass hit a cap, a failed read or a delivery failure and may have missed messages. See [catching up](#catching-up-after-a-disconnect) |
 | Only some events arrive | Give this agent its own app connection; another client on the same app token may receive the other events |
 | `starting: loading …` as its status | It is reading a large workspace's users and channels; wait. Messages you send meanwhile are kept and answered when it is ready |
 | `starting: waiting for Slack …` or `not ready: Slack has not said who the agent is yet` as its status | Slack's identity check is failing or slow (token, scopes or Slack itself); the agent keeps asking and takes events once it answers. An event it still could not place is logged as `warning` with its channel and time |
@@ -223,7 +226,7 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 
 ### Catching up after a disconnect
 
-When the agent starts and each time its live connection to Slack opens again, it reads what each subscribed channel received while it was away and forwards it through the same filters, once. No timer reads history.
+At startup and on each reconnect, the agent reads recent messages from subscribed channels and applies the same subscription filters as it does to live events. It saves each channel's place after delivery.
 
 | Rule | |
 |---|---|
@@ -231,7 +234,7 @@ When the agent starts and each time its live connection to Slack opens again, it
 | First start | Marks each subscribed channel from now; nothing older is forwarded |
 | Threads | Replies in the window under a root it saw a reply-watched author post, or under a root in the window; at most 20 threads a channel |
 | Caps | 200 messages and 100 replies a thread, per channel and pass |
-| Gaps | A cap, a failed or rate-limited read, or a failed delivery stops that channel's pass; it is logged as `catch-up: <channel>: stopped at …`, and what lay beyond is not forwarded |
+| Gaps | A cap or a failed or rate-limited read can leave part of the history unread. A failed delivery stops that channel's pass. The log records one gap per affected channel and pass |
 | Duplicates | A message already forwarded live is not forwarded again. A crash between forwarding and saving the mark can forward one message twice |
 | Order | Oldest first within a pass; not kept against live messages that arrive during it |
 | Own posts | Every post in the bot's identity is skipped, including ones another client made with the same token |

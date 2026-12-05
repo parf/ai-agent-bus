@@ -52,6 +52,7 @@ agent-bus help '#telegram/ann@node.example'
 <summary>Read formats and subscriptions</summary>
 
 - `read` also accepts JSON: `{"method":"read","channel":"#dev","limit":5}`.
+- Filter subscriptions by message text. The text command names and refuses an initial `from=`, `mentions=` or `thread-reply=` selector. A filter such as `x=y` still matches message text.
 - Subscription management, author checks and refused-copy behavior follow the [shared subscription rules](subscriptions.md#the-shared-behaviour).
 - To silence a chat, set its `chats` entry to `{"handler":"drop"}` ([per-chat routing](#per-chat-routing)).
 
