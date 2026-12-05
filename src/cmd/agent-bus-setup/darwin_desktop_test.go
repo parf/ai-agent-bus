@@ -113,3 +113,23 @@ func TestDarwinUpgradeSetsUpOnlyAMissingDesktopRunner(t *testing.T) {
 		t.Fatalf("a present runner was set up again: %v, calls %v", err, *calls)
 	}
 }
+
+// T-98: the system-wide upgrade command, after a good upgrade, sets up the
+// verified sudo login's missing desktop runner; it sets up none for a login
+// sudo does not vouch for, nor after a failed upgrade.
+func TestDarwinUpgradeCommandSetsUpOnlyTheSudoLoginsMissingRunner(t *testing.T) {
+	ok := func() error { return nil }
+	calls := fakeInvoker(t, "ann", "501", map[string]string{"ann": "501"})
+	if err := upgradeThenDesktopRunner(ok); err != nil || strings.Join(*calls, ";") != "install ann" {
+		t.Fatalf("the sudo login's missing runner: %v, calls %v", err, *calls)
+	}
+	calls = fakeInvoker(t, "ann", "502", map[string]string{"ann": "501", "bob": "502"})
+	if err := upgradeThenDesktopRunner(ok); err != nil || len(*calls) != 0 {
+		t.Fatalf("a login sudo does not vouch for got a runner: %v, calls %v", err, *calls)
+	}
+	calls = fakeInvoker(t, "ann", "501", map[string]string{"ann": "501"})
+	failed := errors.New("upgrade failed")
+	if err := upgradeThenDesktopRunner(func() error { return failed }); err != failed || len(*calls) != 0 {
+		t.Fatalf("a failed upgrade: %v, calls %v", err, *calls)
+	}
+}

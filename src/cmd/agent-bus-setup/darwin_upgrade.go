@@ -69,10 +69,16 @@ func darwinUpgradeCommand(recovering bool) error {
 	if err != nil {
 		return err
 	}
-	if err := upgradeDarwinBundle(darwinInstall, bundle, ops); err != nil {
+	return upgradeThenDesktopRunner(func() error { return upgradeDarwinBundle(darwinInstall, bundle, ops) })
+}
+
+// upgradeThenDesktopRunner runs a system-wide upgrade, then sets up the
+// verified sudo login's desktop runner if it is missing. The upgrade stands;
+// a runner it could not set up is named, with its command.
+func upgradeThenDesktopRunner(upgrade func() error) error {
+	if err := upgrade(); err != nil {
 		return err
 	}
-	// The upgrade stands; a runner it could not set up is named, with its command.
 	if err := ensureDesktopRunner(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
