@@ -145,7 +145,8 @@ func resolveTmux(binDir, releaseDir string, ops terminalOps) (string, error) {
 
 // linkBundledTmux points link at bundled. A link into our releases folder,
 // another release's tools/tmux, is replaced. Any other link is the user's:
-// it stays, with a warning. A file that is not a link is refused.
+// it stays, used with a warning when it reaches a runnable program and
+// refused otherwise. A file that is not a link is refused.
 func linkBundledTmux(link, bundled, releases string, warnings io.Writer) error {
 	switch info, err := os.Lstat(link); {
 	case errors.Is(err, os.ErrNotExist):
@@ -162,6 +163,9 @@ func linkBundledTmux(link, bundled, releases string, warnings io.Writer) error {
 			return nil
 		}
 		if !releaseTmux(releases, target) {
+			if !terminalExecutable(link) {
+				return fmt.Errorf("%s links to %s, which is not a runnable program; remove or fix %s", link, target, link)
+			}
 			fmt.Fprintf(warnings, "%s links to %s, not to an agent-bus release; leaving it, so that tmux is used\n", link, target)
 			return nil
 		}

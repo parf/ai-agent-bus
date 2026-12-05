@@ -191,19 +191,44 @@ func TestTerminalToolsLeavesTheUsersOwnTmuxAlone(t *testing.T) {
 	if _, _, _, err := h.resolve(); err == nil || !strings.Contains(err.Error(), "not agent-bus's tmux link") {
 		t.Fatalf("a regular file at %s: %v, want a refusal", link, err)
 	}
-	for _, foreign := range []string{"/opt/elsewhere/screen", "/opt/other/tools/tmux", filepath.Join(h.home, "src", "tools", "tmux")} {
+	root := filepath.Dir(h.home)
+	runnable := []string{filepath.Join(root, "elsewhere", "screen"), filepath.Join(root, "other", "tools", "tmux"), filepath.Join(h.home, "src", "tools", "tmux")}
+	for _, foreign := range runnable {
+		writeExecutable(t, foreign)
+	}
+	plain := filepath.Join(root, "other", "notes", "tmux")
+	if err := os.MkdirAll(filepath.Dir(plain), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plain, []byte("text"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	relink := func(target string) {
+		t.Helper()
 		if err := os.Remove(link); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(foreign, link); err != nil {
+		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, foreign := range runnable {
+		relink(foreign)
 		tmux, _, warnings, err := h.resolve()
 		if err != nil || tmux != link || !strings.Contains(warnings, "not to an agent-bus release") {
-			t.Fatalf("a foreign link to %s: %q, %v, warnings %q; want it kept with a warning", foreign, tmux, err, warnings)
+			t.Fatalf("a runnable foreign link to %s: %q, %v, warnings %q; want it used with a warning", foreign, tmux, err, warnings)
 		}
 		if target, _ := os.Readlink(link); target != foreign {
 			t.Fatalf("the user's link to %s was changed to %s", foreign, target)
+		}
+	}
+	for _, broken := range []string{filepath.Join(root, "gone", "tmux"), plain} {
+		relink(broken)
+		if _, _, _, err := h.resolve(); err == nil || !strings.Contains(err.Error(), "remove or fix "+link) {
+			t.Fatalf("a foreign link to %s: %v, want a refusal naming the repair", broken, err)
+		}
+		if target, _ := os.Readlink(link); target != broken {
+			t.Fatalf("the user's link to %s was changed to %s", broken, target)
 		}
 	}
 }
