@@ -152,7 +152,7 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 | Call finishes | Starts another delivery round at once, including on refusal or timeout. An unchanged failed file can retry after a scan |
 | Stop or subscription removal | An already sent upsert can still finish in RAG. FileScan drops answers to removed subscriptions. After a restart, FileScan checks whether RAG already holds a version that may have been sent |
 
-An `as rag` upsert whose answer never came may still be stored and paid for, so FileScan does not simply send it again. Before it does, it asks RAG's free [completeness check](../../Plans/R1.0-Release/rag/large-files.md#the-completeness-check) for that file:
+An `as rag` upsert whose answer never came may still be stored and paid for. Before resending it, FileScan asks RAG's free [completeness check](rag.md#large-markdown-files) for that file.
 
 | The check shows | FileScan |
 |---|---|
@@ -166,7 +166,7 @@ An `as rag` upsert whose answer never came may still be stored and paid for, so 
 
 ### Large files in RAG
 
-- A Markdown file (`.md` or `.markdown`) over 32 KiB and within 1 MiB is uploaded as a bigfile on this instance's own record, and the upsert names it instead of carrying `data`, in [RAG's reference form](../../Plans/R1.0-Release/rag/large-files.md#the-upsert-by-reference). Its `content_hash` is the SHA-256 of the file's bytes, and `mime-type` is `text/markdown`, the only type RAG takes this way: any other file over 32 KiB is skipped for RAG and named.
+- For Markdown (`.md` or `.markdown`) over 32 KiB and up to 1 MiB, FileScan uploads a bigfile on its own record and [sends RAG a reference](rag.md#large-markdown-files). It sets `content_hash` to the file's SHA-256 and `mime-type` to `text/markdown`. Non-Markdown files over 32 KiB are listed as skipped in `status`.
 - A watched or polled subscription waits for RAG's reply outside the round. A reply, refusal or deadline opens the slot and starts another round. A call that ended without a usable reply is settled by the [completeness check](#when-rags-answer-is-lost) before any resend.
 - On-demand `sync` sends a reference and lists the file as `in_flight` until the free check confirms it or the 30-minute deadline expires. The check may then report the file as `unknown`.
 - Every send uploads the bigfile afresh, kept at least 1 hour, so a resend never names an expired key. The key is deleted once no present file has that hash.

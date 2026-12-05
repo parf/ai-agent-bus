@@ -193,7 +193,7 @@ agent-bus manage '#ai@node.example' --add-to-set-allow '#rag@node.example'
 | `classify` | `labels` the table's prompts would keep on upsert (threshold, `top_k`) and `probabilities` for every topic; nothing is stored | One `#ai` Jev call, only with `classify` set to `true` |
 
 - A deleted record is neither counted, similar nor completed from, and `similar` of an absent or deleted record answers `not_found`.
-- `classify` checks the text, its type and the table's prompts before the call; with `classify` off it is refused as `classify_unavailable` before any call.
+- Before calling the paid model, `classify` checks the text, its type and the table's prompts. It applies the same [chunk limit as `upsert`](#large-markdown-files).
 
 ## Large Markdown files
 
@@ -228,7 +228,9 @@ An inline `upsert` uses the same batched storage when its text needs more than e
 
 | If you see… | Do this |
 |---|---|
-| A refusal about collection settings or grants | Create the collection and grants as in [Installing it](#installing-it) |
+| A refusal names a Configuration field or collection setting | Check the named setting against [Configuration](#configuration) and [Installing it](#installing-it) |
+| A table has no classification prompts | Set prompts for the table named in the answer. See [Try this first](#try-this-first) |
+| Qdrant, Voyage or AI refuses a call | Use the reason or HTTP status in the answer to check that helper's settings, grants or quota |
 | `not stored; prior record unchanged` | Fix the request; nothing changed |
 | `document needs more than 256 chunks; limit 256` | Split the document into smaller records and upsert each separately |
 | `stored record exceeds read cap` on `get` | Use `get` with `check:true` to confirm a batched record, or `search` for excerpts |
@@ -317,7 +319,9 @@ A timeout, a lost reply or an answer that says the outcome is **unknown** means 
 - **Another hash:** a different version is stored, yours or a newer one. A retry replaces it, so compare `indexed_at` and retry only when yours should win.
 - **Wait the call's own deadline before checking:** an attempt still in flight can store the record after your check, and a retry then pays twice.
 
-### What 0.3 does not claim
+<a id="what-03-does-not-claim"></a>
+
+### Ingestion and revision limits
 
 - **No end-to-end ingestion journey:** RAG stores what it is sent. It does not fetch, watch or schedule anything, and it keeps no job, progress or retry record. Feeding a folder is [FileScan](filescan.md#what-it-does)'s job.
 - **No historical revisions or generations:** `get` and `search` read the current record. Replacing a record removes its old content, `indexed_at` is the current revision's time, and there is no list of earlier versions and no rollback.

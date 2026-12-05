@@ -33,14 +33,14 @@ agent-bus help '#voyage@node.example'
 
 ## Use examples
 
-- **Fingerprint a document:** ask for `embed` and the text.
-- **Fingerprint a search question:** send `{"method":"embed","text":"...","input_type":"query"}`.
+- **Fingerprint a document.** Send plain text or use `embed <text>`.
+- **Embed text that starts with `{`.** Use `embed <text>`. Otherwise Voyage reads a body whose first non-whitespace character is `{` as JSON. If decoding fails, `invalid_request` names the explicit `embed` form.
+- **Fingerprint a search question.** Use a JSON object such as `{"method":"embed","text":"...","input_type":"query"}` to choose the input type.
 - **Rerank search hits:** ask for `request /v1/rerank` with a JSON body of the query and documents.
 - **Let RAG use it:** grant `#rag` on this agent's access list ([RAG installing](rag.md#installing-it)).
 
 ## Installing it
 
-- Voyage is included in the installed agent bundle; no build or package copy is needed.
 - Put `VOYAGE_API_KEY` in this instance's [private host env file](../runner/configuration.md#environment-files), owned by the runner account with mode 0600.
 - Enable `voyage` (or a named instance) in the [runner inventory](../runner/configuration.md#inventory), preserving other entries, then reload the runner.
 - Ask for help to check the instance; an embedding request uses the provider account and its balance.
@@ -84,7 +84,6 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 - One POST per call to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
 - A JSON `embed` may set `model` and `input_type` (`query`, `document` or null); model IDs contain at most 128 letters, digits, `.`, `_`, `/` or `-`.
-- If the first non-whitespace character is `{`, Voyage reads the body as JSON and returns `invalid_request` if decoding fails. To embed brace-led text, use `embed <text>`.
 - `request <path> <JSON>` sends the JSON bytes unchanged; the JSON form is `{"method":"request","path":"/v1/rerank","body":"<raw JSON>"}`, where `body` is a string so its bytes survive.
 - Paths start `/v1/` and contain only slash-separated API names (letters, digits, `_`, `-`); URLs, queries, encoded paths and traversal are refused.
 - No retries, redirects or streaming; request and answer limits are 1 MiB; the whole request, including DNS and a trickling response, expires before the message deadline, capped at 60 seconds.
