@@ -137,15 +137,16 @@ func resolveTmux(binDir, releaseDir string, ops terminalOps) (string, error) {
 	if info, err := os.Stat(bundled); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("the release carries no runnable %s: %v", bundled, err)
 	}
-	if err := linkBundledTmux(link, bundled); err != nil {
+	if err := linkBundledTmux(link, bundled, filepath.Dir(releaseDir), ops.warnings); err != nil {
 		return "", err
 	}
 	return link, nil
 }
 
-// linkBundledTmux points link at bundled. A link to an earlier release's
-// tools/tmux is replaced; anything else at link is the user's and refused.
-func linkBundledTmux(link, bundled string) error {
+// linkBundledTmux points link at bundled. A link into our releases folder,
+// another release's tools/tmux, is replaced. Any other link is the user's:
+// it stays, with a warning. A file that is not a link is refused.
+func linkBundledTmux(link, bundled, releases string, warnings io.Writer) error {
 	switch info, err := os.Lstat(link); {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -160,8 +161,9 @@ func linkBundledTmux(link, bundled string) error {
 		if target == bundled {
 			return nil
 		}
-		if filepath.Base(target) != "tmux" || filepath.Base(filepath.Dir(target)) != "tools" {
-			return fmt.Errorf("%s links to %s, not to a release's tools/tmux; move it, or put its tmux on PATH", link, target)
+		if !releaseTmux(releases, target) {
+			fmt.Fprintf(warnings, "%s links to %s, not to an agent-bus release; leaving it, so that tmux is used\n", link, target)
+			return nil
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
@@ -176,6 +178,13 @@ func linkBundledTmux(link, bundled string) error {
 		return err
 	}
 	return nil
+}
+
+// releaseTmux reports whether target is <releases>/<release>/tools/tmux.
+func releaseTmux(releases, target string) bool {
+	tools := filepath.Dir(target)
+	return filepath.IsAbs(target) && filepath.Base(target) == "tmux" && filepath.Base(tools) == "tools" &&
+		filepath.Dir(filepath.Dir(tools)) == filepath.Clean(releases)
 }
 
 func terminalSuffix() string {

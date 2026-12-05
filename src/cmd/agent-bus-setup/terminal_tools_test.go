@@ -191,17 +191,20 @@ func TestTerminalToolsLeavesTheUsersOwnTmuxAlone(t *testing.T) {
 	if _, _, _, err := h.resolve(); err == nil || !strings.Contains(err.Error(), "not agent-bus's tmux link") {
 		t.Fatalf("a regular file at %s: %v, want a refusal", link, err)
 	}
-	if err := os.Remove(link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("/opt/elsewhere/screen", link); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := h.resolve(); err == nil || !strings.Contains(err.Error(), "not to a release's tools/tmux") {
-		t.Fatalf("a foreign link at %s: %v, want a refusal", link, err)
-	}
-	if target, _ := os.Readlink(link); target != "/opt/elsewhere/screen" {
-		t.Fatalf("the user's link was changed to %s", target)
+	for _, foreign := range []string{"/opt/elsewhere/screen", "/opt/other/tools/tmux", filepath.Join(h.home, "src", "tools", "tmux")} {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(foreign, link); err != nil {
+			t.Fatal(err)
+		}
+		tmux, _, warnings, err := h.resolve()
+		if err != nil || tmux != link || !strings.Contains(warnings, "not to an agent-bus release") {
+			t.Fatalf("a foreign link to %s: %q, %v, warnings %q; want it kept with a warning", foreign, tmux, err, warnings)
+		}
+		if target, _ := os.Readlink(link); target != foreign {
+			t.Fatalf("the user's link to %s was changed to %s", foreign, target)
+		}
 	}
 }
 
