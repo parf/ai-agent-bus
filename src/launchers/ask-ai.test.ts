@@ -268,6 +268,8 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(args).not.toContain("plan");
     expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAIClaudeAllowed().join(","));
     expect(args[args.indexOf("--disallowedTools") + 1]).toBe(askAIClaudeDenied().join(","));
+    // The hidden terminal answers no question: browser tools are off, so Claude never asks about Chrome.
+    expect(args).toContain("--no-chrome");
     // The same rules as a settings file in the launcher's own state, with the person's auto mode.
     const settings = args[args.indexOf("--settings") + 1]!;
     expect(settings).toBe(join(dir, "ask", "state", "agent-bus", "ask-ai", "settings.json"));

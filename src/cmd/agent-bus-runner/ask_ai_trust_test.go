@@ -125,7 +125,8 @@ func TestAskAIStartThatDoesNotConnectNamesTheAttachCommandAndStays(t *testing.T)
 	uid := os.Geteuid()
 	place := askAIPlace{base: base, job: "nc-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	proc := &fakeLauncherProcess{done: make(chan struct{})}
-	launch := func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error) { return proc, nil }
+	var launched context.Context
+	launch := func(ctx context.Context, _ askaiexec.LauncherOptions) (askAIProcess, error) { launched = ctx; return proc, nil }
 	peer := func(*net.UnixConn) (int, error) { return uid, nil }
 	name := askai.SessionName("alice", "parf.us")
 	opts := askaiexec.LauncherOptions{Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base, TmuxSession: name}
@@ -139,6 +140,11 @@ func TestAskAIStartThatDoesNotConnectNamesTheAttachCommandAndStays(t *testing.T)
 	}
 	if proc.closed.Load() {
 		t.Fatal("the session that did not connect was stopped, so the command shows nothing")
+	}
+	// The controller cancels a failed start's context: the kept session must outlive it.
+	cancel()
+	if launched == nil || launched.Err() != nil {
+		t.Fatal("the kept session ends with the failed start's context")
 	}
 	proc.Close()
 }
