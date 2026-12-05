@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -167,6 +168,7 @@ func TestUserInstallRefusesAPathOutsideTheHomeFolder(t *testing.T) {
 		filepath.Join(home, "..", "bob", ".local"),
 		filepath.Join(home, "escape", "bin"),
 		".local/bin",
+
 	} {
 		if err := insideHome(home, path); err == nil {
 			t.Errorf("%s was admitted", path)
@@ -233,23 +235,64 @@ func TestUserLayoutIsTheLoginsGUIDomain(t *testing.T) {
 	}
 }
 
-func TestBareUserFlagSelectsUserModeOnlyOnMacOS(t *testing.T) {
-	args, user := takeUserMode("darwin", []string{"--user", "--dry-run"})
-	if !user || !slices.Equal(args, []string{"--dry-run"}) {
-		t.Fatalf("darwin --user: %q %v", args, user)
+// runSetupArgs runs setup's flag handling with these arguments and a fresh
+// flag set; nothing past the dispatch it reaches runs in these tests.
+func runSetupArgs(t *testing.T, args ...string) error {
+	t.Helper()
+	savedArgs, savedFlags := os.Args, flag.CommandLine
+	t.Cleanup(func() { os.Args, flag.CommandLine = savedArgs, savedFlags })
+	os.Args = append([]string{"agent-bus-setup"}, args...)
+	flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	dir := t.TempDir()
+	return setupFromUnit(filepath.Join(dir, "none.service"), filepath.Join(dir, "tls"), nil)
+}
+
+// --user-install is dispatched before --upgrade and --recover, whoever runs
+// it: it never reaches the system transaction or its root check.
+func TestUserInstallIsDispatchedBeforeTheSystemVerbs(t *testing.T) {
+	savedGOOS, savedCommand := userInstallGOOS, userInstallCommand
+	t.Cleanup(func() { userInstallGOOS, userInstallCommand = savedGOOS, savedCommand })
+	userInstallGOOS = "darwin"
+	var reached []string
+	userInstallCommand = func(goos string, fs *flag.FlagSet, owner string, dry bool) error {
+		var set []string
+		fs.Visit(func(f *flag.Flag) { set = append(set, f.Name) })
+		reached = append(reached, strings.Join(set, ","))
+		return savedCommand(goos, fs, owner, dry)
 	}
-	if args, user := takeUserMode("darwin", []string{"--user=alice=alice@h"}); user || len(args) != 1 {
-		t.Fatalf("darwin --user=mapping: %q %v", args, user)
+	for _, verb := range []string{"--upgrade", "--recover"} {
+		for _, args := range [][]string{{"--user-install", verb}, {verb, "--user-install"}} {
+			reached = nil
+			err := runSetupArgs(t, args...)
+			if len(reached) != 1 {
+				t.Fatalf("%q did not reach user mode first: %v", args, err)
+			}
+			if err == nil || !strings.Contains(err.Error(), "cannot upgrade or recover yet") {
+				t.Fatalf("%q: %v", args, err)
+			}
+		}
 	}
-	if args, user := takeUserMode("linux", []string{"--user", "alice=alice@h"}); user || len(args) != 2 {
-		t.Fatalf("linux --user mapping: %q %v", args, user)
+}
+
+func TestUserInstallTakesOnlyItsOwnFlags(t *testing.T) {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	fs.Bool("user-install", false, "")
+	fs.String("addr", "", "")
+	if err := fs.Parse([]string{"--user-install", "--addr", "0.0.0.0:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := darwinUserCommand(fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "not --addr") {
+		t.Fatalf("--user-install --addr: %v", err)
+	}
+	if err := userInstallCommand("linux", fs, "alice@localhost", true); err == nil || !strings.Contains(err.Error(), "macOS") {
+		t.Fatalf("--user-install on linux: %v", err)
 	}
 }
 
 func TestSetupWithoutRootNamesUserMode(t *testing.T) {
 	err := darwinNeedsRoot("install the release", darwinInstall, []string{"/opt/x/agent-bus-setup", "--owner", "a"})
 	if err == nil || !strings.Contains(err.Error(), "sudo /opt/x/agent-bus-setup --owner a") ||
-		!strings.Contains(err.Error(), "agent-bus-setup --user installs everything inside your home folder") {
+		!strings.Contains(err.Error(), "agent-bus-setup --user-install installs everything inside your home folder") {
 		t.Fatalf("no-root message: %v", err)
 	}
 }

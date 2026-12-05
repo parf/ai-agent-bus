@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -115,10 +116,10 @@ type darwinUserOps struct {
 	terminalTools func(ctx context.Context, home, binDir, releaseDir string) (tmux, kitty string, err error)
 }
 
-// darwinUserSetup is `setup --user` on macOS.
+// darwinUserSetup is `setup --user-install` on macOS.
 func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bool) error {
 	if ops.euid == 0 {
-		return errors.New("--user installs for the login that runs it; run it without sudo")
+		return errors.New("--user-install installs for the login that runs it; run it without sudo")
 	}
 	steps := []string{
 		"install the complete release under " + l.releasePaths().root + ", its commands in " + l.releasePaths().bin,
@@ -185,35 +186,34 @@ func (l darwinLayout) privateDir(dir string) error {
 	return os.Chmod(dir, 0o700)
 }
 
-// takeUserMode takes a bare --user out of macOS setup's arguments: it selects
-// user mode. --user=account=user[@realm] and the Linux mapping stay as they
-// are; on Linux nothing is taken.
-func takeUserMode(goos string, args []string) ([]string, bool) {
+// userInstallGOOS and userInstallCommand are setup's user-mode dispatch;
+// a test pins the dispatch with a recorder.
+var userInstallGOOS = runtime.GOOS
+var userInstallCommand = func(goos string, fs *flag.FlagSet, owner string, dry bool) error {
 	if goos != "darwin" {
-		return args, false
+		return errors.New("--user-install is for macOS for now; on this system run setup as root")
 	}
-	out := make([]string, 0, len(args))
-	found := false
-	for _, a := range args {
-		if a == "--user" || a == "-user" {
-			found = true
-			continue
-		}
-		out = append(out, a)
-	}
-	return out, found
+	return darwinUserCommand(fs, owner, dry)
 }
 
 // darwinUserCommand runs user mode for the login running setup.
 func darwinUserCommand(fs *flag.FlagSet, owner string, dry bool) error {
 	var contrary []string
+	later := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name != "owner" && f.Name != "dry-run" {
+		switch f.Name {
+		case "user-install", "owner", "dry-run":
+		case "upgrade", "recover":
+			later = true
+		default:
 			contrary = append(contrary, "--"+f.Name)
 		}
 	})
+	if later {
+		return errors.New("--user-install cannot upgrade or recover yet: a user install's upgrade and recovery come in a later release")
+	}
 	if len(contrary) != 0 {
-		return fmt.Errorf("--user takes only --owner and --dry-run, not %s", strings.Join(contrary, ", "))
+		return fmt.Errorf("--user-install takes only --owner and --dry-run, not %s", strings.Join(contrary, ", "))
 	}
 	me, err := protocol.ParseName(owner)
 	if err != nil {

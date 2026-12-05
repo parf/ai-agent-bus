@@ -445,12 +445,12 @@ func (l darwinLayout) install(exe string, me protocol.Name, tlsC *tlsChoice, job
 }
 
 // darwinNeedsRoot is why setup without root stops, and the two ways on:
-// sudo for the system install, or --user for one inside the home folder.
+// sudo for the system install, or --user-install for one inside the home folder.
 func darwinNeedsRoot(first string, l darwinLayout, args []string) error {
 	return fmt.Errorf("this needs root once, to %s and %s. Run:\n\n    %s\n\n"+
 		"Nothing after this step does: the daemon runs as %s.\n"+
 		"Use --dry-run to see the steps, or --print-unit for the launchd job alone.\n"+
-		"Without root, %s --user installs everything inside your home folder",
+		"Without root, %s --user-install installs everything inside your home folder",
 		first, l.plist, "sudo "+strings.Join(args, " "), l.account, filepath.Base(args[0]))
 }
 

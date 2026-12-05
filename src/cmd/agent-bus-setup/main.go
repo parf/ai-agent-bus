@@ -120,6 +120,7 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; the installer by default")
 	purge := fs.Bool("purge", false, "with --runner uninstall, remove private state (shared agent.d is always kept)")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
+	userInstall := fs.Bool("user-install", false, "install for this login only, inside its home folder, with no sudo (macOS)")
 	layout := setupLayoutFlag(fs, runtime.GOOS)
 	tlsC := tlsFlags(fs, defaultTLSDir)
 	var users list
@@ -132,12 +133,16 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 		fs.Usage()
 		os.Exit(0)
 	}
-	args, userMode := takeUserMode(runtime.GOOS, os.Args[1:])
-	if err := display.ParseFlags(fs, args); err != nil {
+	if err := display.ParseFlags(fs, os.Args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
+	// User mode is dispatched before any system verb: nothing it is given
+	// may reach the root install, its upgrade or its recovery.
+	if *userInstall {
+		return userInstallCommand(userInstallGOOS, fs, *owner, *dry)
 	}
 	if tlsC.mode != "" && (*upgrade || *recover) {
 		return fmt.Errorf("--tls is set by setup; --upgrade keeps the node's TLS as it is")
@@ -173,9 +178,6 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 			return err
 		}
 		return upgradeBundle(bundle)
-	}
-	if userMode {
-		return darwinUserCommand(fs, *owner, *dry)
 	}
 	if runtime.GOOS == "darwin" {
 		return darwinSetupWithRunner(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
