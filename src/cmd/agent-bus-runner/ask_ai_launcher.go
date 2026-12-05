@@ -324,6 +324,11 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			return nil, err
 		}
 	}
+	// A runtime that does not trust the work directory would wait at its
+	// trust prompt in the hidden terminal; refuse before any tmux instead.
+	if err := askAITrustCheck(runtime, opts.Env, opts.WorkDir); err != nil {
+		return nil, err
+	}
 	tmuxSocket := askai.TmuxSocketIn(place.base)
 	parent := filepath.Dir(tmuxSocket)
 	if err := makeAskAIDir(parent, uid, 0077); err != nil {
