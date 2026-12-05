@@ -123,6 +123,8 @@ An **agent** is a small helper with a name, such as `#systemd@node.example`. The
 | [DBSync](dbsync.md) | Runner, kept process; reads through a read-only DB agent | Direct read/write roles; the creator also needs may-send to the DB agent, and a destination receives only if its access list allows `#dbsync` |
 | [Filescan](filescan.md) | Runner, kept process; the node owner lists the folders it may watch | Direct read/write roles; a destination receives only if its access list allows `#filescan` |
 | [Debug](debug.md) | Runner, kept process | Admin installs; owner-only diagnostics |
+| [Database proxy](db.md) | Runner, one process per call; built from a checkout, not in the release archive | Admin installs one instance per database account; the database enforces each caller's tier |
+| [Discord](discord.md) | Alpha. Runner, kept process; built from a checkout, not in the release archive; needs your own Discord bot | Admin installs; listed people and AIs use it |
 
 ## Use examples
 

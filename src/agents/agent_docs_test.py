@@ -12,6 +12,8 @@ import agent_docs  # noqa: E402
 
 HEADINGS = ['What it does', 'Try this first', 'Installing it', 'Who may use it', 'Troubleshooting']
 PAGES = agent_docs.ROOT / 'docs' / 'agents'
+# Agents built from a checkout, never in the release archive: a user page and a table row, but no bundled-list line.
+SOURCE_BUILT = {'db': 'db.md', 'discord': 'discord.md'}
 
 
 def headings(text):
@@ -95,6 +97,12 @@ class AgentDocs(unittest.TestCase):
         self.assertIn('slack', names)
         self.assertIn('git', names)
 
+    def test_source_built_agents_have_a_page_row_and_docs_link(self):
+        for name, page in SOURCE_BUILT.items():
+            with self.subTest(name=name):
+                docs = json.loads((agent_docs.AGENTS / name / 'agent.json').read_text()).get('docs')
+                self.assertEqual(self.problems(name, page, docs), [])
+
     def test_pending_entries_are_still_needed(self):
         names = {n for n, *_ in self.agents}
         for name in agent_docs.PENDING:
@@ -114,7 +122,7 @@ class AgentDocs(unittest.TestCase):
         self.assertIn('- [`#bus`](bus.md) — The daemon on the bus; read-only methods use your authority', lines)
 
     def test_table_rows_name_only_bundled_agent_pages(self):
-        pages = {page for _, page, *_ in self.agents}
+        pages = {page for _, page, *_ in self.agents} | set(SOURCE_BUILT.values())
         self.assertEqual(table_targets(self.index) - pages, set())
 
     def test_headings_inside_fences_do_not_count(self):
