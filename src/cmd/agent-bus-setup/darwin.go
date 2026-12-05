@@ -127,7 +127,8 @@ func (l darwinLayout) daemonArgs(exe, addr, owner, tlsDir string) []string {
 	if tlsDir != "" {
 		args = append(args, "--tls-dir", tlsDir)
 	}
-	if l.login != "" && (l.self || l.login != l.account) {
+	// The daemon already gives its own OS account the Owner socket.
+	if l.login != "" && l.login != l.account {
 		args = append(args, "--user", l.login+"="+owner)
 	}
 	return args

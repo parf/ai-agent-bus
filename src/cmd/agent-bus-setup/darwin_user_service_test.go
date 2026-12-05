@@ -180,7 +180,7 @@ func TestDarwinUserInstallLoadsThePlistAndEnrolsWithoutSudo(t *testing.T) {
 	args, err := plistDaemonArgs(data)
 	wantArgs := []string{exe, "--addr", darwinUserDefaultAddress, "--socket", filepath.Join(f.layout.run, "bus.sock"),
 		"--db", filepath.Join(f.layout.home, "agent-bus.db"), "--log-dir", filepath.Join(f.layout.home, "logs"),
-		"--owner", "alice@localhost", "--user", "alice=alice@localhost"}
+		"--owner", "alice@localhost"}
 	if err != nil || !slices.Equal(args, wantArgs) {
 		t.Fatalf("plist arguments = %v, %v, want %v", args, err, wantArgs)
 	}
