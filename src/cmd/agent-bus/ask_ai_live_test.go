@@ -62,3 +62,32 @@ func TestAskAICLIWordsThePanelsStartAgainAsItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// T-101: run inside an AI session, agent-bus cli drops the session's
+// identity and uses the login's own socket; any other verb keeps it.
+func TestAskAICLIIgnoresTheAISessionsIdentity(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "session.json")
+	if err := os.WriteFile(file, []byte(`{"AGENT_BUS_TOKEN":"session-token","AGENT_BUS_NAME":"#ab-ceo2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set := func() {
+		t.Setenv("AGENT_BUS_SESSION_FILE", file)
+		t.Setenv("AGENT_BUS_TOKEN", "session-token")
+		t.Setenv("AGENT_BUS_NAME", "#ab-ceo2")
+		t.Setenv("AGENT_BUS_ADDR", "")
+		os.Unsetenv("AGENT_BUS_ADDR")
+	}
+	set()
+	if err := sessionFor("cli"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", "AGENT_BUS_NAME"} {
+		if v, ok := os.LookupEnv(key); ok {
+			t.Errorf("cli kept the session's %s=%q", key, v)
+		}
+	}
+	set()
+	if err := sessionFor("send"); err != nil || os.Getenv("AGENT_BUS_TOKEN") != "session-token" {
+		t.Fatalf("another verb lost the session's identity: %v", err)
+	}
+}

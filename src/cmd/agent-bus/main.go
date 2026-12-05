@@ -71,7 +71,7 @@ func main() {
 		}
 	}
 	if !localHelp(verb, rest) {
-		if err := loadSessionFile(); err != nil {
+		if err := sessionFor(verb); err != nil {
 			die("%v", err)
 		}
 	}

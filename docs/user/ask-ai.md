@@ -104,6 +104,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - The runner saves your choice for its next start. The panel offers the runtimes enabled on the runner.
 - Changing the selection leaves a live session running at its present runtime. Select **Start again** to apply the choice and start a new conversation.
 - `agent-bus cli` joins the live session on the runner host. If it starts one, it uses your saved choice or Claude Code when you have no saved choice.
+- `agent-bus cli` always acts as your login, even inside an AI session: it ignores that session's file, token and name, and uses your account socket.
 - The runner takes the CLI from `~/.local/bin`, OpenCode also from its installer's `~/.opencode/bin`, then from its own `PATH`.
 - **Claude Code** is the default. It uses the [channel plugin](../06-launchers.md#claude-channel-plugin), which the launcher installs in your profile. Your channel policy must allow it.
 - **Codex** is supported. It runs as you, uses the admin MCP as you and messages agents as you through the bus client MCP, as Claude Code does. Without the admin MCP it uses your `agent-bus` CLI.

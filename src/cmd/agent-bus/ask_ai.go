@@ -49,7 +49,7 @@ func askAICLI(args []string) error {
 		return err
 	}
 	if err := askAIIdentity(person, account.Username, os.Getuid()); err != nil {
-		return err
+		return fmt.Errorf("Bus identity %s from %s is not your login %s; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\n%w", person, identitySource(), account.Username, err)
 	}
 	out, code, err := callCtx(ctx, "GET", "/ls", url.Values{"kind": {protocol.KindAgent}}, nil)
 	if err != nil {
@@ -225,4 +225,38 @@ func askAICall(ctx context.Context, person, runner, action string, wait time.Dur
 		return askai.Result{}, errors.New(askai.BadRunnerStatus)
 	}
 	return result, nil
+}
+
+// sessionIdentityKeys carry a launcher session's identity, never the login's.
+var sessionIdentityKeys = []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", "AGENT_BUS_NAME"}
+
+// dropSessionIdentity makes agent-bus cli the login's own: run inside an AI
+// session, it reaches the bus as the login, on its account socket.
+func dropSessionIdentity() {
+	for _, key := range sessionIdentityKeys {
+		os.Unsetenv(key)
+	}
+}
+
+// identitySource says where the address the CLI used came from.
+func identitySource() string {
+	switch {
+	case cliAddress != "":
+		return "--addr " + cliAddress
+	case os.Getenv("AGENT_BUS_ADDR") != "":
+		return "AGENT_BUS_ADDR=" + os.Getenv("AGENT_BUS_ADDR")
+	}
+	if addr, err := api.DiscoverClientSocket(false); err == nil {
+		return "the socket " + addr
+	}
+	return "the local socket"
+}
+
+// sessionFor applies a launcher session's identity to a verb, except to
+// agent-bus cli: the person's own command, never an AI session's identity.
+func sessionFor(verb string) error {
+	if verb == "cli" {
+		dropSessionIdentity()
+	}
+	return loadSessionFile()
 }
