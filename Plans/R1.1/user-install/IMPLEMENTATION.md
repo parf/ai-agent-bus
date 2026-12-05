@@ -17,7 +17,7 @@ UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.2b → UI.6 (owner, on the Mac). UI.3 r
 | UI.2b | The person’s runner and Web Face use LaunchAgents in the daemon’s GUI domain. The face listens on `127.0.0.1:6781` and uses the user install’s shared socket. The runner provisions its own credential through the login’s account socket. Ask AI uses that same account socket for its client and CLI |
 | UI.4 | setup copies bytes into new files under `releases/`, so the source's quarantine attribute stays on the source. The first run of setup uses the download steps below |
 | UI.5 | the upgrade journal, lock, `current` selector and launchd domain become layout fields; upgrade, switch, rollback and `--recover` run unchanged against the user layout. The per-user runner list for a system install does not apply. The user install stops its own jobs before the state snapshot and starts them after the selected daemon is healthy |
-| UI.3 hook | `resolveTerminalTools()` in one team-2 file in the setup package; team 1 only calls it from the user flow |
+| UI.3 hook | `resolveTerminalTools()` in one team-2 file in the setup package; the user flow calls it after the database exists, with `~/.local/bin` and the `current` selector, so the tmux link survives an upgrade and uninstall removes it. A kitty it cannot install is a warning on stderr; only its error (no tmux, a write fault) fails the install. Setup accepts `tools/tmux` as an optional release artifact |
 
 If the daemon was started without a GUI session, run `agent-bus-setup --user-install start` after logging in. Setup hands the recorded detached daemon over to its LaunchAgent. New user jobs wait 60 seconds between launch attempts while the detached daemon still holds the port.
 
@@ -33,6 +33,7 @@ For the UI.6 user-install check, download the release archive with `curl` and ve
 | UI.2 | fake `launchctl`: bootstrap, and exit 125 without a GUI login writes the plist and succeeds | — |
 | UI.4 | the Linux fixture gives each source file a `user.com.apple.quarantine` attribute. The installed copies lack it and the sources keep it. UI.6 runs the Darwin variant with `com.apple.quarantine` and checks first launch | copy the source attributes into the release; the fixture must fail |
 | UI.5 | upgrade, forced failure, rollback and `--recover` against a fake home | the rollback selector |
+| UI.3 wiring | the user flow with team 2's fake terminal host, offline, and a bundle carrying `tools/tmux`: the link goes through `current`, the kitty warning is printed, uninstall removes the link, and a tmux it cannot link fails the install. UI.6 checks `which tmux` and the kitty step on the Mac | the hook a no-op, its error dropped, the resolved release folder, the warning discarded; dropping `tools/tmux` from the bundle allowlist |
 
 Light tests only: focused named tests, mutants where listed, and `--fast` on setup. No release archives and no Mac before UI.6.
 
