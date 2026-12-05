@@ -178,7 +178,15 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 		return nil, err
 	}
 	environ := os.Environ()
-	return launchLauncherAskAI(ctx, uid, place, runtime, askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux, cli),
+	opts := askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux, cli)
+	// Ask AI's own working directory, not the home folder: one private
+	// directory each runtime is told to trust (askai.WorkDir).
+	work, err := askAIWorkDir(home, uid)
+	if err != nil {
+		return nil, &askai.Prerequisite{Hint: "Ask AI could not make its working directory: " + err.Error()}
+	}
+	opts.WorkDir = work
+	return launchLauncherAskAI(ctx, uid, place, runtime, opts,
 		func(ctx context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
 			proc, err := askaiexec.LaunchLauncher(ctx, opts)
 			if err != nil {
@@ -324,8 +332,15 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			return nil, err
 		}
 	}
-	// A runtime that does not trust the work directory would wait at its
-	// trust prompt in the hidden terminal; refuse before any tmux instead.
+	// Claude's first-run questions are answered in its config before it
+	// starts; Codex is told per run (the launcher's -c). A runtime still not
+	// trusting the work directory would wait at its prompt in the hidden
+	// terminal, so it is refused before any tmux instead.
+	if runtime == "claude" {
+		if err := askAIClaudeReady(opts.Env, opts.WorkDir); err != nil {
+			return nil, err
+		}
+	}
 	if err := askAITrustCheck(runtime, opts.Env, opts.WorkDir); err != nil {
 		return nil, err
 	}

@@ -31,7 +31,6 @@ func TestAskAIRefusesARuntimeThatDoesNotTrustItsWorkDirectory(t *testing.T) {
 		runtime, tool, trusted, untrusted, file string
 	}{
 		{"claude", "claude", `{"projects":{"` + filepath.Dir(home) + `":{"hasTrustDialogAccepted":true}}}`, `{"projects":{"` + home + `":{"hasTrustDialogAccepted":false}}}`, ".claude.json"},
-		{"codex", "codex", "model = \"x\"\n[projects.\"" + home + "\"]\ntrust_level = \"trusted\"\n", "[projects.\"" + home + "\"]\ntrust_level = \"untrusted\"\n", ".codex/config.toml"},
 	} {
 		t.Run(tc.runtime, func(t *testing.T) {
 			launched := 0
@@ -66,22 +65,53 @@ func TestAskAIRefusesARuntimeThatDoesNotTrustItsWorkDirectory(t *testing.T) {
 	}
 }
 
-func TestCodexTrustReadsOnlyItsOwnProjectTable(t *testing.T) {
-	read := func(body string) func(string) ([]byte, error) {
-		return func(string) ([]byte, error) { return []byte(body), nil }
+// Out of the box: a Claude that has never seen Ask AI's directory is set up
+// to trust it and starts, with no hand step.
+func TestAskAIStartSetsUpClaudeForItsWorkDirectory(t *testing.T) {
+	askAITrustCheck, askAIClaudeReady = askAIRuntimeTrusts, askai.PrepareClaudeConfig
+	defer func() {
+		askAITrustCheck = func(string, []string, string) error { return nil }
+		askAIClaudeReady = func([]string, string) error { return nil }
+	}()
+	base := shortAskAIBase(t)
+	home := filepath.Join(base, "h")
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	env := []string{"HOME=/Users/alice"}
-	for body, want := range map[string]bool{
-		"[projects.'/Users/alice']\ntrust_level = 'trusted' # ok\n":         true,
-		"[projects.\"/Users/alice/x\"]\ntrust_level = \"trusted\"\n":        false,
-		"[projects.\"/Users/alice\"]\n[other]\ntrust_level = \"trusted\"\n": false,
-		"trust_level = \"trusted\"\n":                                       false,
-	} {
-		if got := codexTrusts(env, "/Users/alice", read(body)); got != want {
-			t.Fatalf("%q: trusted=%v, want %v", body, got, want)
-		}
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"projects":{}}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(askAILauncherName("codex"), "Codex") {
-		t.Fatal(askAILauncherName("codex"))
+	uid := os.Geteuid()
+	launched := 0
+	launch := func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error) {
+		launched++
+		return nil, errors.New("launched")
+	}
+	peer := func(*net.UnixConn) (int, error) { return uid, nil }
+	place := askAIPlace{base: base, job: "su-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
+	opts := askaiexec.LauncherOptions{Env: []string{"HOME=" + home, "CLAUDE_BIN=/opt/claude/claude"}, WorkDir: work}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := launchLauncherAskAI(ctx, uid, place, "claude", opts, launch, peer, signedIn)
+	if launched != 1 || strings.Contains(fmt.Sprint(err), "to trust") {
+		t.Fatalf("a fresh Claude was not set up to start: err=%v launched=%d", err, launched)
+	}
+}
+
+func TestAskAIWorkDirIsAPrivateAgentBusFolderNotHome(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := askAIWorkDir(home, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if work != filepath.Join(home, ".local/state/agent-bus/ask-ai/work") {
+		t.Fatalf("work dir = %s", work)
+	}
+	if info, err := os.Stat(work); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("work dir mode = %v, %v", info.Mode(), err)
 	}
 }

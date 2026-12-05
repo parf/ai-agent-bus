@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 func mustOwnAskAIDir(path string, uid int, forbid fs.FileMode) error {
@@ -49,6 +51,27 @@ func askAIStateDir(home string, uid int) (string, error) {
 	path = filepath.Join(path, "agent-bus-ask-ai")
 	if err := makeAskAIDir(path, uid, 0077); err != nil {
 		return "", err
+	}
+	return path, nil
+}
+
+// askAIWorkDir makes Ask AI's working directory under a real home, each folder
+// the login's own and closed to others' writes, the last one private.
+func askAIWorkDir(home string, uid int) (string, error) {
+	resolved, err := filepath.EvalSymlinks(home)
+	if err != nil || resolved != home || !filepath.IsAbs(home) || home == "/" {
+		return "", errors.New("Ask AI requires a real absolute home for the runner login.")
+	}
+	path := home
+	for i, part := range askai.WorkDirParts {
+		path = filepath.Join(path, part)
+		forbid := fs.FileMode(0022)
+		if i == len(askai.WorkDirParts)-1 {
+			forbid = 0077
+		}
+		if err := makeAskAIDir(path, uid, forbid); err != nil {
+			return "", err
+		}
 	}
 	return path, nil
 }
