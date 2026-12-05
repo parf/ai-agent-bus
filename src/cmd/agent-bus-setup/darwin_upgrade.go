@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
-	"golang.org/x/sys/unix"
 )
 
 type darwinUpgradeOps struct {
@@ -445,16 +444,9 @@ func protectedDarwinReleaseExe(id string, checkParents func(string) error) (stri
 
 func (l darwinLayout) protectedReleaseExe(id string, checkParents func(string) error) (string, error) {
 	exe := filepath.Join(l.releasePaths().root, "releases", id, "agent-busd")
-	var f *os.File
-	var err error
-	if l.self {
-		if err := checkParents(exe); err != nil {
-			return "", err
-		}
-		f, err = os.OpenFile(exe, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	} else {
-		f, err = openDarwinProtectedExecutable(exe, checkParents)
-	}
+	// The user install's release is the login's own, as the system's is
+	// root's: the same checked open proves it, owned by this setup's account.
+	f, err := openDarwinProtectedExecutable(exe, checkParents)
 	if err != nil {
 		return "", fmt.Errorf("unsafe daemon executable path: %w", err)
 	}
