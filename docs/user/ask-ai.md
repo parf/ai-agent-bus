@@ -31,7 +31,7 @@
 
 The Web Face starts Ask AI only when it serves HTTPS or listens on loopback. To reach a plain-HTTP face from another machine, bind it to loopback and connect through `ssh -L`.
 
-On a Mac, start it with `agent-bus cli`: [Ask AI on macOS](../platforms/macos.md#ask-ai) has no Web Face panel.
+On a Mac, a [user install](../platforms/macos.md#ask-ai) has the panel in its local Web Face; a system-wide install starts Ask AI with `agent-bus cli` only.
 
 ## What it can do, and what that means
 
