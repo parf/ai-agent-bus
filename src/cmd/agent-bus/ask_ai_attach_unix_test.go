@@ -9,16 +9,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 // agent-bus cli attaches to the server the fixed name records, never to
 // whatever else the name or its link points at.
 func TestAskAICLIAttachesOnlyToTheRecordedServer(t *testing.T) {
-	dir, err := os.MkdirTemp(t.TempDir(), "a")
+	// Socket fixtures cannot inherit TMPDIR: deep checkouts exceed sun_path.
+	dir, err := os.MkdirTemp("/tmp", "ab-go-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	terminal := askAITerminal{tmux: "/usr/bin/tmux", socket: filepath.Join(dir, "tmux.sock")}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	name := askai.SessionName("alice", "parf.us")
+	terminal := askAITerminal{tmux: "/usr/bin/tmux", socket: filepath.Join(dir, "tmux.sock"), session: name}
 	if _, err := terminal.attach(); err == nil || !strings.Contains(err.Error(), "no tmux server to attach to") {
 		t.Fatalf("no record = %v", err)
 	}
@@ -32,7 +37,7 @@ func TestAskAICLIAttachesOnlyToTheRecordedServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	args, err := terminal.attach()
-	if err != nil || !slices.Equal(args, []string{"-f", "/dev/null", "-S", own, "attach-session", "-t", "=ask-ai"}) {
+	if err != nil || !slices.Equal(args, []string{"-f", "/dev/null", "-S", own, "attach-session", "-t", askai.TmuxTarget(name)}) {
 		t.Fatalf("attach = %q, %v", args, err)
 	}
 	// A record whose target is not a socket is refused.
