@@ -19,7 +19,7 @@
   "license": "LicenseRef-PolyForm-Strict-1.0.0",
   "author": "Sergey Porfiriev",
   "homepage": "https://parf.dev/agent-bus/",
-  "docs": "https://github.com/parf/ai-agent-bus/blob/main/Plans/R1.1/discord-user-guide.md",
+  "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/discord.md",
   "image": "agent.webp",
   "methods": {
     "post": {
