@@ -99,8 +99,8 @@ function personSocketHost(): PersonSocketHost {
  * Why addr is not the account's own daemon socket, or undefined. Bun cannot
  * read the peer's uid, so the place vouches for the daemon: the account's
  * socket at an admitted path, reached through no link, under a directory
- * chain only admitted accounts can change. The fixed Mac installation
- * keeps both the directory and the socket under the daemon's own UID.
+ * chain only admitted accounts can change. The fixed Mac installation is
+ * admitted by its socket entry alone, owned by the daemon's own UID.
  */
 export function personSocketRefusal(addr: string, account: string, xdg?: string, host = personSocketHost()): string | undefined {
   const dirs = personSocketDirs({ XDG_RUNTIME_DIR: xdg }, host.platform);
@@ -112,8 +112,12 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string,
   // installed Mac policy too, even with a redundant slash or ".".
   const dir = dirname(addr);
   const macInstalled = host.platform === "darwin" && dir === DARWIN_SYSTEM_RUNTIME_DIR;
-  const daemonAccount = macInstalled ? DARWIN_DAEMON_ACCOUNT : dirs[at] === SYSTEM_RUNTIME_DIR ? DAEMON_ACCOUNT : undefined;
-  let daemonUID: number | undefined;
+  // The fixed Mac installation: its directory is root-made and the caller may
+  // not resolve or read it (Bun's realpath of it fails with EACCES, J206). The
+  // socket entry itself is the admission: a real socket, not a link, owned by
+  // the installed daemon, writable by nobody else.
+  if (macInstalled) return macInstalledSocketRefusal(addr, host);
+  const daemonAccount = dirs[at] === SYSTEM_RUNTIME_DIR ? DAEMON_ACCOUNT : undefined;
   try {
     // Bun on macOS cannot realpath a socket. Resolve the directory and check
     // the socket entry without following links.
@@ -121,18 +125,24 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string,
     const socket = host.lstat(addr);
     if (socket.isSymbolicLink()) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
     if (!socket.isSocket()) return `${PERSON_ENV} refuses ${addr}: it is not a socket`;
-    if (macInstalled) {
-      daemonUID = host.uidOf(DARWIN_DAEMON_ACCOUNT);
-      if (daemonUID === undefined || daemonUID <= 0 || socket.uid !== daemonUID) {
-        return `${PERSON_ENV} refuses ${addr}: socket is not owned by ${DARWIN_DAEMON_ACCOUNT} (owner uid ${socket.uid})`;
-      }
-    }
   } catch (err) {
     return `${PERSON_ENV} refuses ${addr}: ${(err as Error).message}`;
   }
-  const uidOf = macInstalled ? () => daemonUID : host.uidOf;
-  const why = trustedSocketDir(dir, host.uid, daemonAccount, uidOf, host.lstat, daemonUID);
+  const why = trustedSocketDir(dir, host.uid, daemonAccount, host.uidOf, host.lstat);
   return why && `${PERSON_ENV} refuses ${addr}: ${why}`;
+}
+
+function macInstalledSocketRefusal(addr: string, host: PersonSocketHost): string | undefined {
+  let socket: Stats;
+  try { socket = host.lstat(addr); } catch (err) { return `${PERSON_ENV} refuses ${addr}: ${(err as Error).message}`; }
+  if (socket.isSymbolicLink()) return `${PERSON_ENV} refuses ${addr}: it passes through a link`;
+  if (!socket.isSocket()) return `${PERSON_ENV} refuses ${addr}: it is not a socket`;
+  const daemonUID = host.uidOf(DARWIN_DAEMON_ACCOUNT);
+  if (daemonUID === undefined || daemonUID <= 0 || socket.uid !== daemonUID) {
+    return `${PERSON_ENV} refuses ${addr}: socket is not owned by ${DARWIN_DAEMON_ACCOUNT} (owner uid ${socket.uid})`;
+  }
+  if ((socket.mode & 0o022) !== 0) return `${PERSON_ENV} refuses ${addr}: socket is group- or other-writable`;
+  return undefined;
 }
 
 /**
@@ -143,16 +153,13 @@ export function personSocketRefusal(addr: string, account: string, xdg?: string,
  * ancestor whose child is the caller's or root's. The Go CLI's checkSocketDir.
  */
 export function trustedSocketDir(path: string, uid: number, systemAccount: string | undefined, uidOf: (name: string) => number | undefined,
-  lstat: (p: string) => Stats = lstatSync, requiredLeafOwner?: number): string | undefined {
+  lstat: (p: string) => Stats = lstatSync): string | undefined {
   let child = -1;
   for (let c = path; ; c = dirname(c)) {
     let st: Stats;
     try { st = lstat(c); } catch (err) { return `${c}: ${(err as Error).message}`; }
     if (st.isSymbolicLink()) return `${c}: not a real directory (symlink)`;
     if (!st.isDirectory()) return `${c}: not a real directory`;
-    if (c === path && requiredLeafOwner !== undefined && st.uid !== requiredLeafOwner) {
-      return `${c}: directory is not owned by the installed daemon (owner uid ${st.uid})`;
-    }
     const admitted = st.uid === uid || (systemAccount !== undefined && (st.uid === 0 || st.uid === uidOf(systemAccount)));
     if (!admitted && (c === path || st.uid !== 0)) return `${c}: directory is not owned by an admitted account (owner uid ${st.uid})`;
     const sticky = c !== path && (st.mode & 0o1000) !== 0 && (child === uid || child === 0);

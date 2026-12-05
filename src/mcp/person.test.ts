@@ -149,30 +149,26 @@ const macPersonEnv = { AGENT_BUS_MCP_PERSON: "1", AGENT_BUS_ADDR: macAccountSock
 const macPersonEnvWithXDGAlias = { ...macPersonEnv, XDG_RUNTIME_DIR: "/usr/local/var/run/./" };
 
 function macSocketHost({
-  platform = "darwin", socketOwner = macDaemonUID, dirOwner = macDaemonUID, dirMode = 0o711,
-  parentMode = 0o755, parentOwner = 0, directoryTarget = macSocketDir, socket = true, daemonUID = macDaemonUID,
+  platform = "darwin", socketOwner = macDaemonUID, socketMode = 0o600, socket = true, link = false, daemonUID = macDaemonUID,
 }: {
-  platform?: NodeJS.Platform; socketOwner?: number; dirOwner?: number; dirMode?: number;
-  parentMode?: number; parentOwner?: number; directoryTarget?: string; socket?: boolean; daemonUID?: number | null;
+  platform?: NodeJS.Platform; socketOwner?: number; socketMode?: number; socket?: boolean; link?: boolean; daemonUID?: number | null;
 } = {}) {
-  const ancestors = new Set<string>();
-  for (let parent = dirname(macSocketDir); ; parent = dirname(parent)) {
-    ancestors.add(parent);
-    if (parent === "/") break;
-  }
+  // As on macOS 26 with Bun 1.4.4 (J206): the caller can lstat its socket, but
+  // resolving or reading the root-made directory or anything above it fails.
+  const denied = (op: string, path: string) => Object.assign(new Error(`EACCES: permission denied, ${op} '${path}'`), { code: "EACCES" });
   return {
     platform,
     uid: macCallerUID,
     uidOf: (name: string) => name === "_agentbusd" ? daemonUID ?? undefined : undefined,
-    realpath: (path: string) => path === macSocketDir ? directoryTarget : path,
+    realpath: (path: string): string => { throw denied("realpath", path); },
     lstat: (path: string) => {
-      if (path !== macAccountSocket && path !== macSocketDir && !ancestors.has(path)) throw new Error(`ENOENT: ${path}`);
+      if (path !== macAccountSocket) throw denied("lstat", path);
       return {
-        uid: path === macAccountSocket ? socketOwner : path === macSocketDir ? dirOwner : parentOwner,
-        mode: path === macAccountSocket ? 0o600 : path === macSocketDir ? dirMode : parentMode,
-        isSocket: () => path === macAccountSocket && socket,
-        isDirectory: () => path !== macAccountSocket,
-        isSymbolicLink: () => false,
+        uid: socketOwner,
+        mode: (link ? 0o120000 : socket ? 0o140000 : 0o100000) | socketMode,
+        isSocket: () => socket && !link,
+        isDirectory: () => false,
+        isSymbolicLink: () => link,
       } as Stats;
     },
   };
@@ -185,17 +181,38 @@ test("Darwin person mode admits the installed daemon's own account socket, expli
   expect(personAddress(macPersonEnvWithXDGAlias, "alice", host)).toEqual({ addr: macAccountSocket });
 });
 
-test("Darwin person mode admits a socket Bun cannot realpath", () => {
+test("Darwin person mode admits a good socket under a directory the caller cannot resolve, read or search", () => {
   const host = macSocketHost();
-  const realpath = (path: string) => {
-    if (path === macAccountSocket) throw new Error(`EOPNOTSUPP: lstat '${path}'`);
-    return host.realpath(path);
+  expect(() => host.realpath(macSocketDir)).toThrow("EACCES");
+  expect(() => host.lstat(macSocketDir)).toThrow("EACCES");
+  expect(personSocketRefusal(macAccountSocket, "alice", undefined, host)).toBeUndefined();
+});
+
+test("Darwin person mode admits a real socket in a 0711 directory through lstat of the socket alone", () => {
+  // A live socket on disk, its directory 0711 as on the Mac (search, no read
+  // for others), standing in for the installed one. Directory lookups fail.
+  const dir = mkdtempSync(join(scratch, "m-"));
+  const real = join(dir, "s.sock");
+  const daemon = Bun.serve({ unix: real, fetch: () => new Response("") });
+  cleanup.push(() => daemon.stop(true));
+  chmodSync(real, 0o600);
+  chmodSync(dir, 0o711);
+  const st = lstatSync(real);
+  expect(st.isSocket()).toBe(true);
+  const host = {
+    ...macSocketHost({ daemonUID: st.uid }),
+    lstat: (path: string) => {
+      if (path !== macAccountSocket) throw new Error(`EACCES: permission denied, lstat '${path}'`);
+      return lstatSync(real);
+    },
   };
-  expect(personAddress(macPersonEnv, "alice", { ...host, realpath })).toEqual({ addr: macAccountSocket });
+  expect(personSocketRefusal(macAccountSocket, "alice", undefined, host)).toBeUndefined();
+  chmodSync(real, 0o622);
+  expect(personSocketRefusal(macAccountSocket, "alice", undefined, host)).toContain("socket is group- or other-writable");
 });
 
 test("Darwin person mode refuses a linked or non-socket path and a different login", () => {
-  expect(personAddress(macPersonEnv, "alice", macSocketHost({ directoryTarget: "/other/agent-bus" }))).toEqual({
+  expect(personAddress(macPersonEnv, "alice", macSocketHost({ link: true }))).toEqual({
     refusal: expect.stringContaining("passes through a link"),
   });
   expect(personAddress(macPersonEnv, "alice", macSocketHost({ socket: false }))).toEqual({
@@ -209,18 +226,13 @@ test("Darwin person mode refuses a linked or non-socket path and a different log
   });
 });
 
-test("Darwin person mode requires the installed daemon to own both the socket and the directory", () => {
+test("Darwin person mode requires the installed daemon to own the socket", () => {
   for (const socketOwner of [0, macCallerUID, 502]) {
     expect(personAddress(macPersonEnv, "alice", macSocketHost({ socketOwner }))).toEqual({
       refusal: expect.stringContaining("socket is not owned by _agentbusd"),
     });
   }
-  for (const dirOwner of [0, macCallerUID, 502]) {
-    expect(personAddress(macPersonEnv, "alice", macSocketHost({ dirOwner }))).toEqual({
-      refusal: expect.stringContaining("directory is not owned by the installed daemon"),
-    });
-  }
-  expect(personAddress(macPersonEnvWithXDGAlias, "alice", macSocketHost({ socketOwner: macCallerUID, dirOwner: macCallerUID }))).toEqual({
+  expect(personAddress(macPersonEnvWithXDGAlias, "alice", macSocketHost({ socketOwner: macCallerUID }))).toEqual({
     refusal: expect.stringContaining("socket is not owned by _agentbusd"),
   });
   expect(personAddress(macPersonEnv, "alice", macSocketHost({ daemonUID: null }))).toEqual({
@@ -228,15 +240,15 @@ test("Darwin person mode requires the installed daemon to own both the socket an
   });
 });
 
-test("Darwin person mode checks the installed directory and its whole ancestor chain for write access", () => {
-  for (const host of [macSocketHost({ dirMode: 0o731 }), macSocketHost({ parentMode: 0o775 })]) {
-    expect(personAddress(macPersonEnv, "alice", host)).toEqual({
-      refusal: expect.stringContaining("group- or other-writable"),
+test("Darwin person mode refuses a socket that group or others can write", () => {
+  for (const socketMode of [0o620, 0o602, 0o666, 0o777]) {
+    expect(personAddress(macPersonEnv, "alice", macSocketHost({ socketMode }))).toEqual({
+      refusal: expect.stringContaining("socket is group- or other-writable"),
     });
   }
-  expect(personAddress(macPersonEnv, "alice", macSocketHost({ parentOwner: 502 }))).toEqual({
-    refusal: expect.stringContaining("directory is not owned by an admitted account"),
-  });
+  for (const socketMode of [0o600, 0o640, 0o644]) {
+    expect(personAddress(macPersonEnv, "alice", macSocketHost({ socketMode }))).toEqual({ addr: macAccountSocket });
+  }
 });
 
 test("the Darwin installed location is not an installed candidate on Linux or other platforms", () => {
@@ -244,8 +256,9 @@ test("the Darwin installed location is not an installed candidate on Linux or ot
     expect(personAddress(macPersonEnv, "alice", macSocketHost({ platform }))).toEqual({
       refusal: expect.stringContaining("only on the account's own socket, /run/agent-bus/user-alice.sock"),
     });
+    // Elsewhere the same path takes the general policy, which resolves the directory.
     expect(personAddress(macPersonEnvWithXDGAlias, "alice", macSocketHost({ platform }))).toEqual({
-      refusal: expect.stringContaining("directory is not owned by an admitted account"),
+      refusal: `AGENT_BUS_MCP_PERSON refuses ${macAccountSocket}: EACCES: permission denied, realpath '${macSocketDir}'`,
     });
   }
 });
