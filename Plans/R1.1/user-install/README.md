@@ -23,7 +23,7 @@
 | Runner, faces | run as the user; Ask AI keeps full user access ([Q463](../resolved.md#Q463) settled "local, trusted") |
 | Upgrade, recover | the existing release flow, confined to `~`: switch `current`, restart the user service, roll back on failure |
 | Dependencies | none installed system-wide: no Homebrew, no root-owned Node; the release carries what it needs |
-| Terminals | kitty from its official per-user installer (`~/Applications/kitty.app`); tmux bundled in the release (static build); a tmux or kitty already on `PATH` is used as is |
+| Terminals | a tmux or kitty already on `PATH` (or kitty.app in an Applications folder) is used as is; else tmux bundled in the release (static universal build, `tools/tmux`, linked into `~/.local/bin`) and kitty from its pinned `.dmg`, hash- and signature-checked, copied to `~/Applications`; never its install script ([UID.10](DECISIONS.md#decisions)) |
 | Gatekeeper | setup clears the quarantine attribute on its own unpacked files; notarization comes before public distribution ([UID.6](DECISIONS.md#decisions)) |
 | Uninstall | removes the service, links and release tree; data only when asked |
 

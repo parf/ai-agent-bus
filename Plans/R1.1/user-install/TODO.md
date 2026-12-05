@@ -18,7 +18,9 @@
   - Mutant: probe the system admin MCP from a user install; the token-isolation test fails
   - Acceptance: after login the runner and web face are up as the user; Ask AI answers on loopback; no service file outside `~`
 - ⏳ UI.3 Bundled tools
-  - Builds: our static tmux build in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
+  - Builds: our static tmux build in the release archives; kitty from its pinned, verified `.dmg`; prefer tools already on `PATH`
+  - Built (T-89): `src/tools/build-tmux-darwin.sh`, the `darwin-tmux` release job (not yet run), `tools/tmux` in macOS full archives, notices, and `resolveTerminalTools` in setup with fake-driven tests
+  - Open: the first native build's `otool -L` and run-test result; the hook wired by UI.1
   - Acceptance: on a Mac with no Homebrew, team windows start in kitty and tmux with no admin prompt
 - ⏳ UI.4 Gatekeeper
   - Builds: pin that setup's release copies omit the source quarantine attribute, and document the [first run](IMPLEMENTATION.md#first-run-on-macos)
