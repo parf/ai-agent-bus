@@ -133,7 +133,7 @@ func TestAskAIRuntimeRequestsRequireOwnerAndKnownRuntime(t *testing.T) {
 	clearTestAskAIRuntimeEnv(t)
 	const unknown = "Unknown Ask AI runtime. Choose a runtime in the Ask AI panel."
 	for _, tc := range []struct{ name, from, action, field, want string }{
-		{"another_principal", "bob", "open", `,"runtime":"claude"`, "Ask AI is available only to this user-account runner's owner."},
+		{"another_principal", "bob", "open", `,"runtime":"claude"`, askai.WrongRunnerOwner},
 		{"unknown_runtime", "alice", "open", `,"runtime":"gemini"`, unknown},
 		{"a_path", "alice", "open", `,"runtime":"/usr/bin/claude"`, unknown},
 		{"empty_runtime", "alice", "open", `,"runtime":""`, unknown},

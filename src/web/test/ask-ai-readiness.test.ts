@@ -7,6 +7,16 @@ function clock() {
   return { now: () => t, sleep: async (ms: number) => { t += ms; } };
 }
 
+test("the panel offers setup help when it cannot reach the runner", async () => {
+  const replies: AskAIReply[] = [];
+  await checkAskAIReadiness(false, reply => replies.push(reply), new AbortController().signal, async () => {
+    throw new Error("fixture connection failure");
+  });
+  expect(replies).toEqual([{ state: "failed", message: "Your user-account runner could not be reached.\n" +
+    "Check that your user-account runner is running on its host, then try again.\n" +
+    "https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner" }]);
+});
+
 // The runner bounds its own start and then says why it failed: the panel must
 // still be following when it does, and show that reason, never wait forever.
 test("the panel shows the runner's own reason for a start that failed after a long wait", async () => {

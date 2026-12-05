@@ -10,12 +10,17 @@ const ORIGIN = "http://face.test";
 const RUNNER = "#runner/alice-user@previous";
 const ALICE = "aabbccdd";
 const BOB = "bbccddee";
+const SETUP_GUIDE = "https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner";
+const contactAction = "Check that your user-account runner is running on its host, then try again.";
+const noAnswer = `Your user-account runner did not answer.\n${contactAction}\n${SETUP_GUIDE}`;
 const data = fileURLToPath(new URL("../../../tmp/", import.meta.url));
 let dir: string;
 let stop: () => void;
 let handle: ReturnType<typeof makeHandler>;
 let sent: { to: string; body: string; topic: string; tag: string; owner: string }[];
 let runnerReply: AskAIReply;
+let rawRunnerBody: string | undefined;
+let statusLogin: string | undefined;
 let lookupOwner: string | undefined;
 let records: { name: string; owner: string; kind: string }[];
 let decoy: boolean;
@@ -36,7 +41,9 @@ beforeEach(() => {
   mkdirSync(data, { recursive: true });
   dir = mkdtempSync(join(data, "w73-"));
   sent = [];
-  runnerReply = { state: "disabled", message: "Ask AI is not enabled yet." };
+  runnerReply = { state: "disabled", message: `Ask AI is not enabled on this runner.\nUse your own user-account runner on Linux or macOS.\n${SETUP_GUIDE}` };
+  rawRunnerBody = undefined;
+  statusLogin = undefined;
   lookupOwner = undefined;
   decoy = false;
   refuse = undefined;
@@ -61,7 +68,7 @@ beforeEach(() => {
       if (!owner) return new Response("invalid fixture session", { status: 401 });
       if (url.pathname === stall) await new Promise(resolve => setTimeout(resolve, 10_000));
       switch (url.pathname) {
-        case "/status": return Response.json({ you: owner, realm: "here" });
+        case "/status": return Response.json({ you: statusLogin ?? owner, realm: "here" });
         case "/session":
           if (req.method !== "DELETE") return new Response("unexpected fixture request", { status: 404 });
           ended.push({ owner, afterSends: sent.length });
@@ -101,7 +108,7 @@ beforeEach(() => {
           } else if (action === "jobs") {
             answer = { state: "jobs", jobs: history };
           }
-          return Response.json({ from: call.to, body: JSON.stringify(answer) });
+          return Response.json({ from: call.to, body: rawRunnerBody ?? JSON.stringify(answer) });
         }
         default: return new Response("unexpected fixture request", { status: 404 });
       }
@@ -241,6 +248,41 @@ test("opening uses the authenticated user's runner and reports its real readines
   expect(sent).toHaveLength(2);
 });
 
+test("Ask AI names the action for an account with no user runner", async () => {
+  const response = await request("/ask-ai", BOB, { action: "status" });
+  expect(await response.json()).toEqual({ state: "disabled",
+    message: `Ask AI is not enabled yet. Your user-account runner is unavailable.\nAsk the node administrator to install or enable a user-account runner for your login.\n${SETUP_GUIDE}` });
+  expect(sent).toHaveLength(0);
+});
+
+test("Ask AI names the action for an account with duplicate user runners", async () => {
+  records.push({ name: "#runner/alice-user@here", owner: "alice", kind: "agent" });
+  const response = await request("/ask-ai", ALICE, { action: "status" });
+  expect(await response.json()).toEqual({ state: "failed",
+    message: `More than one user-account runner is registered for this account.\nAsk the node administrator to keep one user-account runner record for your login and remove the duplicates.\n${SETUP_GUIDE}` });
+  expect(sent).toHaveLength(0);
+});
+
+test("Ask AI names the login rule and action for an ineligible login", async () => {
+  statusLogin = "Alice";
+  const rule = process.platform === "darwin"
+    ? "a login name of lowercase letters, digits, '.', '_' and '-', starting with a letter, at most 31 characters"
+    : "a login name of lowercase letters, digits, '_' and '-', starting with a letter, at most 22 characters";
+  const response = await request("/ask-ai", ALICE, { action: "status" });
+  expect(await response.json()).toEqual({ state: "disabled",
+    message: `Ask AI is not available for the login Alice. It needs ${rule}.\nUse an eligible local login and ask the node administrator to set up its user-account runner.\n${SETUP_GUIDE}` });
+  expect(sent).toHaveLength(0);
+});
+
+test("Ask AI names the action when a runner gives no usable status", async () => {
+  const message = `Your user-account runner did not return a usable Ask AI status.\nAsk the node administrator to check the runner logs and make sure the runner and the client use the same release.\n${SETUP_GUIDE}`;
+  for (const [body, state] of [["old runner: unknown verb", "disabled"], ['{"state":"unsupported"}', "failed"]]) {
+    rawRunnerBody = body;
+    const response = await request("/ask-ai", ALICE, { action: "status" });
+    expect(await response.json()).toEqual({ state, message });
+  }
+});
+
 test("the panel gets the reported delivery failure and only passes the visitor's visible record fields", async () => {
   runnerReply = { state: "failed", message: "The Claude session disconnected before confirming delivery." };
   decoy = true;
@@ -284,7 +326,7 @@ test("a question the runner never confirms is unconfirmed, not failed, and sends
     // Only a question is in doubt: a read the runner does not answer has simply failed.
     withholdReply = expireWait;
     const read = await request("/ask-ai", ALICE, { action: "jobs" });
-    expect(await read.json()).toEqual({ state: "failed", message: "The user-account runner did not answer." });
+    expect(await read.json()).toEqual({ state: "failed", message: noAnswer });
     expect(waits).toEqual(["5000ms", "5000ms"]);
   } finally {
     clock.mockRestore();
@@ -302,10 +344,11 @@ test("a runner holding no read that does not answer is reported as not running",
     records[0] = { ...records[0]!, readers: 0 } as typeof records[0];
     withholdReply = expireWait;
     const r = await request("/ask-ai", ALICE, { action: "open" });
-    expect(await r.json()).toEqual({ state: "disabled", message: "Your user-account runner is not running. On a Mac it runs while you are logged in at the desktop: log in there, then reopen Ask AI." });
+    expect(await r.json()).toEqual({ state: "disabled",
+      message: `Your user-account runner is not running.\nStart your user-account runner on its host. On a Mac, log in at the desktop.\n${SETUP_GUIDE}` });
     records[0] = { ...records[0]!, readers: 1 } as typeof records[0];
     const live = await request("/ask-ai", ALICE, { action: "open" });
-    expect(await live.json()).toEqual({ state: "failed", message: "The user-account runner did not answer." });
+    expect(await live.json()).toEqual({ state: "failed", message: noAnswer });
     withholdReply = undefined;
     records[0] = { ...records[0]!, readers: 0 } as typeof records[0];
     runnerReply = { state: "ready" };

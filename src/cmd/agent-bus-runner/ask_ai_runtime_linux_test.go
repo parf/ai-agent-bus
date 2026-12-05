@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,8 +30,9 @@ func TestAskAIRequiresTheOwnersLinuxUID(t *testing.T) {
 		{"alice", 1235, 1234},
 		{"alice", 1234, 1235},
 	} {
-		if _, err := askAILoginUID(test.person, account, test.real, test.effective); err == nil {
-			t.Fatalf("accepted a runner outside the owner's Linux UID: %+v", test)
+		if _, err := askAILoginUID(test.person, account, test.real, test.effective); err == nil ||
+			!strings.HasSuffix(err.Error(), "\nUse the login that owns the runner. If the names differ, ask the node administrator to fix the account mapping and runner setup.\n"+askai.RunnerSetupURL) {
+			t.Fatalf("runner outside the owner's Linux UID: %+v got %v", test, err)
 		}
 	}
 	root := &user.User{Username: "root", Uid: "0"}

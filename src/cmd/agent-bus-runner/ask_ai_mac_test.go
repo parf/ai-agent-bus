@@ -62,6 +62,9 @@ func TestAskAISaysWhyALoginIsLeftOut(t *testing.T) {
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || (got != "" && !strings.Contains(got, tc.person)) {
 			t.Errorf("the %s runner %s of %q answers %q, want it to hold %q", tc.goos, tc.name, tc.person, got, tc.want)
 		}
+		if tc.want != "" && !strings.HasSuffix(got, "\nUse an eligible local login and ask the node administrator to set up its user-account runner.\n"+askai.RunnerSetupURL) {
+			t.Errorf("the %s refusal lacks the action and guide: %q", tc.goos, got)
+		}
 	}
 }
 

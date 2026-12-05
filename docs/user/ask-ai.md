@@ -166,10 +166,17 @@ A refusal names the program and the first unsafe path:
 |---|---|
 | `Sign in to use Ask AI.` | Sign in to the Web Face |
 | `Ask AI requires HTTPS or a loopback Web Face bind.` | Serve the face over TLS, or bind it to loopback and use `ssh -L` |
-| `Ask AI is not enabled yet. Your user-account runner is unavailable.` | Set up or start the person's user-account runner |
-| `More than one user-account runner is registered for this account.` | Remove the extra runner record |
-| `Ask AI is available only to this user-account runner's owner.` | Ask from the account that owns the runner |
-| `Ask AI is not available for the login <name>: it needs a login name of …` | Use a login that fits the stated rule |
+| `Ask AI is not enabled yet. Your user-account runner is unavailable.` | Ask the node administrator to install or enable a user-account runner for your login. [User-account runner setup][ask-ai-runner-setup] |
+| `More than one user-account runner is registered for this account.` | Ask the node administrator to keep one user-account runner record for your login and remove the duplicates. [User-account runner setup][ask-ai-runner-setup] |
+| `Ask AI is available only to this user-account runner's owner.` | Use the account that owns this runner, or ask the node administrator to set up a runner for your own login. [User-account runner setup][ask-ai-runner-setup] |
+| `Ask AI is not available for the login <name>. It needs a login name of …` | Use an eligible local login and ask the node administrator to set up its user-account runner. [User-account runner setup][ask-ai-runner-setup] |
+| `Ask AI is not enabled on this runner.` | Use your own user-account runner on Linux or macOS. [User-account runner setup][ask-ai-runner-setup] |
+| `Your user-account runner is not running.` | Start your user-account runner on its host. On a Mac, log in at the desktop. [User-account runner setup][ask-ai-runner-setup] |
+| `Your user-account runner could not be reached.` or `Your user-account runner did not answer.` | Check that your user-account runner is running on its host, then try again. If the CLI says the request may have been accepted, check Ask AI in the panel. [User-account runner setup][ask-ai-runner-setup] |
+| `Your user-account runner did not return a usable Ask AI status.` | Ask the node administrator to check the runner logs and make sure the runner and the client use the same release. [User-account runner setup][ask-ai-runner-setup] |
+| `The user-account runner's owner and its local login must be the same person.` | Use the login that owns the runner. If the names differ, ask the node administrator to fix the account mapping and runner setup. [User-account runner setup][ask-ai-runner-setup] |
+| `Ask AI could not identify your local login.` | Run it from an ordinary login on your runner host. If it still fails, ask the node administrator to check the account and runner setup. [User-account runner setup][ask-ai-runner-setup] |
+| `Your user-account runner is shutting down.` | Wait for it to come back, or start it on its host, then try again. [User-account runner setup][ask-ai-runner-setup] |
 | `AGENT_BUS_ASK_AI_RUNTIME is retired.` | Remove the variable from the runner's environment, then use the panel's **Runtime** chooser |
 | `The saved Ask AI runtime is invalid.` | Choose an available runtime explicitly, then select **Start** or **Start again** to replace the saved choice |
 | `Unknown Ask AI runtime.` or `That Ask AI runtime is unavailable.` | Re-pick an enabled runtime in the panel and start again |
@@ -195,7 +202,9 @@ A refusal names the program and the first unsafe path:
 
 | Message | Do this |
 |---|---|
-| `run agent-bus cli on your user-account runner's Linux host, using your local account socket` (on a Mac it says `Mac`) | Run it on that host as yourself, without a token or a remote address |
-| `the bus identity must match your local runner login` | Run it as the login that owns the runner, never as root |
+| `Ask AI requires your local account socket.` | Run `agent-bus cli` on your runner host as its owner, without a token, session file or address override. [User-account runner setup][ask-ai-runner-setup] |
+| `Ask AI is unavailable on this platform.` | Use your own user-account runner on Linux or macOS. [User-account runner setup][ask-ai-runner-setup] |
 | `the Ask AI session did not become ready before the attach deadline` | Open the panel to read the reason |
 | `the Ask AI session has no tmux server to attach to` | Open the panel and select **Start** or **Start again** |
+
+[ask-ai-runner-setup]: https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner

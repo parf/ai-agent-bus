@@ -1,9 +1,14 @@
 import { Refusal, type Ctx } from "./ctx.ts";
 import { json } from "./http.ts";
 import { askAIRuntimes, decodeEnabledRuntimes, isAskAIRuntime, type AskAIRuntime } from "./ask-ai-runtime.ts";
+import { badRunnerStatus, runnerContact, runnerHelp, runnerNoAnswer, runnerUnreachable } from "./ask-ai-availability.ts";
 
-const disabled = "Ask AI is not enabled yet.";
-const notRunning = "Your user-account runner is not running. On a Mac it runs while you are logged in at the desktop: log in there, then reopen Ask AI.";
+const noRunner = runnerHelp("Ask AI is not enabled yet. Your user-account runner is unavailable.",
+  "Ask the node administrator to install or enable a user-account runner for your login.");
+const duplicateRunners = runnerHelp("More than one user-account runner is registered for this account.",
+  "Ask the node administrator to keep one user-account runner record for your login and remove the duplicates.");
+const notRunning = runnerHelp("Your user-account runner is not running.",
+  "Start your user-account runner on its host. On a Mac, log in at the desktop.");
 const detailPages = new Set(["/agent", "/runner", "/service", "/queue", "/pubsub/channel", "/resource"]);
 const runtimeLabels = new Set<string>(askAIRuntimes.map(({ label }) => label));
 const openStates = new Set(["disabled", "starting", "ready", "failed"]);
@@ -147,24 +152,32 @@ export function loginName(person: string, platform: NodeJS.Platform = process.pl
   return platform === "darwin" ? /^[a-z][a-z0-9._-]{0,30}$/.test(person) : /^[a-z][a-z0-9_-]{0,21}$/.test(person);
 }
 
+function ineligibleLogin(person: string): string {
+  const rule = process.platform === "darwin"
+    ? "a login name of lowercase letters, digits, '.', '_' and '-', starting with a letter, at most 31 characters"
+    : "a login name of lowercase letters, digits, '_' and '-', starting with a letter, at most 22 characters";
+  return runnerHelp(`Ask AI is not available for the login ${person}. It needs ${rule}.`,
+    "Use an eligible local login and ask the node administrator to set up its user-account runner.");
+}
+
 // discover, when set, bounds finding the runner too; a watch stream instead
 // reuses the page's shared lookups on every pull.
 async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal, discover?: AbortSignal): Promise<RunnerReply> {
   const { action } = request;
   const opening = action !== "prompt";
-  const fallback = opening ? "The user-account runner could not be reached." : "The question could not be delivered to the Ask AI session.";
+  const fallback = opening ? runnerUnreachable : "The question could not be delivered to the Ask AI session.";
   try {
     const { you } = await ctx.status(discover);
-    if (!loginName(you)) return { state: "disabled", message: disabled };
+    if (!loginName(you)) return { state: "disabled", message: ineligibleLogin(you) };
     // Match the owner and user-runner name as setup does when it keeps an existing
     // record across a change to the bus realm.
     const prefix = `#runner/${you}-user@`;
     const candidates = (await ctx.ls(discover)).filter(r =>
       r.kind === "agent" && r.owner === you && r.name.startsWith(prefix) &&
       /^[a-z0-9][a-z0-9._-]*$/.test(r.name.slice(prefix.length)));
-    if (candidates.length > 1) return failure("More than one user-account runner is registered for this account.");
+    if (candidates.length > 1) return failure(duplicateRunners);
     const runner = candidates[0];
-    if (!runner) return { state: "disabled", message: disabled + " Your user-account runner is unavailable." };
+    if (!runner) return { state: "disabled", message: noRunner };
     const body = request.action === "prompt" ? { ...request, page: await currentPage(ctx) } : request;
     // Once the send is on its way, only the daemon's refusal says the message did not go. For a question, anything
     // else short of the runner's own valid reply leaves its delivery in doubt: a send whose response never came,
@@ -187,19 +200,20 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       if (opening && runner.readers === 0) return { state: "disabled", message: notRunning };
       const noAnswer = action === "prompt"
         ? "The runner did not confirm the question. Reopen Ask AI to see its result."
-        : "The user-account runner did not answer.";
-      return doubt(words(result.kind === "lost" ? result.why : undefined, noAnswer));
+        : runnerNoAnswer;
+      const message = words(result.kind === "lost" ? result.why : undefined, noAnswer);
+      return doubt(opening ? runnerContact(message) : message);
     }
     let reply: Partial<Record<keyof RunnerReply, unknown>>;
     try { reply = JSON.parse(result.body); } catch {
-      return opening ? { state: "disabled", message: disabled } :
+      return opening ? { state: "disabled", message: badRunnerStatus } :
         doubt("The runner did not confirm delivery to the Ask AI session.");
     }
     const allowed = action === "prompt" ? jobStates : action === "jobs" ? historyStates :
       action === "watch-job" ? watchStates : openStates;
     if (!reply || typeof reply.state !== "string" || !allowed.has(reply.state) ||
         ((reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
-      return doubt("The user-account runner returned an invalid Ask AI response.");
+      return doubt(opening ? badRunnerStatus : "The user-account runner returned an invalid Ask AI response.");
     }
     if (reply.state === "job") {
       const job = decodeJob(reply.job, you);
@@ -226,10 +240,9 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       start_again: reply.start_again === true ? true : undefined,
     };
   } catch (error) {
-    if (error instanceof Refusal) {
-      return failure(error.status === 401 ? "Sign in to use Ask AI." : words(error.detail, fallback));
-    }
-    return failure(fallback);
+    if (error instanceof Refusal && error.status === 401) return failure("Sign in to use Ask AI.");
+    const message = words(error instanceof Refusal ? error.detail : undefined, fallback);
+    return failure(opening ? runnerContact(message) : message);
   }
 }
 

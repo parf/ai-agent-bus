@@ -63,7 +63,7 @@ func (r *runner) configureAskAI() {
 func askAILoginUID(person string, account *user.User, realUID, effectiveUID int) (int, error) {
 	uid, err := strconv.Atoi(account.Uid)
 	if err != nil || uid <= 0 || uid != realUID || uid != effectiveUID || account.Username != person {
-		return 0, &askai.Prerequisite{Hint: "Ask AI requires the runner record owner and the runner's Linux login to be the same user."}
+		return 0, &askai.Prerequisite{Hint: askai.RunnerLoginMismatch}
 	}
 	return uid, nil
 }
@@ -99,9 +99,9 @@ func acceptAskAIBridge(listener *net.UnixListener, uid int, peerUID func(*net.Un
 }
 
 func askAIOwner(person string) (*user.User, int, error) {
-	account, err := user.Current()
+	account, err := askai.LookupLocalLogin(user.Current)
 	if err != nil {
-		return nil, 0, &askai.Prerequisite{Hint: "The runner could not identify its local Linux login."}
+		return nil, 0, &askai.Prerequisite{Hint: err.Error()}
 	}
 	uid, err := askAILoginUID(person, account, os.Getuid(), os.Geteuid())
 	return account, uid, err

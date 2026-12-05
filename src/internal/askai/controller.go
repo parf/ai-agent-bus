@@ -179,7 +179,8 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil || ctx.Err() != nil {
-		return Failure("The user-account runner is shutting down.")
+		return Failure(RunnerHelp("Your user-account runner is shutting down.",
+			"Wait for it to come back, or start it on its host, then try again."))
 	}
 	// Only a panel request renews the lease, so a lapse never ends the start
 	// it asks for; status and history only observe it. A start, an answer or a

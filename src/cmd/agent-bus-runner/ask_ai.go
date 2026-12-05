@@ -14,7 +14,7 @@ func (r *runner) askAIResult(ctx context.Context, e protocol.Envelope) askai.Res
 	if e.From != r.person || !slices.Contains(e.Roles, "owner") ||
 		(e.OriginalTo != "" && e.OriginalTo != r.name) ||
 		(e.ReplyTo != nil && e.ReplyTo.Name != e.From) {
-		return askai.Failure("Ask AI is available only to this user-account runner's owner.")
+		return askai.Failure(askai.WrongRunnerOwner)
 	}
 	if why := askAILoginRefusal(runtime.GOOS, r.person, r.realm, r.name); why != "" {
 		return askai.Failure(why)
@@ -61,5 +61,5 @@ func askAILoginRefusal(goos, person, realm, name string) string {
 	if !askAISupported(goos) || askai.LoginName(goos, person) || name != "#runner/"+person+"-user@"+realm {
 		return ""
 	}
-	return "Ask AI is not available for the login " + person + ": it needs " + askai.LoginRule(goos) + "."
+	return askai.IneligibleLogin(goos, person)
 }

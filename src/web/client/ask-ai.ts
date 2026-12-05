@@ -5,6 +5,7 @@ import { askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAISend
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 import { checkAskAIReadiness } from "./ask-ai-readiness.ts";
+import { runnerContact, runnerSetupURL, runnerUnreachable } from "../ask-ai-availability.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
   return fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields), signal });
@@ -12,6 +13,22 @@ function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Res
 
 async function request(fields: Record<string, string>, signal?: AbortSignal): Promise<Reply> {
   return (await post(fields, signal)).json();
+}
+
+// Availability messages end in the one setup guide. Other runner text stays
+// text, even if it looks like markup or contains a URL.
+function setStatus(target: HTMLElement, message: string) {
+  const lines = message.split("\n");
+  if (lines.length !== 3 || lines[2] !== runnerSetupURL) {
+    target.textContent = message;
+    return;
+  }
+  const guide = document.createElement("a");
+  guide.href = runnerSetupURL;
+  guide.textContent = "User-account runner setup";
+  guide.target = "_blank";
+  guide.rel = "noopener noreferrer";
+  target.replaceChildren(lines[0]!, document.createElement("br"), lines[1]!, document.createElement("br"), guide);
 }
 
 function pageSelection(): { text: string; anchor: string } | undefined {
@@ -132,7 +149,7 @@ export function initAskAI() {
       if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
-        status.textContent = reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…");
+        setStatus(status, reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
       }
     }, readiness.signal, request);
   }
@@ -164,7 +181,7 @@ export function initAskAI() {
 
   function reportJobs(message: string) {
     if (!streamStatus) return;
-    streamStatus.textContent = message;
+    setStatus(streamStatus, message);
     streamStatus.hidden = !message;
   }
 
@@ -316,7 +333,7 @@ export function initAskAI() {
         if (signingOut) return;
         if (reply.state === "failed") {
           if (reply.enabled_runtimes) showRuntimes(reply.enabled_runtimes);
-          status.textContent = reply.message ?? "The session could not apply the request.";
+          setStatus(status, reply.message ?? "The session could not apply the request.");
           return;
         }
         const stillRunning = action === "open" && !!fields.runtime && reply.state === "ready";
@@ -325,14 +342,14 @@ export function initAskAI() {
           if (runtimeChoice && !stillRunning) runtimeChoice.value = "";
         }
         showReady(reply);
-        status.textContent = stillRunning ? "Select Start again to apply your runtime choice."
-          : reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…");
+        setStatus(status, stillRunning ? "Select Start again to apply your runtime choice."
+          : reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
         if (starting && reply.state === "starting") {
           setBusy(false);
           if (dialog.open) observe("status");
         }
       } catch {
-        status.textContent = "The user-account runner could not be reached.";
+        setStatus(status, runnerContact(runnerUnreachable));
       } finally {
         setBusy(false);
       }
@@ -383,7 +400,7 @@ export function initAskAI() {
         exchanges = history.change(rows => rows.map(row =>
           row.id === id && row.status === "pending" ? { ...row, status: "failed", answer: refusal } : row));
         showThread();
-        status.textContent = refusal;
+        setStatus(status, refusal);
         if (reply.state === "disabled") showReady(reply);
       }
     } catch {

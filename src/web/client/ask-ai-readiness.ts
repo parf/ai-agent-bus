@@ -1,4 +1,5 @@
 import type { AskAIReply as Reply } from "../ask-ai.ts";
+import { runnerContact, runnerUnreachable } from "../ask-ai-availability.ts";
 
 /**
  * How long the panel follows a start. The runner bounds its own start: the
@@ -41,7 +42,7 @@ export async function checkAskAIReadiness(renewLive: boolean, update: (reply: Re
       await sleep(750);
     }
   } catch {
-    if (!signal.aborted) update({ state: "failed", message: "The user-account runner could not be reached." });
+    if (!signal.aborted) update({ state: "failed", message: runnerContact(runnerUnreachable) });
     return;
   }
   if (!signal.aborted) update({ state: "failed", message: ASK_AI_START_TIMEOUT });

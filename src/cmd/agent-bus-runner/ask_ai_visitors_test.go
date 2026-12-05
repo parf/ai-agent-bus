@@ -13,7 +13,8 @@ import (
 // rule, tested here for every action and near-miss name.
 func TestAskAIRefusesEveryActionFromAnotherVisitor(t *testing.T) {
 	r := &runner{name: "#runner/first.last-user@h", person: "first.last", realm: "h"}
-	const refusal = "Ask AI is available only to this user-account runner's owner."
+	const refusal = "Ask AI is available only to this user-account runner's owner.\n" +
+		"Use the account that owns this runner, or ask the node administrator to set up a runner for your own login.\n" + askai.RunnerSetupURL
 	actions := []string{
 		`{"action":"open"}`, `{"action":"open","runtime":"claude"}`, `{"action":"status"}`, `{"action":"renew"}`,
 		`{"action":"reset"}`, `{"action":"compact"}`, `{"action":"stop"}`,

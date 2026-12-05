@@ -31,7 +31,7 @@ const (
 	Disabled        = "disabled"
 	Answer          = "answer"
 	Failed          = "failed"
-	DisabledMessage = "Ask AI is not enabled yet."
+	DisabledMessage = "Ask AI is not enabled on this runner.\n" + UseOwnRunnerAction + "\n" + RunnerSetupURL
 )
 
 type Selection struct {
@@ -266,6 +266,9 @@ var recordedName = regexp.MustCompile(`^tmux-[0-9a-f]{8}\.sock$`)
 // FindRunner follows setup's existing-record rule, including a runner that
 // kept its name after the bus realm changed.
 func FindRunner(person string, records []protocol.Record) (string, error) {
+	if !LoginName(runtime.GOOS, person) {
+		return "", errors.New(IneligibleLogin(runtime.GOOS, person))
+	}
 	var name string
 	for _, record := range records {
 		if record.Kind != protocol.KindAgent || record.Owner != person {
@@ -276,12 +279,14 @@ func FindRunner(person string, records []protocol.Record) (string, error) {
 			continue
 		}
 		if name != "" {
-			return "", errors.New("more than one user-account runner is registered for this account")
+			return "", errors.New(RunnerHelp("More than one user-account runner is registered for this account.",
+				"Ask the node administrator to keep one user-account runner record for your login and remove the duplicates."))
 		}
 		name = record.Name
 	}
 	if name == "" {
-		return "", errors.New(DisabledMessage + " Your user-account runner is unavailable.")
+		return "", errors.New(RunnerHelp("Ask AI is not enabled yet. Your user-account runner is unavailable.",
+			"Ask the node administrator to install or enable a user-account runner for your login."))
 	}
 	return name, nil
 }

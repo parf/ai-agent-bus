@@ -26,17 +26,17 @@ func askAICLI(args []string) error {
 	if len(pos) != 0 {
 		return errors.New("cli takes no arguments")
 	}
-	account, err := user.Current()
+	account, err := askai.LookupLocalLogin(user.Current)
 	if err != nil {
-		return fmt.Errorf("look up the local login: %w", err)
+		return err
 	}
 	// A Mac without tmux is told so before anything is asked of the runner.
 	terminal, err := askAITerminalFor(runtime.GOOS, os.Getuid(), os.Getenv("PATH"), askai.MacTmux, api.DarwinUserTempDir)
 	if err != nil {
 		return err
 	}
-	if err := requireLocalAccount(); err != nil {
-		return errors.New("run agent-bus cli on your user-account runner's " + terminal.host + ", using your local account socket")
+	if err := askAILocalAccount(); err != nil {
+		return err
 	}
 
 	// Each call waits 45 s; the start as a whole is followed past the runner's
@@ -48,8 +48,8 @@ func askAICLI(args []string) error {
 	if err != nil {
 		return err
 	}
-	if person != account.Username || os.Getuid() == 0 {
-		return errors.New("the bus identity must match your local runner login")
+	if err := askAIIdentity(person, account.Username, os.Getuid()); err != nil {
+		return err
 	}
 	out, code, err := callCtx(ctx, "GET", "/ls", url.Values{"kind": {protocol.KindAgent}}, nil)
 	if err != nil {
@@ -88,11 +88,26 @@ func askAICLI(args []string) error {
 	return cmd.Run()
 }
 
+func askAILocalAccount() error {
+	if err := requireLocalAccount(); err != nil {
+		return errors.New(askai.RunnerHelp("Ask AI requires your local account socket.",
+			"Run agent-bus cli on your runner host as its owner, without a token, session file or address override."))
+	}
+	return nil
+}
+
+func askAIIdentity(person, login string, uid int) error {
+	if person != login || uid == 0 {
+		return errors.New(askai.RunnerLoginMismatch)
+	}
+	return nil
+}
+
 // Where the person's session waits to be attached. The runner derives the
 // same socket from the same directory, and on macOS finds the same tmux.
 type askAITerminal struct {
-	tmux, socket, host string
-	session            string // the session's bus name (askai.SessionName)
+	tmux, socket string
+	session      string // the session's bus name (askai.SessionName)
 }
 
 // attach is tmux's arguments for the server the fixed name records, checked
@@ -136,7 +151,7 @@ func cliWords(message string) string {
 func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
 	switch goos {
 	case "linux":
-		return askAITerminal{tmux: askai.LinuxTmuxPath, socket: askai.TmuxSocket(uid), host: "Linux host"}, nil
+		return askAITerminal{tmux: askai.LinuxTmuxPath, socket: askai.TmuxSocket(uid)}, nil
 	case "darwin":
 		tmux, err := macTmux(uid, path)
 		if err != nil {
@@ -146,9 +161,9 @@ func askAITerminalFor(goos string, uid int, path string, macTmux func(int, strin
 		if err != nil {
 			return askAITerminal{}, fmt.Errorf("agent-bus cli requires your private macOS temporary directory, and it is not usable: %w", err)
 		}
-		return askAITerminal{tmux: tmux, socket: askai.TmuxSocketIn(base), host: "Mac"}, nil
+		return askAITerminal{tmux: tmux, socket: askai.TmuxSocketIn(base)}, nil
 	}
-	return askAITerminal{}, errors.New(askai.DisabledMessage)
+	return askAITerminal{}, errors.New(askai.RunnerHelp("Ask AI is unavailable on this platform.", askai.UseOwnRunnerAction))
 }
 
 func openAskAI(ctx context.Context, person, runner string, wait time.Duration) error {
@@ -174,7 +189,7 @@ func openAskAI(ctx context.Context, person, runner string, wait time.Duration) e
 			}
 			fallthrough
 		default:
-			return errors.New("the user-account runner did not return an Ask AI session state")
+			return errors.New(askai.BadRunnerStatus)
 		}
 		timer := time.NewTimer(250 * time.Millisecond)
 		select {
@@ -194,12 +209,20 @@ func askAICall(ctx context.Context, person, runner, action string, wait time.Dur
 		ReplyTo: &protocol.ReplyTo{Name: person, Topic: askai.Verb, Tag: tag},
 	}, wait, os.Stderr)
 	if err != nil {
-		return askai.Result{}, err
+		var refused callRefusal
+		if errors.As(err, &refused) {
+			return askai.Result{}, errors.New(askai.RunnerHelp(err.Error(), askai.RunnerContactAction))
+		}
+		if ctx.Err() != nil {
+			return askai.Result{}, errors.New(askai.RunnerHelp("Your user-account runner did not answer. "+err.Error(),
+				"Check that your user-account runner is running on its host, then check Ask AI in the panel."))
+		}
+		return askai.Result{}, errors.New(askai.RunnerHelp("Your user-account runner could not be reached. "+err.Error(), askai.RunnerContactAction))
 	}
 	var reply protocol.Envelope
 	var result askai.Result
 	if json.Unmarshal(body, &reply) != nil || reply.From != runner || json.Unmarshal([]byte(reply.Body), &result) != nil {
-		return askai.Result{}, errors.New("the user-account runner did not return an Ask AI session state")
+		return askai.Result{}, errors.New(askai.BadRunnerStatus)
 	}
 	return result, nil
 }

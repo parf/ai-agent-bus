@@ -10,6 +10,8 @@ const entry = (n: number, status = "answer", answer = "Saved answer.") => (
 );
 
 class Element extends EventTarget {
+  tag = "";
+  href = "";
   hidden = false;
   readonly controls: Element[] = [];
   readonly fields = new Map<string, Element>();
@@ -23,14 +25,14 @@ class Element extends EventTarget {
   querySelector(selector: string) { return this.fields.get(selector) ?? null; }
   querySelectorAll(selector: string) { return selector === "[data-ask-ai-control]" ? this.controls : []; }
   append(...children: (Element | string)[]) { this.children.push(...children); }
-  replaceChildren(...children: (Element | string)[]) { this.children = children; }
+  replaceChildren(...children: (Element | string)[]) { this.textContent = ""; this.children = children; }
   click() { this.dispatchEvent(new Event("click")); }
   text(): string { return this.textContent + this.children.map(x => typeof x === "string" ? x : x.text()).join(""); }
 }
 
 async function panel(storage: Map<string, string>, run: (page: {
   open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
-  status(): string; sendDisabled(): boolean; visibleControls(): string[];
+  status(): string; statusLinks(): string[]; sendDisabled(): boolean; visibleControls(): string[];
 }) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] }),
   prompt?: () => Response | Promise<Response>, shape: "panel" | "signed out" | "no panel" = "panel",
   session: AskAIReply = { state: "ready" }) {
@@ -56,7 +58,7 @@ async function panel(storage: Map<string, string>, run: (page: {
   dialog.fields.set("#ask-ai-prompt", input);
   const calls: string[] = [];
   const globals = {
-    document: Object.assign(doc, { createElement: () => new Element(), getElementById: () => null }),
+    document: Object.assign(doc, { createElement: (tag: string) => Object.assign(new Element(), { tag }), getElementById: () => null }),
     window: Object.assign(window, { getSelection: () => null }),
     navigator: { platform: "Linux" },
     location: { pathname: "/agents", search: "" },
@@ -97,7 +99,9 @@ async function panel(storage: Map<string, string>, run: (page: {
       clear: () => dialog.querySelector("[data-ask-ai-clear-history]")!.click(),
       signOut: () => signout.dispatchEvent(new Event("submit")),
       text: () => dialog.querySelector("[data-ask-ai-thread]")!.text(),
-      status: () => dialog.querySelector("[data-ask-ai-status]")!.textContent,
+      status: () => dialog.querySelector("[data-ask-ai-status]")!.text(),
+      statusLinks: () => dialog.querySelector("[data-ask-ai-status]")!.children.flatMap(child =>
+        child instanceof Element && child.tag === "a" ? [child.href] : []),
       sendDisabled: () => (dialog.querySelector("[data-ask-ai-send]") as unknown as { disabled: boolean }).disabled,
       visibleControls: () => dialog.controls.filter(control => !control.hidden).map(control => control.dataset.askAiControl),
       calls,
@@ -110,6 +114,22 @@ async function panel(storage: Map<string, string>, run: (page: {
     }
   }
 }
+
+test("the panel shows the runner's action and makes only the setup guide clickable", async () => {
+  const guide = "https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner";
+  const reason = "Ask AI is not enabled yet. Your user-account runner is unavailable.";
+  const action = "Ask the node administrator to install or enable a user-account runner for your login.";
+  const noJobs = () => Response.json({ state: "jobs", jobs: [] });
+  for (const url of [guide, "https://outside.example/"]) {
+    await panel(new Map(), async page => {
+      page.open();
+      await Bun.sleep(0);
+      expect(page.status()).toContain(reason);
+      expect(page.status()).toContain(action);
+      expect(page.statusLinks()).toEqual(url === guide ? [guide] : []);
+    }, noJobs(), undefined, "panel", { state: "disabled", message: `${reason}\n${action}\n${url}` });
+  }
+});
 
 test("Ask AI restores the person's saved plain-text exchange on reload", async () => {
   const storage = new Map([[ALICE, JSON.stringify([entry(1, "answer", "A <b>literal</b> answer.")])]]);

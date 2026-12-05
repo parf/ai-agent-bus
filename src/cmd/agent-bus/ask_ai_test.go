@@ -20,7 +20,7 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 	t.Cleanup(func() { transport = old })
 	t.Setenv("AGENT_BUS_TOKEN", "fixture")
 	// signin: a session waiting at Claude's sign-in, which the CLI attaches to at once.
-	for _, state := range []string{askai.Ready, askai.Starting, askai.Disabled, "signin"} {
+	for _, state := range []string{askai.Ready, askai.Starting, askai.Disabled, "signin", "invalid"} {
 		t.Run(state, func(t *testing.T) {
 			var sent protocol.Envelope
 			var calls int
@@ -65,7 +65,12 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			err := openAskAI(ctx, "alice", runner, time.Second)
-			if state != askai.Disabled && err != nil || state == askai.Disabled && (err == nil || err.Error() != askai.DisabledMessage) {
+			wantRefusal := map[string]string{
+				askai.Disabled: askai.DisabledMessage,
+				"invalid": "Your user-account runner did not return a usable Ask AI status.\n" +
+					"Ask the node administrator to check the runner logs and make sure the runner and the client use the same release.\n" + askai.RunnerSetupURL,
+			}[state]
+			if (err == nil) != (wantRefusal == "") || err != nil && err.Error() != wantRefusal {
 				t.Fatalf("CLI open on %s = %v", state, err)
 			}
 			if state == "signin" && calls != 1 {
@@ -78,11 +83,60 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 	}
 }
 
+func TestAskAICLILocalAccountRefusals(t *testing.T) {
+	old := cliAddress
+	t.Cleanup(func() { cliAddress = old })
+	cliAddress = "http://fixture"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"socket", askAILocalAccount(), "Ask AI requires your local account socket.\nRun agent-bus cli on your runner host as its owner, without a token, session file or address override."},
+		{"identity", askAIIdentity("bob", "alice", 1001), "The user-account runner's owner and its local login must be the same person.\nUse the login that owns the runner. If the names differ, ask the node administrator to fix the account mapping and runner setup."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.err == nil || tc.err.Error() != tc.want+"\n"+askai.RunnerSetupURL {
+				t.Fatalf("CLI refusal = %v", tc.err)
+			}
+		})
+	}
+}
+
+func TestAskAICLIRunnerContactRefusals(t *testing.T) {
+	old := transport
+	t.Cleanup(func() { transport = old })
+	t.Setenv("AGENT_BUS_TOKEN", "fixture")
+	client := &http.Client{Transport: setupTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/identity" {
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"protocol":1,"protocol_min":1}`))}, nil
+		}
+		return nil, errors.New("fixture runner connection failed")
+	})}
+	transport = func() (*http.Client, string) { return client, "http://fixture" }
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	const runner = "#runner/alice-user@fixture"
+	_, err := askAICall(ctx, "alice", runner, askai.Open, time.Second)
+	if err == nil || !strings.HasPrefix(err.Error(), "Your user-account runner could not be reached.") ||
+		!strings.Contains(err.Error(), "fixture runner connection failed") ||
+		!strings.HasSuffix(err.Error(), "\nCheck that your user-account runner is running on its host, then try again.\n"+askai.RunnerSetupURL) {
+		t.Fatalf("unreachable runner refusal = %v", err)
+	}
+	cancel()
+	_, err = askAICall(ctx, "alice", runner, askai.Open, time.Second)
+	if err == nil || !strings.HasPrefix(err.Error(), "Your user-account runner did not answer.") ||
+		!strings.Contains(err.Error(), "the message may have been accepted; do not resend it") ||
+		!strings.HasSuffix(err.Error(), "\nCheck that your user-account runner is running on its host, then check Ask AI in the panel.\n"+askai.RunnerSetupURL) {
+		t.Fatalf("unanswered runner refusal = %v", err)
+	}
+}
+
 func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 	never := func(int, string) (string, error) { t.Error("Linux looked for a macOS tmux"); return "", nil }
 	noTemp := func(int) (string, error) { t.Error("Linux asked for a macOS temp directory"); return "", nil }
 	got, err := askAITerminalFor("linux", 1001, "/opt/bin", never, noTemp)
-	if want := (askAITerminal{tmux: "/usr/bin/tmux", socket: "/run/user/1001/agent-bus-ask-ai/tmux.sock", host: "Linux host"}); err != nil || got != want {
+	if want := (askAITerminal{tmux: "/usr/bin/tmux", socket: "/run/user/1001/agent-bus-ask-ai/tmux.sock"}); err != nil || got != want {
 		t.Errorf("the Linux attach changed: %+v, %v", got, err)
 	}
 	tmux := func(uid int, path string) (string, error) {
@@ -93,7 +147,7 @@ func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 	}
 	temp := func(int) (string, error) { return "/private/var/folders/zz/pat/T", nil }
 	got, err = askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, temp)
-	if want := (askAITerminal{tmux: "/opt/homebrew/Cellar/tmux/3.5/bin/tmux", socket: "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock", host: "Mac"}); err != nil || got != want {
+	if want := (askAITerminal{tmux: "/opt/homebrew/Cellar/tmux/3.5/bin/tmux", socket: "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock"}); err != nil || got != want {
 		t.Errorf("the macOS attach = %+v, %v", got, err)
 	}
 	// The same socket the runner binds from the same directory.
@@ -110,7 +164,8 @@ func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 	if _, err := askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, unsafe); err == nil || !strings.Contains(err.Error(), "private macOS temporary directory") {
 		t.Errorf("an unusable temp directory was not refused by name: %v", err)
 	}
-	if _, err := askAITerminalFor("windows", 1, "", never, noTemp); err == nil || err.Error() != askai.DisabledMessage {
+	if _, err := askAITerminalFor("windows", 1, "", never, noTemp); err == nil || err.Error() !=
+		"Ask AI is unavailable on this platform.\nUse your own user-account runner on Linux or macOS.\n"+askai.RunnerSetupURL {
 		t.Errorf("a system with no Ask AI session did not answer that it is off: %v", err)
 	}
 }
