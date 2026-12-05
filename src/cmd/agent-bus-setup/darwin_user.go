@@ -72,6 +72,9 @@ func insideHome(home, path string) error {
 		return fmt.Errorf("user install refuses %q: not an absolute path", path)
 	}
 	clean := filepath.Clean(path)
+	if clean != path {
+		return fmt.Errorf("user install refuses %q: not a clean path (%s)", path, clean)
+	}
 	realHome, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		return fmt.Errorf("user install cannot resolve the home folder %s: %w", home, err)

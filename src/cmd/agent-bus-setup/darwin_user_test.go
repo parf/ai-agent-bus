@@ -168,6 +168,7 @@ func TestUserInstallRefusesAPathOutsideTheHomeFolder(t *testing.T) {
 		filepath.Join(home, "..", "bob", ".local"),
 		filepath.Join(home, "escape", "bin"),
 		".local/bin",
+		home + "/./.local/bin", // an unclean spelling, even of a path inside
 
 	} {
 		if err := insideHome(home, path); err == nil {
