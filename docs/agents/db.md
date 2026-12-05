@@ -129,7 +129,7 @@ It adds no alerts of its own: every call ends normally and answers with its erro
 - The drivers are vendored in the package's `support/lib`, with each one's license files; `agents/db/NOTICE` lists them. The host's own Python packages are never read.
 - macOS's system `python3` is 3.9, too old for PostgreSQL: install a newer `python3` for the runner there.
 - To replace a driver, install another build of it into `support/lib`.
-- The drivers add about 24 MB unpacked (about 7 MB compressed) to a release archive.
+- The package adds about 17–24 MB unpacked (6–8 MB compressed) to a release archive, depending on the platform.
 
 </details>
 
