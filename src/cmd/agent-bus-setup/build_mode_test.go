@@ -93,6 +93,9 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 		"../LICENSE.md":                           "test license\n",
 		"../licenses/NOTICE.md":                   "test notices\n",
 		"INSTALL.md":                              "test install\n",
+		"INSTALL-linux.md":                        "test install\n",
+		"INSTALL-macos-user.md":                   "test install\n",
+		"INSTALL-macos.md":                        "test install\n",
 		".claude-plugin/marketplace.json":         "{}\n",
 		"internal/version/VERSION":                "1.0.0\n",
 		"internal/capabilities/capabilities.json": "{}\n",
@@ -170,7 +173,8 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", "internal/capabilities/capabilities.json", ".claude-plugin/marketplace.json",
 		"plugin/.claude-plugin/plugin.json", "mcp/tags.ts", "plugin/channel.ts", "plugin/commands/ls.md",
 		"plugin/commands/send.md", "launchers/review-settings.json.dist", "web/server.ts",
-		"web/pages/page.ts", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md"} {
+		"web/pages/page.ts", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
+		"INSTALL-linux.md", "INSTALL-macos-user.md", "INSTALL-macos.md"} {
 		checkBuildMode(t, output, name, 0644)
 	}
 	for _, source := range skills {

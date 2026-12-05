@@ -55,6 +55,7 @@ required=(
   agent-bus-mcp # starts that binary when Claude uses the release directory as PATH
   launchers/ab-claude launchers/ab-codex launchers/ab-opencode
   internal/version/VERSION LICENSE.md licenses/NOTICE.md INSTALL.md
+  INSTALL-linux.md INSTALL-macos-user.md INSTALL-macos.md
   internal/capabilities/capabilities.json # the admin capability list the web face imports
 )
 (

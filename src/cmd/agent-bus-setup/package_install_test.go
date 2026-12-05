@@ -26,6 +26,7 @@ var requiredBundleContract = []string{
 	"agent-bus-mcp",
 	"launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode",
 	"internal/version/VERSION", "internal/capabilities/capabilities.json", "agents/VERSION", "agents/protocol.json", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
+	"INSTALL-linux.md", "INSTALL-macos-user.md", "INSTALL-macos.md",
 	"agents/slack/agent.json", "agents/slack/agent.webp",
 	"agents/slack/licenses/NOTICE.md",
 	"agents/slack/env.dist",

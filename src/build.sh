@@ -105,6 +105,9 @@ if [ "$out" != . ]; then
     install -d -m 0755 "$out/licenses"
     install -m 0644 ../licenses/NOTICE.md "$out/licenses/NOTICE.md"
     install -m 0644 INSTALL.md "$out/INSTALL.md"
+    install -m 0644 INSTALL-linux.md "$out/INSTALL-linux.md"
+    install -m 0644 INSTALL-macos-user.md "$out/INSTALL-macos-user.md"
+    install -m 0644 INSTALL-macos.md "$out/INSTALL-macos.md"
     agents/package.sh "$out" >&2
     # Include modes copied from sources (e.g. the staged Web Face).
     while IFS= read -r -d '' dir; do
