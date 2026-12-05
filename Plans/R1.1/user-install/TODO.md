@@ -31,5 +31,6 @@
   - Builds: `setup --user-install --upgrade` and `setup --user-install --recover` use the user layout. `setup --user-install uninstall` removes the job, managed links and releases. Use `setup --user-install --purge uninstall` to also remove data and backups
   - Acceptance: upgrade to the next release, a forced failure rolls back to the previous `current`, uninstall leaves no service and no links
 - ⏳ UI.6 Acceptance on a real non-admin account
+  - T-91a fixed the launch failure from a duplicate account mapping. [Evidence](../../issues/done/2026-12/2026-12-05.md#t-91a-mac-user-install-account-mapping)
   - Depends: UI.1–UI.5, UI.2b
   - Acceptance: a fresh standard (non-admin) Mac account passes install, run, Ask AI, upgrade, recover and uninstall; no password prompt is seen
