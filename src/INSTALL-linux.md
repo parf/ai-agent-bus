@@ -86,6 +86,7 @@ agent-bus call '#hi' --wait 10s ping
 ### Update an installed release
 
 - Unpack the new archive into a new directory the same way, then run its `agent-bus-setup --upgrade` with `sudo`.
+- An upgrade run by the node Owner also starts the Owner's own user-account runner if it is missing ([upgrades](../docs/runner/setup.md#a-persons-user-account-runner)).
 - On Linux, upgrade needs tmux. It offers to install missing age for runner backup and restore, and continues if you skip age.
 - It keeps the node's configuration and TLS, backs up the state, and rolls back if the new release fails to start.
 - After an interrupted upgrade, run `--recover`, then `--upgrade` again; use the unpacked setup program for both commands.

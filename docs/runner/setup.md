@@ -79,6 +79,7 @@ the runner's token and its agents' tokens and env files live in her home.
 Give it only agents she would trust with her login.
 
 - `--upgrade` refreshes installed user-account runners one by one. Their agents restart, and an in-flight call can fail; check its outcome before retrying.
+- `--upgrade` run by the node Owner also sets up and starts the Owner's own runner when it is missing, under the same conditions as an install. Setup never starts a runner from another login. When it cannot start one, its "Ask AI not ready" line ends with the one command that does.
 - The template goes with the last runner the registry knows of, so a unit enabled by hand without a record loses it then.
 - Her tmux sessions are untouched: each lives in its own `ab-session-<name>.scope` beside the runner in her user manager, outside the runner's cgroup, so a reload, a stop, a crash or a refresh leaves every window and pid as it was.
 

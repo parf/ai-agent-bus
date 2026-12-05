@@ -154,7 +154,8 @@ func upgradeBundle(b checkedBundle) error {
 	if err := startDaemon(); err != nil {
 		return rollbackUpgrade(j, addr, fmt.Errorf("start new release: %w", err))
 	}
-	if err := waitIdentity(addr, b.releaseIDVersion(), 10*time.Second); err != nil {
+	identity, err := waitNodeIdentity(addr, b.releaseIDVersion(), "", 10*time.Second)
+	if err != nil {
 		return rollbackUpgrade(j, addr, fmt.Errorf("verify new release: %w", err))
 	}
 	if err := waitRunningRelease(b.releaseID, 10*time.Second); err != nil {
@@ -187,7 +188,9 @@ func upgradeBundle(b checkedBundle) error {
 	}
 	fmt.Printf("upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), b.releaseIDVersion(), backup)
 	refreshUserRunners()
-	reportAskAI(os.Stdout, setupNodeAskAI(askHost.login, askHost, faceErr, false, false))
+	// The node's durable Owner, as at install: the installer's own runner is
+	// started only when the installer is that Owner.
+	reportAskAI(os.Stdout, setupNodeAskAI(identity.Owner, askHost, faceErr, false, false))
 	return nil
 }
 

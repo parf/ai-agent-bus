@@ -54,6 +54,6 @@ Turn a two-line script into an agent, as in [Try it](INSTALL-linux.md#try-it).
 ## Technical details
 
 - Accounts, storage, sockets, launchd jobs and the desktop runner: [the daemon](../docs/platforms/macos.md#the-daemon).
-- Upgrade and recovery: [upgrading a Mac node](../docs/platforms/macos.md#upgrading-a-mac-node).
+- Upgrade and recovery: [upgrading a Mac node](../docs/platforms/macos.md#upgrading-a-mac-node). An upgrade through `sudo` also sets up your own desktop runner if it is missing, or prints the command that does.
 - Directory ownership setup requires: [protected setup paths](../docs/platforms/macos.md#protected-setup-paths).
 - Ask AI on a Mac: [Ask AI](../docs/platforms/macos.md#ask-ai).

@@ -69,7 +69,14 @@ func darwinUpgradeCommand(recovering bool) error {
 	if err != nil {
 		return err
 	}
-	return upgradeDarwinBundle(darwinInstall, bundle, ops)
+	if err := upgradeDarwinBundle(darwinInstall, bundle, ops); err != nil {
+		return err
+	}
+	// The upgrade stands; a runner it could not set up is named, with its command.
+	if err := ensureDesktopRunner(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
+	return nil
 }
 
 func darwinVersionArgs(account, exe string) []string {

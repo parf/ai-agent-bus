@@ -299,10 +299,29 @@ func askAISetupStep(explicitExe bool, login string) string {
 	return "would verify the installing login's own account socket, install its user-account runner and report Ask AI readiness"
 }
 
+// setupNodeAskAI readies the installer's own runner: an install sets it up,
+// an upgrade (provision false) leaves an active one and sets up a missing or
+// stopped one, under the same conditions. Where the node Owner's runner could
+// not be started, the reason ends with the command that starts it; setup
+// never starts it from another login.
 func setupNodeAskAI(owner string, host setupInstallHost, faceErr error, provision, explicitExe bool) error {
-	return setupAskAIRunnerForLayout(explicitExe, host.login, func() error {
+	err := setupAskAIRunnerForLayout(explicitExe, host.login, func() error {
 		return setupReleaseAskAI(owner, host, faceErr, provision)
 	})
+	switch {
+	case err == nil || explicitExe || owner == "":
+	case owner == host.login:
+		return fmt.Errorf("%w; to start it: %s", err, userRunnerInstallLine(owner))
+	default:
+		// Another admin's setup starts nothing for the Owner; it names how they do.
+		return fmt.Errorf("%w; the Owner starts theirs as %s: %s", err, owner, userRunnerInstallLine(owner))
+	}
+	return err
+}
+
+// userRunnerInstallLine is the single command that sets up a login's runner.
+func userRunnerInstallLine(login string) string {
+	return fmt.Sprintf("sudo %s --runner install --user-runner --for '%s'", filepath.Join(installBin, "agent-bus-setup"), strings.ReplaceAll(login, "'", "'\\''"))
 }
 
 func setupReleaseAskAI(owner string, host setupInstallHost, faceErr error, provision bool) error {
@@ -314,15 +333,11 @@ func setupReleaseAskAI(owner string, host setupInstallHost, faceErr error, provi
 		return host.askAIAccountStatus(uid)
 	}, func(bus *ownerClient) error {
 		if !provision {
+			// An upgrade keeps an active runner as it is.
 			ops := hostUserOps{bus: bus, self: filepath.Join(installBin, "agent-bus-setup")}
-			u, err := namedUserRunner(ops.bus, host.login)
-			if err != nil {
-				return err
+			if u, err := namedUserRunner(ops.bus, host.login); err == nil && ops.userctl(u, "is-active", "--quiet", userUnit) == nil {
+				return nil
 			}
-			if err := ops.userctl(u, "is-active", "--quiet", userUnit); err != nil {
-				return fmt.Errorf("the user-account runner for %s is not active", host.login)
-			}
-			return nil
 		}
 		release, err := currentReleaseID()
 		if err != nil {

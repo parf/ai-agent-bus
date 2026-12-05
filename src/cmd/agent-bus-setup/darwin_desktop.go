@@ -54,10 +54,24 @@ func provisionDesktopRunner() error {
 		return nil
 	}
 	if err := darwinProvisionRunner("install", login, false, false); err != nil {
-		return fmt.Errorf("the daemon runs and the CLI works, but %s's desktop runner was not set up: %w", login, err)
+		return fmt.Errorf("the daemon runs and the CLI works, but %s's desktop runner was not set up: %w; to set it up: %s", login, err, userRunnerInstallLine(login))
 	}
 	fmt.Printf("%s's desktop runner starts in their next desktop login, or now if they are logged in\n", login)
 	return nil
+}
+
+// ensureDesktopRunner, after a system-wide upgrade, sets up the verified
+// invoker's desktop runner exactly as an install does, only when its job is
+// missing.
+func ensureDesktopRunner() error {
+	if login, _ := verifiedInvoker(); login != "" {
+		if u, err := darwinUserRunnerFor(login, ""); err == nil {
+			if _, err := os.Lstat(darwinRunnerJob{u: u}.path()); err == nil {
+				return nil
+			}
+		}
+	}
+	return provisionDesktopRunner()
 }
 
 // darwinAfterDaemon puts what serves people beside a running daemon: the
