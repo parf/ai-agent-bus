@@ -33,7 +33,7 @@
       ]
     },
     "say": {
-      "help": "Speak up to 2000 characters aloud. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng.",
+      "help": "Speak up to 2000 characters aloud. Send the text, or JSON that also names a Deepgram voice model or an engine: auto, deepgram, spd-say or espeak-ng, or say on macOS.",
       "args": [
         {
           "name": "text",
@@ -59,7 +59,7 @@
     },
     "engine": {
       "type": "string",
-      "help": "auto (Deepgram if the key is set, else a local engine), deepgram, spd-say or espeak-ng",
+      "help": "auto (Deepgram if the key is set, else a local engine), deepgram, spd-say or espeak-ng; on macOS deepgram or say",
       "default": "auto"
     },
     "model": {
@@ -69,7 +69,7 @@
     },
     "device": {
       "type": "string",
-      "help": "Output to play on, a name from devices, such as a USB speaker when the default is a muted monitor; empty plays on the default. spd-say ignores it"
+      "help": "Output to play on, a name from devices: a PipeWire or PulseAudio sink on Linux, an output name such as MacBook Pro Speakers on macOS; a name this machine lacks is refused with the list. Empty plays on the default; spd-say ignores it"
     }
   }
 }
