@@ -65,7 +65,7 @@ for arch in $archs; do
 	# Only this prefix's libraries: a Homebrew pkg-config or library on the
 	# build host must not be linked.
 	export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH=
-	export CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib"
+	export CPPFLAGS="-I$prefix/include/ncursesw -I$prefix/include" LDFLAGS="-L$prefix/lib"
 
 	unpack "libevent-$LIBEVENT_VERSION.tar.gz" "$build/libevent"
 	(cd "$build/libevent" && ./configure --host="$host" --prefix="$prefix" \
@@ -74,7 +74,7 @@ for arch in $archs; do
 		make -j"$jobs" >>"$build/libevent.log" 2>&1 && make install >>"$build/libevent.log" 2>&1) ||
 		die "libevent ($arch) failed; see $build/libevent.log"
 
-	# A separate libtinfo is what tmux searches first; terminfo comes from
+	# A separate libtinfow is what tmux finds first; terminfo comes from
 	# the system's /usr/share/terminfo, or TERMINFO (kitty sets it).
 	unpack "ncurses-$NCURSES_VERSION.tar.gz" "$build/ncurses"
 	(cd "$build/ncurses" && ./configure --host="$host" --prefix="$prefix" \
@@ -88,7 +88,9 @@ for arch in $archs; do
 		die "ncurses ($arch) failed; see $build/ncurses.log"
 
 	unpack "tmux-$TMUX_VERSION.tar.gz" "$build/tmux"
-	(cd "$build/tmux" && ./configure --host="$host" --prefix="$prefix" \
+	# No utf8proc: no further dependency, at the cost of macOS's rougher
+	# width for emoji and other complex characters.
+	(cd "$build/tmux" && ./configure --host="$host" --prefix="$prefix" --disable-utf8proc \
 		>"$build/tmux.log" 2>&1 && make -j"$jobs" >>"$build/tmux.log" 2>&1) ||
 		die "tmux ($arch) failed; see $build/tmux.log"
 	slices+=("$build/tmux/tmux")
@@ -100,7 +102,7 @@ strip -S "$output"
 chmod 0755 "$output"
 
 # Proof: only libSystem is dynamic, in every slice.
-libs=$(otool -L -arch all "$output" | awk 'NR > 1 && $1 !~ /:$/ { print $1 }' | sort -u)
+libs=$(otool -L -arch all "$output" | awk '$NF !~ /:$/ { print $1 }' | sort -u)
 [ "$libs" = /usr/lib/libSystem.B.dylib ] || die "$output links more than libSystem: $libs"
 for arch in $archs; do
 	lipo "$output" -verify_arch "$arch" || die "$output has no $arch slice"
