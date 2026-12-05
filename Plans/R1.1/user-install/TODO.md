@@ -20,7 +20,7 @@
   - Builds: our static tmux build in the release archives; kitty through its per-user installer; prefer tools already on `PATH`
   - Acceptance: on a Mac with no Homebrew, team windows start in kitty and tmux with no admin prompt
 - ⏳ UI.4 Gatekeeper
-  - Builds: setup clears the quarantine attribute on its own unpacked files
+  - Builds: pin that setup's release copies omit the source quarantine attribute, and document the [first run](IMPLEMENTATION.md#first-run-on-macos)
   - Acceptance: a downloaded archive runs with no "cannot be opened" dialog
 - ⏳ UI.5 Upgrade, recover, uninstall in `~`
   - Builds: the existing upgrade and recover flow against the user layout

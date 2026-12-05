@@ -14,9 +14,13 @@ UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.6 (owner, on the Mac). UI.3 runs in par
 | UI.1 user mode | `setup --user-install`: releases under `~/.local/lib/agent-bus`, links in `~/.local/bin`, data in `~/Library/Application Support/agent-bus`, the socket at a short path in `~/.local/state/agent-bus` (macOS limits a socket path to 104 bytes; longer refuses by name), owner self, domain `gui/<uid>`. No account creation, no `sudo`, no root-chain or ACL checks: they are not called. Without root and without `--user-install`, setup stops and names `--user-install` (UID.8) |
 | Outside `~` | `insideHome`: the cleaned path and the resolved existing parent must lie under the home folder. It is the user layout's `parentCheck` and also guards the package and TLS writers |
 | UI.2 | a LaunchAgent in `~/Library/LaunchAgents`, bootstrapped in `gui/<uid>`. Without a GUI login (an ssh run), setup writes the plist, says so and names `setup --user-install start`; the install does not fail. The fallback is that explicit verb; starting the daemon on demand from the CLI is [follow-up](FUTURE.md#follow-up) |
-| UI.4 | setup removes `com.apple.quarantine` from the files it copies into `releases/`. Setup cannot clear its own quarantine before its first run: the documented first step is a `curl` download or `xattr -dr com.apple.quarantine <dir>`; UI.6 checks it against UID.6 |
+| UI.4 | setup copies bytes into new files under `releases/`, so the source's quarantine attribute stays on the source. The first run of setup uses the download steps below |
 | UI.5 | the upgrade journal, lock, `current` selector and launchd domain become layout fields; upgrade, switch, rollback and `--recover` run unchanged against the user layout. The per-user runner list does not apply: one user, one LaunchAgent |
 | UI.3 hook | `resolveTerminalTools()` in one team-2 file in the setup package; team 1 only calls it from the user flow |
+
+## First run on macOS
+
+For the UI.6 user-install check, download the release archive with `curl` and verify its SHA-256 before unpacking. If a browser download has left the unpacked release quarantined and macOS blocks setup, run `xattr -dr com.apple.quarantine <dir>` on that verified unpacked release directory before starting `agent-bus-setup --user-install`.
 
 ## Proof
 
@@ -24,7 +28,7 @@ UI.1 → (UI.4 ∥ UI.2) → UI.5 → UI.6 (owner, on the Mac). UI.3 runs in par
 |---|---|---|
 | UI.1 | the user flow with a fake home under `tmp/`, fake `launchctl` and a recording writer: every created path is inside the home; nothing outside it changes | the bin folder at `/usr/local/bin` must fail |
 | UI.2 | fake `launchctl`: bootstrap, and exit 125 without a GUI login writes the plist and succeeds | — |
-| UI.4 | quarantine is gone from every copied file | — |
+| UI.4 | the Linux fixture gives each source file a `user.com.apple.quarantine` attribute. The installed copies lack it and the sources keep it. UI.6 runs the Darwin variant with `com.apple.quarantine` and checks first launch | copy the source attributes into the release; the fixture must fail |
 | UI.5 | upgrade, forced failure, rollback and `--recover` against a fake home | the rollback selector |
 
 Light tests only: focused named tests, mutants where listed, and `--fast` on setup. No release archives and no Mac before UI.6.

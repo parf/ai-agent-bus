@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/version"
+	"golang.org/x/sys/unix"
 )
 
 var requiredBundleContract = []string{
@@ -371,6 +373,42 @@ func withInstallPaths(t *testing.T) (root, bin string) {
 	installRoot, installBin = filepath.Join(base, "lib"), filepath.Join(base, "bin")
 	t.Cleanup(func() { installRoot, installBin = oldRoot, oldBin })
 	return installRoot, installBin
+}
+
+func testBundleInstallDoesNotCopyQuarantine(t *testing.T, attribute string, absent error, skipUnsupported bool) {
+	t.Helper()
+	root, _ := withInstallPaths(t)
+	source := fixtureBundle(t, "quarantine")
+	bundle, err := checkBundle(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := []byte("0081;00000000;AgentBus test;")
+	files := append(bundle.files(), "MANIFEST.sha256")
+	for _, name := range files {
+		path := filepath.Join(source, name)
+		if err := unix.Setxattr(path, attribute, value, 0); err != nil {
+			if skipUnsupported && (errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES)) {
+				t.Skipf("fixture filesystem refuses user xattrs at %s: %v", path, err)
+			}
+			t.Fatalf("set %s on %s: %v", attribute, path, err)
+		}
+	}
+	if _, err := installBundle(bundle); err != nil {
+		t.Fatal(err)
+	}
+	installed := filepath.Join(root, "releases", bundle.releaseID)
+	for _, name := range files {
+		path := filepath.Join(installed, name)
+		if _, err := unix.Getxattr(path, attribute, nil); !errors.Is(err, absent) {
+			t.Fatalf("installed %s must have no %s: got %v, want %v", name, attribute, err, absent)
+		}
+		valueAfter := make([]byte, len(value))
+		n, err := unix.Getxattr(filepath.Join(source, name), attribute, valueAfter)
+		if err != nil || n != len(value) || !slices.Equal(valueAfter, value) {
+			t.Fatalf("source %s lost or changed its %s: got %q, %v", name, attribute, valueAfter, err)
+		}
+	}
 }
 
 func TestBundleMustBeCompleteBeforeInstallation(t *testing.T) {
