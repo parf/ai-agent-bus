@@ -1,3 +1,45 @@
-This package bundles two third-party libraries under support/lib with their own licenses:
-- psycopg and psycopg-binary 3.3.6, LGPL-3.0-only, https://psycopg.org (source: https://github.com/psycopg/psycopg). Replace them by installing another build into support/lib.
+This package bundles third-party drivers under support/lib, each with its own license.
+Their wheels' own license files are in support/lib/*.dist-info/licenses; replace a driver by
+installing another build of it into support/lib.
+
 - PyMySQL 1.1.3, MIT, https://github.com/PyMySQL/PyMySQL.
+- psycopg 3.3.6 and psycopg-binary 3.3.6, LGPL-3.0-only, https://psycopg.org
+  (source: https://github.com/psycopg/psycopg). psycopg-binary holds one compiled
+  module per CPython 3.10 to 3.14 and these shared libraries, each a separate file that
+  can be replaced (psycopg_binary.libs on Linux, psycopg_binary/.dylibs on macOS):
+  - libpq (PostgreSQL), PostgreSQL License, https://www.postgresql.org/about/licence/
+  - OpenSSL libssl and libcrypto 3 (and 1.1.1 on Linux aarch64), Apache-2.0 (3) and the
+    OpenSSL and SSLeay licenses (1.1.1), https://www.openssl.org/source/license.html
+  - MIT Kerberos (libgssapi_krb5, libkrb5, libk5crypto, libkrb5support, libcom_err),
+    MIT license, https://web.mit.edu/kerberos/krb5-latest/doc/mitK5license.html
+  - OpenLDAP libldap and liblber, OpenLDAP Public License 2.8, https://www.openldap.org/software/release/license.html
+  - On Linux also: Cyrus SASL libsasl2, BSD-style (CMU), https://github.com/cyrusimap/cyrus-sasl;
+    libxcrypt libcrypt, LGPL-2.1-or-later; keyutils, LGPL-2.1-or-later; libselinux,
+    public domain; PCRE (x86_64) or PCRE2 (aarch64), BSD-3-Clause.
+  The exact versions are in support/lib/psycopg_binary-3.3.6.dist-info/sboms/auditwheel.cdx.json.
+
+libpq is distributed under the PostgreSQL License:
+
+  PostgreSQL Database Management System
+  (also known as Postgres, formerly known as Postgres95)
+
+  Portions Copyright (c) 1996-2025, The PostgreSQL Global Development Group
+
+  Portions Copyright (c) 1994, The Regents of the University of California
+
+  Permission to use, copy, modify, and distribute this software and its
+  documentation for any purpose, without fee, and without a written agreement
+  is hereby granted, provided that the above copyright notice and this
+  paragraph and the following two paragraphs appear in all copies.
+
+  IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
+  DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
+  LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
+  DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE.
+
+  THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
+  INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+  AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+  ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
+  PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.

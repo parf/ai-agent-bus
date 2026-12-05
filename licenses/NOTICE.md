@@ -3,7 +3,7 @@
 📌 **TL;DR:** The notices that dependencies' licenses require AgentBus to pass
 on, shipped with every distribution beside the [license](../LICENSE.md). Each
 dependency keeps its own license; this file only carries the notices. The Go,
-adapted-source and macOS tool notices come first, then the license texts of the bundled
+adapted-source, macOS tool and database driver notices come first, then the license texts of the bundled
 JavaScript, verbatim, in [the appendix](#appendix-bundled-javascript).
 
 ## github.com/elastic/go-seccomp-bpf
@@ -217,6 +217,20 @@ authorization.
 -- vile:txtmode fc=72
 -- $Id: COPYING,v 1.14 2025/01/04 10:53:46 tom Exp $
 ```
+
+## Database drivers (agents/db)
+
+Every full archive carries the db agent with its drivers in `agents/db/support/lib`, placed by
+`src/agents/db/package.sh` from the pinned, hash-checked wheels of `src/agents/db/requirements.txt`.
+Each wheel's own license files ship beside it, and the agent's `NOTICE` lists every library the
+psycopg-binary wheel bundles, with the PostgreSQL License of libpq verbatim.
+
+| Library | Version | License | URL |
+|---|---|---|---|
+| PyMySQL | 1.1.3 | MIT | https://github.com/PyMySQL/PyMySQL |
+| psycopg, psycopg-binary | 3.3.6 | LGPL-3.0-only | https://github.com/psycopg/psycopg |
+| libpq, in psycopg-binary | as built by the wheel | PostgreSQL License | https://www.postgresql.org/about/licence/ |
+| OpenSSL, MIT Kerberos, OpenLDAP and, on Linux, Cyrus SASL, libxcrypt, keyutils, libselinux, PCRE | as built by the wheel | Apache-2.0 or OpenSSL/SSLeay, MIT, OpenLDAP-2.8, BSD-style, LGPL-2.1-or-later, LGPL-2.1-or-later, public domain, BSD-3-Clause | listed in `agents/db/NOTICE` |
 
 ## Appendix: bundled JavaScript
 
