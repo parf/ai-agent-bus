@@ -157,6 +157,8 @@ Moved by [Q299](../R1.0-Release/DECISIONS.md#recorded-decisions), owner, 2026-11
   - Mutant: set with the mechanism (M.7a): a request to a host outside the list reaches it, and the no-route bypass check passes without the proxy.
   - Home: [named hosts](runner.md#named-hosts); [open policy](QUESTIONS.md#runner-extensions).
 
+- 💡 RT37 A real macOS sandbox for runner agents (owner, 2026-12-05, T-100): [a macOS sandbox](runner.md#a-macos-sandbox); nothing designed or built. Acceptance, once designed: a confined agent on macOS cannot read outside its work directory, and `say` still reaches the sound server.
+
 - 💡 RT19 A root runner that replaces the standalone starter (owner, [Q336](QUESTIONS.md#runner-extensions)): [approach](root-runner.md#what-the-starter-is-today) for approval, [open choices](QUESTIONS.md#root-runner); no format chosen and nothing built.
 
 ## Runner web additions

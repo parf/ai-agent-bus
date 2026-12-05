@@ -27,3 +27,7 @@ Approach written, for the owner's approval: [root runner](root-runner.md#what-th
 Settled, owner 2026-10-19: an agent's account or root is set by whoever has access to the host (the owner’s words, translated: "whoever has access to the host"): it lives in a root-owned host file the runner reads, never in a bus record or call, so no bus caller, Owner included, can raise an agent's privilege ([process boundary](../../docs/08-processes.md#the-rule))
 
 The [open choices](QUESTIONS.md#runner-extensions) precede design. Execution belongs in [RT19](TODO.md#runner-extensions).
+
+## A macOS sandbox
+
+Owner, 2026-12-05 (T-100): macOS has no managed sandbox today; an agent runs as its runner's account, and a `sandbox` key there is refused ([macOS runner](../../docs/platforms/macos.md#client-and-runner)). A real one is future work, not designed: what confines an agent (`sandbox-exec` profiles are deprecated; an App Sandbox needs a signed helper), how a desktop agent such as `say` keeps the sound server, and whether the key then returns are open. Nothing is built for it in R1.
