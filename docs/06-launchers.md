@@ -120,6 +120,7 @@ captured at startup; a later working-directory change does not rename the sessio
 - They keep a realm in the name although [a realm is optional](01-identity-and-authority.md#names): a bare `codex` or `runner` would be one name for every node and every user.
 - They register those agents as [Personal](03-records.md#personal-and-shared): a session record belongs to the launching user, not on the shared web pages.
 - Explicit bus names and other clients' naming remain unchanged.
+- An Ask AI session is the exception: whatever its runtime, it holds the person's one fixed name with an empty allow list, never a derived or numbered one ([Ask AI](user/ask-ai.md#how-a-session-is-started)).
 - Canonical addresses use `.2`, `.3` before the realm, because `#` inside a name is not part of the grammar — it is the [agent prefix](01-identity-and-authority.md#names) and appears only at the front.
 - Allocation checks the visible registry and holds local locks; normalization and truncation collisions are checked on the resulting canonical name.
 - The daemon's [conditional registration](01-identity-and-authority.md#registration) arbitrates simultaneous new claims, including launchers with separate local state directories.
