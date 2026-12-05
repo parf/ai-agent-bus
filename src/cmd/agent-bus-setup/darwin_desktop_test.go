@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -80,5 +82,34 @@ func TestDarwinCleanSetupNamesARefusedRunnerBesideAFailedFace(t *testing.T) {
 	err = l.darwinAfterDaemon("/nonexistent/agent-busd", false)
 	if err == nil || !strings.Contains(err.Error(), "agent-bus-ts") || !strings.Contains(err.Error(), "desktop runner was not set up") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// T-98: a system-wide upgrade sets up the sudo login's desktop runner only
+// when its job is missing, as an install does.
+func TestDarwinUpgradeSetsUpOnlyAMissingDesktopRunner(t *testing.T) {
+	calls := fakeInvoker(t, "ann", "501", map[string]string{"ann": "501"})
+	home := t.TempDir()
+	lookup := darwinLookupUser
+	darwinLookupUser = func(n string) (*user.User, error) {
+		u, err := lookup(n)
+		if err == nil {
+			u.HomeDir = home
+		}
+		return u, err
+	}
+	if err := ensureDesktopRunner(); err != nil || strings.Join(*calls, ";") != "install ann" {
+		t.Fatalf("a missing runner: %v, calls %v", err, *calls)
+	}
+	*calls = nil
+	job := filepath.Join(home, darwinRunnerPlist)
+	if err := os.MkdirAll(filepath.Dir(job), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(job, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureDesktopRunner(); err != nil || len(*calls) != 0 {
+		t.Fatalf("a present runner was set up again: %v, calls %v", err, *calls)
 	}
 }

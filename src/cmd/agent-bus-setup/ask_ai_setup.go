@@ -332,12 +332,13 @@ func setupReleaseAskAI(owner string, host setupInstallHost, faceErr error, provi
 	if err := provisionAskAIRunner(owner, host.login, func() (askAIAccount, error) {
 		return host.askAIAccountStatus(uid)
 	}, func(bus *ownerClient) error {
-		if !provision {
-			// An upgrade keeps an active runner as it is.
+		active := func() bool {
 			ops := hostUserOps{bus: bus, self: filepath.Join(installBin, "agent-bus-setup")}
-			if u, err := namedUserRunner(ops.bus, host.login); err == nil && ops.userctl(u, "is-active", "--quiet", userUnit) == nil {
-				return nil
-			}
+			u, err := namedUserRunner(ops.bus, host.login)
+			return err == nil && ops.userctl(u, "is-active", "--quiet", userUnit) == nil
+		}
+		if keepUserRunner(provision, active) {
+			return nil
 		}
 		release, err := currentReleaseID()
 		if err != nil {
@@ -371,4 +372,10 @@ func setupReleaseAskAI(owner string, host setupInstallHost, faceErr error, provi
 		return fmt.Errorf("read the admin MCP unit: %w", err)
 	}
 	return askAIAdminEndpoint(adminMCPSettings(unit))
+}
+
+// keepUserRunner: an upgrade (provision false) keeps an active runner as it
+// is; an install, or an upgrade finding none active, sets one up.
+func keepUserRunner(provision bool, active func() bool) bool {
+	return !provision && active()
 }

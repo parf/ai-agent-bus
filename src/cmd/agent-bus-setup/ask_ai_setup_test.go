@@ -342,3 +342,32 @@ func TestSetupAskAIRequiresThePackagedChannelAndDefaultAdminEndpoint(t *testing.
 		}
 	}
 }
+
+// T-98: an upgrade keeps an active runner and sets up a missing one; an
+// install always sets one up, without asking.
+func TestUpgradeKeepsAnActiveRunnerAndSetsUpAMissingOne(t *testing.T) {
+	asked := false
+	if !keepUserRunner(false, func() bool { asked = true; return true }) || !asked {
+		t.Fatal("an upgrade did not keep the active runner")
+	}
+	if keepUserRunner(false, func() bool { return false }) {
+		t.Fatal("an upgrade kept a missing runner instead of setting it up")
+	}
+	if keepUserRunner(true, func() bool { t.Error("an install asked whether a runner is active"); return true }) {
+		t.Fatal("an install kept a runner instead of setting it up")
+	}
+}
+
+// T-98: where setup cannot start the Owner's runner it names the command; an
+// upgrade by another login starts nothing and names the Owner's command.
+func TestRunnerNotReadyNamesTheCommandAndNeverStartsAnotherLogins(t *testing.T) {
+	own := setupNodeAskAI("alice", setupInstallHost{login: "alice", loginUID: "unknown"}, nil, false, false)
+	if own == nil || !strings.HasSuffix(own.Error(), "; to start it: sudo /usr/local/bin/agent-bus-setup --runner install --user-runner --for 'alice'") {
+		t.Fatalf("the Owner's not-ready line = %v", own)
+	}
+	other := setupNodeAskAI("alice", setupInstallHost{login: "bob", loginUID: "1001"}, nil, false, false)
+	if other == nil || !strings.Contains(other.Error(), "node Owner") ||
+		!strings.HasSuffix(other.Error(), "; the Owner starts theirs as alice: sudo /usr/local/bin/agent-bus-setup --runner install --user-runner --for 'alice'") {
+		t.Fatalf("another login's not-ready line = %v", other)
+	}
+}
