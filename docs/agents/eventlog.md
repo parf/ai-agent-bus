@@ -48,6 +48,8 @@ agent-bus call '#eventlog@node.example' 'read deploys'
 
 Replace `ops@node.example` with an existing queue that admits you and this instance; use entry IDs from `read` when cleaning.
 
+For a destination on another bus, use its full [mounted name](../03-records-mount.md#names). The creator and this Eventlog instance both need permission to send to it.
+
 | I want to… | Command |
 |---|---|
 | Send new failures to my team's queue | `agent-bus call '#eventlog@node.example' 'sub add ops@node.example deploys alert /failed/i'` |

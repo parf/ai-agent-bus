@@ -4,7 +4,7 @@
 
 📌 **TL;DR:**
 - **Problem:** an orders, products or tickets table changes all day, and the agents that should react (an index, a chat alert, an event log) never hear about it.
-- **Outcome:** `#dbsync/<name>` reads one table through a read-only [DB agent](../../src/agents/db/guide.md#what-it-does), tells each subscribed agent about every new, changed or soft-deleted row, and marks a row done only after that agent confirms it.
+- **Outcome:** `#dbsync/<name>` reads one table through a read-only [DB agent](../../src/agents/db/guide.md#what-it-does) and sends new, changed and soft-deleted rows to each subscribed queue. It records delivery when the bus accepts the message.
 - **Start:** `agent-bus call '#dbsync/orders@node.example' 'sub add orders-feed'` ([Try this first](#try-this-first)).
 
 ## What it does
@@ -81,7 +81,7 @@ DBSync is a kept process that [serves itself](../runner/configuration.md#agents-
 ## Who may use it
 
 - The creator needs may-send to the target, to this instance and to the DB agent at `sub add` and before every send, with no Owner bypass. One who loses it is parked and resumes once admitted again.
-- Limits are 20 subscriptions per creator and 100 per instance; an unconfirmed row is sent again until the target confirms it.
+- Limits are 20 subscriptions per creator and 100 per instance. A row whose delivery is unconfirmed can be sent again. A consumer's read is independent of queue acceptance.
 
 ## Troubleshooting
 
