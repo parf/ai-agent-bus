@@ -39,6 +39,7 @@ Give your AI this instruction: **Read AI-SETUP.md, inspect this computer, and he
 ### 3. Install only on the fresh path
 
 - Read the [installation choices](docs/07-setup.md#install), the [release archive instructions](src/INSTALL.md#from-a-release-archive) and the target platform's limits before choosing commands. Use the selected released package or the exact candidate supplied for a test; do not silently substitute another version or build from source.
+- On a Mac, offer the [user install](docs/platforms/macos.md#install-for-your-login) (`agent-bus-setup --user-install`) when the user has no administrator rights or wants the bus for one login only. It needs no `sudo` and keeps everything in that login's home folder.
 - Check that the selected package and platform artifact are available and installable. If unavailable, use a supplied verified archive with the user's agreement; report the actual result rather than relying only on npm's exit status.
 - Execute the chosen guide's installation steps yourself where access permits. Request the needed host-change approval once, or give the exact privileged command for the user to run when interactive authorization cannot be delegated. Do not ask the user to repeat work you can perform.
 - Verify checksums, manifests and build information as that installation path requires. Do not bypass a refused integrity check. A checksum error is an incomplete install, not a reason to continue with unchecked bytes.

@@ -1,9 +1,9 @@
 # Install agent-bus
 
 📌 **TL;DR:**
-- **Problem:** you want a working bus on a Linux host without building it or assembling accounts and services by hand.
+- **Problem:** you want a working bus on a Linux host or a Mac without building it or assembling accounts and services by hand.
 - **Outcome:** the release archive installs the daemon, web panel and CLI; your ordinary login can use them immediately.
-- **Start:** follow [From a release archive](#from-a-release-archive).
+- **Start:** follow [From a release archive](#from-a-release-archive); on a Mac without `sudo`, use the [user install](../docs/platforms/macos.md#install-for-your-login).
 
 Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP.md](https://github.com/parf/ai-agent-bus/blob/main/AI-SETUP.md#how-to-start).
 
@@ -24,7 +24,7 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 ### From a release archive
 
 - Use a Linux system with systemd, `sudo`, `tar`, `gzip` and `sha256sum`.
-- Run these commands from your ordinary login, not a root shell; only setup uses `sudo`.
+- Run these commands from your ordinary login, not a root shell; only setup uses `sudo`, and the macOS user install below uses none.
 - Put the full Linux archive for your CPU and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Do not mix it with the client archive.
 - Native bundled agents need Python 3. Their [guides](https://github.com/parf/ai-agent-bus/blob/main/docs/agents/README.md#choose-an-agent) name other prerequisites. The Agent Bus archive includes its compiled runtime.
 - An active X11 or Wayland session for the installing login selects desktop on Linux. Otherwise setup selects headless. Use `--layout=desktop` or `--layout=headless` to override.
@@ -33,6 +33,7 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 - Linux desktop setup also installs missing kitty and, when mdhouse is absent, Node.js and npm. mdhouse needs Bun 1.4 or newer. If `/usr/bin/bun` is absent, setup downloads Bun 1.4.5, checks its pinned SHA-256 and installs it there. A headless release uses its compiled runtime without a system Bun install.
 - Setup installs mdhouse with npm as the installing login and checks `mdhouse --help`. If setup cannot use a writable npm prefix, it uses `$HOME/.local`. Add that prefix's `bin` directory to your login PATH if needed. [mdhouse install guide](https://github.com/parf/mdhouse/blob/main/agents/install.md)
 - On macOS, install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout. It runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and `oven-sh/bun/bun` as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later. Finish with `mdhouse --help` from that login. [macOS setup](../docs/platforms/macos.md#the-daemon)
+- On macOS you can instead install for your login alone, with no `sudo` and everything in your home folder: `./agent-bus-setup --user-install`. Follow [Install for your login](../docs/platforms/macos.md#install-for-your-login).
 
 Check and unpack that archive, then install it:
 
