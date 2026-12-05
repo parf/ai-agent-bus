@@ -1,6 +1,79 @@
 # Use AgentBus on macOS
 
-📌 **TL;DR:** Use the client to reach a bus, or install a local daemon from the full archive. macOS has different service and isolation limits from Linux.
+📌 **TL;DR:** Use the client to reach an existing bus. To run your own bus and Web Face on a Mac, unpack the full Darwin archive and run setup with `--user-install` from your login. For a bus shared by several logins, use the [system-wide install](#the-daemon).
+
+## Install for your login
+
+Use a user install for a private bus on your Mac, including on a standard account. Setup needs no `sudo` and keeps the installation in your home folder.
+
+1. Download the full Darwin archive for your Mac and its checksum from the same release. Use `curl` for the download. Verify the SHA-256 before unpacking.
+2. If Gatekeeper blocks setup after a browser download, clear the quarantine attribute. Run this from inside the verified, unpacked release directory.
+
+   ```sh
+   xattr -dr com.apple.quarantine .
+   ```
+
+3. Run setup as your ordinary login from the unpacked release.
+
+   ```sh
+   ./agent-bus-setup --user-install
+   ```
+
+Open the Web Face at <http://127.0.0.1:6781/> while logged in at the desktop. Use your own bus token to sign in. Get it from your account socket so the CLI selects your installation even when the Mac also has a system-wide bus.
+
+```sh
+"$HOME/.local/bin/agent-bus" --addr "$HOME/.local/state/agent-bus/user-$(id -un).sock" token
+```
+
+### Start over SSH
+
+When setup runs without a desktop login, it writes the service files for the next login. To bring the bus up immediately over SSH, run the installed setup from the same account.
+
+```sh
+"$HOME/.local/bin/agent-bus-setup" --user-install start
+```
+
+Without a desktop session, this starts a detached daemon that can outlive the SSH connection. The runner and Web Face wait for a graphical login. After logging in at the desktop, run the same command to hand the daemon back to launchd.
+
+### Upgrade, recover and uninstall
+
+To upgrade, verify and unpack the new full archive. Run its setup while your user daemon is serving.
+
+```sh
+./agent-bus-setup --user-install --upgrade
+```
+
+Setup saves a state snapshot before switching releases. If the new daemon fails verification, setup rolls back to the previous release and its saved state. Older archives are refused.
+
+After an interrupted upgrade, run recovery from the same login before retrying. If the release had already switched, recovery restores the previous release and its snapshot. Writes accepted after that snapshot can be lost.
+
+```sh
+"$HOME/.local/bin/agent-bus-setup" --user-install --recover
+```
+
+Uninstall stops the jobs and removes their service files, the installed releases, and the command links that still point to the installation. Data and upgrade backups are kept by default.
+
+```sh
+"$HOME/.local/bin/agent-bus-setup" --user-install uninstall
+```
+
+To delete the data and upgrade backups too, use `--user-install --purge uninstall`. Put the flags before the `uninstall` verb.
+
+### User install paths and limits
+
+| What | Where |
+|---|---|
+| Installed releases | `~/.local/lib/agent-bus/releases/`, with the selected release at `~/.local/lib/agent-bus/current` |
+| Command links | `~/.local/bin/`. Add it to your `PATH` to run commands by name |
+| Data and logs | `~/Library/Application Support/agent-bus/` |
+| Local sockets | `~/.local/state/agent-bus/`, with `bus.sock` and `user-<login>.sock`. Setup limits each full socket path to 103 bytes |
+| LaunchAgents | `~/Library/LaunchAgents/` contains `org.agent-bus.daemon.plist`, `org.agent-bus.self-runner.plist` and `org.agent-bus.self-web.plist` |
+
+- **Ports.** The daemon defaults to `127.0.0.1:6768`. If that port is taken, choose another loopback port above 1024 with `--addr 127.0.0.1:<port>` at setup. The Web Face needs port 6781. Both listeners use plain HTTP on loopback.
+- **Login lifetime.** The LaunchAgents run in your graphical login session and stop at logout. The explicit SSH start above is for the daemon alone.
+- **Isolation.** The daemon, runner, Web Face and agents share your login's permissions. User installation uses neither the system-wide install's separate service accounts nor its root-owned path checks.
+- **tmux.** Setup uses your runnable tmux on `PATH` or links the archive's bundled tmux through `current` into `~/.local/bin`. A conflicting, unusable tmux path is named so you can repair it.
+- **Kitty.** Setup uses an existing kitty when available. Otherwise it downloads a pinned DMG, verifies its checksum and app signature, and installs `kitty.app` in `~/Applications`. If this fails, setup warns and continues.
 
 ## macOS
 
@@ -58,11 +131,11 @@ For Ask AI's tmux and Claude, and for backup and restore's age, `/opt/homebrew`,
 
 ### Ask AI
 
-`agent-bus cli` opens the Ask AI session in Terminal. The Web Face panel is not available on macOS.
+`agent-bus cli` opens the Ask AI session in Terminal. A [user install](#install-for-your-login) also provides Ask AI in its local Web Face, using the same login's runner and account socket.
 
 - **Runner:** the session belongs to your [desktop runner](../runner/setup.md#macos-desktop-runner), so run the command at the Mac while you are logged in.
 - **Launcher:** the runner starts the bundled launcher with your own Claude Code, as you ([how a session is started](../user/ask-ai.md#how-a-session-is-started)).
-- **tmux:** install it with Homebrew (`brew install tmux`). It must belong to root, to you or to the owner of the Homebrew directory.
+- **tmux:** a user install can use its bundled tmux. For a system-wide install, install tmux with Homebrew (`brew install tmux`). The executable must belong to root, to you or to the owner of the Homebrew directory.
 - **Claude Code:** install it as yourself. A copy owned by another login, such as an administrator's Homebrew copy, is refused.
-- **Admin MCP:** the session uses the admin MCP face ([Faces](#client-and-runner)) when a request with no token to `127.0.0.1:6782` gets 401 with a Bearer challenge. The probe only finds it: Ask AI trusts the loopback admin MCP and checks no listener owner on a Mac. Anything else leaves the session on `agent-bus` ([what it can do](../user/ask-ai.md#what-it-can-do-and-what-that-means)).
+- **Admin MCP on a system-wide install:** the session uses the admin MCP face ([Faces](#client-and-runner)) when a request with no token to `127.0.0.1:6782` gets 401 with a Bearer challenge. The probe only finds it: Ask AI trusts the loopback admin MCP and checks no listener owner on a Mac. Anything else leaves the session on `agent-bus` ([what it can do](../user/ask-ai.md#what-it-can-do-and-what-that-means)).
 - **Sign-in:** run `ab-claude` once in Terminal on the Mac; the Keychain is locked over SSH.
