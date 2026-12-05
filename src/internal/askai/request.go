@@ -192,6 +192,10 @@ func SessionName(login, realm string) string {
 	return "#claude/ask-ai-" + strings.Trim(clean, "-") + "@" + realm
 }
 
+// SignInRequired is the login state of a Claude session waiting at its own
+// sign-in screen.
+const SignInRequired = "Sign-in required"
+
 // TmuxTarget is the exact tmux target of a session name.
 func TmuxTarget(name string) string { return "=" + name + ":" }
 

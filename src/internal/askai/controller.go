@@ -117,6 +117,14 @@ func (c *Controller) startSession(requested RuntimeChoice, reset bool) Result {
 		parent = context.WithValue(parent, resetting{}, true)
 	}
 	ctx, cancel := context.WithCancel(parent)
+	// A start that waits on the person (a sign-in) says so while it runs.
+	ctx = WithStartNote(ctx, func(p *Prerequisite) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.starting && ctx.Err() == nil {
+			c.last = Result{State: Starting, Runtime: p.Runtime, Login: p.Login, Message: p.Hint}
+		}
+	})
 	c.startCancel = cancel
 	c.starting = true
 	c.last = Result{State: Starting}
@@ -349,4 +357,18 @@ func (c *Controller) end(reason string) {
 	}
 	c.last = Failure(reason)
 	c.last.StartAgain = err != nil
+}
+
+type startNoteKey struct{}
+
+// WithStartNote gives a start the way to say what it waits on.
+func WithStartNote(ctx context.Context, note func(*Prerequisite)) context.Context {
+	return context.WithValue(ctx, startNoteKey{}, note)
+}
+
+// StartNote shows a running start's state: what it waits on, while it waits.
+func StartNote(ctx context.Context, p *Prerequisite) {
+	if note, ok := ctx.Value(startNoteKey{}).(func(*Prerequisite)); ok {
+		note(p)
+	}
 }

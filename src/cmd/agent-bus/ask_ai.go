@@ -129,6 +129,11 @@ func openAskAI(ctx context.Context, person, runner string, wait time.Duration) e
 		case askai.Ready:
 			return nil
 		case askai.Starting:
+			// A session waiting at Claude's sign-in is where the person signs in.
+			if reply.Login == askai.SignInRequired {
+				fmt.Fprintln(os.Stderr, reply.Message)
+				return nil
+			}
 			action = askai.Status
 		case askai.Disabled, askai.Failed:
 			if reply.Message != "" {

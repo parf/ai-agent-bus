@@ -111,4 +111,4 @@ For Ask AI's tmux and Claude, and for backup and restore's age, `/opt/homebrew`,
 - **tmux:** a user install can use its bundled tmux. For a system-wide install, install tmux with Homebrew (`brew install tmux`). The executable must belong to root, to you or to the owner of the Homebrew directory.
 - **Claude Code:** install it as yourself. A copy owned by another login, such as an administrator's Homebrew copy, is refused.
 - **Admin MCP on a system-wide install:** the session uses the admin MCP face ([Faces](#client-and-runner)) when a request with no token to `127.0.0.1:6782` gets 401 with a Bearer challenge. The probe only finds it: Ask AI trusts the loopback admin MCP and checks no listener owner on a Mac. Anything else leaves the session on `agent-bus` ([what it can do](../user/ask-ai.md#what-it-can-do-and-what-that-means)).
-- **Sign-in:** run `ab-claude` once in Terminal on the Mac; the Keychain is locked over SSH.
+- **Sign-in:** run `agent-bus cli` in Terminal on the Mac and sign in to Claude there; the Keychain is locked over SSH.

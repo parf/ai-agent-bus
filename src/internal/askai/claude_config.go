@@ -59,7 +59,7 @@ func PrepareClaudeConfig(env []string, dir string) error {
 }
 
 func claudeConfigRefusal(path string, err error) error {
-	return &Prerequisite{Hint: fmt.Sprintf("Ask AI could not prepare Claude's settings in %s: %v. Run `claude` once in a terminal, then retry.", path, err), Runtime: "Claude Code"}
+	return &Prerequisite{Hint: fmt.Sprintf("Ask AI could not prepare Claude's settings in %s: %v. Fix or move that file, then select Start again.", path, err), Runtime: "Claude Code"}
 }
 
 // claudeAnswered sets the first-run answers in a config, keeping every other

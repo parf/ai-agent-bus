@@ -296,8 +296,8 @@ func TestSetupAskAIReportsSignInAndReadiness(t *testing.T) {
 		want   string
 	}{
 		{`{"loggedIn":true}`, nil, "Ask AI ready (not checked: TLS rule for remote access, managed-settings drop-ins)\n"},
-		{`{"loggedIn":false}`, nil, "Ask AI not ready: sign in to Claude: run ab-claude once"},
-		{"private output", errors.New("private error"), "Ask AI not ready: sign in to Claude: run ab-claude once"},
+		{`{"loggedIn":false}`, nil, "Ask AI not ready: sign in to Claude: run agent-bus cli in a terminal"},
+		{"private output", errors.New("private error"), "Ask AI not ready: sign in to Claude: run agent-bus cli in a terminal"},
 	} {
 		err := checkClaudeLogin(argv, func(name string, args ...string) ([]byte, error) {
 			if name != argv[0] || !slices.Equal(args, argv[1:]) {

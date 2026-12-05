@@ -19,7 +19,8 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 	old := transport
 	t.Cleanup(func() { transport = old })
 	t.Setenv("AGENT_BUS_TOKEN", "fixture")
-	for _, state := range []string{askai.Ready, askai.Starting, askai.Disabled} {
+	// signin: a session waiting at Claude's sign-in, which the CLI attaches to at once.
+	for _, state := range []string{askai.Ready, askai.Starting, askai.Disabled, "signin"} {
 		t.Run(state, func(t *testing.T) {
 			var sent protocol.Envelope
 			var calls int
@@ -48,7 +49,11 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 						replyState = askai.Ready
 					}
 					calls++
-					result, _ := json.Marshal(askai.Result{State: replyState, Message: askai.DisabledMessage})
+					reply := askai.Result{State: replyState, Message: askai.DisabledMessage}
+					if state == "signin" {
+						reply = askai.Result{State: askai.Starting, Login: askai.SignInRequired, Message: "Sign in to Claude"}
+					}
+					result, _ := json.Marshal(reply)
 					raw, _ := json.Marshal(protocol.Envelope{From: runner, Body: string(result)})
 					body = string(raw)
 				default:
@@ -62,6 +67,9 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 			err := openAskAI(ctx, "alice", runner, time.Second)
 			if state != askai.Disabled && err != nil || state == askai.Disabled && (err == nil || err.Error() != askai.DisabledMessage) {
 				t.Fatalf("CLI open on %s = %v", state, err)
+			}
+			if state == "signin" && calls != 1 {
+				t.Fatalf("a session waiting at sign-in was not attached at once: %d calls", calls)
 			}
 			if state == askai.Starting && calls != 2 {
 				t.Fatalf("a starting runtime needs one open and one status call, got %d", calls)

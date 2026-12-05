@@ -168,7 +168,7 @@ func checkClaudeLogin(argv []string, run func(string, ...string) ([]byte, error)
 	out, err := run(argv[0], argv[1:]...)
 	var status struct{ LoggedIn bool }
 	if err != nil || json.Unmarshal(out, &status) != nil || !status.LoggedIn {
-		return errors.New("sign in to Claude: run ab-claude once in a terminal on the runner host")
+		return errors.New("sign in to Claude: run agent-bus cli in a terminal on the runner host and finish signing in")
 	}
 	return nil
 }

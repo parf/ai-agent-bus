@@ -32,3 +32,15 @@ test("a runner that answers starting forever ends in a bounded failure", async (
   expect(replies.at(-1)).toEqual({ state: "failed", message: ASK_AI_START_TIMEOUT });
   expect(now()).toBeLessThanOrEqual(ASK_AI_START_WAIT_MS + 750);
 });
+
+// A session waiting for the person to sign in shows where to sign in, and is
+// followed past the panel's deadline until the runner says how it went.
+test("a start waiting at Claude's sign-in is followed until it is ready", async () => {
+  const replies: AskAIReply[] = [];
+  const { now, sleep } = clock();
+  const waiting = { state: "starting", login: "Sign-in required", message: "Sign in to Claude: run `agent-bus cli` in a terminal" } as AskAIReply;
+  const ask = async () => now() < 300_000 ? waiting : { state: "ready" } as AskAIReply;
+  await checkAskAIReadiness(false, r => replies.push(r), new AbortController().signal, ask, ASK_AI_START_WAIT_MS, now, sleep);
+  expect(replies[0]).toEqual(waiting);
+  expect(replies.at(-1)).toEqual({ state: "ready" });
+});

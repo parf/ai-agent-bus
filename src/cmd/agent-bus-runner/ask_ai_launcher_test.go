@@ -826,7 +826,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		write(c.answer, c.code)
 		var prerequisite *askai.Prerequisite
 		if err := askAIClaudeSignIn(ctx, env, base, askAIRunAs); !errors.As(err, &prerequisite) ||
-			prerequisite.Hint != askAISignInRequired || prerequisite.Login != "Sign-in required" {
+			prerequisite.Hint != "Sign in to Claude: run `agent-bus cli` in a terminal on your runner host and finish signing in there; Ask AI goes on by itself." || prerequisite.Login != "Sign-in required" {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -859,7 +859,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 		t.Errorf("a check that did not answer returned after %s", took)
 	}
 	var slow *askai.Prerequisite
-	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 100ms; try again." || slow.Login != "" {
+	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 100ms; try again, or run `agent-bus cli` in a terminal to see why." || slow.Login != "" {
 		t.Errorf("a check that did not answer was refused with %#v", err)
 	}
 	// A check that exits at once but leaves a child holding its output is
@@ -873,38 +873,47 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 	if took := time.Since(began); took > time.Second {
 		t.Errorf("a check whose child held its output returned after %s", took)
 	}
-	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 3s; try again." || slow.Login != "" {
+	if !errors.As(err, &slow) || slow.Hint != "Claude's sign-in check did not answer in 3s; try again, or run `agent-bus cli` in a terminal to see why." || slow.Login != "" {
 		t.Errorf("a check whose child held its output was refused with %#v", err)
 	}
 	askAISignInWait = wait
-	if got := askAISignInSlow(askAISignInWait); got != "Claude's sign-in check did not answer in 10s; try again." {
+	if got := askAISignInSlow(askAISignInWait); got != "Claude's sign-in check did not answer in 10s; try again, or run `agent-bus cli` in a terminal to see why." {
 		t.Errorf("the slow check says %q", got)
 	}
 
-	// In the start: refused before anything is bound or launched; Codex is not asked.
+	// In the start: a signed-out Claude still starts, says where to sign in
+	// while it waits for askAISignInWindow, and stays; Codex is not asked.
 	write(`{"loggedIn":false}`, 1)
 	if err := os.Chmod(claude, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	defer func(was time.Duration) { askAISignInWindow = was }(askAISignInWindow)
+	askAISignInWindow = 300 * time.Millisecond
 	launched := 0
+	proc := &fakeLauncherProcess{done: make(chan struct{})}
 	launch := func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error) {
 		launched++
-		return nil, errors.New("not in this test")
+		return proc, nil
 	}
 	place := askAIPlace{base: base, job: "si-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
 	peer := func(*net.UnixConn) (int, error) { return os.Geteuid(), nil }
-	_, err = launchLauncherAskAI(ctx, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base}, launch, peer, askAIRunAs)
-	var prerequisite *askai.Prerequisite
-	if !errors.As(err, &prerequisite) || prerequisite.Hint != askAISignInRequired || launched != 0 {
-		t.Fatalf("a signed-out Claude start = %v, launched %d", err, launched)
+	var note *askai.Prerequisite
+	noted := askai.WithStartNote(ctx, func(p *askai.Prerequisite) { note = p })
+	name := askai.SessionName("alice", "parf.us")
+	_, err = launchLauncherAskAI(noted, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base, TmuxSession: name}, launch, peer, askAIRunAs)
+	if launched != 1 || note == nil || note.Login != askai.SignInRequired ||
+		!strings.HasPrefix(note.Hint, "Sign in to Claude: run `agent-bus cli` in a terminal on your runner host and finish signing in there; Ask AI goes on by itself.") ||
+		!strings.Contains(note.Hint, "attach -t '=#claude/ask-ai-alice@parf.us:'") || strings.Contains(note.Hint, "ab-claude") {
+		t.Fatalf("a signed-out Claude start launched %d, noted %#v", launched, note)
 	}
-	if jobs, _ := filepath.Glob(filepath.Join(base, "*", "si-*")); len(jobs) != 0 {
-		t.Fatalf("a refused start left its bridge: %q", jobs)
+	if err == nil || !strings.Contains(err.Error(), "did not connect to Ask AI within 300ms") || proc.closed.Load() {
+		t.Fatalf("a sign-in never finished = %v, session stopped %v", err, proc.closed.Load())
 	}
+	proc.Close()
 	asked := false
 	_, _ = launchLauncherAskAI(ctx, os.Geteuid(), place, "codex", askaiexec.LauncherOptions{Env: env, WorkDir: base}, launch, peer,
 		func(context.Context, []string, []string, string) ([]byte, error) { asked = true; return nil, nil })
-	if asked || launched != 1 {
+	if asked || launched != 2 {
 		t.Fatalf("a Codex start asked Claude's sign-in (%v) or did not launch (%d)", asked, launched)
 	}
 }

@@ -250,13 +250,18 @@ const askAIRunWaitDelay = 200 * time.Millisecond
 // askAISignInWait bounds Claude's sign-in check; tests shorten it.
 var askAISignInWait = 10 * time.Second
 
-// askAISignInRequired is what a signed-out Claude start says.
-const askAISignInRequired = "Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel."
+// askAISignInRequired is what a signed-out Claude start says while its
+// session waits at Claude's own sign-in screen, for askAISignInWindow.
+const askAISignInRequired = "Sign in to Claude: run `agent-bus cli` in a terminal on your runner host and finish signing in there; Ask AI goes on by itself."
+
+// askAISignInWindow is how long a signed-out session waits for the person to
+// sign in inside it; tests shorten it.
+var askAISignInWindow = 10 * time.Minute
 
 // askAISignInSlow is what a start says when the check does not answer in
 // time: the person may well be signed in.
 func askAISignInSlow(wait time.Duration) string {
-	return fmt.Sprintf("Claude's sign-in check did not answer in %s; try again.", wait)
+	return fmt.Sprintf("Claude's sign-in check did not answer in %s; try again, or run `agent-bus cli` in a terminal to see why.", wait)
 }
 
 // askAIClaudeSignIn asks the runtime the launch names, as the launch will run
@@ -275,7 +280,7 @@ func askAIClaudeSignIn(ctx context.Context, env []string, dir string, run askAIR
 		argv = append([]string{interpreter}, argv...)
 	}
 	// A launch that names no Claude runs nothing here, and is refused.
-	refuse := &askai.Prerequisite{Hint: askAISignInRequired, Login: "Sign-in required", Runtime: "Claude Code"}
+	refuse := &askai.Prerequisite{Hint: askAISignInRequired, Login: askai.SignInRequired, Runtime: "Claude Code"}
 	ctx, cancel := context.WithTimeout(ctx, askAISignInWait)
 	defer cancel()
 	out, err := run(ctx, argv, env, dir)
@@ -337,9 +342,16 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	launch func(context.Context, askaiexec.LauncherOptions) (askAIProcess, error), peerUID func(*net.UnixConn) (int, error), run askAIRun) (*askai.Session, error) {
 	// Codex and OpenCode say a missing sign-in over the bridge; Claude's
 	// bridge is its channel, which a signed-out Claude never opens.
+	// A signed-out Claude still starts: its own sign-in screen is where the
+	// person signs in, attached with `agent-bus cli`, and the start waits.
+	connect, ready := askAILauncherConnect, askAILauncherReady
+	var signIn *askai.Prerequisite
 	if runtime == "claude" {
 		if err := askAIClaudeSignIn(ctx, opts.Env, opts.WorkDir, run); err != nil {
-			return nil, err
+			if !errors.As(err, &signIn) || signIn.Login == "" {
+				return nil, err
+			}
+			connect, ready = askAISignInWindow, askAISignInWindow
 		}
 	}
 	// Claude's first-run questions are answered in its config before it
@@ -418,7 +430,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		}
 		_ = listener.Close()
 	}()
-	if err := listener.SetDeadline(time.Now().Add(askAILauncherConnect)); err != nil {
+	if err := listener.SetDeadline(time.Now().Add(connect)); err != nil {
 		return nil, err
 	}
 	name := askAILauncherName(runtime)
@@ -428,11 +440,14 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		serverSocket = tmuxSocket
 	}
 	see := " See it with: " + askai.AttachCommand(serverSocket, opts.TmuxSession) + " — then select Start again."
+	if signIn != nil {
+		askai.StartNote(ctx, &askai.Prerequisite{Hint: signIn.Hint + " Or attach yourself: " + askai.AttachCommand(serverSocket, opts.TmuxSession), Login: signIn.Login, Runtime: signIn.Runtime})
+	}
 	conn, err := acceptAskAIBridge(listener, uid, peerUID)
 	if err != nil {
 		// Left running: whatever holds it, such as a question on its screen, is there to see.
 		keep = true
-		return nil, &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session did not connect to Ask AI within %s.%s", name, askAILauncherConnect, see), Runtime: name}
+		return nil, &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session did not connect to Ask AI within %s.%s", name, connect, see), Runtime: name}
 	}
 	if err := listener.SetDeadline(time.Time{}); err != nil {
 		conn.Close()
@@ -449,7 +464,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			return conn, nil
 		},
 		Reconnect:   askAILauncherConnect,
-		ReadyWithin: askAILauncherReady,
+		ReadyWithin: ready,
 		NotReady:    &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session connected but did not get ready for Ask AI within %s; it was stopped. Select Start again, and if it happens again, attach while it starts: %s", name, askAILauncherReady, askai.AttachCommand(serverSocket, opts.TmuxSession)), Runtime: name},
 		Stop: func() error {
 			var err error

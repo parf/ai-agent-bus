@@ -36,7 +36,8 @@ export async function checkAskAIReadiness(renewLive: boolean, update: (reply: Re
       if (reply.state === "starting" && !reply.message) reply = { ...reply, message: askAIStartingText(now() - started) };
       update(reply);
       if (reply.state !== "starting") return;
-      if (now() - started >= waitMs) break;
+      // A session waiting for the person to sign in is followed as long as the runner waits.
+      if (now() - started >= waitMs && reply.login !== "Sign-in required") break;
       await sleep(750);
     }
   } catch {

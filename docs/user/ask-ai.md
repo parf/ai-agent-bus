@@ -22,7 +22,7 @@
 ## Start
 
 1. Have a [user-account runner](../runner/setup.md#a-persons-user-account-runner) for your login. On a Mac it is the [desktop runner](../runner/setup.md#macos-desktop-runner).
-2. Have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Install Claude Code as yourself and sign in by running `ab-claude` once on the runner's host. If you choose another available runtime, install and sign in to that CLI. See [Which CLI it runs](#which-cli-it-runs).
+2. Have tmux: `/usr/bin/tmux` on Linux, Homebrew's on a Mac. Install Claude Code as yourself. If you are not signed in to Claude, the first Start waits at Claude's sign-in: run `agent-bus cli` on the runner's host and sign in there. If you choose another available runtime, install and sign in to that CLI. See [Which CLI it runs](#which-cli-it-runs).
 3. Open **Ask AI** in the Web Face, or press `a`. Choose a **Runtime** and select **Start**. A session you already started opens at its current runtime.
 
    From a terminal on the runner's host, start with your saved choice or join the live session:
@@ -178,14 +178,14 @@ A refusal names the program and the first unsafe path:
 | `Ask AI requires the Linux login's private runtime directory at /run/user/<uid>.` | The directory exists while that person has a login session or lingering enabled (`loginctl enable-linger`). A second form names a directory another login owns |
 | `Ask AI requires your private macOS temporary directory, and it is not usable: …` | Run the runner in the person's desktop login. `agent-bus cli` reports the same |
 | `Ask AI requires tmux, and none is installed. …` | macOS only: `brew install tmux`. On Linux a missing `/usr/bin/tmux` is an `Ask AI refuses tmux: …` |
-| ``Sign in to Claude: run `ab-claude` once in a terminal on your runner host, then select Start or Start again in the Ask AI panel.`` | Run `ab-claude` as the person, finish signing in, then select **Start** or **Start again** |
-| `Claude's sign-in check did not answer in <time>; try again.` | Select **Start** or **Start again**. If it repeats, run `ab-claude` in a terminal to see what it waits on |
+| ``Sign in to Claude: run `agent-bus cli` in a terminal on your runner host and finish signing in there; Ask AI goes on by itself. Or attach yourself: tmux -S '<socket>' attach -t '=<name>:'`` | The session started and waits at Claude's own sign-in screen for 10 minutes. Run `agent-bus cli` as the person, sign in there, and the panel goes on |
+| ``Claude's sign-in check did not answer in <time>; try again, or run `agent-bus cli` in a terminal to see why.`` | Select **Start** or **Start again**. If it repeats, run `agent-bus cli` to see what the session waits on |
 | `Your Claude Code session did not connect to Ask AI within 30s. See it with: tmux -S '<socket>' attach -t '=<name>:' — then select Start again.` | Run the command to see what holds the session, such as a question on its screen; answer or close it, then select **Start again**. The session is left running for this |
 | `Your Claude Code session connected but did not get ready for Ask AI within 1m30s; it was stopped. Select Start again, and if it happens again, attach while it starts: tmux -S '<socket>' …` | The channel connected but its tools did not start within 90 seconds, for example on a full `/tmp`. Select **Start again**, and attach with the command while it starts to see what it reports |
 | `Ask AI could not find your own bus socket: …` | Check that the daemon is running and maps this login to its User |
 | `Ask AI could not start your session: an Ask AI session is already running; Start again ends it` | Choose **Start again** |
 | `The Ask AI session closed. Select Start or Start again in the Ask AI panel.` | The runtime's connection to Ask AI ended. Select **Start again** |
-| `Ask AI did not become ready. Reopen Ask AI to check again.` | The start took longer than the panel waits. Reopen the panel to check its status |
+| `Ask AI did not start within 150 s and the runner gave no reason. Reopen Ask AI to check again.` | The runner did not answer while the panel followed the start. Reopen the panel to check its status |
 | `The Ask AI session stopped after being idle. Select Start or Start again in the Ask AI panel.` | The lease lapsed. Select **Start** or **Start again** |
 | `Ask AI stopped. Select Start or Start again in the Ask AI panel.` | Sign in again, then select **Start** or **Start again** |
 
