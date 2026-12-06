@@ -13,6 +13,7 @@ case $1 in
   list-units)
     [ -z "${LIST_FAIL:-}" ] || exit 7
     # The fake honours --state=active the way systemctl does.
+    echo "agent-bus-runner.service loaded active running agent-bus host runner"
     echo "agent-bus-runner@alice.service loaded active running agent-bus runner for alice"
     echo "agent-bus-runner@bob.service loaded active running agent-bus runner for bob"
     case " $* " in *" --state=active "*) ;; *) echo "agent-bus-runner@carol.service loaded inactive dead agent-bus runner for carol" ;; esac ;;
@@ -24,12 +25,13 @@ export PATH="$d/bin:$PATH" CALLS="$d/calls" FAIL_UNIT=""
 : >"$CALLS"
 out=$(bash ./git-install-runners.sh 2>&1) || { echo "restart failed on a healthy fake: $out"; exit 1; }
 restarts=$(grep -c '^restart ' "$CALLS" || true)
-[ "$restarts" = 2 ] || { echo "want 2 restarts, got $restarts: $(cat "$CALLS")"; exit 1; }
+[ "$restarts" = 3 ] || { echo "want 3 restarts, got $restarts: $(cat "$CALLS")"; exit 1; }
 for u in alice bob; do
   [ "$(grep -cx "restart agent-bus-runner@$u.service" "$CALLS")" = 1 ] || { echo "$u was not restarted exactly once: $(cat "$CALLS")"; exit 1; }
 done
 ! grep -q carol "$CALLS" || { echo "an inactive instance was restarted: $(cat "$CALLS")"; exit 1; }
-grep -qx 'list-units agent-bus-runner@\*.service --state=active --plain --no-legend' "$CALLS" || { echo "the listing is not the active runner instances only: $(cat "$CALLS")"; exit 1; }
+grep -qx 'restart agent-bus-runner.service' "$CALLS" || { echo "the host runner was not restarted: $(cat "$CALLS")"; exit 1; }
+grep -qx 'list-units agent-bus-runner.service agent-bus-runner@\*.service --state=active --plain --no-legend' "$CALLS" || { echo "the listing is not the active runner instances only: $(cat "$CALLS")"; exit 1; }
 [[ $out == *"agent-bus-runner@alice.service restarted"* && $out == *"agent-bus-runner@bob.service restarted"* ]] || { echo "the run did not say what it restarted: $out"; exit 1; }
 # One instance failing is a warning and a failed exit, and the others are still restarted.
 : >"$CALLS"; FAIL_UNIT="agent-bus-runner@alice.service"
