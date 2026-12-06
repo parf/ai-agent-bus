@@ -258,8 +258,15 @@ if [ -z "$SHARD" ]; then
   exit
 fi
 
-# A shard: its own directory, plus a daemon and ports if needed.
-D_ROOT=$(mktemp -d) || exit 1
+# A shard: its own directory, plus a daemon and ports if needed. Core's is
+# under /tmp whatever TMPDIR says: its sandboxed agents see all of /usr
+# read-only, and a TMPDIR inside a checkout there would show them the bus's
+# sockets and the runner's files (J210).
+if [ "$SHARD" = core ]; then
+  D_ROOT=$(mktemp -d /tmp/ab-smoke.XXXXXXXXXX) || exit 1
+else
+  D_ROOT=$(mktemp -d) || exit 1
+fi
 D=$D_ROOT; DPID=""; SUPUNIT=""
 # Wait for it: a daemon flushes on the way out, and a flush written while the
 # directory is being removed leaves the directory behind.
@@ -1458,7 +1465,7 @@ has "and it is unknown, not a dedicated runner" "$out" 'unknown verb "start"'
 # a malformed agent.json is refused by name, never skipped
 # (Plans/R1.0-Release/TODO.md#runner-waves). The status answer is JSON
 # inside the envelope's body, so its quotes arrive escaped.
-# Isolation needs a home outside /usr; the private shard mktemp has an EXIT cleanup trap.
+# Isolation needs a home outside /usr: the core shard's directory is under /tmp (J210), removed by its EXIT trap.
 RH="$D/runner-home"
 mkdir -p "$RH/agent.d/hello" "$RH/agent.d/typo" "$RH/agent.d/mail" "$RH/agent.d/slow" "$RH/agent.d/fast" "$RH/runner/mail/work"
 printf '#!/bin/sh\necho "hello, $1"\n' >"$RH/agent.d/hello/hello.sh"
