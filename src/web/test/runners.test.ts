@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
-import { waits, currentRunnerAnswer } from "../pages/runners.tsx";
+import { waits, currentRunnerAnswer, isRunner } from "../pages/runners.tsx";
 import { fixtureEnv } from "./fixture-env.ts";
 
 const ORIGIN = "http://127.0.0.1:6782";
@@ -658,4 +658,10 @@ test("a package the runner is installing is counted as installing, not as other"
   const page = await (await req(`/runner?name=${encodeURIComponent(A)}`,session)).text();
   expect(page).toContain("<span data-counts>1 installing</span>");
  } finally {responseAgents = undefined;}
+});
+
+test("the host runner's bare #runner is a runner; a look-alike name or another kind is not", () => {
+  for (const name of ["#runner@test", "#runner/alpha@test", "#runner/parf-user@parf.us"]) expect(isRunner({ name, kind: "agent" })).toBe(true);
+  for (const name of ["#runner", "#runners@test", "#runner-x@test", "#hello/runner@test", "#runner@a@test", "#runner/a/b@test", "runner@test"]) expect(isRunner({ name, kind: "agent" })).toBe(false);
+  expect(isRunner({ name: "#runner@test", kind: "queue" })).toBe(false);
 });

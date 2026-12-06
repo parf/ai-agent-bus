@@ -14,7 +14,7 @@ import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, Ki
 import { redirect } from "../http.ts";
 import { number, relative } from "../format.ts";
 
-/** A runner is `#runner/<instance>@<host>` (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
+/** A runner is the host runner's bare `#runner@<realm>` or `#runner/<instance>@<realm>` (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
 export { isRunner } from "../agent-call.ts";
 import { isRunner } from "../agent-call.ts";
 

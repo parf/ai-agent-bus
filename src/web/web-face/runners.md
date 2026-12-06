@@ -12,7 +12,7 @@ Every page follows the [shell](shell.md#web-face-shell).
 
 ## What a runner is here
 
-A record of kind agent named `#runner/<instance>@<realm>`, among
+A record of kind agent named `#runner@<realm>`, the host runner, or `#runner/<instance>@<realm>`, among
 the records the visitor may see. A `runner` tag, or a name such as
 `#runner-x@host`, does not make one.
 
