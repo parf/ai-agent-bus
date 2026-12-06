@@ -14,4 +14,5 @@
 - **It sits between the allow list and Maintainer:** it reads Secret and Configuration and changes nothing.
 - **Agents stay safe without an exception:** the allow list still means use only, so an agent's callers do not get its keys; an Owner who grants the reader level does so on purpose.
 - **The allow list stays use-only.** The owner first asked for "ACL reads the secret", then kept the [private-value rule](../../docs/constitution.md#-private-values) as is (2026-12-05).
+- **Owner's leading idea (2026-12-05):** a system role `secrets`, built like the existing system groups such as `@administrators`: "simple, and everything is already there". Its members read private values and change nothing. Open: whether it reaches every record or only records whose Owner admits it.
 - **To design with the owner:** how the level is granted (a list on the record like Maintainers, or a role in the grant model), whether groups may hold it, and whether reads are logged.
