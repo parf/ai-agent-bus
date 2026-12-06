@@ -9,6 +9,7 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 |---|---|
 | Bundled agents | [Bundled agents](services.md#bundled-agents) |
 | Discord | [Agent plan](discord.md#discord-agent-b27a), moved from R1.1 on 2026-11-05; [task](TODO.md#discord) |
+| Read-only service secrets (SSR1) | [Proposal](service-secrets.md#the-gap), owner 2026-12-05; [task](TODO.md#read-only-service-secrets) |
 | macOS sandbox (MAC.3) | [Plan](macos-sandbox.md#mac3-sandbox), moved from R1.1 on 2026-12-05; [task](TODO.md#macos-sandbox) |
 | Runner hardening (M.14) | [Proposal](runner-hardening.md#runner-hardening-proposal), moved from R1.1 on 2026-11-06; [acceptance](TODO.md#runner-hardening) |
 | Google Chat | [Agent plan](google-chat.md#google-chat-agent-b27b); corporate account required |

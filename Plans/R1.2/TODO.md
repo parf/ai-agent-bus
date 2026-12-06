@@ -41,6 +41,11 @@ The no-daemon-change criterion applies to catalogue entries; whether the whole s
 - ☐ MAC.3 [macOS sandbox](macos-sandbox.md#mac3-sandbox), moved from R1.1 on 2026-12-05.
   - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
 
+## Read-only service secrets
+
+- ☐ SSR1 [Read-only service secrets](service-secrets.md#the-gap): people read a service's Secret and Configuration without changing them; owner, 2026-12-05, "think through". Design with the owner before any code.
+  - Acceptance: set with the design.
+
 ## Windows CLI client
 
 Owner, 2026-10-30; plan in [Windows CLI client](windows-cli.md#steps-and-estimate), owner answers in [decisions](DECISIONS.md#recorded-decisions), [Q268](QUESTIONS.md#windows-cli). MAC.1 has landed.
