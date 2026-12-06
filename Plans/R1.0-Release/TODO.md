@@ -296,11 +296,20 @@ configuration written under `runner/` on the host, then a `reload` call.
   3. `agent-bus-setup --runner install --dry-run`, then without `--dry-run`: it keeps the account and directory, writes `agent-bus-runner.service`, creates `#runner@parf.us`, writes `runner.env` with its token and starts it.
   4. Carry the old record's grants and references over before removing it; unregistering deletes its references in one commit:
      - `agent-bus ls '#runner/parf@parf.us'` and note its `allow` and `maintainers` (on 2026-12-06: `@owner` and `#ab-ceo`); add each to the new record with `agent-bus manage '#runner@parf.us' --add-to-set-allow=<names> --add-to-set-maintainers=<names>`.
-     - List every record that names it, in allow, maintainers, deliver-to or group membership: `agent-bus ls --all | grep -F '#runner/parf@parf.us'`; and every schedule held by it or sent to it: `agent-bus schedule list | grep -F '#runner/parf@parf.us'`. Point each at `#runner@parf.us`.
+     - List every other record whose allow, maintainers or deliver-to (`subs`; a group's members are its allow) names it, and every schedule sent to it or held by it; point each at `#runner@parf.us`:
+
+       ```sh
+       OLD='#runner/parf@parf.us'
+       agent-bus ls --all | jq -r --arg old "$OLD" '.[] | select(.name != $old)
+         | select([(.allow // [])[], (.maintainers // [])[], (.subs // [])[]] | map(sub("\\(.*\\)$"; "")) | index($old)) | .name'
+       agent-bus schedule list | jq -r --arg old "$OLD" '.schedules[] | select(.target == $old) | .id'
+       agent-bus schedule list "$OLD"
+       ```
+
      - Only then, as `parf`: `agent-bus unregister '#runner/parf@parf.us'`. The agents it served stay registered and their kept tokens still work.
   5. With no named runner left: `rm /etc/systemd/system/agent-bus-runner@.service; systemctl daemon-reload`.
   6. `agent-bus-setup --runner refresh --user-runner` adds `/var/lib/agent-bus/parf-runner`.
-  7. Check: `agent-bus call '#runner@parf.us' status` serves the agents the old runner served; `agent-bus ls '#runner@parf.us'` has the allow and maintainers noted in step 4; `agent-bus ls --all` and `agent-bus schedule list` name `#runner/parf@parf.us` nowhere; `src/check-deploy.sh` passes. Update every other place that names it: team rules and deploy commands.
+  7. Check: `agent-bus call '#runner@parf.us' status` serves the agents the old runner served; `agent-bus ls '#runner@parf.us'` has the allow and maintainers noted in step 4; the first two step 4 queries print nothing; `src/check-deploy.sh` passes. Update every other place that names it: team rules and deploy commands.
 
 ## Bundled agents
 
