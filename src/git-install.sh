@@ -20,14 +20,18 @@ bindir=/usr/local/bin
 unit=agent-busd.service
 want=/usr/local/src
 
-build=yes revert=no
+build=yes revert=no agents_args=()
 for a in "$@"; do case $a in
     --revert)   revert=yes ;;
     --no-build) build=no ;;
+    --no-package-refresh) agents_args=(--no-package-refresh) ;;
     --help)  sed -n '2,12p' "$0"
                 echo
-                echo "  $0 [--no-build]   symlink this checkout into $bindir"
+                echo "  $0 [--no-build] [--no-package-refresh]   symlink this checkout into $bindir"
                 echo "  $0 --revert       copy the real binaries back"
+                echo
+                echo "  --no-package-refresh  name each person's stale user-runner pack package"
+                echo "                        instead of reinstalling it as that person"
                 exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
 esac; done
@@ -140,8 +144,10 @@ echo "$unit restarted from the checkout"
 "$src/git-install-runners.sh" ||
     echo "warning: some runner instances did not restart; for each one named above run: systemctl restart <unit>" >&2
 # Standalone agent units run from the checkout too, so a running one restarts; a
-# person's user-runner pack packages are copies, named here when they are stale.
-"$src/git-install-agents.sh" ||
+# person's user-runner pack packages are copies, reinstalled here as that person
+# when they are stale. This must run before the user-account runner refresh
+# below, whose try-restart is what loads the new bytes.
+"$src/git-install-agents.sh" "${agents_args[@]}" ||
     echo "warning: some standalone agents or user-runner packages are not on this checkout; see the lines above" >&2
 # A person's user-account runner restarts on the new runner and template
 # (docs/07-setup.md#a-persons-user-account-runner); their tmux sessions stay.
