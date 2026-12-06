@@ -1,5 +1,9 @@
 # DONE — R1
 
+## T-104 The host runner
+
+- ✅ T-104 landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`, plus the Opus-max read. The 1.0.68 migration moved this node to the `agent-bus-runner` account, `/var/lib/agent-bus/runner/` and `#runner@parf.us`. It unregistered `#runner/parf@parf.us` and added the `/var/lib/agent-bus/parf-runner` link. `check-deploy.sh` passed 6/6. [Migration history](done/t104-host-runner.md#one-off-migration).
+
 ## Federation first wave
 
 Built 2026-12-02 to 2026-12-03 by `#ab-w2a`, slices FED-S1 to FED-S7, each with two readers and a mutant run under the gate lock, every mutant killed on an assertion ([plan](federation.md#upstream-mount), [user page](../../docs/03-records-mount.md#mounts)).

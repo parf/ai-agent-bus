@@ -30,7 +30,8 @@
 - 🟡 UI.5 Upgrade, recover, uninstall in `~` — fake-service fixtures checked off-Mac
   - Builds: `setup --user-install --upgrade` and `setup --user-install --recover` use the user layout. `setup --user-install uninstall` removes the job, managed links and releases. Use `setup --user-install --purge uninstall` to also remove data and backups
   - Acceptance: upgrade to the next release, a forced failure rolls back to the previous `current`, uninstall leaves no service and no links
-- ⏳ UI.7 Commands on PATH over ssh (T-106b, owner 2026-12-06 12:55)
+- 🟡 UI.7 Commands on PATH over ssh (T-106b, owner 2026-12-06 12:55)
+  - Code landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. Remaining check: run `ssh mac agent-bus` against a Mac upgraded to a build that includes UI.7. [Implementation result](../DONE.md#mac-user-install-commands-over-ssh).
   - Why: `~/.local/bin` was only on PATH through `~/.zshrc`, which zsh reads for interactive shells, so `ssh mac agent-bus …` found no command.
   - Builds: install, and an upgrade that finds none, add a marked block to `~/.zshenv` (read by every zsh) unless a line there already puts `~/.local/bin` on PATH; uninstall removes only that block. Atomic write; mode and owner kept; a link inside the home is followed, one outside it refused.
   - Acceptance: after install, `ssh mac 'command -v agent-bus'` prints `~/.local/bin/agent-bus`; a second install adds nothing; a hand-made PATH line stops the block from being added and survives uninstall.

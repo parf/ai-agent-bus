@@ -1,5 +1,17 @@
 # Done — R1.1
 
+## Telegram inbox session
+
+- ✅ T-103 landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. The 1.0.68 window started `tg`, set a five-minute `start tg` schedule and routed non-reply messages from `#telegram/parf` to `#parf/tg@parf.us`. [Task](TODO.md#telegram-inbox-session).
+
+## Services, secrets and configs
+
+- ✅ T-105 (SSC1) landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. The Services caption, record Locks link and [private-value guide](../../docs/03-records-service.md#non-bus-services-their-secrets-and-configs) describe the existing service record.
+
+## Mac user install commands over SSH
+
+- ✅ T-106b (UI.7 implementation) landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. Install and upgrade manage the user PATH block in `~/.zshenv`; uninstall keeps hand-written PATH lines. [Native SSH check pending](user-install/TODO.md#slices).
+
 ## Runner backups
 
 Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). Built to lead1's decisions of 2026-12-02 on the RBK1 plan check.
