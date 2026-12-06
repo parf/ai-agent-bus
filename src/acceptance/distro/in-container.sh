@@ -6,7 +6,7 @@ set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 fail() {
   echo "FAIL $*" >&2
-  journalctl -u agent-busd -u 'agent-bus-runner@*' -n 15 --no-pager 2>/dev/null | sed 's/^/  journal: /' >&2 || true
+  journalctl -u agent-busd -u agent-bus-runner -u 'agent-bus-runner@*' -n 15 --no-pager 2>/dev/null | sed 's/^/  journal: /' >&2 || true
   exit 1
 }
 pass() { echo "PASS $*"; }
