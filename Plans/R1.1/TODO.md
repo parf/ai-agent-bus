@@ -2,16 +2,21 @@
 
 ## Objective
 
-Prepare the [scope](README.md#scope). Started: items marked ⏳ are in progress; there are no implementation waves committed yet.
+Prepare the [R1.1 scope](README.md#scope) for release. [DONE](DONE.md) records the completed work.
 
 ## Next step
 
-Proposed work needs scope confirmation and resolution of
-[questions](QUESTIONS.md#open-questions). Existing decisions describe targets, not completed code.
+Complete the release step and the remaining checks below. Open choices stay in [Questions](QUESTIONS.md#open-questions).
+
+## R1.1 release step
+
+- [ ] Build the release archives. Check the first tagged `darwin-tmux` job and verify that the macOS full archives carry `tools/tmux` (T-89, UI.3).
+- [ ] UI.6: on a fresh non-admin Mac account without Homebrew, install from the release archive, run the daemon and Ask AI, upgrade, recover and uninstall without a password prompt. Exercise the bundled tmux and pinned kitty path once with kitty absent. [User-install checks](user-install/IMPLEMENTATION.md#proof).
 
 ## T-74 Desktop and headless setup
 
 - ☐ T-74 Choose the layout, check prerequisites and install mdhouse according to the [install guide](../../src/INSTALL.md#choose-your-install).
+  - Status: Linux layout and prerequisite acceptance is covered by the landed fixtures (`1710001a`, `993fcbe1`, `9cf3b019`). Rev 20 printed `setup layout: desktop` with the Mac's tools already present. Open: exercise Homebrew and npm installing missing prerequisites on a clean Mac, check `mdhouse --help`, and verify runner backup and restore through Homebrew age on the installed Mac. Lookup and refusal are covered by fixtures.
   - Linux selects desktop for an active X11 or Wayland session of the installing login and headless otherwise. Explicit `--layout=desktop` and `--layout=headless` override detection. An unavailable logind reports the reason and the headless fallback.
   - Linux setup offers missing tmux and optional age on release, checkout and upgrade paths. With a redirected stream or a declined prompt, missing age prints the install command and setup continues if the required tools are present. Desktop release setup adds kitty and the dependencies for mdhouse. A missing system Bun is installed from the pinned archive for desktop releases and checkouts. A headless release needs neither kitty nor Bun and leaves mdhouse absent on a clean host. A non-interactive run prints the required steps and makes no install attempt. The release must be unpacked with tar before setup runs.
   - Linux desktop installs mdhouse with npm as the installing login. On a clean desktop, `mdhouse --help` succeeds. A sudo fixture checks that detection and npm run as the installing login.
@@ -33,7 +38,7 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
 
 ## R1.1.1 Ask AI panel on macOS
 
-- ☐ MACP1 [The Ask AI Web Face panel on macOS](macos.md#macp1-web-panel), the main R1.1.1 goal (owner, 2026-12-03). R1.1's S5 ships the CLI only. [Slices and acceptance](macos.md#slices-and-acceptance) follow S5.
+- ✅ MACP1 [The Ask AI Web Face panel on macOS](macos.md#macp1-web-panel). The owner used it on his Mac on 2026-12-05, before 1.0.67. W2B saw the Ask AI button and gear on 1.0.67. [Done](DONE.md#mac-ask-ai-panel) · [Recorded coverage and remaining checks](macos.md#slices-and-acceptance).
 
 ## R1.1.1 Batch AI operations
 
@@ -80,15 +85,6 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 ## Web Face AI chat
 
 - ✅ T-77 Ask AI visibility and anonymous-route permissions → [done](DONE.md#ask-ai).
-
-- ☐ T-83 Rebuild the Ask AI panel as a Q&A chat thread (owner, 2026-12-03). The runner stays the transport and keeps the durable questions (`#ab-dir`, 2026-12-03).
-  - ✅ Slice 1: one thread with the question box under it, help as the first message, **(i)**, the `a` key, Start again only after a failure, Ctrl or Cmd+Enter. [Verified](DONE.md#ask-ai)
-  - ✅ Whole answers only, with the preview stream removed ([Q452](QUESTIONS.md#Q452), RD220).
-    - ✅ Slice A: the Web Face panel shows only the whole answer and drops the runner's preview. [Verified](DONE.md#ask-ai)
-    - ✅ Slice B: the runner and the launchers produce no preview and no progress; the retired state, field and packet are refused. [Verified](DONE.md#ask-ai)
-  - ✅ The runner's journal keeps recent jobs only (six); the 20-exchange history lives in the browser, per signed-in person (T-85). [Done](DONE.md#ask-ai)
-  - ✅ The proposal card, the runner's proposal store and the session's `propose` tool are removed, per [Q450](QUESTIONS.md#Q450). [Verified](DONE.md#ask-ai)
-  - ✅ Answers render as markdown from elements and text nodes; face-relative links and `http` and `https` addresses are clickable, an outside one in a new tab with its host shown, and quotes render (T-84, RD230, [Q454](QUESTIONS.md#Q454)).
 
 - ✅ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](resolved.md#Q449)
   - ✅ Slice 1 pins the request guard. [Verified](DONE.md#ask-ai)

@@ -10,7 +10,16 @@
 
 ## Mac user install commands over SSH
 
-- ✅ T-106b (UI.7 implementation) landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. Install and upgrade manage the user PATH block in `~/.zshenv`; uninstall keeps hand-written PATH lines. [Native SSH check pending](user-install/TODO.md#slices).
+- ✅ T-106b (UI.7) landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. Install and upgrade manage the user PATH block in `~/.zshenv`; uninstall keeps hand-written PATH lines. In T-91, native `ssh mac agent-bus --version` returned 1.0.68.
+
+## Mac user install
+
+- ✅ T-89 [Rootless macOS install](user-install/README.md#user-install). The owner confirmed it was complete and live on his Mac on 2026-12-06. The tagged build and UI.6 are on the [R1.1 release checklist](TODO.md#r11-release-step).
+- ✅ T-91 [Owner's Mac acceptance](user-install/TODO.md#owners-mac). W2A verified the logged-out checks, launchd handback, upgrade to 1.0.68 and native SSH PATH.
+
+## Mac Ask AI panel
+
+- ✅ MACP1 slices 1–3 landed at `b59098bb`, `e50cfe27` and `306b69bb`. The owner used the panel on his Mac on 2026-12-05 before 1.0.67, and W2B saw the Ask AI button and gear on 1.0.67. [Coverage and remaining native checks](macos.md#slices-and-acceptance).
 
 ## Runner backups
 
@@ -33,6 +42,7 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 
 ## Ask AI
 
+- ✅ T-83 closed with every slice complete. The panel is a Q&A thread with whole answers, browser history, no proposals, and Markdown answers with links and quotes. [Plan history](done/t83-ask-ai-thread.md).
 - ✅ T-34 and T-73 closed (#ab-dir, 2026-12-04): the Web Face AI chat is the Ask AI panel. Its slices are listed below; its confinement and the macOS dedicated-profile start were superseded by T-78, and proposals by Q450. [Plan history](done/t34-ai-chat.md).
 - ✅ T-83 history: the runner's journal keeps recent jobs only (six, `jobLimit`); the thread's 20-exchange history is the browser's per-person history from T-85 (`3d3a630fa`, refused-question fix `ee572fd73`).
 - ✅ T-83 slice B: nothing produces an Ask AI preview or progress any more (RD220). The runner's transcript reader, the job's progress state and preview field, the bridge's progress packet and the native readers' partial text are removed; a job is accepted until it ends. A runtime that still sends a progress packet ends its session, and a saved or served job in the retired form is refused. Readers of the old path: the Web Face only.

@@ -39,4 +39,4 @@
 
 ## Work
 
-Slices and acceptance: [TODO](TODO.md#slices). Decisions: [DECISIONS](DECISIONS.md#decisions).
+T-89 is live on the [owner's Mac](TODO.md#owners-mac). The tagged archive build and UI.6 run on a non-admin account are on the [R1.1 release checklist](../TODO.md#r11-release-step). [Slices](TODO.md#slices) · [Decisions](DECISIONS.md#decisions).

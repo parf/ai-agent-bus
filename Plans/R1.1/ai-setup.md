@@ -348,7 +348,7 @@ user docs.
 | Channel policy | Claude reads `/Library/Application Support/ClaudeCode/` itself ([managed settings][cc-managed]); a refused channel names that path |
 | Mac check | `src/acceptance/mac-ask-ai.sh` runs the Mac's own parts with a stand-in Claude and lists the owner's desk steps |
 | A person's runner | S5b: setup installs it in the person's desktop launchd domain ([macOS desktop runner](../../docs/runner/setup.md#macos-desktop-runner)) |
-| Web Face | Pending, [MACP1](TODO.md#r111-ask-ai-panel-on-macos) |
+| Web Face | [MACP1](macos.md#macp1-web-panel) added the panel after S5 |
 
 ### How the session starts
 
