@@ -256,3 +256,31 @@ func TestADirectoryBackedRealmPairsNothing(t *testing.T) {
 		t.Fatalf("the realm form of a bare record registered in a vouched realm: %v", err)
 	}
 }
+
+// Maintainer lists and group membership compare the exact spelling: the
+// other spelling is denied, never granted (an accepted limit, see
+// docs/01-identity-and-authority.md#names).
+func TestMaintainersAndMembersFailClosedOnTheOtherSpelling(t *testing.T) {
+	b := spellingFixture(t)
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#kept", Owner: "alice@h", Maintainers: protocol.MaintainerList{"#rt@node.example"}}); err != nil {
+		t.Fatalf("maintainer list: %v", err)
+	}
+	if _, err := b.Configure("#kept", "#rt@node.example", []byte(`{"k":1}`)); err != nil {
+		t.Fatalf("the listed spelling may not maintain: %v", err)
+	}
+	if _, err := b.Configure("#kept", "#rt", []byte(`{"k":2}`)); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("the other spelling of a maintainer was granted: %v", err)
+	}
+	if err := b.SetGroup("alice@h", "@crew", []string{"#tg"}); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#club", Owner: "alice@h", Allow: []string{"@crew"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MaySend("#tg", "#club"); err != nil {
+		t.Fatalf("the member spelling refused: %v", err)
+	}
+	if err := b.MaySend("#tg@node.example", "#club"); !errors.Is(err, ErrNotAllow) {
+		t.Fatalf("the other spelling of a member was granted: %v", err)
+	}
+}
