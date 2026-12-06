@@ -12,12 +12,12 @@ import (
 )
 
 func TestRunnerLayoutIsSharedCodeAndSeparateAccounts(t *testing.T) {
-	a, _ := runnerFor("alice", "h")
-	b, _ := runnerFor("bob", "h")
+	a, _ := runnerFor("ops", "alice", "h")
+	b, _ := runnerFor("mail", "bob", "h")
 	if a.agents != b.agents || a.agents != stateRoot+"/agent.d" {
 		t.Fatalf("code is not shared: %s, %s", a.agents, b.agents)
 	}
-	if a.private == b.private || a.private != stateRoot+"/alice-ab-runner" {
+	if a.private == b.private || a.private != stateRoot+"/runner-ops" {
 		t.Fatalf("private directories: %s, %s", a.private, b.private)
 	}
 	st := installedState(a, "fixture")
@@ -26,9 +26,9 @@ func TestRunnerLayoutIsSharedCodeAndSeparateAccounts(t *testing.T) {
 		// Execute the real remove action on disposable state, not just its text.
 		root := t.TempDir()
 		p := a
-		p.private = filepath.Join(root, "alice-ab-runner")
+		p.private = filepath.Join(root, "runner-ops")
 		p.agents = filepath.Join(root, "agent.d")
-		for _, dir := range []string{p.private, p.agents, filepath.Join(root, "bob-ab-runner")} {
+		for _, dir := range []string{p.private, p.agents, filepath.Join(root, "runner-mail")} {
 			if err := os.Mkdir(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +54,7 @@ func TestRunnerLayoutIsSharedCodeAndSeparateAccounts(t *testing.T) {
 		if _, err := os.Stat(sentinel); err != nil {
 			t.Fatalf("shared code removed: %v", err)
 		}
-		if _, err := os.Stat(filepath.Join(root, "bob-ab-runner")); err != nil {
+		if _, err := os.Stat(filepath.Join(root, "runner-mail")); err != nil {
 			t.Fatalf("second runner removed: %v", err)
 		}
 		if strings.Contains(says(t, plan), runnerTemplatePath) {
@@ -131,7 +131,7 @@ func TestRunnerVerbRefusesLegacyTreeBeforeBusOrPlan(t *testing.T) {
 	oldOut := os.Stdout
 	os.Stdout = wr
 	defer func() { os.Stdout = oldOut; _ = rd.Close(); _ = wr.Close() }()
-	err = runnerVerb("disable", "alice", false, true)
+	err = runnerVerb("disable", "ops", "alice", true, false, true)
 	_ = wr.Close()
 	out, readErr := io.ReadAll(rd)
 	if readErr != nil {

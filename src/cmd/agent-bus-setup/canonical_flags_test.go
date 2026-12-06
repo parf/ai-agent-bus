@@ -48,7 +48,7 @@ func TestEveryUnitSetupWritesUsesCanonicalFlags(t *testing.T) {
 		t.Errorf("a node with no users and no TLS names neither: %s", plain)
 	}
 	runner := execLine(t, runnerTemplate("/prog/agent-bus-runner"))
-	if want := "ExecStart=/prog/agent-bus-runner --agents " + sharedAgents + " --host " + stateRoot + "/%i-ab-runner"; runner != want {
+	if want := "ExecStart=/prog/agent-bus-runner --agents " + sharedAgents + " --host " + stateRoot + "/runner-%i"; runner != want {
 		t.Errorf("the runner unit starts:\n got %s\nwant %s", runner, want)
 	}
 	user := execLine(t, userTemplate("/prog/agent-bus-runner"))
@@ -90,7 +90,7 @@ func TestAnOldSingleDashUnitIsRewrittenOnTheNextRun(t *testing.T) {
 		t.Error("a missing unit is not seen as changed")
 	}
 	// The root-account runner: the unit diff writes the template and restarts the running runner.
-	p, err := runnerFor("alice", "h")
+	p, err := runnerFor("ops", "alice", "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAnOldSingleDashUnitIsRewrittenOnTheNextRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := says(t, plan); !strings.Contains(got, "write "+runnerTemplatePath+" and reload systemd") || !strings.Contains(got, "restart agent-bus-runner@alice.service") {
+	if got := says(t, plan); !strings.Contains(got, "write "+runnerTemplatePath+" and reload systemd") || !strings.Contains(got, "restart agent-bus-runner@ops.service") {
 		t.Errorf("an old single-dash runner unit was not rewritten and restarted:\n%s", got)
 	}
 	// The user-account runner: the template is written again.

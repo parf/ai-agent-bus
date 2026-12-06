@@ -24,7 +24,7 @@ func TestRunnerUnitStartsTheCurrentReleaseNotTheOneSetupRanFrom(t *testing.T) {
 	saved := installRoot
 	installRoot = root
 	t.Cleanup(func() { installRoot = saved })
-	const tail = " --agents /var/lib/agent-bus/agent.d --host /var/lib/agent-bus/%i-ab-runner"
+	const tail = " --agents /var/lib/agent-bus/agent.d --host /var/lib/agent-bus/runner-%i"
 	for _, c := range []struct{ name, self, want string }{
 		{"release r1", filepath.Join(root, "releases", "r1", "agent-bus-setup"), "ExecStart=" + filepath.Join(root, "current", "agent-bus-runner") + tail},
 		{"release r2", filepath.Join(root, "releases", "r2", "agent-bus-setup"), "ExecStart=" + filepath.Join(root, "current", "agent-bus-runner") + tail},
@@ -49,7 +49,7 @@ func TestInstallRewritesAnOldPinnedUnit(t *testing.T) {
 	saved := installRoot
 	installRoot = root
 	t.Cleanup(func() { installRoot = saved })
-	p, err := runnerFor("alice", "h")
+	p, err := runnerFor("ops", "alice", "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestInstallRewritesAnOldPinnedUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := says(t, plan)
-	if !strings.Contains(got, "write "+runnerTemplatePath+" and reload systemd") || !strings.Contains(got, "restart agent-bus-runner@alice.service") {
+	if !strings.Contains(got, "write "+runnerTemplatePath+" and reload systemd") || !strings.Contains(got, "restart agent-bus-runner@ops.service") {
 		t.Errorf("an old pinned unit was not rewritten and restarted:\n%s", got)
 	}
 	if again, err := runnerPlan("install", p, installedState(p, current), current, false, runnerOps{}); err != nil || len(again) != 0 {

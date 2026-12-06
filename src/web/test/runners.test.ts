@@ -57,7 +57,7 @@ async function fakeRunner(name: string, token: string, delay = 0) {
           { name: "#secretive@test", key: "secretive", enabled: true, state: "unconfigured", reason: "exited 78: SLACK_BOT_TOKEN is not set", serves: "itself", sandbox: "off", last_exit: { code: 78, at: new Date().toISOString(), reason: "slack: SLACK_BOT_TOKEN is not set" } },
           // A current row may have no observed protection or lifecycle yet.
           { name: "#plain@test", key: "plain", enabled: true, state: "idle" },
-        ], started_at: new Date(Date.now() - 7200_000).toISOString(), agent_dir: "/var/lib/agent-bus/agent.d", runner_dir: "/var/lib/agent-bus/alpha-ab-runner/runner" })
+        ], started_at: new Date(Date.now() - 7200_000).toISOString(), agent_dir: "/var/lib/agent-bus/agent.d", runner_dir: "/var/lib/agent-bus/runner/runner" })
       : `unknown command ${e.body}; use status or reload`;
     await api("/send", { to: e.from, topic: e.topic, tag: e.tag, body: answer, re: e.id }, token);
   }
@@ -243,7 +243,7 @@ test("a runner's page lists its agents as it answered, linked back to it, a hidd
   expect(own).toMatch(/<tr data-agent="#plain@test">.*?<td data-label="Protection" data-protection><span class="muted">—<\/span><\/td>/);
   expect(own).toContain("a script per message");
   expect(own).toContain("<dt>Up since</dt><dd><span title=");
-  expect(own).toMatch(/<div class="runner-paths" data-paths>Agent code: <code>\/var\/lib\/agent-bus\/agent.d<\/code> · Host settings: <code>\/var\/lib\/agent-bus\/alpha-ab-runner\/runner<\/code>/);
+  expect(own).toMatch(/<div class="runner-paths" data-paths>Agent code: <code>\/var\/lib\/agent-bus\/agent.d<\/code> · Host settings: <code>\/var\/lib\/agent-bus\/runner\/runner<\/code>/);
   expect(own).toMatch(/<button[^>]*aria-describedby="runner-path-info"[^>]*title="[^"]*holds its description/);
   const tooltip=own.match(/<div popover id="runner-path-info"[^>]*>[\s\S]*?<\/div>/)![0]!;
   expect(tooltip).toContain("holds its description, access list and Maintainers.");
@@ -482,7 +482,7 @@ test("settings show the author's files read only and the host's in forms, absent
   expect(t).toContain("Values stay on this host; a write in flight passes through the bus.");
   expect(t).not.toContain("rd105-bus-sentinel");
   expect(t).toContain(`stored: sha256:${createHash("sha256").update(files["runner/hello/env"]!).digest("hex")} (NAME, BUS)`);
-  expect(t).toContain("/var/lib/agent-bus/alpha-ab-runner/runner/hello/env");
+  expect(t).toContain("/var/lib/agent-bus/runner/runner/hello/env");
   expect(t).toContain("#f-secret");
   expect(t).toMatch(/<form method="post" action="\/runner-file" class="runner-file" data-file="runner\/hello\/env">.*?<textarea name="content"[^>]*>\n<\/textarea>/s);
   expect(t).toMatch(/<form method="post" action="\/runner-file" class="runner-file" data-file="runner\/hello\/agent.json"><h3 class="file-head"><code>runner\/hello\/agent.json<\/code> <span class="muted">— overrides processes, deadline, idle, depends · absent<\/span><span data-sample>/); // one line: file, what, absent, sample

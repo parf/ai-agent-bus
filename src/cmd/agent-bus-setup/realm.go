@@ -37,10 +37,15 @@ func busRealm(bus realmBus) (string, error) {
 // automaticRealm is the realm of a person's runner name. A runner already
 // registered, under whatever realm, is kept and reused: a second record would
 // be a second identity and orphan the first one's token. Two or more are
-// refused by name; none takes the bus's realm. suffix is "" for the system
-// runner and "-user" for the user-account one.
+// refused by name; none takes the bus's realm. suffix is "-user" for the
+// user-account runner.
 func automaticRealm(bus realmBus, person, suffix string) (string, error) {
-	prefix := "#runner/" + person + suffix + "@"
+	return runnerRealm(bus, "#runner/"+person+suffix+"@", person)
+}
+
+// runnerRealm is automaticRealm for the runner names beginning with prefix
+// that belong to person.
+func runnerRealm(bus realmBus, prefix, person string) (string, error) {
 	code, out, err := bus.call("GET", "/ls?kind=agent", nil)
 	if err != nil || code != http.StatusOK {
 		return "", fmt.Errorf("list the runners of %s: %d %v", person, code, err)

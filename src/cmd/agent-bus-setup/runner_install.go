@@ -16,80 +16,116 @@ import (
 	"github.com/parf/ai-agent-bus/internal/envfile"
 )
 
-// A person's runner (runner wave M.11,
+// The system runners (runner wave M.11,
 // Plans/R1.0-Release/TODO.md#runner-waves): `--runner install|uninstall|
-// enable|disable --for <person>`. Each person gets a Linux account of their
-// own, <person>-ab-runner, so their secrets stay apart from everybody else's;
-// an instance of one template unit; and their own agent on the bus,
-// #runner/<person>@<host>, whose token the runner is started with
-// (docs/07-setup.md#a-persons-runner). Nothing of it is installed by default.
+// enable|disable [--name <role> [--for <person>]]`. The host runner, with no
+// --name, is the node's own: account agent-bus-runner, private directory
+// stateRoot/runner, unit agent-bus-runner.service and agent #runner/host@<realm>,
+// owned by the node Owner. Each further runner is named by its role:
+// account agent-bus-runner-<role>, stateRoot/runner-<role>, an instance of one
+// template unit and #runner/<role>@<realm>, owned by --for. Every account is
+// its own, so each runner's secrets stay apart (docs/runner/setup.md#the-host-runner).
+// Nothing of it is installed by default.
 //
 // Every verb looks at the host, plans what is missing, and applies only that,
 // so a second run plans nothing and --dry-run prints the plan.
 
 const (
 	sharedAgents       = stateRoot + "/agent.d"
+	hostRunnerRole     = "host" // the host runner's bus name is #runner/<hostRunnerRole>@<realm>
+	runnerAccount      = "agent-bus-runner"
+	hostRunnerDir      = stateRoot + "/runner"
+	hostRunnerUnit     = "agent-bus-runner.service"
+	hostUnitPath       = "/etc/systemd/system/" + hostRunnerUnit
 	runnerTemplatePath = "/etc/systemd/system/agent-bus-runner@.service"
 )
 
 // runnerVerbs are the four, and nothing else is one.
 var runnerVerbs = map[string]bool{"install": true, "uninstall": true, "enable": true, "disable": true}
 
-// A person's name becomes part of a Linux account's, which allows 32
-// characters and a narrow alphabet.
-// It begins with a letter, as every distribution's useradd accepts.
+// A role becomes part of a Linux account's name, agent-bus-runner-<role>,
+// which allows 32 characters. It begins with a letter, as every
+// distribution's useradd accepts, and has no hyphen, so runner-<role> is
+// never a person's <login>-runner link.
+var roleName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,14}$`)
+
+// reservedRoles are never a --name: host is the host runner's, runner would
+// make runner-runner, a login's link name.
+var reservedRoles = map[string]bool{hostRunnerRole: true, "runner": true}
+
+// A person's name, for --for and the user-account runner.
 var personName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,21}$`)
 
-// personRunner is where one person's runner lives.
-type personRunner struct {
-	person  string // the bus User
-	account string // <person>-ab-runner
-	agents  string // shared public code, root-owned
-	private string // stateRoot/<account>, the runner account's alone
-	name    string // #runner/<person>@<host>
-	unit    string // agent-bus-runner@<person>.service
+// systemRunner is where one system runner lives.
+type systemRunner struct {
+	role     string // hostRunnerRole or the --name
+	person   string // the bus User it belongs to
+	account  string // agent-bus-runner[-<role>]
+	agents   string // shared public code, root-owned
+	private  string // stateRoot/runner[-<role>], the runner account's alone
+	name     string // #runner/<role>@<realm>
+	unit     string // agent-bus-runner.service or agent-bus-runner@<role>.service
+	unitPath string // the file that unit comes from
 }
 
-func runnerFor(person, host string) (personRunner, error) {
-	if !personName.MatchString(person) {
-		return personRunner{}, fmt.Errorf("--for %q: a person's runner needs a plain name, a lowercase letter, then letters, digits, _ and -, at most 22 characters", person)
+func (p systemRunner) host() bool { return p.role == hostRunnerRole }
+
+// checkRole refuses a --name that cannot be one.
+func checkRole(role string) error {
+	if reservedRoles[role] {
+		return fmt.Errorf("--name %q is reserved; the host runner is the one with no --name", role)
 	}
-	return personRunner{
-		person: person, account: person + "-ab-runner",
-		agents: sharedAgents, private: filepath.Join(stateRoot, person+"-ab-runner"),
-		name: "#runner/" + person + "@" + host, unit: "agent-bus-runner@" + person + ".service",
-	}, nil
+	if !roleName.MatchString(role) {
+		return fmt.Errorf("--name %q: a runner's role is a lowercase letter, then letters, digits and _, at most 15 characters", role)
+	}
+	return nil
+}
+
+// runnerFor is the host runner when role is hostRunnerRole, else the role's.
+func runnerFor(role, person, realm string) (systemRunner, error) {
+	p := systemRunner{role: role, person: person, agents: sharedAgents, name: "#runner/" + role + "@" + realm}
+	if role == hostRunnerRole {
+		p.account, p.private, p.unit, p.unitPath = runnerAccount, hostRunnerDir, hostRunnerUnit, hostUnitPath
+		return p, nil
+	}
+	if err := checkRole(role); err != nil {
+		return systemRunner{}, err
+	}
+	p.account = runnerAccount + "-" + role
+	p.private = filepath.Join(stateRoot, "runner-"+role)
+	p.unit, p.unitPath = "agent-bus-runner@"+role+".service", runnerTemplatePath
+	return p, nil
 }
 
 // namedRunner is the runner with its automatic name: the realm of the one
 // registered, else the bus's.
-func namedRunner(bus realmBus, person string) (personRunner, error) {
-	realm, err := automaticRealm(bus, person, "")
+func namedRunner(bus realmBus, role, person string) (systemRunner, error) {
+	realm, err := runnerRealm(bus, "#runner/"+role+"@", person)
 	if err != nil {
-		return personRunner{}, err
+		return systemRunner{}, err
 	}
-	return runnerFor(person, realm)
+	return runnerFor(role, person, realm)
 }
 
-func (p personRunner) envFile() string { return filepath.Join(p.private, "runner.env") }
+func (p systemRunner) envFile() string { return filepath.Join(p.private, "runner.env") }
 
-// runnerTemplate is the one unit every person's runner is an instance of:
-// the person's own account, only its private directory writable, a cgroup
-// subtree delegated to it, no capability, and no start while it has no token.
-// Wanted beside a local bus and ordered after it, never Required.
-func runnerTemplate(exe string) string {
-	return fmt.Sprintf(`[Unit]
-Description=agent-bus runner for %%i
-Documentation=https://github.com/parf/ai-agent-bus/blob/main/docs/07-setup.md#a-persons-runner
+// runnerUnitText is a system runner's unit: its own account, only its private
+// directory writable, a cgroup subtree delegated to it, no capability, and no
+// start while it has no token. Wanted beside a local bus and ordered after it,
+// never Required.
+func runnerUnitText(exe, what, account, dir string) string {
+	return strings.NewReplacer("@EXE@", exe, "@WHAT@", what, "@ACCOUNT@", account, "@DIR@", dir, "@ROOT@", stateRoot).Replace(`[Unit]
+Description=agent-bus @WHAT@
+Documentation=https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#the-host-runner
 Wants=agent-busd.service
 After=agent-busd.service
-ConditionPathExists=%[2]s/%%i-ab-runner/runner.env
+ConditionPathExists=@DIR@/runner.env
 
 [Service]
-User=%%i-ab-runner
-EnvironmentFile=%[2]s/%%i-ab-runner/runner.env
-ExecStart=%[1]s --agents %[2]s/agent.d --host %[2]s/%%i-ab-runner
-WorkingDirectory=%[2]s/%%i-ab-runner
+User=@ACCOUNT@
+EnvironmentFile=@DIR@/runner.env
+ExecStart=@EXE@ --agents @ROOT@/agent.d --host @DIR@
+WorkingDirectory=@DIR@
 Restart=on-failure
 RestartSec=2
 # Give the runner its normal ten-second keeper drain before the host ceiling.
@@ -102,11 +138,30 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=%[2]s/%%i-ab-runner
+ReadWritePaths=@DIR@
 
 [Install]
 WantedBy=multi-user.target
-`, exe, stateRoot)
+`)
+}
+
+// hostUnit is the host runner's own unit.
+func hostUnit(exe string) string {
+	return runnerUnitText(exe, "host runner", runnerAccount, hostRunnerDir)
+}
+
+// runnerTemplate is the one unit every named runner is an instance of, %i
+// being its role.
+func runnerTemplate(exe string) string {
+	return runnerUnitText(exe, "runner %i", runnerAccount+"-%i", stateRoot+"/runner-%i")
+}
+
+// unitFor is the unit text p's unit file should hold.
+func (p systemRunner) unitFor(exe string) string {
+	if p.host() {
+		return hostUnit(exe)
+	}
+	return runnerTemplate(exe)
 }
 
 // dirState is one directory as found.
@@ -123,14 +178,14 @@ type runnerState struct {
 	root        dirState
 	agents      dirState
 	private     dirState
-	unit        string // the template on disk, "" when absent
+	unit        string // the unit file on disk, "" when absent
 	record      bool
 	recordKind  string
 	recordOwner string
 	envValid    bool // runner.env holds a token that is the runner's agent
 	enabled     bool
 	active      bool
-	others      int // other persons' runners on this host
+	others      int // other named runners on this host
 }
 
 // action is one planned step: said always, done unless it is a dry run.
@@ -140,10 +195,10 @@ type action struct {
 }
 
 // runnerPlan is what verb needs on a host in state st; empty when nothing does.
-func runnerPlan(verb string, p personRunner, st runnerState, want string, purge bool, ops runnerOps) ([]action, error) {
+func runnerPlan(verb string, p systemRunner, st runnerState, want string, purge bool, ops runnerOps) ([]action, error) {
 	if (verb == "install" || verb == "enable") && st.record &&
 		(st.recordKind != "agent" || st.recordOwner != p.person) {
-		return nil, fmt.Errorf("%s is not %s's agent; refusing to use it as their runner", p.name, p.person)
+		return nil, fmt.Errorf("%s is not %s's agent; refusing to use it as a runner of theirs", p.name, p.person)
 	}
 	var plan []action
 	add := func(say string, do func() error) { plan = append(plan, action{say, do}) }
@@ -151,7 +206,7 @@ func runnerPlan(verb string, p personRunner, st runnerState, want string, purge 
 	switch verb {
 	case "install":
 		if !st.user {
-			return nil, fmt.Errorf("%s is not an active bus User; a runner is a person's", p.person)
+			return nil, fmt.Errorf("%s is not an active bus User; a runner belongs to one", p.person)
 		}
 		if !st.account {
 			add("create the system account "+p.account+" with home "+p.private, func() error { return ops.addAccount(p) })
@@ -173,7 +228,7 @@ func runnerPlan(verb string, p personRunner, st runnerState, want string, purge 
 		changed := false
 		if st.unit != want {
 			changed = st.unit != ""
-			add("write "+runnerTemplatePath+" and reload systemd", func() error { return ops.writeTemplate(want) })
+			add("write "+p.unitPath+" and reload systemd", func() error { return ops.writeUnit(p.unitPath, want) })
 		}
 		if !st.record {
 			add("create "+p.name+", "+p.person+"'s agent, allowing @owner", func() error { return ops.createRecord(p) })
@@ -202,12 +257,15 @@ func runnerPlan(verb string, p personRunner, st runnerState, want string, purge 
 		if st.account {
 			add("delete the system account "+p.account, func() error { return ops.run("userdel", p.account) })
 		}
-		if st.others == 0 && st.unit != "" {
-			add("remove "+runnerTemplatePath+", the last runner's", func() error { return ops.removeTemplate() })
+		switch {
+		case p.host() && st.unit != "":
+			add("remove "+p.unitPath, func() error { return ops.removeUnit(p.unitPath) })
+		case !p.host() && st.others == 0 && st.unit != "":
+			add("remove "+p.unitPath+", the last named runner's", func() error { return ops.removeUnit(p.unitPath) })
 		}
 	case "enable":
 		if !installed {
-			return nil, fmt.Errorf("%s's runner is not installed; --runner install --for %s first", p.person, p.person)
+			return nil, fmt.Errorf("the %s is not installed; %s first", p.what(), p.installLine())
 		}
 		if !st.enabled || !st.active {
 			add("enable and start "+p.unit, func() error { return ops.systemctl("enable", "--now", p.unit) })
@@ -256,32 +314,59 @@ func runnerProgram(self, verb string) (string, error) {
 	return exe, nil
 }
 
-// runnerVerb runs one verb for one person.
-func runnerVerb(verb, person string, purge, dry bool) error {
+// what names the runner in setup's output, by its role.
+func (p systemRunner) what() string {
+	if p.host() {
+		return "host runner"
+	}
+	return "runner " + p.role
+}
+
+// installLine is the command that installs p.
+func (p systemRunner) installLine() string {
+	if p.host() {
+		return "--runner install"
+	}
+	return "--runner install --name " + p.role + " --for " + p.person
+}
+
+// runnerVerb runs one verb for the host runner (role "") or a named one.
+// The host runner is the node Owner's, so --for goes only with --name.
+func runnerVerb(verb, role, person string, forSet, purge, dry bool) error {
 	if !runnerVerbs[verb] {
 		return fmt.Errorf("--runner %q: the verbs are install, uninstall, enable and disable", verb)
 	}
 	if purge && verb != "uninstall" {
 		return fmt.Errorf("--purge goes with --runner uninstall")
 	}
-	if person == "" {
-		return fmt.Errorf("--for: whose runner")
+	if role == "" {
+		if forSet {
+			return fmt.Errorf("--for goes with --name: the host runner is always the node Owner's")
+		}
+		role = hostRunnerRole
+	} else {
+		if err := checkRole(role); err != nil { // checked before anything is asked
+			return err
+		}
+		if !personName.MatchString(person) {
+			return fmt.Errorf("--for %q: a person is a plain name, a lowercase letter, then letters, digits, _ and -, at most 22 characters", person)
+		}
 	}
 	if err := refuseLegacyRunners(runnerLayoutRoot); err != nil {
 		return err
 	}
-	host, err := os.Hostname()
-	if err != nil {
-		return err
-	}
-	if _, err := runnerFor(person, host); err != nil { // the person's name is checked first
-		return err
-	}
 	if !dry && os.Geteuid() != 0 {
-		return fmt.Errorf("a person's runner is root's to install; run %s", sudoLine())
+		return fmt.Errorf("a system runner is root's to install; run %s", sudoLine())
 	}
 	bus := newOwnerClient()
-	p, err := namedRunner(bus, person)
+	if role == hostRunnerRole {
+		owner, err := nodeOwner(bus)
+		if err != nil {
+			return err
+		}
+		person = owner
+	}
+	p, err := namedRunner(bus, role, person)
 	if err != nil {
 		return err
 	}
@@ -298,12 +383,12 @@ func runnerVerb(verb, person string, purge, dry bool) error {
 	if err != nil {
 		return err
 	}
-	plan, err := runnerPlan(verb, p, st, runnerTemplate(exe), purge, ops)
+	plan, err := runnerPlan(verb, p, st, p.unitFor(exe), purge, ops)
 	if err != nil {
 		return err
 	}
 	if len(plan) == 0 {
-		fmt.Printf("%s's runner: nothing to change\n", p.person)
+		fmt.Printf("the %s: nothing to change\n", p.what())
 		return nil
 	}
 	for _, a := range plan {
@@ -326,7 +411,7 @@ func (o runnerOps) run(name string, args ...string) error { return run(name, arg
 
 func (o runnerOps) systemctl(args ...string) error { return run("systemctl", args...) }
 
-func (o runnerOps) addAccount(p personRunner) error {
+func (o runnerOps) addAccount(p systemRunner) error {
 	return run("useradd", "--system", "--home-dir", p.private, "--no-create-home", "--shell", "/usr/sbin/nologin", p.account)
 }
 
@@ -340,15 +425,15 @@ func (o runnerOps) makeDir(path, owner string, mode os.FileMode) error {
 	return os.Chmod(path, mode)
 }
 
-func (o runnerOps) writeTemplate(unit string) error {
-	if err := os.WriteFile(runnerTemplatePath, []byte(unit), 0o644); err != nil {
+func (o runnerOps) writeUnit(path, unit string) error {
+	if err := os.WriteFile(path, []byte(unit), 0o644); err != nil {
 		return err
 	}
 	return run("systemctl", "daemon-reload")
 }
 
-func (o runnerOps) removeTemplate() error {
-	if err := os.Remove(runnerTemplatePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+func (o runnerOps) removeUnit(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return run("systemctl", "daemon-reload")
@@ -360,20 +445,38 @@ const runnerCalls = "status, reload, start, stop, restart, enable, disable, read
 
 // createRecord registers the runner's agent as its person, so it is theirs
 // from the start and its ACL is theirs to change.
-func (o runnerOps) createRecord(p personRunner) error {
+func (o runnerOps) createRecord(p systemRunner) error {
 	return o.bus.mustAs(p.person, "create "+p.name, "POST", "/register", map[string]any{
 		"name": p.name, "kind": "agent", "allow": []string{"@owner"},
-		"descr": p.person + "'s runner: " + runnerCalls,
+		"descr": runnerDescr(p),
 	})
 }
 
-func (o runnerOps) removeRecord(p personRunner) error {
+func (o runnerOps) removeRecord(p systemRunner) error {
 	return o.bus.must("remove "+p.name, "POST", "/unregister", map[string]any{"name": p.name}, 404)
+}
+
+// runnerDescr says what the runner is by its role, never by a login.
+func runnerDescr(p systemRunner) string {
+	if p.host() {
+		return "the host runner: " + runnerCalls
+	}
+	return "runner " + p.role + ": " + runnerCalls
+}
+
+// nodeOwner is the node Owner, as whom the owner client answers.
+func nodeOwner(bus realmBus) (string, error) {
+	code, out, err := bus.call("GET", "/status", nil)
+	var s struct{ You string }
+	if err != nil || code != 200 || json.Unmarshal(out, &s) != nil || s.You == "" {
+		return "", fmt.Errorf("read the node Owner: %d %v", code, err)
+	}
+	return s.You, nil
 }
 
 // writeEnv puts the runner's agent's token where only its account reads it,
 // whole or not at all.
-func (o runnerOps) writeEnv(p personRunner) error {
+func (o runnerOps) writeEnv(p systemRunner) error {
 	code, out, err := o.bus.call("POST", "/token", map[string]any{"name": p.name})
 	var t struct{ Token string }
 	if err != nil || code != 200 || json.Unmarshal(out, &t) != nil || t.Token == "" {
@@ -412,7 +515,7 @@ func (o runnerOps) writeEnv(p personRunner) error {
 }
 
 // observeRunner looks; it changes nothing.
-func observeRunner(p personRunner, o runnerOps) (runnerState, error) {
+func observeRunner(p systemRunner, o runnerOps) (runnerState, error) {
 	var st runnerState
 	// A lookup answers only for what is active, so an inactive User is no
 	// User here either; a record of another kind under the name is not one.
@@ -424,7 +527,7 @@ func observeRunner(p personRunner, o runnerOps) (runnerState, error) {
 	_, err = user.Lookup(p.account)
 	st.account = err == nil
 	st.root, st.agents, st.private = dirAt(stateRoot), dirAt(p.agents), dirAt(p.private)
-	if b, err := os.ReadFile(runnerTemplatePath); err == nil {
+	if b, err := os.ReadFile(p.unitPath); err == nil {
 		st.unit = string(b)
 	}
 	record, exists, err := o.bus.lookup(p.name)
@@ -443,17 +546,38 @@ func observeRunner(p personRunner, o runnerOps) (runnerState, error) {
 	}
 	st.enabled = systemCommand("systemctl", "is-enabled", "--quiet", p.unit).Run() == nil
 	st.active = systemCommand("systemctl", "is-active", "--quiet", p.unit).Run() == nil
-	others, _ := filepath.Glob(filepath.Join(stateRoot, "*-ab-runner", "runner.env"))
-	for _, f := range others {
-		if f != p.envFile() {
+	for _, dir := range namedRunnerDirs(stateRoot) {
+		if dir != p.private {
 			st.others++
 		}
 	}
 	return st, nil
 }
 
+// namedRunnerDirs are the named runners' private directories under root:
+// real directories runner-<role> holding a runner.env. A link, such as a
+// login's <login>-runner, is never one and is never followed.
+func namedRunnerDirs(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "runner-") {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		if fi, err := os.Lstat(filepath.Join(dir, "runner.env")); err == nil && fi.Mode().IsRegular() {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// dirAt never follows a link: one at a runner's path is no directory.
 func dirAt(path string) dirState {
-	fi, err := os.Stat(path)
+	fi, err := os.Lstat(path)
 	if err != nil || !fi.IsDir() {
 		return dirState{}
 	}

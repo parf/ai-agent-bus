@@ -123,8 +123,9 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	recover := fs.Bool("recover", false, "roll back an interrupted packaged upgrade")
 	samples := fs.Bool("samples", false, "add sample users, agents, services, queues, pubsub channels and groups (Star Wars and Spaceballs) to the running node")
 	removeSamplesF := fs.Bool("remove-samples", false, "take the sample data away again: unregister its records, empty its groups, deactivate its users")
-	runnerV := fs.String("runner", "", "a person's runner: `install`, uninstall, enable or disable (docs/07-setup.md#a-persons-runner)")
-	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; the installer by default")
+	runnerV := fs.String("runner", "", "a system runner: `install`, uninstall, enable or disable; the host runner unless --name (docs/runner/setup.md#the-host-runner)")
+	runnerName := fs.String("name", "", "with --runner: a further system runner's `role`; none is the host runner")
+	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; with --name or --user-runner, the installer by default")
 	purge := fs.Bool("purge", false, "remove private data with --runner uninstall or --user-install uninstall")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
 	userInstall := fs.Bool("user-install", false, "install for this login only, inside its home folder, with no sudo (macOS)")
@@ -192,17 +193,22 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	if *runnerV != "" {
 		var contrary []string
 		fs.Visit(func(f *flag.Flag) {
-			if f.Name != "runner" && f.Name != "for" && f.Name != "purge" && f.Name != "dry-run" && f.Name != "user-runner" {
+			if f.Name != "runner" && f.Name != "name" && f.Name != "for" && f.Name != "purge" && f.Name != "dry-run" && f.Name != "user-runner" {
 				contrary = append(contrary, "--"+f.Name)
 			}
 		})
 		if len(contrary) != 0 {
-			return fmt.Errorf("--runner takes --for, --purge, --user-runner and --dry-run, not %s", strings.Join(contrary, ", "))
+			return fmt.Errorf("--runner takes --name, --for, --purge, --user-runner and --dry-run, not %s", strings.Join(contrary, ", "))
 		}
 		if *userRunnerF {
+			if *runnerName != "" {
+				return fmt.Errorf("--name names a system runner; a user-account runner is the login's own")
+			}
 			return userRunnerVerb(*runnerV, *runnerFor, *purge, *dry)
 		}
-		return runnerVerb(*runnerV, *runnerFor, *purge, *dry)
+		forSet := false
+		fs.Visit(func(f *flag.Flag) { forSet = forSet || f.Name == "for" })
+		return runnerVerb(*runnerV, *runnerName, *runnerFor, forSet, *purge, *dry)
 	}
 	if *purge {
 		return fmt.Errorf("--purge goes with --runner uninstall")

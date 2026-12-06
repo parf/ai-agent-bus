@@ -45,15 +45,16 @@ var usage = display.ManText(runnerUsage)
 const runnerUsage = ` — serve installed agents · ` + display.Homepage + `
 
 USAGE
-  agent-bus-runner --host=<directory> [--agents=<directory>] [--bundled=<directory>]
+  agent-bus-runner [--host=<directory>] [--agents=<directory>] [--bundled=<directory>]
   agent-bus-runner restore <archive> --key=<file> --host=<directory>
   agent-bus-runner --help | --version
 
 DESCRIPTION
-  Run a person's installed agents on the bus. --host is the runner
-  account's private directory; --agents holds shared packages. The runner reads
-  agent.d/*/agent.json and runner/agents.json. Its token belongs to that
-  person's runner agent, #runner/<person>@<realm>, never to the person.
+  Run installed agents on the bus. --host is the runner account's private
+  directory, the host runner's /var/lib/agent-bus/runner by default; --agents
+  holds shared packages. The runner reads agent.d/*/agent.json and
+  runner/agents.json. Its token belongs to its own runner agent, such as
+  #runner/host@<realm>, never to a person.
   Control it over the bus: status reports what is served; reload rereads
   packages and settings. Start, stop and restart last until the next reload;
   enable and disable persist in runner/agents.json. Read and write manage host
@@ -83,7 +84,8 @@ BUS COMMANDS
   backup — encrypt runner/ to the Owner's keys into runner/backups/
 
 NAMES
-  The token belongs to #runner/<person>@<realm>, never to the person.
+  The token belongs to the runner's own agent: #runner/host@<realm> for the
+  host runner, #runner/<role>@<realm> for a named one, never to a person.
 
 ENVIRONMENT
   AGENT_BUS_TOKEN — runner agent credential
@@ -96,7 +98,7 @@ EXIT STATUS
   2 — invalid command-line option
 
 EXAMPLES
-  agent-bus-runner --host=/var/lib/agent-bus/parf-ab-runner
+  agent-bus-runner --host=/var/lib/agent-bus/runner
   agent-bus call '#runner/parf@demo' status
 
 SEE ALSO
@@ -139,7 +141,7 @@ func main() {
 	}
 	bundled := flag.String("bundled", defaultBundledDirectory(), "the bundled agent directory (opt-in)")
 	agents := flag.String("agents", "/var/lib/agent-bus/agent.d", "the shared directory of agent code")
-	host := flag.String("host", "", "the runner account's private directory (required)")
+	host := flag.String("host", "/var/lib/agent-bus/runner", "the runner account's private directory; the host runner's by default")
 	flag.Usage = func() { fmt.Fprintln(os.Stderr, "agent-bus-runner "+version.String+usage+"\n\n"+display.Footer()) }
 	if err := parseRunnerFlags(flag.CommandLine, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)

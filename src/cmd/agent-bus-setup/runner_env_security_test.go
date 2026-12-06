@@ -26,7 +26,7 @@ func TestRunnerTokenWriteDoesNotFollowAPlantedTemporarySymlink(t *testing.T) {
 	if err := os.WriteFile(victim, []byte("untouched"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := personRunner{private: dir, account: account.Username, name: "#runner/test@h"}
+	p := systemRunner{private: dir, account: account.Username, name: "#runner/test@h"}
 	if err := os.Symlink(victim, p.envFile()+".new"); err != nil {
 		t.Fatal(err)
 	}

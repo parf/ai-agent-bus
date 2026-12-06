@@ -91,10 +91,10 @@ cp -a /usr/local/lib/agent-bus/current/agents/debug /var/lib/agent-bus/agent.d/d
 # debug serves itself: its Owner registers it and hands its token to the
 # runner once (docs/runner/configuration.md#agents-that-serve-themselves).
 as_alice agent-bus register "#debug@$realm" --allow=@owner >/evidence/register.log 2>&1 || { cat /evidence/register.log >&2; fail "alice could not register #debug"; }
-tokens=/var/lib/agent-bus/alice-ab-runner/tokens
-install -d -o alice-ab-runner -m 700 "$tokens"
-as_alice agent-bus token "#debug@$realm" | install -o alice-ab-runner -m 600 /dev/stdin "$tokens/%23debug@$realm"
-as_alice agent-bus call "#runner/alice@$realm" reload >/evidence/reload.log 2>&1 || { cat /evidence/reload.log >&2; fail "the runner did not reload"; }
+tokens=/var/lib/agent-bus/runner/tokens
+install -d -o agent-bus-runner -m 700 "$tokens"
+as_alice agent-bus token "#debug@$realm" | install -o agent-bus-runner -m 600 /dev/stdin "$tokens/%23debug@$realm"
+as_alice agent-bus call "#runner/host@$realm" reload >/evidence/reload.log 2>&1 || { cat /evidence/reload.log >&2; fail "the runner did not reload"; }
 for _ in $(seq 1 60); do
   as_alice agent-bus call "#debug@$realm" --wait 2s ping >/dev/null 2>&1 && break
   sleep .5
@@ -153,7 +153,7 @@ release_of() { cat "/usr/local/lib/agent-bus/$(readlink /usr/local/lib/agent-bus
 # web.applied is setup's record of the code the web face was last started from, so it is NOT configuration: it
 # is left out here and held to its own rule below (web_follows_code).
 config_sums() {
-  { [ ! -d /etc/agent-bus ] || find /etc/agent-bus -type f ! -name web.applied; echo /var/lib/agent-bus/alice-ab-runner/runner.env; } | sort | xargs sha256sum
+  { [ ! -d /etc/agent-bus ] || find /etc/agent-bus -type f ! -name web.applied; echo /var/lib/agent-bus/runner/runner.env; } | sort | xargs sha256sum
 }
 # What web.applied records, seen from outside: the resolved release the web face runs from and the bytes of its
 # tree and compiled runtime. web.applied must change exactly when this does.
@@ -177,7 +177,7 @@ as_alice agent-bus register "#kept@$realm" >/evidence/kept.log 2>&1 &&
 config_before=$(config_sums) || fail "the node's configuration files cannot be read before the update"
 sig_good=$(web_sig) || fail "cannot read the web code signature before the update"
 applied_good=$(web_applied) || fail "setup wrote no /etc/agent-bus/web.applied for the installed release"
-grep -q ' /var/lib/agent-bus/alice-ab-runner/runner.env$' <<<"$config_before" || fail "no runner.env to compare"
+grep -q ' /var/lib/agent-bus/runner/runner.env$' <<<"$config_before" || fail "no runner.env to compare"
 record_before=$(as_alice agent-bus config "#kept@$realm")
 grep -q 'set before the update' <<<"$record_before" || fail "#kept@$realm's Configuration did not read back: $record_before"
 as_alice sh -c "curl -fsSL https://releases.test/next/install.sh | sh" >/evidence/update.log 2>&1 || { tail -30 /evidence/update.log >&2; fail "install.sh did not update to $next"; }

@@ -6,7 +6,7 @@ import (
 )
 
 // The host as an install leaves it: every piece present and right.
-func installedState(p personRunner, unit string) runnerState {
+func installedState(p systemRunner, unit string) runnerState {
 	return runnerState{
 		user: true, account: true,
 		root:    dirState{true, "root", 0o755},
@@ -26,9 +26,9 @@ func says(t *testing.T, plan []action) string {
 }
 
 // Each verb leaves the host in its stated state, and a second run changes
-// nothing (runner wave M.11).
+// nothing (runner wave M.11). A named runner, here role ops for alice.
 func TestEachRunnerVerbPlansOnlyWhatIsMissing(t *testing.T) {
-	p, err := runnerFor("alice", "h")
+	p, err := runnerFor("ops", "alice", "h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,13 +41,13 @@ func TestEachRunnerVerbPlansOnlyWhatIsMissing(t *testing.T) {
 	}
 	got := says(t, fresh)
 	for _, want := range []string{
-		"create the system account alice-ab-runner",
+		"create the system account agent-bus-runner-ops",
 		"make /var/lib/agent-bus/agent.d root's own, 0755",
-		"make /var/lib/agent-bus/alice-ab-runner alice-ab-runner's own, 0700",
+		"make /var/lib/agent-bus/runner-ops agent-bus-runner-ops's own, 0700",
 		"write " + runnerTemplatePath,
-		"create #runner/alice@h, alice's agent, allowing @owner",
-		"write /var/lib/agent-bus/alice-ab-runner/runner.env with #runner/alice@h's token, alice-ab-runner's alone",
-		"enable and start agent-bus-runner@alice.service",
+		"create #runner/ops@h, alice's agent, allowing @owner",
+		"write /var/lib/agent-bus/runner-ops/runner.env with #runner/ops@h's token, agent-bus-runner-ops's alone",
+		"enable and start agent-bus-runner@ops.service",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a fresh install does not %q:\n%s", want, got)
@@ -62,12 +62,12 @@ func TestEachRunnerVerbPlansOnlyWhatIsMissing(t *testing.T) {
 	// A token gone stale is written again and the running runner restarted.
 	stale := done
 	stale.envValid = false
-	if got := says(t, mustPlan(t, "install", p, stale, unit, false)); !strings.Contains(got, "runner.env") || !strings.Contains(got, "restart agent-bus-runner@alice.service") {
+	if got := says(t, mustPlan(t, "install", p, stale, unit, false)); !strings.Contains(got, "runner.env") || !strings.Contains(got, "restart agent-bus-runner@ops.service") {
 		t.Errorf("a stale token planned:\n%s", got)
 	}
 
 	// Disable stops and disables, and keeps every file; then plans nothing.
-	if got := says(t, mustPlan(t, "disable", p, done, unit, false)); got != "stop and disable agent-bus-runner@alice.service, keeping its files" {
+	if got := says(t, mustPlan(t, "disable", p, done, unit, false)); got != "stop and disable agent-bus-runner@ops.service, keeping its files" {
 		t.Errorf("disable planned:\n%s", got)
 	}
 	off := done
@@ -76,7 +76,7 @@ func TestEachRunnerVerbPlansOnlyWhatIsMissing(t *testing.T) {
 		t.Errorf("a second disable planned %q", says(t, again))
 	}
 	// Enable brings it back, and refuses a runner that is not installed.
-	if got := says(t, mustPlan(t, "enable", p, off, unit, false)); got != "enable and start agent-bus-runner@alice.service" {
+	if got := says(t, mustPlan(t, "enable", p, off, unit, false)); got != "enable and start agent-bus-runner@ops.service" {
 		t.Errorf("enable planned:\n%s", got)
 	}
 	if _, err := runnerPlan("enable", p, runnerState{user: true}, unit, false, runnerOps{}); err == nil || !strings.Contains(err.Error(), "not installed") {
@@ -86,17 +86,17 @@ func TestEachRunnerVerbPlansOnlyWhatIsMissing(t *testing.T) {
 	// Uninstall leaves no account, unit or record behind, and keeps agent.d.
 	gone := says(t, mustPlan(t, "uninstall", p, done, unit, false))
 	for _, want := range []string{
-		"stop and disable agent-bus-runner@alice.service",
-		"remove #runner/alice@h from the bus",
-		"remove /var/lib/agent-bus/alice-ab-runner and keep /var/lib/agent-bus/agent.d",
-		"delete the system account alice-ab-runner",
-		"remove " + runnerTemplatePath + ", the last runner's",
+		"stop and disable agent-bus-runner@ops.service",
+		"remove #runner/ops@h from the bus",
+		"remove /var/lib/agent-bus/runner-ops and keep /var/lib/agent-bus/agent.d",
+		"delete the system account agent-bus-runner-ops",
+		"remove " + runnerTemplatePath + ", the last named runner's",
 	} {
 		if !strings.Contains(gone, want) {
 			t.Errorf("uninstall does not %q:\n%s", want, gone)
 		}
 	}
-	// With another person's runner on the host, the template stays.
+	// With another named runner on the host, the template stays.
 	shared := done
 	shared.others = 1
 	if got := says(t, mustPlan(t, "uninstall", p, shared, unit, false)); strings.Contains(got, runnerTemplatePath) {
@@ -112,7 +112,7 @@ func TestEachRunnerVerbPlansOnlyWhatIsMissing(t *testing.T) {
 	}
 }
 
-func mustPlan(t *testing.T, verb string, p personRunner, st runnerState, unit string, purge bool) []action {
+func mustPlan(t *testing.T, verb string, p systemRunner, st runnerState, unit string, purge bool) []action {
 	t.Helper()
 	plan, err := runnerPlan(verb, p, st, unit, purge, runnerOps{})
 	if err != nil {
@@ -121,50 +121,103 @@ func mustPlan(t *testing.T, verb string, p personRunner, st runnerState, unit st
 	return plan
 }
 
-// A runner is a person's: a name that is not an active bus User is refused,
-// and so is one that cannot be part of an account's name.
+// A runner belongs to a bus User: one that is not an active User is refused.
+// A role that cannot be part of an account's name, or is reserved, is refused.
 func TestARunnerIsOnlyForABusUser(t *testing.T) {
-	p, _ := runnerFor("ghost", "h")
+	p, _ := runnerFor("ops", "ghost", "h")
 	if _, err := runnerPlan("install", p, runnerState{}, "", false, runnerOps{}); err == nil || !strings.Contains(err.Error(), "ghost is not an active bus User") {
 		t.Fatalf("installing for a non-User: %v", err)
 	}
-	for _, bad := range []string{"Alice", "alice@github", "a/b", "", strings.Repeat("a", 23)} {
-		if _, err := runnerFor(bad, "h"); err == nil {
+	// 15 characters fill agent-bus-runner-<role> to Linux's 32; a hyphen
+	// would let runner-<role> be a login's <login>-runner link.
+	for _, bad := range []string{"Ops", "a@b", "a/b", "a-b", "runner", strings.Repeat("a", 16)} {
+		if _, err := runnerFor(bad, "alice", "h"); err == nil {
 			t.Errorf("runnerFor(%q) was accepted", bad)
 		}
+	}
+	if err := checkRole(hostRunnerRole); err == nil {
+		t.Errorf("--name %s was accepted", hostRunnerRole)
+	}
+	if p, err := runnerFor(strings.Repeat("a", 15), "alice", "h"); err != nil || len(p.account) != 32 {
+		t.Errorf("the longest role: %q, %v", p.account, err)
 	}
 	if _, err := runnerPlan("frobnicate", p, runnerState{user: true}, "", false, runnerOps{}); err == nil {
 		t.Error("an unknown verb was planned")
 	}
 }
 
-// The template runs each instance as its own person's account and gives it
-// that person's token, starting nothing while there is none.
+// The template runs each named runner as its role's own account and gives it
+// that runner's token, starting nothing while there is none; the host
+// runner's unit is the same with its own account and directory.
 func TestTheRunnerTemplateIsEachPersonsOwn(t *testing.T) {
-	u := runnerTemplate("/usr/bin/agent-bus-runner")
-	for _, want := range []string{
-		"User=%i-ab-runner\n",
-		"EnvironmentFile=/var/lib/agent-bus/%i-ab-runner/runner.env\n",
-		"ConditionPathExists=/var/lib/agent-bus/%i-ab-runner/runner.env\n",
-		"ExecStart=/usr/bin/agent-bus-runner --agents /var/lib/agent-bus/agent.d --host /var/lib/agent-bus/%i-ab-runner\n",
-		"ReadWritePaths=/var/lib/agent-bus/%i-ab-runner\n",
-		"Delegate=yes\n", "NoNewPrivileges=yes\n", "Wants=agent-busd.service\n",
+	for _, c := range []struct{ unit, account, dir string }{
+		{runnerTemplate("/usr/bin/agent-bus-runner"), "agent-bus-runner-%i", "/var/lib/agent-bus/runner-%i"},
+		{hostUnit("/usr/bin/agent-bus-runner"), "agent-bus-runner", "/var/lib/agent-bus/runner"},
 	} {
-		if !strings.Contains(u, want) {
-			t.Errorf("the template lacks %q", strings.TrimSpace(want))
+		u := c.unit
+		for _, want := range []string{
+			"User=" + c.account + "\n",
+			"EnvironmentFile=" + c.dir + "/runner.env\n",
+			"ConditionPathExists=" + c.dir + "/runner.env\n",
+			"ExecStart=/usr/bin/agent-bus-runner --agents /var/lib/agent-bus/agent.d --host " + c.dir + "\n",
+			"ReadWritePaths=" + c.dir + "\n",
+			"Delegate=yes\n", "NoNewPrivileges=yes\n", "Wants=agent-busd.service\n",
+		} {
+			if !strings.Contains(u, want) {
+				t.Errorf("%s's unit lacks %q", c.account, strings.TrimSpace(want))
+			}
+		}
+		for _, never := range []string{"Requires=", "AmbientCapabilities", "ab-runner"} {
+			if strings.Contains(u, never) {
+				t.Errorf("%s's unit has %q", c.account, never)
+			}
 		}
 	}
-	for _, never := range []string{"Requires=", "AmbientCapabilities"} {
-		if strings.Contains(u, never) {
-			t.Errorf("the template has %q", never)
+}
+
+// The host runner is the node's: its own account, directory, unit and bus
+// name, built from one constant, and its uninstall removes its own unit file,
+// never the named runners' template.
+func TestTheHostRunnerIsNamedByItsRole(t *testing.T) {
+	p, err := runnerFor(hostRunnerRole, "parf", "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.account != "agent-bus-runner" || p.private != "/var/lib/agent-bus/runner" || p.unit != "agent-bus-runner.service" ||
+		p.unitPath != hostUnitPath || p.name != "#runner/"+hostRunnerRole+"@h" || p.person != "parf" {
+		t.Fatalf("the host runner: %+v", p)
+	}
+	unit := hostUnit("/usr/bin/agent-bus-runner")
+	fresh := says(t, mustPlan(t, "install", p, runnerState{user: true}, unit, false))
+	for _, want := range []string{
+		"create the system account agent-bus-runner with home /var/lib/agent-bus/runner",
+		"make /var/lib/agent-bus/runner agent-bus-runner's own, 0700",
+		"write " + hostUnitPath,
+		"create #runner/host@h, parf's agent, allowing @owner",
+		"enable and start agent-bus-runner.service",
+	} {
+		if !strings.Contains(fresh, want) {
+			t.Errorf("the host runner's install does not %q:\n%s", want, fresh)
 		}
+	}
+	if strings.Contains(fresh, "parf-") || strings.Contains(fresh, runnerTemplatePath) {
+		t.Errorf("the host runner's install names a login's runner or the template:\n%s", fresh)
+	}
+	done := installedState(p, unit)
+	done.others = 0
+	gone := says(t, mustPlan(t, "uninstall", p, done, unit, false))
+	if !strings.Contains(gone, "remove "+hostUnitPath) || strings.Contains(gone, runnerTemplatePath) {
+		t.Errorf("the host runner's uninstall:\n%s", gone)
+	}
+	if d := runnerDescr(p); !strings.HasPrefix(d, "the host runner: ") {
+		t.Errorf("the host runner's description: %q", d)
 	}
 }
 
 // A unit that is only enabled, or only running, is still stopped and disabled
 // by disable, and only then does a second disable plan nothing.
 func TestDisableActsOnAnEnabledOrActiveUnit(t *testing.T) {
-	p, _ := runnerFor("alice", "h")
+	p, _ := runnerFor("ops", "alice", "h")
 	unit := runnerTemplate("/usr/bin/agent-bus-runner")
 	for name, flags := range map[string][2]bool{"enabled only": {true, false}, "active only": {false, true}} {
 		st := installedState(p, unit)

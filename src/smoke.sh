@@ -4183,30 +4183,30 @@ samples() {
   # A person's runner (docs/07-setup.md#a-persons-runner), planned against
   # this daemon: a dry run looks and changes nothing, so it needs no root.
   curl -s --unix-socket "$D/smp/bus.sock" -H "X-Agent-Bus-Token: $STOK" -d '{"name":"rplain","create":true}' http://unix/user >/dev/null
-  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --for rplain --dry-run 2>&1); rc=$?
+  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --name ops --for rplain --dry-run 2>&1); rc=$?
   if [ -e /var/lib/agent-bus/runners ] || [ -L /var/lib/agent-bus/runners ]; then
     # Unsupported host layouts are refused before this fixture daemon is asked.
     bad_exit "an unsupported runner tree requires a clean installation" $rc
     has "refusal names the tree" "$out" 'legacy runner tree /var/lib/agent-bus/runners'
     lacks "refusal plans no host changes" "$out" 'would '
   else
-  ok_exit "a person's runner install is planned" $rc
-  has "with an account of its own" "$out" 'would create the system account rplain-ab-runner '
-  has "a private directory the account alone reads" "$out" "would make /var/lib/agent-bus/rplain-ab-runner rplain-ab-runner's own, 0700"
-  has "the person's own agent on the bus" "$out" "would create #runner/rplain@$(hostname), rplain's agent, allowing @owner"
-  has "its token where only the runner reads it" "$out" "would write /var/lib/agent-bus/rplain-ab-runner/runner.env with #runner/rplain@$(hostname)'s token"
-  has "and its start" "$out" 'would enable and start agent-bus-runner@rplain.service'
-  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --for nobodyhere --dry-run 2>&1); rc=$?
+  ok_exit "a named runner's install is planned" $rc
+  has "with an account of its own" "$out" 'would create the system account agent-bus-runner-ops '
+  has "a private directory the account alone reads" "$out" "would make /var/lib/agent-bus/runner-ops agent-bus-runner-ops's own, 0700"
+  has "its own agent on the bus, the person's" "$out" "would create #runner/ops@$(hostname), rplain's agent, allowing @owner"
+  has "its token where only the runner reads it" "$out" "would write /var/lib/agent-bus/runner-ops/runner.env with #runner/ops@$(hostname)'s token"
+  has "and its start" "$out" 'would enable and start agent-bus-runner@ops.service'
+  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --name ops --for nobodyhere --dry-run 2>&1); rc=$?
   bad_exit "a runner for a name that is no bus User is refused" $rc
   has "and says why" "$out" 'nobodyhere is not an active bus User'
   curl -s --unix-socket "$D/smp/bus.sock" -H "X-Agent-Bus-Token: $STOK" -d '{"name":"rgone","create":true}' http://unix/user >/dev/null
   curl -s --unix-socket "$D/smp/bus.sock" -H "X-Agent-Bus-Token: $STOK" -d '{"name":"rgone","status":"inactive"}' http://unix/user/state >/dev/null
-  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --for rgone --dry-run 2>&1); rc=$?
+  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --name ops --for rgone --dry-run 2>&1); rc=$?
   bad_exit "and so is one for an inactive User" $rc
   has "for the same reason" "$out" 'rgone is not an active bus User'
   curl -s --unix-socket "$D/smp/bus.sock" -H "X-Agent-Bus-Token: $STOK" -d '{"name":"rqueue","kind":"queue"}' http://unix/register >/dev/null
   has "a queue of that plain name exists" "$(sget '/lookup?name=rqueue')" '"kind":"queue"'
-  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --for rqueue --dry-run 2>&1); rc=$?
+  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --name ops --for rqueue --dry-run 2>&1); rc=$?
   bad_exit "and a runner for a name that is a record but not a User is refused" $rc
   has "as no User" "$out" 'rqueue is not an active bus User'
   fi
@@ -4215,7 +4215,10 @@ samples() {
   has "and names the valid runner verbs" "$out" 'the verbs are install'
   out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --for rplain --samples --dry-run 2>&1); rc=$?
   bad_exit "and --runner takes no other option" $rc
-  has "and names the conflicting option" "$out" '--runner takes --for, --purge, --user-runner and --dry-run, not --samples'
+  has "and names the conflicting option" "$out" '--runner takes --name, --for, --purge, --user-runner and --dry-run, not --samples'
+  out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --for rplain --dry-run 2>&1); rc=$?
+  bad_exit "the host runner takes no --for" $rc
+  has "it is the node Owner's" "$out" '--for goes with --name: the host runner is always the node Owner'"'"'s'
   kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
 }
 

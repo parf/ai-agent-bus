@@ -20,7 +20,7 @@ func setupReply(code int, body string) (*http.Response, error) {
 }
 
 func TestRunnerUsesOnlyItsPersonsAgent(t *testing.T) {
-	p, err := runnerFor("alice", "fixture")
+	p, err := runnerFor("ops", "alice", "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestLookupDistinguishesAbsenceFromFailure(t *testing.T) {
 }
 
 func TestRunnerObservationAbortsOnLookupFailure(t *testing.T) {
-	p, _ := runnerFor("alice", "fixture")
+	p, _ := runnerFor("ops", "alice", "fixture")
 	p.private = filepath.Join(t.TempDir(), "private")
 	for _, failName := range []string{p.person, p.name} {
 		t.Run(failName, func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestRunnerVerbStopsBeforePlanningWhenLookupFails(t *testing.T) {
 	old := os.Stdout
 	os.Stdout = w
 	defer func() { os.Stdout = old; _ = r.Close(); _ = w.Close() }()
-	err = runnerVerb("uninstall", "fixturealice", false, true)
+	err = runnerVerb("uninstall", "ops", "fixturealice", true, false, true)
 	_ = w.Close()
 	output, readErr := io.ReadAll(r)
 	if readErr != nil {
