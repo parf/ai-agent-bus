@@ -16,6 +16,11 @@
 - **Read from another host.** Use the bus connection your application already uses.
 - **Keep the secret with what it belongs to.** The service address, settings and credentials live on the same record.
 
+## What you get
+
+- A named card with an address, protocol and description.
+- Separate private Configuration and Secret values for managers.
+
 ## Try this first
 
 List the external service cards you may see:
