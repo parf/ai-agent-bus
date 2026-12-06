@@ -38,7 +38,7 @@ func checkoutBunAgent(t *testing.T, agent string) {
 		fmt.Fprintln(os.Stderr, reason)
 		t.Skip(reason)
 	}
-	root := t.TempDir()
+	root := checkoutProofRoot(t)
 	if strings.HasPrefix(root, "/usr/") {
 		t.Fatal("checkout Bun proof must be outside /usr")
 	}

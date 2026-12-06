@@ -14,11 +14,30 @@ import (
 	"github.com/parf/ai-agent-bus/internal/sandbox"
 )
 
+// checkoutProofRoot is a checkout proof's private directory, made under /tmp
+// whatever TMPDIR says and removed with the test. A TMPDIR inside a checkout
+// under /usr, as on the development node, would put the fixture inside the
+// read-only /usr that bubblewrap already shows the child (J211;
+// .claude/docs/scratch.md#not-tmp).
+func checkoutProofRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "ab-go-checkout-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	return root
+}
+
 func checkoutAgentTree(t *testing.T) (string, string) {
 	t.Helper()
 	// Outside /usr: that whole tree is already readable in bubblewrap and
 	// would hide a missing support mount on the development node.
-	root := t.TempDir()
+	root := checkoutProofRoot(t)
 	if strings.HasPrefix(root, "/usr/") {
 		t.Fatal("checkout import proof must be outside /usr")
 	}
