@@ -47,6 +47,10 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD230 Ask AI answers render as sanitized markdown and link `http` and `https` addresses; replaces RD223 (Q454, T-84) | [The panel](../../docs/user/ask-ai.md#the-panel) | Owner, 2026-12-03, asked twice: "render links as links". Risk: a link an AI wrote can lead to a phishing page or carry data in its query. Mitigation: `http` and `https` only, the host shown beside a label that hides it, a new tab with `noopener noreferrer`. [RD223](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
 | RD231 `setup --upgrade` refuses a bundle older than the installed one, on Linux and macOS alike; the way back is the rollback (Q464) | [Update or configure](../../docs/07-setup.md#update-or-configure), [Mac setup upgrade](macos.md#what-it-refuses) | Owner, 2026-12-04, in QUESTIONS.md: "refuse an older version on macOS and Linux alike" |
 | RD224 Ask AI runs the person's own CLI through its bundled launcher, with their login and full user access, on Linux and macOS; replaces RD194 (T-78) | [How a session is started](../../docs/user/ask-ai.md#how-a-session-is-started), [owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli) | Owner, 2026-12-03. [RD194](../done/decisions-archive.md#web-cli-mcp-and-launchers) |
+| RD237 An Agent's tokens and sessions survive an Owner transfer unchanged; Q129 stands (Q465, J192 not fixing) | [Q465](resolved.md#Q465) | Owner, 2026-12-06 |
+| RD238 `git-install.sh` refreshes the bundled pack packages in each person's user runner, as that person, with an opt-out (Q402) | [DRF1](TODO.md#deploy-refresh) | Owner, 2026-12-06 |
+| RD239 The MCP face stays on the current SDK and revisions until Claude and Codex support 2026-07-28 (Q425) | [K.37](../R1.2/TODO.md#mcp-latest-revision) | Owner, 2026-12-06 |
+| RD240 The T-76 server install: realm `agent-bus`, web face on loopback through SSH forwarding, no new inbound ports, mdhouse serves `$HOME/mdhouse` to anyone on localhost (Q444–Q448) | [T-76 answers](resolved.md#t-76-server-install) | Owner, 2026-12-06 |
 
 ## Open
 

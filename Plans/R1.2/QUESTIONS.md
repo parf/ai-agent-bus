@@ -276,7 +276,7 @@ The recommendations below are retained parked proposals.
 
 ## MCP latest revision
 
-- ➡️ Q425 → [R1.1](../R1.1/QUESTIONS.md#Q425)
+- ✅ Q425 → [№Q425](../R1.1/resolved.md#Q425)
 
 ## RAG for mdhouse
 
@@ -304,4 +304,4 @@ The T-49 setup gives mdhouse its own stack on the user-account runner ([№Q353]
 
 ## Deploy refresh
 
-- ➡️ Q402 → [R1.1](../R1.1/QUESTIONS.md#Q402)
+- ✅ Q402 → [№Q402](../R1.1/resolved.md#Q402)

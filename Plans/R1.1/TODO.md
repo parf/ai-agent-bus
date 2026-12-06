@@ -62,6 +62,10 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 - ✅ SSC1 [Non-bus services, their Secrets and Configs](../../docs/03-records-service.md#non-bus-services-their-secrets-and-configs), owner 2026-12-05. The Web Face captions Services and links to its Locks. The guide shows how to read the existing private values from Bash and TypeScript. [Automatic reload proposal](../R1.2/service-secrets.md#reload-agents-when-their-secrets-change).
   - Follow-up: [Configuration at service registration](FUTURE.md#configuration-at-service-registration).
 
+## Deploy refresh
+
+- DRF1 (T-109) `git-install.sh` re-installs the bundled pack packages each person's user runner runs, from the same build, as that person through `setpriv`, with an opt-out flag; a person's own agents are never touched ([Q402](resolved.md#Q402), RD238, [J128](../issues/2026-11/2026-11-07.md#deploy)). Acceptance: after a deploy, every pack package under `~/.local/share/agent-bus/agent.d` matches the build's `support/agents/VERSION`; with the opt-out flag none changes; a non-pack agent is left byte-identical; a mutant that skips the refresh fails a test.
+
 ## Telegram inbox session
 
 - ✅ T-103 The owner's non-reply Telegram messages to ParfClaudeBot route to the read-only, offline `#parf/tg@parf.us` session (owner, 2026-12-05 19:45: "~/src/ based; read only; no network; auto start it; from my user runner"). [Done](DONE.md#telegram-inbox-session).

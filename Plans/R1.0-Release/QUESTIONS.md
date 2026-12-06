@@ -11,11 +11,11 @@ suggestion with `✅ 💡` or `🚫 💡`.
 
 ## T-76 server install
 
-Moved 2026-12-06 to [R1.1 owner items](../R1.1/QUESTIONS.md#t-76-server-install): ➡️ Q444–Q448.
+- ✅ Q444–Q448 → [R1.1 resolved](../R1.1/resolved.md#t-76-server-install), 2026-12-06.
 
 ## Agent ownership transfers
 
-- ➡️ Q465 → [R1.1](../R1.1/QUESTIONS.md#Q465)
+- ✅ Q465 → [№Q465](../R1.1/resolved.md#Q465)
 
 ## Upgrading pre-1.0 data
 
