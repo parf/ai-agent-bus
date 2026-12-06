@@ -95,7 +95,16 @@ func Open(path string, create bool) (*Store, error) {
 	// lock for the life of the connection and needs no shared-memory file.
 	// The path goes in as a URI path: a ?, # or % in it is part of the
 	// name, never a query of SQLite's own or an escape.
-	dsn := (&url.URL{Scheme: "file", Opaque: url.PathEscape(path)}).String() +
+	uri := (&url.URL{Scheme: "file", Opaque: url.PathEscape(path)}).String()
+	// A newer format is refused on a read-only probe, before the daemon's own
+	// connection opens: an older release never writes into state a later one
+	// made, not even by checkpointing that release's write-ahead log on close.
+	if !fresh {
+		if err := refuseNewer(uri, path); err != nil {
+			return nil, err
+		}
+	}
+	dsn := uri +
 		"?_pragma=locking_mode(EXCLUSIVE)" +
 		"&_pragma=busy_timeout(0)" +
 		"&_pragma=journal_mode(WAL)" +
@@ -109,12 +118,6 @@ func Open(path string, create bool) (*Store, error) {
 	// second one in the same pool would be refused by the first.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, path: path}
-	// A newer format is refused on a read, before claim's write: an older
-	// release never writes into state a later one made.
-	if err := s.refuseNewer(); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err := s.claim(); err != nil {
 		db.Close()
 		return nil, err
@@ -157,16 +160,24 @@ func (s *Store) empty() (bool, error) {
 // refuseNewer refuses a later release's state, met after a downgrade, by
 // reading its format alone, and says which way out exists
 // (docs/administration.md#state-format).
-func (s *Store) refuseNewer() error {
+//
+// The probe is its own read-only connection: one that cannot write cannot
+// checkpoint a write-ahead log into the file either.
+func refuseNewer(uri, path string) error {
+	db, err := sql.Open("sqlite", uri+"?mode=ro&_pragma=busy_timeout(0)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	var found int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil {
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil {
 		if strings.Contains(err.Error(), "locked") || strings.Contains(err.Error(), "busy") {
-			return fmt.Errorf("database %s is in use by another daemon: %w", s.path, err)
+			return fmt.Errorf("database %s is in use by another daemon: %w", path, err)
 		}
-		return fmt.Errorf("database %s: %w", s.path, err)
+		return fmt.Errorf("database %s: %w", path, err)
 	}
 	if found > schema {
-		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", s.path, found, version.String, schema)
+		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", path, found, version.String, schema)
 	}
 	return nil
 }

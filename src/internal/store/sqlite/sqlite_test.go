@@ -299,6 +299,54 @@ func TestANewerStateFormatIsRefusedAndKept(t *testing.T) {
 	}
 }
 
+// A newer release that stopped uncleanly leaves its write-ahead log beside
+// the file, holding the format change itself. The refusal reads the format
+// through the log and leaves both files as they were: closing a connection
+// that could write would checkpoint the log into the file.
+func TestANewerStateWithItsLogIsRefusedAndKept(t *testing.T) {
+	s, path := open(t)
+	s.Close()
+	db, err := sql.Open("sqlite", path+"?_pragma=locking_mode(EXCLUSIVE)&_pragma=journal_mode(WAL)&_pragma=wal_autocheckpoint(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(fmt.Sprintf(`INSERT INTO meta (key, value) VALUES ('newer', 'logged'); PRAGMA user_version = %d`, schema+1)); err != nil {
+		t.Fatal(err)
+	}
+	// Copied while still open: the copy is that release's unclean stop.
+	stopped := filepath.Join(t.TempDir(), "bus.db")
+	for _, suffix := range []string{"", "-wal"} {
+		raw, err := os.ReadFile(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if suffix == "-wal" && len(raw) == 0 {
+			t.Fatal("the newer release left no log to keep")
+		}
+		if err := os.WriteFile(stopped+suffix, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	before := map[string][]byte{}
+	for _, suffix := range []string{"", "-wal"} {
+		before[suffix], _ = os.ReadFile(stopped + suffix)
+	}
+	want := fmt.Sprintf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", stopped, schema+1, version.String, schema)
+	if st, err := Open(stopped, false); err == nil || err.Error() != want {
+		if st != nil {
+			st.Close()
+		}
+		t.Fatalf("got  %v\nwant %s", err, want)
+	}
+	for _, suffix := range []string{"", "-wal"} {
+		if after, err := os.ReadFile(stopped + suffix); err != nil || !bytes.Equal(after, before[suffix]) {
+			t.Fatalf("refusal wrote into bus.db%s: %d bytes, then %d (%v)", suffix, len(before[suffix]), len(after), err)
+		}
+	}
+}
+
 // An older format other than the one converted on open is named, not read.
 func TestAnOlderStateFormatIsRefused(t *testing.T) {
 	s, path := open(t)
@@ -353,7 +401,7 @@ func TestSecondOpenerIsRefused(t *testing.T) {
 	if second, err := Open(path, false); err == nil {
 		second.Close()
 		t.Fatal("a second opener got the database while the first held it")
-	} else if !strings.Contains(err.Error(), "in use") {
+	} else if want := fmt.Sprintf("database %s is in use by another daemon: ", path); !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("refused for the wrong reason: %v", err)
 	}
 	stdin.Close()
