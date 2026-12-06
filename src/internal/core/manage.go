@@ -831,6 +831,7 @@ func (b *Bus) RemoveRecipient(caller, channel, recipient string) (protocol.Recor
 	b.mu.Lock()
 	defer b.unlock()
 	name = b.resolve(name)
+	sub = b.resolve(sub)
 	r, ok := b.entity(name)
 	if !ok {
 		return protocol.Record{}, ErrUnknown
