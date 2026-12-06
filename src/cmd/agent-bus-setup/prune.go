@@ -118,3 +118,46 @@ func procReleaseProcesses(dir string) []string {
 	}
 	return pids
 }
+
+// linuxUpgradeFinish runs after a checked Linux upgrade has cleared its
+// recovery marker. It moves every runner it can onto the new release, then
+// prunes: active system runners are try-restarted, as a checkout deploy does,
+// then each person's user-account runner, so the prune finds the old releases
+// idle. A restart that fails only warns; the prune's in-use skip keeps
+// whatever still runs.
+type linuxUpgradeFinish struct {
+	restartRunners func(warn io.Writer)
+	refreshUsers   func()
+	prune          func(keep string, warn io.Writer) []string
+}
+
+func (f linuxUpgradeFinish) run(keep string, out, warn io.Writer) {
+	f.restartRunners(warn)
+	f.refreshUsers()
+	reportPrunedReleases(out, f.prune(keep, warn))
+}
+
+// restartSystemRunners try-restarts each active system runner: the host
+// runner's agent-bus-runner.service and every agent-bus-runner@<role>.service,
+// the set src/git-install-runners.sh restarts. It never starts an inactive one.
+func restartSystemRunners(warn io.Writer) {
+	listing, err := systemCommand("systemctl", "list-units", "agent-bus-runner.service", "agent-bus-runner@*.service",
+		"--state=active", "--plain", "--no-legend").Output()
+	if err != nil {
+		fmt.Fprintf(warn, "warning: could not list the active system runners (%v); none was restarted\n", err)
+		return
+	}
+	for _, line := range strings.Split(string(listing), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		unit := fields[0]
+		if unit != "agent-bus-runner.service" && !(strings.HasPrefix(unit, "agent-bus-runner@") && strings.HasSuffix(unit, ".service")) {
+			continue
+		}
+		if out, err := systemCommand("systemctl", "try-restart", unit).CombinedOutput(); err != nil {
+			fmt.Fprintf(warn, "warning: %s did not restart (%v: %s); run: systemctl restart %s\n", unit, err, strings.TrimSpace(string(out)), unit)
+		}
+	}
+}

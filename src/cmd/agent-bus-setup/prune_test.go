@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,5 +144,86 @@ func TestReleaseProcessesFindsAProgramRunningFromTheRelease(t *testing.T) {
 	}
 	if got := procReleaseProcesses(dir + "-other"); slices.Contains(got, exePID) || slices.Contains(got, argPID) {
 		t.Fatalf("scan matched a sibling directory: %v", got)
+	}
+}
+
+// The Linux finish moves system runners, then user runners, onto the new
+// release, and only then prunes.
+func TestLinuxUpgradeFinishRestartsRunnersBeforeThePrune(t *testing.T) {
+	var trace []string
+	var out, warn bytes.Buffer
+	linuxUpgradeFinish{
+		restartRunners: func(io.Writer) { trace = append(trace, "system runners") },
+		refreshUsers:   func() { trace = append(trace, "user runners") },
+		prune: func(keep string, _ io.Writer) []string {
+			trace = append(trace, "prune "+keep)
+			return []string{"1.0.62-bbbb"}
+		},
+	}.run("1.0.63-cccc", &out, &warn)
+	if want := []string{"system runners", "user runners", "prune 1.0.63-cccc"}; !slices.Equal(trace, want) {
+		t.Fatalf("finish order = %v, want %v", trace, want)
+	}
+	if !strings.Contains(out.String(), "removed older releases: 1.0.62-bbbb") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+// systemctlStub logs every call and answers list-units with listing; a
+// try-restart of failUnit exits 1.
+func systemctlStub(t *testing.T, listing, failUnit string) string {
+	t.Helper()
+	tools := t.TempDir()
+	calls := filepath.Join(tools, "calls")
+	withToolDirs(t, tools)
+	script := "#!/bin/sh\necho \"$*\" >> \"" + calls + "\"\n" +
+		"case \"$1\" in list-units) printf '%s' '" + listing + "' ;; try-restart) [ \"$2\" = '" + failUnit + "' ] && { echo refused >&2; exit 1; } ;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(tools, "systemctl"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return calls
+}
+
+func TestRestartSystemRunnersTryRestartsOnlyActiveRunnerUnits(t *testing.T) {
+	calls := systemctlStub(t, "agent-bus-runner.service loaded active running Runner\nagent-bus-runner@ops.service loaded active running Runner\nagent-busd.service loaded active running Daemon\n", "")
+	var warn bytes.Buffer
+	restartSystemRunners(&warn)
+	if warn.Len() != 0 {
+		t.Fatalf("warned: %s", warn.String())
+	}
+	got := strings.Split(strings.TrimSpace(readUpgradeFixtureFile(t, calls)), "\n")
+	want := []string{
+		"list-units agent-bus-runner.service agent-bus-runner@*.service --state=active --plain --no-legend",
+		"try-restart agent-bus-runner.service",
+		"try-restart agent-bus-runner@ops.service",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("systemctl calls = %q, want %q", got, want)
+	}
+}
+
+// A runner that will not restart only warns; the release it still runs from
+// is kept by the prune.
+func TestFailedRunnerRestartWarnsAndThePruneKeepsItsRelease(t *testing.T) {
+	systemctlStub(t, "agent-bus-runner@ops.service loaded active running Runner\n", "agent-bus-runner@ops.service")
+	p, releases := pruneTree(t, "1.0.63-cccc")
+	saved := releaseProcesses
+	t.Cleanup(func() { releaseProcesses = saved })
+	releaseProcesses = func(dir string) []string {
+		if filepath.Base(dir) == "1.0.62-bbbb" {
+			return []string{"4242"}
+		}
+		return nil
+	}
+	var out, warn bytes.Buffer
+	linuxUpgradeFinish{restartRunners: restartSystemRunners, refreshUsers: func() {}, prune: p.pruneReleases}.run("1.0.63-cccc", &out, &warn)
+	if !strings.Contains(warn.String(), "agent-bus-runner@ops.service did not restart") ||
+		!strings.Contains(warn.String(), "1.0.62-bbbb: kept, still running as process 4242") {
+		t.Fatalf("warnings = %q", warn.String())
+	}
+	if _, err := os.Stat(filepath.Join(releases, "1.0.62-bbbb")); err != nil {
+		t.Fatalf("the in-use release was removed: %v", err)
+	}
+	if !strings.Contains(out.String(), "removed older releases: 1.0.61-aaaa") {
+		t.Fatalf("output = %q", out.String())
 	}
 }

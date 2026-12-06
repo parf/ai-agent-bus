@@ -57,7 +57,7 @@ Setup also starts `agent-bus-admin-mcp` beside the web face, for [your AI client
 
 ### Update or configure
 
-For a manual archive update, unpack the new archive and run its setup with `--upgrade`; after an interrupted upgrade use `--recover` first. `--upgrade` refuses an archive older than the installed version. If the new release fails its check, setup rolls back and removes nothing. Once it passes, setup removes the older releases and keeps only the new one. A release that a process still runs from, such as a runner the upgrade did not restart, stays until the next upgrade. There is no rollback after that, and the way back is a reinstall. [Back up](user/backup.md#which-backup) before replacing node state. On macOS, see [upgrading a Mac node](platforms/macos.md#upgrading-a-mac-node).
+For a manual archive update, unpack the new archive and run its setup with `--upgrade`; after an interrupted upgrade use `--recover` first. `--upgrade` refuses an archive older than the installed version. If the new release fails its check, setup rolls back and removes nothing. Once it passes, setup restarts the running runners on the new release, then removes the older releases and keeps only the new one. A release that a process still runs from, such as a runner that failed to restart, stays until the next upgrade. There is no rollback after that, and the way back is a reinstall. [Back up](user/backup.md#which-backup) before replacing node state. On macOS, see [upgrading a Mac node](platforms/macos.md#upgrading-a-mac-node).
 
 Enable supplied agents in the [runner inventory](runner/configuration.md#inventory) with `enabled:true`, then reload the runner. Follow each agent's guide for settings, credentials and access.
 

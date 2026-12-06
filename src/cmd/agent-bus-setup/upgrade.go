@@ -187,8 +187,11 @@ func upgradeBundle(b checkedBundle) error {
 		return err
 	}
 	fmt.Printf("upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), b.releaseIDVersion(), backup)
-	reportPrunedReleases(os.Stdout, systemReleasePaths().pruneReleases(b.releaseID, os.Stderr))
-	refreshUserRunners()
+	linuxUpgradeFinish{
+		restartRunners: restartSystemRunners,
+		refreshUsers:   refreshUserRunners,
+		prune:          systemReleasePaths().pruneReleases,
+	}.run(b.releaseID, os.Stdout, os.Stderr)
 	// The node's durable Owner, as at install: the installer's own runner is
 	// started only when the installer is that Owner.
 	reportAskAI(os.Stdout, setupNodeAskAI(identity.Owner, askHost, faceErr, false, false))
