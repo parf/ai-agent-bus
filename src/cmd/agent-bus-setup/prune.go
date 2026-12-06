@@ -13,7 +13,9 @@ import (
 // release, and the way back is a reinstall (docs/07-setup.md#update-or-configure).
 // It deletes nothing unless current still names keep, and leaves alone any
 // entry that is not a plain release directory, such as the Mac .guard file or a
-// staging directory. A failure only warns: the upgrade has already succeeded.
+// staging directory, and any release a process still runs from, such as a
+// runner the upgrade did not restart. A failure only warns: the upgrade has
+// already succeeded.
 func (p releasePaths) pruneReleases(keep string, warn io.Writer) []string {
 	removed, err := p.pruneReleasesErr(keep)
 	if err != nil {
@@ -57,6 +59,10 @@ func (p releasePaths) pruneReleasesErr(keep string) ([]string, error) {
 			failed = append(failed, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
+		if pids := releaseProcesses(path); len(pids) > 0 {
+			failed = append(failed, fmt.Sprintf("%s: kept, still running as process %s; the next upgrade removes it", name, strings.Join(pids, ", ")))
+			continue
+		}
 		if err := os.RemoveAll(path); err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", name, err))
 			continue
@@ -76,4 +82,39 @@ func reportPrunedReleases(out io.Writer, removed []string) {
 	if len(removed) > 0 {
 		fmt.Fprintf(out, "removed older releases: %s\n", strings.Join(removed, ", "))
 	}
+}
+
+// releaseProcesses names the processes running a program from dir, or naming
+// a path in it as an argument. It reads /proc; where there is none (macOS,
+// whose upgrade restarts every job it runs) it finds nothing.
+var releaseProcesses = procReleaseProcesses
+
+func procReleaseProcesses(dir string) []string {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	prefix := dir + "/"
+	var pids []string
+	for _, e := range entries {
+		pid := e.Name()
+		if pid == "" || strings.Trim(pid, "0123456789") != "" {
+			continue
+		}
+		if exe, err := os.Readlink(filepath.Join("/proc", pid, "exe")); err == nil && strings.HasPrefix(exe, prefix) {
+			pids = append(pids, pid)
+			continue
+		}
+		cmdline, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+		if err != nil {
+			continue
+		}
+		for _, arg := range strings.Split(string(cmdline), "\x00") {
+			if strings.HasPrefix(arg, prefix) {
+				pids = append(pids, pid)
+				break
+			}
+		}
+	}
+	return pids
 }
