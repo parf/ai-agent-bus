@@ -430,19 +430,15 @@ func readUpgradeFixtureFile(t *testing.T, file string) string {
 	return string(data)
 }
 
-func TestDarwinUpgradeRefusesAnOlderBundleBeforeAnyEffect(t *testing.T) {
+// A downgrade runs like any upgrade: the older archive is checked, selected
+// and verified, and only it is kept.
+func TestDarwinUpgradeAcceptsAnOlderBundle(t *testing.T) {
 	f := darwinUpgradeFixtureWithVersion(t, "99.0.0")
-	err := upgradeDarwinBundle(f.layout, f.next, f.ops())
-	if err == nil || !strings.Contains(err.Error(), "older than the installed 99.0.0") {
-		t.Fatalf("Darwin upgrade accepted an older bundle: %v", err)
+	if err := upgradeDarwinBundle(f.layout, f.next, f.ops()); err != nil {
+		t.Fatalf("Darwin upgrade refused an older bundle: %v", err)
 	}
-	f.assertCurrent(f.old.releaseID)
-	if len(f.trace) != 0 {
-		t.Fatalf("older bundle reached launchd: %v", f.trace)
-	}
-	if _, err := os.Lstat(upgradeJournalPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("older bundle left a journal: %v", err)
-	}
+	f.assertFinished(f.next.releaseID)
+	f.assertReleases(f.next.releaseID)
 }
 
 func TestDarwinUpgradeRefusesBeforeStoppingTheOldRelease(t *testing.T) {

@@ -845,11 +845,10 @@ func TestUpgradeAndRecoveryValidateInstalledManifest(t *testing.T) {
 	}
 }
 
-// Q464: --upgrade never moves a node to an older version, whose daemon would
-// open state the newer one wrote. Versions compare as numbers, the same
-// version from another build is another release, and the refusal comes before
-// any service command.
-func TestUpgradeRefusesAnOlderBundleBeforeAnyEffect(t *testing.T) {
+// --upgrade accepts an older archive: a downgrade is an upgrade, and the
+// daemon's state-format guard is its limit. Only a malformed version or the
+// same release is refused, before any service command.
+func TestUpgradeAcceptsAnOlderBundleAndRefusesOnlyMalformedVersions(t *testing.T) {
 	const installed = "1.0.55"
 	root, _ := withInstallPaths(t)
 	old := fixtureBundleInventory(t, installed, "installed", []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner",
@@ -879,16 +878,17 @@ func TestUpgradeRefusesAnOlderBundleBeforeAnyEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ incoming, refusal string }{
-		{"1.0.54-aaaa", "older than the installed 1.0.55"},
-		{"1.0.9-aaaa", "older than the installed 1.0.55"}, // numbers, not text
-		{"0.9.99-aaaa", "older than the installed 1.0.55"},
+		{"1.0.54-aaaa", ""},
+		{"1.0.9-aaaa", ""},
+		{"0.9.99-aaaa", ""},
+		{id, "already current"},
 		{"1.0-aaaa", "not MAJOR.MINOR.PATCH"},
 		{"1.0.055-aaaa", "not MAJOR.MINOR.PATCH"},
 		{"1.0.55-rc-" + strings.Repeat("a", 64), `version "1.0.55-rc" is not MAJOR.MINOR.PATCH`},
 		{"1.0.55-" + strings.Repeat("a", 64), ""},
 		{"1.0.55-anotherbuild", ""},
 		{"1.0.56-aaaa", ""},
-		{"1.0.100-aaaa", ""}, // numbers, not text
+		{"1.0.100-aaaa", ""},
 		{"1.1.0-aaaa", ""},
 		{"2.0.0-aaaa", ""},
 	} {

@@ -57,9 +57,15 @@ Setup also starts `agent-bus-admin-mcp` beside the web face, for [your AI client
 
 ### Update or configure
 
-For a manual archive update, unpack the new archive and run its setup with `--upgrade`; after an interrupted upgrade use `--recover` first. `--upgrade` refuses an archive older than the installed version. If the new release fails its check, setup rolls back and removes nothing. Once it passes, setup restarts the running runners on the new release, then removes the older releases and keeps only the new one. A release that a process still runs from, such as a runner that failed to restart, stays until the next upgrade. There is no rollback after that, and the way back is a reinstall. [Back up](user/backup.md#which-backup) before replacing node state. On macOS, see [upgrading a Mac node](platforms/macos.md#upgrading-a-mac-node).
+For a manual archive update, unpack the new archive and run its setup with `--upgrade`; after an interrupted upgrade use `--recover` first. An older archive is a [downgrade](#downgrade). If the new release fails its check, setup rolls back and removes nothing. Once it passes, setup restarts the running runners on the new release, then removes the older releases and keeps only the new one. A release that a process still runs from, such as a runner that failed to restart, stays until the next upgrade. There is no rollback after that, and the way back is a reinstall. [Back up](user/backup.md#which-backup) before replacing node state. On macOS, see [upgrading a Mac node](platforms/macos.md#upgrading-a-mac-node).
 
 Enable supplied agents in the [runner inventory](runner/configuration.md#inventory) with `enabled:true`, then reload the runner. Follow each agent's guide for settings, credentials and access.
+
+#### Downgrade
+
+Run the older archive's setup with `--upgrade`, as for an update. Setup backs up the state and checks the older release like any other; once it passes, only the older release is kept. The older archive's own setup does this, so an archive from before downgrades were accepted refuses, saying `--upgrade` never moves a node back; reach such a release by reinstalling it.
+
+A release cannot read state in a newer format than its own. Its daemon refuses to start, naming both formats ([state format](administration.md#state-format)), and setup rolls back to the release that was running. To go further back, reinstall the older release and restore a [stopped-daemon backup](administration.md#stopped-daemon-backup) that it wrote.
 
 ## More help
 

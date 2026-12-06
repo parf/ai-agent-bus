@@ -96,7 +96,6 @@ Each refusal comes before the daemon stops, and names the next step.
 | No `current`, or one that is not a relative link into the releases directory | not an installed bundle; run setup without `--upgrade` |
 | `current` names a release that fails its manifest check | the old release is not a valid rollback target |
 | The same release | already current; run setup without `--upgrade` to repair |
-| An older version | `--upgrade` never moves a node back; the way back is the rollback ([RD231](DECISIONS.md#recorded-decisions)). Linux refuses it the same way |
 | A journal is present | an upgrade was interrupted; run `--recover` |
 | The job file is missing, is writable by other accounts, or does not start `current/agent-busd` with its managed database (including a node set up with `--exec`) | not a managed archive installation |
 | The daemon job is not loaded or not running | start the node first; an upgrade needs a serving daemon to verify against |

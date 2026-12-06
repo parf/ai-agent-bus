@@ -16,7 +16,7 @@ To upgrade, verify and unpack the new full archive. Run its setup while your use
 ./agent-bus-setup --user-install --upgrade
 ```
 
-Setup saves a state snapshot before switching releases. If the new daemon fails verification, setup rolls back to the previous release and its saved state. Once it passes, setup keeps only the new release. Older archives are refused.
+Setup saves a state snapshot before switching releases. If the new daemon fails verification, setup rolls back to the previous release and its saved state. Once it passes, setup keeps only the new release. An older archive is a [downgrade](../07-setup.md#downgrade).
 
 After an interrupted upgrade, run recovery from the same login before retrying. If the release had already switched, recovery restores the previous release and its snapshot. Writes accepted after that snapshot can be lost.
 

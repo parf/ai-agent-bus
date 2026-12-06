@@ -318,7 +318,7 @@ func (p releasePaths) upgradePreflight(incoming string, validate func(string) (c
 	if err != nil {
 		return "", checkedBundle{}, fmt.Errorf("read current release: %w", err)
 	}
-	if err := refuseOlderRelease(oldID, incoming); err != nil {
+	if err := checkReleaseVersions(oldID, incoming); err != nil {
 		return "", checkedBundle{}, err
 	}
 	old, err := validate(oldID)
@@ -334,27 +334,17 @@ func (p releasePaths) upgradePreflight(incoming string, validate func(string) (c
 	return oldID, old, nil
 }
 
-// refuseOlderRelease refuses an upgrade to a version below the installed one:
-// the older daemon would open state the newer one has written. The way back
-// is the rollback, which restores the state its release wrote. The same
-// version from another build is another release, and is not refused here.
-func refuseOlderRelease(installed, incoming string) error {
-	have, err := versionNumbers(releaseVersion(installed))
-	if err != nil {
+// checkReleaseVersions requires both releases to carry MAJOR.MINOR.PATCH. Any
+// order is accepted: a downgrade is an upgrade to an older archive. A daemon
+// older than the node's state format refuses to start, and the upgrade then
+// rolls back like any failed check (docs/07-setup.md#downgrade). The same
+// version from another build is another release.
+func checkReleaseVersions(installed, incoming string) error {
+	if _, err := versionNumbers(releaseVersion(installed)); err != nil {
 		return fmt.Errorf("refusing upgrade: installed release %s: %w", installed, err)
 	}
-	want, err := versionNumbers(releaseVersion(incoming))
-	if err != nil {
+	if _, err := versionNumbers(releaseVersion(incoming)); err != nil {
 		return fmt.Errorf("refusing upgrade: this bundle %s: %w", incoming, err)
-	}
-	for i := range have {
-		if want[i] != have[i] {
-			if want[i] < have[i] {
-				return fmt.Errorf("refusing upgrade: this bundle is %s, older than the installed %s; --upgrade never moves a node back",
-					releaseVersion(incoming), releaseVersion(installed))
-			}
-			break
-		}
 	}
 	return nil
 }
