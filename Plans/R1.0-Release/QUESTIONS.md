@@ -11,43 +11,11 @@ suggestion with `✅ 💡` or `🚫 💡`.
 
 ## T-76 server install
 
-The fixed-release install on the `agent-bus` server (AlmaLinux 10.3), with the web face and mdhouse `2.3.4`.
-
-- ❓ Q444 What realm should the new node use?
-  - ( ) Use `agent-bus`, the server's hostname. Keep `parf` as the local Owner. 🌟
-  - ( ) Use a DNS-qualified realm. Supply its exact name before setup. ⭐
-  > 💡👾 Use `agent-bus` for this fresh, local node. The realm can name the bus while SSH provides access.
-
-- ❓ Q445 How should people reach the Web Face?
-  - ( ) Bind to `127.0.0.1:6780` and use SSH local forwarding. Keep public DNS and TLS changes for a later decision. 🌟
-  - ( ) Publish it over HTTPS. Supply the DNS name, certificate or TLS-termination plan, and allowed client networks before setup. ⭐
-  > 💡👾 Use the authenticated SSH connection for now. The host already listens on TCP 80, and this choice requires no changes to that listener.
-
-- ❓ Q446 Which new ports may this install expose?
-  - ( ) Keep daemon TCP `6767` and web TCP `6780` on IPv4 loopback. Add no inbound firewall openings. Bind mdhouse to `127.0.0.1:7777`. 🌟
-  - ( ) Open a specific service to a specific network. Name the service, allowed source range and port before any listener or firewall change. ⭐
-  > 💡👾 Open no new inbound ports. TCP 22 and 80 are already listening. The probe found no listeners on 6767, 6780 or 7777.
-
-- ❓ Q447 Which directory should mdhouse serve?
-  - ( ) Create `$HOME/notes` as parf for this install. 🌟
-  - ( ) Serve an existing directory. Supply its exact path and confirm that parf should be able to edit it. ⭐
-  > 💡👾 Start with `$HOME/notes`, a dedicated directory with permissions limited to parf.
-
-- ❓ Q448 Who may use mdhouse on this multi-account host?
-  - ( ) Keep Personal mode with no mdhouse logins only if parf is the sole interactive account. Recheck before starting the service and stop if that condition is false.
-  - ( ) Configure mdhouse logins before starting its listener or service, following mdhouse's access guide. 🌟
-  > 💡👾 Configure logins first. The probe found root, hb, dev, parf and gitapi with interactive shells. wheel contains parf and dev. The sudoers.d directory was inaccessible to the login, so the probe cannot enumerate its grants.
+Moved 2026-12-06 to [R1.1 owner items](../R1.1/QUESTIONS.md#t-76-server-install): ➡️ Q444–Q448.
 
 ## Agent ownership transfers
 
-<a id="Q465"></a>
-
-- ❓ Q465 What happens to an Agent's credentials when its Owner changes?
-  - Context: Q129 kept the Agent online by retaining its tokens. A former Owner who has a live token can still act as the transferred Agent under the new Owner's ACLs. [J192 design note](../issues/2026-12/2026-12-04.md#j192) · [Q129 decision archive](../done/decisions-register-before-doc-cleanup.md#access-and-credentials)
-  - ( ) Revoke the Agent's tokens and sessions when the transfer commits. The new Owner issues a replacement and provisions their runner. If the record is the runner itself, its bus control and inbox go offline until a correctly owned runner starts with a new token. 🌟
-  - ( ) Hard-rotate at transfer. Invalidate the old tokens and sessions and create a replacement immediately, available only through the normal credential authority after transfer. The running process still needs re-provisioning, so service pauses until it picks up the replacement. ⭐
-  - ( ) Require the recipient's consent and keep the tokens. No credential needs to be re-provisioned and authentication continues. Runner ownership checks can still stop service on restart or reload. After consent, existing holders can still act as the transferred Agent.
-  > 💡👾 Revoke on transfer and plan a short service interruption. The recipient can issue when ready, and the handoff has a clear point after which old credentials stop working.
+- ➡️ Q465 → [R1.1](../R1.1/QUESTIONS.md#Q465)
 
 ## Upgrading pre-1.0 data
 

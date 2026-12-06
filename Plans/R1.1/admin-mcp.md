@@ -43,7 +43,7 @@ Runner changes handed to the person use a Web Face action or a CLI command.
 | Runner calls | A runner tool looks the runner up as the caller and sends only to a runner. A state read is the `status` ask, never a body |
 | Authority | Every HTTP request carries the caller's bus token. The daemon applies exactly that caller's ACL, with no additional admin role, connection gate or privileged fallback. The process holds no credential between requests. [Clients and auth](#clients-and-auth) |
 | Listen | Loopback by default, at the path `/mcp`; off loopback only over TLS. Current: [settings](../../docs/admin-mcp.md#settings) |
-| Protocol revision | Whatever the stdio MCP face serves, under one policy ([Q425](../R1.2/QUESTIONS.md#Q425)) |
+| Protocol revision | Whatever the stdio MCP face serves, under one policy ([Q425](QUESTIONS.md#Q425)) |
 | Sessions | None: each request is answered alone, as its own token's caller |
 | Tool input | A read tool takes its route's existing query parameters as strings, by name ([daemon API](../../docs/09-daemon-api.md#every-route-and-its-class)); a change tool takes its route's existing JSON body, or a runner verb's `runner` and `args`; no tool has fields of its own, except that a destructive tool also takes `confirm`, its target's name repeated exactly |
 
@@ -155,5 +155,5 @@ Use fake principals and runners. No paid provider and no live connector are used
 | Tool input and output reach the model's provider | A Secret argument or a newly issued token can appear in the client's transcript. See [Secrets and tokens](#secrets-and-tokens) |
 | Prompt injection | Record or page text can steer the client's model into admin calls. Each tool runs with the person's rights. Destructive tools need the repeated name, and a client that asks before each tool call shows it. Ask AI confirms a destructive step in the chat, an instruction rather than a gate ([RD228](DECISIONS.md#recorded-decisions)); the S3.1 proposal click is history |
 | Parity drift | [One capability list](#one-capability-list) and its check, both an acceptance item |
-| MCP revision | The stdio face's revision choice after T-72 ([Q425](../R1.2/QUESTIONS.md#Q425), K.37) binds this server too. Both serve one revision under one policy |
+| MCP revision | The stdio face's revision choice after T-72 ([Q425](QUESTIONS.md#Q425), K.37) binds this server too. Both serve one revision under one policy |
 | Web Face source of truth | Today the Web Face is the parity reference, and its forms call routes directly. AM1 moves them onto the list before AM2, so parity is checked, not copied |

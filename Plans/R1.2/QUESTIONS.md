@@ -276,14 +276,7 @@ The recommendations below are retained parked proposals.
 
 ## MCP latest revision
 
-<a id="Q425"></a>
-
-- ❓ Q425 What should the MCP face do about revision 2026-07-28 after the T-72 client test
-  - T-72 (2026-12-02) tested the clients our windows run against a 2026-07-28-only server. Claude Code 2.1.334 does not register a channel that negotiates 2026-07-28, so bus push to Claude stops. Codex 0.172.0 sends only a 2025 `initialize` and gets no tools. OpenCode 2.2.7 works only with the revision pinned in its config. The v2 SDK serves both eras from one server, choosing per connection. Owning task: [K.37](TODO.md#mcp-latest-revision).
-  - ( ) Stay on the current SDK and revisions, and recheck the clients on each release. 🌟
-  - ( ) Move the face to the v2 SDK in dual-era mode now, so new-era clients get 2026-07-28 and Claude and Codex keep the 2025 handshake. ⭐
-  - ( ) Serve only 2026-07-28, as K.37 says. Claude push and Codex tools break.
-  > 💡👾 Stay until Claude delivers channels on 2026-07-28 and Codex speaks it; nothing a user does today needs the new revision.
+- ➡️ Q425 → [R1.1](../R1.1/QUESTIONS.md#Q425)
 
 ## RAG for mdhouse
 
@@ -311,8 +304,4 @@ The T-49 setup gives mdhouse its own stack on the user-account runner ([№Q353]
 
 ## Deploy refresh
 
-- ❓ Q402 Should `git-install.sh` refresh the bundled agents a person's user runner runs (J128)
-  - Context: a deploy restarts each person's user runner, but its package copies in `~/.local/share/agent-bus/agent.d` stay as installed, so `tmux-sessions` ran the 2026-10-29 code after the 1.0.54 deploy ([J128](../issues/2026-11/2026-11-07.md#deploy)). Refreshing them writes code into another account's home
-  - ( ) Re-install only the pack packages it can identify (they carry `support/agents/VERSION`), from the same build, as that person through `setpriv` like the runner refresh, with an opt-out flag; a person's own agents are never touched 🌟
-  - ( ) Warn only: name each stale pack package and print the command that refreshes it ⭐
-  > 💡👾 Re-install the pack packages: the runner is already restarted on new code, so a pack agent left on old code is the worse surprise.
+- ➡️ Q402 → [R1.1](../R1.1/QUESTIONS.md#Q402)
