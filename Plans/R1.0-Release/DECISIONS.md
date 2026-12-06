@@ -399,12 +399,12 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
   - Date: 2026-10-19
   - Home: [systemd calls](../../docs/agents/systemd.md#who-may-use-it), [git roles](../../docs/agents/git.md#repositories-and-access-levels), [agent guides](../../docs/agents/README.md#agents-your-team-can-use)
 
+- ✅ RD236 The host runner is the node's own: OS account `agent-bus-runner`, bus name `#runner`, state in `/var/lib/agent-bus/runner/`, belonging to the node Owner; another system runner is added by role (`--name <role>`: `agent-bus-runner-<role>`, `#runner/<role>`); each person runs a user-account runner in `~/.local`, shown by the link `/var/lib/agent-bus/<login>-runner` ([the host runner](../../docs/runner/setup.md#the-host-runner), [a person's runner](../../docs/runner/setup.md#a-persons-user-account-runner); owner, 2026-12-05/06: "that one is the dedicated HOST runner", the old name "very confusing and incorrect", "just #runner"; T-104; replaces RD38, RD41, RD84 and RD102, now in the [decision archive](../done/decisions-archive.md#runner-and-execution))
 - ✅ RD103 Receipts only where they carry information: no ack when the answer comes in this turn, no done after an answer or for a report, and the runner acks only a script slower than 2 s (settles №Q182)
   - Why: owner, 2026-10-19: "do not send ack when can reply right away (no junk on a bus); do not send done when result sent (only when no results expected)"; "runner sends too much noise"
   - Date: 2026-10-19
   - Home: [receipt rules](short-prompts.md#receipt-rules)
 
-- ✅ RD102 One shared `/var/lib/agent-bus/agent.d/` for agent code, and each runner's own files in `/var/lib/agent-bus/<runner account>/` (e.g. `parf-ab-runner`); no `runners/` directory
   - Why: owner instruction, 2026-10-18: "i want agent.d/ in /var/lib/agent-bus; i do not want runners directory; to support multiple runners - use linux username of runner /var/lib/agent-bus/parf-ab-runner; we overcomplicated things"
   - Date: 2026-10-18
   - Home: [a person's runner](../../docs/runner/setup.md#the-host-runner), with the code; replaces the `runners/<person>/{agent.d,runner}` layout
@@ -584,7 +584,6 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
   - Earlier rows: 2026-10-16 owner decision
   - Home: [where a member says it is](runner-implementation.md#where-a-member-says-it-is)
 
-- ✅ RD38 The runner is its person's agent `#runner/<person>`, never its person; its person owns every agent it serves, created with the token `register` answers; no new flag ([№M.10](TODO.md#runner-waves))
   - Earlier rows: 2026-10-17 owner decisions; supersedes the runner's User below
   - Home: [who it runs as](runner-implementation.md#who-it-runs-as), [getting a token](../../docs/02-access.md#getting-a-token)
 
@@ -596,7 +595,6 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
   - Earlier rows: 2026-10-17 owner decision
   - Home: [sandboxing](runner-implementation.md#sandboxing), [file formats](runner-config.md#file-formats)
 
-- ⚠️ RD41 A person's runner is installed by `agent-bus-setup --runner install|uninstall|enable|disable --for <person> [--purge]`, as `<person>-ab-runner` under one template unit, and setup installs no runner by default ([№M.11](TODO.md#runner-waves))
   - Earlier rows: 2026-10-17 owner instruction; the option names are an implementation choice for owner review
   - Home: [a person's runner](../../docs/runner/setup.md#the-host-runner)
 
@@ -685,7 +683,6 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
   >
   > 💬👾 Recorded as №RD95; the scope was already the [current contract](../../docs/03-records-agent.md#roles), so no code changes.
 
-- ✅ RD84 A runner is `#runner/<instance>@<host>`, the instance its person's name by default or an edge's name: one slot (№Q165)
   - Earlier rows: 2026-10-17 owner decision, "runner/$user_or_edge@host — user is just a suggestion"
   - Home: [who it runs as](runner-implementation.md#who-it-runs-as), [where it runs](runner-implementation.md#where-it-runs)
   - Question: A person's runner is `#runner/<person>@<realm>` (№M.10), and an edge runner `#runner/<edge>@<realm>` (№Q15): one slot, two meanings. Which names which, or do they compose (for example `#runner/<person>-<edge>`)?

@@ -146,7 +146,7 @@ The question answers must state observable allowed/denied operations, bounds, tr
 
 Moved by [Q299](../R1.0-Release/DECISIONS.md#recorded-decisions), owner, 2026-11-01.
 
-- ⏳ M.6b Edge runners as `#runner/<edge>@<realm>`; [naming](runner.md#edge-runners), settled [Q165 / RD84](../R1.0-Release/DECISIONS.md#recorded-decisions).
+- ⏳ M.6b Edge runners as `#runner/<edge>@<realm>`; [naming](runner.md#edge-runners), settled Q165 / RD84, now [RD236](../R1.0-Release/DECISIONS.md#recorded-decisions).
   - Acceptance: an edge runner registers as `#runner/<edge>@<realm>`.
   - M.6a sharing and hostname reporting stay in [R1](../R1.0-Release/TODO.md#runner-waves).
 
