@@ -461,6 +461,12 @@ func TestDarwinRunnerCommandReadsOnlyAPrivateToken(t *testing.T) {
 	if err := os.MkdirAll(u.state(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Exactly 0700, as setup leaves it on macOS. Linux gives a directory made
+	// under a setgid TMPDIR, such as the repository's tmp/, the setgid bit,
+	// and the runner rightly refuses anything but 0700 (J211).
+	if err := os.Chmod(u.state(), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(u.state(), "runner.env")
 	const token = "0a1b2c3d"
 	if err := os.WriteFile(path, []byte("AGENT_BUS_TOKEN="+token+"\n"), 0o600); err != nil {
