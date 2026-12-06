@@ -66,6 +66,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 - ✅ T-103 The owner's non-reply Telegram messages to ParfClaudeBot route to the read-only, offline `#parf/tg@parf.us` session (owner, 2026-12-05 19:45: "~/src/ based; read only; no network; auto start it; from my user runner"). [Done](DONE.md#telegram-inbox-session).
   - Code landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. The 1.0.68 window added the `tg` window, the five-minute `start tg` schedule and the route from `#telegram/parf` to `#parf/tg@parf.us`.
+  - Deploy step: after changing the route, restart the telegram entry on its runner (`agent-bus call '#runner@parf.us' 'restart telegram'`); it reads its Configuration only at start, so the owner's first test on 2026-12-06 went to the old route and was lost.
   - How: the [read-only offline session](../../docs/user/ai-cli.md#read-only-offline-session), a `tg` window of `#tmux-sessions@parf.us` in parf's user runner with `cwd` `/home/parf/src`, kept up by a five-minute `start tg` schedule. No runner or launcher change; not Ask AI, never root, never a team window.
   - Bus reach (owner, 2026-12-06 13:00: "that's how we use it"): `#parf/tg` acts as parf on the bus and reaches every agent parf may use; no separate User, no reply-only mode. Only its files and its own tools are limited.
   - Deploy check: every server `/mcp` lists in the window, except agent-bus, is in `--disallowedTools` (on parf's account today `mcp__plugin_claude-platform_docs`, `mcp__claude-artifacts`, `mcp__easel`).

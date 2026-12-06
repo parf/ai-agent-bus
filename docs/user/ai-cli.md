@@ -211,7 +211,12 @@ agent-bus schedule add '#tmux-sessions@node.example' '*/5 * * * *' '#tmux-sessio
 agent-bus call '#tmux-sessions@node.example' 'start tg'
 ```
 
-- Route your Telegram messages to `#me/tg@node.example` with the [Telegram route](../agents/telegram.md#configuration).
+- Route your Telegram messages to `#me/tg@node.example` with the [Telegram route](../agents/telegram.md#configuration), then restart the telegram entry on its runner, because it reads its Configuration only at start; until then messages still go to the old route:
+
+  ```sh
+  agent-bus call '#runner@node.example' 'restart telegram'
+  ```
+
 - Check: every server `/mcp` lists in the window, except agent-bus, is in the deny list; asking it to fetch a URL, run a command, edit a file or use another server's tool is refused.
 - The state directory must exist; it keeps the launcher's bindings apart from your other sessions.
 
