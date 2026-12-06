@@ -256,7 +256,7 @@ configuration written under `runner/` on the host, then a `reload` call.
   - Mutant: removing the created-only guard lets a re-registration collect an existing agent's token, and the check fails
 
 - ✅ M.11 Runner install through setup (plan rules under test with six assertion-red mutants, branch ab-w2b/T-7-m11; real-host acceptance of every verb passed 2026-11-01 on 0.9.262, 38 checks/0 failures, on an Arch container only, with no real agent served, no Debian host, the bus record and `runner.env` mode read back but not asserted, and `enable` before install not exercised: [result](done/m11.md#what-each-verb-left))
-  - State: owner, 2026-10-17; built 0.8.149: `--runner install|uninstall|enable|disable --for <person> [--purge]`, the `<person>-ab-runner` account and `agent-bus-runner@.service` template, nothing installed by default; [a person's runner](../../docs/runner/setup.md#the-host-runner)
+  - State: owner, 2026-10-17; built 0.8.149 as one `<person>-ab-runner` per person; replaced by the host runner and `--name <role>` runners ([T-104](#t-104-the-host-runner)); [the host runner](../../docs/runner/setup.md#the-host-runner)
   - Builds: `agent-bus-setup` options that install, uninstall, enable and disable a person's runner: the Linux account, its home, the unit, and with №M.10 the person's `#runner/<person>`; nothing installed by default
   - Format: the option names
   - Acceptance: each verb leaves the host in its stated state and a second run changes nothing; uninstall leaves no account, unit or link behind and always keeps shared `agent.d`, including with `--purge`; disable stops and disables the unit and keeps the files; a verb for a person who is not a bus User is refused
@@ -276,6 +276,27 @@ configuration written under `runner/` on the host, then a `reload` call.
 - ✅ M.8 Deploy over the bus: Implementation `6945c1a2`, landed through final gate/bump commit `e952c374` (0.9.228), with M.8b `20769d8f` (0.9.233) and M.8c `44497ffe` (no bump). [Acceptance and original task detail](done/m8-deploy-close-out.md#acceptance-map); [current contract](../../docs/runner/operations.md#deploying-an-agent).
 
 - ✅ J143 Runner package digests and user-runner deploys: parts 1–2 skip generated files and fold shared inputs into checkout digests; part 3 moved the FileScan instances to the installed package in the 1.0.62 deploy. [Result](DONE.md#j143-runner-package-digests-and-user-runner-deploys).
+
+## T-104 The host runner
+
+- Owner, 2026-12-05: the system runner setup makes is the host runner, named by its role; each user-account runner gets a `/var/lib/agent-bus/<login>-runner` link. Built on branch `ab-w2b/T-104`; the contract is [the host runner](../../docs/runner/setup.md#the-host-runner).
+- Acceptance: the commits' listed tests and mutants M28–M34 run once in the batch's final pass.
+- ⏸️ This node's one-off migration, run by root only in the owner's restart window, never by a worker. The upgrade does not convert: R1 has [one canonical interface](../../CLAUDE.md#working-rules). It moves:
+
+| Old | New |
+|---|---|
+| account `parf-ab-runner` (uid kept) | `agent-bus-runner` |
+| `/var/lib/agent-bus/parf-ab-runner/` and everything in it | `/var/lib/agent-bus/runner/` |
+| `agent-bus-runner@parf.service`, template `agent-bus-runner@.service` | `agent-bus-runner.service` |
+| bus record `#runner/parf@parf.us` | `#runner/host@parf.us`, owner `parf`; the old record is removed |
+
+  1. Deploy the release with T-104, then `systemctl disable --now agent-bus-runner@parf.service`.
+  2. `usermod -l agent-bus-runner -d /var/lib/agent-bus/runner -m parf-ab-runner` and `groupmod -n agent-bus-runner parf-ab-runner`: the directory moves whole and keeps its uid, so every token and work directory stays the runner's.
+  3. `agent-bus-setup --runner install --dry-run`, then without `--dry-run`: it keeps the account and directory, writes `agent-bus-runner.service`, creates `#runner/host@parf.us`, writes `runner.env` with its token and starts it.
+  4. As `parf`: `agent-bus unregister '#runner/parf@parf.us'`. The agents it served stay registered and their kept tokens still work.
+  5. With no named runner left: `rm /etc/systemd/system/agent-bus-runner@.service; systemctl daemon-reload`.
+  6. `agent-bus-setup --runner refresh --user-runner` adds `/var/lib/agent-bus/parf-runner`.
+  7. Check: `agent-bus call '#runner/host@parf.us' status` serves the agents the old runner served; `src/check-deploy.sh` passes. Update every place that names `#runner/parf@parf.us` (team rules, deploy commands, ACL entries found with `agent-bus ls`).
 
 ## Bundled agents
 
