@@ -37,7 +37,7 @@ To delete the data and upgrade backups too, use `--user-install --purge uninstal
 | What | Where |
 |---|---|
 | Installed releases | `~/.local/lib/agent-bus/releases/`, with the selected release at `~/.local/lib/agent-bus/current` |
-| Command links | `~/.local/bin/`. Add it to your `PATH` to run commands by name |
+| Command links | `~/.local/bin/`, on `PATH` for every zsh through setup's marked block in `~/.zshenv` |
 | Data and logs | `~/Library/Application Support/agent-bus/` |
 | Local sockets | `~/.local/state/agent-bus/`, with `bus.sock` and `user-<login>.sock`. Setup limits each full socket path to 103 bytes |
 | LaunchAgents | `~/Library/LaunchAgents/` contains `org.agent-bus.daemon.plist`, `org.agent-bus.self-runner.plist` and `org.agent-bus.self-web.plist` |

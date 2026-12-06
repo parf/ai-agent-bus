@@ -45,7 +45,8 @@ func zshenvPath(home string) (string, error) {
 }
 
 // hasLocalBinOnPath says a line already puts ~/.local/bin on PATH: our block,
-// or any uncommented line naming both, such as a hand-made one.
+// or any uncommented line naming both PATH, or zsh's path array (path=( or
+// path+=( ), and .local/bin, such as a hand-made one.
 func hasLocalBinOnPath(text string) bool {
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
@@ -55,7 +56,8 @@ func hasLocalBinOnPath(text string) bool {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if strings.Contains(line, "PATH") && strings.Contains(line, ".local/bin") {
+		names := strings.Contains(line, "PATH") || strings.Contains(line, "path=(") || strings.Contains(line, "path+=(")
+		if names && strings.Contains(line, ".local/bin") {
 			return true
 		}
 	}

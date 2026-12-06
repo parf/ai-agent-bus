@@ -66,6 +66,8 @@ func TestZshenvHandMadePathLineIsLeftAlone(t *testing.T) {
 		`case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac`,
 		`export PATH=$HOME/.local/bin:$PATH`,
 		`path=(~/.local/bin $path); export PATH`,
+		`path=($HOME/.local/bin $path)`,
+		`path+=(~/.local/bin)`,
 	} {
 		home, path := zshenvHome(t, line+"\n", 0o644)
 		if err := ensureZshenvPath(home, &bytes.Buffer{}); err != nil {
@@ -116,6 +118,21 @@ func TestZshenvUninstallRemovesOnlyTheBlock(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("an only-block file stayed: %v", err)
+	}
+	// The block and a hand-made PATH line together: uninstall takes the block and keeps the hand line.
+	home, path = zshenvHome(t, "export A=1\n", 0o644)
+	if err := ensureZshenvPath(home, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	hand := `export PATH="$HOME/.local/bin:$PATH"`
+	if err := os.WriteFile(path, []byte(readZshenv(t, path)+hand+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeZshenvPath(home, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readZshenv(t, path); got != "export A=1\n"+hand+"\n" {
+		t.Fatalf("uninstall with a hand line: %q", got)
 	}
 	// A block whose end marker was edited away is left as it is.
 	broken := "export A=1\n" + zshenvBegin + "\n" + zshenvLine + "\nexport C=3\n"
