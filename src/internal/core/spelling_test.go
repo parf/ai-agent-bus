@@ -271,6 +271,10 @@ func TestMaintainersAndMembersFailClosedOnTheOtherSpelling(t *testing.T) {
 	if _, err := b.Configure("#kept", "#rt", []byte(`{"k":2}`)); !errors.Is(err, ErrNotOwner) {
 		t.Fatalf("the other spelling of a maintainer was granted: %v", err)
 	}
+	// Written in the other spelling, a member is refused, naming the record.
+	if err := b.SetGroup("alice@h", "@crew", []string{"#rt"}); !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), "#rt is registered as #rt@node.example") {
+		t.Fatalf("a member in its other spelling: %v", err)
+	}
 	if err := b.SetGroup("alice@h", "@crew", []string{"#tg"}); err != nil {
 		t.Fatalf("group: %v", err)
 	}

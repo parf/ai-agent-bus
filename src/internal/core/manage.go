@@ -871,6 +871,14 @@ func (b *Bus) groupMember(term string) error {
 	if _, user := b.users[term]; user {
 		return nil
 	}
+	// A member is named as its record is registered: membership compares one
+	// spelling only, so the other would be a grant that never applies
+	// (docs/01-identity-and-authority.md#names).
+	if _, held := b.records[term]; !held {
+		if alt := b.pairedWith(term); alt != "" {
+			return fmt.Errorf("%w: group member %s is registered as %s; name it so", ErrBadName, term, alt)
+		}
+	}
 	if r, ok := b.entity(term); ok && r.Kind == protocol.KindAgent {
 		return nil
 	}

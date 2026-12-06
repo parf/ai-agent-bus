@@ -52,7 +52,7 @@ An Agent's or a Service's name in the node's own realm is the exception: with th
 | Registering the second spelling of a record | Refused, naming the record that holds the first |
 | A User, a Group, another realm, a mounted name, a node with no realm, a realm a directory backs | No other spelling |
 
-A Maintainers list and a Group's members name an Agent by one spelling only: the other spelling is denied there, never granted.
+A Maintainers list and a Group's members name an Agent by one spelling only: writing the other spelling there is refused, naming the registered one for a member, and it is never granted.
 
 - Names are normalized to lowercase ASCII and limited to 64 characters, including prefixes and the realm.
 - The last `@` separates the realm; an instance may itself contain an address-like name.
