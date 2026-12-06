@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -267,12 +268,21 @@ func TestANewerStateFormatIsRefusedAndKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := fmt.Sprintf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", path, schema+1, version.String, schema)
 	if st, err := Open(path, false); err == nil || err.Error() != want {
 		if st != nil {
 			st.Close()
 		}
 		t.Fatalf("got  %v\nwant %s", err, want)
+	}
+	// Not a byte of the file is written: an older release never writes into
+	// a later one's state.
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("refusal wrote into the state: %d bytes, then %d (%v)", len(before), len(after), err)
 	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {

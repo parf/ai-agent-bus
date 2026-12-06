@@ -208,7 +208,7 @@ The database carries a format number. A release reads its own format, converts o
 | Newer, written by a later release | `state <path> is format <found>; this agent-bus <version> reads format <own>: run a newer agent-bus, or restore the backup taken before the upgrade` |
 | Older, not converted on open | `state <path> is format <found>; this agent-bus <version> reads format <own> and does not convert an older one` |
 
-- A downgrade is therefore safe: the older release stops instead of reading state it does not understand. To move back, restore the [stopped-daemon backup](#stopped-daemon-backup) taken before the upgrade.
+- A downgrade is therefore safe: the older release reads only the format number of a newer state and stops before writing a byte of it. To move back, restore the [stopped-daemon backup](#stopped-daemon-backup) taken before the upgrade.
 - Earlier releases word the same refusal as `database <path> has schema <found>; this daemon reads <own>`.
 
 ### Backup and restore

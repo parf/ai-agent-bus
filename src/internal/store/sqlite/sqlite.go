@@ -109,6 +109,12 @@ func Open(path string, create bool) (*Store, error) {
 	// second one in the same pool would be refused by the first.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, path: path}
+	// A newer format is refused on a read, before claim's write: an older
+	// release never writes into state a later one made.
+	if err := s.refuseNewer(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := s.claim(); err != nil {
 		db.Close()
 		return nil, err
@@ -146,6 +152,23 @@ func (s *Store) empty() (bool, error) {
 		return false, fmt.Errorf("database %s: %w", s.path, err)
 	}
 	return version == 0 && tables == 0, nil
+}
+
+// refuseNewer refuses a later release's state, met after a downgrade, by
+// reading its format alone, and says which way out exists
+// (docs/administration.md#state-format).
+func (s *Store) refuseNewer() error {
+	var found int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil {
+		if strings.Contains(err.Error(), "locked") || strings.Contains(err.Error(), "busy") {
+			return fmt.Errorf("database %s is in use by another daemon: %w", s.path, err)
+		}
+		return fmt.Errorf("database %s: %w", s.path, err)
+	}
+	if found > schema {
+		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", s.path, found, version.String, schema)
+	}
+	return nil
 }
 
 // claim takes the exclusive lock with a write, which in EXCLUSIVE locking
@@ -191,12 +214,6 @@ func (s *Store) prepare(fresh bool) error {
 			return fmt.Errorf("database %s: add schedules: %w", s.path, err)
 		}
 		found = schema
-	}
-	// A newer format is a later release's state, met after a downgrade: it is
-	// refused before anything reads or converts it, and the refusal says which
-	// way out exists (docs/administration.md#state-format).
-	if found > schema {
-		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", s.path, found, version.String, schema)
 	}
 	if found != schema {
 		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d and does not convert an older one", s.path, found, version.String, schema)
