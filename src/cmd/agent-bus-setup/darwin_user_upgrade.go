@@ -46,6 +46,10 @@ func darwinUserUpgradeCommand(l darwinLayout, service darwinUserServiceOps, proc
 	if err := l.dropDarwinSandboxKeys(service.out); err != nil {
 		return err
 	}
+	// An install from before the block gets it here; one that has a PATH line keeps it alone.
+	if err := ensureZshenvPath(l.loginHome(), service.out); err != nil {
+		fmt.Fprintf(service.out, "warning: ~/.local/bin is not on PATH for ssh commands: %v\n", err)
+	}
 	l.prepareAskAI(uid)
 	return nil
 }
@@ -194,6 +198,9 @@ func (l darwinLayout) uninstallUserDaemon(service darwinUserServiceOps, process 
 	}
 	if err := os.Remove(p.root); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
 		return err
+	}
+	if err := removeZshenvPath(l.loginHome(), service.out); err != nil {
+		fmt.Fprintf(service.out, "warning: agent-bus's PATH block stays in ~/.zshenv: %v\n", err)
 	}
 	if purge {
 		fmt.Fprintln(service.out, "AgentBus user install and its data removed.")

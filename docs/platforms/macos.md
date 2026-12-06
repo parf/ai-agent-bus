@@ -24,7 +24,7 @@ After an interrupted upgrade, run recovery from the same login before retrying. 
 "$HOME/.local/bin/agent-bus-setup" --user-install --recover
 ```
 
-Uninstall stops the jobs and removes their service files, the installed releases, and the command links that still point to the installation. Data and upgrade backups are kept by default.
+Uninstall stops the jobs and removes their service files, the installed releases, the command links that still point to the installation, and setup's own PATH block in `~/.zshenv`; it never removes a PATH line you wrote. Data and upgrade backups are kept by default.
 
 ```sh
 "$HOME/.local/bin/agent-bus-setup" --user-install uninstall

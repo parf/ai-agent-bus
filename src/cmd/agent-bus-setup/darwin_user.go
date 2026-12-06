@@ -145,6 +145,7 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 		fmt.Sprintf("initialize the database %s, owned by %s", filepath.Join(l.home, "agent-bus.db"), me),
 		"write " + l.plist + " and start the daemon at " + addr + " when the desktop domain is available",
 		"write the user runner and Web Face LaunchAgents (Web Face at http://" + darwinSelfWebAddress + ")",
+		"put " + l.releasePaths().bin + " on PATH for every zsh in ~/.zshenv, unless a line there already does",
 	}
 	if dry {
 		for _, s := range steps {
@@ -214,6 +215,9 @@ func darwinUserSetup(l darwinLayout, ops darwinUserOps, me protocol.Name, dry bo
 	// answers, written as this login. A failure waits for the first Start.
 	if err := askai.PrepareWorkDir(ops.home, current); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: Ask AI is set up at its first Start instead: %v\n", err)
+	}
+	if err := ensureZshenvPath(ops.home, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: ~/.local/bin is not on PATH for ssh commands: %v\n", err)
 	}
 	fmt.Printf("agent-bus is installed in %s for %s; its data is in %s\n", l.releasePaths().root, ops.login, l.home)
 	return nil

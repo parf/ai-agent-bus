@@ -30,6 +30,11 @@
 - 🟡 UI.5 Upgrade, recover, uninstall in `~` — fake-service fixtures checked off-Mac
   - Builds: `setup --user-install --upgrade` and `setup --user-install --recover` use the user layout. `setup --user-install uninstall` removes the job, managed links and releases. Use `setup --user-install --purge uninstall` to also remove data and backups
   - Acceptance: upgrade to the next release, a forced failure rolls back to the previous `current`, uninstall leaves no service and no links
+- ⏳ UI.7 Commands on PATH over ssh (T-106b, owner 2026-12-06 12:55)
+  - Why: `~/.local/bin` was only on PATH through `~/.zshrc`, which zsh reads for interactive shells, so `ssh mac agent-bus …` found no command.
+  - Builds: install, and an upgrade that finds none, add a marked block to `~/.zshenv` (read by every zsh) unless a line there already puts `~/.local/bin` on PATH; uninstall removes only that block. Atomic write; mode and owner kept; a link inside the home is followed, one outside it refused.
+  - Acceptance: after install, `ssh mac 'command -v agent-bus'` prints `~/.local/bin/agent-bus`; a second install adds nothing; a hand-made PATH line stops the block from being added and survives uninstall.
+  - Mutants: drop the existing-line check (a hand-made line gets a duplicate block); remove every line naming `.local/bin` on uninstall (the hand-made line goes).
 - ⏳ UI.6 Acceptance on a real non-admin account
   - T-91a fixed the launch failure from a duplicate account mapping. [Evidence](../../issues/done/2026-12/2026-12-05.md#t-91a-mac-user-install-account-mapping)
   - Depends: UI.1–UI.5, UI.2b

@@ -15,7 +15,7 @@ For a bus shared by several logins of the Mac, use the [system-wide Mac install]
 ## What you get
 
 - ✅ **A running bus and Web Face** at <http://127.0.0.1:6781/>, started at your desktop login.
-- ✅ **The commands** linked into `~/.local/bin`, with tmux and kitty for Ask AI when setup can provide them.
+- ✅ **The commands** linked into `~/.local/bin`, with tmux and kitty for Ask AI when setup can provide them. Setup puts `~/.local/bin` on PATH for every zsh, `ssh` commands included, with a marked block in `~/.zshenv`; it adds nothing when a line there already does.
 - ✅ **Your own bus account**, reached through your private account socket.
 
 ## How to start
