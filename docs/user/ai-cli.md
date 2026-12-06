@@ -184,11 +184,12 @@ A message arrived asking for a review. Answer it **through the bus**.
 
 ## Read-only offline session
 
-- 📥 **Use it when** an AI session should answer messages, such as your Telegram messages, about a source tree it may read but never change, with no network from its tools.
-- 🧱 **How:** `--tools 'Read,Grep,Glob'` makes those the only built-in tools the session has, so nothing it holds writes or reaches the network; a deny list of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` backs it up, and the bus tools still answer. This holds in the launcher's auto mode, where a Bash sandbox would still let an unlisted host through after a check.
+- 📥 **Use it when** an AI session should answer messages, such as your Telegram messages, about a source tree it may read but never change, with no network from its own tools.
+- 🧱 **How:** `--tools 'Read,Grep,Glob'` makes those the only built-in tools the session has; a deny list of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` backs it up. This holds in the launcher's auto mode, where a Bash sandbox would still let an unlisted host through after a check.
+- ⚠️ **The bus tools reach whatever its name may call:** they stay, so it can answer. A session named under your own account is an agent you own, so every record that admits `@owner` admits it: fetch, SMS, git, systemd, `#tmux-sessions` and your other AI sessions among them. Through those it can reach the network, send, and change files. Read-only and offline hold only for its own tools, not for what it asks other agents to do.
 - 🔁 **Always up:** a `#tmux-sessions` window in your [user-account runner](../runner/setup.md#a-persons-user-account-runner) runs it, and a schedule asks for `start` every five minutes, which starts it after a reboot and again if it stops; a running window just answers `already running`.
-- ⚠️ **Other tool servers:** `--no-chrome` drops the browser tools and `ENABLE_CLAUDEAI_MCP_SERVERS=false` the claude.ai connectors. Claude's `--strict-mcp-config` cannot close the rest: it connects no plugin servers, and the bus reaches the session through its channel plugin. So deny any other MCP server your account adds by its server name, and check `/mcp` lists only agent-bus.
-- ⚠️ **Not a full sandbox:** Claude itself still runs as you; the model API is its only network.
+- ⚠️ **Other tool servers:** `--no-chrome` drops the browser tools and `ENABLE_CLAUDEAI_MCP_SERVERS=false` the claude.ai connectors. Claude's `--strict-mcp-config` cannot close the rest: it connects no plugin servers, and the bus reaches the session through its channel plugin. So deny every other MCP server your account loads, plugins included, by its server name in `--disallowedTools`, such as `mcp__plugin_claude-platform_docs`, `mcp__claude-artifacts` and `mcp__easel`; `/mcp` in the window lists them.
+- ⚠️ **Not a full sandbox:** Claude itself still runs as you and reaches the model API.
 
 ### Start it
 
@@ -199,7 +200,7 @@ Add this window to your `#tmux-sessions` [Configuration](../agents/tmux-sessions
   "name": "tg",
   "cwd": "/home/me/src",
   "env": {"AGENT_BUS_NAME": "#me/tg", "XDG_STATE_HOME": "/home/me/.local/state/me-tg", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"},
-  "command": "ab-claude --restart --tag inbox --no-chrome --tools 'Read,Grep,Glob' --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch'"
+  "command": "ab-claude --restart --tag inbox --no-chrome --tools 'Read,Grep,Glob' --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,mcp__plugin_claude-platform_docs,mcp__claude-artifacts,mcp__easel'"
 }
 ```
 
@@ -211,7 +212,7 @@ agent-bus call '#tmux-sessions@node.example' 'start tg'
 ```
 
 - Route your Telegram messages to `#me/tg@node.example` with the [Telegram route](../agents/telegram.md#configuration).
-- Check: `/mcp` in the window lists only agent-bus; asking it to fetch a URL, run a command or edit a file is refused.
+- Check: every server `/mcp` lists in the window, except agent-bus, is in the deny list; asking it to fetch a URL, run a command, edit a file or use another server's tool is refused.
 - The state directory must exist; it keeps the launcher's bindings apart from your other sessions.
 
 ## Read-only reviewer session
