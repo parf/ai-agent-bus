@@ -5,23 +5,16 @@ The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#cha
 
 ## 1.0.68 — 2026-12-06
 
-The host runner is agent-bus-runner, #runner, /var/lib/agent-bus/runner/, and every user runner shows as /var/lib/agent-bus/<login>-runner; a Telegram catch-all session #parf/tg; services read as the home for company secrets and configs, with a Locks link; the macOS user install puts ~/.local/bin on PATH for every zsh.
+Sixth published 1.0 changeset: 1.0.64–1.0.68, squashed.
 
-## 1.0.67 — 2026-12-06
-
-Ask AI works out of the box on Linux and macOS: its own work dir, first-run prompts answered, #bus/ask-ai-<login> sessions, a gear panel to choose and restart the runtime; agent-bus cli attaches or starts it and acts as the login. The Mac user install needs no root; the CLI finds every socket; setup requires bubblewrap on Linux and starts a missing Owner runner on upgrade.
-
-## 1.0.66 — 2026-12-04
-
-Voyage keeps a JSON embed request whose text starts with a brace, and a failed decode explains how to embed plain text.
-
-## 1.0.65 — 2026-12-04
-
-Slack catches up on missed channel messages at every start and reconnect.
-
-## 1.0.64 — 2026-12-04
-
-Ask AI: Codex and OpenCode get the client and admin MCP, the preview path is gone, and the MCP face reaches the account socket on macOS; Mac setup carries TLS forward; the retired ab-opencode1 is removed.
+| Area | Changes |
+|---|---|
+| Ask AI | Works out of the box on Linux and macOS: its own work dir, first-run prompts answered, `#bus/ask-ai-<login>` sessions, a gear panel to choose and restart the runtime; `agent-bus cli` attaches or starts it and acts as the login. Codex and OpenCode get the client and admin MCP; the preview path is gone |
+| Runners | The host runner is `agent-bus-runner`, `#runner`, `/var/lib/agent-bus/runner/`; every user runner shows as `/var/lib/agent-bus/<login>-runner`; setup starts a missing Owner runner on upgrade |
+| macOS | The user install needs no root and puts `~/.local/bin` on PATH for every zsh; the CLI and MCP face find every socket; setup carries TLS forward |
+| Setup | Linux setup requires bubblewrap; the retired ab-opencode1 is removed |
+| Agents | Slack catches up on missed channel messages at every start and reconnect; Voyage keeps a JSON embed request whose text starts with a brace; Telegram routes non-reply messages to a catch-all session |
+| Web and docs | Services read as the home for company secrets and configs, with a Locks link |
 
 ## 1.0.63 — 2026-12-03
 

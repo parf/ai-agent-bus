@@ -5,19 +5,14 @@ The pack has its own SemVer in `src/agents/VERSION`, separate from the bus versi
 
 ## 1.0.17 — 2026-12-06
 
-db becomes a bundled agent with its pinned drivers; Discord gets an alpha user page; say speaks on macOS, picks an output device and runs sandbox-off by default.
+Second published agent pack changeset: 1.0.14–1.0.17, squashed.
 
-## 1.0.16 — 2026-12-04
-
-Voyage: JSON embed requests are kept as JSON; a failed decode answers invalid_request with an embed hint.
-
-## 1.0.15 — 2026-12-04
-
-Slack subscriptions catch up after the saved mark on every connection; the shared subscription port gains the catch-up hooks.
-
-## 1.0.14 — 2026-12-04
-
-Slack, Discord and Telegram subscriptions gain mentions and thread-reply selectors; Slack copies carry a permalink.
+| Area | Changes |
+|---|---|
+| Chat agents | Slack, Discord and Telegram subscriptions gain mentions and thread-reply selectors; Slack copies carry a permalink and catch up after the saved mark on every connection; Discord gets an alpha user page |
+| db | Becomes a bundled agent with its pinned drivers |
+| say | Speaks on macOS, picks an output device and runs sandbox-off by default |
+| Voyage | JSON embed requests are kept as JSON; a failed decode answers invalid_request with an embed hint |
 
 ## 1.0.13 — 2026-12-03
 
