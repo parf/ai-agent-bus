@@ -56,7 +56,9 @@ func runnerRealm(bus realmBus, prefix, person string) (string, error) {
 	}
 	var found []string
 	for _, r := range rows {
-		if strings.HasPrefix(r.Name, prefix) && r.Owner == person {
+		// The rest is the realm alone: #runner@a@b is local runner@a, not
+		// the host runner's, and a realm never holds an @.
+		if rest, ok := strings.CutPrefix(r.Name, prefix); ok && !strings.Contains(rest, "@") && r.Owner == person {
 			found = append(found, r.Name)
 		}
 	}

@@ -54,7 +54,7 @@ func TestAskAISaysWhyALoginIsLeftOut(t *testing.T) {
 		{"linux", "john.smith", "#runner/john.smith-user@h", "at most 22 characters"},
 		{"darwin", "john.smith", "#runner/john.smith-user@h", ""},
 		// Another runner of the same person only reports Ask AI as off.
-		{"darwin", "John.Smith", "#runner/host@h", ""},
+		{"darwin", "John.Smith", "#runner@h", ""},
 		{"linux", "alice", "#runner/alice-user@h", ""},
 		{"freebsd", "John.Smith", "#runner/John.Smith-user@h", ""},
 	} {

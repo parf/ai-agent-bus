@@ -162,7 +162,7 @@ Every helper has a version of its own and the day it was released, separate from
 
 ### Runner helpers
 
-- Helpers marked "Runner" above need [the host runner](../runner/setup.md#the-host-runner) (a background program that keeps helpers running), `#runner/host@node.example` running as `agent-bus-runner`.
+- Helpers marked "Runner" above need [the host runner](../runner/setup.md#the-host-runner) (a background program that keeps helpers running), `#runner@node.example` running as `agent-bus-runner`.
 - Its shared code directory is `/var/lib/agent-bus/agent.d`; its private settings are in `/var/lib/agent-bus/runner`.
 - Enabling a bundled package does not require a code copy; host inventory and credential edits require the appropriate runner/host access.
 

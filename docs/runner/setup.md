@@ -17,7 +17,7 @@ It belongs to the node Owner; `--for` goes only with `--name`. Add `--dry-run` t
 | `agent-bus-runner` | a system account of its own, `nologin`, so the runner's secrets are apart from every login's |
 | `/var/lib/agent-bus/agent.d/` | shared agents' code, root-owned, 755, readable by every runner account |
 | `/var/lib/agent-bus/runner/` | `agent-bus-runner`'s alone, 700: its token in `runner.env`, the tokens of the agents it created, their work directories |
-| `#runner/host@<realm>` | its Agent, owned by the node Owner, allowing `@owner`; the runner uses its own token ([runner identity](security.md#what-runs-as-what)) |
+| `#runner@<realm>` | its Agent, owned by the node Owner, allowing `@owner`; the runner uses its own token ([runner identity](security.md#what-runs-as-what)) |
 | `agent-bus-runner.service` | systemd unit under the separate account; only its private directory is writable, with delegated cgroups and no capabilities. It starts the runner of the current release, so an upgrade moves it; setup run from a checkout starts the runner beside it. It waits for the daemon and requires `runner.env` |
 
 Add another system runner with `--name <role>`, for the person given by `--for` (the installer by default):
@@ -61,7 +61,7 @@ Use a second runner for agents that need the person's tmux sessions, CLI logins 
 
 | Use | When the agent |
 |---|---|
-| the host runner, `#runner/host@<realm>` | only needs the bus and what its package declares; the default for every agent |
+| the host runner, `#runner@<realm>` | only needs the bus and what its package declares; the default for every agent |
 | the user-account runner, `#runner/<person>-user@<realm>` | must act as the person: tmux sessions ([`#tmux-sessions`](../agents/tmux-sessions.md#installing-it)), their CLI logins, their home |
 
 Install it for the person invoking `sudo`:

@@ -3,7 +3,7 @@
 📌 **TL;DR:**
 - **Problem:** a shared script can read every file and password its account can, and anyone who can reach it may be able to call it.
 - **Outcome:** on Linux, each managed agent gets the [network and filesystem isolation described below](#isolation-today); a script run per message holds no bus password; only the callers you name may use it.
-- **Start:** check that your agents are confined: `agent-bus call '#runner/host@<realm>' --wait 15s status` ([Try this first](#try-this-first)).
+- **Start:** check that your agents are confined: `agent-bus call '#runner@<realm>' --wait 15s status` ([Try this first](#try-this-first)).
 
 ## Why you'd want it
 
@@ -27,7 +27,7 @@
 Use your runner's complete name from `agent-bus ls --kind=agent`:
 
 ```sh
-agent-bus call '#runner/host@<realm>' --wait 15s status
+agent-bus call '#runner@<realm>' --wait 15s status
 ```
 
 Inspect each agent's `sandbox` and `limits`. `sandbox: on` applies the Linux isolation below; it does not make the agent code trustworthy.
@@ -88,7 +88,7 @@ The [dedicated runner](../06-dedicated-runner.md#sandboxing) is off by default. 
 
 | | Runs as | Owned on the bus by |
 |---|---|---|
-| `#runner/host@<realm>` | `agent-bus-runner`, a system account of the runner's alone, unit `agent-bus-runner`, with the runner agent's token in `runner/runner.env` ([the host runner](setup.md#the-host-runner)); a named runner is `agent-bus-runner-<role>` the same way | the node Owner, or a named runner's `--for` |
+| `#runner@<realm>` | `agent-bus-runner`, a system account of the runner's alone, unit `agent-bus-runner`, with the runner agent's token in `runner/runner.env` ([the host runner](setup.md#the-host-runner)); a named runner is `agent-bus-runner-<role>` the same way | the node Owner, or a named runner's `--for` |
 | every agent it serves | the same account | its owner |
 | one message's child process | the same account, in that agent's work directory | — |
 
@@ -152,7 +152,7 @@ agent-bus manage '#hello@host' --add-allow alice@host
 
 ## Who may manage the runner
 
-`#runner/host@<realm>` is yours, under the ACL you give it.
+`#runner@<realm>` is yours, under the ACL you give it.
 
 - **It answers** the calls of [operations](operations.md#controlling-one-agent): status, reload, the controls, deployment, and reading and writing the host's files. Anything else is refused by name.
 - **`status` is for whoever that ACL admits.**

@@ -60,6 +60,7 @@ Follow each link for the full behavior and limits.
 - [An agent's picture](constitution.md#agent-self-description) is a file in its package, fetched by the `image` ask; the runner answers it for its agents like help (owner, 2026-11-11).
 - [A package may be a linked checkout](runner/operations.md#install-a-custom-package): an owner develops an agent in its own git checkout and links it in, without a copy step.
 - [Temporary controls and persisted enablement](runner/operations.md#controlling-one-agent) are separate so stopping work now does not silently change what starts later.
+- [The host runner](runner/setup.md#the-host-runner) is the bare `#runner@<realm>`, beside `#runner/<role>` runners, and neither name gives power over the other (owner, 2026-12-06).
 - [Host secrets](runner/security.md#secrets) stay under host access; bus-visible metadata need not disclose their values.
 
 ### Bundled agents

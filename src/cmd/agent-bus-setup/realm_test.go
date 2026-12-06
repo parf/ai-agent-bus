@@ -12,7 +12,8 @@ import (
 type fakeRealmBus struct {
 	realm      string
 	registered []string
-	foreign    []string // records under a person's runner name that another principal owns
+	foreign    []string          // records under a person's runner name that another principal owns
+	owned      map[string]string // further records, name to owner
 }
 
 func (f fakeRealmBus) call(method, path string, body any) (int, []byte, error) {
@@ -23,6 +24,9 @@ func (f fakeRealmBus) call(method, path string, body any) (int, []byte, error) {
 		rows := []map[string]string{{"name": "#runner/bobby@other", "owner": "bobby"}}
 		for _, n := range f.registered {
 			owner := strings.TrimSuffix(strings.SplitN(strings.TrimPrefix(n, "#runner/"), "@", 2)[0], "-user")
+			rows = append(rows, map[string]string{"name": n, "owner": owner})
+		}
+		for n, owner := range f.owned {
 			rows = append(rows, map[string]string{"name": n, "owner": owner})
 		}
 		for _, n := range f.foreign {
@@ -106,5 +110,25 @@ func TestUserRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
 	}
 	if _, err = namedUserRunner(fakeRealmBus{}, "alice"); err == nil || !strings.Contains(err.Error(), "reports no realm") {
 		t.Fatalf("realm-less bus: %v", err)
+	}
+}
+
+// The host runner is the bare #runner@<realm>: its realm comes from that
+// record alone, never from a named runner #runner/<role>@ or a name whose
+// local part only begins with runner@.
+func TestHostRunnerNameIsTheBareRunner(t *testing.T) {
+	bus := fakeRealmBus{realm: "parf.us", owned: map[string]string{
+		"#runner/ops@named.test": "parf", "#runner/parf@old.test": "parf", "#runner@a@b.test": "parf", "#runner@squat.test": "mallory",
+	}}
+	p, err := namedRunner(bus, hostRunnerRole, "parf")
+	if err != nil || p.name != "#runner@parf.us" {
+		t.Fatalf("a fresh host runner: %q, %v", p.name, err)
+	}
+	bus.owned["#runner@kept.test"] = "parf"
+	if p, err = namedRunner(bus, hostRunnerRole, "parf"); err != nil || p.name != "#runner@kept.test" {
+		t.Fatalf("the registered host runner is not kept: %q, %v", p.name, err)
+	}
+	if p, err = namedRunner(bus, "ops", "parf"); err != nil || p.name != "#runner/ops@named.test" {
+		t.Fatalf("a named runner beside it: %q, %v", p.name, err)
 	}
 }

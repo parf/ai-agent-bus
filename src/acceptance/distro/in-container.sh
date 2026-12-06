@@ -94,7 +94,7 @@ as_alice agent-bus register "#debug@$realm" --allow=@owner >/evidence/register.l
 tokens=/var/lib/agent-bus/runner/tokens
 install -d -o agent-bus-runner -m 700 "$tokens"
 as_alice agent-bus token "#debug@$realm" | install -o agent-bus-runner -m 600 /dev/stdin "$tokens/%23debug@$realm"
-as_alice agent-bus call "#runner/host@$realm" reload >/evidence/reload.log 2>&1 || { cat /evidence/reload.log >&2; fail "the runner did not reload"; }
+as_alice agent-bus call "#runner@$realm" reload >/evidence/reload.log 2>&1 || { cat /evidence/reload.log >&2; fail "the runner did not reload"; }
 for _ in $(seq 1 60); do
   as_alice agent-bus call "#debug@$realm" --wait 2s ping >/dev/null 2>&1 && break
   sleep .5

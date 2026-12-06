@@ -175,8 +175,8 @@ func TestTheRunnerTemplateIsEachPersonsOwn(t *testing.T) {
 	}
 }
 
-// The host runner is the node's: its own account, directory, unit and bus
-// name, built from one constant, and its uninstall removes its own unit file,
+// The host runner is the node's: its own account, directory, unit and the
+// bare bus name #runner@<realm>, and its uninstall removes its own unit file,
 // never the named runners' template.
 func TestTheHostRunnerIsNamedByItsRole(t *testing.T) {
 	p, err := runnerFor(hostRunnerRole, "parf", "h")
@@ -184,7 +184,7 @@ func TestTheHostRunnerIsNamedByItsRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.account != "agent-bus-runner" || p.private != "/var/lib/agent-bus/runner" || p.unit != "agent-bus-runner.service" ||
-		p.unitPath != hostUnitPath || p.name != "#runner/"+hostRunnerRole+"@h" || p.person != "parf" {
+		p.unitPath != hostUnitPath || p.name != "#runner@h" || p.person != "parf" {
 		t.Fatalf("the host runner: %+v", p)
 	}
 	unit := hostUnit("/usr/bin/agent-bus-runner")
@@ -193,7 +193,7 @@ func TestTheHostRunnerIsNamedByItsRole(t *testing.T) {
 		"create the system account agent-bus-runner with home /var/lib/agent-bus/runner",
 		"make /var/lib/agent-bus/runner agent-bus-runner's own, 0700",
 		"write " + hostUnitPath,
-		"create #runner/host@h, parf's agent, allowing @owner",
+		"create #runner@h, parf's agent, allowing @owner",
 		"enable and start agent-bus-runner.service",
 	} {
 		if !strings.Contains(fresh, want) {

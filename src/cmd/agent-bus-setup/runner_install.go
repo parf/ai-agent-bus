@@ -20,7 +20,7 @@ import (
 // Plans/R1.0-Release/TODO.md#runner-waves): `--runner install|uninstall|
 // enable|disable [--name <role> [--for <person>]]`. The host runner, with no
 // --name, is the node's own: account agent-bus-runner, private directory
-// stateRoot/runner, unit agent-bus-runner.service and agent #runner/host@<realm>,
+// stateRoot/runner, unit agent-bus-runner.service and agent #runner@<realm>,
 // owned by the node Owner. Each further runner is named by its role:
 // account agent-bus-runner-<role>, stateRoot/runner-<role>, an instance of one
 // template unit and #runner/<role>@<realm>, owned by --for. Every account is
@@ -32,7 +32,7 @@ import (
 
 const (
 	sharedAgents       = stateRoot + "/agent.d"
-	hostRunnerRole     = "host" // the host runner's bus name is #runner/<hostRunnerRole>@<realm>
+	hostRunnerRole     = "host" // the host runner's role, reserved; its bus name is #runner@<realm>
 	runnerAccount      = "agent-bus-runner"
 	hostRunnerDir      = stateRoot + "/runner"
 	hostRunnerUnit     = "agent-bus-runner.service"
@@ -63,7 +63,7 @@ type systemRunner struct {
 	account  string // agent-bus-runner[-<role>]
 	agents   string // shared public code, root-owned
 	private  string // stateRoot/runner[-<role>], the runner account's alone
-	name     string // #runner/<role>@<realm>
+	name     string // #runner@<realm>, or #runner/<role>@<realm>
 	unit     string // agent-bus-runner.service or agent-bus-runner@<role>.service
 	unitPath string // the file that unit comes from
 }
@@ -83,7 +83,7 @@ func checkRole(role string) error {
 
 // runnerFor is the host runner when role is hostRunnerRole, else the role's.
 func runnerFor(role, person, realm string) (systemRunner, error) {
-	p := systemRunner{role: role, person: person, agents: sharedAgents, name: "#runner/" + role + "@" + realm}
+	p := systemRunner{role: role, person: person, agents: sharedAgents, name: runnerPrefix(role) + realm}
 	if role == hostRunnerRole {
 		p.account, p.private, p.unit, p.unitPath = runnerAccount, hostRunnerDir, hostRunnerUnit, hostUnitPath
 		return p, nil
@@ -97,10 +97,21 @@ func runnerFor(role, person, realm string) (systemRunner, error) {
 	return p, nil
 }
 
+// runnerPrefix is a system runner's bus name up to its realm: the host
+// runner's is the bare #runner@, a named runner's #runner/<role>@. The two
+// are separate records; neither name gives any power over the other's
+// (docs/03-records-agent.md#agent-templates).
+func runnerPrefix(role string) string {
+	if role == hostRunnerRole {
+		return "#runner@"
+	}
+	return "#runner/" + role + "@"
+}
+
 // namedRunner is the runner with its automatic name: the realm of the one
 // registered, else the bus's.
 func namedRunner(bus realmBus, role, person string) (systemRunner, error) {
-	realm, err := runnerRealm(bus, "#runner/"+role+"@", person)
+	realm, err := runnerRealm(bus, runnerPrefix(role), person)
 	if err != nil {
 		return systemRunner{}, err
 	}

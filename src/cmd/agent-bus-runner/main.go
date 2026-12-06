@@ -54,7 +54,7 @@ DESCRIPTION
   directory, the host runner's /var/lib/agent-bus/runner by default; --agents
   holds shared packages. The runner reads agent.d/*/agent.json and
   runner/agents.json. Its token belongs to its own runner agent, such as
-  #runner/host@<realm>, never to a person.
+  #runner@<realm>, never to a person.
   Control it over the bus: status reports what is served; reload rereads
   packages and settings. Start, stop and restart last until the next reload;
   enable and disable persist in runner/agents.json. Read and write manage host
@@ -84,7 +84,7 @@ BUS COMMANDS
   backup — encrypt runner/ to the Owner's keys into runner/backups/
 
 NAMES
-  The token belongs to the runner's own agent: #runner/host@<realm> for the
+  The token belongs to the runner's own agent: #runner@<realm> for the
   host runner, #runner/<role>@<realm> for a named one, never to a person.
 
 ENVIRONMENT
