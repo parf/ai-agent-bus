@@ -14,6 +14,7 @@ Follow each link for the full behavior and limits.
 - [Every record admits `#bus`; it sends only where its principal may send](02-access.md#answers) (RD186).
 - [Schedules belong to records and fire from `#bus` on their creator's reach](03-records-schedules.md#who-may-use-them); `#cron` and `#at` are retired (RD184–RD189).
 - [A Personal record's Allow may name `#bus`](03-records.md#personal-and-shared), its Maintainers may not (Q328).
+- [A name in the node's own realm and its bare form find one record](01-identity-and-authority.md#names); an exact match wins and a second spelling is refused (J212).
 
 ### Access and credentials
 
