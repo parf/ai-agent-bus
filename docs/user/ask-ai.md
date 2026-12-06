@@ -44,7 +44,7 @@ Ask AI runs as you. It is not a sandbox.
 - On macOS it uses the same admin MCP when a request with no token to `127.0.0.1:6782` is refused with 401 and a Bearer challenge, as the admin MCP refuses one. That probe finds the admin MCP; it does not prove which process answered.
 - Without the admin MCP it runs `agent-bus` as you, never as the session's own agent. The launcher names the reason once at start.
 - It also has the bus's own MCP as you, on your account's socket with no session identity: it lists records, reads, sets and deletes key-value entries, takes and releases locks, manages schedules and big values, and sends to or calls any agent, a runner included, as you. A call waits up to 75 seconds; an answer that comes later is collected in the session's next answer, and nothing else in your inbox is read.
-- It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile.
+- It loads your own Claude Code profile, with your settings, hooks, plugins and MCP servers, and it can write to that profile. Nothing guards the profile: Ask AI is your admin shell, and setup tasks need that access.
 - Text on a page or in a record can steer an AI. Treat an Ask AI session like a terminal you left open as yourself.
 
 ### Changes it makes, and what it confirms first

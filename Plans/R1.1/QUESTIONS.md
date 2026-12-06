@@ -10,14 +10,6 @@ Only unresolved choices, in [agent markup](http://localhost:7777/mdhouse/doc/age
 
 T-78, owner 2026-12-03: Ask AI runs the person's own Claude or Codex through `ab-claude` or `ab-codex`, with their existing login and full user access; the dedicated profile and sandbox are removed.
 
-- ❓ Q449 What protects the person's Claude or Codex profile in an Ask AI session
-  - Context: the session is the person's own CLI with their full access. Their hooks, plugins, MCP servers and settings load into it, and it can write to them. Flags were read from `claude --help` (2.1.335) and `codex --help` (0.173.0) on this host
-  - Settled by: the owner
-  - ( ) Full user access as is: the person's profile loads and is writable. Cost to "configure stuff": none. Nothing protects the profile 🌟
-  - ( ) Launch flags that skip the person's customizations: Claude `--safe-mode`. It also disables the agent-bus channel plugin that Ask AI's bridge rides on (Claude 2.1.335, tested in a scratch profile), so it breaks Ask AI unless the channel can be passed another way (unverified). Codex has no such flag
-  - ( ) The person's profile read-only with a throwaway overlay, login still shared. Cost: keeps Bubblewrap for the profile on Linux, the session cannot change Claude's own settings, and macOS has no equivalent
-  > 💡👾 As is. The session has the person's uid, so it can also write `~/.bashrc` or a crontab; guarding only the Claude profile buys little, and each guard costs some of the access the owner asked for. Caveats on the flag option: `--safe-mode` also disables installed plugins, and the bus channel is one, so it needs a check that the channel still loads; `--bare` is ruled out because it never reads OAuth or the Keychain, which breaks the existing-login rule; `--restricted` removes Bash; Codex offers only `-c key=value` overrides and `--profile`, with no switch for hooks or plugins in its help.
-
 <a id="Q450"></a>
 
 - ✅ Q450 Whether a change still needs the person's click in the Web Face

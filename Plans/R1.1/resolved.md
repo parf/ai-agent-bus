@@ -171,3 +171,16 @@ The linked rules are in [decisions](DECISIONS.md#recorded-decisions).
   >
   > 💬 👤parf (2026-12-04, in this file) "its all local - we do trust"
   > 💬👾 → No connection-time verification: Ask AI trusts the loopback admin MCP as it does on Linux; no pinned TLS identity or job check.
+
+<a id="Q449"></a>
+
+- ✅ Q449 What protects the person's Claude or Codex profile in an Ask AI session
+  - Context: the session is the person's own CLI with their full access. Their hooks, plugins, MCP servers and settings load into it, and it can write to them. Flags were read from `claude --help` (2.1.335) and `codex --help` (0.173.0) on this host
+  - Settled by: the owner
+  - (x) Full user access as is: the person's profile loads and is writable. Cost to "configure stuff": none. Nothing protects the profile 🌟
+  - ( ) Launch flags that skip the person's customizations: Claude `--safe-mode`. It also disables the agent-bus channel plugin that Ask AI's bridge rides on (Claude 2.1.335, tested in a scratch profile), so it breaks Ask AI unless the channel can be passed another way (unverified). Codex has no such flag
+  - ( ) The person's profile read-only with a throwaway overlay, login still shared. Cost: keeps Bubblewrap for the profile on Linux, the session cannot change Claude's own settings, and macOS has no equivalent
+  > 💡👾 As is. The session has the person's uid, so it can also write `~/.bashrc` or a crontab; guarding only the Claude profile buys little, and each guard costs some of the access the owner asked for. Caveats on the flag option: `--safe-mode` also disables installed plugins, and the bus channel is one, so it needs a check that the channel still loads; `--bare` is ruled out because it never reads OAuth or the Keychain, which breaks the existing-login rule; `--restricted` removes Bash; Codex offers only `-c key=value` overrides and `--profile`, with no switch for hooks or plugins in its help.
+  >
+  > 💬 we need FULL access - it is needed for setup tasks; this is admin shell / session -thats intended
+  > 💬👾 → Full user access as is: the person's profile loads and stays writable, nothing guards it; Ask AI is the person's admin shell (RD235).

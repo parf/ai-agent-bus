@@ -81,7 +81,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ✅ The proposal card, the runner's proposal store and the session's `propose` tool are removed, per [Q450](QUESTIONS.md#Q450). [Verified](DONE.md#ask-ai)
   - ✅ Answers render as markdown from elements and text nodes; face-relative links and `http` and `https` addresses are clickable, an outside one in a new tab with its host shown, and quotes render (T-84, RD230, [Q454](QUESTIONS.md#Q454)).
 
-- ☐ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](QUESTIONS.md#ask-ai-on-the-persons-own-cli)
+- ✅ T-78 Run Ask AI through the person's bundled launcher and existing login. [Owner choices](resolved.md#Q449)
   - ✅ Slice 1 pins the request guard. [Verified](DONE.md#ask-ai)
   - ✅ Slice 2 requires TLS or a loopback Web Face bind for Ask AI. [Verified](DONE.md#ask-ai)
   - ✅ Slice 3 wires the bundled launcher and its channel: `ab-claude` serves the runner's bridge. [Verified](DONE.md#ask-ai)
@@ -92,7 +92,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ✅ Slice 5c: Ask AI acts as the person. [Verified](DONE.md#ask-ai)
   - ✅ Slice 6 applies [Q450](QUESTIONS.md#Q450): Ask AI builds no proposals. [Verified](DONE.md#ask-ai)
   - ✅ Slice 7 writes the [Ask AI guide](../../docs/user/ask-ai.md#start); the CLI reference and the macOS note point at it. [Done](DONE.md#ask-ai)
-    - ☐ When [Q449](QUESTIONS.md#ask-ai-on-the-persons-own-cli) settles, update the guide's sentence on the Claude Code profile ([what it can do](../../docs/user/ask-ai.md#what-it-can-do-and-what-that-means)).
+    - ✅ [Q449](resolved.md#Q449) settled as full access (RD235); the guide's [what it can do](../../docs/user/ask-ai.md#what-it-can-do-and-what-that-means) says nothing guards the profile.
     - ✅ [Q452](QUESTIONS.md#Q452) settled: the guide's [panel](../../docs/user/ask-ai.md#the-panel) says the thread shows Working until the whole answer.
 
 - ✅ T-34 Web Face AI chat and its T-73 extension (the Ask AI panel, page context, confinement and confirmation) closed, superseded by T-78, T-83 and T-85. [Done](DONE.md#ask-ai), [plan history](done/t34-ai-chat.md).
