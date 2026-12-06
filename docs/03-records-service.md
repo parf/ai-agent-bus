@@ -1,19 +1,20 @@
-# External services
+# Non-bus services, their Secrets and Configs
 
 📌 **TL;DR:**
-- **Problem:** something outside the bus (a web service, a database host) must be findable and nameable like everything else, without pretending the bus runs it.
-- **Outcome:** a 📡 `service` is a card saying where something outside is and how to reach it; nothing on this bus answers for it. Its address and protocol are required. Like a 📚 resource card it has no queue here, and it refuses everything that would need one.
-- **Start:** list service cards with `agent-bus ls --kind=service`, then use the external service's own client.
+- **Problem:** teams need one place to find a database or API and keep the settings and credentials for it.
+- **Outcome:** a service record keeps its address, protocol, Configuration and Secret together. Authorized readers can fetch the private values from any host that reaches the bus.
+- **Start:** open **Services** in the Web Face or run `agent-bus ls --kind=service`.
+
+**We recommend that companies keep their secrets and configs this way. It’s optional.**
 
 ## Why you'd want it
 
-- Make an external endpoint discoverable without implying that the bus runs it.
-- Share connection details while restricting access to credentials.
-
-## What you get
-
-- A named card with an address, protocol and description.
-- Separate private Configuration and Secret values for managers.
+- **Give access only to the people and agents that need it.** The record's Owner and Maintainers can read its Configuration and Secret. An agent can also read its own. The allow list opens the service card only. A caller who cannot see the record gets neither the card nor its values or digests. [Private values](constitution.md#-private-values)
+- **Change it in one place.** A script picks up the new value on its next read, and a running agent picks it up after a reload.
+- **Keep secrets out of Git, `.env` copies and shell history.** Read credentials when the application needs them.
+- **Revoke access in one place.** Remove the Maintainer grant that gives the reader access.
+- **Read from another host.** Use the bus connection your application already uses.
+- **Keep the secret with what it belongs to.** The service address, settings and credentials live on the same record.
 
 ## Try this first
 
@@ -23,7 +24,49 @@ List the external service cards you may see:
 agent-bus ls --kind=service
 ```
 
-A fresh bus may have none. Inspect a returned name with `agent-bus ls <name>`; the card describes an endpoint but does not test its availability.
+A fresh bus may have none. Inspect a returned name with `agent-bus ls <name>`. Use the card's address and protocol to reach the service with its own client.
+
+Register the endpoint, substituting your node and service address. This creates the service card.
+
+```sh
+agent-bus register 'svc/x@your-node' --service-addr api.example.com:443 --protocol https
+```
+
+Open the service's **Edit settings** page to set **Configuration** and **Secret (ENV)**. Use the same record name when you read them.
+
+### Read from Bash
+
+Read Configuration as JSON and pick the setting your script needs.
+
+```bash
+CONFIG=$(agent-bus config 'svc/x@your-node') || exit
+printf '%s\n' "$CONFIG" | jq -r '.region'
+```
+
+Export the Secret's assignments to the environment for the service client. Bash executes sourced text. Use this form with a trusted Secret containing only shell-compatible assignments such as `NAME='value'`, with shell tracing off.
+
+```bash
+set -a; source <(agent-bus secret 'svc/x@your-node'); set +a
+```
+
+### Read from TypeScript
+
+Connect as an authorized reader with the [TypeScript client](../src/clients/typescript/README.md#try-this-first). Use the returned JSON to configure your client and call `secret.reveal()` only when you need to pass the env-file bytes to it.
+
+```ts
+import { Bus } from "ai-agent-bus-sdk";
+
+const bus = Bus.connect();
+try {
+  const service = bus.record("svc/x@your-node");
+  const config = await service.config();
+  const secret = await service.secret();
+  if (config === null) throw new Error("Set the service Configuration first.");
+  console.log("Service Configuration loaded. Credential:", String(secret));
+} finally {
+  await bus.close();
+}
+```
 
 ## What a service is
 
@@ -47,12 +90,6 @@ A registration that states no `kind` stores `service`, because describing
 something outside is the case a bare `register` is usually for. That is also why
 a bare `register` must carry an address and a protocol: the daemon refuses a
 service without both.
-
-Register a card using your service's actual name and endpoint; this command does not create a database:
-
-```sh
-agent-bus register mysql-prod@srv1 --service-addr host:3306 --protocol mysql
-```
 
 ## How to call it
 
@@ -96,8 +133,7 @@ Maintainers ([private values](constitution.md#-private-values)); its
 | | |
 |---|---|
 | `agent-bus secret <name>` | print it |
-| `cat .env \| agent-bus secret <name> -` | set it, bytes on stdin |
-| `agent-bus secret <name> 'TOKEN=abc'` | the same, inline; use stdin for real credentials to avoid shell-history exposure |
+| `agent-bus secret <name> -` | set it from stdin |
 | the web face's [service registration](../src/web/web-face/records.md#register) | set it once, as the record is created |
 
 - The read writes the bytes to stdout exactly as stored, with no trailing newline: a credential goes into a shell or an environment, and every byte added on the way is one whatever uses it has to strip off again.

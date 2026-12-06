@@ -12,7 +12,7 @@ import { normalizeTags, recordTags, filterTag, isPersonal } from "../tags.ts";
 // can_transfer on the record the daemon answered for this visitor.
 import { h, Fragment, type Child } from "../jsx.ts";
 import { Ctx, NotFound, LocalProblem, ConditionsChanged, Refusal, type Rec, type Status, type UserRow } from "../ctx.ts";
-import { LocksCard, recordLocks } from "../ui/locks.tsx";
+import { LocksCard, recordLocks, recordLocksHref } from "../ui/locks.tsx";
 import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { KVCard, recordKV, storeHref } from "../ui/kv.tsx";
 import { ScheduleCard, recordSchedules } from "../ui/schedule.tsx";
@@ -200,6 +200,7 @@ async function list(ctx: Ctx, key: ListKey): Promise<Response> {
   const body = <>
     <PageHead icon={<Icon name={personal ? "lock" : entity(kind)!.icon} />} title={title}
       help={<Help id="record-views-help" label={`About ${title}`} title={title} items={helpItems} />}>
+      {services ? <span class="muted small">Non-bus services, their Secrets and Configs</span> : null}
       <LinkButton href={registerHref} tone="primary" icon="plus">{registerText}</LinkButton>
     </PageHead>
     <Tabs label="Record views" items={tabs} />
@@ -472,6 +473,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
         <TagBadges rec={rec} />
         {rec.kind !== "resource" ? <span class="pill"><Icon name={rec.kind === "pubsub" ? "kind:pubsub" : "arrow-right"} />Delivery: {rec.kind === "pubsub" ? "a copy to each recipient" : "one at a time"}</span> : null}
       </div>}>
+      {rec.kind === "service" && locks !== null ? <LinkButton href={recordLocksHref(rec.name)} tone="ghost" icon="lock">Locks</LinkButton> : null}
       {manage ? <LinkButton href={editHref} tone="primary" icon="settings">Edit settings</LinkButton> : null}
     </PageHead>
     {rec.descr ? <p class="descr lead-descr">{rec.descr}</p> : null}
@@ -563,7 +565,7 @@ async function settingsPage(ctx: Ctx, name: string, st: FormState = { values: {}
   const body = <>
     <form id="form-save" method="post" action="/record">
     <PageHead back={{ href: detailHref, label: `Back to ${rec.name}` }} icon={<Icon name={entity(rec.kind)?.icon ?? "box"} />} title={<>Edit {noun(rec.kind)} <Name>{rec.name}</Name><span class="muted small"> (owner: <Icon name="kind:user" /><Name>{rec.owner}</Name>)</span></>}>
-      <a class="btn btn-ghost" href={`/locks?q=${encodeURIComponent(name)}`}>Locks</a>
+      <a class="btn btn-ghost" href={recordLocksHref(name)}>Locks</a>
       <a class="btn btn-ghost" href={storeHref(name)}>Store</a>
     </PageHead>
     <ErrorSummary id="save" error={st.error} />

@@ -1142,6 +1142,30 @@ describe("locks, resources and the nav", () => {
     expect(t.indexOf('href="/resources"')).toBeGreaterThan(0);
   });
 
+  test("Services puts its caption beside the page actions and links to Locks", async () => {
+    const caption = "Non-bus services, their Secrets and Configs";
+    const list = await req("/services", { cookie: s });
+    expect(list.status).toBe(200);
+    const html = await list.text();
+    expect(html).toContain(`<div class="page-actions"><span class="muted small">${caption}</span>`);
+    expect(html).toMatch(/<a href="\/locks" class="side-link "[^>]*>[^]*?<span class="side-label">Locks<\/span><\/a>/);
+    const agents = await req("/agents", { cookie: s });
+    expect(await agents.text()).not.toContain(caption);
+  });
+
+  test("a Service links to its Locks before any are held, for a caller allowed to use them", async () => {
+    const name = "svc/x@test";
+    await api("/register", { name, kind: "service", addr: "example.test:443", protocol: "https", allow: ["*"] });
+    const path = `/service?name=${encodeURIComponent(name)}`;
+    const ownerPage = await req(path, { cookie: s });
+    expect(ownerPage.status).toBe(200);
+    expect(await ownerPage.text()).toContain('href="/locks?q=svc%2Fx%40test"');
+    const b = await signIn(bob);
+    const visitorPage = await req(path, { cookie: b });
+    expect(visitorPage.status).toBe(200);
+    expect(await visitorPage.text()).not.toContain('href="/locks?q=svc%2Fx%40test"');
+  });
+
   test("the Resources list draws 📚 and 🧩 and shows each card's URI and source", async () => {
     const t = await (await req("/resources", { cookie: s })).text();
     expect(t).toMatch(/aria-label="Resource Template">🧩<\/span>/);

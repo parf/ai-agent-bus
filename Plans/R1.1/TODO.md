@@ -51,10 +51,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 ## Services, secrets and configs
 
-- ☐ SSC1 Rename the Web Face Services section to "Services, Secrets and Configs": a company-wide place for shared secrets and configuration, used by people and services as well as agents. Owner, 2026-12-02; discuss before building.
-  - Scope: the wording and an agreement on what such a record holds. A [service record](../../docs/03-records-service.md#what-a-service-is) already carries Configuration and Secret.
-  - Web Face: the register page accepts Configuration, as the settings page already does.
-  - Acceptance: set after the discussion.
+- ✅ SSC1 [Non-bus services, their Secrets and Configs](../../docs/03-records-service.md#non-bus-services-their-secrets-and-configs), owner 2026-12-05. The Web Face captions Services and links to its Locks. The guide shows how to read the existing private values from Bash and TypeScript. [Automatic reload proposal](../R1.2/service-secrets.md#reload-agents-when-their-secrets-change).
 
 ## Telegram inbox session
 

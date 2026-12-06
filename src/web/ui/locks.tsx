@@ -14,6 +14,8 @@ export async function recordLocks(ctx: Ctx, record: string): Promise<Locks | nul
   return ctx.holders(record).then(h => h?.locks ?? {}).catch(e => { if (e instanceof Refusal) return null; throw e; });
 }
 
+export const recordLocksHref = (record: string) => `/locks?q=${encodeURIComponent(record)}`;
+
 export const LocksCard = ({ record, locks, you }: { record: string; locks: Locks; you: string }) => <Card title="Locks" icon="lock" id="locks">
   {Object.keys(locks).length === 0 ? <p class="muted">No locks held.</p> : (
     <table class="data stack"><thead><tr><th>Name</th><th>Holder</th><th>Time left</th><th><span class="sr-only">Actions</span></th></tr></thead>

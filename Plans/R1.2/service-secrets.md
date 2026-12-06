@@ -16,3 +16,10 @@
 - **The allow list stays use-only.** The owner first asked for "ACL reads the secret", then kept the [private-value rule](../../docs/constitution.md#-private-values) as is (2026-12-05).
 - **Owner's leading idea (2026-12-05):** a system role `secrets`, built like the existing system groups such as `@administrators`: "simple, and everything is already there". Its members read private values and change nothing. Scope (owner, 2026-12-05): only on records whose Owner or a Maintainer put it in the ACL; a record that does not list it gives its members nothing. The allow list stays the one place that says who reaches a record; the role only adds reading of private values to an ACL entry.
 - **To design with the owner:** how the level is granted (a list on the record like Maintainers, or a role in the grant model), whether groups may hold it, and whether reads are logged.
+
+## Reload agents when their secrets change
+
+Proposal, owner 2026-12-05. A script sees a changed Secret on its next read. A running agent that receives it on startup picks it up after a reload. Have the runner reload that agent when a Secret it uses changes.
+
+- Compare the authorized `secret_sha` with the digest last applied to each consuming agent. On a change, reuse the runner's reload path for the affected agent. Keep the existing private-value rule and read as the identity that already consumes the Secret.
+- Acceptance: rotate a fixture Secret and observe its consumer reload once and use the new value. The same digest and changes to an unused Secret leave it running. A runner that loses read access gains neither the bytes nor the digest.
