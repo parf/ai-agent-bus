@@ -63,6 +63,14 @@ Agreed with #ab-dir, 2026-12-04, after [J177](../../issues/2026-12/2026-12-03.md
 - A reader never removes a writer's worktree; the writer cleans its own.
 - Log every removal (path, commit, time) in your checkpoint.
 
+## Mac cleanup
+
+Owner, 2026-12-06: the Mac is short on disk.
+
+- Every Mac job removes what it put in `~/agent-bus-dev` before it reports: archives, unpacked bundles, proof files and backups.
+- Copy the evidence back to `tmp/` here first.
+- The report gives `du -sh ~/agent-bus-dev`: 0, or it names what stays and why.
+
 ## Hand-off checklist
 
 Before a pause, a compact or restart, a re-assignment, or a usage limit, the worker writes its checkpoint
