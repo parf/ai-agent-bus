@@ -31,7 +31,14 @@ agents/standalone/tmux-sessions/package.sh "$pkgs/tmux-sessions" >/dev/null
 agents/eventlog/package.sh "$pkgs/eventlog" >/dev/null
 echo '# an older build' >>"$pkgs/eventlog/agent.json"
 echo '{"description": "her own"}' >"$pkgs/mine/agent.json"
-printf 'alice:x:%s:%s::%s:/bin/bash\nsvc:x:990:990::%s:/sbin/nologin\n' "$(id -u)" "$(id -g)" "$home" "$home" >"$d/passwd"
+# Fixed person ids, never the caller's: run as root, alice would be uid 0, which is not
+# a person, and the run would skip her without a word. AB_AS_PERSON=direct runs as the
+# caller whatever the ids say.
+printf 'alice:x:4242:4242::%s:/bin/bash\nsvc:x:990:990::%s:/sbin/nologin\n' "$home" "$home" >"$d/passwd"
+# The fixture checks itself: a pack package the listing would not count fails here.
+for p in tmux-sessions eventlog; do
+  [ -f "$pkgs/$p/support/agents/VERSION" ] || { echo "fixture: $p was not built as a pack package"; exit 1; }
+done
 # A tree's bytes: every file's hash and path, and every entry's mode.
 tree() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0r sha256sum; find . -printf '%m %p\n' | sort); }
 built=$d/built; agents/eventlog/package.sh "$built/eventlog" >/dev/null
@@ -94,12 +101,13 @@ rm -rf "$pkgs/eventlog.new.x"
 # is still refreshed. Root writes through 0555, so only a non-root run can check it.
 if [ "$(id -u)" != 0 ]; then
   bob=$d/home/bob; agents/eventlog/package.sh "$bob/.local/share/agent-bus/agent.d/eventlog" >/dev/null
+  [ -f "$bob/.local/share/agent-bus/agent.d/eventlog/support/agents/VERSION" ] || { echo "fixture: bob's eventlog was not built as a pack package"; exit 1; }
   echo '# an older build' >>"$bob/.local/share/agent-bus/agent.d/eventlog/agent.json"
   echo '# an older build' >>"$pkgs/eventlog/agent.json"; stale_before=$(tree "$pkgs")
-  printf 'bob:x:%s:%s::%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$bob" >>"$d/passwd"
-  chmod 0555 "$pkgs"
+  printf 'bob:x:4243:4243::%s:/bin/bash\n' "$bob" >>"$d/passwd"
+  mode=$(stat -c %a "$pkgs"); chmod 0555 "$pkgs"
   rc=0; out=$(bash ./git-install-agents.sh 2>&1) || rc=$?
-  chmod 0755 "$pkgs"
+  chmod "$mode" "$pkgs"
   [ "$rc" = 1 ] || { echo "a failed refresh exited $rc, want 1: $out"; exit 1; }
   [ "$(grep -c '^warning: ' <<<"$out")" = 1 ] && [[ $out == *"warning: could not refresh alice's user-runner package eventlog ("*"); as alice run: $(pwd -P)/agents/eventlog/package.sh ~/.local/share/agent-bus/agent.d/eventlog"* ]] || { echo "the failed refresh does not name its command: $out"; exit 1; }
   [ "$(tree "$pkgs")" = "$stale_before" ] || { echo "a failed refresh changed the person's agent.d"; exit 1; }
@@ -125,6 +133,17 @@ for listing_exit in 124 7; do
   [ "$rc" = 1 ] || { echo "listing exit $listing_exit returned $rc, want 1: $out"; exit 1; }
   [ "$(grep -c '^warning: ' <<<"$out")" = 1 ] && grep -Fxq "$want" <<<"$out" || { echo "listing exit $listing_exit did not give only the expected warning: $out"; exit 1; }
 done
+# A checkout package that does not build is named, fails the run and changes nothing:
+# the script runs from a copy whose eventlog packager fails.
+mkdir -p "$d/fake/src/agents/eventlog" "$d/fake/tmp"
+cp git-install-agents.sh "$d/fake/src/"
+printf '#!/bin/sh\necho "no VERSION here" >&2\nexit 1\n' >"$d/fake/src/agents/eventlog/package.sh"
+chmod +x "$d/fake/src/agents/eventlog/package.sh"
+echo '# an older build' >>"$pkgs/eventlog/agent.json"; stale_before=$(tree "$pkgs")
+rc=0; out=$(bash "$d/fake/src/git-install-agents.sh" 2>&1) || rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c '^warning: ' <<<"$out")" = 1 ] && grep -Fxq "warning: could not build eventlog to compare alice's copy" <<<"$out" || { echo "a failed checkout build was not named alone: $out"; exit 1; }
+[ "$(tree "$pkgs")" = "$stale_before" ] || { echo "a failed checkout build changed the person's agent.d"; exit 1; }
+agents/eventlog/package.sh "$pkgs/eventlog" >/dev/null
 # Without AB_TEST the seams are ignored: the real unit directory, systemctl, getent and
 # setpriv from PATH (all mocks here), never the listing or the reinstall as the caller.
 # The mock lists a stale eventlog every time, so the reinstall runs and its check fails.
