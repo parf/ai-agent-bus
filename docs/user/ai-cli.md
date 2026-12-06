@@ -211,7 +211,13 @@ agent-bus schedule add '#tmux-sessions@node.example' '*/5 * * * *' '#tmux-sessio
 agent-bus call '#tmux-sessions@node.example' 'start tg'
 ```
 
-- Route your Telegram messages to `#me/tg@node.example` with the [Telegram route](../agents/telegram.md#configuration), then restart the telegram entry on its runner, because it reads its Configuration only at start; until then messages still go to the old route:
+- Let your telegram agent deliver to the session; its allow otherwise holds only you, and a restart of the session keeps the added entry:
+
+  ```sh
+  agent-bus manage '#me/tg' --add-to-set-allow='#telegram/me@node.example'
+  ```
+
+- Route your Telegram messages to `#me/tg` with the [Telegram route](../agents/telegram.md#configuration). Use the bare name the session registers; `#me/tg@node.example` is not found. Then restart the telegram entry on its runner, because it reads its Configuration only at start; until then messages still go to the old route:
 
   ```sh
   agent-bus call '#runner@node.example' 'restart telegram'
