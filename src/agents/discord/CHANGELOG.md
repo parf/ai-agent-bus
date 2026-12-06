@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.6
+
+The Discord guide is an alpha user page, tested only against a fake Discord.
+
 ## 1.0.5
 
 Shared subscription code gains the catch-up hooks; no Discord behaviour change.

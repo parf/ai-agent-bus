@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.17 — 2026-12-06
+
+db becomes a bundled agent with its pinned drivers; Discord gets an alpha user page; say speaks on macOS, picks an output device and runs sandbox-off by default.
+
 ## 1.0.16 — 2026-12-04
 
 Voyage: JSON embed requests are kept as JSON; a failed decode answers invalid_request with an embed hint.

@@ -1,5 +1,9 @@
 # say changelog
 
+## 1.0.3
+
+say speaks on macOS with the built-in voice, picks an output device, and runs with its sandbox off by default.
+
 ## 1.0.2
 
 Plays named or supplied sounds on the configured output device and can speak with a named voice.

@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.67 — 2026-12-06
+
+Ask AI works out of the box on Linux and macOS: its own work dir, first-run prompts answered, #bus/ask-ai-<login> sessions, a gear panel to choose and restart the runtime; agent-bus cli attaches or starts it and acts as the login. The Mac user install needs no root; the CLI finds every socket; setup requires bubblewrap on Linux and starts a missing Owner runner on upgrade.
+
 ## 1.0.66 — 2026-12-04
 
 Voyage keeps a JSON embed request whose text starts with a brace, and a failed decode explains how to embed plain text.
