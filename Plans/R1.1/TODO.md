@@ -56,6 +56,14 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - Web Face: the register page accepts Configuration, as the settings page already does.
   - Acceptance: set after the discussion.
 
+## Telegram inbox session
+
+- ☐ T-103 The owner's non-reply Telegram messages to ParfClaudeBot reach an always-up, read-only, offline AI session, `#parf/tg@parf.us` (owner, 2026-12-05 19:45: "~/src/ based; read only; no network; auto start it; from my user runner"). Today `#telegram/parf` routes them to `#claude/main@parf.us`, which does not exist, so they are lost.
+  - How: the [read-only offline session](../../docs/user/ai-cli.md#read-only-offline-session), a `tg` window of `#tmux-sessions@parf.us` in parf's user runner with `cwd` `/home/parf/src`, kept up by a five-minute `start tg` schedule. No runner or launcher change; not Ask AI, never root, never a team window.
+  - Deploy (`#ab-ceo`, with the owner's approval): the window, its state directory, the schedule, then the `#telegram/parf` route set to `#parf/tg@parf.us`.
+  - Acceptance: a non-reply Telegram message from the owner gets an answer from `#parf/tg`; `/mcp` there lists only agent-bus; a request to fetch a URL, run a command or write a file under `/home/parf/src` is refused; after `stop tg`, the window is back within five minutes.
+  - Mutant: drop `Bash` from the deny list; the run-a-command check must then fail.
+
 ## Telegram buttons
 
 - ✅ TGB1 [Telegram inline buttons](../../docs/agents/telegram.md#buttons), owner 2026-12-02, for memex's note, task, junk and research choices. Landed at `791d17ea`. [Done](DONE.md#telegram-inline-buttons).

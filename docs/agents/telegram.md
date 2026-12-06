@@ -45,6 +45,7 @@ agent-bus help '#telegram/ann@node.example'
 | Answer my AI | In Telegram, **Reply** to its message, or send `#b <your answer>` |
 | Ask with buttons (JSON only) | `… '{"method":"post","text":"Save this as?","buttons":[[{"text":"Note","data":"note"},{"text":"Task","data":"task"}]]}'` |
 | See the last five messages in a group | `agent-bus call '#telegram/ann@node.example' 'read #dev 5'` |
+| Answer your messages in an always-up read-only session | Route to a [read-only offline session](../user/ai-cli.md#read-only-offline-session) |
 | Forward group errors to a session | `agent-bus call '#telegram/ann@node.example' 'sub add #dev #claude/main@node.example /error/i'` |
 | List or remove forwards | `… 'sub list'`, `… 'sub delete <id>'` |
 

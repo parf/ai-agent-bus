@@ -38,6 +38,7 @@ agent-bus call '#tmux-sessions@node.example' list
 - **Start just two windows:** ask for `start` and their names.
 - **Restart a stuck session:** ask for `restart` and its name, with a two-minute wait.
 - **Stop a monitor:** ask for `stop` and its name.
+- **Keep a window up:** schedule `start <name>` every few minutes on this agent ([schedules](../03-records-schedules.md#try-this-first)); a running window answers `already running`, a missing one starts. A [read-only offline session](../user/ai-cli.md#read-only-offline-session) uses this.
 - **Look at the windows yourself:** `tmux attach -t <session>` (the configured `session`, default `tmux-sessions`).
 
 ## Installing it
