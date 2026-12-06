@@ -3247,7 +3247,7 @@ has "and cannot pick up a second" "$UNIT" '^CapabilityBoundingSet=CAP_CHOWN$'
 has "the installer still gets a socket of their own" "$UNIT" "[-]user $(id -un)=$OWNER"
 # No runner is installed by default, so no account is mapped for one: a
 # person's runner reaches the bus with its own agent's token
-# (docs/07-setup.md#a-persons-runner).
+# (docs/07-setup.md#the-host-runner).
 lacks "and no runner account is mapped" "$UNIT" "agent-bus-runner"
 out=$("$D/agent-bus-setup" --owner "$OWNER" 2>&1); rc=$?
 bad_exit "setup without root refuses rather than half-installing" $rc
@@ -4180,7 +4180,7 @@ samples() {
   has "while the sample users are deactivated, never removed" "$(sget /users)" '"name":"luke@tatooine"[^}]*"status":"inactive"'
   out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --samples --dry-run 2>&1); rc=$?
   bad_exit "and the option takes no other" $rc
-  # A person's runner (docs/07-setup.md#a-persons-runner), planned against
+  # A person's runner (docs/07-setup.md#the-host-runner), planned against
   # this daemon: a dry run looks and changes nothing, so it needs no root.
   curl -s --unix-socket "$D/smp/bus.sock" -H "X-Agent-Bus-Token: $STOK" -d '{"name":"rplain","create":true}' http://unix/user >/dev/null
   out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --name ops --for rplain --dry-run 2>&1); rc=$?

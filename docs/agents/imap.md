@@ -19,7 +19,7 @@
 
 ## You'll need
 
-- A [person's runner](../runner/setup.md#a-persons-runner) with Python 3.11 or newer.
+- The [host runner](../runner/setup.md#the-host-runner) with Python 3.11 or newer.
 - An IMAPS account; Gmail defaults work with an app password or XOAUTH2.
 - Permission to use this instance and, for publishing, a destination its own bus identity may send to.
 
@@ -68,11 +68,11 @@ Use the IMAP package included with the bus installation. Enable one instance per
    ```sh
    agent-bus register '#imap/gmail@node.example' --kind=agent --allow='@owner'
    agent-bus token '#imap/gmail@node.example' |
-     sudo -u ann-ab-runner sh -c 'umask 077; cat > /var/lib/agent-bus/ann-ab-runner/tokens/%23imap%2Fgmail@node.example'
+     sudo -u agent-bus-runner sh -c 'umask 077; cat > /var/lib/agent-bus/runner/tokens/%23imap%2Fgmail@node.example'
    echo '{"host":"imap.gmail.com","port":993,"mode":"tls","mailbox":"INBOX"}' | agent-bus config '#imap/gmail@node.example' -
    ```
 
-3. Put the account in its private file `/var/lib/agent-bus/ann-ab-runner/imap/gmail/env` (owned by `ann-ab-runner`, mode 0600). Quote the password; spaces may be dropped:
+3. Put the account in its private file `/var/lib/agent-bus/runner/imap/gmail/env` (owned by `agent-bus-runner`, mode 0600). Quote the password; spaces may be dropped:
 
    ```sh
    IMAP_USERNAME='your.name@gmail.com'

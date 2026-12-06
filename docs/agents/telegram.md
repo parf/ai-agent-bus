@@ -23,7 +23,7 @@
 
 ## You'll need
 
-- A [person's runner](README.md#runner-helpers) and permission to manage it.
+- The [host runner](README.md#runner-helpers) and permission to manage it.
 - A Telegram bot made with BotFather, and its token (the bot's password).
 - An AI session on the bus that may receive your replies.
 
@@ -78,7 +78,7 @@ agent-bus help '#telegram/ann@node.example'
 ### Connect it to the bus
 
 <details>
-<summary>Step by step on the server (runner account <code>ann-ab-runner</code>)</summary>
+<summary>Step by step on the server (runner account <code>agent-bus-runner</code>)</summary>
 
 Paths follow [runner helpers](README.md#runner-helpers).
 
@@ -91,7 +91,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
    unset BOT_TOKEN
    ```
 
-2. Use the Telegram package included with the bus installation. Add an [inventory](../runner/configuration.md#inventory) entry to `/var/lib/agent-bus/ann-ab-runner/agents.json`, keeping other entries:
+2. Use the Telegram package included with the bus installation. Add an [inventory](../runner/configuration.md#inventory) entry to `/var/lib/agent-bus/runner/agents.json`, keeping other entries:
 
    ```json
    {"telegram": {"name": "#telegram/ann@node.example", "enabled": true}}
@@ -101,7 +101,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
    ```sh
    agent-bus token '#telegram/ann@node.example' |
-     sudo -u ann-ab-runner sh -c 'umask 077; cat > /var/lib/agent-bus/ann-ab-runner/tokens/%23telegram%2Fann@node.example'
+     sudo -u agent-bus-runner sh -c 'umask 077; cat > /var/lib/agent-bus/runner/tokens/%23telegram%2Fann@node.example'
    ```
 
 4. Reload and check; `whoami` names your bot. “not configured” means the Secret is missing: fix it and reload.

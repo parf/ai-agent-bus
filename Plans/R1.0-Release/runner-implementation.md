@@ -500,7 +500,7 @@ that already exists is refused by name until its Owner hands its token over
 once into that directory; the runner never registers over it and cannot fetch
 it. Built in 0.8.141–0.8.142. Each person's runner runs as a Linux account
 of its own, `<person>-ab-runner`, installed by setup's `--runner` verbs
-([a person's runner](../../docs/runner/setup.md#a-persons-runner), [№M.11](TODO.md#runner-waves)).
+([a person's runner](../../docs/runner/setup.md#the-host-runner), [№M.11](TODO.md#runner-waves)).
 
 <details>
 <summary>History: the runner as the User <code>agent-bus-runner</code>, superseded by [№M.10](TODO.md#runner-waves)</summary>

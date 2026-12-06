@@ -26,7 +26,7 @@
 
 ## You'll need
 
-- A [person's runner](../runner/setup.md#a-persons-runner) with Python 3. Nothing else: the runner gives debug its own credential.
+- The [host runner](../runner/setup.md#the-host-runner) with Python 3. Nothing else: the runner gives debug its own credential.
 
 ## Try this first
 
@@ -73,8 +73,8 @@ For `alice`'s runner on `node.example`, set `enabled:true` for `debug` in the in
 
 ```sh
 agent-bus register '#debug@node.example' --allow=@owner
-agent-bus token '#debug@node.example' | sudo install -o alice-ab-runner -m 600 /dev/stdin \
-  '/var/lib/agent-bus/alice-ab-runner/tokens/%23debug@node.example'
+agent-bus token '#debug@node.example' | sudo install -o agent-bus-runner -m 600 /dev/stdin \
+  '/var/lib/agent-bus/runner/tokens/%23debug@node.example'
 agent-bus call '#runner/alice@node.example' reload
 ```
 

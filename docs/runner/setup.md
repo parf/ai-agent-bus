@@ -2,38 +2,53 @@
 
 📌 **TL;DR:** Choose a separate service account for ordinary helpers, or your login account for agents that must use your files and sessions.
 
-## A person's runner
+## The host runner
 
-Install a [runner](README.md) for the person invoking `sudo`:
+Install the node's [runner](README.md), the host runner:
 
 ```sh
 sudo /usr/local/bin/agent-bus-setup --runner install
 ```
 
-Use `--for <person>` for another active bus User. Add `--dry-run` to inspect the plan. Setup checks the existing installation and applies only missing or changed settings.
+It belongs to the node Owner; `--for` goes only with `--name`. Add `--dry-run` to inspect the plan. Setup checks the existing installation and applies only missing or changed settings.
 
-| For person `alice` | What it is |
+| Host runner | What it is |
 |---|---|
-| `alice-ab-runner` | a system account of its own, `nologin`, so her runner's secrets are apart from everybody else's |
+| `agent-bus-runner` | a system account of its own, `nologin`, so the runner's secrets are apart from every login's |
 | `/var/lib/agent-bus/agent.d/` | shared agents' code, root-owned, 755, readable by every runner account |
-| `/var/lib/agent-bus/alice-ab-runner/` | `alice-ab-runner`'s alone, 700: its token in `runner.env`, the tokens of the agents it created, their work directories |
-| `#runner/alice@<realm>` | her Agent, allowing `@owner`; the runner uses its own token ([runner identity](security.md#what-runs-as-what)) |
-| `agent-bus-runner@alice.service` | systemd unit under the separate account; only its private directory is writable, with delegated cgroups and no capabilities. It starts the runner of the current release, so an upgrade moves it; setup run from a checkout starts the runner beside it. It waits for the daemon and requires `runner.env` |
+| `/var/lib/agent-bus/runner/` | `agent-bus-runner`'s alone, 700: its token in `runner.env`, the tokens of the agents it created, their work directories |
+| `#runner/host@<realm>` | its Agent, owned by the node Owner, allowing `@owner`; the runner uses its own token ([runner identity](security.md#what-runs-as-what)) |
+| `agent-bus-runner.service` | systemd unit under the separate account; only its private directory is writable, with delegated cgroups and no capabilities. It starts the runner of the current release, so an upgrade moves it; setup run from a checkout starts the runner beside it. It waits for the daemon and requires `runner.env` |
 
-Replace `install` with a lifecycle verb when needed:
+Add another system runner with `--name <role>`, for the person given by `--for` (the installer by default):
+
+```sh
+sudo /usr/local/bin/agent-bus-setup --runner install --name ops --for alice
+```
+
+| Runner `ops` | What it is |
+|---|---|
+| `agent-bus-runner-ops` | its own system account |
+| `/var/lib/agent-bus/runner-ops/` | that account's alone, 700 |
+| `#runner/ops@<realm>` | its Agent, owned by `alice` |
+| `agent-bus-runner@ops.service` | an instance of `agent-bus-runner@.service`, the one template for named runners |
+
+A role is a lowercase letter, then letters, digits and `_`, at most 15 characters; `host` and `runner` are reserved.
+
+Replace `install` with a lifecycle verb when needed, adding `--name` for a named runner:
 
 | Verb | Leaves the host with |
 |---|---|
 | `install` | everything above, started |
 | `disable` | the unit stopped and disabled, every file kept |
 | `enable` | the unit enabled and started; refused when nothing is installed |
-| `uninstall` | no account, unit instance, `/var/lib/agent-bus/alice-ab-runner/` or `#runner/alice@<realm>`, and no template once the last runner goes; shared `agent.d/` always stays, even with `--purge`, and the agents it created stay hers |
+| `uninstall` | no account, unit, private directory or runner Agent, and no template once the last named runner goes; shared `agent.d/` always stays, even with `--purge`, and the agents it created stay their owner's |
 
 The runner accepts `--agents <dir>` (default `/var/lib/agent-bus/agent.d`)
-and required `--host <dir>` for its private directory.
+and `--host <dir>` for its private directory (default `/var/lib/agent-bus/runner`).
 
 Setup preserves a single existing runner record across realms; multiple matching records or a name exceeding 64 characters are refused.
-Install and enable require an existing runner record to be an Agent owned by the intended person. A lookup failure other than a missing record
+Install and enable require an existing runner record to be an Agent owned by the intended owner. A lookup failure other than a missing record
 aborts the plan, including uninstall, before local recovery files are removed.
 
 - The runner reaches the bus through the shared socket with its token, so no account is mapped for it.
@@ -46,7 +61,7 @@ Use a second runner for agents that need the person's tmux sessions, CLI logins 
 
 | Use | When the agent |
 |---|---|
-| the system runner, `#runner/<person>@<realm>` | only needs the bus and what its package declares; the default for every agent |
+| the host runner, `#runner/host@<realm>` | only needs the bus and what its package declares; the default for every agent |
 | the user-account runner, `#runner/<person>-user@<realm>` | must act as the person: tmux sessions ([`#tmux-sessions`](../agents/tmux-sessions.md#installing-it)), their CLI logins, their home |
 
 Install it for the person invoking `sudo`:
@@ -62,6 +77,7 @@ The same lifecycle verbs, `--for` and `--dry-run` apply. On Linux, `--runner ref
 | `alice` | her own Linux login account (uid at least `UID_MIN`, a login shell); root, system and `nologin` accounts are refused. The bus keeps no uid, so the same name is the whole binding, and root runs the install |
 | `/etc/systemd/user/agent-bus-runner.service` | one template for every person, root-owned: `ExecStart=/usr/local/bin/agent-bus-runner`, `Delegate=yes`, `KillMode=mixed`, a bounded restart, and no sandbox directives, because its agents act in her whole context; each agent's own sandbox stays the control |
 | `~/.local/state/agent-bus/runner/` | hers, 0700: `runner.env` with the runner agent's token (never hers), the inventory, the agents' tokens |
+| `/var/lib/agent-bus/alice-runner` | a link to that folder, root-owned, so an administrator finds every runner in one place; uninstall removes it, upgrade adds it when missing. The folder stays hers, 0700, so the link opens nothing; setup and every runner never follow it. A macOS user install has none |
 | `~/.local/share/agent-bus/agent.d/` | hers, 0700: only the packages she puts there; the shared `agent.d` is never visible to it |
 | `/var/lib/agent-bus/users/alice/files` | hers, 0700: the place to point `AGENT_BUS_BIGFILE_DIR` for her sessions ([bigfiles](../03-records-kv.md#bigfiles)); `users/` stays root's, 0755 |
 | `#runner/alice-user@<realm>` | her agent on the bus, allowing `@owner` |

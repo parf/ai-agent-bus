@@ -49,7 +49,7 @@ agent-bus call '#linear@node.example' '{"method":"comment","id":"TEAM-123","body
 
 ## Installing it
 
-1. Enable the packaged `linear` agent on a [person's runner](../runner/setup.md#a-persons-runner) with Python 3 and HTTPS access to `api.linear.app`.
+1. Enable the packaged `linear` agent on the [host runner](../runner/setup.md#the-host-runner) with Python 3 and HTTPS access to `api.linear.app`.
 2. Set `workspace` to the URL key, such as `example-workspace` in `https://linear.app/example-workspace`.
 3. Create a personal API key in **Settings → Account → Security & access → Personal API keys**. Choose the permissions and team access for this instance. [Linear's personal key guide](https://linear.app/docs/security-and-access#personal-api-keys)
 4. Store the key as `LINEAR_API_KEY` in the agent's [Secret](../03-records-service.md#secrets).

@@ -63,7 +63,7 @@ func installLogrotate(path string) error {
 }
 
 // dirs is the layout, and the mode is the design rather than a default: the
-// daemon's home is its account's alone. A person's runner has its own
+// daemon's home is its account's alone. Each system runner has its own
 // (runner_install.go). See docs/07-setup.md#the-two-accounts.
 var dirs = []struct {
 	path  string

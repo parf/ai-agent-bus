@@ -3,7 +3,7 @@
 📌 **TL;DR:**
 - **Problem:** a script that quietly stops answering looks fine until someone needs it, and finding out why means logging in and digging.
 - **Outcome:** one call tells you which agents run and why any of them does not; one more starts, stops or reloads them.
-- **Start:** ask your runner for its health line: `agent-bus call '#runner/<you>@<realm>' --status` ([Try this first](#try-this-first)).
+- **Start:** ask your runner for its health line: `agent-bus call '#runner/host@<realm>' --status` ([Try this first](#try-this-first)).
 
 ## Why you'd want it
 
@@ -29,7 +29,7 @@
 Find your runner's name with `agent-bus ls --kind=agent`, then inspect it:
 
 ```sh
-agent-bus call '#runner/<you>@<realm>' --wait 15s status
+agent-bus call '#runner/host@<realm>' --wait 15s status
 ```
 
 Replace the name with the one from your listing. The answer includes each agent's state and any refusal reason. On-demand agents start a process per message; disabled agents do not count as failures.
@@ -38,11 +38,11 @@ Replace the name with the one from your listing. The answer includes each agent'
 
 | To find out | Use |
 |---|---|
-| whether your runner is up | `systemctl status agent-bus-runner@<you>` |
-| what it serves, and why something was refused | `agent-bus call '#runner/<you>@<realm>' status` |
-| what it and its agents said | `journalctl -u agent-bus-runner@<you>` |
+| whether your runner is up | `systemctl status agent-bus-runner` |
+| what it serves, and why something was refused | `agent-bus call '#runner/host@<realm>' status` |
+| what it and its agents said | `journalctl -u agent-bus-runner` |
 
-- **Your runner is your agent,** `#runner/<you>@<realm>`.
+- **The host runner is the node Owner's agent,** `#runner/host@<realm>`; a named runner is `#runner/<role>@<realm>`, unit `agent-bus-runner@<role>`.
 - **It answers** `status`, `reload`, the [controls](#controlling-one-agent), [file calls](#the-hosts-files-over-the-bus), [deployment calls](#deploying-an-agent) and [`backup`](#backing-up-the-runner).
 - **`status` is for anyone its ACL admits.** Everything else is for its Owner and Maintainers only, since it can replace your host env files ([who may manage the runner](security.md#who-may-manage-the-runner)).
 - **`--status`** gives the one-line verdict; plain `status` gives the full JSON the runner page and scripts use.
@@ -205,7 +205,7 @@ What takes effect when:
 `backup` encrypts `runner/` with [age](https://github.com/FiloSottile/age#ssh-keys) to your enrolled `ssh-ed25519` keys and writes it to `runner/backups/`:
 
 ```sh
-agent-bus call '#runner/<you>@<realm>' --wait 2m backup
+agent-bus call '#runner/host@<realm>' --wait 2m backup
 ```
 
 - **Who:** the runner's Owner and Maintainers, or a schedule one of them sets.
@@ -225,7 +225,7 @@ agent-bus call '#runner/<you>@<realm>' --wait 2m backup
 Run it on the host, with the private key that matches an enrolled one:
 
 ```sh
-agent-bus-runner restore <archive> --key="$HOME/.ssh/id_ed25519" --host=/var/lib/agent-bus/<you>-ab-runner
+agent-bus-runner restore <archive> --key="$HOME/.ssh/id_ed25519" --host=/var/lib/agent-bus/runner
 ```
 
 - **Checks first:** it decrypts, checks every file's hash and the `.info` beside the archive when present. Any other key, or a changed archive, writes nothing.
@@ -281,7 +281,7 @@ An agent that exits **78** (`EX_CONFIG`) is `unconfigured`:
 The runner's log is its journal, not `agent-bus logs`. Follow it:
 
 ```sh
-journalctl -u agent-bus-runner@<you> -f
+journalctl -u agent-bus-runner -f
 ```
 
 - **`agent-bus logs` and `agent-bus stop`** belong to the dedicated `agent-bus run`, which [leaves a note](../06-dedicated-runner.md#stopping-it-and-reading-what-it-said) in the launching user's state directory. The runner leaves none, so they cannot see it.
@@ -306,13 +306,13 @@ journalctl -u agent-bus-runner@<you> -f
 
 ## Stopping and restarting
 
-Stop and disable your runner, keeping every file ([a person's runner](setup.md#a-persons-runner)):
+Stop and disable your runner, keeping every file ([the host runner](setup.md#the-host-runner)):
 
 ```sh
 sudo /usr/local/bin/agent-bus-setup --runner disable --for <you>
 ```
 
-- **`systemctl stop agent-bus-runner@<you>`** only stops it.
+- **`systemctl stop agent-bus-runner`** only stops it.
 - **An abrupt stop can lose work already taken** ([durability](../04-messaging.md#durability)); everything still queued waits for the runner.
 - **A restart resumes enabled agents:** they stay registered, their messages wait in their inboxes, and the runner keeps their tokens in `runner/tokens/`.
 - **A daemon that goes away is not a failure:** the runner logs it and reads again.

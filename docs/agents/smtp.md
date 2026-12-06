@@ -14,7 +14,7 @@
 
 ## You'll need
 
-- A [person's runner](../runner/setup.md#a-persons-runner), Python 3 and network access.
+- The [host runner](../runner/setup.md#the-host-runner), Python 3 and network access.
 - A mail account that allows SMTP sign-in; for Gmail an [app password](https://support.google.com/accounts/answer/185833) (needs 2-Step Verification), since the normal password does not work.
 
 ## Try this first
@@ -44,7 +44,7 @@ Use the SMTP package included with the bus installation. Add one instance per ma
 - Example: `your.name@gmail.com`, runner of `ann`.
 
 1. Create the app password at <https://myaccount.google.com/apppasswords>.
-2. Put the account in its private file `/var/lib/agent-bus/ann-ab-runner/smtp/gmail/env` (owned by `ann-ab-runner`, mode 0600), quoting the password:
+2. Put the account in its private file `/var/lib/agent-bus/runner/smtp/gmail/env` (owned by `agent-bus-runner`, mode 0600), quoting the password:
 
    ```sh
    SMTP_USERNAME='your.name@gmail.com'

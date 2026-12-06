@@ -64,7 +64,7 @@ Real account switching needs root, so it runs in the podman slow shard, which ta
 
 ## Docs touched
 
-[Processes and privileges § The rule](../../docs/08-processes.md#the-rule) and its process table (a root runner, and who sets its privilege); the runner pages ([setup](../../docs/runner/setup.md#a-persons-runner), with the root form beside the person's, [security](../../docs/runner/security.md#what-runs-as-what), [configuration](../../docs/runner/configuration.md)); the five agent pages, whose install sections become runner configuration; `src/agents/standalone/starter.md` and its README, removed with the code; [deployment](../../.claude/docs/deployment.md) for `git-install.sh` and `check-deploy`; this topic moves to `done/` when built.
+[Processes and privileges § The rule](../../docs/08-processes.md#the-rule) and its process table (a root runner, and who sets its privilege); the runner pages ([setup](../../docs/runner/setup.md#the-host-runner), with the root form beside the person's, [security](../../docs/runner/security.md#what-runs-as-what), [configuration](../../docs/runner/configuration.md)); the five agent pages, whose install sections become runner configuration; `src/agents/standalone/starter.md` and its README, removed with the code; [deployment](../../.claude/docs/deployment.md) for `git-install.sh` and `check-deploy`; this topic moves to `done/` when built.
 
 ## Steps and clock time
 

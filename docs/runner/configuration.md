@@ -34,7 +34,7 @@ Replace `<agent-name>` with its complete name. Secret help shows names and requi
 ## Where settings belong
 
 - 📦 `agent.d/` is the shared package folder, normally `/var/lib/agent-bus/agent.d`.
-- 🏠 `runner/` below means the folder given to the runner as `--host`, normally `/var/lib/agent-bus/<account>-ab-runner`; do not add another `runner/` under it.
+- 🏠 `runner/` below means the folder given to the runner as `--host`, normally `/var/lib/agent-bus/runner`; do not add another `runner/` under it.
 
 | File | Holds |
 |---|---|

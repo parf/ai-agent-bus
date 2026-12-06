@@ -23,7 +23,7 @@
 
 ## You'll need
 
-- A working [person's runner](README.md#runner-helpers).
+- A working [host runner](README.md#runner-helpers).
 - Permission to create and install a Slack app in the workspace.
 - Its bot token and app token, both passwords.
 - Permission to register and manage this agent on the bus.
@@ -92,7 +92,7 @@ Following [Slack's Socket Mode guide](https://docs.slack.dev/apis/events-api/usi
 ### Connect it to the bus
 
 <details>
-<summary>Step by step on the server (runner account <code>ann-ab-runner</code>)</summary>
+<summary>Step by step on the server (runner account <code>agent-bus-runner</code>)</summary>
 
 Paths follow [runner helpers](README.md#runner-helpers).
 
@@ -113,7 +113,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
    ```sh
    agent-bus token '#slack@node.example' |
-     sudo -u ann-ab-runner sh -c 'umask 077; cat > /var/lib/agent-bus/ann-ab-runner/tokens/%23slack@node.example'
+     sudo -u agent-bus-runner sh -c 'umask 077; cat > /var/lib/agent-bus/runner/tokens/%23slack@node.example'
    ```
 
 4. Reload and check; `whoami` names the workspace.

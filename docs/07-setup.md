@@ -63,7 +63,7 @@ Enable supplied agents in the [runner inventory](runner/configuration.md#invento
 
 ## More help
 
-- [Install a runner](runner/setup.md#a-persons-runner).
+- [Install a runner](runner/setup.md#the-host-runner).
 - [Accounts, TLS, storage and backups](administration.md).
 - [macOS service layout and limits](platforms/macos.md).
 - [Command-line tools](user/cli.md).

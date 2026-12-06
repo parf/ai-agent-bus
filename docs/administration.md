@@ -5,9 +5,9 @@
 ### The two accounts
 
 The installer creates two system accounts, the daemon's and the web face's,
-each running its own program under its own unit. A person's runner gets an
+each running its own program under its own unit. Each system runner gets an
 account of its own when it is installed, never by default
-([a person's runner](runner/setup.md#a-persons-runner)).
+([the host runner](runner/setup.md#the-host-runner)).
 
 | Account | Home | Shell | Runs |
 |---|---|---|---|
@@ -18,7 +18,8 @@ account of its own when it is installed, never by default
 |---|---|---|---|
 | `daemon/` | `agent-busd` | 700 | Daemon home and its database |
 | `agent.d/` | root | 755 | Shared public agent code, readable by every runner account |
-| `<person>-ab-runner/` | that runner account | 700 | Its inventory, overrides, env files, tokens and work directories |
+| `runner/`, `runner-<role>/` | that runner's account, `agent-bus-runner` or `agent-bus-runner-<role>` | 700 | Its inventory, overrides, env files, tokens and work directories |
+| `<login>-runner` | root, a link | — | Points to that login's user-account runner state; opens nothing, since the target stays the login's, 0700 |
 
 - The daemon account uses `/bin/sh` because sshd runs even forced commands through the account shell; each issued key is restricted to its named helper, without PTY or forwarding.
 - A runner's account has `nologin` and receives no SSH keys.
@@ -148,7 +149,7 @@ on every request.
 - Setup runs it when it installs the first user's key; a bus operator may run it later when setup found no key.
 
 - `user add-local <user[@realm]> <account>` creates a User with no key and maps that local account's socket to it, so the socket is its only way in; the account must exist on the host, and a User or mapping already in place is not a failure.
-- A person's runner uses its own token ([runner setup](runner/setup.md#a-persons-runner)).
+- A system runner uses its own token ([runner setup](runner/setup.md#the-host-runner)).
 
 - The implemented admin verbs are `user add`, `user add-local`, `user import-local`, `user list`, `user remove`, `account list`, `account set`, `account remove`, `token` and `tls`, plus Owner-only local `export` and `import`.
 - A forced command answers `token --fingerprint` with no name or credential.

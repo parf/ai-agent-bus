@@ -19,7 +19,7 @@
 
 ## You'll need
 
-- Your runner installed: [setup](setup.md#a-persons-runner).
+- Your runner installed: [setup](setup.md#the-host-runner).
 - The host's [sandbox prerequisites](security.md#isolation-today).
 - A terminal signed in to the bus as yourself.
 
@@ -102,7 +102,7 @@ agent-bus call "$AGENT" --wait 10s world
 
 - One process starts per message and exits after answering.
 - The script's printed output becomes the answer.
-- Its error output goes to the runner's log: `journalctl -u "agent-bus-runner@$ME"`.
+- Its error output goes to the runner's log: `journalctl -u agent-bus-runner`.
 - The runner sends a "still working" acknowledgment only when the script has not answered within 2 seconds.
 
 </details>

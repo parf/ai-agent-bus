@@ -123,7 +123,7 @@ async function runnersPage(ctx: Ctx): Promise<Response> {
         "Each row is asked for its status as you open the page; nothing is remembered between visits.",
       ]} />} />
     {runners.length === 0 ? <Empty icon="server" title="No runners you can see"
-        action={<DocumentationLink label="Set up a runner" target="07-setup.md#a-persons-runner" />}>
+        action={<DocumentationLink label="Set up a runner" target="runner/setup.md#the-host-runner" />}>
         A runner appears here once one is set up and its access list admits you.
       </Empty>
       : <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">

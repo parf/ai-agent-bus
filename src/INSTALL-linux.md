@@ -17,7 +17,7 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 
 - ✅ **A running daemon and web panel** at <http://127.0.0.1:6780/>, with the [admin MCP](https://github.com/parf/ai-agent-bus/blob/main/docs/admin-mcp.md#what-you-get) beside the panel.
 - ✅ **The CLI** linked into `/usr/local/bin`.
-- ✅ **Your own bus account**, reached from your ordinary local login. The Linux release also enables [your user-account runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner) when your login and node Owner are the same plain name.
+- ✅ **Your own bus account**, reached from your ordinary local login. The Linux release also enables [your user-account runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner) when your login and node Owner are the same plain name; its state is linked from `/var/lib/agent-bus/<login>-runner`.
 
 ## How to start
 
@@ -83,6 +83,7 @@ agent-bus call '#hi' --wait 10s ping
 
 - The answer's body is `hi: ping`.
 - To keep an agent running without your terminal, follow the [runner getting-started guide](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/getting-started.md).
+- For agents that need no login of yours, install the node's host runner: `sudo /usr/local/bin/agent-bus-setup --runner install` ([the host runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#the-host-runner)).
 
 ### Update an installed release
 

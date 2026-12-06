@@ -407,7 +407,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 - ✅ RD102 One shared `/var/lib/agent-bus/agent.d/` for agent code, and each runner's own files in `/var/lib/agent-bus/<runner account>/` (e.g. `parf-ab-runner`); no `runners/` directory
   - Why: owner instruction, 2026-10-18: "i want agent.d/ in /var/lib/agent-bus; i do not want runners directory; to support multiple runners - use linux username of runner /var/lib/agent-bus/parf-ab-runner; we overcomplicated things"
   - Date: 2026-10-18
-  - Home: [a person's runner](../../docs/runner/setup.md#a-persons-runner), with the code; replaces the `runners/<person>/{agent.d,runner}` layout
+  - Home: [a person's runner](../../docs/runner/setup.md#the-host-runner), with the code; replaces the `runners/<person>/{agent.d,runner}` layout
   - With it: no `/var/lib/agent-bus/web` link; the `agent-bus-web` account's home and its unit name the real web directory, the checkout's `src/web` in development (owner, 2026-10-18: "lets get rid of web symlink")
 
 - ✅ RD101 The runner reads and writes the host's files and creates and deletes instances over the bus, and the web face edits them through it; the record's bus Secret and configuration stay on its record page
@@ -598,7 +598,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
 
 - ⚠️ RD41 A person's runner is installed by `agent-bus-setup --runner install|uninstall|enable|disable --for <person> [--purge]`, as `<person>-ab-runner` under one template unit, and setup installs no runner by default ([№M.11](TODO.md#runner-waves))
   - Earlier rows: 2026-10-17 owner instruction; the option names are an implementation choice for owner review
-  - Home: [a person's runner](../../docs/runner/setup.md#a-persons-runner)
+  - Home: [a person's runner](../../docs/runner/setup.md#the-host-runner)
 
 - ✅ RD42 A pool's member runners each read the pool name's own inbox as one of several readers; nothing forwards to a runner (№Q159)
   - Earlier rows: 2026-10-17 owner decision; follows from [№M.10](TODO.md#runner-waves)
