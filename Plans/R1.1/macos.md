@@ -5,9 +5,7 @@
 
 ## MAC.3 sandbox
 
-Implementation path: `src/internal/sandbox/`, shared with runner work.
-
-Deferred ([RD166](../R1.0-Release/DECISIONS.md#recorded-decisions)). When the owner asks, the macOS backend (the system's own sandbox profile mechanism) goes behind the existing sandbox port; its acceptance then mirrors the Linux profiles, with a mutant that lets a denied access through.
+Moved to [R1.2](../R1.2/macos-sandbox.md#mac3-sandbox) by the owner on 2026-12-05.
 
 ## Runner backups on macOS
 
@@ -164,7 +162,7 @@ runner. This is the R1.1.1 follow-on to [S5's CLI-only decision](resolved.md#Q43
 
 | Risk | Required proof |
 |---|---|
-| Face access | The faces run with their role account's access and no further confinement. This is not the Linux units' filesystem, execution and network walls, which stay as they are. Owner, 2026-12-04: "Ask AI - 100% user access; this is admin panel; no limitations; already discussed". Keep [MAC.3](#mac3-sandbox), the agent sandbox, separate. |
+| Face access | The faces run with their role account's access and no further confinement. This is not the Linux units' filesystem, execution and network walls, which stay as they are. Owner, 2026-12-04: "Ask AI - 100% user access; this is admin panel; no limitations; already discussed". Keep [MAC.3](../R1.2/macos-sandbox.md#mac3-sandbox), the agent sandbox, separate. |
 | Keychain and launchd domain | The [settled desktop runner](resolved.md#Q432) stays in the person's GUI domain. Only it starts runtimes and accesses the person's normal sign-in. Neither face receives the provider login or unlocks, copies or provisions the Keychain. A locked or signed-out runtime gives the existing sign-in guidance. A system job or SSH session is no substitute for the graphical login. [Mac sign-in](../../docs/platforms/macos.md#ask-ai), [Apple Keychain contexts](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains) |
 | Wrong local listener | Linux's [launcher check](../../src/launchers/ask-ai.ts) reads the effective service user and `/proc/net/tcp`. Ask AI trusts the loopback admin MCP on the Mac as it does on Linux: no pinned TLS identity, no launchd job check and no connection-time verification ([Q463](resolved.md#Q463)). The options are kept in [local listener trust](../R2.0-Future/local-listener-trust.md). |
 

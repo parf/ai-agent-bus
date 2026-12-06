@@ -31,11 +31,6 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - Acceptance: The [backup contract](backups.md#backing-it-up) is settled, invoked as the runner's `backup` verb. Implementation must restore an archive with the intended user's key and refuse an unrelated key. Replace encryption with plaintext output and the format/decryption check must fail; encrypt to the wrong recipient and the intended-user restore must fail. Confirm backup creation works with only the public key available.
   - Mutant: Replace encryption with plaintext output and the format/decryption check must fail; encrypt to the wrong recipient and the intended-user restore must fail.
 
-## macOS sandbox
-
-- ☐ MAC.3 Sandbox: [proposal](macos.md#mac3-sandbox); deferred, built only if the owner asks.
-  - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
-
 ## R1.1.1 Ask AI panel on macOS
 
 - ☐ MACP1 [The Ask AI Web Face panel on macOS](macos.md#macp1-web-panel), the main R1.1.1 goal (owner, 2026-12-03). R1.1's S5 ships the CLI only. [Slices and acceptance](macos.md#slices-and-acceptance) follow S5.

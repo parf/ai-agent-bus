@@ -36,6 +36,11 @@ Resolve [catalogue and scope questions](QUESTIONS.md#open-questions), then selec
 | ☐ MCP from agent metadata | R1's [agent method metadata](../R1.0-Release/done/method-metadata.md#settled-so-far) (RT9) | an agent's `tools/list` is generated from its `agent.json` methods, an enum becoming a JSON Schema `enum`; an MCP client calls a generated tool and gets the agent's answer (owner, 2026-10-19: "MCP later") |
 The no-daemon-change criterion applies to catalogue entries; whether the whole stage can meet it is an [open scope conflict](QUESTIONS.md#open-questions).
 
+## macOS sandbox
+
+- ☐ MAC.3 [macOS sandbox](macos-sandbox.md#mac3-sandbox), moved from R1.1 on 2026-12-05.
+  - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
+
 ## Windows CLI client
 
 Owner, 2026-10-30; plan in [Windows CLI client](windows-cli.md#steps-and-estimate), owner answers in [decisions](DECISIONS.md#recorded-decisions), [Q268](QUESTIONS.md#windows-cli). MAC.1 has landed.
