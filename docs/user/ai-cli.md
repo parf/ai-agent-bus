@@ -217,7 +217,16 @@ agent-bus call '#tmux-sessions@node.example' 'start tg'
   agent-bus manage '#me/tg' --add-to-set-allow='#telegram/me@node.example'
   ```
 
-- Route your Telegram messages to `#me/tg` with the [Telegram route](../agents/telegram.md#configuration). Use the bare name the session registers; `#me/tg@node.example` is not found. Then restart the telegram entry on its runner, because it reads its Configuration only at start; until then messages still go to the old route:
+- Route your Telegram messages to `#me/tg` with the [Telegram route](../agents/telegram.md#configuration). Use the bare name the session registers; `#me/tg@node.example` is not found. Change only `route` (or add a subscription), never the whole Configuration: save a copy first, write back the live one with `route` changed, and check the diff shows that one line. `tags`, `users`, `aliases`, `chats` and `default` stay as they were. Keep the copy private; it names your Telegram ids.
+
+  ```sh
+  T='#telegram/me@node.example'
+  agent-bus config "$T" > ~/telegram-config.before.json
+  jq '.route = "#me/tg"' ~/telegram-config.before.json | agent-bus config "$T" -
+  diff <(jq -S . ~/telegram-config.before.json) <(agent-bus config "$T" | jq -S .)
+  ```
+
+- Then restart the telegram entry on its runner, because it reads its Configuration only at start; until then messages still go to the old route:
 
   ```sh
   agent-bus call '#runner@node.example' 'restart telegram'
