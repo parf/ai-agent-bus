@@ -190,7 +190,7 @@ that answers who may do anything else.
 
 | Store | Holds |
 |---|---|
-| SQLite database `agent-bus.db`, mode 0600, held exclusively | Daemon Owner, local-account map, users, registry, groups, credentials and issued times, queue contents, counters, each record's [key-value store](03-records-kv.md#key-value-store), the index of each record's [bigfiles](03-records-kv.md#bigfiles), its [activity history](05-discovery.md#activity-history) by day, [agent-log](agents/bus.md#agent-logs) alert rings, subscription definitions and counters, id reservations, and the clean-stop marker; only the current schema is accepted |
+| SQLite database `agent-bus.db`, mode 0600, held exclusively | Daemon Owner, local-account map, users, registry, groups, credentials and issued times, queue contents, counters, each record's [key-value store](03-records-kv.md#key-value-store), the index of each record's [bigfiles](03-records-kv.md#bigfiles), its [activity history](05-discovery.md#activity-history) by day, [agent-log](agents/bus.md#agent-logs) alert rings, subscription definitions and counters, id reservations, and the clean-stop marker; only its own [state format](#state-format) is accepted |
 | Files in `bigfile/` beside the database, 0600 in a 0700 directory | The bytes of each record's [bigfiles](03-records-kv.md#bigfiles), whole or absent and expiring. Their index is a table in the database, so a database backup holds the rows and not the files, and start drops each restored row whose file is not present. |
 | Memory only | Agent-log notices and warnings, browser sessions, outstanding readers, [locks](01-identity-and-authority.md#shared-locks), uptime and recent envelope feed |
 
@@ -198,6 +198,18 @@ that answers who may do anything else.
 - An empty file a create left behind is finished by the next create, and refused as empty without one; a file holding anything else is never taken for one.
 - Durability is defined in [messaging § durability](04-messaging.md#durability).
 - SQLite state and backups retain the daemon account's private directory and file boundary.
+
+#### State format
+
+The database carries a format number. A release reads its own format, converts only format 11 on open, and refuses to start on any other, leaving the format number and data as they were:
+
+| Found | Refusal |
+|---|---|
+| Newer, written by a later release | `state <path> is format <found>; this agent-bus <version> reads format <own>: run a newer agent-bus, or restore the backup taken before the upgrade` |
+| Older, not converted on open | `state <path> is format <found>; this agent-bus <version> reads format <own> and does not convert an older one` |
+
+- A downgrade is therefore safe: the older release stops instead of reading state it does not understand. To move back, restore the [stopped-daemon backup](#stopped-daemon-backup) taken before the upgrade.
+- Earlier releases word the same refusal as `database <path> has schema <found>; this daemon reads <own>`.
 
 ### Backup and restore
 

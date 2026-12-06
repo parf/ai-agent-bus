@@ -13,6 +13,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/version"
 )
 
 func open(t *testing.T) (*Store, string) {
@@ -254,14 +255,50 @@ func TestRetiredSchemaFourRefusedWithoutMigration(t *testing.T) {
 	}
 }
 
-func TestIncompatibleSchemaIsRefused(t *testing.T) {
+// A state a newer release wrote, met after a downgrade, is refused by its
+// format number and this release's name, and left as that release wrote it
+// (docs/administration.md#state-format).
+func TestANewerStateFormatIsRefusedAndKept(t *testing.T) {
 	s, path := open(t)
-	if _, err := s.db.Exec(`PRAGMA user_version = 99`); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES ('newer', 'kept')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schema+1)); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
-	if _, err := Open(path, false); err == nil || !strings.Contains(err.Error(), "schema 99") {
-		t.Fatalf("got %v", err)
+	want := fmt.Sprintf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", path, schema+1, version.String, schema)
+	if st, err := Open(path, false); err == nil || err.Error() != want {
+		if st != nil {
+			st.Close()
+		}
+		t.Fatalf("got  %v\nwant %s", err, want)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var found int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil || found != schema+1 {
+		t.Fatalf("refusal changed the format: %d %v", found, err)
+	}
+	var v string
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'newer'`).Scan(&v); err != nil || v != "kept" {
+		t.Fatalf("refusal changed data: %q %v", v, err)
+	}
+}
+
+// An older format other than the one converted on open is named, not read.
+func TestAnOlderStateFormatIsRefused(t *testing.T) {
+	s, path := open(t)
+	if _, err := s.db.Exec(`PRAGMA user_version = 10`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	want := fmt.Sprintf("state %s is format 10; this agent-bus %s reads format %d and does not convert an older one", path, version.String, schema)
+	if _, err := Open(path, false); err == nil || err.Error() != want {
+		t.Fatalf("got  %v\nwant %s", err, want)
 	}
 }
 
@@ -483,7 +520,7 @@ func TestAnEmptyDatabaseFileIsFinishedByCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if _, err := Open(other, true); err == nil || !strings.Contains(err.Error(), "has schema 0") {
+	if _, err := Open(other, true); err == nil || !strings.Contains(err.Error(), "is format 0;") {
 		t.Fatalf("a database holding a table of its own, with -create: %v", err)
 	}
 }

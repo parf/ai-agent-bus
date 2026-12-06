@@ -28,11 +28,13 @@ import (
 	"github.com/parf/ai-agent-bus/internal/jsonshape"
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/version"
 
 	_ "modernc.org/sqlite"
 )
 
-// schema is the only database layout this daemon reads and writes.
+// schema is the state format: the only database layout this daemon reads and
+// writes, kept in SQLite's user_version.
 const schema = 12
 
 var tables = []string{
@@ -159,11 +161,11 @@ func (s *Store) claim() error {
 }
 
 func (s *Store) prepare(fresh bool) error {
-	var version int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+	var found int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil {
 		return fmt.Errorf("database %s: %w", s.path, err)
 	}
-	if fresh && version == 0 {
+	if fresh && found == 0 {
 		tx, err := s.db.Begin()
 		if err != nil {
 			return err
@@ -180,18 +182,24 @@ func (s *Store) prepare(fresh bool) error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		version = schema
+		found = schema
 	}
 	// 1.0's schema 11 gains the schedule tables and nothing else changes
 	// (Plans/R1.0-Release/cron-in-core.md#storage).
-	if version == 11 {
+	if found == 11 {
 		if err := s.addSchedules(); err != nil {
 			return fmt.Errorf("database %s: add schedules: %w", s.path, err)
 		}
-		version = schema
+		found = schema
 	}
-	if version != schema {
-		return fmt.Errorf("database %s has schema %d; this daemon reads %d", s.path, version, schema)
+	// A newer format is a later release's state, met after a downgrade: it is
+	// refused before anything reads or converts it, and the refusal says which
+	// way out exists (docs/administration.md#state-format).
+	if found > schema {
+		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d: run a newer agent-bus, or restore the backup taken before the upgrade", s.path, found, version.String, schema)
+	}
+	if found != schema {
+		return fmt.Errorf("state %s is format %d; this agent-bus %s reads format %d and does not convert an older one", s.path, found, version.String, schema)
 	}
 	var check string
 	if err := s.db.QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil {
