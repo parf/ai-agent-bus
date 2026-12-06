@@ -222,6 +222,25 @@ func (f *darwinUpgradeFixture) journal() upgradeJournal {
 	return j
 }
 
+// assertReleases checks the release directories left on disk, by name.
+func (f *darwinUpgradeFixture) assertReleases(ids ...string) {
+	f.t.Helper()
+	entries, err := os.ReadDir(filepath.Join(installRoot, "releases"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") {
+			got = append(got, e.Name())
+		}
+	}
+	slices.Sort(ids)
+	if !slices.Equal(got, ids) {
+		f.t.Fatalf("releases = %v, want %v", got, ids)
+	}
+}
+
 func (f *darwinUpgradeFixture) assertFinished(id string) {
 	f.t.Helper()
 	f.assertCurrent(id)
@@ -265,8 +284,9 @@ func TestDarwinUpgradeRestartsRunnersAfterVerifyingDaemon(t *testing.T) {
 	if got := readUpgradeFixtureFile(t, filepath.Join(darwinBackupRoot(f.layout), snapshots[0].Name(), "agent-bus.db-wal")); got != "old-wal" {
 		t.Fatalf("snapshot WAL = %q", got)
 	}
-	if _, err := validateRollbackRelease(f.old.releaseID); err != nil {
-		t.Fatalf("previous bundle was not kept: %v", err)
+	f.assertReleases(f.next.releaseID)
+	if !strings.Contains(f.out.String(), "removed older releases: "+f.old.releaseID) {
+		t.Fatalf("upgrade did not report the pruned release:\n%s", f.out.String())
 	}
 }
 
@@ -280,6 +300,7 @@ func TestDarwinUpgradeFailedSelectorKeepsCurrentLink(t *testing.T) {
 		t.Fatalf("failed selector returned %v", err)
 	}
 	f.assertFinished(f.old.releaseID)
+	f.assertReleases(f.old.releaseID, f.next.releaseID)
 }
 
 func TestDarwinUpgradeRollsBackAnUnhealthyNewRelease(t *testing.T) {
@@ -301,6 +322,7 @@ func TestDarwinUpgradeRollsBackAnUnhealthyNewRelease(t *testing.T) {
 	if got := readUpgradeFixtureFile(t, f.state("")); got != "old-db" {
 		t.Fatalf("rollback retained new DB writes: %q", got)
 	}
+	f.assertReleases(f.old.releaseID, f.next.releaseID)
 }
 
 func TestRecoverDarwinUpgradeAfterRebootOnNewRelease(t *testing.T) {
@@ -334,6 +356,7 @@ func TestRecoverDarwinUpgradeAfterRebootOnNewRelease(t *testing.T) {
 	if _, err := os.Stat(j.Backup); err != nil {
 		t.Fatalf("recovery did not retain the snapshot: %v", err)
 	}
+	f.assertReleases(f.old.releaseID, f.next.releaseID)
 }
 
 func TestRecoverDarwinUpgradeRejectsChangedJob(t *testing.T) {

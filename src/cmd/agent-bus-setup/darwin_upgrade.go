@@ -207,6 +207,7 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 		ops.startRunners(runners)
 	}
 	fmt.Fprintf(ops.out, "upgraded agent-bus from %s to %s; state backup: %s\n", old.releaseIDVersion(), bundle.releaseIDVersion(), j.Backup)
+	reportPrunedReleases(ops.out, p.pruneReleases(bundle.releaseID, ops.warnings))
 	return nil
 }
 

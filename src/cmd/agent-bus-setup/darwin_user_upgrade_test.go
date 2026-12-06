@@ -127,8 +127,11 @@ func TestDarwinUserUpgradeSwitchesOnlyTheUserRelease(t *testing.T) {
 	if got := readUpgradeFixtureFile(t, f.db()); got != "old database" {
 		t.Fatalf("upgraded DB = %q", got)
 	}
-	if _, err := f.layout.releasePaths().validateRollbackRelease(f.old.releaseID); err != nil {
-		t.Fatalf("old release is not available for rollback: %v", err)
+	if _, err := os.Lstat(filepath.Join(f.layout.releasePaths().root, "releases", f.old.releaseID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old release was not removed after the checked upgrade: %v", err)
+	}
+	if _, err := f.layout.releasePaths().validateRollbackRelease(f.next.releaseID); err != nil {
+		t.Fatalf("live release damaged: %v", err)
 	}
 }
 
