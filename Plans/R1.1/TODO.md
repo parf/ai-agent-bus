@@ -64,7 +64,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 
 ## Deploy refresh
 
-- DRF1 (T-109) `git-install.sh` re-installs the bundled pack packages each person's user runner runs, from the same build, as that person through `setpriv`, with an opt-out flag; a person's own agents are never touched ([Q402](resolved.md#Q402), RD238, [J128](../issues/2026-11/2026-11-07.md#deploy)). Acceptance: after a deploy, every pack package under `~/.local/share/agent-bus/agent.d` matches the build's `support/agents/VERSION`; with the opt-out flag none changes; a non-pack agent is left byte-identical; a mutant that skips the refresh fails a test.
+- ✅ DRF1 (T-109) `git-install.sh` re-installs the bundled pack packages each person's user runner runs, from the same build, as that person through `setpriv`, with an opt-out flag; a person's own agents are never touched ([Q402](resolved.md#Q402), RD238, [J128](../issues/2026-11/2026-11-07.md#deploy)). Acceptance: after a deploy, every pack package under `~/.local/share/agent-bus/agent.d` matches the build's `support/agents/VERSION`; with the opt-out flag none changes; a non-pack agent is left byte-identical; a mutant that skips the refresh fails a test. [Done](DONE.md#deploy-refresh).
 
 ## Telegram inbox session
 

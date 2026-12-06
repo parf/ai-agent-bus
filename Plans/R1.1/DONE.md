@@ -1,5 +1,9 @@
 # Done — R1.1
 
+## Deploy refresh
+
+- ✅ T-109 (DRF1) landed at `5ce46b44` and `447da9cb`. Readers `#ab-qa1` and `#ab-qa2`. `git-install.sh` reinstalls each person's stale user-runner pack package as that person before the user-account runner refresh restarts it, and confirms it from their own listing; `--no-package-refresh` only names it. [Deploy row](../../.claude/docs/deployment.md#deploy-only-the-changed-component), [task](TODO.md#deploy-refresh).
+
 ## Telegram inbox session
 
 - ✅ T-103 landed at `5df09b14`. Readers `#ab-qa1` and `#ab-qa2`. The 1.0.68 window started `tg`, set a five-minute `start tg` schedule and routed non-reply messages from `#telegram/parf` to `#parf/tg@parf.us`. [Task](TODO.md#telegram-inbox-session).
