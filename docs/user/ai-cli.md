@@ -185,9 +185,9 @@ A message arrived asking for a review. Answer it **through the bus**.
 ## Read-only offline session
 
 - 📥 **Use it when** an AI session should answer messages, such as your Telegram messages, about a source tree it may read but never change, with no network from its tools.
-- 🧱 **How:** a deny list removes every tool that writes or reaches the network: `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch`. `Read`, `Grep` and `Glob` still read the tree, and the bus tools still answer. Deny rules hold in the launcher's auto mode, where a Bash sandbox would still let an unlisted host through after a check.
+- 🧱 **How:** `--tools 'Read,Grep,Glob'` makes those the only built-in tools the session has, so nothing it holds writes or reaches the network; a deny list of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` backs it up, and the bus tools still answer. This holds in the launcher's auto mode, where a Bash sandbox would still let an unlisted host through after a check.
 - 🔁 **Always up:** a `#tmux-sessions` window in your [user-account runner](../runner/setup.md#a-persons-user-account-runner) runs it, and a schedule asks for `start` every five minutes, which starts it after a reboot and again if it stops; a running window just answers `already running`.
-- ⚠️ **Other tool servers:** `ENABLE_CLAUDEAI_MCP_SERVERS=false` drops claude.ai connectors. Deny any other MCP server your account adds by its server name, such as `mcp__claude-in-chrome`, and check `/mcp` lists only agent-bus.
+- ⚠️ **Other tool servers:** `--no-chrome` drops the browser tools and `ENABLE_CLAUDEAI_MCP_SERVERS=false` the claude.ai connectors. Claude's `--strict-mcp-config` cannot close the rest: it connects no plugin servers, and the bus reaches the session through its channel plugin. So deny any other MCP server your account adds by its server name, and check `/mcp` lists only agent-bus.
 - ⚠️ **Not a full sandbox:** Claude itself still runs as you; the model API is its only network.
 
 ### Start it
@@ -199,7 +199,7 @@ Add this window to your `#tmux-sessions` [Configuration](../agents/tmux-sessions
   "name": "tg",
   "cwd": "/home/me/src",
   "env": {"AGENT_BUS_NAME": "#me/tg", "XDG_STATE_HOME": "/home/me/.local/state/me-tg", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"},
-  "command": "ab-claude --restart --tag inbox --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,mcp__claude-in-chrome'"
+  "command": "ab-claude --restart --tag inbox --no-chrome --tools 'Read,Grep,Glob' --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch'"
 }
 ```
 

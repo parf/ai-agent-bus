@@ -62,7 +62,8 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - How: the [read-only offline session](../../docs/user/ai-cli.md#read-only-offline-session), a `tg` window of `#tmux-sessions@parf.us` in parf's user runner with `cwd` `/home/parf/src`, kept up by a five-minute `start tg` schedule. No runner or launcher change; not Ask AI, never root, never a team window.
   - Deploy (`#ab-ceo`, with the owner's approval): the window, its state directory, the schedule, then the `#telegram/parf` route set to `#parf/tg@parf.us`.
   - Acceptance: a non-reply Telegram message from the owner gets an answer from `#parf/tg`; `/mcp` there lists only agent-bus; a request to fetch a URL, run a command or write a file under `/home/parf/src` is refused; after `stop tg`, the window is back within five minutes.
-  - Mutant: drop `Bash` from the deny list; the run-a-command check must then fail.
+  - Built-in tools are only `Read,Grep,Glob` (`--tools`), backed by a deny list. Other MCP servers are closed by `--no-chrome`, `ENABLE_CLAUDEAI_MCP_SERVERS=false` and the `/mcp` check, not `--strict-mcp-config`, which would also drop the bus's channel plugin.
+  - Mutant: drop `--tools` and `Bash` from the deny list; the run-a-command check must then fail.
 
 ## Telegram buttons
 
