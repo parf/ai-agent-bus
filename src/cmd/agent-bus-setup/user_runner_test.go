@@ -288,6 +288,8 @@ func (f *fakeUserOps) userctl(u userRunner, args ...string) error {
 func (f *fakeUserOps) createRecord(userRunner) error { f.did = append(f.did, "record"); return nil }
 func (f *fakeUserOps) removeRecord(userRunner) error { f.did = append(f.did, "unregister"); return nil }
 func (f *fakeUserOps) personFiles(userRunner) error  { f.did = append(f.did, "files"); return nil }
+func (f *fakeUserOps) makeLink(userRunner) error     { f.did = append(f.did, "link"); return nil }
+func (f *fakeUserOps) removeLink(userRunner) error   { f.did = append(f.did, "unlink"); return nil }
 func (f *fakeUserOps) token(userRunner) (string, error) {
 	f.did = append(f.did, "token")
 	return "t0k", nil
@@ -312,12 +314,12 @@ func runPlan(t *testing.T, verb string, st userState, purge bool) []string {
 func TestUserPlanInstallsOnceAndUninstallsTheRest(t *testing.T) {
 	fresh := userState{user: true, seen: userSeen{State: "missing", Agents: "missing"}}
 	got := strings.Join(runPlan(t, "install", fresh, false), "; ")
-	want := "template; helper mkdirs ; files; record; token; helper write-env ; linger; userctl daemon-reload; userctl enable --now agent-bus-runner.service"
+	want := "template; helper mkdirs ; files; record; token; helper write-env ; link; linger; userctl daemon-reload; userctl enable --now agent-bus-runner.service"
 	if got != want {
 		t.Fatalf("install:\n got %s\nwant %s", got, want)
 	}
 	done := userState{user: true, seen: userSeen{State: "dir", Agents: "dir", Token: "t"}, unit: userTemplate("/r"),
-		record: true, recordKind: "agent", recordOwner: "alice", tokenValid: true, linger: true, enabled: true, active: true, files: true}
+		record: true, recordKind: "agent", recordOwner: "alice", tokenValid: true, linger: true, enabled: true, active: true, files: true, link: "ours"}
 	if got := runPlan(t, "install", done, false); len(got) != 0 {
 		t.Fatalf("second install: %q", got)
 	}
@@ -326,12 +328,12 @@ func TestUserPlanInstallsOnceAndUninstallsTheRest(t *testing.T) {
 	if got := strings.Join(runPlan(t, "install", stale, false), "; "); got != "template; userctl daemon-reload; userctl try-restart agent-bus-runner.service" {
 		t.Fatalf("template refresh: %s", got)
 	}
-	if got := strings.Join(runPlan(t, "uninstall", done, false), "; "); got != "userctl disable --now agent-bus-runner.service; unregister; helper remove state; remove template" {
+	if got := strings.Join(runPlan(t, "uninstall", done, false), "; "); got != "userctl disable --now agent-bus-runner.service; unregister; unlink; helper remove state; remove template" {
 		t.Fatalf("uninstall: %s", got)
 	}
 	other := done
 	other.others = 1
-	if got := strings.Join(runPlan(t, "uninstall", other, true), "; "); got != "userctl disable --now agent-bus-runner.service; unregister; helper remove state; helper remove agents" {
+	if got := strings.Join(runPlan(t, "uninstall", other, true), "; "); got != "userctl disable --now agent-bus-runner.service; unregister; unlink; helper remove state; helper remove agents" {
 		t.Fatalf("uninstall --purge with another person's runner: %s", got)
 	}
 	for _, st := range []userState{

@@ -104,7 +104,7 @@ func TestAnOldSingleDashUnitIsRewrittenOnTheNextRun(t *testing.T) {
 	}
 	// The user-account runner: the template is written again.
 	stale2 := userState{user: true, seen: userSeen{State: "dir", Agents: "dir", Token: "t"}, unit: old(userTemplate("/r")),
-		record: true, recordKind: "agent", recordOwner: "alice", tokenValid: true, linger: true, enabled: true, active: true, files: true}
+		record: true, recordKind: "agent", recordOwner: "alice", tokenValid: true, linger: true, enabled: true, active: true, files: true, link: "ours"}
 	got := strings.Join(runPlan(t, "install", stale2, false), "; ")
 	if !strings.Contains(got, "template") {
 		t.Errorf("an old single-dash user runner unit was not rewritten: %s", got)

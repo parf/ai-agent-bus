@@ -54,6 +54,31 @@ type userRunner struct {
 func (u userRunner) state() string  { return filepath.Join(u.home, userStateRel) }
 func (u userRunner) agents() string { return filepath.Join(u.home, userAgentsRel) }
 
+// userLinkRoot holds each login's visibility link; tests use a disposable one.
+var userLinkRoot = stateRoot
+
+// link is the visibility link stateRoot/<login>-runner to the runner's state,
+// so an admin finds every runner under one directory. It only points: the
+// target stays the person's, 0700, and nothing setup or a runner does follows
+// or binds it (docs/runner/setup.md#a-persons-user-account-runner).
+func (u userRunner) link() string { return filepath.Join(userLinkRoot, u.person+"-runner") }
+
+// linkState is u's link as found: missing, ours (a symlink to u.state()) or
+// other. It never follows the link.
+func linkState(u userRunner) string {
+	fi, err := os.Lstat(u.link())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "missing"
+	case err != nil || fi.Mode()&os.ModeSymlink == 0:
+		return "other"
+	}
+	if to, err := os.Readlink(u.link()); err != nil || to != u.state() {
+		return "other"
+	}
+	return "ours"
+}
+
 // account is a Linux login account as the system's name service has it.
 type account struct {
 	uid, gid    int
@@ -192,8 +217,9 @@ type userState struct {
 	linger      bool
 	enabled     bool
 	active      bool
-	others      int  // other persons' user-account runner records
-	files       bool // users/<person>/files is as personFilesReady wants
+	others      int    // other persons' user-account runner records
+	files       bool   // users/<person>/files is as personFilesReady wants
+	link        string // linkState: missing, ours or other; "" is missing
 }
 
 // userOps is everything a verb does outside this process.
@@ -207,6 +233,8 @@ type userOps interface {
 	removeRecord(u userRunner) error
 	token(u userRunner) (string, error)
 	personFiles(u userRunner) error
+	makeLink(u userRunner) error
+	removeLink(u userRunner) error
 }
 
 // toolDirs are the only places setup, running as root, looks for the programs
@@ -361,6 +389,12 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 				return err
 			})
 		}
+		switch st.link {
+		case "", "missing":
+			add("link "+u.link()+" to "+u.state()+", for finding it; the target stays "+u.person+"'s", func() error { return ops.makeLink(u) })
+		case "other":
+			return nil, fmt.Errorf("%s exists and is not a link to %s; move it away first", u.link(), u.state())
+		}
 		if !st.linger {
 			add("enable linger for "+u.person+" and wait for their user manager", func() error { return ops.enableLinger(u) })
 		}
@@ -388,6 +422,9 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 		}
 		if st.record {
 			add("remove "+u.name+" from the bus; agents it served stay registered, now unhosted", func() error { return ops.removeRecord(u) })
+		}
+		if st.link == "ours" {
+			add("remove the link "+u.link(), func() error { return ops.removeLink(u) })
 		}
 		if st.seen.State == "dir" {
 			add("remove "+u.state()+" as "+u.person, func() error {
@@ -664,6 +701,13 @@ func userRefresh(host, want string, ops hostUserOps, dry bool) error {
 	failed := 0
 	for _, p := range people {
 		u, err := userRunnerFor(p, host)
+		if err == nil && linkState(u) == "missing" {
+			if dry {
+				fmt.Println("would link " + u.link() + " to " + u.state())
+			} else {
+				err = ops.makeLink(u)
+			}
+		}
 		if err == nil && !dry {
 			if err = ops.userctl(u, "daemon-reload"); err == nil {
 				err = ops.userctl(u, "try-restart", userUnit)
@@ -733,6 +777,7 @@ func observeUser(u userRunner, ops hostUserOps, dry bool) (userState, error) {
 		st.tokenValid = err == nil && code == 200 && json.Unmarshal(out, &s) == nil && s.You == u.name
 	}
 	st.files = personFilesReady(stateRoot, u.person, u.uid)
+	st.link = linkState(u)
 	st.linger = lingerReady(u)
 	if st.linger {
 		st.enabled = ops.userctl(u, "is-enabled", "--quiet", userUnit) == nil
@@ -863,6 +908,19 @@ func (o hostUserOps) personFiles(u userRunner) error {
 		fmt.Println("  " + n)
 	}
 	return err
+}
+
+// makeLink creates the link and nothing else: no directory, no chown, and no
+// look at its target. A link that appeared meanwhile is refused by symlink.
+func (o hostUserOps) makeLink(u userRunner) error { return os.Symlink(u.state(), u.link()) }
+
+// removeLink removes the link alone, never what it points to, and only while
+// it is still ours.
+func (o hostUserOps) removeLink(u userRunner) error {
+	if linkState(u) != "ours" {
+		return fmt.Errorf("%s is no longer a link to %s; left in place", u.link(), u.state())
+	}
+	return os.Remove(u.link())
 }
 
 func (o hostUserOps) removeRecord(u userRunner) error {
