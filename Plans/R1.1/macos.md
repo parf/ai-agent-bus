@@ -21,7 +21,7 @@ T-89 is complete and live on the owner's Mac. T-91 verified the logged-out path,
 
 ## Mac setup upgrade
 
-A design note for `setup --upgrade` and `--recover` on macOS. The owner approved the scope on 2026-12-04 and settled its one choice. [RD231](DECISIONS.md#recorded-decisions) · [Native acceptance](DONE.md#mac-setup-upgrade)
+A design note for `setup --upgrade` and `--recover` on macOS. The owner approved the scope on 2026-12-04 and settled its one choice. [RD241](DECISIONS.md#recorded-decisions) · [Native acceptance](DONE.md#mac-setup-upgrade)
 
 ### Why
 

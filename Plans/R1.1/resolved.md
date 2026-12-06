@@ -140,6 +140,8 @@ The linked rules are in [decisions](DECISIONS.md#recorded-decisions).
   - ( ) Accept it on both, as Linux does today
   > 💡👾 Refuse on both: one rule for one flag, and an older daemon on newer state is the case the rollback snapshot exists to avoid. It changes Linux behaviour, which is why the owner settles it.
   > 💬 👤parf (2026-12-04, in this file) checked: refuse an older version on macOS and Linux alike
+  >
+  > Revised 2026-12-06 by RD241: the owner asked why a downgrade is refused; `setup --upgrade` now accepts an older archive, and the daemon's state-format check is its limit.
 
 ### MACP1 web panel
 

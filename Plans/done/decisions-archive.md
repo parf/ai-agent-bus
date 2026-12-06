@@ -242,3 +242,9 @@ The [archived register](decisions-register-before-doc-cleanup.md#settled) retain
 | Decision topic | Substance | Why |
 |---|---|---|
 | RD196 R1.1 adds batch RAG and AI operations as its fifth item | [batch operations](../R1.1/batch.md#batch-ai-operations) | Owner, 2026-12-02; replaced by RD208 on 2026-12-03, which moves it to R1.1.1 |
+
+## Setup downgrade
+
+| Decision topic | Substance | Why |
+|---|---|---|
+| RD231 `setup --upgrade` refuses a bundle older than the installed one, on Linux and macOS alike; the way back is the rollback (Q464) | [Update or configure](../../docs/07-setup.md#update-or-configure), [Mac setup upgrade](../R1.1/macos.md#what-it-refuses) | Owner, 2026-12-04, in QUESTIONS.md: "refuse an older version on macOS and Linux alike"; replaced by RD241 on 2026-12-06, which allows a downgrade guarded by the daemon's state format |
