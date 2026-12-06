@@ -62,7 +62,7 @@ func (s *Server) lockArgs(w http.ResponseWriter, r *http.Request) (record, name 
 // It answers the record as the lock table keys it, for the call to use from
 // then on: one record is one namespace however it was spelled.
 func (s *Server) gateLock(w http.ResponseWriter, caller protocol.Name, record string) (string, bool) {
-	record = core.LockRecord(record)
+	record = s.bus.LockRecordOf(record)
 	live, may := s.bus.LockAccess(caller.String(), record)
 	if !live {
 		s.reply(w, nil, core.ErrUnknown)

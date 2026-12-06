@@ -203,6 +203,7 @@ func (b *Bus) rangeDays(caller, name string, from, to activity.Date) (map[string
 	b.mu.Lock()
 	now := b.clock()
 	if name != "" {
+		name = b.resolve(name)
 		r, known := b.entity(name)
 		if !known || !b.canSee(caller, r) {
 			b.unlock()

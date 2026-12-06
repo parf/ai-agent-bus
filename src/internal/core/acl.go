@@ -25,7 +25,7 @@ func (b *Bus) may(caller string, r protocol.Record) bool {
 		return false
 	}
 	for _, s := range r.ACLActors() {
-		if s == "*" || s == caller || b.runtimeTerm(caller, s, r) || b.member(caller, s) {
+		if s == "*" || b.spells(s, caller) || b.runtimeTerm(caller, s, r) || b.member(caller, s) {
 			return true
 		}
 	}

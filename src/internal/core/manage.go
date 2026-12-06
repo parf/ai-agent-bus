@@ -593,6 +593,7 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	name = b.resolve(name)
 	r, ok := b.records[name]
 	if !ok {
 		return protocol.Record{}, ErrUnknown
@@ -829,6 +830,7 @@ func (b *Bus) RemoveRecipient(caller, channel, recipient string) (protocol.Recor
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	name = b.resolve(name)
 	r, ok := b.entity(name)
 	if !ok {
 		return protocol.Record{}, ErrUnknown

@@ -96,6 +96,7 @@ func (b *Bus) normalizeDeliverTo(in []string, r protocol.Record, caller string, 
 			if mountPrefix(term) != "" && !held[term] {
 				return nil, fmt.Errorf("%w: deliver-to %s is a mounted name, which only its caller's own send reaches", ErrBadName, term)
 			}
+			term = b.resolve(term)
 			target, registered := b.entity(term)
 			// A destination the caller may not see is answered as no such
 			// name, so the refusal says nothing about whether it exists. A

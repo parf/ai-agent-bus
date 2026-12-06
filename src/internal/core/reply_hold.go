@@ -62,6 +62,7 @@ func (b *Bus) reserve(e protocol.Envelope) {
 	// whichever one a forwarding route carried it to.
 	from := []string{e.To}
 	for name := e.To; len(from) <= maxForwards; {
+		name = b.resolve(name)
 		rec, ok := b.entity(name)
 		if !ok || (rec.Kind != protocol.KindAgent && rec.Kind != protocol.KindQueue) || len(rec.Subs) != 1 {
 			break

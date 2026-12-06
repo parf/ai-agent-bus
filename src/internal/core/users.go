@@ -97,6 +97,8 @@ func (b *Bus) IssueFor(caller, name string, mint func(string, ports.CredentialPa
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	// A credential names the record as it is registered.
+	n = b.resolve(n)
 	if err := b.knows(n); err != nil {
 		return "", err
 	}
@@ -628,6 +630,15 @@ func (b *Bus) SetUserWithProfileDetails(caller string, in protocol.User, create,
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	// A User is one record under either spelling on this node: an edit
+	// reaches it, and creating its second spelling is refused.
+	if create {
+		if err := b.secondSpelling(in.Name); err != nil {
+			return protocol.User{}, err
+		}
+	} else {
+		in.Name = b.resolve(in.Name)
+	}
 	// Before the authority question, because "you are nobody" and "you are
 	// suspended" are not "that is not yours": they are different codes to a
 	// caller (docs/05-discovery.md#refusals), and a predicate that answers

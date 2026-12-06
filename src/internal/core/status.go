@@ -36,7 +36,7 @@ func (b *Bus) live(r protocol.Record) bool {
 // name asks this rather than the map, so an inactive record and an absent one
 // are the same answer. Caller holds b.mu.
 func (b *Bus) entity(name string) (protocol.Record, bool) {
-	r, ok := b.records[name]
+	r, ok := b.records[b.resolve(name)]
 	if !ok || !b.live(r) {
 		return protocol.Record{}, false
 	}

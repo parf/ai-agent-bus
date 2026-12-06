@@ -57,6 +57,7 @@ func (b *Bus) bigStore(caller, record, name string, write bool) (ports.BigStore,
 	}
 	record = LockRecord(record)
 	b.mu.Lock()
+	record = b.resolve(record)
 	r, live := b.entity(record)
 	may := live && b.resourceManages(caller, r)
 	if live && !write {

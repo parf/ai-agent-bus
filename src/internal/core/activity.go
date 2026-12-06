@@ -86,6 +86,7 @@ func (b *Bus) Activity(caller, name string) ([]ActivityPoint, error) {
 	b.mu.Lock()
 	defer b.unlock()
 	if name != "" {
+		name = b.resolve(name)
 		r, known := b.entity(name)
 		if !known || !b.canSee(caller, r) {
 			return nil, ErrUnknown

@@ -182,6 +182,7 @@ func (s subBus) Kind(target string) (string, string, error) {
 	}
 	s.b.mu.Lock()
 	defer s.b.unlock()
+	name = s.b.resolve(name)
 	r, ok := s.b.entity(name)
 	if !ok {
 		return "", "", subscription.ErrNoSuchTarget
@@ -284,6 +285,7 @@ func (b *Bus) authError(caller string, err error) error {
 func (b *Bus) managesNow(who, name string, id uint32) bool {
 	b.mu.Lock()
 	defer b.unlock()
+	name = b.resolve(name)
 	r, ok := b.entity(name)
 	return ok && r.ID == id && b.acting(who) == nil && b.eventReader(who, r)
 }
@@ -479,6 +481,7 @@ func (b *Bus) authoredSource(caller, source string) (protocol.Record, bool) {
 		b.unlock()
 		return protocol.Record{}, false
 	}
+	source = b.resolve(source)
 	r, live := b.entity(source)
 	var port ports.SubscriptionStore = &b.subFallback
 	if b.store != nil {
@@ -522,6 +525,7 @@ func (b *Bus) SubDelete(caller, id string) error {
 	}
 	b.mu.Lock()
 	name := b.recordByID[source]
+	name = b.resolve(name)
 	r, live := b.entity(name)
 	manager := live && b.eventReader(caller, r)
 	b.unlock()

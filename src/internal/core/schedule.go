@@ -118,6 +118,7 @@ func holdsSchedules(kind string) bool {
 func (b *Bus) scheduleHolder(caller, holder string) (ports.ScheduleStore, protocol.Record, error) {
 	holder = LockRecord(holder)
 	b.mu.Lock()
+	holder = b.resolve(holder)
 	r, live := b.entity(holder)
 	may := live && b.resourceManages(caller, r) && b.acting(caller) == nil
 	store, _ := b.store.(ports.ScheduleStore)
@@ -141,6 +142,7 @@ func (b *Bus) holderByID(id uint32) (protocol.Record, bool) {
 	if !ok {
 		return protocol.Record{}, false
 	}
+	name = b.resolve(name)
 	r, live := b.entity(name)
 	return r, live && r.ID == id
 }
@@ -187,6 +189,7 @@ func (b *Bus) checkTarget(caller, target string) (string, error) {
 		return "", scheduleErr("%s is a mounted name, which only its caller's own send reaches: it cannot be a schedule's target", name)
 	}
 	b.mu.Lock()
+	name = b.resolve(name)
 	r, ok := b.entity(name)
 	b.unlock()
 	if err := b.MaySend(caller, name); err != nil {

@@ -23,6 +23,7 @@ func (b *Bus) Unregister(name, caller string) error {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, known := b.entity(n)
 	if !known {
 		return fmt.Errorf("%w: %s", ErrUnknown, n)

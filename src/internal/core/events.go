@@ -86,6 +86,7 @@ func (b *Bus) eventAccess(caller, target string, write bool) (protocol.Record, *
 	// name is, so every caller gets the same answer for the two and a former rights-holder cannot tell
 	// "suspended" from "gone" (docs/01-identity-and-authority.md#user-states). The ACL decides first
 	// on what remains.
+	target = b.resolve(target)
 	r, ok := b.entity(target)
 	allowed := b.eventReader(caller, r)
 	if write {

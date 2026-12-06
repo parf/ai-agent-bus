@@ -727,6 +727,9 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	if err := b.mountGate(caller, r); err != nil {
 		return protocol.Record{}, err
 	}
+	if err := b.secondSpelling(name); err != nil {
+		return protocol.Record{}, err
+	}
 	_, existed := b.records[name]
 	if createOnly && existed {
 		return protocol.Record{}, ErrExists
@@ -960,6 +963,7 @@ func (b *Bus) Configure(name, caller string, cfg json.RawMessage) (protocol.Reco
 	if n == DaemonAgent {
 		return b.configureBus(who, cfg)
 	}
+	n = b.resolve(n)
 	r, known := b.record(n)
 	// An inactive record is no such name to configure, and its name stays
 	// reserved, so this is no way to create over it either.
@@ -1036,6 +1040,7 @@ func (b *Bus) Config(name, caller string) (json.RawMessage, error) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, known := b.entity(n)
 	// The order Secret uses: unseen is no such name, then the kind, then who
 	// reads it. mayReadPrivate is within canSee.
@@ -1083,6 +1088,7 @@ func (b *Bus) SetSecret(name, caller, secret string) (protocol.Record, error) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, known := b.entity(n)
 	if !known {
 		return protocol.Record{}, fmt.Errorf("%w: %s", ErrUnknown, n)
@@ -1127,6 +1133,7 @@ func (b *Bus) Secret(name, caller string) (string, error) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, known := b.entity(n)
 	// Asked before the kind and before the secret exists, so a caller who may
 	// not see the name learns only that — the same order Send uses. One who
@@ -1159,6 +1166,7 @@ func (b *Bus) Lookup(caller, name string) (protocol.Record, bool) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, ok := b.entity(n)
 	// A name you may not see does not exist as far as you are concerned:
 	// hiding it and refusing it are different answers, and discovery is the
@@ -1185,6 +1193,7 @@ func (b *Bus) Manages(caller, who, name string) (bool, error) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, ok := b.entity(n)
 	if !ok || !b.canSee(caller, r) {
 		return false, fmt.Errorf("no such name: %s (%w)", n, ErrUnknown)
@@ -1210,6 +1219,7 @@ func (b *Bus) MaySendAs(caller, who, name string) (bool, string, error) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, ok := b.entity(n)
 	if !ok || !b.canSee(caller, r) {
 		return false, "", fmt.Errorf("no such name: %s (%w)", n, ErrUnknown)
@@ -1233,7 +1243,7 @@ func (b *Bus) OwnerOf(name string) (string, bool) {
 	}
 	b.mu.Lock()
 	defer b.unlock()
-	r, ok := b.record(n)
+	r, ok := b.record(b.resolve(n))
 	return r.Owner, ok
 }
 
@@ -1384,6 +1394,7 @@ func (b *Bus) ensure(name string) *inbox {
 func (b *Bus) sendTarget(from, to string) (protocol.Record, error) {
 	// An inactive receiver is no such receiver, whoever asks: the daemon
 	// owner is refused as readily as a stranger (docs/constitution.md#common-record-fields).
+	to = b.resolve(to)
 	rec, known := b.entity(to)
 	if !known {
 		return protocol.Record{}, fmt.Errorf("no such receiver: %s (%w)", to, ErrUnknown)
@@ -1414,6 +1425,7 @@ func (b *Bus) sendTarget(from, to string) (protocol.Record, error) {
 // answerTarget is sendTarget for #bus answering the asker itself: the asker's
 // Allow is not asked, everything else is. Caller holds b.mu.
 func (b *Bus) answerTarget(to string) (protocol.Record, error) {
+	to = b.resolve(to)
 	rec, known := b.entity(to)
 	if !known {
 		return protocol.Record{}, fmt.Errorf("no such receiver: %s (%w)", to, ErrUnknown)
@@ -1555,6 +1567,8 @@ func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *out
 			return protocol.Envelope{}, nil, err
 		}
 	}
+	// One record, one address: the receiver is named as it is registered.
+	to = b.resolve(to)
 	var rec protocol.Record
 	switch {
 	case answering != "" && from == DaemonAgent && to == answering:
@@ -1583,6 +1597,7 @@ func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *out
 		if err != nil {
 			return protocol.Envelope{}, nil, fmt.Errorf("reply-to: %w", err)
 		}
+		back = b.resolve(back)
 		if _, known := b.entity(back); !known {
 			return protocol.Envelope{}, nil, fmt.Errorf("no such reply address: %s (%w)", back, ErrUnknown)
 		}
@@ -1702,6 +1717,7 @@ func (b *Bus) route(rec protocol.Record, e protocol.Envelope) error {
 		// A route that was configured and has stopped working is the
 		// source's Owner's to fix, not the sender's mistake: it goes to the
 		// error log as well as to the sender (Q108).
+		next = b.resolve(next)
 		dst, ok := b.entity(next)
 		if !ok {
 			b.warnRepeated("the route from %s to %s is broken: %s is absent or inactive", rec.Name, next, next)
@@ -1753,7 +1769,7 @@ func (b *Bus) admits(r protocol.Record, name string) bool {
 	for _, s := range r.ACLActors() {
 		// "*" is every active User and Agent (docs/02-access.md#acl), so it
 		// admits a forwarding agent and never a queue or topic source.
-		if s == "*" && b.actor(name) || s == name || b.member(name, s) || b.runtimeTerm(name, s, r) {
+		if s == "*" && b.actor(name) || b.spells(s, name) || b.member(name, s) || b.runtimeTerm(name, s, r) {
 			return true
 		}
 	}
@@ -1766,6 +1782,7 @@ func (b *Bus) actor(name string) bool {
 	if _, user := b.users[name]; user {
 		return true
 	}
+	name = b.resolve(name)
 	r, ok := b.entity(name)
 	return ok && r.Kind == protocol.KindAgent
 }
@@ -1992,6 +2009,7 @@ func (b *Bus) Subscribe(caller, channel string, on bool) (protocol.Record, error
 	}
 	b.mu.Lock()
 	defer b.unlock()
+	n = b.resolve(n)
 	r, known := b.entity(n)
 	// A channel you may not see does not exist as far as you are concerned,
 	// exactly as a lookup answers — except to a name it delivers to, which
@@ -2136,6 +2154,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	// would let any caller name leave a permanent entry behind — and the
 	// wait could never end anyway, because Send refuses an unknown
 	// receiver, so nothing can ever arrive in it.
+	name = b.resolve(name)
 	rec, known := b.entity(name)
 	if !known {
 		b.unlock()
