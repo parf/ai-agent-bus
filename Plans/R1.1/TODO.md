@@ -10,8 +10,11 @@ Complete the release step and the remaining checks below. Open choices stay in [
 
 ## R1.1 release step
 
+Owner desk steps first, before the Mac runs below: create a second macOS user account mapped to a bus login (one dotted login among the two), and be at the Mac to log each account in and out when asked. Every Mac run follows the [Mac cleanup](../Team.v2/roles/common.md#mac-cleanup) rule.
+
 - [ ] Build the release archives. Check the first tagged `darwin-tmux` job and verify that the macOS full archives carry `tools/tmux` (T-89, UI.3).
 - [ ] UI.6: on a fresh non-admin Mac account without Homebrew, install from the release archive, run the daemon and Ask AI, upgrade, recover and uninstall without a password prompt. Exercise the bundled tmux and pinned kitty path once with kitty absent. [User-install checks](user-install/IMPLEMENTATION.md#proof).
+- [ ] MACP1 native cases (owner 2026-12-06: release step, not FUTURE), per [its slices](macos.md#slices-and-acceptance): the clean system-wide archive install and its job; two mapped users including a dotted login, cross-owner refusal and logout isolation; the installed admin MCP attach and its fallback; the runtime matrix with reopen, switch and sign-out.
 
 ## T-74 Desktop and headless setup
 
