@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.68 — 2026-12-06
+
+The host runner is agent-bus-runner, #runner, /var/lib/agent-bus/runner/, and every user runner shows as /var/lib/agent-bus/<login>-runner; a Telegram catch-all session #parf/tg; services read as the home for company secrets and configs, with a Locks link; the macOS user install puts ~/.local/bin on PATH for every zsh.
+
 ## 1.0.67 — 2026-12-06
 
 Ask AI works out of the box on Linux and macOS: its own work dir, first-run prompts answered, #bus/ask-ai-<login> sessions, a gear panel to choose and restart the runtime; agent-bus cli attaches or starts it and acts as the login. The Mac user install needs no root; the CLI finds every socket; setup requires bubblewrap on Linux and starts a missing Owner runner on upgrade.
