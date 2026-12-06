@@ -1,6 +1,6 @@
 # Read-only service secrets
 
-📌 **TL;DR:** Let people read a service's Secret and Configuration without being able to change them. Today reading needs Owner or Maintainer authority, which also grants writing. Owner, 2026-12-05: to be thought through; no design yet.
+📌 **TL;DR:** Let people read a record's Secret and Configuration without being able to change them, through one universal access level for every kind. Today reading needs Owner or Maintainer authority, which also grants writing. Owner, 2026-12-05: to be thought through; no design yet.
 
 ## The gap
 
@@ -8,8 +8,10 @@
 - **So:** a person who only needs a key, for a script or a tool, must be made a Maintainer, which also lets them change or remove the record.
 - **Wanted:** a read-only reader of a service's Secret and Configuration. Writing stays with the Owner and Maintainers.
 
-## Limits to keep
+## Direction
 
-- **Services only.** An agent's allow list means who may call it; its callers must never get its keys.
-- **The allow list stays use-only.** The owner first asked for "ACL reads the secret", then kept the [private-value rule](../../docs/constitution.md#-private-values) as is (2026-12-05); a reader grant is a separate, explicit authority.
-- **No mechanism chosen.** Options to weigh when designed: a reader list on the service record, a role in the grant model, or a scoped read token. Choose with the owner.
+- **One universal access level, not a services-only rule.** The [constitution](../../docs/constitution.md#-private-values) keeps one simple set of rules for every kind, with no exceptions (owner, 2026-12-05). So the answer is a new level, a reader of private values, granted the same way on any record that holds them: service, agent or group.
+- **It sits between the allow list and Maintainer:** it reads Secret and Configuration and changes nothing.
+- **Agents stay safe without an exception:** the allow list still means use only, so an agent's callers do not get its keys; an Owner who grants the reader level does so on purpose.
+- **The allow list stays use-only.** The owner first asked for "ACL reads the secret", then kept the [private-value rule](../../docs/constitution.md#-private-values) as is (2026-12-05).
+- **To design with the owner:** how the level is granted (a list on the record like Maintainers, or a role in the grant model), whether groups may hold it, and whether reads are logged.
