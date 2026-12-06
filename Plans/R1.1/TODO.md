@@ -52,6 +52,7 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
 ## Services, secrets and configs
 
 - ✅ SSC1 [Non-bus services, their Secrets and Configs](../../docs/03-records-service.md#non-bus-services-their-secrets-and-configs), owner 2026-12-05. The Web Face captions Services and links to its Locks. The guide shows how to read the existing private values from Bash and TypeScript. [Automatic reload proposal](../R1.2/service-secrets.md#reload-agents-when-their-secrets-change).
+  - Follow-up: [Configuration at service registration](FUTURE.md#configuration-at-service-registration).
 
 ## Telegram inbox session
 

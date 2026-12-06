@@ -8,6 +8,10 @@
 - Extend the development Ask AI launcher's trust check to local TypeScript imports. The current check covers the launcher entry point.
 - Investigate a first-use Claude sign-in flow under the installing person's account, with their approval.
 
+## Configuration at service registration
+
+- Let the Web Face's **Register service** form accept Configuration using the same JSON validation and permissions as **Edit settings**. See [Services](TODO.md#services-secrets-and-configs).
+
 ## Linux Bun installation
 
 - Pin the Bun used by `src/build.sh` to the same version and SHA-256 as setup.

@@ -9,7 +9,7 @@
 
 ## Why you'd want it
 
-- **Give access only to the people and agents that need it.** The record's Owner and Maintainers can read its Configuration and Secret. An agent can also read its own. The allow list opens the service card only. A caller who cannot see the record gets neither the card nor its values or digests. [Private values](constitution.md#-private-values)
+- **Give access only to the people and agents that need it.** Only the service's Owner and Maintainers get its Configuration, Secret or their digests. Everyone else gets neither the values nor the digests, even if the allow list lets them see the card. A reader other than the Owner needs Maintainer access, which also lets them write the Secret and edit the ACL. [Private values](constitution.md#-private-values)
 - **Change it in one place.** A script picks up the new value on its next read, and a running agent picks it up after a reload.
 - **Keep secrets out of Git, `.env` copies and shell history.** Read credentials when the application needs them.
 - **Revoke access in one place.** Remove the Maintainer grant that gives the reader access.
@@ -43,10 +43,13 @@ CONFIG=$(agent-bus config 'svc/x@your-node') || exit
 printf '%s\n' "$CONFIG" | jq -r '.region'
 ```
 
-Export the Secret's assignments to the environment for the service client. Bash executes sourced text. Use this form with a trusted Secret containing only shell-compatible assignments such as `NAME='value'`, with shell tracing off.
+Read a named key as text. This example expects one plain, unquoted `NAME=value` line per key, with no inline comments. Keep shell tracing off when reading the Secret. Use an env-file parser for [quoted or multiline values](#env-file-syntax).
 
 ```bash
-set -a; source <(agent-bus secret 'svc/x@your-node'); set +a
+API_KEY=$(
+  set -o pipefail
+  agent-bus secret 'svc/x@your-node' | sed -n 's/^API_KEY=//p'
+) || exit
 ```
 
 ### Read from TypeScript
