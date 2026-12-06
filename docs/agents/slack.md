@@ -119,7 +119,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 4. Reload and check; `whoami` names the workspace.
 
    ```sh
-   agent-bus call '#runner/ann@node.example' reload
+   agent-bus call '#runner@node.example' reload
    agent-bus call '#slack@node.example' whoami
    ```
 

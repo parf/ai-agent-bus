@@ -39,12 +39,12 @@ agent-bus ls --kind=agent
 
 ## Set the names
 
-Use your bus user name and the `realm` from status. Check that `RUNNER` matches the runner name in the listing; the bus realm need not match the computer's hostname. Pick another agent name if `hello-guide` is taken.
+Use your bus user name and the `realm` from status. `RUNNER` is the [host runner](setup.md#the-host-runner); check that it matches the runner name in the listing; the bus realm need not match the computer's hostname. Pick another agent name if `hello-guide` is taken.
 
 ```sh
 ME=your-bus-user
 REALM=your-bus-realm
-RUNNER="#runner/$ME@$REALM"
+RUNNER="#runner@$REALM"
 AGENT="#hello-guide@$REALM"
 AGENTS=/var/lib/agent-bus/agent.d
 ```

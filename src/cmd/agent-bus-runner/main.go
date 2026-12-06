@@ -1,5 +1,5 @@
 // Command agent-bus-runner is the runner: its person's agent on the
-// bus, #runner/<person>@<realm>, that serves the agents installed under
+// bus, #runner@<realm> for the host runner or #runner/<role>@<realm>, that serves the agents installed under
 // agent.d as the host configured them under runner/
 // (Plans/R1.0-Release/runner.md#runner). It has no bus identity of its
 // own and never holds its person's token: it is started with its own agent's
@@ -99,7 +99,7 @@ EXIT STATUS
 
 EXAMPLES
   agent-bus-runner --host=/var/lib/agent-bus/runner
-  agent-bus call '#runner/parf@demo' status
+  agent-bus call '#runner@demo' status
 
 SEE ALSO
   ` + display.SourceURL + `/docs/runner/configuration.md`
@@ -296,7 +296,7 @@ func (r *runner) become() error {
 		return fmt.Errorf("who am I: %w", err)
 	}
 	if !protocol.IsAgentName(who) {
-		return fmt.Errorf("%s is a person, not a runner: start it with the token of its person's agent, #runner/<person>@<realm>, never the person's own", who)
+		return fmt.Errorf("%s is a person, not a runner: start it with the token of its own runner agent, #runner@<realm> or #runner/<role>@<realm>, never the person's own", who)
 	}
 	r.name = who
 	if n, err := protocol.ParseName(r.name); err == nil {

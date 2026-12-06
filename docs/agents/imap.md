@@ -60,7 +60,7 @@ Use the IMAP package included with the bus installation. Enable one instance per
 ### Connect a Gmail account
 
 - Gmail works with an **app password** (needs 2-Step Verification); your normal Google password is refused.
-- Example: mailbox `your.name@gmail.com`, runner of `ann`.
+- Example: mailbox `your.name@gmail.com`, the host runner on `node.example`.
 
 1. Create the app password at <https://myaccount.google.com/apppasswords> (16 letters; keep a copy).
 2. Register the instance and hand its token to the runner:
@@ -79,7 +79,7 @@ Use the IMAP package included with the bus installation. Enable one instance per
    IMAP_PASSWORD='abcdefghijklmnop'
    ```
 
-4. Add `"imap/gmail": {"enabled": true, "sandbox": "on"}` to the [runner inventory](../runner/configuration.md#inventory), then `agent-bus call '#runner/ann@node.example' reload`.
+4. Add `"imap/gmail": {"enabled": true, "sandbox": "on"}` to the [runner inventory](../runner/configuration.md#inventory), then `agent-bus call '#runner@node.example' reload`.
 5. Check: `agent-bus call '#imap/gmail@node.example' 'sync 20'`, then `list 20`.
 
 - Google mails a "Security alert" after the first sign-in; that is expected.

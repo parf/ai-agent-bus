@@ -107,7 +107,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 4. Reload and check; `whoami` names your bot. “not configured” means the Secret is missing: fix it and reload.
 
    ```sh
-   agent-bus call '#runner/ann@node.example' reload
+   agent-bus call '#runner@node.example' reload
    agent-bus call '#telegram/ann@node.example' whoami
    ```
 

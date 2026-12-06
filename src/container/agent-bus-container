@@ -84,7 +84,7 @@ case ${1:---help} in
     shift
     own "$runner_home" agent-bus-runner
     [ -n "${AGENT_BUS_ADDR:-}" ] || fail "AGENT_BUS_ADDR is the daemon's address, such as http://agent-busd:6767"
-    [ -n "${AGENT_BUS_TOKEN:-}" ] || fail "AGENT_BUS_TOKEN is the token of #runner/<person>@<realm>"
+    [ -n "${AGENT_BUS_TOKEN:-}" ] || fail "AGENT_BUS_TOKEN is the token of the runner's own agent, such as #runner@<realm>"
     # The container is the boundary and has no sandbox: the image's example
     # runs with it off, said in the inventory a person can read and change.
     # The inventory lists the agents that are present, so a directory mounted over agent.d lists its own.

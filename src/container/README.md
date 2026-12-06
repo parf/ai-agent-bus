@@ -40,7 +40,7 @@ release-set verification is described in the [maintainer deployment guide](../..
 | Role | Account | Volume | Needs |
 |---|---|---|---|
 | `daemon` | `agent-busd` (990) | `/var/lib/agent-bus/daemon`: the database, logs, TLS | `AGENT_BUS_OWNER=<user>@<realm>`; the hostname is the realm, saved at the first start |
-| `runner` | `agent-bus-runner` (991) | `/var/lib/agent-bus/runner`: inventory, settings, agent tokens, work | `AGENT_BUS_ADDR`, `AGENT_BUS_TOKEN` of `#runner/<person>` |
+| `runner` | `agent-bus-runner` (991) | `/var/lib/agent-bus/runner`: inventory, settings, agent tokens, work | `AGENT_BUS_ADDR`, `AGENT_BUS_TOKEN` of `#runner@<realm>` |
 
 Each role starts as root only to give a fresh volume to its account, then runs
 as that account with no capabilities and no way to gain privilege (no new privileges, empty bounding set), so the image's setuid binaries stay inert. A directory the account owns is set to mode 0700, whatever it was; an empty volume is also given to the account first. A bind mount owned by anyone else must already be usable by the account and not writable by its group or others, or the start is refused by name and the directory is left as it was; one that is usable keeps its owner and mode. A container started as the account itself (`--user 990`) follows the same rules and cannot change an owner, so it refuses a directory it cannot use. Under rootless podman a bind mount with data needs `podman unshare chown 990:990 <dir>` (991 for the runner) first, or use a named volume. The daemon's and the runner's secrets
@@ -85,7 +85,7 @@ serves an agent only when `runner/agents.json` says `"sandbox": "off"` for it.
 On its first start the runner role writes that inventory for `echo`, and never
 changes it after. An agent left at the default, or set to `"on"`, is refused
 with "the sandbox is on and this host cannot give one", which
-`agent-bus call '#runner/<person>' status` shows.
+`agent-bus call '#runner@<realm>' status` shows.
 
 Every agent runs as the runner's own account, `agent-bus-runner` (uid 991). It
 can read whatever that account can: the runner's token in the runner's

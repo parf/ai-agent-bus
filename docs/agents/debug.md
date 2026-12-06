@@ -69,13 +69,13 @@ For a large or non-English test answer, call `big 64` or `unicode`. Debug has no
 <details>
 <summary>Step by step</summary>
 
-For `alice`'s runner on `node.example`, set `enabled:true` for `debug` in the inventory first, preserving other entries. Then register it, hand over its token and reload:
+For the host runner on `node.example`, set `enabled:true` for `debug` in the inventory first, preserving other entries. Then register it, hand over its token and reload:
 
 ```sh
 agent-bus register '#debug@node.example' --allow=@owner
 agent-bus token '#debug@node.example' | sudo install -o agent-bus-runner -m 600 /dev/stdin \
   '/var/lib/agent-bus/runner/tokens/%23debug@node.example'
-agent-bus call '#runner/alice@node.example' reload
+agent-bus call '#runner@node.example' reload
 ```
 
 - With explicit arguments `debug.py` runs one method and exits; KV, selftest and doctor need the serving process.

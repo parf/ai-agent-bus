@@ -152,7 +152,7 @@ agent-bus manage '#hello@host' --add-allow alice@host
 
 ## Who may manage the runner
 
-`#runner@<realm>` is yours, under the ACL you give it.
+`#runner@<realm>` is the node Owner's, under the ACL the Owner gives it.
 
 - **It answers** the calls of [operations](operations.md#controlling-one-agent): status, reload, the controls, deployment, and reading and writing the host's files. Anything else is refused by name.
 - **`status` is for whoever that ACL admits.**
