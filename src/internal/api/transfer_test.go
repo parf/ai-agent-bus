@@ -215,8 +215,8 @@ func fixtureKey(t *testing.T) (string, string) {
 	return key, strings.TrimSpace(string(pub))
 }
 
-// A runner's backup keys are its Owner's enrolled keys, answered only to a
-// #runner/… agent and always with its own Owner's; the call cannot name a key
+// A runner's backup keys are its Owner's enrolled keys, answered only to the
+// host runner #runner or a #runner/… agent, and always with its own Owner's; the call cannot name a key
 // (Plans/R1.1/TODO.md#backup-acceptance). The person is the record's Owner,
 // not the runner's name (J191): a root runner and a user-account runner of one
 // bare-named Owner are both answered, as the installed ones are.
@@ -255,6 +255,10 @@ func TestRunnerBackupKeysOnlyTheOwnersOwnRunner(t *testing.T) {
 		"#runner/parf@h": "parf", "#runner/parf-user@h": "parf",
 		"#hello@h":         "alice@h",
 		"#runner-up/bob@h": "bob@h", // a runner in name only
+		// The host runner, bare #runner: one is parf's, one bob's on
+		// another realm; neither gives power over a #runner/… record.
+		"#runner@h": "parf", "#runner@other": "bob@h",
+		"#hello/runner@h": "alice@h", "#runners@h": "alice@h", // runner as an instance, a longer name
 	} {
 		if _, e := s.bus.Register(protocol.Record{Name: name, Kind: protocol.KindAgent, Owner: owner}); e != nil {
 			t.Fatal(e)
@@ -273,6 +277,8 @@ func TestRunnerBackupKeysOnlyTheOwnersOwnRunner(t *testing.T) {
 		"#runner/parf@h": "parf", "#runner/parf-user@h": "parf",
 		// Named for dave, who has a key of his own: bob's runner gets bob's.
 		"#runner/dave@h": "bob@h",
+		// The bare #runner is answered its own Owner's keys, whoever that is.
+		"#runner@h": "parf", "#runner@other": "bob@h",
 	} {
 		code, body, out := keysOf(who, map[string]any{})
 		if code != http.StatusOK || out.Owner != want || len(out.Recipients) != 1 || out.Recipients[0] != pub[want] || len(out.Fingerprints) != 1 {
@@ -286,7 +292,7 @@ func TestRunnerBackupKeysOnlyTheOwnersOwnRunner(t *testing.T) {
 	}
 	// A runner's Owner, an agent that is no runner and one of another template
 	// are refused, and see no key at all.
-	for _, who := range []string{"alice@h", "parf", "#hello@h", "#runner-up/bob@h"} {
+	for _, who := range []string{"alice@h", "parf", "#hello@h", "#runner-up/bob@h", "#hello/runner@h", "#runners@h"} {
 		code, body, _ := keysOf(who, map[string]any{})
 		if code != http.StatusForbidden || strings.Contains(body, "ssh-ed25519") {
 			t.Fatalf("%s: %d %s", who, code, body)

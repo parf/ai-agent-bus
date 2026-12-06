@@ -95,7 +95,7 @@ type RunnerBackupKeys struct {
 	Fingerprints []string `json:"recipient_fingerprints"`
 }
 
-// runnerBackupKeys answers a runner agent, #runner/…, its own Owner's enrolled
+// runnerBackupKeys answers a runner agent, #runner or #runner/…, its own Owner's enrolled
 // Ed25519 public keys: the recipients of the runner's backup
 // (docs/runner/operations.md#backing-up-the-runner). The person is the record's
 // Owner, never read from the runner's name: a user-account runner is
@@ -110,8 +110,11 @@ func (s *Server) runnerBackupKeys(w http.ResponseWriter, r *http.Request, caller
 		return
 	}
 	owner, found := s.bus.OwnerOf(caller.String())
-	if !caller.Agent || caller.Template != "runner" || !found || owner == "" {
-		s.refuse(w, http.StatusForbidden, "authority", "backup keys answer only a runner agent, #runner/…, with its own Owner's keys")
+	// A runner is the host runner, the bare #runner, or one of #runner/…;
+	// either name answers only its own Owner, so neither reaches another's.
+	runner := caller.Template == "runner" || caller.Template == "" && caller.Local == "runner"
+	if !caller.Agent || !runner || !found || owner == "" {
+		s.refuse(w, http.StatusForbidden, "authority", "backup keys answer only a runner agent, #runner or #runner/…, with its own Owner's keys")
 		return
 	}
 	recipients, fingerprints, e := s.backupRecipients(owner)
