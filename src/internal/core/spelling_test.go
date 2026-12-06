@@ -130,19 +130,68 @@ func TestTheSecondSpellingOfARecordIsRefusedNamingBoth(t *testing.T) {
 	}
 }
 
-func TestAUsersSecondSpellingIsRefusedAndAnEditReachesIt(t *testing.T) {
+// A name stored inside a record — a deliver-to term — is stored as the
+// record it names is registered, so a fan-out reaches that record's inbox and
+// removal through either spelling finds it.
+func TestADeliverToTermIsStoredAsTheRecordIsRegistered(t *testing.T) {
 	b := spellingFixture(t)
-	if _, err := b.SetUser("owner@h", protocol.User{Name: "bob"}, true); err != nil {
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindPubSub, Name: "news", Owner: "alice@h", Allow: []string{"*"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.SetUser("owner@h", protocol.User{Name: "bob@node.example"}, true); !errors.Is(err, ErrExists) || !strings.Contains(err.Error(), "bob@node.example is already registered as bob") {
-		t.Fatalf("a user's second spelling: %v", err)
+	r, err := b.Manage("alice@h", Management{Name: "news@node.example", Subs: &[]string{"#rt", "#tg@node.example"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if u, err := b.SetUser("owner@h", protocol.User{Name: "bob@node.example", Status: protocol.StatusInactive}, false); err != nil || u.Name != "bob" {
-		t.Fatalf("an edit through the other spelling: %q %v", u.Name, err)
+	if strings.Join(r.Subs, ",") != "#rt@node.example,#tg" {
+		t.Fatalf("deliver-to stored %v", r.Subs)
 	}
-	if _, ok := b.records["bob@node.example"]; ok {
-		t.Fatal("an edit through the other spelling made a second user")
+	if _, err := b.Send(protocol.Envelope{From: "alice@h", To: "news@node.example", Body: "fan"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []string{"#rt", "#tg@node.example"} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		got, err := b.ConsumeAs(ctx, "alice@h", read, "", "", false, false)
+		cancel()
+		if err != nil || got.Body != "fan" {
+			t.Fatalf("%s missed the fan-out: %q %v", read, got.Body, err)
+		}
+	}
+	if r, err = b.RemoveRecipient("alice@h", "news", "#rt"); err != nil || strings.Join(r.Subs, ",") != "#tg" {
+		t.Fatalf("removing #rt by its bare spelling left %v (%v)", r.Subs, err)
+	}
+	b.mu.Lock()
+	defer b.unlock()
+	for _, stray := range []string{"#rt", "#tg@node.example", "news@node.example"} {
+		if _, made := b.inboxes[stray]; made {
+			t.Fatalf("an inbox was made under the other spelling %s", stray)
+		}
+	}
+}
+
+// Users are never paired: `bob` and `bob@node.example` are two people, as
+// docs/01-identity-and-authority.md#names says. Pairing them is an owner
+// decision, not a side effect.
+func TestAUsersTwoSpellingsStaySeparate(t *testing.T) {
+	b := spellingFixture(t)
+	if _, err := b.SetUser("owner@h", protocol.User{Name: "carol"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.Lookup("owner@h", "carol@node.example"); ok {
+		t.Fatal("a user's realm form found the bare user")
+	}
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#door", Owner: "alice@h", Allow: []string{"carol@node.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MaySend("carol", "#door"); !errors.Is(err, ErrNotAllow) {
+		t.Fatalf("an allow entry for carol@node.example admitted carol: %v", err)
+	}
+	for _, name := range []string{"bob", "bob@node.example"} {
+		if _, err := b.SetUser("owner@h", protocol.User{Name: name}, true); err != nil {
+			t.Fatalf("user %s: %v", name, err)
+		}
+		if r, ok := b.Lookup("owner@h", name); !ok || r.Name != name {
+			t.Fatalf("%s found %q %v", name, r.Name, ok)
+		}
 	}
 }
 
@@ -165,6 +214,16 @@ func TestAnExistingPairKeepsItsOwnRecords(t *testing.T) {
 		if got := b.LockRecordOf(name); got != name {
 			t.Fatalf("%s locks as %s", name, got)
 		}
+	}
+	// An allow entry names the record that holds that exact spelling.
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#only", Owner: "alice@h", Allow: []string{"#p@later.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MaySend("#p@later.example", "#only"); err != nil {
+		t.Fatalf("the named spelling refused: %v", err)
+	}
+	if err := b.MaySend("#p", "#only"); !errors.Is(err, ErrNotAllow) {
+		t.Fatalf("the other record of a pair was admitted by its twin's entry: %v", err)
 	}
 }
 

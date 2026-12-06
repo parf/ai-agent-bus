@@ -24,8 +24,9 @@ func (b *Bus) may(caller string, r protocol.Record) bool {
 	if len(r.Allow) == 0 {
 		return false
 	}
+	alias := b.alias(caller)
 	for _, s := range r.ACLActors() {
-		if s == "*" || b.spells(s, caller) || b.runtimeTerm(caller, s, r) || b.member(caller, s) {
+		if s == "*" || s == caller || alias != "" && s == alias || b.runtimeTerm(caller, s, r) || b.member(caller, s) {
 			return true
 		}
 	}

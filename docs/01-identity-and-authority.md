@@ -42,15 +42,15 @@ Use a name to address someone or something on the bus:
 - `#telegram/work` and `#telegram/home` — separate instances, each with its own settings.
 - `.2`, `.3`, and so on — additional instances of the same agent: `#telegram/work.2@team`.
 
-An optional ending such as `@team` distinguishes names: `#worker@team`. It names a namespace, not necessarily the computer running the agent. `alice` and `alice@other` are different names; the bus never adds an ending for you.
+An optional ending such as `@team` distinguishes names: `#worker@team`. It names a namespace, not necessarily the computer running the agent. `alice` and `alice@team` are different names; the bus never adds an ending for you.
 
-The node's own realm is the exception: with the [bus setup](agents/bus.md#configuration) realm `team`, `alice` and `alice@team`, or `#worker` and `#worker@team`, find one record, whichever spelling registered it, so a send, a read, a secret, a lock or an allow entry reaches it either way.
+An Agent's or a Service's name in the node's own realm is the exception: with the [bus setup](agents/bus.md#configuration) realm `team`, `#worker` and `#worker@team` find one record, whichever spelling registered it, so a send, a read, a secret, a lock or an allow entry reaches it either way.
 
 | Case | Rule |
 |---|---|
 | A record holds each spelling | Each spelling finds its own record; the two are never merged |
 | Registering the second spelling of a record | Refused, naming the record that holds the first |
-| Another realm, a mounted name, a node with no realm, a realm a directory backs | No other spelling |
+| A User, a Group, another realm, a mounted name, a node with no realm, a realm a directory backs | No other spelling |
 
 - Names are normalized to lowercase ASCII and limited to 64 characters, including prefixes and the realm.
 - The last `@` separates the realm; an instance may itself contain an address-like name.

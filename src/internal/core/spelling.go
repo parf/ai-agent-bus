@@ -13,6 +13,7 @@ import (
 // two records that already hold both spellings each keep their own; a
 // foreign realm, a mounted name and a node with no realm are never paired,
 // nor is a realm a directory backs, whose names are enrolled, not registered.
+// Users are never paired either: `alice` and `alice@team` stay two people.
 
 // otherSpelling is name's other spelling on this node, or "" when it has
 // none. Caller holds b.mu.
@@ -42,32 +43,46 @@ func (b *Bus) otherSpelling(name string) string {
 	return n.String()
 }
 
+// pairedWith is the record holding name's other spelling, or "" when none
+// does, name is a User's, or that record is one. Caller holds b.mu.
+func (b *Bus) pairedWith(name string) string {
+	if _, user := b.users[name]; user {
+		return ""
+	}
+	alt := b.otherSpelling(name)
+	if alt == "" {
+		return ""
+	}
+	if r, ok := b.records[alt]; !ok || r.Kind == protocol.KindUser {
+		return ""
+	}
+	return alt
+}
+
 // resolve is the record key name finds: name itself when a record holds it,
-// else its other spelling when a record holds that, else name. Caller holds
-// b.mu.
+// else the record holding its other spelling, else name. Caller holds b.mu.
 func (b *Bus) resolve(name string) string {
 	if _, ok := b.records[name]; ok {
 		return name
 	}
-	if alt := b.otherSpelling(name); alt != "" {
-		if _, ok := b.records[alt]; ok {
-			return alt
-		}
+	if alt := b.pairedWith(name); alt != "" {
+		return alt
 	}
 	return name
 }
 
-// spells says whether an ACL entry names caller: by caller's own spelling, or
-// by its other one when no record holds that spelling for itself. Caller holds
-// b.mu.
-func (b *Bus) spells(entry, caller string) bool {
-	if entry == caller {
-		return true
+// alias is caller's other spelling for matching ACL entries: "" when caller
+// is a User, has none, or a record holds that spelling for itself. Asked once
+// per check, not once per entry. Caller holds b.mu.
+func (b *Bus) alias(caller string) string {
+	if _, user := b.users[caller]; user {
+		return ""
 	}
-	if _, own := b.records[entry]; own {
-		return false
+	alt := b.otherSpelling(caller)
+	if _, own := b.records[alt]; own {
+		return ""
 	}
-	return entry == b.otherSpelling(caller)
+	return alt
 }
 
 // secondSpelling refuses registering name when a record already holds its
@@ -77,10 +92,8 @@ func (b *Bus) secondSpelling(name string) error {
 	if _, ok := b.records[name]; ok {
 		return nil
 	}
-	if alt := b.otherSpelling(name); alt != "" {
-		if _, ok := b.records[alt]; ok {
-			return fmt.Errorf("%w: %s is already registered as %s, its other spelling on this node", ErrExists, name, alt)
-		}
+	if alt := b.pairedWith(name); alt != "" {
+		return fmt.Errorf("%w: %s is already registered as %s, its other spelling on this node", ErrExists, name, alt)
 	}
 	return nil
 }
