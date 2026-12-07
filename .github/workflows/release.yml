@@ -137,7 +137,10 @@ jobs:
             expected="dist/$edition-$version-darwin-$ARCHIVE_ARCH.tar.gz"
             test -f "$expected" || { echo "missing expected archive: $expected" >&2; exit 1; }
           done
-          tar -tzf "dist/agent-bus-$version-darwin-$ARCHIVE_ARCH.tar.gz" | grep -qx "agent-bus-$version-darwin-$ARCHIVE_ARCH/tools/tmux" ||
+          # The whole listing first: under pipefail, grep -q stopping at its
+          # match would leave tar to die of SIGPIPE and fail the step.
+          listing=$(tar -tzf "dist/agent-bus-$version-darwin-$ARCHIVE_ARCH.tar.gz")
+          grep -qx "agent-bus-$version-darwin-$ARCHIVE_ARCH/tools/tmux" <<<"$listing" ||
             { echo "the macOS full archive carries no tools/tmux" >&2; exit 1; }
           src/release-verify.sh dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

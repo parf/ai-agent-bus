@@ -134,9 +134,11 @@ done
 # Proof: no slice needs a macOS newer than the deployment target. minos is
 # LC_BUILD_VERSION's, or LC_VERSION_MIN_MACOSX's version on an older linker.
 minos_of() { # arch -> the slice's minimum macOS
+	# awk reads to the end, never exit: under pipefail an early exit would
+	# leave otool to die of SIGPIPE.
 	otool -l -arch "$1" "$output" | awk '
-		/cmd LC_BUILD_VERSION/ { b = 1 } b && $1 == "minos" { print $2; exit }
-		/cmd LC_VERSION_MIN_MACOSX/ { v = 1 } v && $1 == "version" { print $2; exit }'
+		/cmd LC_BUILD_VERSION/ { b = 1 } b && !found && $1 == "minos" { print $2; found = 1 }
+		/cmd LC_VERSION_MIN_MACOSX/ { v = 1 } v && !found && $1 == "version" { print $2; found = 1 }'
 }
 version_above() { # a b -> true when version a is above b, numerically
 	awk -v a="$1" -v b="$2" 'BEGIN {
