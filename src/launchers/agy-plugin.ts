@@ -255,7 +255,7 @@ export type AgyModelsRun = {
  *  lists. It never falls back to a fixed id: when the list cannot be read or
  *  holds no Claude Sonnet, it throws an error that names why. */
 export function resolveAgy3pModel(run: AgyModelsRun): string {
-  const hint = "pass --model <id> to choose one";
+  const hint = "pass --model <id> to choose one (`agy models` lists them)";
   const tail = (run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" | ");
   const why = tail ? `: ${tail}` : "";
   if (run.error) throw new Error(`--3p could not run \`agy models\` (${run.error.message}); ${hint}`);

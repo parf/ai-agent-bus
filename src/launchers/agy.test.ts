@@ -340,6 +340,10 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
     const newer = models + "\nclaude-sonnet-6-0-high\tClaude Sonnet 6.0 (High)\nclaude-sonnet-6-0-medium\tClaude Sonnet 6.0 (Medium)\n";
     expect(selectLatestClaudeSonnet(newer)).toBe("claude-sonnet-6-0-medium");
 
+    // Version parts compare as numbers: 5-10 is newer than 5-5 and 5-9.
+    const minor = models + "\nclaude-sonnet-5-9-medium\tClaude Sonnet 5.9 (Medium)\nclaude-sonnet-5-10-high\tClaude Sonnet 5.10 (High)\n";
+    expect(selectLatestClaudeSonnet(minor)).toBe("claude-sonnet-5-10-high");
+
     expect(selectLatestClaudeSonnet("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n")).toBeUndefined();
   });
 
@@ -349,17 +353,17 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
 
     // `agy models` failed: non-zero exit, signal, spawn error or timeout
     expect(() => resolveAgy3pModel({ status: 1, stdout: listed, stderr: "not signed in\n" }))
-      .toThrow("--3p: `agy models` exited 1: not signed in; pass --model <id> to choose one");
+      .toThrow("--3p: `agy models` exited 1: not signed in; pass --model <id> to choose one (`agy models` lists them)");
     expect(() => resolveAgy3pModel({ status: null, signal: "SIGKILL", stdout: "" }))
-      .toThrow("--3p: `agy models` was killed by SIGKILL; pass --model <id> to choose one");
+      .toThrow("--3p: `agy models` was killed by SIGKILL; pass --model <id> to choose one (`agy models` lists them)");
     expect(() => resolveAgy3pModel({ status: null, signal: "SIGTERM", error: new Error("spawnSync agy ETIMEDOUT") }))
-      .toThrow("--3p could not run `agy models` (spawnSync agy ETIMEDOUT); pass --model <id> to choose one");
+      .toThrow("--3p could not run `agy models` (spawnSync agy ETIMEDOUT); pass --model <id> to choose one (`agy models` lists them)");
     expect(() => resolveAgy3pModel({ status: null, error: new Error("spawnSync agy ENOENT") }))
       .toThrow("could not run `agy models` (spawnSync agy ENOENT)");
 
     // `agy models` ran but lists no Claude Sonnet, or nothing at all
     expect(() => resolveAgy3pModel({ status: 0, stdout: "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n" }))
-      .toThrow("--3p found no Claude Sonnet model in `agy models` output; pass --model <id> to choose one");
+      .toThrow("--3p found no Claude Sonnet model in `agy models` output; pass --model <id> to choose one (`agy models` lists them)");
     expect(() => resolveAgy3pModel({ status: 0, stdout: "" })).toThrow("found no Claude Sonnet model");
   });
 

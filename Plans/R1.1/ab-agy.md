@@ -16,7 +16,7 @@
 | Session-only policy | `agy --settings` applies settings for one launch without writing `~/.gemini/antigravity-cli/settings.json`; `--dangerously-skip-permissions` enforces automatic execution |
 | Resume | `agy --conversation <id>` (`-r`, `--resume`), `agy conversations list` |
 | Accounts | `-1` default home, `-2` sibling `~/.agy2` or `AGY_HOME` + `2`, set as `HOME`: separate config and sessions only. The login is shared: `agy` keeps its OAuth token in the OS keyring as one fixed item (service `gemini`, user `antigravity`), so every home signs in as the same account and `-2` warns about it |
-| Third-party models | `agy models` lists available models; `--3p` selects the latest available Claude Sonnet model; when `agy models` fails or lists no Claude Sonnet, it stops with the reason and asks for `--model`, never a fixed fallback id |
+| Third-party models | `agy models` lists available models; `--3p` selects the latest available Claude Sonnet model: the highest version wins first (parts compared as numbers), then effort medium > high > low, medium first as the balanced default for an unattended session; when `agy models` fails or lists no Claude Sonnet, it stops with the reason and asks for `--model`, never a fixed fallback id |
 | Headless / Ask AI | `agy acp` or `agy -p` stream-json; deferred ([RD244](DECISIONS.md#recorded-decisions)) |
 
 ## Architecture
