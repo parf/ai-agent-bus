@@ -17,7 +17,7 @@ R1.1 is published as [1.1.2](done/release-1.1-publication.md#release-112-publica
 
 1. Main goal: the Ask AI panel on macOS, in the Web Face, after the CLI-only [S5](ai-setup.md#s5-macos-session) of R1.1 (owner, 2026-12-03).
 2. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#post-11-batch-ai-operations)).
-3. [Antigravity CLI launcher (`ab-agy`)](ab-agy.md#antigravity-cli-launcher-ab-agy): run a live `agy` session behind a bus name with tools and pushed messages ([№AGY1](TODO.md#post-11-antigravity-cli-launcher)).
+3. [Antigravity CLI launcher (`ab-agy`)](ab-agy.md#antigravity-cli-launcher-ab-agy): run a live `agy` session behind a bus name with tools and pushed messages ([AGY1](TODO.md#post-11-antigravity-cli-launcher)).
 
 ## Planning
 

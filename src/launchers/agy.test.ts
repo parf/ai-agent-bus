@@ -124,9 +124,18 @@ describe("Agy adapter", () => {
       expect((err as AgyError).message).toContain("failed after enqueue");
     }
 
-    // Timeout error is never retryable
-    const timeoutErr = new AgyError(124, "agy agentapi timed out after 15000ms", false);
-    expect(agyTransientDelivery(timeoutErr)).toBe(false);
+    // Real defaultExec timeout (hanging subprocess) is never retryable
+    const hangAgy = new Agy([process.execPath, "-e", "setTimeout(() => {}, 10_000)"], () => {});
+    hangAgy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    try {
+      await hangAgy.deliver("hi", "m-timeout-real", "Message from #alice@node", 100);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(AgyError);
+      expect((err as AgyError).status).toBe(124);
+      expect((err as AgyError).message).toContain("timed out");
+      expect(agyTransientDelivery(err)).toBe(false);
+    }
 
     // Pre-dial connection refused IS retryable
     const dialAgy = new Agy(["agy"], () => {}, {}, async () => ({
@@ -265,11 +274,15 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
     expect(withPromptWord.runtimeArgs[promptIdx + 1]).toContain("help");
     expect(findDisallowedAgySubcommand(["-i", "help"])).toBeUndefined();
 
-    // Actual disallowed subcommands and print mode are refused
+    // Actual disallowed subcommands (at index 0 or after flags) and print mode are refused
     expect(findDisallowedAgySubcommand(["help"])).toBe("help");
     expect(findDisallowedAgySubcommand(["mcp", "list"])).toBe("mcp");
+    expect(findDisallowedAgySubcommand(["--model", "gemini-4-neon-medium", "help"])).toBe("help");
+    expect(findDisallowedAgySubcommand(["--continue", "mcp"])).toBe("mcp");
+    expect(findDisallowedAgySubcommand(["-i", "help", "mcp"])).toBe("mcp");
     expect(() => buildAgyLaunchArgs({ args: ["help"], bindScript })).toThrow(/interactive/);
     expect(() => buildAgyLaunchArgs({ args: ["mcp"], bindScript })).toThrow(/interactive/);
+    expect(() => buildAgyLaunchArgs({ args: ["--model", "x", "help"], bindScript })).toThrow(/interactive/);
     expect(() => buildAgyLaunchArgs({ args: ["-p", "hi"], bindScript })).toThrow(/interactive/);
 
     // --3p model override applies when caller did not pass --model, and yields to explicit --model
@@ -439,7 +452,7 @@ describe("control /bind and pushBinders bindAgy", () => {
     expect(delivered[0]!.text).toContain("ping from bus");
   });
 
-  test("bindAgy does NOT retry a delivery timeout so a message is never delivered twice", async () => {
+  test("bindAgy does NOT retry a real defaultExec delivery timeout so a message is never delivered twice", async () => {
     let attempts = 0;
     const notices: string[] = [];
     let currentPush: { stop(): void; done: Promise<void>; ended(): string | undefined } | undefined;
@@ -460,6 +473,7 @@ describe("control /bind and pushBinders bindAgy", () => {
         return null;
       },
     } as any;
+    const realAgy = new Agy([process.execPath, "-e", "setTimeout(() => {}, 10_000)"], () => {});
     const { bindAgy } = pushBinders({
       runtime: "agy",
       session: { id: VALID_ID },
@@ -471,10 +485,10 @@ describe("control /bind and pushBinders bindAgy", () => {
       log: () => {},
       warn: (s) => notices.push(s),
       agy: {
-        bind: () => {},
-        deliver: async () => {
+        bind: (info) => realAgy.bind(info),
+        deliver: async (text, id, title) => {
           attempts++;
-          throw new AgyError(124, "agy agentapi timed out after 15000ms", false);
+          await realAgy.deliver(text, id, title, 100);
         },
       },
       setPush: (p) => { currentPush = p; },
