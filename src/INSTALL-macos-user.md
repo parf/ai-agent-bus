@@ -29,6 +29,8 @@ For a bus shared by several logins of the Mac, use the [system-wide Mac install]
    xattr -dr com.apple.quarantine .
    ```
 
+   If you skip it, Gatekeeper blocks the unsigned `agent-bus-setup`: at the desktop it shows a prompt; over SSH, with no screen to show it on, setup is killed at once (exit 137) or waits on a prompt nobody sees.
+
 3. Run setup as your ordinary login from the unpacked release.
 
    ```sh

@@ -36,7 +36,7 @@ tar -xzf agent-bus-*.tar.gz -C agent-bus-install --strip-components=1
 sudo ./agent-bus-install/agent-bus-setup --owner "$USER"
 ```
 
-- If Gatekeeper blocks setup after a browser download, run `xattr -dr com.apple.quarantine .` inside the verified, unpacked release directory.
+- If Gatekeeper blocks setup after a browser download, run `xattr -dr com.apple.quarantine .` inside the verified, unpacked release directory. If you skip it, Gatekeeper blocks the unsigned `agent-bus-setup`: at the desktop it shows a prompt; over SSH, with no screen to show it on, setup is killed at once (exit 137) or waits on a prompt nobody sees.
 - Finish with `mdhouse --help` from the same login.
 
 ### Check
