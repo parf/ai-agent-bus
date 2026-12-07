@@ -1,11 +1,7 @@
 # Changelog 1.0
 
-📌 **TL;DR:** Changes on the 1.0 line, closed at 1.0.69, newest first.
+📌 **TL;DR:** Changes on the 1.0 line, closed at 1.0.68, newest first; 1.0.69 was published inside [1.1.0](../../CHANGELOG.1.1.md#110--2026-12-07).
 The development history is [changelog 0.9](CHANGELOG.0.9.md#changelog-09).
-
-## 1.0.69 — 2026-12-06
-
-Releases now skip any version still in use and keep runners on a refreshed pack; setup restores an older archive down to the daemon state format; a group member in the other spelling of a name is refused; the team tmux socket is repaired, never replaced.
 
 ## 1.0.68 — 2026-12-06
 

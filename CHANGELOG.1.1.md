@@ -3,6 +3,15 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
-## 1.1.0 — 2026-12-06
+## 1.1.0 — 2026-12-07
 
-R1.1 release candidate: the 1.0.69 code, opening the 1.1 line. [R1.1 scope](Plans/R1.1/README.md#scope).
+R1.1 release, the first published 1.1 changeset: 1.0.69–1.1.0, squashed. [R1.1 scope](Plans/R1.1/README.md#scope).
+
+| Area | Changes |
+|---|---|
+| Setup | `setup --upgrade` accepts an older archive, down to the daemon's state format; a newer state format is refused before any write. A checked upgrade keeps only the new release, never one a process still runs from. Linux runners restart on the new release; apt package lists are refreshed first; release links are written with umask 022 |
+| macOS | An upgrade refreshes and reloads the daemon, faces and runners; the system daemon enables enrolled SSH keys; setup names a found mdhouse and warns when the login PATH lacks it; the guides say what Gatekeeper does without the quarantine step |
+| Ask AI | Its tmux session is the bus name with dots and colons as underscores; on macOS it runs the release's own tmux; purge removes its data |
+| Names | A record's realm form and bare name find one record; a second spelling, or a group member in the other spelling, is refused |
+| Agents and team | A Telegram route change saves a copy and shows the diff; tmux-sessions never starts a second server on the default socket |
+| Docs | A short admin MCP page; the README shows the main components |
