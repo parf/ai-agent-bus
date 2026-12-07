@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { validateAgyBinding, type AgyBinding } from "../mcp/agy.ts";
 
 export const SMALL_BODY = 4096;
 
-// Four capabilities: rename this launcher, name a fork of its session, set its terminal label, and take a
-// runtime hook's event for the tab's state marker. Never accepts an arbitrary bus address or principal. The
-// credential is kept in the existing private session file.
+// Five capabilities: rename this launcher, name a fork of its session, set its terminal label, take a
+// runtime hook's event for the tab's state marker, and bind a runtime's local server (ab-agy). Never
+// accepts an arbitrary bus address or principal. The credential is kept in the existing private session file.
 export function serveControl(rename: (title?: string) => Promise<string>, fork?: (id: string) => Promise<string>,
-  label?: (text?: string) => { current: string; recommended: string }, state?: (event: Record<string, unknown>) => void) {
+  label?: (text?: string) => { current: string; recommended: string }, state?: (event: Record<string, unknown>) => void,
+  bind?: (info: AgyBinding) => Promise<string> | string) {
   const token = randomUUID();
   const server = Bun.serve({
     // A Stop hook carries the last answer; the other capabilities stay small by their own checks.
@@ -54,6 +56,16 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
           const input = await small() as { label?: unknown };
           if (input.label !== undefined && typeof input.label !== "string") return new Response("label must be a string", { status: 400 });
           return Response.json(label(input.label as string | undefined));
+        } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 400 }); }
+      }
+      // The fifth: a runtime's local server handoff (ab-agy). Validates a
+      // loopback address, UUID conversation ID and non-empty CSRF token.
+      if (req.method === "POST" && path === "/bind" && bind) {
+        try {
+          const input = await small();
+          if (!input || typeof input !== "object" || Array.isArray(input)) return new Response("bind payload must be an object", { status: 400 });
+          const info = validateAgyBinding(input as Record<string, unknown>);
+          return new Response(await bind(info));
         } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 400 }); }
       }
       if (req.method !== "POST" || path !== "/rename") return new Response("not found", { status: 404 });

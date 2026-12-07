@@ -9,7 +9,7 @@ import { realpathSync, statSync } from "node:fs";
 
 export const ownerACL = "@owner";
 export function runtimeTags(runtime?: string): string[] {
-  return runtime && ["claude","codex","opencode"].includes(runtime) ? ["ai-cli", runtime] : [];
+  return runtime && ["claude","codex","opencode","agy"].includes(runtime) ? ["ai-cli", runtime] : [];
 }
 
 // ab-* identities always admit the Owner's other Agents. Keep

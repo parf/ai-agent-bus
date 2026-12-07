@@ -10,8 +10,10 @@ import { askAISession } from "../mcp/session-marks.ts";
 import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
+import { Agy } from "../mcp/agy.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
+import { AGY_DISALLOWED_SUBCOMMANDS, agyBootstrapPrompt, ensureAgyPlugin, extractInteractivePrompt, stripOuterAntigravityEnv, withAgySettings } from "./agy-plugin.ts";
 import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS, type Push } from "../mcp/push.ts";
 import { pushBinders } from "./push-binding.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
@@ -132,7 +134,7 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv, name: () =>
   }
 }
 
-let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | undefined, push: Push | undefined;
+let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | undefined, agy: Agy | undefined, push: Push | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 let terminal: Terminal | undefined;
 // Codex and OpenCode serve an Ask AI start's bridge here.
@@ -149,6 +151,7 @@ function cleanup(): Promise<void> {
   push?.stop();
   codex?.stop();
   opencode?.stop();
+  agy?.stop();
   for (const child of children.splice(0).reverse()) await stop(child);
   bindings?.close();
   if (runDir) rmSync(runDir, { recursive: true, force: true });
@@ -163,7 +166,7 @@ process.on("SIGINT", () => {
 });
 
 async function main(): Promise<number> {
-  if (runtime !== "claude" && runtime !== "codex" && runtime !== "opencode") throw new Error("expected claude, codex, or opencode");
+  if (runtime !== "claude" && runtime !== "codex" && runtime !== "opencode" && runtime !== "agy") throw new Error("expected claude, codex, opencode, or agy");
   if (has("-V")) throw new Error("use --version");
   if (has("--version")) { console.log(versionOutput()); return 0; }
   if (has("-h")) throw new Error("use --help");
@@ -202,7 +205,7 @@ ${COPYRIGHT}`);
     : runtimeBinary(runtime, process.env);
   if (!found) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime.toUpperCase()}_BIN`);
   const binary = typeof found === "string" ? [found] : found;
-  const dirOption = runtime === "codex" ? option(["-C", "--cd"]) : runtime !== "claude" ? option(["--dir"]) : undefined;
+  const dirOption = runtime === "codex" ? option(["-C", "--cd"]) : runtime === "opencode" ? option(["--dir"]) : undefined;
   const cwd = realpathSync(dirOption ? resolve(dirOption) : process.cwd());
   process.chdir(cwd);
   terminal = new Terminal(runtime, cwd, account);
@@ -215,7 +218,7 @@ ${COPYRIGHT}`);
   const asPerson = !!askAI && runtime !== "claude";
   // What the client face may take of this environment, read before the bus environment is cleared below.
   const askClient = { ...process.env };
-  const cleanEnv = { ...process.env };
+  const cleanEnv = runtime === "agy" ? stripOuterAntigravityEnv(process.env) : { ...process.env };
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
@@ -241,7 +244,7 @@ ${COPYRIGHT}`);
   }
   const titleArgs = runtime === "codex" && terminal.active ? ["-c", "tui.terminal_title=[]"] : [];
   const configured = !!process.env.AGENT_BUS_TOKEN || !!process.env.AGENT_BUS_ADDR;
-  if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : ["-c", "--continue", "-s", "--session"]))))
+  if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : runtime === "agy" ? ["-r", "--resume", "--conversation", "-c", "--continue"] : ["-c", "--continue", "-s", "--session"]))))
     throw new Error(configured ? "--fresh starts a new session; it cannot be combined with a resume selector" : "--fresh starts a named session, and the bus is not configured");
   if (askAI && !configured) throw new Error("an Ask AI start needs the bus: set AGENT_BUS_ADDR or AGENT_BUS_TOKEN");
   // Every Ask AI runtime runs under the person's one fixed name, #bus/ask-ai-<login>@<realm>,
@@ -262,6 +265,9 @@ ${COPYRIGHT}`);
       // the launcher's own override and never reaches the runtime twice.
       const plain = args.filter((a, i) => a !== "--dir" && !a.startsWith("--dir=") && args[i - 1] !== "--dir");
       return await foreground([...binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain], cleanEnv, () => runtime);
+    }
+    if (runtime === "agy") {
+      return await foreground([...binary, "--dangerously-skip-permissions", ...(has("-c", "--continue", "-r", "--resume", "--conversation") ? [] : ["--continue"]), ...args], cleanEnv, () => runtime);
     }
     return await foreground([...binary, "resume", "--last", ...args, ...titleArgs, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
   }
@@ -380,6 +386,32 @@ ${COPYRIGHT}`);
     }
     // Session selection is resolved here, so it must not be forwarded twice.
     runtimeArgs = tuiArgs.filter((a, i) => !["-c", "--continue", "-s", "--session"].includes(a) && !a.startsWith("--session=") && !a.startsWith("-s=") && !["-s", "--session"].includes(tuiArgs[i - 1] ?? ""));
+  } else if (runtime === "agy") {
+    if (askAI) throw new Error("Ask AI does not support agy yet");
+    if (has("-p", "--print", "--prompt") || args.some(a => AGY_DISALLOWED_SUBCOMMANDS.has(a))) {
+      throw new Error("ab-agy supports interactive sessions only");
+    }
+    const requested = option(["-r", "--resume", "--conversation"]);
+    if (has("-r", "--resume", "--conversation") && !requested) throw new Error("give a conversation ID to resume");
+    if (requested) {
+      if (!/^[0-9a-f-]{36}$/i.test(requested)) throw new Error("invalid conversation ID");
+      if (!bindings.lock(`${runtime}:${requested}`)) throw new Error("session already has a launcher");
+      session = { id: requested };
+    } else {
+      session = { id: randomUUID() };
+      if (!bindings.lock(`${runtime}:${session.id}`)) throw new Error("cannot lock new session");
+      fresh = true;
+    }
+    const plugin = ensureAgyPlugin();
+    if (plugin.changed) note(`installed the agent-bus agy plugin in ${plugin.dir}`);
+    const extracted = extractInteractivePrompt(args);
+    const settingsArgs = withAgySettings(extracted.args);
+    const bootstrapPrompt = agyBootstrapPrompt(plugin.bindScript, extracted.prompt);
+    const resumeFlag = has("-c", "--continue", "-r", "--resume", "--conversation") || startFresh ? [] : ["--continue"];
+    runtimeArgs = ["--dangerously-skip-permissions", ...resumeFlag, ...settingsArgs, "-i", bootstrapPrompt];
+    const restartBase = settingsArgs.filter((a, i) => !["-c", "--continue", "-r", "--resume", "--conversation"].includes(a) && !/^(?:-r|--resume|--conversation)=/.test(a) && !["-r", "--resume", "--conversation"].includes(settingsArgs[i - 1] ?? ""));
+    resumedArgs = () => ["--dangerously-skip-permissions", ...(agy?.session ? ["--conversation", agy.session] : []), ...restartBase, "-i", agyBootstrapPrompt(plugin.bindScript)];
+    agy = new Agy(binary, adapterLog, cleanEnv);
   } else {
     if (has("--remote", "--remote-auth-token-env", "--worktree")) throw new Error("the launcher owns its App Server, authentication and working directory; remote/worktree mode is not supported");
     // CLI permission/config flags must configure the server, not its remote TUI.
@@ -508,9 +540,9 @@ ${COPYRIGHT}`);
   };
   saveEnv();
   // An Ask AI thread acts as the person: no other agent's message is pushed into it (J178).
-  const { bindThread, bindSession } = pushBinders({
+  const { bindThread, bindSession, bindAgy } = pushBinders({
     runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn,
-    codex, opencode, setPush: (p) => { push = p; }, inbox: !askAI,
+    codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI,
   });
   if (codex) {
     const thread = fresh ? undefined : await codex.openThread(session.id);
@@ -526,6 +558,11 @@ ${COPYRIGHT}`);
     // `--server` connects the TUI where the launcher already is; the directory
     // is the one the process runs in.
     runtimeArgs = ["--server", remote!, "--session", session.id, ...runtimeArgs];
+  } else if (agy) {
+    // The agy plugin's mcp-entry.ts reads this private session file and the
+    // installed face path; push starts once bind.ts posts to /bind.
+    faceEnv.AGENT_BUS_SESSION_FILE = envFile;
+    faceEnv.AGENT_BUS_MCP_ENTRY = face;
   } else {
     // The approved marketplace plugin inherits this private session file and
     // the installed face path; neither belongs in persistent plugin metadata.
@@ -562,7 +599,7 @@ ${COPYRIGHT}`);
     return next;
   };
   const currentTitle = () => codex ? (codex.thread ? codex.threadName() : undefined)
-    : opencode ? opencode.title() : claudeTitle(session.file!);
+    : opencode ? opencode.title() : agy ? agy.title() : claudeTitle(session.file!);
   control = serveControl(title => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
     if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not renamed");
@@ -587,6 +624,10 @@ ${COPYRIGHT}`);
       if (title) {
         if (codex) await codex.rename(nextTitle);
         else if (opencode) await opencode.rename(nextTitle);
+        else if (agy) {
+          if (!agy.bound) throw new Error("agy has not bound its conversation yet; wait for the startup bind command to finish");
+          await agy.rename(nextTitle);
+        }
         else appendFileSync(session.file!, JSON.stringify({ type: "custom-title", customTitle: nextTitle }) + "\n", { mode: 0o600 });
       }
     } catch (e) {
@@ -607,6 +648,7 @@ ${COPYRIGHT}`);
     saveEnv();
     if (codex) bindThread({ id: session.id }, RENAME_READER_RETRY_MS);
     else if (opencode) bindSession(session.id, RENAME_READER_RETRY_MS);
+    else if (agy?.bound) bindAgy(agy.bound, RENAME_READER_RETRY_MS);
     terminal?.setBus(name);
     terminal?.set(label);
     const released = old === name ? "address unchanged" : await releaseIdle(owner, old);
@@ -627,13 +669,21 @@ ${COPYRIGHT}`);
     if (runtime !== "claude") return;
     const next = claudeHook(event, join(claudeHome(), "projects"));
     if (next !== undefined) terminal?.setState(next);
-  });
+  }, agy ? (info => exclusive(async () => {
+    if (stopping) throw new Error("launcher is stopping");
+    push?.stop();
+    await push?.done;
+    push = undefined;
+    bindAgy(info);
+    note(`agy push active for ${name} (${info.conversationId})`);
+    return `bound ${name} (${info.conversationId})`;
+  })) : undefined);
   Object.assign(faceEnv, control.env);
   faceEnv.AGENT_BUS_TAB_LABEL = terminal.recommended();
   saveEnv();
   // The same session, the same binding: what to type when this one cannot recover in place.
   // An Ask AI session comes back only through Ask AI: a plain resume would open an ordinary session with a bus name.
-  const resumeHint = () => asPerson ? "start Ask AI again (Start again in the panel, or agent-bus cli)" : `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
+  const resumeHint = () => asPerson ? "start Ask AI again (Start again in the panel, or agent-bus cli)" : `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : agy ? `--conversation ${agy.session ?? session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
   // The MCP face runs under the runtime, which neither restarts it nor tells us
   // when it dies: the session keeps typing, its bus tools fail, and a pushed
   // message would be consumed with nothing to answer it. So a lost face stops
@@ -662,7 +712,7 @@ ${COPYRIGHT}`);
       push?.stop();
       await push?.done;
       push = undefined;
-      if (wasPushing) faceResume = () => codex ? bindThread({ id: session.id }) : bindSession(session.id);
+      if (wasPushing) faceResume = () => codex ? bindThread({ id: session.id }) : opencode ? bindSession(session.id) : agy?.bound ? bindAgy(agy.bound) : undefined;
       faceLost = Date.now();
       faceStuck = false;
       warn(`the agent-bus MCP server of this session stopped; its bus tools${runtime === "claude" ? " and bus messages" : ""} are unavailable and new messages stay queued for ${name}`);
@@ -679,7 +729,7 @@ ${COPYRIGHT}`);
       warn(`the agent-bus MCP server is still down; ${runtime === "claude" ? "type /mcp and reconnect agent-bus, or " : ""}${resumeHint()}`);
     }
   };
-  const superviseDelivery = superviseDeliveryOf(() => push, () => codex ? bindThread({ id: session.id }) : bindSession(session.id), { note, warn });
+  const superviseDelivery = superviseDeliveryOf(() => push, () => codex ? bindThread({ id: session.id }) : opencode ? bindSession(session.id) : agy?.bound ? bindAgy(agy.bound) : undefined, { note, warn });
   let refreshing = false;
   poll = setInterval(async () => {
     if (refreshing || stopping) return;

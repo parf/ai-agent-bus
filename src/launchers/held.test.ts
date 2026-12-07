@@ -149,7 +149,7 @@ test("launcher.ts starts its pushes through its one pushBinders call with its ow
   expect(source.match(/\bpushBinders\(/g)).toHaveLength(1);
   expect(source.match(/\bstartPush\(/g)).toBeNull();
   const call = source.match(/pushBinders\(\{[\s\S]*?\n  \}\);/)![0].replace(/\s+/g, " ");
-  expect(call).toBe("pushBinders({ runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn, codex, opencode, setPush: (p) => { push = p; }, inbox: !askAI, });");
+  expect(call).toBe("pushBinders({ runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn, codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI, });");
 });
 
 // J178: an Ask AI Codex thread or OpenCode session acts as the person, so the launcher claims it and binds it, saves

@@ -10,7 +10,7 @@ export async function answerSessionAsk(bus: Bus, e: Envelope, env: NodeJS.Proces
   if (e.ask === "help" || e.ask === "help-json" || e.ask === "image") {
     const record = await bus.get(`/lookup?name=${encodeURIComponent(bus.name)}`, AbortSignal.timeout(250)).catch(() => null) as Record_ | null;
     const tags = record?.tags ?? [];
-    runtime = env.AGENT_BUS_RUNTIME || tags.find(tag => ["claude", "codex", "opencode"].includes(tag)) || "unknown";
+    runtime = env.AGENT_BUS_RUNTIME || tags.find(tag => ["claude", "codex", "opencode", "agy"].includes(tag)) || "unknown";
     const cwd = env.AGENT_BUS_CWD || process.cwd();
     const purpose = record?.descr ?? env.AGENT_BUS_DESCR ?? "";
     const description = ["AI CLI session; talk to it in plain text", purpose].filter(Boolean).join("\n");

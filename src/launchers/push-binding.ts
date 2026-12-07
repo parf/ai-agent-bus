@@ -1,6 +1,7 @@
 // How the launcher puts a push in front of a Codex thread or an OpenCode session, and starts it again after a
 // failed delivery. launcher.ts is a script, so this is the part a test can drive: the real bindThread and
 // bindSession, with the launcher's one holder (J60b).
+import type { AgyBinding } from "../mcp/agy.ts";
 import type { Bus } from "../mcp/bus.ts";
 import { sidecarMessage } from "../mcp/messages.ts";
 import { transientDelivery } from "../mcp/codex.ts";
@@ -20,6 +21,7 @@ export type PushBinding = {
   warn: (s: string) => void;
   codex?: { deliver(text: string, id: string): Promise<unknown> };
   opencode?: { bind(id: string): void; deliver(text: string, id: string): Promise<unknown> };
+  agy?: { bind(info: AgyBinding): void; deliver(text: string, id: string, title?: string): Promise<unknown> };
   setPush: (push: Push) => void;
   // False for an Ask AI session, which acts as the person: the thread is still claimed and saved as Ask AI's,
   // and no inbox is read into it (J178).
@@ -57,5 +59,13 @@ export function pushBinders(b: PushBinding) {
       await b.opencode!.deliver(sidecarMessage(e), e.message_id);
     }, readerReleaseMs));
   };
-  return { held, bindThread, bindSession };
+  const bindAgy = (info: AgyBinding, readerReleaseMs = 0) => {
+    claim(info.conversationId);
+    b.agy!.bind(info);
+    if (b.inbox === false) return;
+    b.setPush(pushInto(async e => {
+      await b.agy!.deliver(sidecarMessage(e), e.message_id, `Message from ${e.from}`);
+    }, readerReleaseMs));
+  };
+  return { held, bindThread, bindSession, bindAgy };
 }

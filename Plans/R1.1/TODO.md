@@ -60,6 +60,15 @@ Postponed to post-1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-dec
     - Bulk RAG, when built: a record whose vectors expired keeps its prior record, and `get` with `check:true` still shows the old head.
   - Mutants: matching by position fails the order check. Dropping the owner check fails the second-user check. Resubmitting on restart or on expiry fails the submit count.
 
+## Post-1.1 Antigravity CLI launcher
+
+- ⏳ AGY1 Antigravity CLI launcher (`ab-agy`)
+  - Builds: `ab-agy` wrapper, `agy` runtime adapter in `launcher.ts`, `agent-bus` plugin (`mcp_config.json` + `hooks.json`), `SessionStart` control handoff, launcher-owned push via `agy agentapi send-message`, `ConversationService` title sync and `ab_rename`
+  - Depends: push-path choice after [spike results](ab-agy.md#push-options-after-the-spike); [№Q473](QUESTIONS.md#Q473) settled: launcher only; [№Q474](QUESTIONS.md#Q474) recommended 🪐 amber/gold, final before landing
+  - Acceptance: `ab-agy` starts or resumes an interactive `agy` session behind a bus name in automatic mode without mutating `~/.gemini/antigravity-cli/settings.json`; bus MCP tools are pre-approved and callable; a bus message wakes an idle session and queues cleanly during an active turn; `ab_rename` updates the conversation title and bus identity; quitting `ab-agy` stops its push reader cleanly and restores the terminal title
+  - Mutant: drop the `SessionStart` control-token check and an unauthenticated local POST must be refused; drop the ephemeral `--settings` tool approval or push handoff and the acceptance check must fail
+  - Home: [ab-agy plan](ab-agy.md#antigravity-cli-launcher-ab-agy)
+
 ## Services, secrets and configs
 
 - ✅ SSC1 [Non-bus services, their Secrets and Configs](../../docs/03-records-service.md#non-bus-services-their-secrets-and-configs), owner 2026-12-05. The Web Face captions Services and links to its Locks. The guide shows how to read the existing private values from Bash and TypeScript. [Automatic reload proposal](../R1.2/service-secrets.md#reload-agents-when-their-secrets-change).

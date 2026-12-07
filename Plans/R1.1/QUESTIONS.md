@@ -56,3 +56,27 @@ Postponed to [post-1.1](README.md#post-11), after the R1.1 release ([RD208](DECI
   - ( ) Off until the owner turns it on in `#ai`'s Configuration; the setting names the 30-day retention 🌟
   - ( ) On for whoever may start a job ([Q430](#Q430)); `#ai`'s user doc names the retention ⭐
   > 💡👾 Off until turned on: a batch keeps every text at the provider for a month, which a sync call need not, so the owner accepts that once, knowingly.
+
+## Antigravity CLI launcher
+
+Open choices for [№AGY1](TODO.md#post-11-antigravity-cli-launcher) and its [plan](ab-agy.md#antigravity-cli-launcher-ab-agy).
+
+<a id="Q473"></a>
+
+- ✅ Q473 `ab-agy` is the interactive launcher only; no Web Face Ask AI runtime for `agy` in this build
+  - Context: interactive `ab-agy` uses the TUI plus `SessionStart` handoff and `agentapi send-message`; Web Face Ask AI would instead need a headless bridge over `agy acp` or `--input-format stream-json` ([native primitives](ab-agy.md#native-agy-primitives))
+  - Settled by: the owner
+  - (x) Interactive `ab-agy` launcher first; defer Web Face Ask AI support for `agy` to a follow-up 🌟
+  - ( ) Ship both interactive `ab-agy` and Web Face Ask AI (`agy acp`) in one build ⭐
+  > 💡👾 Interactive launcher first: it proves the plugin, hook handoff and push delivery with no Web Face or runner changes, and Ask AI already supports Claude, Codex and OpenCode.
+  > 💬 Parf (2026-12-07): no Web Face Ask AI on `agy` in this build.
+
+<a id="Q474"></a>
+
+- ❓ Q474 Terminal glyph and tab palette for `ab-agy`
+  - Context: each launcher has a distinct glyph and palette ([terminal appearance](../../docs/06-launchers.md#terminal-appearance)): ✴️ blue/cyan for Claude, ❇️ green for Codex, 👾 violet for OpenCode; red stays reserved for production
+  - Settled by: the owner
+  - ( ) 🪐 (or 🚀) with an amber/gold palette 🌟
+  - ( ) ✦ with a teal/indigo palette ⭐
+  > 💡👾 🪐 with amber/gold: clearly distinct from Claude's blue/cyan, Codex's green, OpenCode's violet and production red, and reads cleanly in narrow tabs.
+  > 💬 Parf (2026-12-07): keep 🪐 amber/gold in the plan as the recommendation for now; not final.

@@ -15,7 +15,7 @@ src="$(pwd -P)"
 
 progs=(agent-bus agent-busd agent-bus-admin agent-bus-runner agent-bus-setup)
 scripts=(agent-bus-token)
-launchers=(ab-claude ab-codex ab-opencode)
+launchers=(ab-claude ab-codex ab-opencode ab-agy)
 bindir=/usr/local/bin
 unit=agent-busd.service
 want=/usr/local/src

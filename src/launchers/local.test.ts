@@ -766,7 +766,7 @@ test("launcher refuses the retired opencode1 runtime by name", async () => {
     const proc = Bun.spawn([process.execPath, `${import.meta.dir}/launcher.ts`, "opencode1", ...args], { stdout: "pipe", stderr: "pipe" });
     const out = new Response(proc.stdout).text(), err = new Response(proc.stderr).text();
     expect(await proc.exited).toBe(1);
-    expect(await err).toContain("expected claude, codex, or opencode");
+    expect(await err).toContain("expected claude, codex, opencode, or agy");
     expect(await out).toBe("");
   }
 });
