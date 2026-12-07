@@ -108,6 +108,22 @@ func (h linuxPrereqHost) manager() (path, kind string, err error) {
 	return "", "", errors.New("no trusted system dnf or apt-get; install the missing prerequisites with your distribution's package manager")
 }
 
+// Refresh apt's package lists before the first install. Bubblewrap, required
+// packages and optional age share this state for one setup run.
+func (h linuxPrereqHost) updateAPT(manager, kind string, updated *bool, installArgs []string) error {
+	if kind != "apt-get" || *updated {
+		return nil
+	}
+	if out, err := h.run(manager, "update"); err != nil {
+		update := displayLinuxCommand(manager, "update")
+		install := displayLinuxCommand(manager, installArgs...)
+		return fmt.Errorf("%w\nAfter fixing the apt error, rerun setup or run as root: %s && %s",
+			prerequisiteCommandError(update, out, err), update, install)
+	}
+	*updated = true
+	return nil
+}
+
 func (h setupInstallHost) linuxTool(host linuxPrereqHost, name string) (string, error) {
 	path, err := host.program(name, []string{host.bin})
 	if err == nil && name == "tmux" {
@@ -169,7 +185,7 @@ func (h linuxPrereqHost) missingPackageHint(manager string, tools []string, outp
 	if manager == "apt-get" {
 		if strings.Contains(output, "Unable to locate package") || strings.Contains(output, "Failed to fetch") ||
 			strings.Contains(output, "no installation candidate") {
-			return "if apt lists are stale, run sudo apt-get update, then rerun setup"
+			return "check the configured apt repositories, then rerun setup"
 		}
 		return ""
 	}
@@ -281,6 +297,9 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		}
 	}
 	var pkgArgs []string
+	if kind == "apt-get" {
+		fmt.Fprintf(h.stdout, "Before installing Linux prerequisites, run as root: %s\n", displayLinuxCommand(manager, "update"))
+	}
 	if len(missing) > 0 {
 		pkgArgs = []string{"-y", "install"}
 		for _, name := range missing {
@@ -328,7 +347,8 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 			fmt.Fprintf(h.stdout, "Installed Linux prerequisites: %s\n", strings.Join(installed, ", "))
 		}
 	}()
-	installedBwrap, err := h.ensureLinuxBubblewrap(host)
+	aptUpdated := false
+	installedBwrap, err := h.ensureLinuxBubblewrap(host, &aptUpdated)
 	if err != nil {
 		return err
 	}
@@ -336,6 +356,9 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		installed = append(installed, "bubblewrap")
 	}
 	if len(missing) != 0 {
+		if err := host.updateAPT(manager, kind, &aptUpdated, pkgArgs); err != nil {
+			return err
+		}
 		verified, err := h.installLinuxPackages(host, manager, kind, pkgArgs, missing)
 		installed = append(installed, verified...)
 		if err != nil {
@@ -370,6 +393,9 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 		}
 	}
 	if offerAge {
+		if err := host.updateAPT(manager, kind, &aptUpdated, ageArgs); err != nil {
+			return err
+		}
 		verified, err := h.installLinuxPackages(host, manager, kind, ageArgs, []string{"age"})
 		installed = append(installed, verified...)
 		if err != nil {
@@ -379,15 +405,18 @@ func (h setupInstallHost) prepareLinux(mode linuxPrereqMode, layout string, host
 	return nil
 }
 
-func (h setupInstallHost) ensureLinuxBubblewrap(host linuxPrereqHost) (bool, error) {
+func (h setupInstallHost) ensureLinuxBubblewrap(host linuxPrereqHost, aptUpdated *bool) (bool, error) {
 	path, err := host.program("bwrap", []string{host.bin})
 	missing := errors.Is(err, fs.ErrNotExist)
 	if missing {
-		manager, _, err := host.manager()
+		manager, kind, err := host.manager()
 		if err != nil {
 			return false, fmt.Errorf("bubblewrap is required at %s: %w", filepath.Join(host.bin, "bwrap"), err)
 		}
 		args := []string{"-y", "install", "bubblewrap"}
+		if err := host.updateAPT(manager, kind, aptUpdated, args); err != nil {
+			return false, err
+		}
 		command := displayLinuxCommand(manager, args...)
 		fmt.Fprintf(h.stdout, "Installing bubblewrap: %s\n", command)
 		if out, err := host.run(manager, args...); err != nil {

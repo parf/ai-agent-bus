@@ -23,6 +23,7 @@ func TestLinuxSetupBubblewrap(t *testing.T) {
 		missing                                     bool
 	}{
 		{name: "present and working", manager: "dnf"},
+		{name: "present and working with apt", manager: "apt-get"},
 		{name: "missing then installed with dnf", manager: "dnf", missing: true},
 		{name: "missing then installed with apt", manager: "apt-get", missing: true},
 		{name: "install fails", manager: "apt-get", missing: true, installFailure: "package unavailable"},
@@ -43,16 +44,31 @@ test "$*" = %q`, f.log, probeArgs))
 					t.Fatal(err)
 				}
 				wantLog = tc.manager + " -y install bubblewrap\n"
+				if tc.manager == "apt-get" {
+					wantLog = "apt-get update\n" + wantLog
+				}
 			}
 			host := f.linuxPrereq()
-			installCalls := 0
+			var calls string
+			updated, installed := false, false
 			host.run = func(path string, args ...string) ([]byte, error) {
-				installCalls++
-				if installCalls != 1 || !tc.missing || path != filepath.Join(f.bin, tc.manager) || !slices.Equal(args, []string{"-y", "install", "bubblewrap"}) {
+				if !tc.missing || path != filepath.Join(f.bin, tc.manager) {
 					t.Fatalf("unexpected package command %q %q", path, args)
 				}
-				if err := os.WriteFile(f.log, []byte(wantLog), 0600); err != nil {
+				calls += tc.manager + " " + strings.Join(args, " ") + "\n"
+				if err := os.WriteFile(f.log, []byte(calls), 0600); err != nil {
 					t.Fatal(err)
+				}
+				if tc.manager == "apt-get" && slices.Equal(args, []string{"update"}) && !updated && !installed {
+					updated = true
+					return nil, nil
+				}
+				if installed || !slices.Equal(args, []string{"-y", "install", "bubblewrap"}) {
+					t.Fatalf("unexpected package command %q %q", path, args)
+				}
+				installed = true
+				if tc.manager == "apt-get" && !updated {
+					return []byte("E: Unable to locate package bubblewrap\n"), errors.New("exit status 100")
 				}
 				if tc.installFailure != "" {
 					return []byte(tc.installFailure), errors.New("exit status 1")
@@ -202,29 +218,39 @@ func TestLinuxPrerequisitesInstallOnceWithCleanEnv(t *testing.T) {
 	f.available("tar")
 	f.script(f.tools, "tmux", "exit 0")
 	f.script(f.tools, "age", "exit 0")
+	if err := os.Rename(filepath.Join(f.bin, "bwrap"), filepath.Join(f.tools, "bwrap")); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("AGENT_BUS_TOKEN", "fixture-secret")
 	t.Setenv("APT_CONFIG", filepath.Join(f.tools, "injected-apt.conf"))
 	f.script(f.bin, "apt-get", fmt.Sprintf(`
-case "$*" in
-  '-y install tmux') tool=tmux ;;
-  '-y install age') tool=age ;;
-  *) exit 1 ;;
-esac
 test "${AGENT_BUS_TOKEN-unset}" = unset
 test "${APT_CONFIG-unset}" = unset
 test "$HOME" = /root
 test "$LC_ALL" = C
 test "$PATH" = /usr/sbin:/usr/bin:/sbin:/bin
 printf 'apt-get %%s\n' "$*" >> %q
-/bin/cp %q/"$tool" %q/"$tool"`, f.log, f.tools, f.bin))
+cache=%q
+case "$*" in
+  update) : > "$cache"; exit 0 ;;
+  '-y install bubblewrap') tool=bwrap ;;
+  '-y install tmux') tool=tmux ;;
+  '-y install age') tool=age ;;
+  *) exit 1 ;;
+esac
+if [ ! -f "$cache" ]; then
+  printf 'E: Unable to locate package %%s\n' "$3" >&2
+  exit 100
+fi
+/bin/cp %q/"$tool" %q/"$tool"`, f.log, filepath.Join(f.tools, "apt-lists"), f.tools, f.bin))
 	if err := f.host.prepareLinux(linuxRelease, headlessLayout, f.linuxPrereq(), linuxPrereqAnswer("yes"), true); err != nil {
 		t.Fatal(err)
 	}
 	out := f.output.String()
-	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "Installed Linux prerequisites: tmux, age\n") {
+	if strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "Installed Linux prerequisites: bubblewrap, tmux, age\n") {
 		t.Fatalf("want one prompt and a list of the verified tools, got %q", out)
 	}
-	if got := f.commandLog(); got != "apt-get -y install tmux\napt-get -y install age\n" {
+	if got := f.commandLog(); got != "apt-get update\napt-get -y install bubblewrap\napt-get -y install tmux\napt-get -y install age\n" {
 		t.Fatalf("apt-get calls: %q", got)
 	}
 }
@@ -323,21 +349,34 @@ func TestLinuxPrerequisitesNameEPELWithoutEnablingIt(t *testing.T) {
 	}
 }
 
-func TestLinuxPrerequisitesNameAptUpdateWithoutRunningIt(t *testing.T) {
-	f := newSetupPrereqFixture(t)
-	f.available("age", "apt-get")
-	h := f.linuxPrereq()
-	var calls [][]string
-	h.run = func(path string, args ...string) ([]byte, error) {
-		calls = append(calls, append([]string{path}, args...))
-		return []byte("E: Unable to locate package tmux\n"), errors.New("exit status 100")
-	}
-	err := f.host.prepareLinux(linuxUpgrade, "", h, linuxPrereqAnswer("y"), true)
-	if err == nil || !strings.Contains(err.Error(), "sudo apt-get update") {
-		t.Fatalf("apt-get failure did not name the stale-list repair: %v", err)
-	}
-	want := []string{filepath.Join(f.bin, "apt-get"), "-y", "install", "tmux"}
-	if len(calls) != 1 || !slices.Equal(calls[0], want) {
-		t.Fatalf("expected only the approved package install %q; ran %q", want, calls)
+func TestLinuxPrerequisitesRefuseWhenAptUpdateFails(t *testing.T) {
+	for _, tc := range []struct{ tool, pkg string }{
+		{"bwrap", "bubblewrap"}, {"tmux", "tmux"}, {"age", "age"},
+	} {
+		t.Run(tc.pkg, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.available("tmux", "age", "apt-get")
+			if err := os.Remove(filepath.Join(f.bin, tc.tool)); err != nil {
+				t.Fatal(err)
+			}
+			host := f.linuxPrereq()
+			manager := filepath.Join(f.bin, "apt-get")
+			calls := 0
+			host.run = func(path string, args ...string) ([]byte, error) {
+				calls++
+				if calls != 1 || path != manager || !slices.Equal(args, []string{"update"}) {
+					t.Fatalf("only the update may run: got %q %q", path, args)
+				}
+				return []byte("E: Failed to fetch package lists\n"), errors.New("exit status 100")
+			}
+			err := f.host.prepareLinux(linuxUpgrade, "", host, linuxPrereqAnswer("y"), true)
+			commands := manager + " update && " + manager + " -y install " + tc.pkg
+			if err == nil || !strings.Contains(err.Error(), commands) || !strings.Contains(err.Error(), "Failed to fetch package lists") {
+				t.Fatalf("apt update failure = %v, want failure and %q", err, commands)
+			}
+			if calls != 1 || strings.Contains(f.output.String(), "Installed Linux prerequisites:") {
+				t.Fatalf("update calls = %d, setup output = %q", calls, f.output.String())
+			}
+		})
 	}
 }
