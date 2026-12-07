@@ -267,7 +267,7 @@ ${COPYRIGHT}`);
       return await foreground([...binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain], cleanEnv, () => runtime);
     }
     if (runtime === "agy") {
-      return await foreground([...binary, "--dangerously-skip-permissions", ...(has("-c", "--continue", "-r", "--resume", "--conversation") ? [] : ["--continue"]), ...args], cleanEnv, () => runtime);
+      return await foreground([...binary, "--dangerously-skip-permissions", ...args], cleanEnv, () => runtime);
     }
     return await foreground([...binary, "resume", "--last", ...args, ...titleArgs, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
   }
@@ -407,8 +407,10 @@ ${COPYRIGHT}`);
     const extracted = extractInteractivePrompt(args);
     const settingsArgs = withAgySettings(extracted.args);
     const bootstrapPrompt = agyBootstrapPrompt(plugin.bindScript, extracted.prompt);
-    const resumeFlag = has("-c", "--continue", "-r", "--resume", "--conversation") || startFresh ? [] : ["--continue"];
-    runtimeArgs = ["--dangerously-skip-permissions", ...resumeFlag, ...settingsArgs, "-i", bootstrapPrompt];
+    // Never auto-pass --continue for agy: agy's --continue resumes the global
+    // most recent conversation regardless of cwd (which may be another or
+    // deleted directory). Forward -c/--continue/-r/--conversation only when given.
+    runtimeArgs = ["--dangerously-skip-permissions", ...settingsArgs, "-i", bootstrapPrompt];
     const restartBase = settingsArgs.filter((a, i) => !["-c", "--continue", "-r", "--resume", "--conversation"].includes(a) && !/^(?:-r|--resume|--conversation)=/.test(a) && !["-r", "--resume", "--conversation"].includes(settingsArgs[i - 1] ?? ""));
     resumedArgs = () => ["--dangerously-skip-permissions", ...(agy?.session ? ["--conversation", agy.session] : []), ...restartBase, "-i", agyBootstrapPrompt(plugin.bindScript)];
     agy = new Agy(binary, adapterLog, cleanEnv);
