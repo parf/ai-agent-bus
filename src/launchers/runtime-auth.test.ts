@@ -140,48 +140,62 @@ test.each(forms)("$runtime refuses a foreign listener before handing off credent
 // on the development node) is not ours to refuse for.
 import { coversAddress, ownedListener } from "./runtime-listener.ts";
 
-/** A child process listening on `host` (port 0 picks one); its pid and port. */
+/** A child process listening on `host` (port 0 picks one); its pid and port.
+ * Its stderr is not the test run's: a child left behind must never hold the
+ * gate's output open (J224). */
 async function ownListener(host: string, reusePort = false): Promise<{ proc: ChildProcess; port: number }> {
-  const proc = spawn(process.execPath, ["-e", `const s = Bun.serve({ hostname: ${JSON.stringify(host)}, port: 0, reusePort: ${reusePort}, fetch: () => new Response("ours") }); console.log(s.port); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "inherit"] });
+  const proc = spawn(process.execPath, ["-e", `const s = Bun.serve({ hostname: ${JSON.stringify(host)}, port: 0, reusePort: ${reusePort}, fetch: () => new Response("ours") }); console.log(s.port); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "ignore"] });
+  ownListeners.push(proc);
   const port = await new Promise<number>((resolve, reject) => {
     proc.stdout!.once("data", d => resolve(Number(String(d).trim())));
     proc.once("exit", code => reject(new Error(`listener child exited ${code}`)));
   });
   return { proc, port };
 }
+const ownListeners: ChildProcess[] = [];
 const ours = (host: string, port: number) => ({ url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`, port });
 const linux = process.platform === "linux";
 
-test.if(linux)("another process on our port at another specific address leaves our listener ours", async () => {
-  const own = await ownListener("127.0.0.1");
-  const other = Bun.serve({ hostname: "127.0.0.2", port: own.port, fetch: () => new Response("other") });
+/** Our listener on `host`, another process's listener from `other` on its
+ * port, then `check`. Both stop whatever happens, even when another process
+ * already holds the port `other` asks for (J224). */
+async function besideOurs(host: string, reusePort: boolean, other: (port: number) => ReturnType<typeof Bun.serve>,
+  check: (own: { proc: ChildProcess; port: number }) => void) {
+  const own = await ownListener(host, reusePort);
+  let theirs: ReturnType<typeof Bun.serve> | undefined;
   try {
-    expect(ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toBe(true);
-  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+    theirs = other(own.port);
+    check(own);
+  } finally { theirs?.stop(true); await stopRuntime({ proc: own.proc }); }
+}
+
+test.if(linux)("another process on our port at another specific address leaves our listener ours", async () => {
+  await besideOurs("127.0.0.1", false, port => Bun.serve({ hostname: "127.0.0.2", port, fetch: () => new Response("other") }),
+    own => expect(ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toBe(true));
 });
 
 test.if(linux)("another process on our port at the IPv4 wildcard is refused", async () => {
-  const own = await ownListener("127.0.0.1", true);
-  const other = Bun.serve({ hostname: "0.0.0.0", port: own.port, reusePort: true, fetch: () => new Response("other") });
-  try {
-    expect(() => ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toThrow("is held by another process");
-  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+  await besideOurs("127.0.0.1", true, port => Bun.serve({ hostname: "0.0.0.0", port, reusePort: true, fetch: () => new Response("other") }),
+    own => expect(() => ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toThrow("is held by another process"));
 });
 
 test.if(linux)("another process on our port at the IPv6 wildcard is refused, even when it is IPv6-only", async () => {
-  const own = await ownListener("127.0.0.1");
-  const other = Bun.serve({ hostname: "::", port: own.port, ipv6Only: true, fetch: () => new Response("other") });
-  try {
-    expect(() => ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toThrow("is held by another process");
-  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+  await besideOurs("127.0.0.1", false, port => Bun.serve({ hostname: "::", port, ipv6Only: true, fetch: () => new Response("other") }),
+    own => expect(() => ownedListener(ours("127.0.0.1", own.port), own.proc.pid!)).toThrow("is held by another process"));
 });
 
 test.if(linux)("an IPv6 loopback listener of ours is not refused for an IPv4 loopback listener of another process", async () => {
-  const own = await ownListener("::1");
-  const other = Bun.serve({ hostname: "127.0.0.1", port: own.port, fetch: () => new Response("other") });
-  try {
-    expect(ownedListener(ours("::1", own.port), own.proc.pid!)).toBe(true);
-  } finally { other.stop(true); await stopRuntime({ proc: own.proc }); }
+  await besideOurs("::1", false, port => Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("other") }),
+    own => expect(ownedListener(ours("::1", own.port), own.proc.pid!)).toBe(true));
+});
+
+// J224: on a busy gate the other listener's port may be taken already; our
+// child still stops, so it never outlives the test run.
+test("our listener stops when the other listener cannot start", async () => {
+  const taken = new Error("EADDRINUSE: the port is taken");
+  await expect(besideOurs("127.0.0.1", false, () => { throw taken; }, () => {})).rejects.toBe(taken);
+  const own = ownListeners.at(-1)!;
+  expect(own.exitCode !== null || own.signalCode !== null).toBe(true);
 });
 
 test("the address rule: the same address or a wildcard of its family covers ours; another specific address does not", () => {
