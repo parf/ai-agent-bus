@@ -217,17 +217,17 @@ def socket_servers(path, proc=Path('/proc')):
 
 
 def ensure_socket():
-    # Never start a second server on the default path: when its file is gone
-    # while the server lives, a new server would take the path and, exiting,
-    # remove it, leaving the live session unreachable (J214). A server that
-    # still holds the path recreates its file on SIGUSR1.
+    # Never start a second server beside a live one: when the default socket's
+    # file is gone while its server lives, a new server would take the path
+    # and, exiting, remove it, leaving the live session unreachable (J214). A
+    # server that still holds the path recreates its file on SIGUSR1. With no
+    # such server, as after a reboot, the usual start makes one.
     path = default_socket()
     if path.is_socket():
         return
     pids = socket_servers(str(path))
     if not pids:
-        print(f'tmux-sessions: {path} is missing and no tmux server holds it; starting nothing', file=sys.stderr)
-        raise ValueError(f'no tmux server at {path}: start refused rather than a new server; start one by hand (tmux new-session)')
+        return
     for pid in pids:
         os.kill(pid, signal.SIGUSR1)
     until = time.monotonic() + SOCKET_WAIT

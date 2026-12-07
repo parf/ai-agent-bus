@@ -122,7 +122,6 @@ Start from the shipped [config.json.dist](../../src/agents/standalone/tmux-sessi
 | `failed` with an output tail after `start` | The command exited at once; its window was removed. Fix it and start again. |
 | `degraded` or `failed` from the status ask | `list` names missing or dead windows; start them again. |
 | `unknown window; valid windows: …` | Use a configured window name. |
-| `error: no tmux server at …/default: start refused` | No tmux server runs on the person's default socket, for example after a reboot. Start one by hand (`tmux new-session -d -s <session>`), then `start` again. |
 | A window is up but its program is not working | Up proves only that the program is alive, not signed in or ready; `tmux attach -t <session>` and look. |
 
 ## Warnings and alerts
@@ -148,7 +147,7 @@ When installed as a separate Linux service, `#tmux-sessions` reports these entri
 - Start creates the session with its first missing window, then adds the rest, observing each pane for two seconds before reporting `started`; an earlier exit answers `failed` with the output tail and removes the window.
 - Closing a session's last window ends that session.
 - No bus identity or reader is inferred from a command.
-- Start never makes a second tmux server on the default socket: when its file is gone but a server of this person still listens on it, start sends that server `SIGUSR1` to recreate the file, then starts as usual; with no such server it starts nothing and refuses by name.
+- Start never makes a second tmux server beside a live one: when the default socket's file is gone but a server of this person still listens on it, start sends that server `SIGUSR1` to recreate the file, then starts as usual. With no such server, as after a reboot, start makes the server.
 - One user-manager scope is used when creating the session; added windows use that tmux server; restarting the keeper does not stop its windows.
 
 </details>

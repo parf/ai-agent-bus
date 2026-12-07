@@ -75,23 +75,26 @@ class DefaultSocket(unittest.TestCase):
         self.assertEqual(signals, [(4242, agent.signal.SIGUSR1)])
         self.assertEqual(self.calls, ['session'])
 
-    def test_a_missing_socket_with_no_server_starts_nothing(self):
-        log = io.StringIO()
-        with patch.object(agent, 'socket_servers', return_value=[]), \
-             patch.object(agent.os, 'kill', side_effect=AssertionError('signalled')), \
-             patch.object(agent.sys, 'stderr', log), \
-             self.assertRaisesRegex(ValueError, 'no tmux server at .*start refused'):
-            agent.start(self.config)
-        self.assertEqual(self.calls, [])
-        self.assertFalse(self.path.exists())
-        self.assertEqual(log.getvalue().count('\n'), 1)
-        self.assertIn('is missing and no tmux server holds it', log.getvalue())
+    def test_a_missing_socket_with_no_server_starts_as_usual(self):
+        # After a reboot nothing holds the path, so the usual start makes the
+        # server; nothing is signalled.
+        with patch.object(agent, 'socket_servers', return_value=[]) as found, \
+             patch.object(agent.os, 'kill', side_effect=AssertionError('signalled')):
+            self.assertEqual(agent.start(self.config), 'tg: already running')
+        found.assert_called_once_with(str(self.path))
+        self.assertEqual(self.calls, ['session'])
 
-    def test_a_server_that_does_not_recreate_its_socket_is_a_failure(self):
-        with patch.object(agent, 'socket_servers', return_value=[4242]), patch.object(agent.os, 'kill', lambda pid, sig: None), \
+    def test_a_new_server_starts_only_when_the_lookup_is_empty(self):
+        # A live holder is signalled, never bypassed: if it does not recreate
+        # its socket, start fails rather than making a server beside it.
+        signals = []
+        with patch.object(agent, 'socket_servers', return_value=[4242]), \
+             patch.object(agent.os, 'kill', lambda pid, sig: signals.append((pid, sig))), \
              self.assertRaisesRegex(ValueError, 'did not recreate'):
             agent.start(self.config)
+        self.assertEqual(signals, [(4242, agent.signal.SIGUSR1)])
         self.assertEqual(self.calls, [])
+        self.assertFalse(self.path.exists())
 
     def test_the_lookup_finds_only_this_persons_server_listening_on_the_path(self):
         proc, path, uid = self.root/'proc', str(self.path), os.getuid()
