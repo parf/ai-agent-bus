@@ -66,7 +66,14 @@ func TestBuildShipsAgentRuntimeAndSetupKeepsItRunnable(t *testing.T) {
 	tools := t.TempDir()
 	// Build the real runtime output without recompiling the Go programs inside
 	// their own test. The TypeScript bundles and copied native files are real.
-	if err := os.WriteFile(filepath.Join(tools, "go"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+	// `go env` still answers from the real go, so a packager that reads the
+	// build platform from it (db's wheels) runs its own path (J213).
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\n[ \"$1\" = env ] && exec '" + realGo + "' \"$@\"\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(tools, "go"), []byte(stub), 0755); err != nil {
 		t.Fatal(err)
 	}
 	script, err := filepath.Abs("../../build.sh")
