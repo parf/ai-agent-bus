@@ -290,6 +290,39 @@ func TestDarwinUpgradeRestartsRunnersAfterVerifyingDaemon(t *testing.T) {
 	}
 }
 
+func TestDarwinUpgradeRegeneratesSystemDaemonPlist(t *testing.T) {
+	f := newDarwinUpgradeFixture(t)
+	l := f.layout
+	l.login = "parf"
+	exe := filepath.Join(installRoot, "current", "agent-busd")
+	want := l.launchdJob(exe, "127.0.0.1:6798", "fixture@h", "")
+	keys := "<string>--ssh-keys</string>\n\t\t<string>" + filepath.Join(l.home, ".ssh", "authorized_keys") + "</string>\n\t\t"
+	old := strings.Replace(want, keys, "", 1)
+	if old == want {
+		t.Fatal("failed to recreate the old daemon job")
+	}
+	writeBuildFixture(t, f.layout.plist, []byte(old), 0o600)
+	f.interruptAfterSwitch()
+	if got := readUpgradeFixtureFile(t, l.plist); got != want {
+		t.Fatalf("new daemon job did not carry settings and add the key arguments:\n%s", got)
+	}
+	ops := f.ops()
+	ctl := ops.launchd
+	ops.launchd = func(ctx context.Context, args ...string) error {
+		if args[0] == "bootstrap" && readUpgradeFixtureFile(t, l.plist) != old {
+			t.Fatal("recovery bootstrapped the daemon before restoring the original plist")
+		}
+		return ctl(ctx, args...)
+	}
+	if err := recoverDarwinUpgrade(l, ops); err != nil {
+		t.Fatal(err)
+	}
+	f.assertFinished(f.old.releaseID)
+	if got := readUpgradeFixtureFile(t, l.plist); got != old {
+		t.Fatal("recovery changed the original plist")
+	}
+}
+
 func TestDarwinUpgradeFailedSelectorKeepsCurrentLink(t *testing.T) {
 	f := newDarwinUpgradeFixture(t)
 	// Block creation of the temporary selector without moving current.

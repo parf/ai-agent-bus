@@ -68,7 +68,7 @@ func (l darwinLayout) prepareAskAI(uid int) {
 }
 
 func (l darwinLayout) userUpgradeOps(service darwinUserServiceOps, process darwinUserProcessOps, uid int) (darwinUpgradeOps, error) {
-	job, err := l.readUserDaemonJob()
+	job, err := l.readUserDaemonJobFor(true)
 	if err != nil {
 		return darwinUpgradeOps{}, fmt.Errorf("read installed user job: %w", err)
 	}
@@ -88,6 +88,10 @@ func (l darwinLayout) userUpgradeOps(service darwinUserServiceOps, process darwi
 		},
 		resumeSelfJobs: func() { l.restartInstalledSelfJobs(service) },
 		startUserDaemon: func(ctx context.Context) error {
+			job, err := l.readUserDaemonJobFor(true)
+			if err != nil {
+				return err
+			}
 			if err := service.port(job.addr); err != nil {
 				return darwinUserPortError(job.addr, err)
 			}

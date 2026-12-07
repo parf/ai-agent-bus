@@ -116,13 +116,22 @@ func (f *userUpgradeFixture) assertUserRelease(id string) {
 
 func TestDarwinUserUpgradeSwitchesOnlyTheUserRelease(t *testing.T) {
 	f := newUserUpgradeFixture(t)
-	before := readUpgradeFixtureFile(t, f.layout.plist)
+	want := readUpgradeFixtureFile(t, f.layout.plist)
+	// Model an older renderer using a single argument for the same bind.
+	legacy := strings.Replace(want, "<string>--addr</string>\n\t\t<string>"+darwinUserDefaultAddress,
+		"<string>--addr="+darwinUserDefaultAddress, 1)
+	if legacy == want {
+		t.Fatal("failed to change the previous release's daemon arguments")
+	}
+	if err := f.layout.writeUserDaemonFile(f.layout.plist, []byte(legacy)); err != nil {
+		t.Fatal(err)
+	}
 	if err := upgradeDarwinBundle(f.layout, f.next, f.ops); err != nil {
 		t.Fatal(err)
 	}
 	f.assertUserRelease(f.next.releaseID)
-	if got := readUpgradeFixtureFile(t, f.layout.plist); got != before {
-		t.Fatal("upgrade changed the LaunchAgent bytes")
+	if got := readUpgradeFixtureFile(t, f.layout.plist); got != want {
+		t.Fatalf("upgrade did not regenerate the user's LaunchAgent:\n%s", got)
 	}
 	if got := readUpgradeFixtureFile(t, f.db()); got != "old database" {
 		t.Fatalf("upgraded DB = %q", got)

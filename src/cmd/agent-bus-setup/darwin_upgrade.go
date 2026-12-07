@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -177,11 +178,15 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 			return err
 		}
 	}
-	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job), MacLoggedOut: loggedOut}
+	changes, err := ops.plistChanges(l, job)
+	if err != nil {
+		return err
+	}
+	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job), MacLoggedOut: loggedOut, MacPlists: changes}
 	for _, runner := range runners {
 		j.MacRunners = append(j.MacRunners, darwinUpgradeUser{Login: runner.u.person, UID: runner.u.uid})
 	}
-	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+	if err := ops.checkPlists(l, j, darwinOriginalPlist); err != nil {
 		return err
 	}
 	if err := p.writeUpgradeJournal(j); err != nil {
@@ -239,23 +244,28 @@ func switchDarwinUpgrade(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 	if err := p.writeUpgradeJournal(*j); err != nil {
 		return err
 	}
-	if err := verifyDarwinUpgradeJob(l, *j); err != nil {
+	if err := ops.checkPlists(l, *j, darwinOriginalPlist); err != nil {
 		return err
 	}
 	if _, err := p.selectBundle(bundle.releaseID); err != nil {
 		return fmt.Errorf("select new release: %w", err)
 	}
+	if err := ops.publishPlists(l, *j, false); err != nil {
+		return err
+	}
 	if err := startDarwinUpgradeDaemon(l, ops, bundle.releaseID, addr); err != nil {
 		return err
 	}
-	return verifyDarwinUpgradeJob(l, *j)
+	return ops.checkPlists(l, *j, func(change darwinPlistChange, job []byte) bool {
+		return bytes.Equal(job, change.After)
+	})
 }
 
 func recoverDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps) error {
 	if err := ops.checkPaths(l); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(l.releasePaths().upgradeJournalPath())
+	data, err := ops.readUpgradeFile(l, l.releasePaths().upgradeJournalPath(), darwinUpgradeJournalLimit)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("no interrupted upgrade is recorded")
 	}
@@ -269,7 +279,7 @@ func recoverDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps) error {
 	if l.self && (len(j.MacRunners) != 0 || len(j.MacLoggedOut) != 0 || j.LinuxOrder != "") {
 		return fmt.Errorf("refusing recovery: the journal is not for a user install")
 	}
-	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+	if err := ops.checkPlists(l, j, darwinKnownPlist); err != nil {
 		return fmt.Errorf("refusing recovery: %w", err)
 	}
 	_, addr, _, err := darwinInstalledUpgradeJob(l)
@@ -316,7 +326,7 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 			return false, err
 		}
 	}
-	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+	if err := ops.checkPlists(l, j, darwinKnownPlist); err != nil {
 		return false, err
 	}
 	var runners []darwinRunnerJob
@@ -341,11 +351,16 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 		if err := restoreDarwinUpgradeHome(j.Backup, l.home, ops.exchangeState); err != nil {
 			return false, fmt.Errorf("restore stopped daemon state: %w", err)
 		}
+	}
+	if err := ops.publishPlists(l, j, true); err != nil {
+		return false, err
+	}
+	if restored {
 		if _, err := p.selectBundle(j.OldRelease); err != nil {
 			return false, err
 		}
 	}
-	if err := verifyDarwinUpgradeJob(l, j); err != nil {
+	if err := ops.checkPlists(l, j, darwinOriginalPlist); err != nil {
 		return false, err
 	}
 	if err := startDarwinUpgradeDaemon(l, ops, j.OldRelease, addr); err != nil {
@@ -537,10 +552,10 @@ func restoreDarwinUpgradeHome(backup, home string, exchange func(string, string)
 func darwinInstalledUpgradeJob(l darwinLayout) ([]byte, string, tlsChoice, error) {
 	var tls tlsChoice
 	if l.self {
-		job, err := l.readUserDaemonJob()
+		job, err := l.readUserDaemonJobFor(true)
 		return job.plist, job.addr, tls, err
 	}
-	job, err := readDarwinUpgradeJob(l.plist)
+	job, err := readDarwinSetupFile(l.plist, darwinUpgradePlistLimit)
 	if err != nil {
 		return nil, "", tls, fmt.Errorf("read installed launchd job: %w", err)
 	}
@@ -608,7 +623,15 @@ func checkDarwinUpgradeJobIdentity(data []byte, l darwinLayout, exe string) erro
 }
 
 func darwinJobValue(args []string, key string) string {
-	var value string
+	values := darwinJobValues(args, key)
+	if len(values) == 0 {
+		return ""
+	}
+	return values[len(values)-1]
+}
+
+func darwinJobValues(args []string, key string) []string {
+	var values []string
 	for i := 0; i < len(args) && strings.HasPrefix(args[i], "-") && args[i] != "--"; i++ {
 		name, arg, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(args[i], "-"), "-"), "=")
 		// All switches emitted by the managed daemon job take a value.
@@ -617,10 +640,10 @@ func darwinJobValue(args []string, key string) string {
 			arg = args[i]
 		}
 		if name == key {
-			value = arg
+			values = append(values, arg)
 		}
 	}
-	return value
+	return values
 }
 
 func readDarwinUpgradeJob(path string) ([]byte, error) {
@@ -632,16 +655,8 @@ func readDarwinUpgradeJob(path string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-func verifyDarwinUpgradeJob(l darwinLayout, j upgradeJournal) error {
-	var job []byte
-	var err error
-	if l.self {
-		var installed darwinUserDaemonJob
-		installed, err = l.readUserDaemonJob()
-		job = installed.plist
-	} else {
-		job, err = readDarwinUpgradeJob(l.plist)
-	}
+func (ops darwinUpgradeOps) verifyDarwinUpgradeJob(l darwinLayout, j upgradeJournal) error {
+	job, err := ops.readUpgradeFile(l, l.plist, darwinUpgradePlistLimit)
 	if err != nil {
 		return err
 	}

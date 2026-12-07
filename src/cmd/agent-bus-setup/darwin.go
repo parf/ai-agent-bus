@@ -147,9 +147,12 @@ const darwinUserLaunchdThrottle = "\t<key>ThrottleInterval</key>\n\t<integer>60<
 
 // launchdJob keeps the daemon alive with a umask that keeps its files private.
 func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
-	args := l.daemonArgs(exe, addr, owner, tlsDir)
+	return l.renderDaemonJob(l.daemonArgs(exe, addr, owner, tlsDir))
+}
+
+func (l darwinLayout) renderDaemonJob(args []string) string {
 	if !l.self {
-		args = append(args, daemonSSHArgs(exe, l.home)...)
+		args = append(args, daemonSSHArgs(args[0], l.home)...)
 	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>

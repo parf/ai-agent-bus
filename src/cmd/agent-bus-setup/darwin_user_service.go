@@ -148,21 +148,34 @@ type darwinUserDaemonJob struct {
 	plist       []byte
 }
 
-func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
-	if err := l.checkUserDaemonFile(l.plist); err != nil {
-		return darwinUserDaemonJob{}, err
+func (l darwinLayout) readUserSetupFile(path string, limit int64) ([]byte, error) {
+	if err := l.checkUserDaemonFile(path); err != nil {
+		return nil, err
 	}
-	f, err := os.OpenFile(l.plist, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return darwinUserDaemonJob{}, err
+		return nil, err
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
-		return darwinUserDaemonJob{}, fmt.Errorf("%s must be a regular launch agent plist", l.plist)
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 64*1024+1))
-	if err != nil || len(data) > 64*1024 {
-		return darwinUserDaemonJob{}, fmt.Errorf("cannot read a bounded launch agent plist at %s", l.plist)
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || st.Nlink != 1 || int(st.Uid) != os.Geteuid() || info.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%s must be a user-owned regular file with one link", path)
+	}
+	return readDarwinSetupBytes(f, limit)
+}
+
+func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
+	return l.readUserDaemonJobFor(false)
+}
+
+func (l darwinLayout) readUserDaemonJobFor(upgrade bool) (darwinUserDaemonJob, error) {
+	data, err := l.readUserSetupFile(l.plist, darwinUpgradePlistLimit)
+	if err != nil {
+		return darwinUserDaemonJob{}, err
 	}
 	args, err := plistDaemonArgs(data)
 	if err != nil || len(args) == 0 {
@@ -172,6 +185,13 @@ func (l darwinLayout) readUserDaemonJob() (darwinUserDaemonJob, error) {
 	addr, addrErr := darwinUserAddress(darwinJobValue(args[1:], "addr"))
 	owner, ownerErr := protocol.ParseName(darwinJobValue(args[1:], "owner"))
 	want := l.launchdJob(exe, addr, owner.String(), "")
+	if upgrade && args[0] == exe && darwinJobValue(args[1:], "db") == filepath.Join(l.home, "agent-bus.db") &&
+		darwinJobValue(args[1:], "socket") == filepath.Join(l.run, "bus.sock") &&
+		darwinJobValue(args[1:], "log-dir") == filepath.Join(l.home, "logs") {
+		// The previous release can generate different arguments. Validate
+		// the managed launchd directives independently of that argument list.
+		want = l.renderDaemonJob(args)
+	}
 	previous := strings.Replace(want, darwinUserLaunchdThrottle, "", 1)
 	if addrErr != nil || ownerErr != nil || (string(data) != want && string(data) != previous) {
 		return darwinUserDaemonJob{}, fmt.Errorf("%s does not match this user install's daemon job", l.plist)

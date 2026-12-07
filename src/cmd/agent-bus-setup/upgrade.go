@@ -37,6 +37,7 @@ type upgradeJournal struct {
 	Backup     string              `json:"backup,omitempty"`
 	UnitSHA256 string              `json:"unit_sha256"`
 	MacRunners []darwinUpgradeUser `json:"mac_runners,omitempty"`
+	MacPlists  []darwinPlistChange `json:"mac_plists,omitempty"`
 	// MacLoggedOut are the users with no login session when the upgrade
 	// began: their runners were not loaded, and rollback never starts them.
 	MacLoggedOut []darwinUpgradeUser `json:"mac_logged_out,omitempty"`
