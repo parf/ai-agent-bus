@@ -15,7 +15,7 @@ Let your AI inspect an existing installation or guide a fresh one with [AI-SETUP
 
 ## What you get
 
-- ✅ **A running daemon and web panel** at <http://127.0.0.1:6780/>, with the [admin MCP](https://github.com/parf/ai-agent-bus/blob/main/docs/admin-mcp.md#what-you-get) beside the panel.
+- ✅ **A running daemon and web panel** at <http://127.0.0.1:6780/>, with the [admin MCP](https://github.com/parf/ai-agent-bus/blob/main/docs/admin-mcp.md#what-it-does) beside the panel.
 - ✅ **The CLI** linked into `/usr/local/bin`.
 - ✅ **Your own bus account**, reached from your ordinary local login. The Linux release also enables [your user-account runner](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner) when your login and node Owner are the same plain name; its state is linked from `/var/lib/agent-bus/<login>-runner`.
 

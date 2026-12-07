@@ -53,7 +53,7 @@ The owner, 2026-12-03: the bus token in R1.1, OAuth later ([RD207](DECISIONS.md#
 
 | Client | In R1.1 |
 |---|---|
-| Claude Code, Codex, Cursor, Claude Desktop | The token goes in an `Authorization` header from the client's MCP configuration ([Claude Code][cc-mcp]). AM5 verified Claude Code and Codex on the development node; Cursor and Claude Desktop are documented ([connect your client](../../docs/admin-mcp.md#connect-your-client)) |
+| Claude Code, Codex, Cursor, Claude Desktop | The token goes in an `Authorization` header from the client's MCP configuration ([Claude Code][cc-mcp]). AM5 verified Claude Code and Codex on the development node; Cursor and Claude Desktop are documented ([connect your client](../../docs/admin-mcp.md#try-this-first)) |
 | claude.ai | Only through its header-token beta. An organization Owner enters one header for every member, so the token acts for the whole organization ([request headers][cl-headers]) |
 | ChatGPT | Not reachable. It takes OAuth or no authentication and cannot present a custom API key ([OpenAI auth][oa-auth]) |
 

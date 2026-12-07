@@ -53,7 +53,7 @@ For a Linux node, check both services:
 systemctl is-active agent-busd agent-bus-web
 ```
 
-Setup also starts `agent-bus-admin-mcp` beside the web face, for [your AI client](admin-mcp.md#connect-your-client).
+Setup also starts `agent-bus-admin-mcp` beside the web face, for [your AI client](admin-mcp.md#try-this-first).
 
 ### Update or configure
 
