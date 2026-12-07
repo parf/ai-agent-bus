@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
@@ -42,15 +43,16 @@ func askAIStateDir(home string, uid int) (string, error) {
 		return "", err
 	}
 	path := home
-	for _, parent := range []string{".local", "state"} {
-		path = filepath.Join(path, parent)
-		if err := makeAskAIDir(path, uid, 0022); err != nil {
+	parts := strings.Split(askai.StateDirRelative, "/")
+	for i, part := range parts {
+		path = filepath.Join(path, part)
+		forbid := fs.FileMode(0022)
+		if i == len(parts)-1 {
+			forbid = 0077
+		}
+		if err := makeAskAIDir(path, uid, forbid); err != nil {
 			return "", err
 		}
-	}
-	path = filepath.Join(path, "agent-bus-ask-ai")
-	if err := makeAskAIDir(path, uid, 0077); err != nil {
-		return "", err
 	}
 	return path, nil
 }

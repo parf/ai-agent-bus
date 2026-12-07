@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"golang.org/x/sys/unix"
 )
 
@@ -170,4 +172,94 @@ func writeRunnerHomeToken(home, state, token string) error {
 		return err
 	}
 	return unix.Renameat(dir, name, dir, "runner.env")
+}
+
+func removeRunnerHomeData(home, target string) error {
+	switch target {
+	case "state":
+		return os.RemoveAll(filepath.Join(home, userStateRel))
+	case "agents":
+		return os.RemoveAll(filepath.Join(home, userAgentsRel))
+	case "ask-ai":
+		if err := removeRunnerHomeTree(home, askai.StateDirRelative); err != nil {
+			return err
+		}
+		return removeRunnerHomeTree(home, askai.WorkDir("."))
+	default:
+		return fmt.Errorf("helper: remove state, agents or ask-ai")
+	}
+}
+
+// Work from the checked parent descriptor. A link at the requested name
+// can be unlinked, but a symlink in an ancestor or in the tree is never used
+// to reach another directory.
+func removeRunnerHomeTree(home, relative string) error {
+	if !filepath.IsLocal(relative) || filepath.Clean(relative) != relative || relative == "." {
+		return fmt.Errorf("invalid runner data path %q", relative)
+	}
+	parentPath := filepath.Dir(relative)
+	fd, err := openRunnerHomeDir(home, parentPath, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	parent := os.NewFile(uintptr(fd), filepath.Join(home, parentPath))
+	defer parent.Close()
+	name := filepath.Base(relative)
+	path := filepath.Join(parent.Name(), name)
+	var st unix.Stat_t
+	switch err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("check %s: %w", path, err)
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFLNK:
+		if err := unix.Unlinkat(fd, name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("unlink %s: %w", path, err)
+		}
+		return nil
+	case unix.S_IFDIR:
+	default:
+		return fmt.Errorf("refusing to remove %s: expected a directory or a symlink", path)
+	}
+	dir, err := openDarwinAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	checkMount, err := runnerRemovalMountGuard(parent)
+	if err != nil {
+		return err
+	}
+	if err := walkSetupTree(dir, checkMount, true); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(fd, name, unix.AT_REMOVEDIR); err != nil {
+		return fmt.Errorf("remove %s: %w", path, err)
+	}
+	return nil
+}
+
+func runnerRemovalMountGuard(parent *os.File) (func(*os.File) error, error) {
+	if runtime.GOOS == "linux" {
+		return linuxMountGuard(parent, linuxMountID)
+	}
+	var parentStat unix.Stat_t
+	if err := unix.Fstat(int(parent.Fd()), &parentStat); err != nil {
+		return nil, err
+	}
+	return func(child *os.File) error {
+		var childStat unix.Stat_t
+		if err := unix.Fstat(int(child.Fd()), &childStat); err != nil {
+			return err
+		}
+		if childStat.Dev != parentStat.Dev {
+			return fmt.Errorf("%s is on a separate volume from %s", child.Name(), parent.Name())
+		}
+		return nil
+	}, nil
 }

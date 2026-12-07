@@ -973,7 +973,7 @@ func removeLinuxStateStage(stage, parent *os.File, mountID func(*os.File) (strin
 	defer stage.Close()
 	checkMount, err := linuxMountGuard(parent, mountID)
 	if err == nil {
-		err = walkLinuxStateMounts(stage, checkMount, true)
+		err = walkSetupTree(stage, checkMount, true)
 	}
 	if err == nil {
 		err = unix.Unlinkat(int(parent.Fd()), filepath.Base(stage.Name()), unix.AT_REMOVEDIR)
@@ -1029,7 +1029,7 @@ func linuxMountGuard(parent *os.File, mountID func(*os.File) (string, error)) (f
 
 // Inspect the same descriptor we will traverse. A bind mount can have the
 // same device number as its parent, so device comparisons alone are unsafe.
-func walkLinuxStateMounts(dir *os.File, checkMount func(*os.File) error, remove bool) error {
+func walkSetupTree(dir *os.File, checkMount func(*os.File) error, remove bool) error {
 	if err := checkMount(dir); err != nil {
 		return err
 	}
@@ -1052,7 +1052,7 @@ func walkLinuxStateMounts(dir *os.File, checkMount func(*os.File) error, remove 
 				return err
 			}
 			if entry.IsDir() {
-				err = walkLinuxStateMounts(child, checkMount, remove)
+				err = walkSetupTree(child, checkMount, remove)
 			} else {
 				err = checkMount(child)
 			}
@@ -1084,7 +1084,7 @@ func (s linuxUpgradeState) checkHomeMount(parent *os.File) error {
 	if err != nil {
 		return err
 	}
-	if err := walkLinuxStateMounts(home, checkMount, false); err != nil {
+	if err := walkSetupTree(home, checkMount, false); err != nil {
 		return fmt.Errorf("cannot atomically exchange daemon state: %w", err)
 	}
 	return nil

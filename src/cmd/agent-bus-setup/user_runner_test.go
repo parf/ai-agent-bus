@@ -333,7 +333,7 @@ func TestUserPlanInstallsOnceAndUninstallsTheRest(t *testing.T) {
 	}
 	other := done
 	other.others = 1
-	if got := strings.Join(runPlan(t, "uninstall", other, true), "; "); got != "userctl disable --now agent-bus-runner.service; unregister; unlink; helper remove state; helper remove agents" {
+	if got := strings.Join(runPlan(t, "uninstall", other, true), "; "); got != "userctl disable --now agent-bus-runner.service; unregister; unlink; helper remove state; helper remove agents; helper remove ask-ai" {
 		t.Fatalf("uninstall --purge with another person's runner: %s", got)
 	}
 	for _, st := range []userState{
@@ -474,11 +474,11 @@ func canonicalRunnerHomeFixture(t *testing.T) string {
 	}
 	// A TMPDIR under a group-writable directory, such as the repository's
 	// shared tmp/, fails the runner's ancestor check whatever the fixture
-	// does. /tmp is root's and sticky, which the check admits: use a private
-	// directory there, removed with the test (.claude/docs/scratch.md#not-tmp).
-	dir, err = os.MkdirTemp("/tmp", "ab-runner-home-")
+	// does. /var/tmp is root's and sticky, which the check admits: use a
+	// private directory there and remove it with the test.
+	dir, err = os.MkdirTemp("/var/tmp", "ab-runner-home-")
 	if err != nil {
-		t.Skipf("no runner home whose ancestors pass the check: %s fails and /tmp is unusable: %v", home, err)
+		t.Skipf("no runner home whose ancestors pass the check: %s fails and /var/tmp is unusable: %v", home, err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	if err := os.Chmod(dir, 0o700); err != nil {

@@ -184,6 +184,9 @@ func envValue(env []string, key string) string {
 	return value
 }
 
+// StateDirRelative is the runner's Ask AI state directory under the login's home.
+const StateDirRelative = ".local/state/agent-bus-ask-ai"
+
 // WorkDirParts are the folders, under a login's home, of Ask AI's own working
 // directory: an agent-bus folder, never the home folder itself, the one
 // directory its runtimes are told to trust. Every install type uses it.

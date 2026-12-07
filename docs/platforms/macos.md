@@ -30,7 +30,7 @@ Uninstall stops the jobs and removes their service files, the installed releases
 "$HOME/.local/bin/agent-bus-setup" --user-install uninstall
 ```
 
-To delete the data and upgrade backups too, use `--user-install --purge uninstall`. Put the flags before the `uninstall` verb.
+To delete the data, upgrade backups and Ask AI state and working directory, use `--user-install --purge uninstall`. Put the flags before the `uninstall` verb. Claude's own session records under `~/.claude` stay.
 
 ### User install paths and limits
 

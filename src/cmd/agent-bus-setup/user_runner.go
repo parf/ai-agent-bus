@@ -432,9 +432,15 @@ func userPlan(verb string, u userRunner, st userState, want string, purge bool, 
 				return err
 			})
 		}
-		if purge && st.seen.Agents == "dir" {
-			add("remove "+u.agents()+" as "+u.person, func() error {
-				_, err := ops.helper(u, "remove", nil, "agents")
+		if purge {
+			if st.seen.Agents == "dir" {
+				add("remove "+u.agents()+" as "+u.person, func() error {
+					_, err := ops.helper(u, "remove", nil, "agents")
+					return err
+				})
+			}
+			add("remove Ask AI state and its working directory as "+u.person, func() error {
+				_, err := ops.helper(u, "remove", nil, "ask-ai")
 				return err
 			})
 		}
@@ -949,7 +955,6 @@ func userHelper(args []string) error {
 	if !filepath.IsAbs(home) || os.Geteuid() == 0 {
 		return fmt.Errorf("helper: runs as the person, with their HOME")
 	}
-	state, agents := filepath.Join(home, userStateRel), filepath.Join(home, userAgentsRel)
 	switch args[0] {
 	case "observe":
 		return json.NewEncoder(os.Stdout).Encode(observeRunnerHome(home))
@@ -966,12 +971,7 @@ func userHelper(args []string) error {
 		}
 		return writeRunnerHomeToken(home, userStateRel, t)
 	case "remove":
-		target := map[string]string{"state": state, "agents": agents}[strings.Join(args[1:], "")]
-		if target == "" {
-			return fmt.Errorf("helper: remove state or agents")
-		}
-		// RemoveAll removes a link, never what it points to.
-		return os.RemoveAll(target)
+		return removeRunnerHomeData(home, strings.Join(args[1:], ""))
 	}
 	return platformUserHelper(home, args[0])
 }

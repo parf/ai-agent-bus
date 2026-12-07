@@ -20,10 +20,7 @@ import (
 // fallback to them shows up as a new path outside the home.
 func userInstallFixture(t *testing.T) (base, home string) {
 	t.Helper()
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	base = canonicalRunnerHomeFixture(t)
 	home = filepath.Join(base, "Users", "alice")
 	for _, dir := range []string{home, filepath.Join(base, "outside")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

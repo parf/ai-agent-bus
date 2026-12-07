@@ -72,6 +72,8 @@ sudo /usr/local/bin/agent-bus-setup --runner install --user-runner
 
 The same lifecycle verbs, `--for` and `--dry-run` apply. On Linux, `--runner refresh --user-runner` refreshes every installed user-account runner.
 
+On Linux, plain `uninstall` keeps Ask AI state and its working directory. Add `--purge` to delete both along with the personal agent directory. Claude's own session records under `~/.claude` stay.
+
 | For person `alice` on Linux | What it is |
 |---|---|
 | `alice` | her own Linux login account (uid at least `UID_MIN`, a login shell); root, system and `nologin` accounts are refused. The bus keeps no uid, so the same name is the whole binding, and root runs the install |

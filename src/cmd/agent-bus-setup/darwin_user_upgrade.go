@@ -163,7 +163,7 @@ func (l darwinLayout) uninstallUserDaemon(service darwinUserServiceOps, process 
 	}
 	paths := []string{filepath.Join(p.root, "releases")}
 	if purge {
-		paths = append(paths, l.home, l.run, darwinBackupRoot(l))
+		paths = append(paths, l.home, darwinBackupRoot(l))
 	}
 	for _, path := range append(paths, l.plist, filepath.Join(p.root, "current"), p.bin) {
 		if err := l.checkParents(path); err != nil {
@@ -191,6 +191,19 @@ func (l darwinLayout) uninstallUserDaemon(service darwinUserServiceOps, process 
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if purge {
+		home := l.loginHome()
+		run, err := filepath.Rel(home, l.run)
+		if err != nil {
+			return err
+		}
+		// Removing the runtime tree also removes Ask AI's work directory.
+		for _, relative := range []string{askai.StateDirRelative, run} {
+			if err := removeRunnerHomeTree(home, relative); err != nil {
+				return err
+			}
+		}
 	}
 	for _, path := range paths {
 		if err := os.RemoveAll(path); err != nil {

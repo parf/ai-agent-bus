@@ -260,6 +260,7 @@ func TestDarwinUserUninstallRemovesOnlyItsJobLinksAndReleases(t *testing.T) {
 	if err := os.Symlink(filepath.Join(p.root, "current", "tools", "tmux"), tmux); err != nil {
 		t.Fatal(err)
 	}
+	state, work, claude := installAskAIPurgeFixture(t, l.loginHome())
 	if err := l.uninstallUserDaemon(f.install.service, darwinUserProcessOps{}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -286,11 +287,34 @@ func TestDarwinUserUninstallRemovesOnlyItsJobLinksAndReleases(t *testing.T) {
 	if got := readUpgradeFixtureFile(t, f.db()); got != "old database" {
 		t.Fatalf("uninstall changed the saved data: %q", got)
 	}
+	assertAskAIPurge(t, false, state, work, claude)
 	if err := l.uninstallUserDaemon(f.install.service, darwinUserProcessOps{}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(l.home); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("explicit purge left data: %v", err)
+	}
+	assertAskAIPurge(t, true, state, work, claude)
+}
+
+func TestDarwinUserPurgeUnlinksAskAIStateSymlink(t *testing.T) {
+	f := newUserUpgradeFixture(t)
+	l := f.layout
+	home := l.loginHome()
+	claude := filepath.Join(home, ".claude", "projects", "saved.jsonl")
+	writeBuildFixture(t, claude, []byte("Claude record"), 0o600)
+	state := filepath.Join(home, askai.StateDirRelative)
+	if err := os.Symlink(filepath.Join(home, ".claude"), state); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.uninstallUserDaemon(f.install.service, darwinUserProcessOps{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("symlink survived purge: %v", err)
+	}
+	if got := readUpgradeFixtureFile(t, claude); got != "Claude record" {
+		t.Fatalf("purge followed the symlink: %q", got)
 	}
 }
 
