@@ -151,9 +151,10 @@ release_of() { cat "/usr/local/lib/agent-bus/$(readlink /usr/local/lib/agent-bus
 # Configuration the update must keep: setup's files under /etc/agent-bus (absent without TLS), the runner's
 # runner.env, and a record's Configuration in the daemon. A listing that misses runner.env compares nothing, so it fails.
 # web.applied is setup's record of the code the web face was last started from, so it is NOT configuration: it
-# is left out here and held to its own rule below (web_follows_code).
+# is left out here and held to its own rule below (web_follows_code). admin-mcp.applied is the same record for
+# the admin MCP, so it changes with the code an update brings and is left out too.
 config_sums() {
-  { [ ! -d /etc/agent-bus ] || find /etc/agent-bus -type f ! -name web.applied; echo /var/lib/agent-bus/runner/runner.env; } | sort | xargs sha256sum
+  { [ ! -d /etc/agent-bus ] || find /etc/agent-bus -type f ! -name web.applied ! -name admin-mcp.applied; echo /var/lib/agent-bus/runner/runner.env; } | sort | xargs sha256sum
 }
 # What web.applied records, seen from outside: the resolved release the web face runs from and the bytes of its
 # tree and compiled runtime. web.applied must change exactly when this does.
@@ -183,8 +184,11 @@ grep -q 'set before the update' <<<"$record_before" || fail "#kept@$realm's Conf
 as_alice sh -c "curl -fsSL https://releases.test/next/install.sh | sh" >/evidence/update.log 2>&1 || { tail -30 /evidence/update.log >&2; fail "install.sh did not update to $next"; }
 /usr/local/bin/agent-busd --version | grep -x "$next" >/dev/null || fail "agent-busd is not $next after the update"
 [ "$(release_of)" = "$next" ] || fail "current is not $next after the update"
-kept=$({ grep -lx "$version" /usr/local/lib/agent-bus/releases/*/internal/version/VERSION 2>/dev/null || true; } | wc -l)
-[ "$kept" = 1 ] || fail "the update kept $kept copies of $version for rollback, not one"
+# A checked upgrade keeps only the new release (docs/07-setup.md#update-or-configure): no copy of $version stays.
+old=$({ grep -lx "$version" /usr/local/lib/agent-bus/releases/*/internal/version/VERSION 2>/dev/null || true; } | wc -l)
+[ "$old" = 0 ] || fail "the update kept $old copies of $version; a checked upgrade keeps only the new release"
+releases=$(find /usr/local/lib/agent-bus/releases -mindepth 1 -maxdepth 1 | wc -l)
+[ "$releases" = 1 ] || { ls -la /usr/local/lib/agent-bus/releases >&2; fail "the update left $releases releases, not only $next"; }
 deploy_checked "after the update"
 [ "$(config_sums)" = "$config_before" ] || { diff <(echo "$config_before") <(config_sums) >&2 || true; fail "the update changed the node's configuration files"; }
 [ "$(web_sig)" != "$sig_good" ] || fail "the update brought no new web code to compare web.applied against"
@@ -196,7 +200,7 @@ as_alice sudo /usr/local/lib/agent-bus/current/agent-bus-setup --owner alice >/e
 web_follows_code "after a re-run with nothing new" "$sig_next" "$applied_next"
 [ "$(config_sums)" = "$config_before" ] || fail "the re-run changed the node's configuration files"
 [ "$(as_alice agent-bus config "#kept@$realm")" = "$record_before" ] || fail "the update changed #kept@$realm's Configuration"
-pass "the same command updated the node to $next: configuration, registrations, tokens and $version for rollback kept"
+pass "the same command updated the node to $next: configuration, registrations and tokens kept, only $next left in releases"
 
 as_bob sh -c "curl -fsSL https://releases.test/next/install.sh | sh -s -- --client" >/evidence/client-update.log 2>&1 || { cat /evidence/client-update.log >&2; fail "the client edition did not update"; }
 as_bob agent-bus --version | grep -x "$next" >/dev/null || fail "the client edition is not $next after its update"
