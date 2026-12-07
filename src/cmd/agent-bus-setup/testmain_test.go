@@ -129,6 +129,7 @@ func TestSetupTestsAvoidAbsoluteHostPrograms(t *testing.T) {
 		"darwinUpgradeCommand":       "/usr/bin/sudo --version probe, /usr/bin/dscl",
 		"darwinProgramVersion":       "/usr/bin/sudo --version probe",
 		"loadedDarwinUpgradeRunners": "/usr/bin/dscl",
+		"darwinUpgradeAccounts":      "/usr/bin/dscl",
 		"setupMacPrerequisites":      "/usr/bin/sudo through the install host",
 		"upgradeBundle":              "/usr/bin/sudo through the install host",
 	}

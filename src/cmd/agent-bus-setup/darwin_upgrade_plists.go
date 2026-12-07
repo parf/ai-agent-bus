@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -90,12 +91,96 @@ func readDarwinSetupBytes(f *os.File, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func (ops darwinUpgradeOps) plistChanges(l darwinLayout, old []byte) ([]darwinPlistChange, error) {
+func (ops darwinUpgradeOps) plistChanges(l darwinLayout, j upgradeJournal, old []byte) ([]darwinPlistChange, error) {
 	job, err := l.renderUpgradeDaemonPlist(old)
 	if err != nil {
 		return nil, fmt.Errorf("render %s: %w", l.plist, err)
 	}
-	return []darwinPlistChange{{Label: l.label, Before: old, After: job}}, nil
+	changes := []darwinPlistChange{{Label: l.label, Before: old, After: job}}
+	add := func(change darwinPlistChange, render func([]byte) ([]byte, error)) error {
+		target, err := ops.plistTarget(l, j, change)
+		if err != nil {
+			return err
+		}
+		change.Before, err = target.read()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", target.path, err)
+		}
+		change.After, err = render(change.Before)
+		if err != nil {
+			return fmt.Errorf("render %s: %w", target.path, err)
+		}
+		changes = append(changes, change)
+		return nil
+	}
+	if l.self {
+		for _, job := range l.selfJobs() {
+			if err := add(darwinPlistChange{Label: job.label}, func(old []byte) ([]byte, error) {
+				if err := checkDarwinPlistLabel(old, job.label); err != nil {
+					return nil, err
+				}
+				return []byte(job.plist()), nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+		return changes, nil
+	}
+	if ops.faces != nil {
+		for _, face := range ops.faces.faces {
+			if err := add(darwinPlistChange{Label: face.label}, func(old []byte) ([]byte, error) {
+				return ops.faces.renderUpgradeFace(l, j.OldRelease, face, old)
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if ops.runnerAccounts != nil {
+		users, err := ops.runnerAccounts()
+		if err != nil {
+			return nil, err
+		}
+		seen := make(map[int]bool)
+		for _, who := range users {
+			if seen[who.UID] {
+				continue
+			}
+			seen[who.UID] = true
+			if err := add(darwinPlistChange{Label: darwinRunnerLabel, Runner: &who}, func(old []byte) ([]byte, error) {
+				if err := checkDarwinPlistLabel(old, darwinRunnerLabel); err != nil {
+					return nil, err
+				}
+				runner, err := ops.runnerJob(who)
+				if err != nil {
+					return nil, err
+				}
+				return []byte(runner.plist(filepath.Join(l.releasePaths().bin, "agent-bus-setup"))), nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return changes, nil
+}
+
+func checkDarwinPlistLabel(job []byte, want string) error {
+	var plist struct {
+		Dict darwinPlistEntry `xml:"dict"`
+	}
+	if err := xml.Unmarshal(job, &plist); err != nil {
+		return err
+	}
+	label, err := darwinPlistEntryNamed(plist.Dict, "Label", "string")
+	if err != nil {
+		return err
+	}
+	if label.Text != want {
+		return fmt.Errorf("expected launchd label %s, found %q", want, label.Text)
+	}
+	return nil
 }
 
 func (l darwinLayout) renderUpgradeDaemonPlist(old []byte) ([]byte, error) {
@@ -129,13 +214,32 @@ func (l darwinLayout) renderUpgradeDaemonPlist(old []byte) ([]byte, error) {
 }
 
 func (ops darwinUpgradeOps) plistTarget(l darwinLayout, j upgradeJournal, change darwinPlistChange) (darwinPlistTarget, error) {
-	if change.Label != l.label || change.Runner != nil {
-		return darwinPlistTarget{}, fmt.Errorf("unknown managed launchd job %q", change.Label)
+	if change.Runner != nil {
+		if l.self || change.Label != darwinRunnerLabel || ops.runnerPlist == nil {
+			return darwinPlistTarget{}, fmt.Errorf("invalid user-account runner job for %s", change.Runner.Login)
+		}
+		runner, err := ops.runnerJob(*change.Runner)
+		if err != nil {
+			return darwinPlistTarget{}, err
+		}
+		return ops.runnerPlist(l, j.NewRelease, runner)
+	}
+	if change.Label == l.label {
+		if l.self {
+			return l.userUpgradePlist(l.plist), nil
+		}
+		return darwinSetupPlist(l.plist, ops.protectedParents), nil
 	}
 	if l.self {
-		return l.userUpgradePlist(l.plist), nil
+		for _, job := range l.selfJobs() {
+			if change.Label == job.label {
+				return l.userUpgradePlist(l.selfJobPath(job.label)), nil
+			}
+		}
+	} else if face, ok := ops.upgradeFace(change.Label); ok {
+		return darwinSetupPlist(ops.faces.plist(face), ops.protectedParents), nil
 	}
-	return darwinSetupPlist(l.plist, ops.protectedParents), nil
+	return darwinPlistTarget{}, fmt.Errorf("unknown managed launchd job %q", change.Label)
 }
 
 func (l darwinLayout) userUpgradePlist(path string) darwinPlistTarget {
@@ -156,11 +260,25 @@ func (ops darwinUpgradeOps) checkPlists(l darwinLayout, j upgradeJournal, admit 
 	if daemon.Label != l.label || daemon.Runner != nil || !upgradeUnitMatches(j, daemon.Before) {
 		return errors.New("invalid original daemon job in the recovery marker")
 	}
+	seen := make(map[string]bool)
+	var size int
 	for _, change := range j.MacPlists {
+		if len(change.Before) == 0 || len(change.After) == 0 ||
+			len(change.Before) > darwinUpgradePlistLimit || len(change.After) > darwinUpgradePlistLimit {
+			return fmt.Errorf("invalid plist length for %s", change.Label)
+		}
+		size += len(change.Before) + len(change.After)
+		if size > darwinUpgradeJournalLimit/2 {
+			return errors.New("the managed plists exceed the upgrade recovery limit")
+		}
 		target, err := ops.plistTarget(l, j, change)
 		if err != nil {
 			return err
 		}
+		if seen[target.path] {
+			return fmt.Errorf("duplicate recovery entry for %s", target.path)
+		}
+		seen[target.path] = true
 		job, err := target.read()
 		if err != nil {
 			return fmt.Errorf("read %s: %w", target.path, err)

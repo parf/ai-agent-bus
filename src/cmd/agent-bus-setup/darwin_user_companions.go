@@ -192,21 +192,44 @@ func (l darwinLayout) stopSelfJobs(ctx context.Context, ctl launchdControl, remo
 	return nil
 }
 
+// Upgrade already published the managed plists. Only reload the companions
+// that are installed, using the same bytes after an upgrade or a rollback.
 func (l darwinLayout) restartInstalledSelfJobs(ops darwinUserServiceOps) {
-	// A user install made before the companion jobs can add them with start.
-	for _, job := range l.selfJobs() {
-		_, err := os.Lstat(l.selfJobPath(job.label))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err == nil {
-			err = l.syncSelfJobs(ops, false)
-		}
-		if err != nil {
-			fmt.Fprintf(ops.out, "Could not restart the user runner and Web Face: %v\n", err)
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
+	domain := l.launchdDomain()
+	if err := ops.launchd(ctx, "print", domain); err != nil {
+		if !errors.Is(err, errLaunchdNoDomain) {
+			fmt.Fprintf(ops.out, "Could not inspect the user launchd domain: %v\n", err)
 		}
 		return
 	}
+	for _, job := range l.selfJobs() {
+		err := l.startInstalledSelfJob(ctx, ops, job.label)
+		if err != nil {
+			fmt.Fprintf(ops.out, "Could not restart %s: %v\n", job.label, err)
+		}
+	}
+}
+
+func (l darwinLayout) startInstalledSelfJob(ctx context.Context, ops darwinUserServiceOps, label string) error {
+	path := l.selfJobPath(label)
+	if _, err := l.readUserSetupFile(path, darwinUpgradePlistLimit); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	domain := l.launchdDomain()
+	if err := ops.launchd(ctx, "print", domain+"/"+label); !errors.Is(err, errLaunchdAbsent) {
+		return err
+	}
+	if label == darwinSelfWebLabel {
+		if err := l.checkSelfWebPort(ops); err != nil {
+			return err
+		}
+	}
+	return bootstrapLaunchdJob(ctx, ops.launchd, domain, path)
 }
 
 // User mode has no privileged setup helper. launchd runs this entry point as

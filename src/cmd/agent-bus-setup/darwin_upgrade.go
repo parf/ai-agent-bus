@@ -29,6 +29,10 @@ type darwinUpgradeOps struct {
 	resumeSelfJobs   func()
 	loadedRunners    func() ([]darwinRunnerJob, []darwinUpgradeUser, error)
 	runnerJob        func(darwinUpgradeUser) (darwinRunnerJob, error)
+	runnerAccounts   func() ([]darwinUpgradeUser, error)
+	runnerPlist      func(darwinLayout, string, darwinRunnerJob) (darwinPlistTarget, error)
+	faces            *darwinFacesLayout
+	facePortHeld     func(int) (bool, error)
 	version          func(string) (string, string, error)
 	space            func(string, string) error
 	identity         func(string, string, string, time.Duration) (protocol.NodeIdentity, error)
@@ -53,6 +57,7 @@ func darwinUpgradeCommand(recovering bool) error {
 		protectedParents: func(path string) error { return rootOwnedChain(path, "/", 0) },
 		daemonUID:        darwinUpgradeAccountUID, exchangeState: exchangeDarwinUpgradeHome,
 		launchd: daemonLaunchctl, loadedRunners: loadedDarwinUpgradeRunners, runnerJob: darwinUpgradeRunnerJob,
+		runnerAccounts: darwinUpgradeAccounts, runnerPlist: darwinUpgradeRunnerPlist, faces: &darwinFaceSet, facePortHeld: darwinPortHeld,
 		version: func(exe string) (string, string, error) {
 			return darwinProgramVersion(darwinInstall.account, exe)
 		}, space: enoughBackupSpace, identity: waitNodeIdentity, prerequisites: setupMacPrerequisites,
@@ -178,11 +183,11 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 			return err
 		}
 	}
-	changes, err := ops.plistChanges(l, job)
+	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job), MacLoggedOut: loggedOut}
+	j.MacPlists, err = ops.plistChanges(l, j, job)
 	if err != nil {
 		return err
 	}
-	j := upgradeJournal{OldRelease: oldID, NewRelease: bundle.releaseID, UnitSHA256: bytesSHA256(job), MacLoggedOut: loggedOut, MacPlists: changes}
 	for _, runner := range runners {
 		j.MacRunners = append(j.MacRunners, darwinUpgradeUser{Login: runner.u.person, UID: runner.u.uid})
 	}
@@ -218,7 +223,7 @@ func upgradeDarwinBundle(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 
 func switchDarwinUpgrade(l darwinLayout, bundle checkedBundle, ops darwinUpgradeOps, addr string, runners []darwinRunnerJob, j *upgradeJournal) error {
 	p := l.releasePaths()
-	if err := stopDarwinUpgradeJobs(l, ops, runners); err != nil {
+	if err := stopDarwinUpgradeJobs(l, ops, runners, *j); err != nil {
 		if l.self {
 			return fmt.Errorf("%w: %w", errDarwinUserUpgradeStop, err)
 		}
@@ -254,6 +259,9 @@ func switchDarwinUpgrade(l darwinLayout, bundle checkedBundle, ops darwinUpgrade
 		return err
 	}
 	if err := startDarwinUpgradeDaemon(l, ops, bundle.releaseID, addr); err != nil {
+		return err
+	}
+	if err := ops.startUpgradeFaces(*j); err != nil {
 		return err
 	}
 	return ops.checkPlists(l, *j, func(change darwinPlistChange, job []byte) bool {
@@ -336,7 +344,7 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 			return false, err
 		}
 	}
-	if err := stopDarwinUpgradeJobs(l, ops, runners); err != nil {
+	if err := stopDarwinUpgradeJobs(l, ops, runners, j); err != nil {
 		return false, err
 	}
 	if restored {
@@ -366,6 +374,9 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 	if err := startDarwinUpgradeDaemon(l, ops, j.OldRelease, addr); err != nil {
 		return false, err
 	}
+	if err := ops.startUpgradeFaces(j); err != nil {
+		return false, err
+	}
 	if err := completeDarwinUpgrade(p); err != nil {
 		return false, err
 	}
@@ -378,7 +389,10 @@ func rollbackDarwinUpgrade(l darwinLayout, ops darwinUpgradeOps, j upgradeJourna
 	return restored, nil
 }
 
-func stopDarwinUpgradeJobs(l darwinLayout, ops darwinUpgradeOps, runners []darwinRunnerJob) error {
+func stopDarwinUpgradeJobs(l darwinLayout, ops darwinUpgradeOps, runners []darwinRunnerJob, j upgradeJournal) error {
+	if err := ops.stopUpgradeFaces(j); err != nil {
+		return err
+	}
 	for _, runner := range runners {
 		ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 		err := unloadLaunchdJob(ctx, runner.ctl, runner.target())
@@ -459,12 +473,19 @@ func protectedDarwinReleaseExe(id string, checkParents func(string) error) (stri
 }
 
 func (l darwinLayout) protectedReleaseExe(id string, checkParents func(string) error) (string, error) {
-	exe := filepath.Join(l.releasePaths().root, "releases", id, "agent-busd")
+	return l.protectedReleaseProgram(id, "agent-busd", checkParents)
+}
+
+func (l darwinLayout) protectedReleaseProgram(id, program string, checkParents func(string) error) (string, error) {
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
+		return "", fmt.Errorf("invalid release name %q", id)
+	}
+	exe := filepath.Join(l.releasePaths().root, "releases", id, program)
 	// The user install's release is the login's own, as the system's is
 	// root's: the same checked open proves it, owned by this setup's account.
 	f, err := openDarwinProtectedExecutable(exe, checkParents)
 	if err != nil {
-		return "", fmt.Errorf("unsafe daemon executable path: %w", err)
+		return "", fmt.Errorf("unsafe %s executable path: %w", program, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()

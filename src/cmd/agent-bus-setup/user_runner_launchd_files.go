@@ -52,13 +52,22 @@ func platformUserHelper(home, op string) error {
 				seen.Token = privateDarwinRunnerToken(u.state())
 			}
 			return json.NewEncoder(os.Stdout).Encode(seen)
-		case "launchd-write":
-			const maxPlist = 16 << 10
-			data, err := io.ReadAll(io.LimitReader(os.Stdin, maxPlist+1))
+		case "launchd-read-plist":
+			data, err := readDarwinRunnerPlist(home)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			if len(data) == 0 || len(data) > maxPlist {
+			_, err = os.Stdout.Write(data)
+			return err
+		case "launchd-write":
+			data, err := io.ReadAll(io.LimitReader(os.Stdin, darwinUpgradePlistLimit+1))
+			if err != nil {
+				return err
+			}
+			if len(data) == 0 || len(data) > darwinUpgradePlistLimit {
 				return fmt.Errorf("helper: invalid LaunchAgent definition size")
 			}
 			return writeDarwinRunnerPlist(home, data)
@@ -74,6 +83,52 @@ func platformUserHelper(home, op string) error {
 		}
 	}
 	return fmt.Errorf("helper: unknown operation %q", op)
+}
+
+// Read and write the plist as the login, even during a system upgrade.
+// The staged setup helper remains usable while current points at either release.
+func darwinUpgradeRunnerPlist(l darwinLayout, release string, job darwinRunnerJob) (darwinPlistTarget, error) {
+	self, err := l.protectedReleaseProgram(release, "agent-bus-setup", l.checkParents)
+	if err != nil {
+		return darwinPlistTarget{}, err
+	}
+	return darwinPlistTarget{
+		path: job.path(),
+		read: func() ([]byte, error) {
+			data, err := darwinCallUser(job.u, self, "launchd-read-plist", nil)
+			if err == nil && len(data) == 0 {
+				return nil, os.ErrNotExist
+			}
+			return data, err
+		},
+		write: func(data []byte) error {
+			_, err := darwinCallUser(job.u, self, "launchd-write", data)
+			return err
+		},
+	}, nil
+}
+
+func readDarwinRunnerPlist(home string) ([]byte, error) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(darwinRunnerPlist, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || owner.Nlink != 1 || int(owner.Uid) != os.Geteuid() ||
+		info.Mode().Perm()&0o022 != 0 || info.Size() == 0 {
+		return nil, fmt.Errorf("%s must be a nonempty, protected plist owned by the login", f.Name())
+	}
+	return readDarwinSetupBytes(f, darwinUpgradePlistLimit)
 }
 
 func writeDarwinRunnerPlist(home string, data []byte) error {
@@ -98,7 +153,15 @@ func writeDarwinRunnerPlist(home string, data []byte) error {
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		return err
 	}
-	return root.Rename(tmp, darwinRunnerPlist)
+	if err := root.Rename(tmp, darwinRunnerPlist); err != nil {
+		return err
+	}
+	parent, err := root.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
 }
 
 func removeDarwinRunnerPlist(home string) error {

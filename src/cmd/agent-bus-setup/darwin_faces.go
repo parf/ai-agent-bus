@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
@@ -69,6 +70,10 @@ func (fl darwinFacesLayout) steps() []string {
 // job is a face's launchd job: the release's binary and nothing from the
 // installer's environment, as the role account, kept alive after a failure.
 func (fl darwinFacesLayout) job(f darwinFace, ts, web, socket string) string {
+	return fl.jobOn(f, ts, web, socket, f.addr())
+}
+
+func (fl darwinFacesLayout) jobOn(f darwinFace, ts, web, socket, addr string) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -89,7 +94,7 @@ func (fl darwinFacesLayout) job(f darwinFace, ts, web, socket string) string {
 	b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n")
 	for _, kv := range [][2]string{
 		{"AGENT_BUS_ADDR", socket},
-		{f.env, f.addr()},
+		{f.env, addr},
 		{"BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0"},
 		{"HOME", fl.home},
 		{"PATH", "/usr/bin:/bin"},
@@ -192,14 +197,18 @@ func (fl darwinFacesLayout) installFace(f darwinFace, job string) error {
 	if err := bootstrapLaunchdJob(ctx, daemonLaunchctl, "system", plist); err != nil {
 		return fmt.Errorf("%s (%s) did not start: %w", f.name, f.label, err)
 	}
+	return fl.waitForFace(f, f.port)
+}
+
+func (fl darwinFacesLayout) waitForFace(f darwinFace, port int) error {
 	deadline := time.Now().Add(darwinFaceWait)
 	for {
-		err := f.probe(f.port)
+		err := f.probe(port)
 		if err == nil {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s (%s) did not answer on %s: %v; its log is %s", f.name, f.label, f.addr(), err, filepath.Join(fl.home, f.label+".log"))
+			return fmt.Errorf("%s (%s) did not answer on %s: %v; its log is %s", f.name, f.label, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), err, filepath.Join(fl.home, f.label+".log"))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -260,6 +269,133 @@ func probeAdminMCP(port int) error {
 	r.Body.Close()
 	if r.StatusCode != http.StatusUnauthorized {
 		return fmt.Errorf("a request with no token answered %d, not 401", r.StatusCode)
+	}
+	return nil
+}
+
+func (fl darwinFacesLayout) renderUpgradeFace(l darwinLayout, previous string, f darwinFace, old []byte) ([]byte, error) {
+	args, err := plistDaemonArgs(old)
+	if err != nil {
+		return nil, err
+	}
+	root := l.releasePaths().root
+	current := filepath.Join(root, "current")
+	ts := filepath.Join(current, "agent-bus-ts")
+	previousTS := filepath.Join(root, "releases", previous, "agent-bus-ts")
+	if len(args) < 2 || (args[0] != ts && args[0] != previousTS) || args[1] != f.verb {
+		return nil, errors.New("does not start the managed release face")
+	}
+	identity := darwinLayout{label: f.label, account: fl.account}
+	if err := checkDarwinUpgradeJobIdentity(old, identity, args[0]); err != nil {
+		return nil, err
+	}
+	addr, _, err := darwinUpgradeFaceListen(old, f.env)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(fl.jobOn(f, ts, filepath.Join(current, "web"), filepath.Join(l.run, "bus.sock"), addr)), nil
+}
+
+type darwinPlistEntry struct {
+	XMLName xml.Name
+	Text    string             `xml:",chardata"`
+	Entries []darwinPlistEntry `xml:",any"`
+}
+
+func darwinUpgradeFaceListen(job []byte, key string) (string, int, error) {
+	var plist struct {
+		Dict darwinPlistEntry `xml:"dict"`
+	}
+	if err := xml.Unmarshal(job, &plist); err != nil {
+		return "", 0, err
+	}
+	env, err := darwinPlistEntryNamed(plist.Dict, "EnvironmentVariables", "dict")
+	if err != nil {
+		return "", 0, err
+	}
+	bind, err := darwinPlistEntryNamed(env, key, "string")
+	if err != nil {
+		return "", 0, err
+	}
+	host, port, err := net.SplitHostPort(bind.Text)
+	n, portErr := strconv.Atoi(port)
+	if err != nil || portErr != nil || host != "127.0.0.1" || n < 1 || n > 65535 {
+		return "", 0, fmt.Errorf("%s must be on 127.0.0.1 at a valid port", key)
+	}
+	return bind.Text, n, nil
+}
+
+func darwinPlistEntryNamed(dict darwinPlistEntry, key, kind string) (darwinPlistEntry, error) {
+	var found *darwinPlistEntry
+	for i, entry := range dict.Entries {
+		if entry.XMLName.Local != "key" || entry.Text != key {
+			continue
+		}
+		if found != nil || i+1 == len(dict.Entries) || dict.Entries[i+1].XMLName.Local != kind {
+			return darwinPlistEntry{}, fmt.Errorf("expected one launchd %s for %s", kind, key)
+		}
+		found = &dict.Entries[i+1]
+	}
+	if found == nil {
+		return darwinPlistEntry{}, fmt.Errorf("missing launchd %s", key)
+	}
+	return *found, nil
+}
+
+func (ops darwinUpgradeOps) upgradeFace(label string) (darwinFace, bool) {
+	if ops.faces != nil {
+		for _, face := range ops.faces.faces {
+			if face.label == label {
+				return face, true
+			}
+		}
+	}
+	return darwinFace{}, false
+}
+
+func (ops darwinUpgradeOps) stopUpgradeFaces(j upgradeJournal) error {
+	for _, change := range j.MacPlists {
+		face, ok := ops.upgradeFace(change.Label)
+		if !ok {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+		err := unloadLaunchdJob(ctx, ops.launchd, "system/"+face.label)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("stop %s: %w", face.label, err)
+		}
+	}
+	return nil
+}
+
+func (ops darwinUpgradeOps) startUpgradeFaces(j upgradeJournal) error {
+	for _, change := range j.MacPlists {
+		face, ok := ops.upgradeFace(change.Label)
+		if !ok {
+			continue
+		}
+		// The listener is carried forward, so it is the same during rollback.
+		_, port, err := darwinUpgradeFaceListen(change.Before, face.env)
+		if err != nil {
+			return fmt.Errorf("read %s bind: %w", face.label, err)
+		}
+		held, err := ops.facePortHeld(port)
+		if err != nil {
+			return fmt.Errorf("check %s's port: %w", face.label, err)
+		}
+		if held {
+			return fmt.Errorf("%s was not started: port %d is held by another process", face.label, port)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+		err = bootstrapLaunchdJob(ctx, ops.launchd, "system", ops.faces.plist(face))
+		cancel()
+		if err != nil {
+			return fmt.Errorf("start %s: %w", face.label, err)
+		}
+		if err := ops.faces.waitForFace(face, port); err != nil {
+			return err
+		}
 	}
 	return nil
 }

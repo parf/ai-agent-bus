@@ -327,22 +327,27 @@ func darwinUpgradeRunnerJob(who darwinUpgradeUser) (darwinRunnerJob, error) {
 }
 
 func loadedDarwinUpgradeRunners() ([]darwinRunnerJob, []darwinUpgradeUser, error) {
+	users, err := darwinUpgradeAccounts()
+	if err != nil {
+		return nil, nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 	defer cancel()
-	// Probe each ordinary account's exact GUI target, including sessions
-	// behind fast user switching. Do not parse launchctl's debug output.
+	// Probe exact GUI targets, including sessions behind fast user switching.
+	return loadedDarwinRunners(ctx, users, daemonLaunchctl, darwinUpgradeRunnerJob)
+}
+
+func darwinUpgradeAccounts() ([]darwinUpgradeUser, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/dscl", "/Search", "-list", "/Users", "UniqueID")
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"}
 	cmd.WaitDelay = time.Second
 	data, err := cmd.Output()
 	if err != nil {
-		return nil, nil, fmt.Errorf("enumerate macOS accounts for runner jobs: %w", err)
+		return nil, fmt.Errorf("enumerate macOS accounts for runner jobs: %w", err)
 	}
-	users, err := darwinUpgradeUsers(string(data))
-	if err != nil {
-		return nil, nil, err
-	}
-	return loadedDarwinRunners(ctx, users, daemonLaunchctl, darwinUpgradeRunnerJob)
+	return darwinUpgradeUsers(string(data))
 }
 
 func darwinUpgradeUsers(data string) ([]darwinUpgradeUser, error) {

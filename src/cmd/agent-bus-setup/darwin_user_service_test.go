@@ -111,7 +111,7 @@ func (f *userDaemonFixture) launchd(_ context.Context, args ...string) error {
 	case slices.Equal(args, []string{"bootout", target}):
 		f.loaded, f.running = false, false
 	case slices.Equal(args, []string{"bootstrap", domain, f.layout.plist}):
-		if _, err := f.layout.readUserDaemonJob(); err != nil {
+		if _, err := f.layout.readUserDaemonJobFor(true); err != nil {
 			return err
 		}
 		f.loaded, f.running = true, true

@@ -147,7 +147,13 @@ func (f *darwinUpgradeFixture) runnerControl(u userRunner) launchdControl {
 			if args[1] != job.domain() || args[2] != job.path() {
 				f.t.Fatalf("runner bootstrap used %q", args)
 			}
-			if f.serving == "" || !strings.HasPrefix(f.trace[len(f.trace)-1], "verify ") && !strings.HasPrefix(f.trace[len(f.trace)-1], "runner bootstrap ") {
+			lastBoot := -1
+			for i, event := range f.trace {
+				if event == "daemon bootstrap" {
+					lastBoot = i
+				}
+			}
+			if f.serving == "" || lastBoot < 0 || !slices.Contains(f.trace[lastBoot+1:], "verify "+releaseVersion(f.serving)) {
 				f.t.Fatalf("runner started before verification: %v", f.trace)
 			}
 			if _, err := os.Stat(upgradeJournalPath()); !errors.Is(err, os.ErrNotExist) {
