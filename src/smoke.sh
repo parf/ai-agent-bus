@@ -3951,13 +3951,15 @@ mcp_names() {
     done
 }
 mcp_rpc_run() {
-    local name=$1 out rc
+    local name=$1 out=$D/mcp-rpc.out rc
     shift
     local -a face_fixture_env=()
     [ -z "${SMOKE_CLIENT_FIXTURE:-}" ] || face_fixture_env=("AB_CLIENT_FIXTURE=$SMOKE_CLIENT_FIXTURE")
-    out=$(cd mcp && timeout 60 env ${face_fixture_env[@]+"${face_fixture_env[@]}"} bun test "$@" 2>&1)
+    # A file, not $(…): a test's leftover child holding the output open must
+    # not keep the shard waiting past this deadline (J224).
+    (cd mcp && timeout -k 5 60 env ${face_fixture_env[@]+"${face_fixture_env[@]}"} bun test "$@") >"$out" 2>&1
     rc=$?
-    echo "$out" | sed 's/^/  /'
+    sed 's/^/  /' "$out"
     ok_exit "$name" "$rc"
 }
 mcp_rpc_body() {
