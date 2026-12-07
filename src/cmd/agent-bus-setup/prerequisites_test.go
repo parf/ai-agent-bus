@@ -59,6 +59,8 @@ func newSetupPrereqFixture(t *testing.T) *setupPrereqFixture {
 		cmd.Dir = home
 		return cmd.CombinedOutput()
 	}
+	// The login's own PATH is the fixture's, unless a test says otherwise.
+	host.loginPath = func() (string, error) { return f.bin, nil }
 	f.host = host
 	f.available("bwrap")
 	return f
@@ -307,6 +309,58 @@ func TestMacSetupKeepsWorkingMDHouseWithoutNPM(t *testing.T) {
 	}
 	if got := f.commandLog(); got != "mdhouse --help\n" {
 		t.Fatalf("existing mdhouse should be kept: %q", got)
+	}
+}
+
+// J218: setup searches more folders than the login's PATH, so a found mdhouse
+// is named, and a warning names its folder when the login's shell lacks it.
+func TestMacSetupSaysWhereItFoundMDHouse(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		installed bool
+		onPath    bool
+		wantOut   string
+		wantWarn  string
+		wantCalls string
+	}{
+		{"found on PATH", true, true, "mdhouse is at BIN/mdhouse", "", "mdhouse --help\n"},
+		{"found off PATH", true, false, "mdhouse is at BIN/mdhouse",
+			`warning: BIN is not on installer's PATH, so ` + "`mdhouse`" + ` alone is not found; add to ~/.zshrc: export PATH="BIN:$PATH" (or run BIN/mdhouse)`, "mdhouse --help\n"},
+		{"missing", false, false, "mdhouse is installed at", "", "npm prefix --global\nnpm install --global mdhouse\nmdhouse --help\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSetupPrereqFixture(t)
+			f.desktopDependencies()
+			f.available("brew", "age")
+			if err := os.Mkdir(f.host.kittyApp, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.installed {
+				data, err := os.ReadFile(filepath.Join(f.tools, "mdhouse"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(f.bin, "mdhouse"), data, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.onPath {
+				f.host.loginPath = func() (string, error) { return "/usr/bin:/bin", nil }
+			}
+			if err := f.host.prepareMacDesktop(); err != nil {
+				t.Fatal(err)
+			}
+			out := strings.ReplaceAll(f.output.String(), f.bin, "BIN")
+			if !strings.Contains(out, tc.wantOut) {
+				t.Fatalf("output %q, want %q", out, tc.wantOut)
+			}
+			if got := strings.TrimSpace(strings.ReplaceAll(f.warnings.String(), f.bin, "BIN")); got != tc.wantWarn {
+				t.Fatalf("warning %q, want %q", got, tc.wantWarn)
+			}
+			if got := f.commandLog(); got != tc.wantCalls {
+				t.Fatalf("commands %q, want %q", got, tc.wantCalls)
+			}
+		})
 	}
 }
 

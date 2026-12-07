@@ -66,7 +66,24 @@ func newSetupInstallHost(euid int, lookup func(string) (*user.User, error), inst
 		cmd.Dir = host.home
 		return cmd.CombinedOutput()
 	}
+	host.loginPath = host.zshLoginPath
 	return host, nil
+}
+
+// zshLoginPath asks the login's zsh, as a login and interactive shell, for its
+// PATH; a marker line keeps rc-file output out of the answer.
+func (h setupInstallHost) zshLoginPath() (string, error) {
+	const marker = "agent-bus-login-path="
+	out, err := h.asInstaller("/bin/zsh", "-lic", `printf '\n%s%s\n' "$1" "$PATH"`, "zsh", marker)
+	if err != nil {
+		return "", prerequisiteCommandError("zsh PATH", out, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if path, ok := strings.CutPrefix(line, marker); ok {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("zsh printed no PATH")
 }
 
 type setupInstallHost struct {
@@ -76,6 +93,8 @@ type setupInstallHost struct {
 	tmuxPath              string
 	stdout, warnings      io.Writer
 	exec                  func(name string, args ...string) ([]byte, error)
+	// loginPath is the PATH the login's own zsh gets, rc files included.
+	loginPath func() (string, error)
 }
 
 func (h setupInstallHost) installerCommand(program string, args ...string) (string, []string) {
@@ -194,7 +213,11 @@ func (h setupInstallHost) installMDHouse() error {
 		return fmt.Errorf("desktop setup needs Bun 1.4 or newer to run mdhouse; install or update Bun (src/INSTALL.md)")
 	}
 	if h.has("mdhouse") {
-		return h.verifyMDHouse("mdhouse")
+		if err := h.verifyMDHouse("mdhouse"); err != nil {
+			return err
+		}
+		h.reportFoundMDHouse()
+		return nil
 	}
 	command, err := h.planMDHouse("npm", true)
 	if err != nil {
@@ -208,6 +231,30 @@ func (h setupInstallHost) installMDHouse() error {
 	}
 	fmt.Fprintf(h.stdout, "mdhouse is installed at %s\n", command.resulting)
 	return nil
+}
+
+// reportFoundMDHouse says where setup found mdhouse, and warns when the login's
+// own shell will not find it there: setup also searches ~/.local/bin, ~/.bun/bin
+// and Homebrew, which the login's PATH may lack (J218).
+func (h setupInstallHost) reportFoundMDHouse() {
+	out, err := h.asInstaller("/bin/sh", "-c", `command -v "$1"`, "setup", "mdhouse")
+	found := strings.TrimSpace(string(out))
+	if err != nil || !filepath.IsAbs(found) {
+		return
+	}
+	fmt.Fprintf(h.stdout, "mdhouse is at %s\n", found)
+	dir := filepath.Dir(found)
+	path, err := h.loginPath()
+	if err != nil {
+		fmt.Fprintf(h.warnings, "warning: couldn't read %s's PATH (%v); if mdhouse is not found, run %s\n", h.login, err, found)
+		return
+	}
+	for _, entry := range filepath.SplitList(path) {
+		if filepath.Clean(entry) == dir {
+			return
+		}
+	}
+	fmt.Fprintf(h.warnings, "warning: %s is not on %s's PATH, so `mdhouse` alone is not found; add to ~/.zshrc: export PATH=\"%s:$PATH\" (or run %s)\n", dir, h.login, dir, found)
 }
 
 type mdhouseCommand struct {
