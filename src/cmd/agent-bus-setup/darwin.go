@@ -171,13 +171,25 @@ func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 	return b.String()
 }
 
+func darwinRoleAccountStep(account string) string {
+	_, err := darwinLookupUser(account)
+	if err == nil {
+		return "keep existing hidden role account " + account
+	}
+	var unknown user.UnknownUserError
+	if !errors.As(err, &unknown) {
+		return fmt.Sprintf("inspect the hidden role account %s (lookup failed: %v)", account, err)
+	}
+	return "create the hidden role account " + account + ", with no login shell and no password"
+}
+
 func (l darwinLayout) steps(tlsC *tlsChoice, me protocol.Name, key string, installs bool) []string {
 	var steps []string
 	if installs {
 		steps = append(steps, "install the complete release under "+l.releasePaths().root)
 	}
 	steps = append(steps,
-		fmt.Sprintf("create the hidden role account %s, with no login shell and no password", l.account),
+		darwinRoleAccountStep(l.account),
 		fmt.Sprintf("make %s %s's own, 0700: the database and its logs", l.home, l.account),
 		fmt.Sprintf("make %s %s's own, 0711: logins can walk through to their socket", l.run, l.account),
 		fmt.Sprintf("initialize the database %s as %s", filepath.Join(l.home, "agent-bus.db"), l.account))
@@ -259,8 +271,8 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	} else if exe, err = filepath.Abs(exe); err != nil {
 		return err
 	}
-	if tlsC.mode == "" && !printJob && !dry && terminal() {
-		if err := tlsC.ask(os.Stdin, os.Stdout); err != nil {
+	if !printJob && !dry {
+		if err := tlsC.ask(os.Stdin, os.Stdout, terminal(os.Stdin)); err != nil {
 			return err
 		}
 	}
@@ -276,8 +288,8 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 	if key == "" {
 		key = installerKey()
 	}
-	steps := l.steps(tlsC, me, key, !explicitExe)
 	if os.Geteuid() != 0 && !printJob && !dry {
+		steps := l.steps(tlsC, me, key, !explicitExe)
 		return darwinNeedsRoot(steps[0], l, os.Args)
 	}
 	var keyBytes []byte
@@ -292,7 +304,7 @@ func darwinSetup(fs *flag.FlagSet, l darwinLayout, owner, addr, exe, key string,
 		}
 	}
 	if dry {
-		for _, s := range steps {
+		for _, s := range l.steps(tlsC, me, key, !explicitExe) {
 			fmt.Println("would " + s)
 		}
 		return nil

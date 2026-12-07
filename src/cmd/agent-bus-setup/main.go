@@ -303,8 +303,8 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	}
 	// TLS on the daemon's port: asked at a terminal, otherwise what the flags
 	// say, otherwise what the node already has (docs/07-setup.md#tls).
-	if tlsC.mode == "" && !*printUnit && !*dry && !*upgrade && !*recover && terminal() {
-		if err := tlsC.ask(input, os.Stdout); err != nil {
+	if !*printUnit && !*dry && !*upgrade && !*recover {
+		if err := tlsC.ask(input, os.Stdout, terminal(os.Stdin)); err != nil {
 			return err
 		}
 	}

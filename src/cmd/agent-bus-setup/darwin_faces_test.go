@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -121,7 +122,7 @@ func TestDarwinFacesInstallAgainKeepsOneJobPerLabel(t *testing.T) {
 				t.Fatalf("%s loaded without unloading the old job first:\n%s", f.label, all)
 			}
 		}
-		if !strings.Contains(all, "plutil -lint "+filepath.Join(fl.jobs, ".agent-bus-job-")) {
+		if !strings.Contains(all, "plutil -lint -s "+filepath.Join(fl.jobs, ".agent-bus-job-")) {
 			t.Fatalf("%s's job was not linted:\n%s", f.label, all)
 		}
 		left, err := filepath.Glob(filepath.Join(fl.jobs, ".agent-bus-job-*.plist"))
@@ -240,11 +241,30 @@ func TestDarwinFacesRemovalTouchesOnlyTheFaces(t *testing.T) {
 // The dry run lists the faces' steps and writes nothing.
 func TestDarwinDryRunListsTheFacesAndWritesNothing(t *testing.T) {
 	l, ran := fakeDarwin(t)
-	steps := strings.Join(l.steps(&tlsChoice{}, mustName(t, "ann@node.example"), "", true), "\n")
-	for _, want := range []string{"_agentbusweb", "agent-bus-web.plist", "agent-bus-admin-mcp.plist", "127.0.0.1:6780", "127.0.0.1:6782"} {
-		if !strings.Contains(steps, want) {
-			t.Fatalf("no %q in the steps:\n%s", want, steps)
-		}
+	for _, present := range []string{l.account, darwinFaceSet.account} {
+		t.Run(present, func(t *testing.T) {
+			saved := darwinLookupUser
+			darwinLookupUser = func(name string) (*user.User, error) {
+				if name == present {
+					return &user.User{Username: name}, nil
+				}
+				return nil, user.UnknownUserError(name)
+			}
+			t.Cleanup(func() { darwinLookupUser = saved })
+			steps := strings.Join(l.steps(&tlsChoice{}, mustName(t, "ann@node.example"), "", true), "\n")
+			for _, want := range []string{"agent-bus-web.plist", "agent-bus-admin-mcp.plist", "127.0.0.1:6780", "127.0.0.1:6782"} {
+				if !strings.Contains(steps, want) {
+					t.Fatalf("no %q in the steps:\n%s", want, steps)
+				}
+			}
+			for _, account := range []string{l.account, darwinFaceSet.account} {
+				keep := strings.Contains(steps, "keep existing hidden role account "+account)
+				create := strings.Contains(steps, "create the hidden role account "+account)
+				if keep == create || keep != (account == present) {
+					t.Fatalf("wrong account step for %s (existing role is %s):\n%s", account, present, steps)
+				}
+			}
+		})
 	}
 	if len(*ran) != 0 {
 		t.Fatalf("listing the steps ran %v", *ran)

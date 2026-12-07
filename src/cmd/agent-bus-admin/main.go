@@ -521,7 +521,7 @@ func userAdd(args []string) error {
 	}
 	fmt.Println(credentialHint(n.String()))
 	if admin {
-		fmt.Printf("%s is a administrator\n", n)
+		fmt.Printf("%s is an administrator\n", n)
 	}
 	return nil
 }
@@ -555,7 +555,7 @@ func provision(n protocol.Name, admin bool) error {
 	// current one is read and added to.
 	members, err := administrators()
 	if err != nil {
-		return fmt.Errorf("%s is added but is not a administrator: %w", n, err)
+		return fmt.Errorf("%s is added but is not an administrator: %w", n, err)
 	}
 	for _, m := range members {
 		if m == n.String() {
@@ -563,9 +563,9 @@ func provision(n protocol.Name, admin bool) error {
 		}
 	}
 	if _, code, err := call("POST", "/group", map[string]any{"name": core.AdministratorsGroup, "members": append(members, n.String())}); err != nil {
-		return fmt.Errorf("%s is added but is not a administrator: %w", n, err)
+		return fmt.Errorf("%s is added but is not an administrator: %w", n, err)
 	} else if code >= 400 {
-		return fmt.Errorf("%s is added but is not a administrator: the daemon refused (%s)", n, http.StatusText(code))
+		return fmt.Errorf("%s is added but is not an administrator: the daemon refused (%s)", n, http.StatusText(code))
 	}
 	return nil
 }

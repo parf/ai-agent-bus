@@ -57,7 +57,7 @@ func (fl darwinFacesLayout) plist(f darwinFace) string {
 
 func (fl darwinFacesLayout) steps() []string {
 	steps := []string{
-		fmt.Sprintf("create the hidden role account %s, with no login shell and no password, for the Web Face and the admin MCP", fl.account),
+		darwinRoleAccountStep(fl.account) + " for the Web Face and the admin MCP",
 		fmt.Sprintf("make %s %s's own, 0700: their home and logs", fl.home, fl.account),
 	}
 	for _, f := range fl.faces {
@@ -170,9 +170,10 @@ func (fl darwinFacesLayout) installFace(f darwinFace, job string) error {
 		return fmt.Errorf("%s: %w", f.name, err)
 	}
 	defer removeDarwinSetupJob(staged, darwinHomeChain)
-	if err := darwinCommand(nil, "plutil", "-lint", staged); err != nil {
-		return fmt.Errorf("%s: its job %s is not a valid property list: %w", f.name, staged, err)
+	if err := darwinCommand(nil, "plutil", "-lint", "-s", staged); err != nil {
+		return fmt.Errorf("%s: its job %s is not a valid property list: %w", f.name, f.label, err)
 	}
+	fmt.Printf("%s: OK\n", f.label)
 	ctx, cancel := context.WithTimeout(context.Background(), launchdTimeout)
 	defer cancel()
 	if err := unloadLaunchdJob(ctx, daemonLaunchctl, "system/"+f.label); err != nil {

@@ -123,7 +123,7 @@ func TestSetupAsksAboutTLS(t *testing.T) {
 	}
 	for _, c := range cases {
 		ch := &tlsChoice{dir: t.TempDir()}
-		if err := ch.ask(strings.NewReader(c.in), io.Discard); err != nil {
+		if err := ch.ask(strings.NewReader(c.in), io.Discard, true); err != nil {
 			t.Fatalf("%q: %v", c.in, err)
 		}
 		if ch.mode != c.mode || ch.cert != c.cert {
@@ -134,11 +134,30 @@ func TestSetupAsksAboutTLS(t *testing.T) {
 	write(t, dir, tlsdir.CertFile, []byte("x"))
 	write(t, dir, tlsdir.KeyFile, []byte("x"))
 	ch := &tlsChoice{dir: dir}
-	if err := ch.ask(strings.NewReader("n\n"), io.Discard); err != nil || ch.mode != "" {
+	if err := ch.ask(strings.NewReader("n\n"), io.Discard, true); err != nil || ch.mode != "" {
 		t.Fatalf("a node already serving TLS was asked: mode %q, %v", ch.mode, err)
 	}
 	if !ch.enabled() {
 		t.Fatal("and does not keep it")
+	}
+}
+
+func TestSetupDefaultsTLSOnNonTerminalInput(t *testing.T) {
+	in, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	ch := &tlsChoice{dir: t.TempDir()}
+	var out strings.Builder
+	if err := ch.ask(in, &out, terminal(in)); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "No terminal on stdin. TLS stays off by default.\n" {
+		t.Fatalf("non-terminal TLS output = %q", got)
+	}
+	if ch.enabled() || ch.mode != "" {
+		t.Fatalf("non-terminal setup chose TLS mode %q", ch.mode)
 	}
 }
 
@@ -208,7 +227,7 @@ func TestTLSOffSticksUntilTurnedOnAgain(t *testing.T) {
 	if later.enabled() {
 		t.Fatal("a run after --tls off turned TLS back on")
 	}
-	if err := later.ask(strings.NewReader("y\n\n"), io.Discard); err != nil || later.mode != "" {
+	if err := later.ask(strings.NewReader("y\n\n"), io.Discard, true); err != nil || later.mode != "" {
 		t.Fatalf("a node turned off was asked again: %q, %v", later.mode, err)
 	}
 	if _, err := on.install(g.Name, io.Discard); err != nil {

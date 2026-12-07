@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/tlsdir"
+	"golang.org/x/sys/unix"
 )
 
 // tlsOwner owns the TLS directory and its files: root, in every real run; a
@@ -118,15 +119,19 @@ func (c *tlsChoice) turnedOff() bool {
 }
 
 // terminal says whether a person is at stdin to answer questions.
-func terminal() bool {
-	st, err := os.Stdin.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+func terminal(in *os.File) bool {
+	_, err := unix.IoctlGetWinsize(int(in.Fd()), unix.TIOCGWINSZ)
+	return err == nil
 }
 
 // ask settles an empty mode with a person at the terminal. A node that
 // already serves TLS keeps it without a question.
-func (c *tlsChoice) ask(in io.Reader, out io.Writer) error {
+func (c *tlsChoice) ask(in io.Reader, out io.Writer, interactive bool) error {
 	if c.mode != "" || c.carried || tlsdir.Present(c.dir) || c.turnedOff() {
+		return nil
+	}
+	if !interactive {
+		fmt.Fprintln(out, "No terminal on stdin. TLS stays off by default.")
 		return nil
 	}
 	r := bufio.NewReader(in)
