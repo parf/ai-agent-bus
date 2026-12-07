@@ -24,15 +24,7 @@ Not a single tool but a whole platform: it runs on localhost and grows to many h
 - 📥 **Install:** one command, a ready-made container or a package.
 - 🧠 **Keyword search:** your AI finds documents by their words and sorts them into topics.
 
-```mermaid
-flowchart LR
-  P[People] <--> B((Bus))
-  A[AI sessions] <--> B
-  S[Scripts] <--> B
-  B <--> R[Runner]
-  R <--> H[Helpers]
-  H <--> O[Outside services]
-```
+![The daemon at the centre, with AI sessions, CLI utilities, client libraries, the runner and the web panel around it](docs/img/main-components.png)
 
 For guided installation or tuning an existing setup, give your AI [AI-SETUP.md](AI-SETUP.md#how-to-start).
 
