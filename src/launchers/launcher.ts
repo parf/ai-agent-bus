@@ -14,15 +14,14 @@ import { Agy, validateAgyBinding } from "../mcp/agy.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
 import {
-  AGY_3P_FALLBACK_MODEL,
   agyAccountHome,
   agyBootstrapPrompt,
   buildAgyLaunchArgs,
   ensureAgyPlugin,
   findDisallowedAgySubcommand,
   parseAgyConversations,
+  resolveAgy3pModel,
   selectAgyResume,
-  selectLatestClaudeSonnet,
   stripOuterAntigravityEnv,
 } from "./agy-plugin.ts";
 import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS, type Push } from "../mcp/push.ts";
@@ -300,14 +299,8 @@ ${COPYRIGHT}`);
   let agyModel: string | undefined;
   if (runtime === "agy" && agy3p && !has("--model")) {
     const res = spawnSync(binary[0]!, [...binary.slice(1), "models"], { env: cleanEnv, encoding: "utf8", timeout: 10_000 });
-    if (res.status === 0 && res.stdout) {
-      agyModel = selectLatestClaudeSonnet(res.stdout);
-      if (!agyModel) throw new Error("no third-party Claude Sonnet model available from `agy models`");
-      note(`3p model: ${agyModel}`);
-    } else {
-      agyModel = AGY_3P_FALLBACK_MODEL;
-      warn(`could not list agy models; falling back to ${agyModel}`);
-    }
+    agyModel = resolveAgy3pModel(res);
+    note(`3p model: ${agyModel}`);
   }
   if (!configured) {
     warn("bus is not configured; starting a plain runtime session");

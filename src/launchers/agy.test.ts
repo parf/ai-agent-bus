@@ -11,6 +11,7 @@ import {
   extractInteractivePrompt,
   findDisallowedAgySubcommand,
   parseAgyConversations,
+  resolveAgy3pModel,
   selectAgyResume,
   selectLatestClaudeSonnet,
   stripOuterAntigravityEnv,
@@ -340,6 +341,26 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
     expect(selectLatestClaudeSonnet(newer)).toBe("claude-sonnet-6-0-medium");
 
     expect(selectLatestClaudeSonnet("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n")).toBeUndefined();
+  });
+
+  test("resolveAgy3pModel fails loudly, naming why, instead of falling back to a fixed id", () => {
+    const listed = "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\nclaude-sonnet-6-0-medium\tClaude Sonnet 6.0 (Medium)\n";
+    expect(resolveAgy3pModel({ status: 0, stdout: listed })).toBe("claude-sonnet-6-0-medium");
+
+    // `agy models` failed: non-zero exit, signal, spawn error or timeout
+    expect(() => resolveAgy3pModel({ status: 1, stdout: listed, stderr: "not signed in\n" }))
+      .toThrow("--3p: `agy models` exited 1: not signed in; pass --model <id> to choose one");
+    expect(() => resolveAgy3pModel({ status: null, signal: "SIGKILL", stdout: "" }))
+      .toThrow("--3p: `agy models` was killed by SIGKILL; pass --model <id> to choose one");
+    expect(() => resolveAgy3pModel({ status: null, signal: "SIGTERM", error: new Error("spawnSync agy ETIMEDOUT") }))
+      .toThrow("--3p could not run `agy models` (spawnSync agy ETIMEDOUT); pass --model <id> to choose one");
+    expect(() => resolveAgy3pModel({ status: null, error: new Error("spawnSync agy ENOENT") }))
+      .toThrow("could not run `agy models` (spawnSync agy ENOENT)");
+
+    // `agy models` ran but lists no Claude Sonnet, or nothing at all
+    expect(() => resolveAgy3pModel({ status: 0, stdout: "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n" }))
+      .toThrow("--3p found no Claude Sonnet model in `agy models` output; pass --model <id> to choose one");
+    expect(() => resolveAgy3pModel({ status: 0, stdout: "" })).toThrow("found no Claude Sonnet model");
   });
 
   test("extractInteractivePrompt and agyBootstrapPrompt preserve user -i prompt", () => {

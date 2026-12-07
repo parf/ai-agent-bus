@@ -14,7 +14,6 @@ import { sameBase, type Session } from "./sessions.ts";
 export const AGY_PLUGIN_NAME = "agent-bus";
 // Antigravity namespaces plugin MCP servers as <plugin>_<server>.
 export const AGY_MCP_ALLOW = "mcp(agent-bus_agent-bus/*)";
-export const AGY_3P_FALLBACK_MODEL = "claude-sonnet-5-5-medium";
 // agy keeps its OAuth token in the OS keyring under one fixed item (service
 // "gemini", user "antigravity"), not under HOME, so -2's home cannot hold a
 // login of its own (AGY1 evidence, Plans/R1.1/TODO.md).
@@ -241,6 +240,30 @@ export function selectLatestClaudeSonnet(modelsOutput: string): string | undefin
     return b.effort - a.effort;
   });
   return candidates[0]!.id;
+}
+
+/** The result of running `agy models`, as spawnSync returns it. */
+export type AgyModelsRun = {
+  status: number | null;
+  signal?: NodeJS.Signals | null;
+  stdout?: string | null;
+  stderr?: string | null;
+  error?: Error;
+};
+
+/** Resolve the model `--3p` runs: the latest Claude Sonnet that `agy models`
+ *  lists. It never falls back to a fixed id: when the list cannot be read or
+ *  holds no Claude Sonnet, it throws an error that names why. */
+export function resolveAgy3pModel(run: AgyModelsRun): string {
+  const hint = "pass --model <id> to choose one";
+  const tail = (run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" | ");
+  const why = tail ? `: ${tail}` : "";
+  if (run.error) throw new Error(`--3p could not run \`agy models\` (${run.error.message}); ${hint}`);
+  if (run.signal) throw new Error(`--3p: \`agy models\` was killed by ${run.signal}${why}; ${hint}`);
+  if (run.status !== 0) throw new Error(`--3p: \`agy models\` exited ${run.status}${why}; ${hint}`);
+  const id = selectLatestClaudeSonnet(run.stdout || "");
+  if (!id) throw new Error(`--3p found no Claude Sonnet model in \`agy models\` output; ${hint}`);
+  return id;
 }
 
 /** Merge ab-agy's session-only permissions into any user-provided --settings
