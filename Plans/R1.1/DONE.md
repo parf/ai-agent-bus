@@ -1,5 +1,9 @@
 # Done — R1.1
 
+## R1.1 release
+
+- ✅ T-110 published R1.1 as 1.1.2 on 2026-12-07: GitHub release, eight npm packages and Docker `1.1.2`/`latest`, each checked after publishing. [Publication](done/release-1.1-publication.md#release-112-publication).
+
 ## Deploy refresh
 
 - ✅ T-109 (DRF1) landed at `5ce46b44` and `447da9cb`. Readers `#ab-qa1` and `#ab-qa2`. `git-install.sh` reinstalls each person's stale user-runner pack package as that person before the user-account runner refresh restarts it, and confirms it from their own listing; `--no-package-refresh` only names it. [Deploy row](../../.claude/docs/deployment.md#deploy-only-the-changed-component), [task](TODO.md#deploy-refresh).

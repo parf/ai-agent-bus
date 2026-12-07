@@ -12,7 +12,8 @@ Complete the release step and the remaining checks below. Open choices stay in [
 
 Owner desk steps first, before the Mac runs below: create a second macOS user account mapped to a bus login (one dotted login among the two), and be at the Mac to log each account in and out when asked. Every Mac run follows the [Mac cleanup](../Team.v2/roles/common.md#mac-cleanup) rule.
 
-- [ ] Build the release archives. Check the first tagged `darwin-tmux` job and verify that the macOS full archives carry `tools/tmux` (T-89, UI.3).
+- ✅ Build the release archives. Check the first tagged `darwin-tmux` job and verify that the macOS full archives carry `tools/tmux` (T-89, UI.3).
+  - Result (T-110, 2026-12-07): published as 1.1.2 after two workflow fixes; the `v1.1.0` and `v1.1.1` runs failed. [Publication](done/release-1.1-publication.md#release-112-publication).
 - ✅ UI.6: on a fresh non-admin Mac account without Homebrew, install from the release archive, run the daemon and Ask AI, upgrade, recover and uninstall without a password prompt. Exercise the bundled tmux and pinned kitty path once with kitty absent. [User-install checks](user-install/IMPLEMENTATION.md#proof).
   - Result (T-110, W2A, 2026-12-07, ending on rc5 `fbee4ddd`): passed as the non-admin `ab.one`. Fixes: J218 (mdhouse off the login PATH) and J221 (purge leaves Ask AI state). This covers everything except the kitty-absent path: kitty is installed system-wide in `/Applications` on the Mac. See [FUTURE](FUTURE.md#mac-native-acceptance-gaps). [Done](DONE.md#mac-user-install).
 - ✅ MACP1 native cases (owner 2026-12-06: release step, not FUTURE), per [its slices](macos.md#slices-and-acceptance): the clean system-wide archive install and its job; two mapped users including a dotted login, cross-owner refusal and logout isolation; the installed admin MCP attach and its fallback; the runtime matrix with reopen, switch and sign-out.

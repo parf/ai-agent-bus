@@ -29,7 +29,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD206 R1.1 adds the admin MCP as its eighth item: a separate process bundled with the Web Face, at parity with it | [Admin MCP](admin-mcp.md#scope) | Owner, 2026-12-03 |
 | RD207 The admin MCP takes the bus token in R1.1; OAuth and a public endpoint wait in R2.0 | [Clients and auth](admin-mcp.md#clients-and-auth) | Owner, 2026-12-03 10:15 |
 | RD208 Batch AI operations move to post-1.1, after the R1.1 release; replaces RD196 | [post-1.1](README.md#post-11) | Owner, 2026-12-03 |
-| RD243 R1.1 is published as 1.1.1, after the `v1.1.0` release run failed; the former R1.1.1 scope is post-1.1. Replaces the version in [Q136](resolved.md#Q136) | [Post-1.1](README.md#post-11) | Owner, 2026-12-07 on TG |
+| RD243 A failed release tag is never moved: R1.1 is published as 1.1.2, after the `v1.1.0` and `v1.1.1` runs failed; the former R1.1.1 scope is post-1.1. Replaces the version in [Q136](resolved.md#Q136) | [Post-1.1](README.md#post-11) | Owner, 2026-12-07 on TG |
 | RD209 macOS Ask AI runner lifecycle (Q432) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-03 |
 | RD210 macOS Ask AI working-directory trust (Q434) | [Session start](ai-setup.md#how-the-session-starts) | Owner, 2026-12-03 |
 | RD211 Desktop and headless layout selection (Q436) | [T-74 setup plan](TODO.md#t-74-desktop-and-headless-setup) | Owner, 2026-12-03. Clarification: layout selection applies to Linux. macOS always uses desktop. |

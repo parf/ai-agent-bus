@@ -13,7 +13,7 @@
 
 ## Post-1.1
 
-R1.1 is published as 1.1.1; the `v1.1.0` tag has no release ([RD243](DECISIONS.md#recorded-decisions)). This scope follows it, with no version number yet ([RD208](DECISIONS.md#recorded-decisions)):
+R1.1 is published as [1.1.2](done/release-1.1-publication.md#release-112-publication); the `v1.1.0` and `v1.1.1` tags have no release ([RD243](DECISIONS.md#recorded-decisions)). This scope follows it, with no version number yet ([RD208](DECISIONS.md#recorded-decisions)):
 
 1. Main goal: the Ask AI panel on macOS, in the Web Face, after the CLI-only [S5](ai-setup.md#s5-macos-session) of R1.1 (owner, 2026-12-03).
 2. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#post-11-batch-ai-operations)).
