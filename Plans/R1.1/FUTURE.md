@@ -52,3 +52,9 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
 - `release.yml`: run the vtool summary step with `shell: bash`, so `pipefail` applies.
 - Put the `agent_db` fast shard's MariaDB datadir on tmpfs, so `--fast` does not depend on disk fsync (2026-12-07, fstrim).
 - Add the npm container check (`src/npm/container-check.sh`) to smoke: it was the only check that caught the 2026-12-03 fixture gap.
+- `ab-agy` follow-ups from T-114 ([first-turn limit](ab-agy.md#architecture)):
+  - `ab_reply` for launcher-pushed messages: share the reply context from the launcher with the face, so a pushed message can be answered with `ab_reply`, not only `ab_send` on its route (CEO: FUTURE).
+  - A held or kept message is lost if the session quits during the bootstrap hold (up to 60 s at start): give a notice on exit, or persist it. Codex and OpenCode share the same in-memory keep.
+  - `deliver()` re-reads the binding after the hold and throws a retryable error if it changed.
+  - An unknown or missing `runState` counts as idle: treat unknown as busy, or warn.
+  - Tests that pin `abortableSleep` clearing its timer on abort, and that the stop after the poll loop throws a retryable error.
