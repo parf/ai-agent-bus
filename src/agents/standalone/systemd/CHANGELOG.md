@@ -1,5 +1,9 @@
 # systemd changelog
 
+## 1.0.4
+
+Test fixture only: a unit process that exits between two reads counts as stopped.
+
 ## 1.0.3
 
 Agent help omits an empty version.

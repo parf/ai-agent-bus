@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.1 — 2026-12-07
+
+R1.1 release, published as 1.1.1: the 1.1.0 code, with the release workflow building macOS tmux on macos-15 and npm packing each macOS client with its own database wheels. The v1.1.0 tag has no release.
+
 ## 1.1.0 — 2026-12-07
 
 R1.1 release, the first published 1.1 changeset: 1.0.69–1.1.0, squashed. [R1.1 scope](Plans/R1.1/README.md#scope).

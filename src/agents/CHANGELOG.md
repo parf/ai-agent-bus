@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.19 — 2026-12-07
+
+The systemd agent test fixture counts a process gone between its reads as stopped.
+
 ## 1.0.18 — 2026-12-06
 
 tmux-sessions repairs a lost default socket with SIGUSR1 and never starts a second server.
