@@ -19,6 +19,7 @@ from envfile import parse as parse_envfile
 PACKAGE = Path(__file__).resolve().parent
 READY_WAIT = 2.0
 STOP_GRACE = 10.0
+SOCKET_WAIT = 2.0
 def environment(value):
     if isinstance(value, str):
         if len(value.encode()) > 512 * 1024:
@@ -185,6 +186,57 @@ def session_windows(config):
     return windows
 
 
+def default_socket():
+    # tmux's own default: $TMUX_TMPDIR or /tmp, then tmux-<uid>/default.
+    return Path(os.environ.get('TMUX_TMPDIR') or '/tmp', 'tmux-' + str(os.getuid()), 'default')
+
+
+def socket_servers(path, proc=Path('/proc')):
+    # This person's tmux servers still listening on path, though the file is
+    # gone: /proc/net/unix keeps a bound socket's name after an unlink.
+    try:
+        listening = {fields[6] for fields in (line.split() for line in (proc/'net/unix').read_text().splitlines()[1:])
+                     if len(fields) == 8 and fields[7] == path and fields[3] == '00010000'}
+    except OSError:
+        return []
+    uid, pids = str(os.getuid()), []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if (entry/'comm').read_text().strip() != 'tmux: server':
+                continue
+            if next(line.split()[1] for line in (entry/'status').read_text().splitlines() if line.startswith('Uid:')) != uid:
+                continue
+            inodes = {os.readlink(fd).removeprefix('socket:[').removesuffix(']') for fd in (entry/'fd').iterdir()}
+        except (OSError, StopIteration, IndexError):
+            continue
+        if inodes & listening:
+            pids.append(int(entry.name))
+    return pids
+
+
+def ensure_socket():
+    # Never start a second server on the default path: when its file is gone
+    # while the server lives, a new server would take the path and, exiting,
+    # remove it, leaving the live session unreachable (J214). A server that
+    # still holds the path recreates its file on SIGUSR1.
+    path = default_socket()
+    if path.is_socket():
+        return
+    pids = socket_servers(str(path))
+    if not pids:
+        print(f'tmux-sessions: {path} is missing and no tmux server holds it; starting nothing', file=sys.stderr)
+        raise ValueError(f'no tmux server at {path}: start refused rather than a new server; start one by hand (tmux new-session)')
+    for pid in pids:
+        os.kill(pid, signal.SIGUSR1)
+    until = time.monotonic() + SOCKET_WAIT
+    while not path.is_socket():
+        if time.monotonic() >= until:
+            raise ValueError(f'tmux server {pids[0]} did not recreate {path}')
+        time.sleep(.05)
+
+
 def selected(config, names):
     valid = [row['name'] for row in config['windows']]
     if any(name not in valid for name in names):
@@ -196,6 +248,7 @@ def start(config, names=()):
     rows = selected(config, names)
     if not rows:
         return 'no windows configured'
+    ensure_socket()
     path = user_path()
     answers = []
     for row in rows:

@@ -37,6 +37,81 @@ class StateHome(unittest.TestCase):
                     agent.configuration(json.dumps({**raw, 'state_home': bad}))
 
 
+class DefaultSocket(unittest.TestCase):
+    """J214: start never makes a second server on the default socket's path."""
+    def setUp(self):
+        (ROOT/'tmp').mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=ROOT/'tmp', prefix='j214-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.path = self.root/'tmux-1001'/'default'
+        self.path.parent.mkdir()
+        self.calls = []
+        self.config = {'session': 'work', 'windows': [{'name': 'tg', 'cwd': str(self.root), 'command': 'sh', 'env': {}}]}
+        for name, value in {'default_socket': lambda: self.path, 'SOCKET_WAIT': .5,
+                            'user_path': lambda: '/bin',
+                            'session_windows': lambda config: self.calls.append('session') or [{'name': 'tg', 'panes': []}],
+                            'command': lambda argv: self.fail('tmux was run: ' + ' '.join(argv))}.items():
+            p = patch.object(agent, name, value); p.start(); self.addCleanup(p.stop)
+
+    def listen(self):
+        server = socket.socket(socket.AF_UNIX); server.bind(str(self.path)); server.listen()
+        self.addCleanup(server.close)
+
+    def test_a_present_socket_starts_as_before(self):
+        self.listen()
+        with patch.object(agent, 'socket_servers', side_effect=AssertionError('looked up servers')), \
+             patch.object(agent.os, 'kill', side_effect=AssertionError('signalled')):
+            self.assertEqual(agent.start(self.config), 'tg: already running')
+        self.assertEqual(self.calls, ['session'])
+
+    def test_a_missing_socket_held_by_a_live_server_is_recreated_then_started(self):
+        signals = []
+        def kill(pid, sig):
+            signals.append((pid, sig)); self.listen()
+        with patch.object(agent, 'socket_servers', return_value=[4242]) as found, patch.object(agent.os, 'kill', kill):
+            self.assertEqual(agent.start(self.config), 'tg: already running')
+        found.assert_called_once_with(str(self.path))
+        self.assertEqual(signals, [(4242, agent.signal.SIGUSR1)])
+        self.assertEqual(self.calls, ['session'])
+
+    def test_a_missing_socket_with_no_server_starts_nothing(self):
+        log = io.StringIO()
+        with patch.object(agent, 'socket_servers', return_value=[]), \
+             patch.object(agent.os, 'kill', side_effect=AssertionError('signalled')), \
+             patch.object(agent.sys, 'stderr', log), \
+             self.assertRaisesRegex(ValueError, 'no tmux server at .*start refused'):
+            agent.start(self.config)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.path.exists())
+        self.assertEqual(log.getvalue().count('\n'), 1)
+        self.assertIn('is missing and no tmux server holds it', log.getvalue())
+
+    def test_a_server_that_does_not_recreate_its_socket_is_a_failure(self):
+        with patch.object(agent, 'socket_servers', return_value=[4242]), patch.object(agent.os, 'kill', lambda pid, sig: None), \
+             self.assertRaisesRegex(ValueError, 'did not recreate'):
+            agent.start(self.config)
+        self.assertEqual(self.calls, [])
+
+    def test_the_lookup_finds_only_this_persons_server_listening_on_the_path(self):
+        proc, path, uid = self.root/'proc', str(self.path), os.getuid()
+        (proc/'net').mkdir(parents=True)
+        (proc/'net'/'unix').write_text('Num RefCount Protocol Flags Type St Inode Path\n' + ''.join(
+            f'0000: 00000002 00000000 {flags} 0001 01 {inode} {where}\n'
+            for flags, inode, where in [('00010000', 11, path), ('00000000', 12, path), ('00010000', 13, '/tmp/other'),
+                                        ('00010000', 14, path), ('00010000', 15, path)]))
+        def process(pid, comm, owner, inode):
+            d = proc/str(pid); (d/'fd').mkdir(parents=True)
+            (d/'comm').write_text(comm + '\n'); (d/'status').write_text(f'Name:\tx\nUid:\t{owner}\t{owner}\t{owner}\t{owner}\n')
+            os.symlink(f'socket:[{inode}]', d/'fd'/'5')
+        process(100, 'tmux: server', uid, 11)      # the one
+        process(101, 'tmux: server', uid, 12)      # connected, not listening
+        process(102, 'tmux: server', uid, 13)      # another path
+        process(103, 'tmux: client', uid, 14)      # not a server
+        process(104, 'tmux: server', uid + 1, 15)  # another person's
+        self.assertEqual(agent.socket_servers(path, proc), [100])
+
+
 class Sessions(unittest.TestCase):
     def setUp(self):
         (ROOT/'tmp').mkdir(exist_ok=True)
@@ -64,6 +139,8 @@ os.execvp(args[0],args)
         self.addCleanup(self.clean_tmux)
         self.wait = patch.object(agent,'READY_WAIT',.05); self.wait.start(); self.addCleanup(self.wait.stop)
         self.grace = patch.object(agent,'STOP_GRACE',.5); self.grace.start(); self.addCleanup(self.grace.stop)
+        # These use their own socket; the default-socket guard has its own tests.
+        self.guard = patch.object(agent,'ensure_socket',lambda: None); self.guard.start(); self.addCleanup(self.guard.stop)
         self.script('fixture', """#!/usr/bin/python3
 import json,os,signal,sys,time
 from pathlib import Path
