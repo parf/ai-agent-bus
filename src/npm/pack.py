@@ -82,6 +82,18 @@ def ship_legal(release, root):
 
 DARWIN_CPU = {'x86_64': 'x64', 'aarch64': 'arm64'}  # package.sh's names for the archives, npm's for the packages
 
+# The db agent vendors psycopg_binary from a wheel built for each platform: its
+# extension modules and bundled libraries differ between Linux and macOS (.so
+# against .dylib, other names). Those trees, and only those, may differ between a
+# macOS client archive and the Linux client; each macOS archive must carry its own
+# platform's tree, and every other file must match exactly.
+PLATFORM_WHEEL = re.compile(r'agents/db/support/lib/psycopg_binary(?:-[^/]+\.dist-info|\.libs)?/')
+DARWIN_WHEEL = re.compile(r'agents/db/support/lib/psycopg_binary/[^/]+-darwin\.so')
+
+
+def platform_wheel(name):
+    return PLATFORM_WHEEL.match(name) is not None
+
 
 def build(full, client, checksums, output, darwin=()):
     """Wrap the Linux full and client archives, and any macOS client archives, as npm packages.
@@ -147,8 +159,11 @@ def build(full, client, checksums, output, darwin=()):
             mac_files = verify(children[0])
             if (children[0] / 'internal/version/VERSION').read_text().strip() != version:
                 raise ValueError('archive contents have a different release version')
-            if set(mac_files) != set(client_files):
-                raise ValueError('the macOS client archive differs from the Linux client in files: ' + ', '.join(sorted(set(mac_files) ^ set(client_files))[:5]))
+            if not any(DARWIN_WHEEL.fullmatch(name) for name in mac_files):
+                raise ValueError(f'the macOS {mac_cpu} client archive carries no macOS psycopg_binary wheel tree')
+            shared, linux_shared = ({name for name in files if not platform_wheel(name)} for files in (mac_files, client_files))
+            if shared != linux_shared:
+                raise ValueError('the macOS client archive differs from the Linux client in files: ' + ', '.join(sorted(shared ^ linux_shared)[:5]))
             darwin_roots[mac_cpu] = (children[0], mac_files)
         platform_sets = {key: {arch: name + '-' + arch for arch in ('linux-x64', 'linux-arm64')}
                          for key, name in package_names.items()}

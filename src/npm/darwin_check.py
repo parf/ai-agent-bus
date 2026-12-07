@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """P.1c: macOS platform packages from the npm builder, on local tarballs only.
 
-The macOS client archives are the Linux client's files under darwin names (the
+The macOS client archives are the Linux client's files under darwin names, with
+the db agent's psycopg_binary wheel tree replaced by a small macOS stand-in (the
 builder never runs a binary), so this runs on any Linux node; the Mac itself runs
 the acceptance steps in the plan. Nothing is published.
 
@@ -31,8 +32,34 @@ ARCH = 'aarch64' if os.uname().machine == 'aarch64' else 'x86_64'
 MAC = {'arm64': 'aarch64', 'x64': 'x86_64'}  # npm cpu -> the archive name's CPU, as package.sh names it
 
 
-def darwin_archive(client_archive, version, mac_cpu, out):
-    """The Linux client's release directory under a darwin name, archived."""
+# A macOS psycopg_binary wheel tree in miniature: its own extension module and dylib names.
+DARWIN_WHEEL = {
+    'agents/db/support/lib/psycopg_binary/__init__.py': '',
+    'agents/db/support/lib/psycopg_binary/_psycopg.cpython-312-darwin.so': 'mach-o stand-in',
+    'agents/db/support/lib/psycopg_binary/.dylibs/libpq.5.dylib': 'mach-o stand-in',
+    'agents/db/support/lib/psycopg_binary-3.3.6.dist-info/WHEEL': 'Tag: cp312-cp312-macosx_11_0_arm64',
+}
+
+
+def rewrite(root, drop=lambda name: False, add=None):
+    """Remove the files drop selects and write add's, keeping the release manifest consistent."""
+    lines = []
+    for line in (root / 'MANIFEST.sha256').read_text().splitlines():
+        name = line.split('  ', 1)[1]
+        if drop(name):
+            (root / name).unlink()
+        else:
+            lines.append(line)
+    for name, text in (add or {}).items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+        lines.append(f'{pack.digest(root / name)}  {name}')
+    (root / 'MANIFEST.sha256').write_text(''.join(line + '\n' for line in lines))
+
+
+def darwin_archive(client_archive, version, mac_cpu, out, wheel=DARWIN_WHEEL, change=None):
+    """The Linux client's release directory under a darwin name, archived. Its Linux psycopg_binary
+    wheel tree is replaced by wheel (none when empty); change edits the tree before archiving."""
     work = out / ('src-' + mac_cpu)
     work.mkdir(parents=True)
     with tarfile.open(client_archive) as tar:
@@ -40,6 +67,9 @@ def darwin_archive(client_archive, version, mac_cpu, out):
     old = next(work.iterdir())
     name = f'agent-bus-client-{version}-darwin-{MAC[mac_cpu]}'
     old.rename(work / name)
+    rewrite(work / name, drop=pack.platform_wheel, add=wheel)
+    if change:
+        change(work / name)
     archive = out / (name + '.tar.gz')
     with tarfile.open(archive, 'w:gz', compresslevel=1) as tar:
         tar.add(work / name, arcname=name)
@@ -231,6 +261,35 @@ class DarwinPackages(unittest.TestCase):
         sums = self.sums([self.full, self.client, self.mac['arm64']], twin)
         with self.assertRaises(ValueError):
             pack.build(self.full, self.client, sums, twin / 'tarballs', darwin=[self.mac['arm64'], Path(duplicate)])
+
+    def refused(self, label, archive):
+        directory = self.work / (label + '-out')
+        directory.mkdir()
+        sums = self.sums([self.full, self.client, archive], directory)
+        with self.assertRaises(ValueError) as caught:
+            pack.build(self.full, self.client, sums, directory / 'tarballs', darwin=[archive])
+        return str(caught.exception)
+
+    def test_a_macos_wheel_tree_may_differ_and_only_it(self):
+        # the shared build already packed archives whose psycopg_binary tree differs from Linux's
+        meta, files = self.package(self.tarballs, f"{self.names['client']}-darwin-arm64")
+        self.assertTrue(any(f.endswith('/psycopg_binary/_psycopg.cpython-312-darwin.so') for f in files), 'the macOS wheel tree was not packed')
+        self.assertFalse(any('psycopg_binary.libs/' in f for f in files), 'the Linux wheel libraries leaked into the macOS package')
+        # a differing file beside the wheel tree, in the same lib directory, is still refused
+        (self.work / 'beside').mkdir()
+        beside = darwin_archive(self.client, self.version, 'arm64', self.work / 'beside',
+                                change=lambda root: rewrite(root, add={'agents/db/support/lib/psycopg_extra/__init__.py': ''}))
+        self.assertIn('differs from the Linux client in files: agents/db/support/lib/psycopg_extra/__init__.py', self.refused('beside', beside))
+
+    def test_a_macos_archive_without_its_wheel_tree_is_refused(self):
+        (self.work / 'nowheel').mkdir()
+        bare = darwin_archive(self.client, self.version, 'arm64', self.work / 'nowheel', wheel={})
+        self.assertIn('carries no macOS psycopg_binary wheel tree', self.refused('nowheel', bare))
+        # the Linux tree under a darwin name is not a macOS tree either
+        (self.work / 'linuxwheel').mkdir()
+        linux = darwin_archive(self.client, self.version, 'arm64', self.work / 'linuxwheel', wheel={
+            'agents/db/support/lib/psycopg_binary/_psycopg.cpython-312-x86_64-linux-gnu.so': 'elf stand-in'})
+        self.assertIn('carries no macOS psycopg_binary wheel tree', self.refused('linuxwheel', linux))
 
 
 if __name__ == '__main__':
