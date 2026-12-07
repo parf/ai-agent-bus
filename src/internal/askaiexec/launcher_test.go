@@ -5,6 +5,7 @@ package askaiexec
 import (
 	"context"
 	"errors"
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"net"
 	"os"
 	"os/exec"
@@ -85,7 +86,7 @@ func TestLauncherSessionRunsThePersonsLauncherInTmuxAndNeverAsRoot(t *testing.T)
 		BusAddress: filepath.Join(run, "user-pat.sock"), BridgeSocket: bridge, TmuxPath: tmux, TmuxSocket: filepath.Join(run, "tmux.sock"),
 		TmuxSession: "launcher-test", WorkDir: home}
 	hasOn := func(socket, name string) bool {
-		return exec.Command(tmux, "-f", "/dev/null", "-S", socket, "has-session", "-t", "="+name).Run() == nil
+		return exec.Command(tmux, "-f", "/dev/null", "-S", socket, "has-session", "-t", askai.TmuxTarget(name)).Run() == nil
 	}
 	has := func() bool { return hasOn(opts.TmuxSocket, opts.TmuxSession) }
 	// The person's own tmux server, which a session start must never touch.
@@ -538,7 +539,7 @@ func TestLauncherThatExitsKeepsItsPaneUntilClosed(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(run, "tmux.sock")); err != nil || target != own {
 		t.Fatalf("the record no longer names the kept server: %q %v", target, err)
 	}
-	out, err := exec.Command(tmux, "-f", "/dev/null", "-S", own, "capture-pane", "-p", "-J", "-S", "-", "-t", "=#bus/ask-ai-pat@parf.us:").CombinedOutput()
+	out, err := exec.Command(tmux, "-f", "/dev/null", "-S", own, "capture-pane", "-p", "-J", "-S", "-", "-t", askai.TmuxTarget("#bus/ask-ai-pat@parf.us")).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Ask AI fixture: trust this folder?") {
 		t.Fatalf("the exited launcher's pane was not kept: %v %s", err, out)
 	}
@@ -547,5 +548,62 @@ func TestLauncherThatExitsKeepsItsPaneUntilClosed(t *testing.T) {
 	}
 	if exec.Command(tmux, "-f", "/dev/null", "-S", own, "has-session").Run() == nil {
 		t.Fatal("Close left the kept server running")
+	}
+}
+
+// renamingTmux is a tmux that renames the session it is asked to create, as
+// tmux before 3.8 turns '.' and ':' into '_' (J216): rename is a sed script
+// applied to the name after -s.
+func renamingTmux(t *testing.T, tmux, rename string) string {
+	t.Helper()
+	path := filepath.Join(testScratch(t), "tmux")
+	script := "#!/bin/sh\n# A tmux that renames the session it creates.\nn=0; for a; do n=$((n+1)); done\n" +
+		"set -- \"$@\" --end\nnext=; while [ \"$1\" != --end ]; do\n" +
+		"  if [ \"$next\" = 1 ]; then a=$(printf '%s' \"$1\" | sed '" + rename + "'); next=; else a=$1; fi\n" +
+		"  [ \"$1\" = -s ] && next=1\n  set -- \"$@\" \"$a\"; shift\ndone\nshift\nexec " + tmux + " \"$@\"\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// J216: the session is created under the bus name's tmux form, so a tmux that
+// rewrites dots and colons still has it under the name every caller targets.
+func TestLauncherSessionSurvivesATmuxThatRewritesDots(t *testing.T) {
+	tmux := launcherTmux(t)
+	opts, _ := sleepingLauncher(t, renamingTmux(t, tmux, "s/[.:]/_/g"))
+	opts.TmuxSession = "#bus/ask-ai-pat@mac.verizon.net"
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	process, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err != nil {
+		t.Fatalf("a start under a dot-rewriting tmux failed: %v", err)
+	}
+	defer process.Close()
+	if err := exec.Command(tmux, "-f", "/dev/null", "-S", opts.TmuxSocket, "has-session", "-t", askai.TmuxTarget(opts.TmuxSession)).Run(); err != nil {
+		t.Fatalf("the session is not found under %s: %v", askai.TmuxTarget(opts.TmuxSession), err)
+	}
+}
+
+// J216: a session tmux renamed in any other way is stopped and refused by
+// name, never left running where nobody can find it.
+func TestLauncherRefusesASessionTmuxRenamed(t *testing.T) {
+	tmux := launcherTmux(t)
+	opts, run := sleepingLauncher(t, renamingTmux(t, tmux, "s/$/-renamed/"))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	process, err := launchLauncher(ctx, opts, os.Geteuid())
+	if err == nil {
+		process.Close()
+		t.Fatal("a session tmux renamed was accepted")
+	}
+	if !strings.Contains(err.Error(), `named the Ask AI session "launcher-test-renamed", not "launcher-test"`) {
+		t.Fatalf("the refusal does not name both names: %v", err)
+	}
+	sockets, _ := filepath.Glob(filepath.Join(run, "tmux-*.sock"))
+	for _, socket := range sockets {
+		if exec.Command(tmux, "-f", "/dev/null", "-S", socket, "has-session").Run() == nil {
+			t.Errorf("the renamed session's server on %s still runs", socket)
+		}
 	}
 }

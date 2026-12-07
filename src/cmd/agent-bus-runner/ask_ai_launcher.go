@@ -442,9 +442,9 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	if serverSocket == "" {
 		serverSocket = tmuxSocket
 	}
-	see := " See it with: " + askai.AttachCommand(serverSocket, opts.TmuxSession) + " — then select Start again."
+	see := " See it with: " + askai.AttachCommand(place.tmux, serverSocket, opts.TmuxSession) + " — then select Start again."
 	if signIn != nil {
-		askai.StartNote(ctx, &askai.Prerequisite{Hint: signIn.Hint + " Or attach yourself: " + askai.AttachCommand(serverSocket, opts.TmuxSession), Login: signIn.Login, Runtime: signIn.Runtime})
+		askai.StartNote(ctx, &askai.Prerequisite{Hint: signIn.Hint + " Or attach yourself: " + askai.AttachCommand(place.tmux, serverSocket, opts.TmuxSession), Login: signIn.Login, Runtime: signIn.Runtime})
 	}
 	conn, err := acceptAskAIBridge(listener, uid, peerUID)
 	if err != nil {
@@ -468,7 +468,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		},
 		Reconnect:   askAILauncherConnect,
 		ReadyWithin: ready,
-		NotReady:    &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session connected but did not get ready for Ask AI within %s; it was stopped. Select Start again, and if it happens again, attach while it starts: %s", name, askAILauncherReady, askai.AttachCommand(serverSocket, opts.TmuxSession)), Runtime: name},
+		NotReady:    &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session connected but did not get ready for Ask AI within %s; it was stopped. Select Start again, and if it happens again, attach while it starts: %s", name, askAILauncherReady, askai.AttachCommand(place.tmux, serverSocket, opts.TmuxSession)), Runtime: name},
 		Stop: func() error {
 			var err error
 			stop.Do(func() {

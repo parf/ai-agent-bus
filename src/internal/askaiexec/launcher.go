@@ -162,17 +162,25 @@ func launchLauncher(ctx context.Context, opts LauncherOptions, euid int) (*Proce
 	// seen: remain-on-exit is set in the same command list, before tmux
 	// can reap the launcher.
 	argv := append([]string{"set-option", "-g", "remain-on-exit", "on", ";",
-		"new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.TmuxSession, "-c", opts.WorkDir},
+		"new-session", "-d", "-P", "-F", "#{session_id} #{session_name}", "-s", askai.TmuxSessionName(opts.TmuxSession), "-c", opts.WorkDir},
 		launcherCommand(opts)...)
 	out, err := connection.runEnv(start, launcherEnv(opts), argv...)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("starting the detached Ask AI tmux session: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	connection.id = strings.TrimSpace(string(out))
+	id, named, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	connection.id = id
 	if !tmuxID.MatchString(connection.id) {
 		cancel()
 		return nil, errors.New("tmux did not return a valid Ask AI session ID")
+	}
+	// A session tmux renamed could never be found again by its name: stop
+	// it and say so, rather than leave a session nobody can reach (J216).
+	if want := askai.TmuxSessionName(opts.TmuxSession); named != want {
+		_ = connection.closeServer()
+		cancel()
+		return nil, fmt.Errorf("tmux %s named the Ask AI session %q, not %q, so it could not be found again; Ask AI needs a tmux that keeps the name it is given", opts.TmuxPath, named, want)
 	}
 	// The first session of a server this start began is $0; any other joined
 	// a server that appeared meanwhile, with an environment not set here.

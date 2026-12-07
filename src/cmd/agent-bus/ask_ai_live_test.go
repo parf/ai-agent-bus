@@ -32,7 +32,7 @@ func TestAskAICLISeesALiveSessionByItsExactName(t *testing.T) {
 	tmux := func(args ...string) error {
 		return exec.Command("/usr/bin/tmux", append([]string{"-f", "/dev/null", "-S", own}, args...)...).Run()
 	}
-	if err := tmux("new-session", "-d", "-s", askai.SessionName("bob", "parf.us"), "sleep", "30"); err != nil {
+	if err := tmux("new-session", "-d", "-s", askai.TmuxSessionName(askai.SessionName("bob", "parf.us")), "sleep", "30"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tmux("kill-server") })
@@ -42,7 +42,8 @@ func TestAskAICLISeesALiveSessionByItsExactName(t *testing.T) {
 	if terminal.live(dir) {
 		t.Fatal("another person's session was taken for this one")
 	}
-	if err := tmux("new-session", "-d", "-s", name, "sleep", "30"); err != nil {
+	// The runner starts it under the bus name's tmux form (J216).
+	if err := tmux("new-session", "-d", "-s", askai.TmuxSessionName(name), "sleep", "30"); err != nil {
 		t.Fatal(err)
 	}
 	if !terminal.live(dir) {

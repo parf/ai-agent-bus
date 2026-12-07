@@ -197,13 +197,23 @@ func SessionName(login, realm string) string {
 // sign-in screen.
 const SignInRequired = "Sign-in required"
 
-// TmuxTarget is the exact tmux target of a session name.
-func TmuxTarget(name string) string { return "=" + name + ":" }
+// TmuxSessionName is the tmux session of an Ask AI bus name: every '.' and
+// ':' becomes '_'. tmux before 3.8, which every packaged Linux tmux but
+// Fedora's and Homebrew's are, rewrites both itself, so a session asked for
+// under the bus name would not be found under it (J216). Every tmux call
+// names the session through this, never by hand.
+func TmuxSessionName(busName string) string {
+	return strings.NewReplacer(".", "_", ":", "_").Replace(busName)
+}
+
+// TmuxTarget is the exact tmux target of the session of an Ask AI bus name.
+func TmuxTarget(busName string) string { return "=" + TmuxSessionName(busName) + ":" }
 
 // AttachCommand is the copyable command that attaches a terminal to the
-// session: what a failed or slow start ends with.
-func AttachCommand(socket, name string) string {
-	return "tmux -S " + shellQuote(socket) + " attach -t " + shellQuote(TmuxTarget(name))
+// session: what a failed or slow start ends with. It names the session's own
+// tmux by path, since a client of another version may refuse its server.
+func AttachCommand(tmux, socket, name string) string {
+	return shellQuote(tmux) + " -S " + shellQuote(socket) + " attach -t " + shellQuote(TmuxTarget(name))
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

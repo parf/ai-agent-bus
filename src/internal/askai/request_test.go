@@ -69,3 +69,21 @@ func TestSessionNameIsThePersonsBusAskAIName(t *testing.T) {
 		t.Fatalf("SessionName = %q", got)
 	}
 }
+
+// J216: tmux before 3.8 rewrites '.' and ':' in a session name, so every tmux
+// call names the session by this mapping; the bus name keeps its realm.
+func TestTmuxSessionNameKeepsNoDotOrColon(t *testing.T) {
+	name := SessionName("alice", "mac.verizon.net")
+	if got := TmuxSessionName(name); got != "#bus/ask-ai-alice@mac_verizon_net" {
+		t.Fatalf("TmuxSessionName(%q) = %q", name, got)
+	}
+	if got := TmuxSessionName("a:b.c"); got != "a_b_c" {
+		t.Fatalf("a colon or dot stayed: %q", got)
+	}
+	if got := TmuxTarget(name); got != "=#bus/ask-ai-alice@mac_verizon_net:" {
+		t.Fatalf("TmuxTarget(%q) = %q", name, got)
+	}
+	if got := AttachCommand("/opt/r/tools/tmux", "/run/s.sock", name); got != "'/opt/r/tools/tmux' -S '/run/s.sock' attach -t '=#bus/ask-ai-alice@mac_verizon_net:'" {
+		t.Fatalf("AttachCommand = %q", got)
+	}
+}

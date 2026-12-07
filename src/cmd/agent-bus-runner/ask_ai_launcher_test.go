@@ -903,7 +903,7 @@ func TestAskAIClaudeStartChecksTheSignInFirst(t *testing.T) {
 	_, err = launchLauncherAskAI(noted, os.Geteuid(), place, "claude", askaiexec.LauncherOptions{Env: env, WorkDir: base, TmuxSession: name}, launch, peer, askAIRunAs)
 	if launched != 1 || note == nil || note.Login != askai.SignInRequired ||
 		!strings.HasPrefix(note.Hint, "Sign in to Claude: run `agent-bus cli` in a terminal on your runner host and finish signing in there; Ask AI goes on by itself.") ||
-		!strings.Contains(note.Hint, "attach -t '=#bus/ask-ai-alice@parf.us:'") || strings.Contains(note.Hint, "ab-claude") {
+		!strings.Contains(note.Hint, "'/nonexistent/tmux' -S ") || !strings.Contains(note.Hint, "attach -t '=#bus/ask-ai-alice@parf_us:'") || strings.Contains(note.Hint, "ab-claude") {
 		t.Fatalf("a signed-out Claude start launched %d, noted %#v", launched, note)
 	}
 	if err == nil || !strings.Contains(err.Error(), "did not connect to Ask AI within 300ms") || proc.closed.Load() {

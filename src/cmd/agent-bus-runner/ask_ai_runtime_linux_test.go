@@ -187,7 +187,7 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 	if askAITmuxName != "#bus/ask-ai-alice@parf.us" {
 		t.Fatalf("session name = %q", askAITmuxName)
 	}
-	if _, err := askAITmux(ctx, "/usr/bin/tmux", socket, "new-session", "-d", "-s", askAITmuxName, "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
+	if _, err := askAITmux(ctx, "/usr/bin/tmux", socket, "new-session", "-d", "-s", askai.TmuxSessionName(askAITmuxName), "/bin/sh", "-c", script, "compact-fixture", note); err != nil {
 		t.Fatalf("starting private tmux fixture: %v", err)
 	}
 	if askAITerminalAttached(ctx, "/usr/bin/tmux", socket) {
