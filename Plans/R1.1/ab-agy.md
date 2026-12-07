@@ -15,7 +15,7 @@
 | MCP tools | Plugin bundle under `~/.gemini/config/plugins/` |
 | Session-only policy | `agy --settings` applies settings for one launch without writing `~/.gemini/antigravity-cli/settings.json`; `--dangerously-skip-permissions` enforces automatic execution |
 | Resume | `agy --conversation <id>` (`-r`, `--resume`), `agy conversations list` |
-| Accounts | Isolated home via `HOME` (`-1` default home, `-2` sibling `~/.agy2` or `AGY_HOME` + `2`) |
+| Accounts | `-1` default home, `-2` sibling `~/.agy2` or `AGY_HOME` + `2`, set as `HOME`: separate config and sessions only. The login is shared: `agy` keeps its OAuth token in the OS keyring as one fixed item (service `gemini`, user `antigravity`), so every home signs in as the same account and `-2` warns about it |
 | Third-party models | `agy models` lists available models; `--3p` selects the latest available Claude Sonnet model |
 | Headless / Ask AI | `agy acp` or `agy -p` stream-json; deferred ([RD244](DECISIONS.md#recorded-decisions)) |
 

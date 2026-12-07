@@ -15,6 +15,7 @@ import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
 import {
   AGY_3P_FALLBACK_MODEL,
+  agyAccountHome,
   agyBootstrapPrompt,
   buildAgyLaunchArgs,
   ensureAgyPlugin,
@@ -188,7 +189,7 @@ AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continua
 -2, -3 and -4 select a separate account: the configuration home becomes ~/.claude2, ~/.claude3 or ~/.claude4,
 or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.` : runtime === "agy" ? `
 -1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
-with its own login, sessions and servers.
+with its own config, sessions and servers; both share one agy login, which agy keeps in the OS keyring.
 --3p selects the latest available third-party Claude Sonnet model from \`agy models\`.` : ""}
 --descr <purpose> sets an optional record description; defaults to runtime and cwd; resumes refresh automatic descriptions and keep custom purposes.
 --tag <a,b> (repeatable) groups sessions for ls filtering and agent-bus call --tagged; --tag '' clears custom tags. Resumes keep tags unless set.
@@ -212,10 +213,11 @@ ${COPYRIGHT}`);
       const flag = chosen[0]!;
       const digit = flag.slice(1);
       if (digit === "2") {
-        const baseHome = process.env.AGY_HOME ? process.env.AGY_HOME.replace(/\/+$/, "") + "2" : join(homedir(), ".agy2");
-        mkdirSync(baseHome, { recursive: true, mode: 0o700 });
-        agyHome = baseHome;
+        const chosenHome = agyAccountHome("2", process.env);
+        mkdirSync(chosenHome.home!, { recursive: true, mode: 0o700 });
+        agyHome = chosenHome.home;
         note(`account 2: ${agyHome}`);
+        if (chosenHome.warning) warn(chosenHome.warning);
       } else {
         note(`account 1: ${agyHome || homedir()}`);
       }

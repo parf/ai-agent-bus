@@ -15,6 +15,17 @@ export const AGY_PLUGIN_NAME = "agent-bus";
 // Antigravity namespaces plugin MCP servers as <plugin>_<server>.
 export const AGY_MCP_ALLOW = "mcp(agent-bus_agent-bus/*)";
 export const AGY_3P_FALLBACK_MODEL = "claude-sonnet-5-5-medium";
+// agy keeps its OAuth token in the OS keyring under one fixed item (service
+// "gemini", user "antigravity"), not under HOME, so -2's home cannot hold a
+// login of its own (AGY1 evidence, Plans/R1.1/TODO.md).
+export const AGY_SHARED_LOGIN_WARNING = "account 2 shares account 1's agy login; -2 separates config and sessions only";
+
+/** The agy home for account flag -1 or -2, and the warning a -2 start must show. */
+export function agyAccountHome(digit: "1" | "2", env: NodeJS.ProcessEnv, home = homedir()): { home?: string; warning?: string } {
+  if (digit === "1") return { home: env.AGY_HOME || undefined };
+  const base = env.AGY_HOME ? env.AGY_HOME.replace(/\/+$/, "") + "2" : join(home, ".agy2");
+  return { home: base, warning: AGY_SHARED_LOGIN_WARNING };
+}
 
 export const AGY_DISALLOWED_SUBCOMMANDS = new Set([
   "acp", "agent", "agents", "changelog", "conversations", "help",

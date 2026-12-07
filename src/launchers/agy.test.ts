@@ -15,6 +15,8 @@ import {
   selectLatestClaudeSonnet,
   stripOuterAntigravityEnv,
   withAgySettings,
+  agyAccountHome,
+  AGY_SHARED_LOGIN_WARNING,
 } from "./agy-plugin.ts";
 import { serveControl } from "./control.ts";
 import { pushBinders } from "./push-binding.ts";
@@ -506,5 +508,17 @@ describe("control /bind and pushBinders bindAgy", () => {
     expect(accountOf({}, "agy")).toBe(1);
     expect(accountOf({ AGY_HOME: "/home/u/.agy2" }, "agy")).toBe(2);
     expect(runtimeTags("agy")).toEqual(["ai-cli", "agy"]);
+  });
+
+  test("-2 warns that it shares account 1's agy login; -1 does not", () => {
+    // agy keeps one OAuth token in the OS keyring for every HOME (AGY1 evidence).
+    expect(agyAccountHome("2", {}, "/home/u")).toEqual({ home: "/home/u/.agy2", warning: AGY_SHARED_LOGIN_WARNING });
+    expect(agyAccountHome("2", { AGY_HOME: "/x/agy/" }, "/home/u")).toEqual({ home: "/x/agy2", warning: AGY_SHARED_LOGIN_WARNING });
+    expect(AGY_SHARED_LOGIN_WARNING).toBe("account 2 shares account 1's agy login; -2 separates config and sessions only");
+    expect(agyAccountHome("1", {}, "/home/u")).toEqual({ home: undefined });
+    expect(agyAccountHome("1", { AGY_HOME: "/x/agy" }, "/home/u")).toEqual({ home: "/x/agy" });
+    // The launcher shows the warning on every -2 start.
+    const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
+    expect(launcher).toMatch(/const chosenHome = agyAccountHome\("2", process\.env\);[\s\S]{0,200}if \(chosenHome\.warning\) warn\(chosenHome\.warning\);/);
   });
 });
