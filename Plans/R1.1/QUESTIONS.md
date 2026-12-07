@@ -6,15 +6,6 @@
 
 Only unresolved choices, in [agent markup](http://localhost:7777/mdhouse/doc/agent-markup.md). IDs keep their migration identity; missing numbers belong to another plan.
 
-## Scope
-
-- ⏸️ Q136 Final R1.1 scope
-  - Context: [R1.1 scope](README.md#scope)
-  - Settled by: the owner
-  > 💬 👤parf (in chat, 2026-11-05) no open scope for R1.1 yet, maybe later; so far taking missing parts and fixing bugs/issues
-  >
-  > 💬👾 Deferred. Until it opens, work is 1.0.x: missing parts and fixes. The owner-approved T-35 (tab titles) and T-36 (`#ai` methods) continue; FileScan and DBSync wait on №Q334.
-
 ## Batch AI operations
 
 Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)). These choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.md#batch-ai-operations) wait until then.

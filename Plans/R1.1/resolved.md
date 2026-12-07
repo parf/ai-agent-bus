@@ -406,3 +406,18 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
   > 💡👾 Reinstall now; file the darwin upgrade as an R1.1 follow-up, since a Mac cannot upgrade without it.
   > 💬 👤parf (2026-12-04, asked by #ab-ceo on TG) "yes you have full control of AgentBus on mac; do whats need to be done; reinstall if needed"
   > 💬👾 → Remove and reinstall at 49e9f2de; the team runs it over ssh.
+
+### Scope
+
+<a id="Q136"></a>
+
+- ✅ Q136 Final R1.1 scope
+  - Context: [R1.1 scope](README.md#scope)
+  - Settled by: the owner
+  > 💬 👤parf (in chat, 2026-11-05) no open scope for R1.1 yet, maybe later; so far taking missing parts and fixing bugs/issues
+  >
+  > 💬👾 Deferred. Until it opens, work is 1.0.x: missing parts and fixes. The owner-approved T-35 (tab titles) and T-36 (`#ai` methods) continue; FileScan and DBSync wait on №Q334.
+  >
+  > 💬 👤parf (2026-12-06 22:20, on the release plan) "yes - go"
+  >
+  > 💬👾 → R1.1 ships what DONE records, as 1.1.0; no new scope. Batch AI (BAT1) stays R1.1.1.
