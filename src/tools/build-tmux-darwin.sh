@@ -29,6 +29,9 @@ work=$(cd "$1" && pwd)
 output=$2
 archs=${TMUX_ARCHS:-arm64 x86_64}
 jobs=$(sysctl -n hw.ncpu)
+# The oldest macOS the slices may need. It must not exceed the oldest one the
+# release supports (Go's darwin minimum, and docs/platforms/macos.md); a newer
+# build host must not raise it, which the minos check below enforces.
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
 fetch() { # name url sha256
@@ -126,6 +129,26 @@ grep -q '/usr/lib/libSystem.B.dylib' <<<"$linkage" || die "$output does not link
 problem=$(check_linkage <<<"$linkage") || die "$output $problem"
 for arch in $archs; do
 	lipo "$output" -verify_arch "$arch" || die "$output has no $arch slice"
+done
+
+# Proof: no slice needs a macOS newer than the deployment target. minos is
+# LC_BUILD_VERSION's, or LC_VERSION_MIN_MACOSX's version on an older linker.
+minos_of() { # arch -> the slice's minimum macOS
+	otool -l -arch "$1" "$output" | awk '
+		/cmd LC_BUILD_VERSION/ { b = 1 } b && $1 == "minos" { print $2; exit }
+		/cmd LC_VERSION_MIN_MACOSX/ { v = 1 } v && $1 == "version" { print $2; exit }'
+}
+version_above() { # a b -> true when version a is above b, numerically
+	awk -v a="$1" -v b="$2" 'BEGIN {
+		n = split(a, x, "."); m = split(b, y, "."); k = n > m ? n : m
+		for (i = 1; i <= k; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+		exit 1 }'
+}
+for arch in $archs; do
+	minos=$(minos_of "$arch")
+	[ -n "$minos" ] || die "$output ($arch) names no minimum macOS"
+	! version_above "$minos" "$MACOSX_DEPLOYMENT_TARGET" ||
+		die "$output ($arch) needs macOS $minos, above the target $MACOSX_DEPLOYMENT_TARGET"
 done
 
 # Run test: the version, then a session on a private socket.
