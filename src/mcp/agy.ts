@@ -11,6 +11,10 @@
 // - title() and rename() call ConversationService over Connect HTTP+JSON.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export type AgyBinding = {
   conversationId: string;
@@ -18,8 +22,14 @@ export type AgyBinding = {
   csrfToken: string;
 };
 
+// Linux MAX_ARG_STRLEN is 128 KiB per argv element; spill larger bodies to a
+// private file well below that ceiling so spawn never fails with E2BIG.
+export const AGY_MAX_ARG_BYTES = 100 * 1024;
+
 const UUID = /^[0-9a-f-]{36}$/i;
 const LOOPBACK = /^(?:localhost|127\.0\.0\.1):(\d{1,5})$/;
+// Errors known to happen before the Language Server accepted the message.
+const PRE_ACCEPT_TRANSIENT = /\b(?:Error while dialing|connection refused|ECONNREFUSED)\b/i;
 
 export function validateAgyBinding(input: Record<string, unknown>): AgyBinding {
   const { conversationId, lsAddress, csrfToken } = input;
@@ -39,30 +49,46 @@ export function validateAgyBinding(input: Record<string, unknown>): AgyBinding {
 }
 
 export class AgyError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly retryable = false) {
     super(message);
   }
 }
 
-export type AgyExec = (binary: string[], args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<{ status: number; stderr: string }>;
+/** Whether a failed agy delivery happened before the Language Server accepted
+ *  the message. Timeouts and post-dial errors are NOT retryable because the LS
+ *  may already have accepted and queued the message. */
+export function agyTransientDelivery(err: unknown): boolean {
+  return err instanceof AgyError && err.retryable;
+}
 
-function defaultExec(binary: string[], args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ status: number; stderr: string }> {
+export type AgyExec = (binary: string[], args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<{ status: number; stderr: string; stdout?: string }>;
+
+function defaultExec(binary: string[], args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ status: number; stderr: string; stdout: string }> {
   return new Promise((resolve, reject) => {
     const proc = spawn(binary[0]!, [...binary.slice(1), ...args], {
       env,
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    const chunks: Buffer[] = [];
-    let bytes = 0;
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    proc.stdout?.on("data", (chunk: Buffer) => {
+      if (outBytes < 4096) {
+        outChunks.push(chunk.subarray(0, 4096 - outBytes));
+        outBytes += chunk.length;
+      }
+    });
     proc.stderr?.on("data", (chunk: Buffer) => {
-      if (bytes < 4096) {
-        chunks.push(chunk.subarray(0, 4096 - bytes));
-        bytes += chunk.length;
+      if (errBytes < 4096) {
+        errChunks.push(chunk.subarray(0, 4096 - errBytes));
+        errBytes += chunk.length;
       }
     });
     const timer = setTimeout(() => {
       try { proc.kill("SIGTERM"); } catch { /* already exited */ }
-      reject(new Error(`agy agentapi timed out after ${timeoutMs}ms`));
+      // Timeout may have fired after the LS accepted the message: never retry.
+      reject(new AgyError(124, `agy agentapi timed out after ${timeoutMs}ms`, false));
     }, timeoutMs);
     proc.once("error", (err) => {
       clearTimeout(timer);
@@ -72,10 +98,23 @@ function defaultExec(binary: string[], args: string[], env: NodeJS.ProcessEnv, t
       clearTimeout(timer);
       resolve({
         status: code ?? (signal ? 128 : 1),
-        stderr: Buffer.concat(chunks).toString("utf8").trim(),
+        stdout: Buffer.concat(outChunks).toString("utf8").trim(),
+        stderr: Buffer.concat(errChunks).toString("utf8").trim(),
       });
     });
   });
+}
+
+function formatAgyErrorDetail(res: { status: number; stderr: string; stdout?: string }): string {
+  if (res.stderr) return res.stderr;
+  if (res.stdout) {
+    try {
+      const parsed = JSON.parse(res.stdout) as { error?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim();
+    } catch { /* not JSON */ }
+    return res.stdout;
+  }
+  return `agy agentapi send-message exited ${res.status}`;
 }
 
 export class Agy {
@@ -83,6 +122,7 @@ export class Agy {
   readonly #log: (s: string, ok?: boolean) => void;
   readonly #baseEnv: NodeJS.ProcessEnv;
   readonly #exec: AgyExec;
+  readonly #spillDir?: string;
   #bound?: AgyBinding;
 
   constructor(
@@ -90,11 +130,13 @@ export class Agy {
     log: (s: string, ok?: boolean) => void,
     baseEnv: NodeJS.ProcessEnv = process.env,
     exec: AgyExec = defaultExec,
+    spillDir?: string,
   ) {
     this.#binary = binary;
     this.#log = log;
     this.#baseEnv = baseEnv;
     this.#exec = exec;
+    this.#spillDir = spillDir;
   }
 
   bind(info: AgyBinding): void {
@@ -115,9 +157,29 @@ export class Agy {
     this.#bound = undefined;
   }
 
-  async deliver(text: string, _id: string, title = "agent-bus message", timeoutMs = 15_000): Promise<void> {
+  #preparePayload(text: string, id: string): string {
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (bytes <= AGY_MAX_ARG_BYTES) return text;
+    const dir = this.#spillDir || join(tmpdir(), "agent-bus-agy");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const safeId = id.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 48) || "msg";
+    const filePath = join(dir, `msg-${safeId}-${randomUUID().slice(0, 8)}.txt`);
+    writeFileSync(filePath, text, { mode: 0o600 });
+    const lines = text.split("\n");
+    const head = lines[0]?.trim() || "";
+    const tail = lines.length > 1 ? lines[lines.length - 1]?.trim() || "" : "";
+    const parts = [
+      head,
+      `Message body (${bytes} bytes) exceeds CLI argument limit; read the full message from: ${filePath}`,
+      tail && tail !== head ? tail : "",
+    ].filter(Boolean);
+    return parts.join("\n\n");
+  }
+
+  async deliver(text: string, id: string, title = "agent-bus message", timeoutMs = 15_000): Promise<void> {
     const b = this.#bound;
-    if (!b) throw new Error("agy: no session bound yet");
+    if (!b) throw new AgyError(0, "agy: no session bound yet", true);
+    const payload = this.#preparePayload(text, id);
     const env: NodeJS.ProcessEnv = {
       ...this.#baseEnv,
       ANTIGRAVITY_LS_ADDRESS: b.lsAddress,
@@ -125,12 +187,13 @@ export class Agy {
     };
     const res = await this.#exec(
       this.#binary,
-      ["agentapi", "send-message", `--title=${title}`, b.conversationId, text],
+      ["agentapi", "send-message", `--title=${title}`, "--", b.conversationId, payload],
       env,
       timeoutMs,
     );
     if (res.status !== 0) {
-      throw new AgyError(res.status, res.stderr || `agy agentapi send-message exited ${res.status}`);
+      const detail = formatAgyErrorDetail(res);
+      throw new AgyError(res.status, detail, PRE_ACCEPT_TRANSIENT.test(detail));
     }
   }
 
