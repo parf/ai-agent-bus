@@ -134,11 +134,23 @@ func (l darwinLayout) daemonArgs(exe, addr, owner, tlsDir string) []string {
 	return args
 }
 
+// daemonSSHArgs points both system jobs at their daemon account's enrolled
+// keys and the credential wrapper beside the daemon executable.
+func daemonSSHArgs(exe, home string) []string {
+	return []string{
+		"--ssh-keys", filepath.Join(home, ".ssh", "authorized_keys"),
+		"--ssh-token", filepath.Join(filepath.Dir(exe), "agent-bus-token"),
+	}
+}
+
 const darwinUserLaunchdThrottle = "\t<key>ThrottleInterval</key>\n\t<integer>60</integer>\n"
 
 // launchdJob keeps the daemon alive with a umask that keeps its files private.
 func (l darwinLayout) launchdJob(exe, addr, owner, tlsDir string) string {
 	args := l.daemonArgs(exe, addr, owner, tlsDir)
+	if !l.self {
+		args = append(args, daemonSSHArgs(exe, l.home)...)
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

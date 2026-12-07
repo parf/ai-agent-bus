@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/authkeys"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -91,6 +93,40 @@ func TestDarwinJobRunsTheDaemonAsItsAccount(t *testing.T) {
 	}
 	if strings.Contains(job, "<string>root</string>") {
 		t.Fatalf("the job names root:\n%s", job)
+	}
+}
+
+func TestDarwinSystemJobNamesSSHKeyFileAndTokenHelper(t *testing.T) {
+	const daemon = "/usr/local/lib/agent-bus/current/agent-busd"
+	job := darwinInstall.launchdJob(daemon, "127.0.0.1:6767", "parf", "")
+	args, err := plistDaemonArgs([]byte(job))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for flag, path := range map[string]string{
+		"--ssh-keys":  "/usr/local/var/agent-bus/daemon/.ssh/authorized_keys",
+		"--ssh-token": "/usr/local/lib/agent-bus/current/agent-bus-token",
+	} {
+		i := slices.Index(args, flag)
+		if i < 0 || i+1 == len(args) || args[i+1] != path || slices.Contains(args[i+1:], flag) {
+			t.Errorf("ProgramArguments = %q, want exactly one %s with path %s", args, flag, path)
+		}
+	}
+}
+
+func TestDarwinFirstUserAdminKeyIdentifiesItsOwner(t *testing.T) {
+	// firstUser calls agent-bus-admin user add with --admin. That command
+	// uses its own executable as the forced command passed to authkeys.Line.
+	const admin = "/usr/local/lib/agent-bus/current/agent-bus-admin"
+	line, err := authkeys.Line(admin, "parf", darwinFixturePublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `restrict,command="/usr/local/lib/agent-bus/current/agent-bus-admin parf" ` + darwinFixturePublicKey; line != want {
+		t.Fatalf("enrolled key line = %q, want %q", line, want)
+	}
+	if name, program := authkeys.Whose(line); name != "parf" || program != "agent-bus-admin" {
+		t.Fatalf("backup reads owner %q and program %q, want parf and agent-bus-admin", name, program)
 	}
 }
 
