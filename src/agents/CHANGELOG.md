@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.18 — 2026-12-06
+
+tmux-sessions repairs a lost default socket with SIGUSR1 and never starts a second server.
+
 ## 1.0.17 — 2026-12-06
 
 Second published agent pack changeset: 1.0.14–1.0.17, squashed.

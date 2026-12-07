@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.0 line, newest first.
 The development history is [changelog 0.9](Plans/changelogs/CHANGELOG.0.9.md#changelog-09).
 
+## 1.0.69 — 2026-12-06
+
+Releases now skip any version still in use and keep runners on a refreshed pack; setup restores an older archive down to the daemon state format; a group member in the other spelling of a name is refused; the team tmux socket is repaired, never replaced.
+
 ## 1.0.68 — 2026-12-06
 
 Sixth published 1.0 changeset: 1.0.64–1.0.68, squashed.
