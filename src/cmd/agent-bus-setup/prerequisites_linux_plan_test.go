@@ -21,17 +21,28 @@ func TestLinuxSetupBubblewrap(t *testing.T) {
 	for _, tc := range []struct {
 		name, manager, installFailure, probeFailure string
 		missing                                     bool
+		mode                                        linuxPrereqMode
 	}{
 		{name: "present and working", manager: "dnf"},
 		{name: "present and working with apt", manager: "apt-get"},
 		{name: "missing then installed with dnf", manager: "dnf", missing: true},
 		{name: "missing then installed with apt", manager: "apt-get", missing: true},
+		{name: "non-TTY checkout with offline image prerequisites", manager: "apt-get", mode: linuxCheckout},
+		{name: "non-TTY checkout refreshes apt before installing", manager: "apt-get", missing: true, mode: linuxCheckout},
 		{name: "install fails", manager: "apt-get", missing: true, installFailure: "package unavailable"},
 		{name: "present but broken", manager: "dnf", probeFailure: "creating a new namespace failed: Operation not permitted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSetupPrereqFixture(t)
-			f.available("tmux", "age", "tar", tc.manager)
+			f.available("tmux", "tar", tc.manager)
+			layout := headlessLayout
+			if tc.mode == linuxCheckout {
+				// INSTALL-linux.md's sudo --exec path already built with Bun.
+				layout = ""
+				f.available("bun")
+			} else {
+				f.available("age")
+			}
 			bwrap := filepath.Join(f.bin, "bwrap")
 			f.script(f.bin, "bwrap", fmt.Sprintf(`printf 'bwrap %%s\n' "$*" >> %q
 test "$*" = %q`, f.log, probeArgs))
@@ -76,7 +87,11 @@ test "$*" = %q`, f.log, probeArgs))
 				return nil, os.Rename(filepath.Join(f.tools, "bwrap"), bwrap)
 			}
 
-			err := f.host.prepareLinux(linuxRelease, headlessLayout, host, nil, false)
+			err := f.host.prepareLinux(tc.mode, layout, host, bufio.NewReader(strings.NewReader("")), false)
+			if tc.mode == linuxCheckout && (!strings.Contains(f.warnings.String(), "warning: age is missing") ||
+				strings.Contains(f.output.String(), "[y/N]")) {
+				t.Fatalf("the non-TTY checkout should skip optional age: %q, %q", f.warnings.String(), f.output.String())
+			}
 			if tc.installFailure != "" {
 				want := filepath.Join(f.bin, tc.manager) + " -y install bubblewrap: " + tc.installFailure
 				if err == nil || !strings.Contains(err.Error(), want) {
