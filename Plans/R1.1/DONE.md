@@ -20,10 +20,21 @@
 
 - ✅ T-89 [Rootless macOS install](user-install/README.md#user-install). The owner confirmed it was complete and live on his Mac on 2026-12-06. The tagged build and UI.6 are on the [R1.1 release checklist](TODO.md#r11-release-step).
 - ✅ T-91 [Owner's Mac acceptance](user-install/TODO.md#owners-mac). W2A verified the logged-out checks, launchd handback, upgrade to 1.0.68 and native SSH PATH.
+- ✅ T-110 UI.6 on the owner's Mac (W2A, 2026-12-07, ending on rc5 `fbee4ddd`). The non-admin `ab.one`, without Homebrew, ran these with no password prompt:
+  - rc3: a fresh install with its daemon and runner, then uninstall.
+  - An upgrade from 1.0.68 to rc4, keeping the same database, followed by recover.
+  - An upgrade from rc4 to rc5, then uninstall with `--purge`.
+  - The release's `tools/tmux` is linked and installed copies carry no quarantine. J218 and J221 were fixed in the run, and the kitty-absent path was not run. [Task](TODO.md#r11-release-step).
 
 ## Mac Ask AI panel
 
 - ✅ MACP1 slices 1–3 landed at `b59098bb`, `e50cfe27` and `306b69bb`. The owner used the panel on his Mac on 2026-12-05 before 1.0.67, and W2B saw the Ask AI button and gear on 1.0.67. [Coverage and remaining native checks](macos.md#slices-and-acceptance).
+- ✅ T-110 MACP1 native cases (W2A, 2026-12-07, rc2 to rc5 `fbee4ddd`).
+  - Clean system-wide archive install: its jobs listen on loopback only and its links are `lrwxr-xr-x` under umask 077 (J215).
+  - Two mapped users, `parf` and the dotted `ab.two`: cross-owner refusal, and `ab.two` logging out stopped only its own runner.
+  - The admin MCP attaches after the 401 probe. Ask AI falls back to the CLI without it and reattaches when it returns.
+  - The runtime matrix ran on Claude only: reopen, **Start again** and sign-out. The dotted realm's tmux session is found again (J216).
+  - J219 and J220 were fixed in the run. [Slices](macos.md#slices-and-acceptance).
 
 ## Runner backups
 

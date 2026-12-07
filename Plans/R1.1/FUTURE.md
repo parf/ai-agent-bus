@@ -36,3 +36,10 @@
 ## Mac upgrade recovery at boot
 
 - Check the upgrade journal at boot and automatically complete or recover an interrupted upgrade. See the [current swap limit](macos.md#the-current-swap) and the [native upgrade results](DONE.md#mac-setup-upgrade).
+
+## Mac native acceptance gaps
+
+Left from T-110 (2026-12-07). See the [UI.6 and MACP1 results](TODO.md#r11-release-step).
+
+- UI.6's kitty-absent path: run the user install and its kitty step on a Mac without `/Applications/kitty.app`. The owner's Mac has kitty installed system-wide.
+- The MACP1 runtime matrix, run natively with Codex and OpenCode installed: start each from the chooser, get one complete answer, reopen, **Start again** and sign out. T-110 ran it with Claude only.
