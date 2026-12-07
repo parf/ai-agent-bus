@@ -1,6 +1,6 @@
 # Version comparison
 
-Release stages, in order. Each section describes the major change from the preceding stage; the linked plans own scope and status. Program release numbers follow [shared versioning](../CLAUDE.md#versioning), and individual shipped changes belong in the changelog for their release line: the current stable [1.0](../CHANGELOG.1.0.md#changelog-10), and the closed development [0.9](changelogs/CHANGELOG.0.9.md#changelog-09), [0.8](changelogs/CHANGELOG.0.8.md#changelog-08), [0.7](changelogs/CHANGELOG.0.7.md#changelog-07), [0.6](changelogs/CHANGELOG.0.6.md#changelog-06) and [0.5](changelogs/CHANGELOG.0.5.md#changelog-05) kept here.
+Release stages, in order. Each section describes the major change from the preceding stage; the linked plans own scope and status. Program release numbers follow [shared versioning](../CLAUDE.md#versioning), and individual shipped changes belong in the changelog for their release line: the current stable [1.1](../CHANGELOG.1.1.md#changelog-11), the closed [1.0](changelogs/CHANGELOG.1.0.md#changelog-10), and the closed development [0.9](changelogs/CHANGELOG.0.9.md#changelog-09), [0.8](changelogs/CHANGELOG.0.8.md#changelog-08), [0.7](changelogs/CHANGELOG.0.7.md#changelog-07), [0.6](changelogs/CHANGELOG.0.6.md#changelog-06) and [0.5](changelogs/CHANGELOG.0.5.md#changelog-05) kept here.
 
 Credential lifetime follows the same [manual-change policy](../docs/02-access.md#token-lifetime) throughout these stages; future encryption does not introduce scheduled token retirement.
 
@@ -25,7 +25,7 @@ The trust boundary: the daemon can read message bodies and stored configuration 
 
 ## R1
 
-**An installable bus with managed agents and shared extensions.** The stable 1.0 line is published; [publication evidence](R1.0-Release/done/release-1.0-publication.md#published-release) records the artifacts and installation checks. Roles, locks, key-value storage, Resource records, method metadata, clients and the runner are delivered. Remaining work stays in the [R1 TODO](R1.0-Release/TODO.md#objective); shipped updates are in the [1.0 changelog](../CHANGELOG.1.0.md#changelog-10). New identity and encryption remain [R2.0](#r20).
+**An installable bus with managed agents and shared extensions.** The stable 1.0 line is published; [publication evidence](R1.0-Release/done/release-1.0-publication.md#published-release) records the artifacts and installation checks. Roles, locks, key-value storage, Resource records, method metadata, clients and the runner are delivered. Remaining work stays in the [R1 TODO](R1.0-Release/TODO.md#objective); shipped updates are in the [1.0 changelog](changelogs/CHANGELOG.1.0.md#changelog-10). New identity and encryption remain [R2.0](#r20).
 
 | Major change from MVP | Result | Owning design |
 |---|---|---|

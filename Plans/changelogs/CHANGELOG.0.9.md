@@ -1,6 +1,6 @@
 # Changelog 0.9
 
-📌 **TL;DR:** Archived changes **0.9.0–0.9.303**, 2026-10-19–2026-11-02, grouped by area. These record development transitions, including choices later replaced. Earlier: [0.8](CHANGELOG.0.8.md#changelog-08); next: [1.0](../../CHANGELOG.1.0.md#changelog-10).
+📌 **TL;DR:** Archived changes **0.9.0–0.9.303**, 2026-10-19–2026-11-02, grouped by area. These record development transitions, including choices later replaced. Earlier: [0.8](CHANGELOG.0.8.md#changelog-08); next: [1.0](CHANGELOG.1.0.md#changelog-10).
 
 ## Protocol, discovery and command line
 
