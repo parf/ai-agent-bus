@@ -72,7 +72,7 @@ status polling.
 
 ## Authority and confirmation
 
-History: the owner's answer to [Q450](QUESTIONS.md#Q450) ended proposals (RD222). Ask AI makes ordinary changes itself, as the person, and answers a destructive one with a link to its Web Face page. RD228 later let it make a destructive one too, after the person's yes in the chat. The proposal store, the `propose` tool and the panel's confirm card are removed; what follows on proposals is the earlier design.
+History: the owner's answer to [Q450](resolved.md#Q450) ended proposals (RD222). Ask AI makes ordinary changes itself, as the person, and answers a destructive one with a link to its Web Face page. RD228 later let it make a destructive one too, after the person's yes in the chat. The proposal store, the `propose` tool and the panel's confirm card are removed; what follows on proposals is the earlier design.
 
 | Change gate | Effect |
 |---|---|
@@ -129,7 +129,7 @@ The bus's own MCP runs beside it as the person (`AGENT_BUS_MCP_PERSON`, T-78 s5j
 
 ### Session confinement
 
-History: T-78 [superseded](QUESTIONS.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
+History: T-78 [superseded](resolved.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
 
 A process running as the user's OS account can read the user's credential
 files or use the mapped account socket. The socket authenticates without a
@@ -171,7 +171,7 @@ credential reads or local socket access.
 
 ### Network egress
 
-History: T-78 [superseded](QUESTIONS.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
+History: T-78 [superseded](resolved.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
 
 Research follows arbitrary URLs, so a host allowlist cannot work. The
 boundary is public addresses only, with no Bus credential inside the
@@ -317,7 +317,7 @@ separately. A per-session question audit comes with durable jobs.
 
 ## S5 macOS session
 
-History: T-78 [superseded](QUESTIONS.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
+History: T-78 [superseded](resolved.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
 
 S5 ships the CLI under the [macOS confinement decision](#session-confinement).
 The macOS panel is [MACP1](TODO.md#r111-ask-ai-panel-on-macos), the main goal

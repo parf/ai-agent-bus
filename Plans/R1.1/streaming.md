@@ -10,7 +10,7 @@ framing and client contract wait for owner approval.
 A question is one job on the runner. It is accepted, then ends once: with
 the whole answer, a failure or an interruption. No update carries partial
 text, and the runner reads no transcript and takes no progress from a
-runtime (RD220, [Q452](QUESTIONS.md#Q452)). The Web Face panel shows the
+runtime (RD220, [Q452](resolved.md#Q452)). The Web Face panel shows the
 question as being worked on until the job ends.
 
 Keep recent jobs and the question audit on the trusted runner, visible to

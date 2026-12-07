@@ -104,9 +104,9 @@ Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decis
   - ✅ Slice 5a refuses a signed-out Claude before its launch. [Verified](DONE.md#ask-ai)
   - ✅ Slice 5 makes the launcher the only path and removes the confined start (5b). [Verified](DONE.md#ask-ai)
   - ✅ Slice 5c: Ask AI acts as the person. [Verified](DONE.md#ask-ai)
-  - ✅ Slice 6 applies [Q450](QUESTIONS.md#Q450): Ask AI builds no proposals. [Verified](DONE.md#ask-ai)
+  - ✅ Slice 6 applies [Q450](resolved.md#Q450): Ask AI builds no proposals. [Verified](DONE.md#ask-ai)
   - ✅ Slice 7 writes the [Ask AI guide](../../docs/user/ask-ai.md#start); the CLI reference and the macOS note point at it. [Done](DONE.md#ask-ai)
     - ✅ [Q449](resolved.md#Q449) settled as full access (RD235); the guide's [what it can do](../../docs/user/ask-ai.md#what-it-can-do-and-what-that-means) says nothing guards the profile.
-    - ✅ [Q452](QUESTIONS.md#Q452) settled: the guide's [panel](../../docs/user/ask-ai.md#the-panel) says the thread shows Working until the whole answer.
+    - ✅ [Q452](resolved.md#Q452) settled: the guide's [panel](../../docs/user/ask-ai.md#the-panel) says the thread shows Working until the whole answer.
 
 - ✅ T-34 Web Face AI chat and its T-73 extension (the Ask AI panel, page context, confinement and confirmation) closed, superseded by T-78, T-83 and T-85. [Done](DONE.md#ask-ai), [plan history](done/t34-ai-chat.md).
