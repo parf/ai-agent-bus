@@ -30,9 +30,13 @@ func askAIPeerUID(conn *net.UnixConn) (int, error) {
 }
 
 // A launcher session: the person's private temporary directory for its
-// sockets, and their own tmux.
+// sockets, and the tmux this runner's own release carries (J216).
 func askAILauncherPlace(uid int) (askAIPlace, error) {
-	tmux, err := askai.MacTmux(uid, os.Getenv("PATH"))
+	exe, err := os.Executable()
+	if err != nil {
+		return askAIPlace{}, &askai.Prerequisite{Hint: "Ask AI cannot find the runner's own program: " + err.Error()}
+	}
+	tmux, err := askai.MacTmux(uid, exe)
 	if err != nil {
 		return askAIPlace{}, &askai.Prerequisite{Hint: err.Error()}
 	}

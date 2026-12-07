@@ -135,19 +135,21 @@ func TestAskAICLIRunnerContactRefusals(t *testing.T) {
 func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 	never := func(int, string) (string, error) { t.Error("Linux looked for a macOS tmux"); return "", nil }
 	noTemp := func(int) (string, error) { t.Error("Linux asked for a macOS temp directory"); return "", nil }
-	got, err := askAITerminalFor("linux", 1001, "/opt/bin", never, noTemp)
+	got, err := askAITerminalFor("linux", 1001, "/usr/local/lib/agent-bus/current/agent-bus", never, noTemp)
 	if want := (askAITerminal{tmux: "/usr/bin/tmux", socket: "/run/user/1001/agent-bus-ask-ai/tmux.sock"}); err != nil || got != want {
 		t.Errorf("the Linux attach changed: %+v, %v", got, err)
 	}
-	tmux := func(uid int, path string) (string, error) {
-		if uid != 501 || path != "/opt/homebrew/bin:/usr/bin" {
-			t.Errorf("tmux lookup for user %d on %q", uid, path)
+	// J216: the tmux comes from beside the running program, never from PATH.
+	const exe = "/usr/local/lib/agent-bus/current/agent-bus"
+	tmux := func(uid int, from string) (string, error) {
+		if uid != 501 || from != exe {
+			t.Errorf("tmux lookup for user %d from %q", uid, from)
 		}
-		return "/opt/homebrew/Cellar/tmux/3.5/bin/tmux", nil
+		return "/usr/local/lib/agent-bus/releases/1.1.1/tools/tmux", nil
 	}
 	temp := func(int) (string, error) { return "/private/var/folders/zz/pat/T", nil }
-	got, err = askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, temp)
-	if want := (askAITerminal{tmux: "/opt/homebrew/Cellar/tmux/3.5/bin/tmux", socket: "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock"}); err != nil || got != want {
+	got, err = askAITerminalFor("darwin", 501, exe, tmux, temp)
+	if want := (askAITerminal{tmux: "/usr/local/lib/agent-bus/releases/1.1.1/tools/tmux", socket: "/private/var/folders/zz/pat/T/agent-bus-ask-ai/tmux.sock"}); err != nil || got != want {
 		t.Errorf("the macOS attach = %+v, %v", got, err)
 	}
 	// The same socket the runner binds from the same directory.
@@ -155,13 +157,13 @@ func TestAskAICLIAttachesWhereTheRunnerPutTheSession(t *testing.T) {
 		t.Error("the CLI and the runner disagree on the session's socket")
 	}
 	missing := func(int, string) (string, error) {
-		return "", errors.New("Ask AI requires tmux, and none is installed. Install it, for example with `brew install tmux`, then try again.")
+		return "", errors.New("Ask AI requires the tmux its agent-bus release carries, /x/tools/tmux, and this release has none.")
 	}
-	if _, err := askAITerminalFor("darwin", 501, "", missing, temp); err == nil || !strings.Contains(err.Error(), "requires tmux") || !strings.Contains(err.Error(), "brew install tmux") {
-		t.Errorf("a Mac with no tmux was not refused by name with the install hint: %v", err)
+	if _, err := askAITerminalFor("darwin", 501, exe, missing, temp); err == nil || !strings.Contains(err.Error(), "this release has none") {
+		t.Errorf("a release with no tmux was not refused by name: %v", err)
 	}
 	unsafe := func(int) (string, error) { return "", errors.New("directory is group- or other-writable") }
-	if _, err := askAITerminalFor("darwin", 501, "/opt/homebrew/bin:/usr/bin", tmux, unsafe); err == nil || !strings.Contains(err.Error(), "private macOS temporary directory") {
+	if _, err := askAITerminalFor("darwin", 501, exe, tmux, unsafe); err == nil || !strings.Contains(err.Error(), "private macOS temporary directory") {
 		t.Errorf("an unusable temp directory was not refused by name: %v", err)
 	}
 	if _, err := askAITerminalFor("windows", 1, "", never, noTemp); err == nil || err.Error() !=

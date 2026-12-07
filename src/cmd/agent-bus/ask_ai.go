@@ -30,8 +30,12 @@ func askAICLI(args []string) error {
 	if err != nil {
 		return err
 	}
-	// A Mac without tmux is told so before anything is asked of the runner.
-	terminal, err := askAITerminalFor(runtime.GOOS, os.Getuid(), os.Getenv("PATH"), askai.MacTmux, api.DarwinUserTempDir)
+	// A Mac release without its tmux is told so before anything is asked of the runner.
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	terminal, err := askAITerminalFor(runtime.GOOS, os.Getuid(), exe, askai.MacTmux, api.DarwinUserTempDir)
 	if err != nil {
 		return err
 	}
@@ -148,12 +152,14 @@ func cliWords(message string) string {
 	).Replace(message)
 }
 
-func askAITerminalFor(goos string, uid int, path string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
+// askAITerminalFor is the tmux and socket cli attaches through: on macOS the
+// tmux beside exe in its release, never one from PATH (J216).
+func askAITerminalFor(goos string, uid int, exe string, macTmux func(int, string) (string, error), macTemp func(int) (string, error)) (askAITerminal, error) {
 	switch goos {
 	case "linux":
 		return askAITerminal{tmux: askai.LinuxTmuxPath, socket: askai.TmuxSocket(uid)}, nil
 	case "darwin":
-		tmux, err := macTmux(uid, path)
+		tmux, err := macTmux(uid, exe)
 		if err != nil {
 			return askAITerminal{}, err
 		}
