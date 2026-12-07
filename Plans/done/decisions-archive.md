@@ -248,3 +248,9 @@ The [archived register](decisions-register-before-doc-cleanup.md#settled) retain
 | Decision topic | Substance | Why |
 |---|---|---|
 | RD231 `setup --upgrade` refuses a bundle older than the installed one, on Linux and macOS alike; the way back is the rollback (Q464) | [Update or configure](../../docs/07-setup.md#update-or-configure), [Mac setup upgrade](../R1.1/macos.md#what-it-refuses) | Owner, 2026-12-04, in QUESTIONS.md: "refuse an older version on macOS and Linux alike"; replaced by RD241 on 2026-12-06, which allows a downgrade guarded by the daemon's state format |
+
+## Ask AI session names
+
+| Decision topic | Substance | Why |
+|---|---|---|
+| RD233 Every Ask AI session, Claude Code, Codex or OpenCode, is `#bus/ask-ai-<login>`, one per person, a Personal agent the person owns with an empty allow list, its tmux session under the same name; replaces RD229's nameless Codex and OpenCode sessions (T-96) | [How a session is started](../../docs/user/ask-ai.md#how-a-session-is-started) | Owner, 2026-12-05: "it should get good agent bus name", then "we need session per user … bus/ask-ai-USER, or we are in security hell". [RD229](#web-cli-mcp-and-launchers) |
