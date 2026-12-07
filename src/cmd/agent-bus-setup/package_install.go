@@ -632,6 +632,7 @@ func (p releasePaths) installBundleChecked(b checkedBundle, checkExe func(string
 // it. Upgrade uses this before stopping the old daemon, so a bad package cannot
 // turn a running node into downtime.
 func (p releasePaths) stageBundle(b checkedBundle) (string, error) {
+	defer publicUmask()()
 	releases := filepath.Join(p.root, "releases")
 	final := filepath.Join(releases, b.releaseID)
 	if err := p.preflightCommandLinks(); err != nil {
@@ -704,6 +705,7 @@ func (p releasePaths) stageBundle(b checkedBundle) (string, error) {
 }
 
 func (p releasePaths) selectBundle(releaseID string) (string, error) {
+	defer publicUmask()()
 	if err := p.check(p.root, filepath.Join(p.root, "current")); err != nil {
 		return "", err
 	}
@@ -851,6 +853,7 @@ func (p releasePaths) preflightCommandLinks() error {
 }
 
 func (p releasePaths) installCommandLinks() error {
+	defer publicUmask()()
 	if err := p.check(p.bin); err != nil {
 		return err
 	}
@@ -877,6 +880,16 @@ func (p releasePaths) installCommandLinks() error {
 		}
 	}
 	return nil
+}
+
+// publicUmask sets umask 022 for setup's writes of public release content,
+// whatever the caller's: under sudo with umask 077 the manifest came out 0600
+// and the links lrwx------, and macOS applies a symlink's own mode to readlink,
+// so another account could not resolve /usr/local/bin/agent-bus-runner (J215).
+// The returned func restores the caller's umask.
+func publicUmask() func() {
+	old := syscall.Umask(0o022)
+	return func() { syscall.Umask(old) }
 }
 
 func isSymlink(path string) bool {

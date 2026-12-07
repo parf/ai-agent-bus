@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/version"
@@ -787,5 +788,39 @@ func TestEveryBundledAgentCommandIsInstalledExecutable(t *testing.T) {
 	}
 	if checked < 8 {
 		t.Fatalf("checked only %d packages", checked)
+	}
+}
+
+// J215: setup's install writes are public whatever the caller's umask. Under
+// sudo with umask 077 the manifest was 0600 and, on macOS, the links
+// lrwx------, which macOS applies to readlink, so another account could not
+// resolve them. Linux symlinks are always 0777; macOS's follow the umask.
+func TestInstallWritesArePublicUnderAPrivateUmask(t *testing.T) {
+	root, bin := withInstallPaths(t)
+	b, err := checkBundle(fixtureBundle(t, "first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := syscall.Umask(0o077)
+	defer syscall.Umask(caller)
+	if _, err := installBundle(b); err != nil {
+		t.Fatal(err)
+	}
+	if got := syscall.Umask(0o077); got != 0o077 {
+		t.Fatalf("the caller's umask was not restored: %03o", got)
+	}
+	manifest := filepath.Join(root, "releases", b.releaseID, "MANIFEST.sha256")
+	if info, err := os.Stat(manifest); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("MANIFEST.sha256 under umask 077: %v %v", info.Mode().Perm(), err)
+	}
+	links := []string{filepath.Join(root, "current")}
+	for name := range commandLinks() {
+		links = append(links, filepath.Join(bin, name))
+	}
+	for _, link := range links {
+		info, err := os.Lstat(link)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 || info.Mode().Perm()&0o055 != 0o055 {
+			t.Errorf("%s under umask 077: %v %v", link, info.Mode(), err)
+		}
 	}
 }
