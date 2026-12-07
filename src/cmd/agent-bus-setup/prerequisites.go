@@ -18,6 +18,10 @@ import (
 const headlessLayout = "headless"
 const desktopLayout = "desktop"
 
+// loginBasePath is the PATH a login starts from before path_helper and its
+// own rc files add the rest.
+const loginBasePath = "/usr/bin:/bin:/usr/sbin:/sbin"
+
 func setupLayoutFlag(fs *flag.FlagSet, goos string) *string {
 	var layout string
 	if goos == "linux" {
@@ -74,10 +78,14 @@ func newSetupInstallHost(euid int, lookup func(string) (*user.User, error), inst
 
 // zshLoginPath asks the login's zsh, as a login and interactive shell, for its
 // PATH; a marker line keeps rc-file output out of the answer. An rc file that
-// never exits is killed after loginPathTimeout.
+// never exits is killed after loginPathTimeout. zsh only adds to the PATH it
+// inherits, so the probe starts from loginBasePath, never setup's widened
+// search path, which would always hold the folder asked about (J218).
 func (h setupInstallHost) zshLoginPath() (string, error) {
 	const marker = "agent-bus-login-path="
-	out, err := h.runBoundedProbe(h.loginPathTimeout, h.zsh, "-lic", `printf '\n%s%s\n' "$1" "$PATH"`, "zsh", marker)
+	probe := h
+	probe.path = loginBasePath
+	out, err := probe.runBoundedProbe(h.loginPathTimeout, h.zsh, "-lic", `printf '\n%s%s\n' "$1" "$PATH"`, "zsh", marker)
 	if err != nil {
 		return "", prerequisiteCommandError("zsh PATH", out, err)
 	}

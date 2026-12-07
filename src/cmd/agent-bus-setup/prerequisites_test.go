@@ -385,6 +385,21 @@ func TestZshLoginPathProbeIsBounded(t *testing.T) {
 	if got, err := h.zshLoginPath(); err != nil || got != "/a:/b" {
 		t.Fatalf("login PATH %q %v, want /a:/b", got, err)
 	}
+	// The probe starts from the login's base PATH, never setup's search path:
+	// a folder only setup searches must not come back as the login's (J218).
+	h.path = "/usr/bin:/bin:" + filepath.Join(dir, "setup-only")
+	write(`printf '\nagent-bus-login-path=%s\n' "$PATH"`)
+	if got, err := h.zshLoginPath(); err != nil || got != loginBasePath {
+		t.Fatalf("login PATH %q %v, want the base %q without setup's search folders", got, err, loginBasePath)
+	}
+	if _, err := os.Stat("/bin/zsh"); err == nil {
+		h.zsh = "/bin/zsh"
+		got, err := h.zshLoginPath()
+		if err != nil || strings.Contains(got, "setup-only") {
+			t.Fatalf("real zsh login PATH %q %v holds setup's search folder", got, err)
+		}
+		h.zsh = zsh
+	}
 	write("exec /bin/sleep 30")
 	start := time.Now()
 	if _, err := h.zshLoginPath(); err == nil {
