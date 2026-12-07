@@ -41,13 +41,13 @@ Owner-moved from R1 on 2026-10-30; task IDs and acceptance are preserved.
   - Acceptance: The [backup contract](backups.md#backing-it-up) is settled, invoked as the runner's `backup` verb. Implementation must restore an archive with the intended user's key and refuse an unrelated key. Replace encryption with plaintext output and the format/decryption check must fail; encrypt to the wrong recipient and the intended-user restore must fail. Confirm backup creation works with only the public key available.
   - Mutant: Replace encryption with plaintext output and the format/decryption check must fail; encrypt to the wrong recipient and the intended-user restore must fail.
 
-## R1.1.1 Ask AI panel on macOS
+## Post-1.1 Ask AI panel on macOS
 
 - ✅ MACP1 [The Ask AI Web Face panel on macOS](macos.md#macp1-web-panel). The owner used it on his Mac on 2026-12-05, before 1.0.67. W2B saw the Ask AI button and gear on 1.0.67. [Done](DONE.md#mac-ask-ai-panel) · [Recorded coverage and remaining checks](macos.md#slices-and-acceptance).
 
-## R1.1.1 Batch AI operations
+## Post-1.1 Batch AI operations
 
-Postponed to R1.1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)).
+Postponed to post-1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)).
 
 - ☐ BAT1 Batch AI operations: [plan](batch.md#batch-ai-operations), owner 2026-12-02; waits on [Q427–Q431](QUESTIONS.md#batch-ai-operations).
   - Acceptance, against a fixture provider with no paid call:

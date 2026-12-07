@@ -8,7 +8,7 @@ Only unresolved choices, in [agent markup](http://localhost:7777/mdhouse/doc/age
 
 ## Batch AI operations
 
-Postponed to [R1.1.1](README.md#r111), after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)). These choices for [BAT1](TODO.md#r111-batch-ai-operations) and its [plan](batch.md#batch-ai-operations) wait until then.
+Postponed to [post-1.1](README.md#post-11), after the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)). These choices for [BAT1](TODO.md#post-11-batch-ai-operations) and its [plan](batch.md#batch-ai-operations) wait until then.
 
 <a id="Q427"></a>
 

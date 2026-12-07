@@ -320,8 +320,8 @@ separately. A per-session question audit comes with durable jobs.
 History: T-78 [superseded](resolved.md#ask-ai-on-the-persons-own-cli) this design. Ask AI runs the person's own launcher, and slice 5 removed this start and its files.
 
 S5 ships the CLI under the [macOS confinement decision](#session-confinement).
-The macOS panel is [MACP1](TODO.md#r111-ask-ai-panel-on-macos), the main goal
-for [R1.1.1](README.md#r111).
+The macOS panel is [MACP1](TODO.md#post-11-ask-ai-panel-on-macos), the main goal
+for [post-1.1](README.md#post-11).
 
 S5 targets a Mac running its own daemon from the reduced setup. That gives a
 launchd daemon as `_agentbusd`, the shared `bus.sock` with a token, and a

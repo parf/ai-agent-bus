@@ -47,7 +47,7 @@ The linked rules are in [decisions](DECISIONS.md#recorded-decisions).
   >
   > 💬 remove warning
   >
-  > 💬👾 Owner via #ab-lead1, 2026-12-03 12:20: S5 ships the CLI only, with no unconfined warning. The macOS panel becomes MACP1, the main goal for [R1.1.1](README.md#r111).
+  > 💬👾 Owner via #ab-lead1, 2026-12-03 12:20: S5 ships the CLI only, with no unconfined warning. The macOS panel becomes MACP1, the main goal for [R1.1.1](README.md#post-11).
 
 ### Desktop and headless setup
 

@@ -11,12 +11,12 @@
 7. The [admin MCP](admin-mcp.md#admin-mcp): a person's AI client administers the bus by URL, with that person's rights (T-75).
 8. [User install on macOS](user-install/README.md#user-install): from a release into the home folder, no `sudo` at any step (T-89).
 
-## R1.1.1
+## Post-1.1
 
-After the R1.1 release ([RD208](DECISIONS.md#recorded-decisions)):
+R1.1 is published as 1.1.1; the `v1.1.0` tag has no release ([RD243](DECISIONS.md#recorded-decisions)). This scope follows it, with no version number yet ([RD208](DECISIONS.md#recorded-decisions)):
 
 1. Main goal: the Ask AI panel on macOS, in the Web Face, after the CLI-only [S5](ai-setup.md#s5-macos-session) of R1.1 (owner, 2026-12-03).
-2. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#r111-batch-ai-operations)).
+2. [Batch AI operations](batch.md#batch-ai-operations): one prompt over many items and bulk RAG indexing through provider batch APIs ([BAT1](TODO.md#post-11-batch-ai-operations)).
 
 ## Planning
 

@@ -142,7 +142,7 @@ Setup is a ⚠️ area: two readers, and a mutant for every row below.
 
 A fresh fixed-release Mac install should let a mapped person sign in to a local
 Web Face, select **Start**, and get an Ask AI answer from their own desktop
-runner. This is the R1.1.1 follow-on to [S5's CLI-only decision](resolved.md#Q435).
+runner. This is the post-1.1 follow-on to [S5's CLI-only decision](resolved.md#Q435).
 
 **Done.** The owner used the panel on his Mac on 2026-12-05, before 1.0.67. W2B saw the Ask AI button and gear on 1.0.67. [Done](DONE.md#mac-ask-ai-panel).
 
