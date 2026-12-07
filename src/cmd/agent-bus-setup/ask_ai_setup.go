@@ -77,8 +77,14 @@ func askAIAccountStatusAt(socket string, statusAt func(string) ([]byte, error)) 
 
 // runAskAIProbe uses the same clean, non-root environment as the T-74 checks.
 func (h setupInstallHost) runAskAIProbe(program string, args ...string) ([]byte, error) {
+	return h.runBoundedProbe(10*time.Second, program, args...)
+}
+
+// runBoundedProbe runs a read-only probe as the installing login and kills it
+// after timeout, so a login file that never exits cannot hang setup.
+func (h setupInstallHost) runBoundedProbe(timeout time.Duration, program string, args ...string) ([]byte, error) {
 	name, argv := h.installerCommand(program, args...)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, argv...)
 	cmd.Dir = h.home

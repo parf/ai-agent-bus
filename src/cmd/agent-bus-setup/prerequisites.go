@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
 )
@@ -66,15 +67,17 @@ func newSetupInstallHost(euid int, lookup func(string) (*user.User, error), inst
 		cmd.Dir = host.home
 		return cmd.CombinedOutput()
 	}
+	host.zsh, host.loginPathTimeout = "/bin/zsh", 10*time.Second
 	host.loginPath = host.zshLoginPath
 	return host, nil
 }
 
 // zshLoginPath asks the login's zsh, as a login and interactive shell, for its
-// PATH; a marker line keeps rc-file output out of the answer.
+// PATH; a marker line keeps rc-file output out of the answer. An rc file that
+// never exits is killed after loginPathTimeout.
 func (h setupInstallHost) zshLoginPath() (string, error) {
 	const marker = "agent-bus-login-path="
-	out, err := h.asInstaller("/bin/zsh", "-lic", `printf '\n%s%s\n' "$1" "$PATH"`, "zsh", marker)
+	out, err := h.runBoundedProbe(h.loginPathTimeout, h.zsh, "-lic", `printf '\n%s%s\n' "$1" "$PATH"`, "zsh", marker)
 	if err != nil {
 		return "", prerequisiteCommandError("zsh PATH", out, err)
 	}
@@ -95,6 +98,9 @@ type setupInstallHost struct {
 	exec                  func(name string, args ...string) ([]byte, error)
 	// loginPath is the PATH the login's own zsh gets, rc files included.
 	loginPath func() (string, error)
+	// zsh and loginPathTimeout bound that probe: /bin/zsh, 10 s.
+	zsh              string
+	loginPathTimeout time.Duration
 }
 
 func (h setupInstallHost) installerCommand(program string, args ...string) (string, []string) {
@@ -246,7 +252,7 @@ func (h setupInstallHost) reportFoundMDHouse() {
 	dir := filepath.Dir(found)
 	path, err := h.loginPath()
 	if err != nil {
-		fmt.Fprintf(h.warnings, "warning: couldn't read %s's PATH (%v); if mdhouse is not found, run %s\n", h.login, err, found)
+		fmt.Fprintf(h.stdout, "could not read %s's PATH (%v); if `mdhouse` isn't found, run %s\n", h.login, err, found)
 		return
 	}
 	for _, entry := range filepath.SplitList(path) {

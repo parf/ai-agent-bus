@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type setupPrereqFixture struct {
@@ -319,14 +320,16 @@ func TestMacSetupSaysWhereItFoundMDHouse(t *testing.T) {
 		name      string
 		installed bool
 		onPath    bool
+		unread    bool
 		wantOut   string
 		wantWarn  string
 		wantCalls string
 	}{
-		{"found on PATH", true, true, "mdhouse is at BIN/mdhouse", "", "mdhouse --help\n"},
-		{"found off PATH", true, false, "mdhouse is at BIN/mdhouse",
+		{"found on PATH", true, true, false, "mdhouse is at BIN/mdhouse", "", "mdhouse --help\n"},
+		{"PATH unreadable", true, false, true, "could not read installer's PATH (timed out); if `mdhouse` isn't found, run BIN/mdhouse", "", "mdhouse --help\n"},
+		{"found off PATH", true, false, false, "mdhouse is at BIN/mdhouse",
 			`warning: BIN is not on installer's PATH, so ` + "`mdhouse`" + ` alone is not found; add to ~/.zshrc: export PATH="BIN:$PATH" (or run BIN/mdhouse)`, "mdhouse --help\n"},
-		{"missing", false, false, "mdhouse is installed at", "", "npm prefix --global\nnpm install --global mdhouse\nmdhouse --help\n"},
+		{"missing", false, false, false, "mdhouse is installed at", "", "npm prefix --global\nnpm install --global mdhouse\nmdhouse --help\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSetupPrereqFixture(t)
@@ -347,6 +350,9 @@ func TestMacSetupSaysWhereItFoundMDHouse(t *testing.T) {
 			if !tc.onPath {
 				f.host.loginPath = func() (string, error) { return "/usr/bin:/bin", nil }
 			}
+			if tc.unread {
+				f.host.loginPath = func() (string, error) { return "", errors.New("timed out") }
+			}
 			if err := f.host.prepareMacDesktop(); err != nil {
 				t.Fatal(err)
 			}
@@ -361,6 +367,31 @@ func TestMacSetupSaysWhereItFoundMDHouse(t *testing.T) {
 				t.Fatalf("commands %q, want %q", got, tc.wantCalls)
 			}
 		})
+	}
+}
+
+// J218: the login's zsh PATH comes from its rc files; one that never exits is
+// killed after loginPathTimeout, and its noise is not taken for the PATH.
+func TestZshLoginPathProbeIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	zsh := filepath.Join(dir, "zsh")
+	h := setupInstallHost{login: "installer", home: dir, loginUID: "1001", path: "/usr/bin:/bin", zsh: zsh, loginPathTimeout: 300 * time.Millisecond}
+	write := func(body string) {
+		if err := os.WriteFile(zsh, []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`echo rc-noise; printf '\nagent-bus-login-path=/a:/b\n'`)
+	if got, err := h.zshLoginPath(); err != nil || got != "/a:/b" {
+		t.Fatalf("login PATH %q %v, want /a:/b", got, err)
+	}
+	write("exec /bin/sleep 30")
+	start := time.Now()
+	if _, err := h.zshLoginPath(); err == nil {
+		t.Fatal("a probe that never exits returned a PATH")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the probe ran %v; it must stop at its timeout", took)
 	}
 }
 
