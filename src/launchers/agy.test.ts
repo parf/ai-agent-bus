@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { Agy, AGY_MAX_ARG_BYTES, AgyError, agyTransientDelivery, validateAgyBinding } from "../mcp/agy.ts";
+import { Agy, AGY_BOOTSTRAP_HOLD_MS, AGY_MAX_ARG_BYTES, AgyError, agyTransientDelivery, validateAgyBinding } from "../mcp/agy.ts";
 import {
   AGY_MCP_ALLOW,
   agyBootstrapPrompt,
@@ -35,6 +35,96 @@ const makeTemp = () => {
 
 afterEach(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+// A fake clock and run state for the bootstrap hold: sleep advances the clock, and the state follows a script.
+function holdRig(states: (string | Error)[]) {
+  let t = 0;
+  const sleeps: number[] = [], warnings: string[] = [], sent: string[] = [];
+  let polls = 0;
+  const agy = new Agy(["agy"], () => {}, {}, async (_b, args) => {
+    sent.push(args[args.length - 1]!);
+    return { status: 0, stderr: "" };
+  }, undefined, {
+    runState: async () => {
+      const s = states[Math.min(polls++, states.length - 1)]!;
+      if (s instanceof Error) throw s;
+      return s;
+    },
+    warn: (s) => warnings.push(s),
+    sleep: async (ms) => { sleeps.push(ms); t += ms; await Promise.resolve(); },
+    now: () => t,
+  });
+  agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+  return { agy, sleeps, warnings, sent, polls: () => polls };
+}
+
+describe("agy bootstrap hold (T-114: the first turn has no bus tools)", () => {
+  test("pushes that arrive during the bootstrap turn wait for idle, then go in order, each once", async () => {
+    const r = holdRig(["RUN_STATE_RUNNING", "RUN_STATE_RUNNING", "RUN_STATE_RUNNING", "RUN_STATE_IDLE"]);
+    await Promise.all([r.agy.deliver("m1", "1"), r.agy.deliver("m2", "2"), r.agy.deliver("m3", "3")]);
+    expect(r.sent).toEqual(["m1", "m2", "m3"]);
+    expect(r.sleeps).toEqual([500, 1000, 2000]);
+    expect(r.polls()).toBe(4);
+    expect(r.warnings).toEqual([]);
+    // Once idle, later pushes go straight through: no more polls, even while a later turn runs.
+    await r.agy.deliver("m4", "4");
+    expect(r.sent).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(r.polls()).toBe(4);
+  });
+
+  test("the cap delivers held pushes once each, with one warning", async () => {
+    const r = holdRig(["RUN_STATE_RUNNING"]);
+    await Promise.all([r.agy.deliver("m1", "1"), r.agy.deliver("m2", "2")]);
+    expect(r.sent).toEqual(["m1", "m2"]);
+    expect(r.sleeps.reduce((a, b) => a + b, 0)).toBe(AGY_BOOTSTRAP_HOLD_MS);
+    expect(Math.max(...r.sleeps)).toBe(2000);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain("still running after 60s");
+    await r.agy.deliver("m3", "3");
+    expect(r.sent).toEqual(["m1", "m2", "m3"]);
+    expect(r.warnings).toHaveLength(1);
+  });
+
+  test("a failed state read warns once and delivers rather than holding", async () => {
+    const r = holdRig([new Error("connection refused")]);
+    await r.agy.deliver("m1", "1");
+    await r.agy.deliver("m2", "2");
+    expect(r.sent).toEqual(["m1", "m2"]);
+    expect(r.polls()).toBe(1);
+    expect(r.sleeps).toEqual([]);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain("connection refused");
+  });
+
+  test("stop ends the hold at once, without delivering or leaving a timer", async () => {
+    const sent: string[] = [];
+    const agy = new Agy(["agy"], () => {}, {}, async (_b, args) => { sent.push(args[args.length - 1]!); return { status: 0, stderr: "" }; },
+      undefined, { runState: async () => "RUN_STATE_RUNNING", warn: () => {} });
+    agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    const started = Date.now();
+    const held = agy.deliver("m1", "1").then(() => "delivered", (e) => e);
+    await Bun.sleep(20);
+    agy.stop();
+    const err = await held;
+    expect(err).toBeInstanceOf(AgyError);
+    expect(agyTransientDelivery(err)).toBe(true);
+    expect(sent).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  test("a new conversation's bootstrap turn is held again; the open one is not", async () => {
+    const r = holdRig(["RUN_STATE_IDLE", "RUN_STATE_RUNNING", "RUN_STATE_IDLE"]);
+    await r.agy.deliver("m1", "1");
+    expect(r.polls()).toBe(1);
+    r.agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    await r.agy.deliver("m2", "2");
+    expect(r.polls()).toBe(1);
+    r.agy.bind({ conversationId: "22222222-2222-3333-4444-555555555555", lsAddress: "localhost:45779", csrfToken: "secret" });
+    await r.agy.deliver("m3", "3");
+    expect(r.polls()).toBe(3);
+    expect(r.sent).toEqual(["m1", "m2", "m3"]);
+  });
 });
 
 describe("validateAgyBinding", () => {

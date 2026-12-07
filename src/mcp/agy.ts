@@ -9,6 +9,10 @@
 // - deliver() pushes bus envelopes via `agy agentapi send-message` (agent
 //   message, never --as-user), waking an idle session or queuing when busy;
 // - title() and rename() call ConversationService over Connect HTTP+JSON.
+// agy gives plugin MCP tools only from a conversation's second turn, so the
+// bootstrap turn that runs the bind script has no bus tools. deliver() holds a
+// push that arrives before that turn goes idle and sends it afterwards, as a
+// turn of its own that has them (T-114).
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -28,6 +32,29 @@ export const AGY_MAX_ARG_BYTES = 100 * 1024;
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const LOOPBACK = /^(?:localhost|127\.0\.0\.1):(\d{1,5})$/;
+// The longest a push waits for the bootstrap turn, and the polls between.
+export const AGY_BOOTSTRAP_HOLD_MS = 60_000;
+export const AGY_BOOTSTRAP_POLL_MS = [500, 1000, 2000];
+const BUSY = new Set(["RUN_STATE_RUNNING", "RUN_STATE_CANCELLING"]);
+
+export type AgyHoldOptions = {
+  /** The bound conversation's run state; default: ConversationService GetConversation. */
+  runState?: () => Promise<string | undefined>;
+  /** Shown in the terminal when the hold ends without seeing the turn go idle. */
+  warn?: (s: string) => void;
+  holdMs?: number;
+  pollMs?: number[];
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  now?: () => number;
+};
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((r) => {
+    if (signal.aborted) return r();
+    const t = setTimeout(r, ms);
+    signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
+  });
+}
 // Errors known to happen before the Language Server accepted the message.
 const PRE_ACCEPT_TRANSIENT = /\b(?:Error while dialing|connection refused|ECONNREFUSED)\b/i;
 
@@ -123,7 +150,12 @@ export class Agy {
   readonly #baseEnv: NodeJS.ProcessEnv;
   readonly #exec: AgyExec;
   readonly #spillDir?: string;
+  readonly #hold: AgyHoldOptions;
   #bound?: AgyBinding;
+  // The conversation whose bootstrap turn has gone idle, and the wait for it.
+  #open?: string;
+  #waiting?: { conversationId: string; done: Promise<void> };
+  #abort = new AbortController();
 
   constructor(
     binary: string[],
@@ -131,7 +163,9 @@ export class Agy {
     baseEnv: NodeJS.ProcessEnv = process.env,
     exec: AgyExec = defaultExec,
     spillDir?: string,
+    hold: AgyHoldOptions = {},
   ) {
+    this.#hold = hold;
     this.#binary = binary;
     this.#log = log;
     this.#baseEnv = baseEnv;
@@ -155,6 +189,59 @@ export class Agy {
 
   stop(): void {
     this.#bound = undefined;
+    this.#abort.abort();
+  }
+
+  /** The bound conversation's run state, such as RUN_STATE_RUNNING or RUN_STATE_IDLE. */
+  async runState(timeoutMs = 3000): Promise<string | undefined> {
+    const conv = await this.#rpc<{ state?: { runState?: string } }>("GetConversation", {
+      conversationId: this.#bound?.conversationId,
+    }, timeoutMs);
+    return conv?.state?.runState;
+  }
+
+  // Resolves once the bound conversation's bootstrap turn is idle. Only a push that arrives before then waits;
+  // after it, the conversation stays open and every push goes straight through. The wait ends early, with one
+  // warning, when the state cannot be read or the hold cap passes; it ends at once when the session stops.
+  #ready(conversationId: string): Promise<void> {
+    if (this.#open === conversationId) return Promise.resolve();
+    if (this.#waiting?.conversationId === conversationId) return this.#waiting.done;
+    const done = this.#waitIdle(conversationId).finally(() => {
+      if (this.#waiting?.conversationId === conversationId) this.#waiting = undefined;
+    });
+    this.#waiting = { conversationId, done };
+    return done;
+  }
+
+  async #waitIdle(conversationId: string): Promise<void> {
+    const o = this.#hold;
+    const state = o.runState ?? (() => this.runState());
+    const warn = o.warn ?? ((s: string) => this.#log(s));
+    const sleep = o.sleep ?? abortableSleep;
+    const now = o.now ?? Date.now;
+    const holdMs = o.holdMs ?? AGY_BOOTSTRAP_HOLD_MS;
+    const polls = o.pollMs ?? AGY_BOOTSTRAP_POLL_MS;
+    const signal = this.#abort.signal;
+    const deadline = now() + holdMs;
+    for (let i = 0; ; i++) {
+      if (signal.aborted) throw new AgyError(0, "agy: the session is stopping", true);
+      let run: string | undefined;
+      try {
+        run = await state();
+      } catch (err) {
+        warn(`agy: cannot read whether the first turn is still running (${err instanceof Error ? err.message : err}); delivering bus messages now`);
+        break;
+      }
+      if (!run || !BUSY.has(run)) break;
+      const left = deadline - now();
+      if (left <= 0) {
+        warn(`agy: the first turn is still running after ${Math.round(holdMs / 1000)}s; delivering bus messages now, and the session may have no bus tools until its next turn`);
+        break;
+      }
+      await sleep(Math.min(polls[Math.min(i, polls.length - 1)]!, left), signal);
+    }
+    if (signal.aborted) throw new AgyError(0, "agy: the session is stopping", true);
+    if (this.#bound?.conversationId === conversationId) this.#open = conversationId;
   }
 
   #preparePayload(text: string, id: string): string {
@@ -179,6 +266,7 @@ export class Agy {
   async deliver(text: string, id: string, title = "agent-bus message", timeoutMs = 15_000): Promise<void> {
     const b = this.#bound;
     if (!b) throw new AgyError(0, "agy: no session bound yet", true);
+    await this.#ready(b.conversationId);
     const payload = this.#preparePayload(text, id);
     const env: NodeJS.ProcessEnv = {
       ...this.#baseEnv,

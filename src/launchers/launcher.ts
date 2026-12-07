@@ -480,7 +480,7 @@ ${COPYRIGHT}`);
     });
     runtimeArgs = built.runtimeArgs;
     resumedArgs = () => ["--dangerously-skip-permissions", ...(agy?.session ? ["--conversation", agy.session] : []), ...built.restartBase, "-i", agyBootstrapPrompt(plugin.bindScript)];
-    agy = new Agy(binary, adapterLog, cleanEnv, undefined, runDir);
+    agy = new Agy(binary, adapterLog, cleanEnv, undefined, runDir, { warn });
   } else {
     if (has("--remote", "--remote-auth-token-env", "--worktree")) throw new Error("the launcher owns its App Server, authentication and working directory; remote/worktree mode is not supported");
     // CLI permission/config flags must configure the server, not its remote TUI.
