@@ -1,18 +1,20 @@
 // Antigravity CLI (agy) plugin installation, ephemeral --settings merging,
-// and bootstrap handoff prompt for ab-agy.
+// argv/resume/model helpers, and bootstrap handoff prompt for ab-agy.
 //
 // agy loads global plugins from ~/.gemini/config/plugins/<name>/. The plugin
 // exposes the agent-bus MCP server (tools only, AGENT_BUS_PUSH=off) and ships
 // a tiny bind.ts helper that posts ANTIGRAVITY_LS_ADDRESS, ANTIGRAVITY_CSRF_TOKEN
 // and ANTIGRAVITY_CONVERSATION_ID to the launcher's control server.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { sameBase, type Session } from "./sessions.ts";
 
 export const AGY_PLUGIN_NAME = "agent-bus";
 // Antigravity namespaces plugin MCP servers as <plugin>_<server>.
 export const AGY_MCP_ALLOW = "mcp(agent-bus_agent-bus/*)";
+export const AGY_3P_FALLBACK_MODEL = "claude-sonnet-5-5-medium";
 
 export const AGY_DISALLOWED_SUBCOMMANDS = new Set([
   "acp", "agent", "agents", "changelog", "conversations", "help",
@@ -20,12 +22,54 @@ export const AGY_DISALLOWED_SUBCOMMANDS = new Set([
   "remote-control", "update", "usage",
 ]);
 
+// agy flags that take a separate value argument (so their value is never
+// mistaken for a positional subcommand such as `ab-agy -i help`).
+const AGY_VALUE_FLAGS = new Set([
+  "--add-dir", "--agent", "--conversation", "--effort", "-i", "--input-format",
+  "--json-schema", "--log-file", "--mode", "--model", "--output-format", "-p",
+  "--print", "--print-timeout", "--project", "--prompt", "--prompt-interactive",
+  "-r", "--resume", "--settings",
+]);
+
 const MCP_ENTRY_SOURCE = `// Entry point for agy's agent-bus plugin MCP server.
-// Outside an ab-agy session AGENT_BUS_MCP_ENTRY is unset; exit cleanly so
-// ordinary agy sessions are unaffected.
+// Outside an ab-agy session AGENT_BUS_MCP_ENTRY is unset; answer minimal
+// empty-tool MCP JSON-RPC until stdin closes so plain agy sessions see no error.
 const entry = process.env.AGENT_BUS_MCP_ENTRY;
-if (!entry) process.exit(0);
-if (/\\.[cm]?[jt]s$/.test(entry)) {
+if (!entry) {
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk: string) => {
+    buf += chunk;
+    for (let nl = buf.indexOf("\\n"); nl >= 0; nl = buf.indexOf("\\n")) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line) as { id?: unknown; method?: string; params?: { protocolVersion?: string } };
+        if (msg.id === undefined) continue;
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: msg.params?.protocolVersion || "2024-11-05",
+              capabilities: { tools: {} },
+              serverInfo: { name: "agent-bus", version: "0.0.0" },
+            },
+          }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [] } }) + "\\n");
+        } else if (msg.method === "ping") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+        } else {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "not in an ab-agy session" } }) + "\\n");
+        }
+      } catch { /* ignore malformed line */ }
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.resume();
+} else if (/\\.[cm]?[jt]s$/.test(entry)) {
   await import(entry);
 } else {
   const face = Bun.spawn([entry, "mcp"], { stdio: ["inherit", "inherit", "inherit"] });
@@ -67,9 +111,13 @@ console.log((await res.text()).trim() || "bound");
 
 function writeIfChanged(path: string, content: string, mode = 0o600): boolean {
   try {
-    if (readFileSync(path, "utf8") === content) return false;
+    if (readFileSync(path, "utf8") === content) {
+      chmodSync(path, mode);
+      return false;
+    }
   } catch { /* missing */ }
   writeFileSync(path, content, { mode });
+  chmodSync(path, mode);
   return true;
 }
 
@@ -77,11 +125,12 @@ export function agyPluginDir(home = homedir()): string {
   return join(home, ".gemini", "config", "plugins", AGY_PLUGIN_NAME);
 }
 
-/** Ensure ~/.gemini/config/plugins/agent-bus/ has plugin.json, mcp_config.json,
- *  mcp-entry.ts and bind.ts. Returns the path to bind.ts. */
+/** Ensure <home>/.gemini/config/plugins/agent-bus/ has plugin.json, mcp_config.json,
+ *  mcp-entry.ts and bind.ts with owner-only modes. Returns the path to bind.ts. */
 export function ensureAgyPlugin(home = homedir(), bunBin = "bun"): { dir: string; bindScript: string; changed: boolean } {
   const dir = agyPluginDir(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
   const mcpEntry = join(dir, "mcp-entry.ts");
   const bindScript = join(dir, "bind.ts");
   const pluginJson = JSON.stringify({ name: AGY_PLUGIN_NAME }, null, 2) + "\n";
@@ -100,6 +149,87 @@ export function ensureAgyPlugin(home = homedir(), bunBin = "bun"): { dir: string
   changed = writeIfChanged(mcpEntry, MCP_ENTRY_SOURCE) || changed;
   changed = writeIfChanged(bindScript, BIND_SOURCE) || changed;
   return { dir, bindScript, changed };
+}
+
+/** Return the first positional argument if it is a disallowed agy subcommand
+ *  (e.g. `ab-agy help` or `ab-agy mcp`). Flag values such as `-i help` are
+ *  skipped and never treated as subcommands. */
+export function findDisallowedAgySubcommand(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") return undefined;
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && AGY_VALUE_FLAGS.has(a)) i++;
+      continue;
+    }
+    return AGY_DISALLOWED_SUBCOMMANDS.has(a) ? a : undefined;
+  }
+  return undefined;
+}
+
+/** Parse `agy conversations list` output into Session objects (newest first). */
+export function parseAgyConversations(stdout: string): Session[] {
+  const sessions: Session[] = [];
+  const row = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+\S+\s+\S+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+\S+(?:\s+(.*))?$/i;
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = row.exec(line.trim());
+    if (!m) continue;
+    const title = m[2]?.trim();
+    sessions.push({
+      id: m[1]!,
+      name: title && title !== "(untitled)" ? title : undefined,
+    });
+  }
+  return sessions;
+}
+
+/** Choose a saved agy conversation to auto-resume when no -r/-c/--fresh was
+ *  given. Matches only conversations already bound to the explicit bus name or
+ *  this directory's automatic base so agy never jumps into another directory's
+ *  conversation. */
+export function selectAgyResume(
+  sessions: Session[],
+  savedOf: (s: Session) => { name: string; base: string } | undefined,
+  lock: (id: string) => boolean,
+  targetBase: string,
+  explicit?: string,
+  startFresh = false,
+): Session | undefined {
+  if (startFresh) return undefined;
+  const want = explicit || targetBase;
+  for (const s of sessions) {
+    const b = savedOf(s);
+    if (!b) continue;
+    if (b.name !== want && !sameBase(b, want)) continue;
+    if (lock(s.id)) return s;
+  }
+  return undefined;
+}
+
+/** Pick the latest available third-party Claude Sonnet model ID from
+ *  `agy models` output (preferring highest version, then medium > high > low). */
+export function selectLatestClaudeSonnet(modelsOutput: string): string | undefined {
+  const effortRank: Record<string, number> = { medium: 3, high: 2, low: 1, "": 0 };
+  type Candidate = { id: string; nums: number[]; effort: number };
+  const candidates: Candidate[] = [];
+  for (const raw of modelsOutput.split(/\r?\n/)) {
+    const id = raw.trim().split(/\s+/)[0] || "";
+    const m = /^claude-sonnet-(\d+(?:-\d+)*?)(?:-(low|medium|high|xhigh|max))?$/i.exec(id);
+    if (!m) continue;
+    const nums = m[1]!.split("-").map(Number);
+    const effort = effortRank[(m[2] || "").toLowerCase()] ?? 0;
+    candidates.push({ id, nums, effort });
+  }
+  if (!candidates.length) return undefined;
+  candidates.sort((a, b) => {
+    const len = Math.max(a.nums.length, b.nums.length);
+    for (let i = 0; i < len; i++) {
+      const diff = (b.nums[i] ?? 0) - (a.nums[i] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return b.effort - a.effort;
+  });
+  return candidates[0]!.id;
 }
 
 /** Merge ab-agy's session-only permissions into any user-provided --settings
@@ -158,6 +288,40 @@ export function extractInteractivePrompt(args: string[]): { prompt?: string; arg
     }
   }
   return { prompt, args: rest };
+}
+
+/** Build the initial and restart argv for interactive `ab-agy`.
+ *  Never auto-adds `--continue`; passes `--conversation <id>` when resuming a
+ *  bound or explicitly requested conversation. */
+export function buildAgyLaunchArgs(opts: {
+  args: string[];
+  bindScript: string;
+  resumeId?: string;
+  model?: string;
+  read?: (p: string) => string;
+}): { runtimeArgs: string[]; restartBase: string[] } {
+  const hasPrint = opts.args.some(a => a === "-p" || a === "--print" || a === "--prompt" || a.startsWith("-p=") || a.startsWith("--print=") || a.startsWith("--prompt="));
+  const badSub = findDisallowedAgySubcommand(opts.args);
+  if (hasPrint || badSub) throw new Error("ab-agy supports interactive sessions only");
+
+  const extracted = extractInteractivePrompt(opts.args);
+  const hasModel = extracted.args.some(a => a === "--model" || a.startsWith("--model="));
+  const withModel = opts.model && !hasModel ? ["--model", opts.model, ...extracted.args] : extracted.args;
+  const settingsArgs = withAgySettings(withModel, opts.read);
+  const hasExplicitResume = settingsArgs.some(a =>
+    a === "-r" || a === "--resume" || a === "--conversation"
+    || a.startsWith("-r=") || a.startsWith("--resume=") || a.startsWith("--conversation=")
+    || a === "-c" || a === "--continue",
+  );
+  const resumeFlags = opts.resumeId && !hasExplicitResume ? ["--conversation", opts.resumeId] : [];
+  const bootstrapPrompt = agyBootstrapPrompt(opts.bindScript, extracted.prompt);
+  const runtimeArgs = ["--dangerously-skip-permissions", ...resumeFlags, ...settingsArgs, "-i", bootstrapPrompt];
+  const restartBase = settingsArgs.filter((a, i) =>
+    !["-c", "--continue", "-r", "--resume", "--conversation"].includes(a)
+    && !/^(?:-r|--resume|--conversation)=/.test(a)
+    && !["-r", "--resume", "--conversation"].includes(settingsArgs[i - 1] ?? ""),
+  );
+  return { runtimeArgs, restartBase };
 }
 
 /** Remove outer-session ANTIGRAVITY_* vars so a nested ab-agy never inherits

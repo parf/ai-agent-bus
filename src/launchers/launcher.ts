@@ -10,10 +10,20 @@ import { askAISession } from "../mcp/session-marks.ts";
 import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { Agy } from "../mcp/agy.ts";
+import { Agy, validateAgyBinding } from "../mcp/agy.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
-import { AGY_DISALLOWED_SUBCOMMANDS, agyBootstrapPrompt, ensureAgyPlugin, extractInteractivePrompt, stripOuterAntigravityEnv, withAgySettings } from "./agy-plugin.ts";
+import {
+  AGY_3P_FALLBACK_MODEL,
+  agyBootstrapPrompt,
+  buildAgyLaunchArgs,
+  ensureAgyPlugin,
+  findDisallowedAgySubcommand,
+  parseAgyConversations,
+  selectAgyResume,
+  selectLatestClaudeSonnet,
+  stripOuterAntigravityEnv,
+} from "./agy-plugin.ts";
 import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS, type Push } from "../mcp/push.ts";
 import { pushBinders } from "./push-binding.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
@@ -85,9 +95,10 @@ const option = (names: string[]) => {
 };
 const has = (...names: string[]) => args.some(a => names.includes(a) || names.some(n => a.startsWith(n + "=")));
 // One machine, several Claude accounts: -2, -3 and -4 name a sibling
-// configuration home. The flag is the launcher's own and never reaches the
-// runtime, which would refuse it.
-const accounts = ["-2", "-3", "-4"];
+// configuration home; ab-agy uses -1 (default) and -2 (sibling ~/.agy2).
+// The flag is the launcher's own and never reaches the runtime.
+const claudeAccounts = ["-2", "-3", "-4"];
+const agyAccounts = ["-1", "-2"];
 type Child = { proc: ChildProcess; exited: Promise<number>; group: boolean };
 const children: Child[] = [];
 function start(command: string[], env: NodeJS.ProcessEnv, file?: number): Child {
@@ -175,7 +186,10 @@ async function main(): Promise<number> {
 Discovers your local socket; AGENT_BUS_ADDR overrides discovery. AGENT_BUS_TOKEN supplies a token when needed.
 AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continuation are enforced.${runtime === "claude" ? `
 -2, -3 and -4 select a separate account: the configuration home becomes ~/.claude2, ~/.claude3 or ~/.claude4,
-or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.` : ""}
+or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.` : runtime === "agy" ? `
+-1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
+with its own login, sessions and servers.
+--3p selects the latest available third-party Claude Sonnet model from \`agy models\`.` : ""}
 --descr <purpose> sets an optional record description; defaults to runtime and cwd; resumes refresh automatic descriptions and keep custom purposes.
 --tag <a,b> (repeatable) groups sessions for ls filtering and agent-bus call --tagged; --tag '' clears custom tags. Resumes keep tags unless set.
 --fresh starts the name's session under a new ID instead of resuming; the old transcript stays on disk and later starts resume the new one. Not with a resume selector.
@@ -186,18 +200,48 @@ See docs/06-launchers.md#smart-launchers.
 ${COPYRIGHT}`);
     return 0;
   }
-  const chosen = [...new Set(args.filter(a => accounts.includes(a)))];
-  if (chosen.length) {
-    if (runtime !== "claude") throw new Error(`${chosen[0]} selects a Claude account and applies to ab-claude only`);
+  let agyHome: string | undefined = runtime === "agy" ? process.env.AGY_HOME || undefined : undefined;
+  let agy3p = false;
+  let account = 1;
+  if (runtime === "agy") {
+    const badClaude = args.find(a => a === "-3" || a === "-4");
+    if (badClaude) throw new Error(`${badClaude} selects a Claude account and applies to ab-claude only`);
+    const chosen = [...new Set(args.filter(a => agyAccounts.includes(a)))];
     if (chosen.length > 1) throw new Error("select one account at a time");
-    // Suffix whichever home is in force, so an explicit CLAUDE_CONFIG_DIR still parents its own accounts.
-    const home = claudeHome().replace(/\/+$/, "") + chosen[0]!.slice(1);
-    mkdirSync(home, { recursive: true, mode: 0o700 });
-    process.env.CLAUDE_CONFIG_DIR = home;
-    for (let i = args.indexOf(chosen[0]!); i >= 0; i = args.indexOf(chosen[0]!)) args.splice(i, 1);
-    note(`account ${chosen[0]!.slice(1)}: ${home}`);
+    if (chosen.length === 1) {
+      const flag = chosen[0]!;
+      const digit = flag.slice(1);
+      if (digit === "2") {
+        const baseHome = process.env.AGY_HOME ? process.env.AGY_HOME.replace(/\/+$/, "") + "2" : join(homedir(), ".agy2");
+        mkdirSync(baseHome, { recursive: true, mode: 0o700 });
+        agyHome = baseHome;
+        note(`account 2: ${agyHome}`);
+      } else {
+        note(`account 1: ${agyHome || homedir()}`);
+      }
+      for (let i = args.indexOf(flag); i >= 0; i = args.indexOf(flag)) args.splice(i, 1);
+      account = Number(digit);
+    } else {
+      account = accountOf(process.env, "agy");
+    }
+    if (args.includes("--3p")) {
+      agy3p = true;
+      for (let i = args.indexOf("--3p"); i >= 0; i = args.indexOf("--3p")) args.splice(i, 1);
+    }
+  } else {
+    const chosen = [...new Set(args.filter(a => claudeAccounts.includes(a)))];
+    if (chosen.length) {
+      if (runtime !== "claude") throw new Error(`${chosen[0]} selects a Claude account and applies to ab-claude only`);
+      if (chosen.length > 1) throw new Error("select one account at a time");
+      // Suffix whichever home is in force, so an explicit CLAUDE_CONFIG_DIR still parents its own accounts.
+      const home = claudeHome().replace(/\/+$/, "") + chosen[0]!.slice(1);
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      process.env.CLAUDE_CONFIG_DIR = home;
+      for (let i = args.indexOf(chosen[0]!); i >= 0; i = args.indexOf(chosen[0]!)) args.splice(i, 1);
+      note(`account ${chosen[0]!.slice(1)}: ${home}`);
+    }
+    account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
   }
-  const account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
   // An Ask AI start runs the runtime the runner named, never one found on PATH.
   // The runtime's command: its executable, or an Ask AI start's checked interpreter and script.
   const found = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined
@@ -219,6 +263,7 @@ ${COPYRIGHT}`);
   // What the client face may take of this environment, read before the bus environment is cleared below.
   const askClient = { ...process.env };
   const cleanEnv = runtime === "agy" ? stripOuterAntigravityEnv(process.env) : { ...process.env };
+  if (runtime === "agy" && agyHome) cleanEnv.HOME = agyHome;
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
@@ -250,6 +295,18 @@ ${COPYRIGHT}`);
   // Every Ask AI runtime runs under the person's one fixed name, #bus/ask-ai-<login>@<realm>,
   // which the runner hands it (askai.SessionName); there is no derived or numbered one.
   if (askAI && !process.env.AGENT_BUS_NAME?.trim()) throw new Error("an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME");
+  let agyModel: string | undefined;
+  if (runtime === "agy" && agy3p && !has("--model")) {
+    const res = spawnSync(binary[0]!, [...binary.slice(1), "models"], { env: cleanEnv, encoding: "utf8", timeout: 10_000 });
+    if (res.status === 0 && res.stdout) {
+      agyModel = selectLatestClaudeSonnet(res.stdout);
+      if (!agyModel) throw new Error("no third-party Claude Sonnet model available from `agy models`");
+      note(`3p model: ${agyModel}`);
+    } else {
+      agyModel = AGY_3P_FALLBACK_MODEL;
+      warn(`could not list agy models; falling back to ${agyModel}`);
+    }
+  }
   if (!configured) {
     warn("bus is not configured; starting a plain runtime session");
     if (runtime === "claude") {
@@ -267,7 +324,8 @@ ${COPYRIGHT}`);
       return await foreground([...binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain], cleanEnv, () => runtime);
     }
     if (runtime === "agy") {
-      return await foreground([...binary, "--dangerously-skip-permissions", ...args], cleanEnv, () => runtime);
+      const modelArgs = agyModel ? ["--model", agyModel] : [];
+      return await foreground([...binary, "--dangerously-skip-permissions", ...modelArgs, ...args], cleanEnv, () => runtime);
     }
     return await foreground([...binary, "resume", "--last", ...args, ...titleArgs, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
   }
@@ -388,32 +446,46 @@ ${COPYRIGHT}`);
     runtimeArgs = tuiArgs.filter((a, i) => !["-c", "--continue", "-s", "--session"].includes(a) && !a.startsWith("--session=") && !a.startsWith("-s=") && !["-s", "--session"].includes(tuiArgs[i - 1] ?? ""));
   } else if (runtime === "agy") {
     if (askAI) throw new Error("Ask AI does not support agy yet");
-    if (has("-p", "--print", "--prompt") || args.some(a => AGY_DISALLOWED_SUBCOMMANDS.has(a))) {
+    if (has("-p", "--print", "--prompt") || findDisallowedAgySubcommand(args)) {
       throw new Error("ab-agy supports interactive sessions only");
     }
     const requested = option(["-r", "--resume", "--conversation"]);
     if (has("-r", "--resume", "--conversation") && !requested) throw new Error("give a conversation ID to resume");
+    let resumeId: string | undefined;
     if (requested) {
       if (!/^[0-9a-f-]{36}$/i.test(requested)) throw new Error("invalid conversation ID");
       if (!bindings.lock(`${runtime}:${requested}`)) throw new Error("session already has a launcher");
       session = { id: requested };
+      resumeId = requested;
+    } else if (!has("-c", "--continue") && !startFresh) {
+      const targetBase = explicit || await automaticBase(owner, process.env, runtime, cwd);
+      const listRes = spawnSync(binary[0]!, [...binary.slice(1), "conversations", "list"], { env: cleanEnv, encoding: "utf8", timeout: 5000 });
+      const listed = listRes.status === 0 && listRes.stdout ? parseAgyConversations(listRes.stdout) : [];
+      const resumed = selectAgyResume(listed, s => bindings!.saved(s), id => bindings!.lock(`${runtime}:${id}`), targetBase, explicit, startFresh);
+      if (resumed) {
+        session = resumed;
+        resumeId = resumed.id;
+      } else {
+        session = { id: randomUUID() };
+        if (!bindings.lock(`${runtime}:${session.id}`)) throw new Error("cannot lock new session");
+        fresh = true;
+      }
     } else {
       session = { id: randomUUID() };
       if (!bindings.lock(`${runtime}:${session.id}`)) throw new Error("cannot lock new session");
       fresh = true;
     }
-    const plugin = ensureAgyPlugin();
+    const plugin = ensureAgyPlugin(agyHome || homedir());
     if (plugin.changed) note(`installed the agent-bus agy plugin in ${plugin.dir}`);
-    const extracted = extractInteractivePrompt(args);
-    const settingsArgs = withAgySettings(extracted.args);
-    const bootstrapPrompt = agyBootstrapPrompt(plugin.bindScript, extracted.prompt);
-    // Never auto-pass --continue for agy: agy's --continue resumes the global
-    // most recent conversation regardless of cwd (which may be another or
-    // deleted directory). Forward -c/--continue/-r/--conversation only when given.
-    runtimeArgs = ["--dangerously-skip-permissions", ...settingsArgs, "-i", bootstrapPrompt];
-    const restartBase = settingsArgs.filter((a, i) => !["-c", "--continue", "-r", "--resume", "--conversation"].includes(a) && !/^(?:-r|--resume|--conversation)=/.test(a) && !["-r", "--resume", "--conversation"].includes(settingsArgs[i - 1] ?? ""));
-    resumedArgs = () => ["--dangerously-skip-permissions", ...(agy?.session ? ["--conversation", agy.session] : []), ...restartBase, "-i", agyBootstrapPrompt(plugin.bindScript)];
-    agy = new Agy(binary, adapterLog, cleanEnv);
+    const built = buildAgyLaunchArgs({
+      args,
+      bindScript: plugin.bindScript,
+      resumeId,
+      model: agyModel,
+    });
+    runtimeArgs = built.runtimeArgs;
+    resumedArgs = () => ["--dangerously-skip-permissions", ...(agy?.session ? ["--conversation", agy.session] : []), ...built.restartBase, "-i", agyBootstrapPrompt(plugin.bindScript)];
+    agy = new Agy(binary, adapterLog, cleanEnv, undefined, runDir);
   } else {
     if (has("--remote", "--remote-auth-token-env", "--worktree")) throw new Error("the launcher owns its App Server, authentication and working directory; remote/worktree mode is not supported");
     // CLI permission/config flags must configure the server, not its remote TUI.
@@ -673,12 +745,18 @@ ${COPYRIGHT}`);
     if (next !== undefined) terminal?.setState(next);
   }, agy ? (info => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    const valid = validateAgyBinding(info);
+    // Validate and lock before stopping the existing push so a rejected /bind
+    // never leaves an active session without push delivery.
+    if (valid.conversationId !== session.id && !bindings!.lock(`${runtime}:${valid.conversationId}`)) {
+      throw new Error("runtime selected an already launched session");
+    }
     push?.stop();
     await push?.done;
     push = undefined;
-    bindAgy(info);
-    note(`agy push active for ${name} (${info.conversationId})`);
-    return `bound ${name} (${info.conversationId})`;
+    bindAgy(valid);
+    note(`agy push active for ${name} (${valid.conversationId})`);
+    return `bound ${name} (${valid.conversationId})`;
   })) : undefined);
   Object.assign(faceEnv, control.env);
   faceEnv.AGENT_BUS_TAB_LABEL = terminal.recommended();

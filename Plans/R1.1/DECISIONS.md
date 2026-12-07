@@ -52,6 +52,8 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD238 `git-install.sh` refreshes the bundled pack packages in each person's user runner, as that person, with an opt-out (Q402) | [DRF1](TODO.md#deploy-refresh) | Owner, 2026-12-06 |
 | RD239 The MCP face stays on the current SDK and revisions until Claude and Codex support 2026-07-28 (Q425) | [K.37](../R1.2/TODO.md#mcp-latest-revision) | Owner, 2026-12-06 |
 | RD240 The T-76 server install: realm `agent-bus`, web face on loopback through SSH forwarding, no new inbound ports, mdhouse serves `$HOME/mdhouse` to anyone on localhost (Q444–Q448) | [T-76 answers](resolved.md#t-76-server-install) | Owner, 2026-12-06 |
+| RD244 `ab-agy` is the interactive launcher only; Web Face Ask AI for `agy` is deferred (Q473) | [AGY1](TODO.md#post-11-antigravity-cli-launcher), [Q473](resolved.md#Q473) | Owner, 2026-12-07 |
+| RD245 `ab-agy` binds live push via a one-line `-i` bootstrap prompt posting the Language Server handle to `/bind`, rather than a `SessionStart` hook | [Architecture](ab-agy.md#architecture) | Owner, 2026-12-07 (spike on `agy` `cli-1.5.25`) |
 
 ## Open
 

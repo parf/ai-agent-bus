@@ -421,3 +421,16 @@ T-83, owner 2026-12-03: rebuild the Ask AI chat the way mdhouse built its chat.
   > 💬 👤parf (2026-12-06 22:20, on the release plan) "yes - go"
   >
   > 💬👾 → R1.1 ships what DONE records, as 1.1.0; no new scope. Batch AI (BAT1) stays R1.1.1.
+
+### Antigravity CLI launcher
+
+<a id="Q473"></a>
+
+- ✅ Q473 `ab-agy` is the interactive launcher only; no Web Face Ask AI runtime for `agy` in this build
+  - Context: interactive `ab-agy` uses the TUI plus bootstrap `-i` + `/bind` handoff and `agentapi send-message`; Web Face Ask AI would instead need a headless bridge over `agy acp` or `--input-format stream-json` ([native primitives](ab-agy.md#native-agy-primitives))
+  - Settled by: the owner
+  - (x) Interactive `ab-agy` launcher first; defer Web Face Ask AI support for `agy` to a follow-up 🌟
+  - ( ) Ship both interactive `ab-agy` and Web Face Ask AI (`agy acp`) in one build ⭐
+  > 💡👾 Interactive launcher first: it proves the plugin, handoff and push delivery with no Web Face or runner changes, and Ask AI already supports Claude, Codex and OpenCode.
+  > 💬 Parf (2026-12-07): no Web Face Ask AI on `agy` in this build.
+  > 💬👾 Recorded in [RD244](DECISIONS.md#recorded-decisions).

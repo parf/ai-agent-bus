@@ -1,22 +1,28 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { Agy, AgyError, validateAgyBinding } from "../mcp/agy.ts";
+import { Agy, AGY_MAX_ARG_BYTES, AgyError, agyTransientDelivery, validateAgyBinding } from "../mcp/agy.ts";
 import {
   AGY_MCP_ALLOW,
   agyBootstrapPrompt,
+  buildAgyLaunchArgs,
   ensureAgyPlugin,
   extractInteractivePrompt,
+  findDisallowedAgySubcommand,
+  parseAgyConversations,
+  selectAgyResume,
+  selectLatestClaudeSonnet,
   stripOuterAntigravityEnv,
   withAgySettings,
 } from "./agy-plugin.ts";
 import { serveControl } from "./control.ts";
 import { pushBinders } from "./push-binding.ts";
-import { terminalTitle } from "./terminal.ts";
+import { accountOf, terminalTitle } from "./terminal.ts";
 import { runtimeTags } from "../mcp/bus.ts";
 
 const VALID_ID = "11111111-2222-3333-4444-555555555555";
+const OTHER_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const tempDirs: string[] = [];
 const makeTemp = () => {
   const d = mkdtempSync(join(tmpdir(), "ab-agy-test-"));
@@ -57,26 +63,85 @@ describe("validateAgyBinding", () => {
 });
 
 describe("Agy adapter", () => {
-  test("deliver invokes agy agentapi send-message without --as-user and with LS env", async () => {
+  test("deliver passes -- before recipient and body so leading dashes are never parsed as flags", async () => {
     const calls: { binary: string[]; args: string[]; env: NodeJS.ProcessEnv }[] = [];
     const agy = new Agy(["/usr/local/bin/agy"], () => {}, { PATH: "/usr/bin" }, async (binary, args, env) => {
       calls.push({ binary, args, env });
       return { status: 0, stderr: "" };
     });
     agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret-csrf" });
-    await agy.deliver("hello peer", "m-1", "Message from #alice@node");
+    await agy.deliver("--as-user --model=pro hello", "m-1", "Message from #alice@node");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.binary).toEqual(["/usr/local/bin/agy"]);
-    expect(calls[0]!.args).toEqual(["agentapi", "send-message", "--title=Message from #alice@node", VALID_ID, "hello peer"]);
-    expect(calls[0]!.args).not.toContain("--as-user");
+    expect(calls[0]!.args).toEqual([
+      "agentapi",
+      "send-message",
+      "--title=Message from #alice@node",
+      "--",
+      VALID_ID,
+      "--as-user --model=pro hello",
+    ]);
+    const sep = calls[0]!.args.indexOf("--");
+    expect(sep).toBeGreaterThan(0);
+    expect(calls[0]!.args.slice(0, sep)).not.toContain("--as-user");
     expect(calls[0]!.env.ANTIGRAVITY_LS_ADDRESS).toBe("localhost:45779");
     expect(calls[0]!.env.ANTIGRAVITY_CSRF_TOKEN).toBe("secret-csrf");
   });
 
-  test("deliver throws AgyError on non-zero exit", async () => {
-    const agy = new Agy(["agy"], () => {}, {}, async () => ({ status: 2, stderr: "conversation not found" }));
+  test("deliver spills bodies larger than AGY_MAX_ARG_BYTES to a 0600 file to prevent E2BIG", async () => {
+    const spillDir = makeTemp();
+    const calls: { args: string[] }[] = [];
+    const agy = new Agy(["agy"], () => {}, {}, async (_binary, args) => {
+      calls.push({ args });
+      return { status: 0, stderr: "" };
+    }, spillDir);
     agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
-    await expect(agy.deliver("hi", "m-2")).rejects.toThrow(AgyError);
+    const huge = `from #alice@node · id m-big\n\n${"x".repeat(140 * 1024)}\n\nReply to #alice@node`;
+    await agy.deliver(huge, "m-big");
+    expect(calls).toHaveLength(1);
+    const bodyArg = calls[0]!.args[calls[0]!.args.length - 1]!;
+    expect(Buffer.byteLength(bodyArg, "utf8")).toBeLessThan(AGY_MAX_ARG_BYTES);
+    expect(bodyArg).toContain("from #alice@node · id m-big");
+    expect(bodyArg).toContain("Reply to #alice@node");
+    const pathMatch = /read the full message from: (\S+)/.exec(bodyArg);
+    expect(pathMatch).not.toBeNull();
+    const spilledPath = pathMatch![1]!;
+    expect(spilledPath.startsWith(spillDir)).toBe(true);
+    expect(readFileSync(spilledPath, "utf8")).toBe(huge);
+    expect(statSync(spilledPath).mode & 0o777).toBe(0o600);
+  });
+
+  test("deliver marks only pre-dial connection errors as retryable; timeouts and post-acceptance errors are never retried", async () => {
+    // Non-transient error (e.g. conversation not found or post-acceptance failure)
+    const permAgy = new Agy(["agy"], () => {}, {}, async () => ({ status: 1, stderr: "", stdout: JSON.stringify({ error: "rpc error: code = Internal desc = failed after enqueue" }) }));
+    permAgy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    try {
+      await permAgy.deliver("hi", "m-2");
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(AgyError);
+      expect(agyTransientDelivery(err)).toBe(false);
+      expect((err as AgyError).message).toContain("failed after enqueue");
+    }
+
+    // Timeout error is never retryable
+    const timeoutErr = new AgyError(124, "agy agentapi timed out after 15000ms", false);
+    expect(agyTransientDelivery(timeoutErr)).toBe(false);
+
+    // Pre-dial connection refused IS retryable
+    const dialAgy = new Agy(["agy"], () => {}, {}, async () => ({
+      status: 1,
+      stderr: "",
+      stdout: JSON.stringify({ error: 'rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: dial tcp 127.0.0.1:45779: connect: connection refused"' }),
+    }));
+    dialAgy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    try {
+      await dialAgy.deliver("hi", "m-3");
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(AgyError);
+      expect(agyTransientDelivery(err)).toBe(true);
+    }
   });
 
   test("title and rename speak Connect HTTP+JSON to ConversationService with CSRF header", async () => {
@@ -125,8 +190,8 @@ describe("Agy adapter", () => {
   });
 });
 
-describe("agy plugin & settings helpers", () => {
-  test("ensureAgyPlugin writes plugin files and is idempotent", () => {
+describe("agy plugin, argv, resume & 3p helpers", () => {
+  test("ensureAgyPlugin writes plugin files, is idempotent, and fixes existing loose modes", () => {
     const home = makeTemp();
     const first = ensureAgyPlugin(home, "/usr/bin/bun");
     expect(first.changed).toBe(true);
@@ -134,8 +199,34 @@ describe("agy plugin & settings helpers", () => {
     expect(mcp.mcpServers["agent-bus"].command).toBe("/usr/bin/bun");
     expect(mcp.mcpServers["agent-bus"].env).toEqual({ AGENT_BUS_PUSH: "off", AGENT_BUS_RUNTIME: "agy" });
     expect(readFileSync(first.bindScript, "utf8")).toContain("/bind");
+    chmodSync(first.bindScript, 0o644);
     const second = ensureAgyPlugin(home, "/usr/bin/bun");
     expect(second.changed).toBe(false);
+    expect(statSync(first.bindScript).mode & 0o777).toBe(0o600);
+  });
+
+  test("mcp-entry.ts answers empty-tool MCP handshake cleanly outside ab-agy", async () => {
+    const home = makeTemp();
+    const { dir } = ensureAgyPlugin(home, process.execPath);
+    const entry = join(dir, "mcp-entry.ts");
+    const env = { ...process.env };
+    delete env.AGENT_BUS_MCP_ENTRY;
+    const proc = Bun.spawn([process.execPath, entry], {
+      env,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\n");
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\n");
+    proc.stdin.end();
+    const out = await new Response(proc.stdout).text();
+    const code = await proc.exited;
+    expect(code).toBe(0);
+    const lines = out.trim().split("\n").map(l => JSON.parse(l));
+    expect(lines).toHaveLength(2);
+    expect(lines[0].result.serverInfo.name).toBe("agent-bus");
+    expect(lines[1].result.tools).toEqual([]);
   });
 
   test("withAgySettings merges ephemeral tool approval with inline and file --settings", () => {
@@ -149,6 +240,91 @@ describe("agy plugin & settings helpers", () => {
     expect(parsed.model).toBe("custom");
     expect(parsed.permissions.allow).toContain(AGY_MCP_ALLOW);
     expect(parsed.permissions.deny).toEqual(["command(rm)"]);
+  });
+
+  test("buildAgyLaunchArgs pins argv: never auto-adds --continue, adds --conversation on resume, refuses subcommands, allows -i help", () => {
+    const bindScript = "/home/u/.gemini/config/plugins/agent-bus/bind.ts";
+    // Fresh launch: never auto-passes --continue
+    const fresh = buildAgyLaunchArgs({ args: [], bindScript });
+    expect(fresh.runtimeArgs).not.toContain("--continue");
+    expect(fresh.runtimeArgs).not.toContain("-c");
+    expect(fresh.runtimeArgs[0]).toBe("--dangerously-skip-permissions");
+    expect(fresh.runtimeArgs).toContain("--settings");
+
+    // Bound resume: passes --conversation <UUID>, still no --continue
+    const resumed = buildAgyLaunchArgs({ args: [], bindScript, resumeId: VALID_ID });
+    expect(resumed.runtimeArgs).not.toContain("--continue");
+    const convIdx = resumed.runtimeArgs.indexOf("--conversation");
+    expect(convIdx).toBeGreaterThan(0);
+    expect(resumed.runtimeArgs[convIdx + 1]).toBe(VALID_ID);
+    expect(resumed.restartBase).not.toContain("--conversation");
+
+    // Prompt word matching a subcommand name (-i help) is allowed
+    const withPromptWord = buildAgyLaunchArgs({ args: ["-i", "help"], bindScript });
+    const promptIdx = withPromptWord.runtimeArgs.indexOf("-i");
+    expect(withPromptWord.runtimeArgs[promptIdx + 1]).toContain("help");
+    expect(findDisallowedAgySubcommand(["-i", "help"])).toBeUndefined();
+
+    // Actual disallowed subcommands and print mode are refused
+    expect(findDisallowedAgySubcommand(["help"])).toBe("help");
+    expect(findDisallowedAgySubcommand(["mcp", "list"])).toBe("mcp");
+    expect(() => buildAgyLaunchArgs({ args: ["help"], bindScript })).toThrow(/interactive/);
+    expect(() => buildAgyLaunchArgs({ args: ["mcp"], bindScript })).toThrow(/interactive/);
+    expect(() => buildAgyLaunchArgs({ args: ["-p", "hi"], bindScript })).toThrow(/interactive/);
+
+    // --3p model override applies when caller did not pass --model, and yields to explicit --model
+    const with3p = buildAgyLaunchArgs({ args: [], bindScript, model: "claude-sonnet-5-5-medium" });
+    expect(with3p.runtimeArgs).toContain("--model");
+    expect(with3p.runtimeArgs[with3p.runtimeArgs.indexOf("--model") + 1]).toBe("claude-sonnet-5-5-medium");
+    const explicitModel = buildAgyLaunchArgs({ args: ["--model", "gemini-4-neon-high"], bindScript, model: "claude-sonnet-5-5-medium" });
+    expect(explicitModel.runtimeArgs[explicitModel.runtimeArgs.indexOf("--model") + 1]).toBe("gemini-4-neon-high");
+  });
+
+  test("parseAgyConversations and selectAgyResume resume only the conversation bound to the bus name", () => {
+    const sample = [
+      "Saved conversations: 3 (total 10.0 MB)",
+      "",
+      "ID                                    SIZE      MODIFIED          STATUS  TITLE",
+      `${OTHER_ID}  8.7 MB    2026-12-07 16:02  active  Other Dir Session`,
+      `${VALID_ID}  4.7 MB    2026-12-07 15:34  idle    My Session`,
+      `22222222-3333-4444-5555-666666666666  48.0 KB   2026-11-10 18:17  idle    (untitled)`,
+    ].join("\n");
+    const parsed = parseAgyConversations(sample);
+    expect(parsed).toEqual([
+      { id: OTHER_ID, name: "Other Dir Session" },
+      { id: VALID_ID, name: "My Session" },
+      { id: "22222222-3333-4444-5555-666666666666", name: undefined },
+    ]);
+
+    const marks: Record<string, { name: string; base: string }> = {
+      [OTHER_ID]: { name: "#agy/other@node", base: "#agy/other@node" },
+      [VALID_ID]: { name: "#agy/work@node", base: "#agy/work@node" },
+    };
+    const picked = selectAgyResume(parsed, s => marks[s.id], () => true, "#agy/work@node");
+    expect(picked?.id).toBe(VALID_ID);
+
+    // --fresh returns undefined
+    expect(selectAgyResume(parsed, s => marks[s.id], () => true, "#agy/work@node", undefined, true)).toBeUndefined();
+
+    // Unbound base returns undefined rather than stealing another directory's session
+    expect(selectAgyResume(parsed, s => marks[s.id], () => true, "#agy/brand-new@node")).toBeUndefined();
+  });
+
+  test("selectLatestClaudeSonnet picks the highest third-party Claude Sonnet version and preferred effort", () => {
+    const models = [
+      "Fetching available models...",
+      "gemini-4-neon-high\tGemini 4 Neon (High)",
+      "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+      "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+      "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)",
+      "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+    ].join("\n");
+    expect(selectLatestClaudeSonnet(models)).toBe("claude-sonnet-5-5-medium");
+
+    const newer = models + "\nclaude-sonnet-6-0-high\tClaude Sonnet 6.0 (High)\nclaude-sonnet-6-0-medium\tClaude Sonnet 6.0 (Medium)\n";
+    expect(selectLatestClaudeSonnet(newer)).toBe("claude-sonnet-6-0-medium");
+
+    expect(selectLatestClaudeSonnet("gemini-4-neon-medium\tGemini 4 Neon (Medium)\n")).toBeUndefined();
   });
 
   test("extractInteractivePrompt and agyBootstrapPrompt preserve user -i prompt", () => {
@@ -209,9 +385,10 @@ describe("control /bind and pushBinders bindAgy", () => {
     }
   });
 
-  test("bindAgy claims conversationId, binds Agy and delivers bus envelopes", async () => {
+  test("bindAgy claims conversationId, unlocks placeholder lock, and delivers bus envelopes", async () => {
     const delivered: { text: string; id: string; title?: string }[] = [];
     const saved: [string, string, string][] = [];
+    const unlocked: string[] = [];
     let pushed = 0;
     let currentPush: { stop(): void; done: Promise<void> } | undefined;
     const fakeBus = {
@@ -234,7 +411,11 @@ describe("control /bind and pushBinders bindAgy", () => {
     const { bindAgy } = pushBinders({
       runtime: "agy",
       session,
-      bindings: { lock: () => true, save: (id, name, base) => saved.push([id, name, base]) },
+      bindings: {
+        lock: () => true,
+        unlock: (k) => unlocked.push(k),
+        save: (id, name, base) => saved.push([id, name, base]),
+      },
       bus: () => fakeBus,
       env: () => ({}),
       name: () => "#agy/test@node",
@@ -250,6 +431,7 @@ describe("control /bind and pushBinders bindAgy", () => {
     bindAgy({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "tok" });
     await currentPush!.done;
     expect(session.id).toBe(VALID_ID);
+    expect(unlocked).toEqual(["agy:placeholder-id"]);
     expect(saved).toEqual([[VALID_ID, "#agy/test@node", "#agy/test@node"]]);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]!.id).toBe("m-99");
@@ -257,8 +439,58 @@ describe("control /bind and pushBinders bindAgy", () => {
     expect(delivered[0]!.text).toContain("ping from bus");
   });
 
-  test("terminalTitle and runtimeTags include agy", () => {
-    expect(terminalTitle("agy", "work")).toBe("🪐 work");
+  test("bindAgy does NOT retry a delivery timeout so a message is never delivered twice", async () => {
+    let attempts = 0;
+    const notices: string[] = [];
+    let currentPush: { stop(): void; done: Promise<void>; ended(): string | undefined } | undefined;
+    let consumed = 0;
+    const fakeBus = {
+      name: "#agy/timeout-test@node",
+      async consume() {
+        if (consumed++ === 0) {
+          return {
+            message_id: "m-timeout",
+            from: "#alice@node",
+            to: "#agy/timeout-test@node",
+            at: "2026-12-07T00:00:00Z",
+            body: "once only",
+          };
+        }
+        currentPush?.stop();
+        return null;
+      },
+    } as any;
+    const { bindAgy } = pushBinders({
+      runtime: "agy",
+      session: { id: VALID_ID },
+      bindings: { lock: () => true, save: () => {} },
+      bus: () => fakeBus,
+      env: () => ({}),
+      name: () => "#agy/timeout-test@node",
+      base: () => "#agy/timeout-test@node",
+      log: () => {},
+      warn: (s) => notices.push(s),
+      agy: {
+        bind: () => {},
+        deliver: async () => {
+          attempts++;
+          throw new AgyError(124, "agy agentapi timed out after 15000ms", false);
+        },
+      },
+      setPush: (p) => { currentPush = p; },
+    });
+    bindAgy({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "tok" });
+    await currentPush!.done;
+    expect(attempts).toBe(1);
+    expect(currentPush!.ended()).not.toBe("delivery");
+    expect(notices.some(n => n.includes("m-timeout"))).toBe(true);
+  });
+
+  test("terminalTitle, accountOf and runtimeTags support agy -1 and -2 accounts", () => {
+    expect(terminalTitle("agy", "work", 1)).toBe("🪐 work");
+    expect(terminalTitle("agy", "work", 2)).toBe("🚀 work");
+    expect(accountOf({}, "agy")).toBe(1);
+    expect(accountOf({ AGY_HOME: "/home/u/.agy2" }, "agy")).toBe(2);
     expect(runtimeTags("agy")).toEqual(["ai-cli", "agy"]);
   });
 });
