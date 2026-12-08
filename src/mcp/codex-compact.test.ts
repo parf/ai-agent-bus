@@ -468,3 +468,30 @@ test("a thread resumed mid-turn is steered, its running turn read from the App S
     expect(attempts(f, "turn/start")).toHaveLength(0);
   } finally { c.stop(); f.stop(); }
 });
+
+test("a thread whose newest turn was interrupted is idle, so a delivery starts a turn", async () => {
+  const page = [{ id: "turn-cut", status: "interrupted" }, { id: "turn-old", status: "completed" }];
+  const f = fakeServer((method) => method === "thread/resume" ? { result: { thread: { id: "t1", turns: [] } } }
+    : method === "thread/turns/list" ? { result: { data: page } }
+    : method === "turn/start" ? { result: { turn: { id: "turn-new" } } } : base(method));
+  const c = new Codex("/tmp", () => {}, f.url, "t", quick);
+  try {
+    await c.start();
+    await c.openThread("t1");
+    expect(await c.deliver("hello", "m1")).toBe("turn/start");
+    expect(attempts(f, "turn/steer")).toHaveLength(0);
+  } finally { c.stop(); f.stop(); }
+});
+
+// Ask AI's catch-up finds its own turn by the userMessage item, so subscribe must page full items; a start needs none.
+test("subscribe pages the newest turns with their full items, a start with none", async () => {
+  const f = fakeServer((method, params) => method === "thread/resume" ? { result: { thread: { id: params.threadId, turns: [] } } }
+    : method === "thread/turns/list" ? { result: { data: [] } } : base(method));
+  const c = new Codex("/tmp", () => {}, f.url, "t", quick);
+  try {
+    await c.start();
+    await c.openThread("t1");
+    await c.subscribe(2_000);
+    expect(attempts(f, "thread/turns/list").map(a => a.params.itemsView)).toEqual(["notLoaded", "full"]);
+  } finally { c.stop(); f.stop(); }
+});
