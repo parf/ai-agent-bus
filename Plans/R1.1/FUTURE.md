@@ -58,3 +58,4 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
   - `deliver()` re-reads the binding after the hold and throws a retryable error if it changed.
   - An unknown or missing `runState` counts as idle: treat unknown as busy, or warn.
   - Tests that pin `abortableSleep` clearing its timer on abort, and that the stop after the poll loop throws a retryable error.
+- A Codex resume, and its newest-turn page, still arrive as one WebSocket message, which Bun drops over about 128 MB: page turn items, or bound a single turn, if one turn or thread preview ever grows that large ([J225](../issues/2026-12/2026-12-08.md#codex-launcher)).
