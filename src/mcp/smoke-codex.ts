@@ -37,7 +37,7 @@ const server = Bun.serve({
       const reply = (result: unknown) => void ws.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
       const fail = (error: unknown) => void ws.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error }));
       const turns = (active: boolean) =>
-        active ? [{ id: "turn-live", status: { type: "inProgress" } }] : [{ id: "turn-old", status: { type: "completed" } }];
+        active ? [{ id: "turn-live", status: "inProgress" }] : [{ id: "turn-old", status: "completed" }];
 
       switch (msg.method) {
         case "initialize":

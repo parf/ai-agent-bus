@@ -451,3 +451,20 @@ test("a resume reads no history, only a bounded page of the newest turns, oldest
     expect(RECENT_TURNS).toBeLessThan(history.length);
   } finally { c.stop(); server.stop(true); }
 });
+
+// The App Server sends a turn's status as a plain string. A thread resumed while a turn runs must be steered, not
+// raced with a second turn; read as an object's `type`, "inProgress" looked idle.
+test("a thread resumed mid-turn is steered, its running turn read from the App Server's plain status", async () => {
+  const page = [{ id: "turn-live", status: "inProgress" }, { id: "turn-old", status: "completed" }];
+  const f = fakeServer((method) => method === "thread/resume" ? { result: { thread: { id: "t1", turns: [] } } }
+    : method === "thread/turns/list" ? { result: { data: page } }
+    : method === "turn/steer" ? { result: { turnId: "turn-live" } } : base(method));
+  const c = new Codex("/tmp", () => {}, f.url, "t", quick);
+  try {
+    await c.start();
+    await c.openThread("t1");
+    expect(await c.deliver("hello", "m1")).toBe("turn/steer");
+    expect(attempts(f, "turn/steer")[0]!.params.expectedTurnId).toBe("turn-live");
+    expect(attempts(f, "turn/start")).toHaveLength(0);
+  } finally { c.stop(); f.stop(); }
+});

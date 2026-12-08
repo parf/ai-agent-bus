@@ -570,9 +570,10 @@ function latestActiveTurn(turns?: Turn[]): Turn | undefined {
   if (!turns?.length) return undefined;
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i]!;
-    const status = (t.status ?? {}) as { type?: string };
+    // The App Server sends a turn's status as a plain string ("inProgress"); older shapes wrapped it as { type }.
+    const status = typeof t.status === "string" ? t.status : (t.status as { type?: string } | undefined)?.type;
     // Anything that is not finished is a turn we must steer, not race.
-    if (status.type && status.type !== "completed" && status.type !== "failed" && status.type !== "aborted") {
+    if (status && !["completed", "failed", "aborted", "interrupted"].includes(status)) {
       return t;
     }
   }
