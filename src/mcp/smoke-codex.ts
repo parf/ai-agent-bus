@@ -47,7 +47,10 @@ const server = Bun.serve({
         case "thread/list":
           return reply({ data: [{ id: "thread-1", cwd: CWD, turns: turns(!!scenario.listActive) }] });
         case "thread/resume":
-          return reply({ thread: { id: "thread-1", cwd: CWD, turns: turns(!!scenario.resumeActive) } });
+          // Like the real server, a resume asked for no turns returns none; they are paged.
+          return reply({ thread: { id: "thread-1", cwd: CWD, turns: msg.params?.excludeTurns ? [] : turns(!!scenario.resumeActive) } });
+        case "thread/turns/list":
+          return reply({ data: turns(!!scenario.resumeActive) });
         case "thread/start":
           return reply({ thread: { id: "thread-1", cwd: CWD, turns: [] } });
         case "turn/steer":
@@ -169,6 +172,7 @@ try {
           if (msg.method === "initialized") return;
           if (msg.method === "thread/list") return reply({ data: [{ id: "t", cwd: CWD, turns: [] }] });
           if (msg.method === "thread/resume") return reply({ thread: { id: "t", cwd: CWD, turns: [] } });
+          if (msg.method === "thread/turns/list") return reply({ data: [] });
           if (msg.method === "turn/start") {
             ws.send(JSON.stringify({ jsonrpc: "2.0", id: 9001, method: "item/commandExecution/requestApproval", params: {} }));
             reply({ turn: { id: "turn-new" } });
@@ -216,6 +220,7 @@ try {
           if (msg.method === "initialized") return;
           if (msg.method === "thread/list") return reply({ data: [{ id: "t", cwd: CWD, turns: [] }] });
           if (msg.method === "thread/resume") return reply({ thread: { id: "t", cwd: CWD, turns: [] } });
+          if (msg.method === "thread/turns/list") return reply({ data: [] });
           if (msg.method === "turn/start") {
             for (const { id, server: serverName, tool } of cases) {
               ws.send(JSON.stringify({

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AppServerError, Codex, faceCodex, notSteerable, transientDelivery } from "./codex.ts";
+import { AppServerError, Codex, faceCodex, notSteerable, RECENT_TURNS, transientDelivery } from "./codex.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -365,7 +365,8 @@ test("an ask kept from a stop race whose answer may have gone is answered once, 
 const NO_ROLLOUT = { code: -32600, message: "no rollout found for thread id t1" };
 test("subscribe retries a thread that has no rollout yet and returns it with its turns", async () => {
   const f = fakeServer((method, _p, n) => method === "thread/resume" && n <= 2 ? { error: NO_ROLLOUT }
-    : method === "thread/resume" ? { result: { thread: { id: "t1", turns: [{ id: "turn-1", status: "completed" }] } } } : base(method));
+    : method === "thread/resume" ? { result: { thread: { id: "t1", turns: [] } } }
+    : method === "thread/turns/list" ? { result: { data: [{ id: "turn-1", status: "completed" }] } } : base(method));
   const { c } = await codexOn(f);
   try {
     expect(c.subscribed).toBe(true); // openThread subscribes
@@ -419,4 +420,34 @@ test("subscribe with no budget left sends no resume", async () => {
     expect(await c.subscribe(0)).toBeUndefined();
     expect(attempts(f, "thread/resume")).toHaveLength(before);
   } finally { c.stop(); f.stop(); }
+});
+
+// A month-long session's history, in one reply, was larger than a WebSocket message may be: the client dropped the
+// connection and ab-codex could not start (2026-12-08). This fake drops it the same way for any resume that asks for
+// the history, and pages the newest turns, newest first, as the App Server does.
+test("a resume reads no history, only a bounded page of the newest turns, oldest first", async () => {
+  const history = Array.from({ length: 40 }, (_, i) => ({ id: `turn-${i + 1}`, status: "completed" }));
+  const seen: { method: string; params: any }[] = [];
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1",
+    fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+    websocket: { message(ws, raw) {
+      const m = JSON.parse(String(raw));
+      if (m.id === undefined) return;
+      seen.push({ method: m.method, params: m.params });
+      if (m.method === "thread/resume" && m.params.excludeTurns !== true) return ws.close(1009, "Message too big");
+      const result = m.method === "thread/resume" ? { thread: { id: m.params.threadId, turns: [] } }
+        : m.method === "thread/turns/list" ? { data: history.slice(-m.params.limit).reverse() } : {};
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+    } } });
+  const c = new Codex("/tmp", () => {}, `ws://127.0.0.1:${server.port}`, "t", quick);
+  try {
+    await c.start();
+    let failure: string | undefined;
+    const thread = await c.openThread("long").catch(e => { failure = String(e); return undefined; });
+    expect(failure).toBeUndefined();
+    expect(thread!.turns!.map(t => t.id)).toEqual(history.slice(-RECENT_TURNS).map(t => t.id));
+    const page = seen.find(c => c.method === "thread/turns/list")!.params;
+    expect(page).toMatchObject({ threadId: "long", limit: RECENT_TURNS, sortDirection: "desc" });
+    expect(RECENT_TURNS).toBeLessThan(history.length);
+  } finally { c.stop(); server.stop(true); }
 });

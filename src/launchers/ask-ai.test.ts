@@ -520,8 +520,10 @@ if (args[0] === "app-server") {
       if (m.method === "thread/list") result = { data: process.env.TEST_EXISTING ? [thread] : [] };
       if (m.method === "thread/loaded/list") result = { data: existsSync(dir + "/tui-ready") ? [thread.id] : [] };
       if (m.method === "thread/read") result = { thread };
-      if (m.method === "thread/start" || (m.method === "thread/resume" && rollout)) { subscribed.add(ws); result = { thread }; }
+      if (m.method === "thread/start") { subscribed.add(ws); result = { thread }; }
+      else if (m.method === "thread/resume" && rollout) { subscribed.add(ws); result = { thread: { ...thread, turns: m.params.excludeTurns ? [] : thread.turns } }; }
       else if (m.method === "thread/resume") error = { code: -32600, message: "no rollout found for thread id " + thread.id };
+      if (m.method === "thread/turns/list") result = { data: thread.turns.slice(-m.params.limit).reverse() };
       if (m.method === "turn/start") result = { turn: { id: turnId } };
       if (m.id !== undefined) ws.send(JSON.stringify(error ? { id: m.id, error } : { id: m.id, result }));
       if (m.method === "turn/start") {

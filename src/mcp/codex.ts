@@ -160,9 +160,9 @@ export class Codex {
         return undefined;
       }
       try {
-        const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread }, left());
-        this.#setThread(r.thread, true);
-        return r.thread;
+        const thread = await this.#resume({ threadId: this.#thread }, left(), "full");
+        this.#setThread(thread, true);
+        return thread;
       } catch (err) {
         if (!(err instanceof AppServerError)) {
           this.#log(`codex: could not subscribe to thread ${this.#thread}: ${err}`);
@@ -189,10 +189,10 @@ export class Codex {
 
   async openThread(id?: string): Promise<Thread> {
     this.#policy = {};
-    const result = await this.#request<{ thread: Thread }>(id ? "thread/resume" : "thread/start",
-      id ? { threadId: id } : { cwd: this.#cwd }, 60_000);
-    this.#setThread(result.thread, true);
-    return result.thread;
+    const thread = id ? await this.#resume({ threadId: id }, 60_000)
+      : (await this.#request<{ thread: Thread }>("thread/start", { cwd: this.#cwd }, 60_000)).thread;
+    this.#setThread(thread, true);
+    return thread;
   }
 
   /** Restart the App Server's MCP servers from its configuration: the one
@@ -273,10 +273,10 @@ export class Codex {
       archived: false,
     });
     const found = (listed.data ?? []).find((t) => t.cwd && resolve(t.cwd) === this.#cwd && !this.exclude(t.id));
-    const res = found
-      ? await this.#request<{ thread: Thread }>("thread/resume", { threadId: found.id, ...this.#policy }, 60_000)
-      : await this.#request<{ thread: Thread }>("thread/start", { cwd: this.#cwd, ...this.#policy });
-    this.#setThread(res.thread, true);
+    const thread = found
+      ? await this.#resume({ threadId: found.id, ...this.#policy }, 60_000)
+      : (await this.#request<{ thread: Thread }>("thread/start", { cwd: this.#cwd, ...this.#policy })).thread;
+    this.#setThread(thread, true);
     this.#log(
       `codex: ${found ? "attached to the session's thread" : "no session here yet, started a thread"} ` +
         `${this.#thread} in ${this.#cwd}${this.#activeTurn ? `, turn ${this.#activeTurn} already running` : ""}`,
@@ -367,11 +367,21 @@ export class Codex {
   // rejection — Legacy-V1's lesson, in one call.
   async #refresh(): Promise<void> {
     try {
-      const r = await this.#request<{ thread: Thread }>("thread/resume", { threadId: this.#thread, ...this.#policy }, 60_000);
-      this.#setThread(r.thread, true);
+      this.#setThread(await this.#resume({ threadId: this.#thread, ...this.#policy }, 60_000), true);
     } catch (err) {
       this.#log(`codex: could not refresh the thread: ${err}`);
     }
+  }
+
+  // A long session's whole history, in one reply, is larger than a WebSocket
+  // message may be: the client drops the connection and the start fails. So a
+  // resume returns no turns, and the newest few come from one bounded page,
+  // oldest first, as a full resume listed them.
+  async #resume(params: { threadId: string }, timeoutMs: number, itemsView: "notLoaded" | "full" = "notLoaded"): Promise<Thread> {
+    const r = await this.#request<{ thread: Thread }>("thread/resume", { ...params, excludeTurns: true }, timeoutMs);
+    const page = await this.#request<{ data?: Turn[] }>("thread/turns/list",
+      { threadId: r.thread.id, limit: RECENT_TURNS, sortDirection: "desc", itemsView }, timeoutMs);
+    return { ...r.thread, turns: [...(page.data ?? [])].reverse() };
   }
 
   #setThread(thread: Thread, subscribed: boolean): void {
@@ -549,6 +559,10 @@ export class Codex {
     }
   }
 }
+
+/** How many of a resumed thread's newest turns are read: enough to find the
+ *  one still running and what an Ask AI subscriber missed, never its history. */
+export const RECENT_TURNS = 5;
 
 const sleepMs = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 

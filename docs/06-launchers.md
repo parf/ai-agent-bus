@@ -22,7 +22,7 @@ pushes into the *running* session.
 | Runtime | Push path |
 |---|---|
 | Claude Code | Channels — `claude --channel`, `notifications/claude/channel`, reply tool |
-| Codex | App Server — `turn/steer` if busy, `turn/start` if idle, `thread/resume` after restart. **Two transports**: told where a shared app-server is, it attaches over a loopback WebSocket; told nothing, it spawns `codex app-server` and speaks newline-delimited JSON-RPC on stdio. What is ruled out is a WebSocket over a **unix socket**, which bun cannot open |
+| Codex | App Server — `turn/steer` if busy, `turn/start` if idle, `thread/resume` after restart, reading only the newest turns, never the whole history, which a long session makes larger than one WebSocket message. **Two transports**: told where a shared app-server is, it attaches over a loopback WebSocket; told nothing, it spawns `codex app-server` and speaks newline-delimited JSON-RPC on stdio. What is ruled out is a WebSocket over a **unix socket**, which bun cannot open |
 | opencode | HTTP. The launcher starts `opencode serve`, selects an existing session or creates one, and starts the TUI and pusher on that explicit session ID. `POST /api/session/{id}/prompt` with `delivery: "queue"` delivers into that session, waiting for an idle turn rather than steering one. Initial TUI startup need not emit a selection event. |
 | ChatGPT | none — cannot be pushed; pull through the MCP inbox only |
 
