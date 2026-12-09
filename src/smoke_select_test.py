@@ -216,7 +216,8 @@ class Selection(unittest.TestCase):
             paths = [path, 'src/web/server.ts'] if path.endswith('.md') else [path]
             p = self.plan(paths)
             config = json.loads((ROOT/'src/smoke-map.json').read_text())
-            self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']) | {'client_rust'}, path)
+            path_only = {name for name, row in config['checks'].items() if row.get('paths_only')}
+            self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only, path)
 
     def test_a_linked_node_modules_is_not_a_change(self):
         # Every worktree links node_modules from the main checkout. A symlink is a file to git, so
@@ -296,6 +297,18 @@ class Selection(unittest.TestCase):
                 with self.subTest(mode=mode, targets=targets):
                     self.assertEqual(self.plan([], mode, targets)['checks']['client_rust'], 'skip')
         self.assertEqual(self.plan([], 'slow', 'all')['checks']['client_rust'], 'fast')
+
+    def test_npm_archive_checks_are_fast_and_only_selected_for_npm_changes(self):
+        for mode in ('fast', 'normal', 'slow'):
+            with self.subTest(mode=mode):
+                checks = self.plan(['src/npm/pack.py'], mode)['checks']
+                self.assertEqual({name: level for name, level in checks.items() if level != 'skip'},
+                                 {'npm_pack': 'fast'})
+                for path in ('.github/workflows/release.yml', 'src/smoke-map.json', 'src/web/server.ts'):
+                    self.assertEqual(self.plan([path], mode)['checks']['npm_pack'], 'skip', path)
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        self.assertEqual(config['fast']['npm_pack'], [{'cwd': 'npm', 'argv': ['python3', '-B', 'test_pack.py']}])
+        self.assertEqual(self.plan([], 'slow', 'all')['checks']['go_release'], 'slow')
 
     def test_a_rust_version_only_diff_runs_nothing(self):
         (ROOT/'tmp').mkdir(exist_ok=True)
@@ -417,10 +430,11 @@ class Selection(unittest.TestCase):
     def test_fast_uses_only_explicit_allowlists_and_normal_keeps_regressions(self):
         import json
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        path_only = {name for name, row in config['checks'].items() if row.get('paths_only')}
         p = self.plan(['src/smoke.sh'], 'fast')
-        self.assertEqual({check for check,level in p['checks'].items() if level != 'skip'}, set(config['fast']) - {'client_rust'})
+        self.assertEqual({check for check,level in p['checks'].items() if level != 'skip'}, set(config['fast']) - path_only)
         p = self.plan(['src/smoke.sh'])
-        self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'}, set(config['release']) | {'client_rust'})
+        self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only)
 
     def test_split_go_checks_keep_the_original_selection_for_every_subsystem(self):
         for mode in ('fast', 'normal', 'slow'):
@@ -429,7 +443,7 @@ class Selection(unittest.TestCase):
                     selected = self.plan([], mode, target)['checks']
                     self.assertEqual(selected['go_unit'], selected['go_checks'])
                     self.assertEqual(selected['go_release'], 'skip')
-        for paths in (['src/npm/pack.py'], ['src/internal/core/core.go'], ['src/smoke.sh']):
+        for paths in (['src/internal/core/core.go'], ['src/smoke.sh']):
             selected = self.plan(paths)['checks']
             self.assertEqual([selected[n] for n in ('go_checks', 'go_unit', 'go_release')], ['normal', 'normal', 'skip'])
 

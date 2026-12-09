@@ -66,6 +66,13 @@
     "go_release": {
       "tags": "ABCDEFGHKM"
     },
+    "npm_pack": {
+      "tags": "G",
+      "paths_only": true,
+      "paths": [
+        "src/npm/"
+      ]
+    },
     "process_titles": {
       "tags": "GHM"
     },
@@ -509,6 +516,16 @@
     "npm_container": "release packaging: package.sh, the npm tarballs, src/npm/acceptance.py on the host and src/npm/container-check.sh in a podman systemd container; only the release run (--slow all), never on a landing (owner, 2026-12-09). Like install_md it lists no paths"
   },
   "fast": {
+    "npm_pack": [
+      {
+        "cwd": "npm",
+        "argv": [
+          "python3",
+          "-B",
+          "test_pack.py"
+        ]
+      }
+    ],
     "distro_install": [
       {
         "argv": [

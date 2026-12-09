@@ -106,7 +106,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 # In file order of their first section. `core` is the serial run the fast mode
 # always was, in one process against one daemon; every other shard is a
 # section that is slow or keeps a daemon of its own, moved out of it.
-SHARDS=(core go_checks go_unit go_release agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
+SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts runner_web samples tls_port
@@ -123,7 +123,10 @@ fi
 # PORT. Linear mocks GraphQL in-process; the runner's Web Face contract uses
 # its own Unix socket. Neither needs fixed ports or the common daemon.
 # npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
-smoke_shard_uses_ports() { [ "$1" != agent_linear ] && [ "$1" != runner_web ] && [ "$1" != npm_container ]; }
+# npm_pack uses only local archive files.
+smoke_shard_uses_ports() {
+  [ "$1" != agent_linear ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ]
+}
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
 source ./smoke-port.sh
