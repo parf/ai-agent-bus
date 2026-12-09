@@ -203,11 +203,25 @@ func TestAWorkDirectoryOverItsDiskLimitIsSaid(t *testing.T) {
 // that answers bare serves the qualified name, kept under the bare file name,
 // and a token kept before under the @realm file name still loads (SN1).
 func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
+	// The daemon's records, and its lookup: the exact name, else the
+	// record holding its other spelling in realm h.
+	records := map[string]bool{"#bare": true, "#old@h": true, "#imap/parf@comfi.com": true}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		tok := req.Header.Get("X-Agent-Bus-Token")
 		switch req.URL.Path {
 		case "/lookup":
-			io.WriteString(w, `{"owner":"alice@h"}`)
+			n := req.URL.Query().Get("name")
+			if !records[n] {
+				if b, ok := strings.CutSuffix(n, "@h"); ok && records[b] && !strings.Contains(b, "@") {
+					n = b
+				} else if records[n+"@h"] && !strings.Contains(n, "@") {
+					n += "@h"
+				} else {
+					http.Error(w, `{"error":"no such name"}`, http.StatusNotFound)
+					return
+				}
+			}
+			io.WriteString(w, `{"name":"`+n+`","owner":"alice@h"}`)
 		case "/status":
 			io.WriteString(w, `{"you":"`+strings.TrimPrefix(tok, "tok-")+`"}`)
 		case "/manage":
@@ -234,6 +248,9 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 	}
 	// Kept before under the @realm file name, by either spelling of the token.
 	for _, tok := range []string{"tok-#old@h", "tok-#old"} {
+		delete(records, "#old@h")
+		delete(records, "#old")
+		records[strings.TrimPrefix(tok, "tok-")] = true
 		old := filepath.Join(r.host, "tokens", "%23old@h")
 		if err := keep(old, tok); err != nil {
 			t.Fatal(err)
@@ -249,14 +266,28 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 	if r.tokenFile("#old") != filepath.Join(r.host, "tokens", "%23old@h") {
 		t.Fatalf("a bare name misses its @realm token file: %s", r.tokenFile("#old"))
 	}
-	// Another realm's name is never this one's.
-	if r.same("#x@other", "#x@h") || r.same("#x@other", "#x") {
-		t.Fatal("another realm's name compared as this realm's")
+	// Two records holding the two spellings are two agents, even of one
+	// Owner: each token serves only its own (core/spelling.go resolve).
+	records["#two"], records["#two@h"] = true, true
+	if err := keep(r.tokenFile("#two@h"), "tok-#two"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.claim(installed{Key: "two"}, "#two@h"); err == nil || got != "" {
+		t.Fatalf("#two@h took the token of the record #two: %q %v", got, err)
+	}
+	if why := r.stillServes(r.bus.as("tok-#two"), "#two@h"); why == "" {
+		t.Fatal("#two's token still serves the record #two@h")
+	}
+	if err := keep(r.tokenFile("#two@h"), "tok-#two@h"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.claim(installed{Key: "two"}, "#two@h"); err != nil || got != "tok-#two@h" {
+		t.Fatalf("#two@h's own token: %q %v", got, err)
 	}
 	// An instance holding an "@" keeps its full name: without the realm it
 	// would be another realm's record, whose token must never serve it.
 	in := "#imap/parf@comfi.com@h"
-	if r.bare(in) != in || r.same(in, "#imap/parf@comfi.com") {
+	if r.bare(in) != in {
 		t.Fatalf("%s compared as #imap/parf@comfi.com: bare %q", in, r.bare(in))
 	}
 	if got := r.tokenFile(in); got != filepath.Join(r.host, "tokens", url.PathEscape(in)) {

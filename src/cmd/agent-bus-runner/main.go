@@ -749,6 +749,26 @@ func (c *client) postContext(parent context.Context, path string, body, into any
 	return nil
 }
 
+// lookupName is the name of the record name finds, as the daemon holds it.
+func (c *client) lookupName(name string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, code, err := c.do(ctx, "GET", "/lookup", url.Values{"name": {name}}, nil)
+	if err != nil {
+		return "", err
+	}
+	if code >= 400 {
+		return "", errors.New(strings.TrimSpace(string(out)))
+	}
+	var rec struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out, &rec); err != nil || rec.Name == "" {
+		return "", fmt.Errorf("the daemon did not name %s", name)
+	}
+	return rec.Name, nil
+}
+
 // whoami is the name the client's token is.
 func (c *client) whoami() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

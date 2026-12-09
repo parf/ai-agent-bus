@@ -630,7 +630,7 @@ func (r *runner) stopKept() {
 // stillServes says why a token no longer lets this runner serve name, or "":
 // it must answer as name, and name must still be the runner's person's.
 func (r *runner) stillServes(as *client, name string) string {
-	if who, err := as.whoami(); err != nil || !r.same(who, name) {
+	if who, err := as.whoami(); err != nil || !isRecord(as, who, name) {
 		return fmt.Sprintf("its kept token no longer answers as %s", name)
 	}
 	return r.ownedHere(as, name)
@@ -666,7 +666,18 @@ func (r *runner) bare(name string) string {
 	return n.String()
 }
 
-func (r *runner) same(a, b string) bool { return r.bare(a) == r.bare(b) }
+// isRecord is whether who, the name a token answers as, is the record name
+// finds: name itself, or the record the daemon holds for name, which in a
+// paired realm may be its other spelling. Two records holding the two
+// spellings are two agents: only the daemon's answer tells which name finds,
+// so a name that merely looks the same never takes the other's token.
+func isRecord(as *client, who, name string) bool {
+	if who == name {
+		return true
+	}
+	canon, err := as.lookupName(name)
+	return err == nil && canon == who
+}
 
 // tokenFile is where the runner keeps an agent's token, in its private home,
 // under its bare name. One kept before under its own-realm spelling is read
@@ -697,16 +708,19 @@ func (r *runner) claim(in installed, name string) (string, error) {
 	handOver := fmt.Sprintf("its Owner hands it over once: agent-bus token '%s' into %s", name, file)
 	if b, err := os.ReadFile(file); err == nil {
 		tok := strings.TrimSpace(string(b))
-		if who, err := r.bus.as(tok).whoami(); err != nil || !r.same(who, name) {
+		who, err := r.bus.as(tok).whoami()
+		if err != nil || !isRecord(r.bus.as(tok), who, name) {
 			return "", fmt.Errorf("the token kept for %s is not its any more (%v); %s", name, err, handOver)
 		}
 		if why := r.ownedHere(r.bus.as(tok), name); why != "" {
 			return "", errors.New(why)
 		}
-		if err := refreshManagedTags(r.bus.as(tok), in, name); err != nil {
+		// Refreshed under the name the record holds, which a registration
+		// in its other spelling would be refused as.
+		if err := refreshManagedTags(r.bus.as(tok), in, who); err != nil {
 			return "", err
 		}
-		if err := clearStaleScript(r.bus.as(tok), name); err != nil {
+		if err := clearStaleScript(r.bus.as(tok), who); err != nil {
 			return "", err
 		}
 		return tok, nil
