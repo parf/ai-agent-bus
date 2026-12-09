@@ -159,16 +159,17 @@ class Selection(unittest.TestCase):
     def test_release_packaging_runs_only_in_the_release_run(self):
         # Owner, 2026-11-06: "no release bundles until the release".
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
-        self.assertEqual(set(config['release']), {'go_release', 'container_image', 'distro_install', 'install_md'})
+        self.assertEqual(set(config['release']), {'go_release', 'container_image', 'distro_install', 'install_md', 'npm_container'})
         self.assertEqual(set(config['release']) & set(config['fast']), {'container_image', 'distro_install'})
         paths = ['install.sh', 'src/acceptance/distro/in-container.sh', 'src/cmd/agent-bus-setup/upgrade.go',
                  'src/build.sh', 'src/package.sh', 'src/container/Containerfile', 'src/smoke.sh',
-                 'src/INSTALL.md', 'src/acceptance/install_md_test.py', 'src/git-install.sh']
+                 'src/INSTALL.md', 'src/acceptance/install_md_test.py', 'src/git-install.sh',
+                 'src/npm/container-check.sh', 'src/npm/container_test.py', 'src/acceptance/npm-clean-install.sh']
         plans = [(path, mode, self.plan([path], mode)) for path in paths for mode in ('fast', 'normal', 'slow')]
         plans += [('', mode + ':' + t, self.plan([], mode, t)) for mode in ('fast', 'normal', 'slow') for t in selector.ALL]
         for path, mode, p in plans:
             with self.subTest(path=path, mode=mode):
-                self.assertEqual({p['checks'][n] for n in ('go_release', 'install_md')}, {'skip'})
+                self.assertEqual({p['checks'][n] for n in ('go_release', 'install_md', 'npm_container')}, {'skip'})
                 self.assertIn(p['checks']['distro_install'], ('skip', 'fast'))
                 self.assertIn(p['checks']['container_image'], ('skip', 'fast'))
         self.assertEqual(self.plan(['src/acceptance/distro/run.sh'], 'fast')['checks']['distro_install'], 'fast')

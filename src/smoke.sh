@@ -111,7 +111,7 @@ SHARDS=(core go_checks go_unit go_release agent_pack agent_packages process_titl
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
-  agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md agent_eventlog)
+  agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
   case " ${SHARDS[*]} " in
     *" $SHARD "*) ;;
@@ -122,7 +122,8 @@ fi
 # Each shard that uses fixed ports gets a disjoint range of fifteen from
 # PORT. Linear mocks GraphQL in-process; the runner's Web Face contract uses
 # its own Unix socket. Neither needs fixed ports or the common daemon.
-smoke_shard_uses_ports() { [ "$1" != agent_linear ] && [ "$1" != runner_web ]; }
+# npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
+smoke_shard_uses_ports() { [ "$1" != agent_linear ] && [ "$1" != runner_web ] && [ "$1" != npm_container ]; }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
 source ./smoke-port.sh
@@ -4395,6 +4396,20 @@ install_md() {
     echo "$out" | sed 's/^/  /'
     ok_exit "INSTALL.md's Install, Check, Try it and Update blocks build and set up a node, answer a call and update it" "$rc"
     has "the install-md acceptance wrote nothing to the host journal" "$out" "^journal-quiet: no journal entry for agent-bus-install-md-$"
+  else skipped=$((skipped+1)); fi
+}
+
+# Release packaging, selected only by the release run (smoke-map.json "release"): the npm packages built from this
+# tree's archives, refused when corrupt on the host, then set up in a disposable systemd container with npm and no
+# checkout, Go or bun (src/npm/README.md#clean-install-acceptance). The only check that caught the 2026-12-03 fixture gap.
+npm_container() {
+  if slow; then
+    sec "the npm packages: host refusals, then explicit setup, an agent and a second account's client in a clean container"
+    local out rc
+    out=$(timeout 900 ./journal-quiet.sh agent-bus-npm-check- ./acceptance/npm-clean-install.sh 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "npm tarballs from local archives pass the host acceptance and set up a node, an agent and a client in a clean container" "$rc"
+    has "the npm acceptance wrote nothing to the host journal" "$out" "^journal-quiet: no journal entry for agent-bus-npm-check-$"
   else skipped=$((skipped+1)); fi
 }
 

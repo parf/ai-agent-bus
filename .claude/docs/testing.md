@@ -16,7 +16,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 
 - Mutants still run as focused tests under [the gate lock](#the-gate-lock).
 
-- Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install) are selected only by `--slow all`.
+- Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install, the npm container acceptance) are selected only by `--slow all`.
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A fast candidate over 15 seconds fails with a report and must be narrowed, never given a bigger budget.
