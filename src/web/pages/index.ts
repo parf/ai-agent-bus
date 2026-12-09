@@ -88,3 +88,6 @@ route("GET", "/_styleguide", styleguide, false);
 
 import { agentStatus } from "../agent-status.tsx";
 route("GET", "/agent-status", agentStatus);
+
+import { handlers as logs } from "./logs.tsx";
+route("GET", "/logs", logs.logsPage);

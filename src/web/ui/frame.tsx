@@ -9,7 +9,7 @@ import { Icon, Logo, Avatar } from "./kit.tsx";
 import { COPYRIGHT } from "../version.ts";
 import { generated } from "../format.ts";
 
-export type Section = "overview" | "agents" | "services" | "queues" | "pubsub" | "resources" | "locks" | "kv" | "crons" | "ats" | "runners" | "kind:group" | "groups" | "activity" | "diagnostics" | "bus" | "account" | "";
+export type Section = "overview" | "agents" | "services" | "queues" | "pubsub" | "resources" | "locks" | "kv" | "crons" | "ats" | "runners" | "kind:group" | "groups" | "activity" | "diagnostics" | "logs" | "bus" | "account" | "";
 
 export const NAV: { key: Section; label: string; href: string; icon: string; keys: string }[] = [
   { key: "overview", label: "Overview", href: "/", icon: "layout-dashboard", keys: "g o" },
@@ -25,6 +25,7 @@ export const NAV: { key: Section; label: string; href: string; icon: string; key
   { key: "kv", label: "KV", href: "/kv", icon: "database", keys: "g k" },
   { key: "crons", label: "Crons", href: "/crons", icon: "repeat", keys: "g c" },
   { key: "ats", label: "Ats", href: "/ats", icon: "alarm-clock", keys: "g i" },
+  { key: "logs", label: "Logs", href: "/logs", icon: "scroll-text", keys: "g e" },
   { key: "activity", label: "Activity", href: "/activity", icon: "activity", keys: "g t" },
   { key: "diagnostics", label: "Diagnostics", href: "/diagnostics", icon: "scan-search", keys: "g d" },
 ];

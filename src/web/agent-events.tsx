@@ -15,7 +15,7 @@ const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as numb
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Reject incomplete or mismatched replies rather than call a partial log full. */
-function readLog(value: unknown, name: string): EventLog | undefined {
+export function readLog(value: unknown, name: string): EventLog | undefined {
   if (!object(value) || value.log !== name || !object(value.rings) || !object(value.counts)) return;
   const rings = {} as EventLog["rings"], counts = {} as EventLog["counts"];
   const ids = new Set<number>();

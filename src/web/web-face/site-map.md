@@ -30,6 +30,7 @@ refusal shows) and Links out. A part with nothing to say is omitted.
 | `/` — homepage for a signed-in user | Overview: attention items, the node strip, today's traffic, the Find row | [/` signed in: Overview](node.md#-signed-in-overview) |
 | `/activity` | Day, Week or Month of activity for the visible records or one record | [/activity](node.md#activity) |
 | `/diagnostics` | Refusals, held inboxes, retained exchanges, loss, leftover names | [/diagnostics](node.md#diagnostics) |
+| `/logs` | The main `#eventlog`'s entries the visitor may read, with log tags, level buttons and search | [/logs](node.md#logs) |
 | `/agents` `/services` `/queues` `/pubsub` `/resources` | One kind's records; `?tag=personal` shows its Personal ones | [Lists](records.md#lists) |
 | `/agents/new` `/services/new` `/queues/new` `/pubsub/new` `/resources/new` | Register a record of that kind | [Register](records.md#register) |
 | `/agent` `/service` `/queue` `/pubsub/channel` `/resource` `?name=` | One record; an inactive one is read-only with Reactivate | [Record detail](records.md#record-detail), [Inactive record view](records.md#inactive-record-view) |

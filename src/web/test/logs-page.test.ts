@@ -1,0 +1,115 @@
+// LOGW1: the Logs page reads the main #eventlog as the visitor, through the
+// real handler and Ctx.call transport, against a fixture daemon.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { makeHandler } from "../server.ts";
+
+const E = "#eventlog@fixture";
+const owner = "aaaaaaaa", reader = "dddddddd", stranger = "eeeeeeee";
+const now = "2026-12-09T10:10:00.000Z";
+const LEVELS = ["alert", "warning", "notice"] as const;
+// Entries as src/agents/shared/event_rings.py writes them: id, level, text, at, last_at, count.
+const entry = (id: number, level: string, minute: number, count = 1) => {
+  const at = `2026-12-09T10:0${minute}:00.000Z`;
+  return { id, level, text: `<b>${level} ${id}</b>`, at, last_at: at, count };
+};
+const logs: Record<string, ReturnType<typeof entry>[]> = {
+  deploys: [entry(1, "alert", 1), entry(2, "warning", 2), entry(3, "notice", 3, 4)],
+  ci: [entry(1, "alert", 4), entry(2, "warning", 5), entry(3, "notice", 6)],
+};
+const counts = (log: string) => Object.fromEntries(LEVELS.map(l => [l, logs[log]!.filter(e => e.level === l).length]));
+const summary = (log: string) => ({ log, counts: counts(log), latest_alert_at: logs[log]!.find(e => e.level === "alert")?.last_at ?? null });
+// The answers of EventRings.read and EventRings.list: no other fields.
+const answerOf = (method: string, log?: string) => method === "list"
+  ? { logs: Object.keys(logs).sort().map(summary), now }
+  : { ...summary(log!), rings: Object.fromEntries(LEVELS.map(l => [l, logs[log!]!.filter(e => e.level === l).reverse()])), now };
+
+let visible = true;
+const calls: { cred: string; to: string; method: string }[] = [];
+const pending = new Map<string, unknown>();
+let daemon: ReturnType<typeof Bun.serve>;
+let handle: ReturnType<typeof makeHandler>;
+beforeAll(() => {
+  daemon = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const url = new URL(req.url), cred = req.headers.get("X-Agent-Bus-Token") ?? "";
+    const rec = (name: string) => ({ name, kind: "agent", owner: "owner@fixture", can_manage: cred === owner, readers: 1 });
+    if (url.pathname === "/send") {
+      const e = await req.json() as { to: string; body: string; tag: string };
+      const call = JSON.parse(e.body) as { method: string; log?: string };
+      calls.push({ cred, to: e.to, method: call.method });
+      // The instance's own role check: Owner, Maintainers, read or write.
+      const answer = cred === owner || cred === reader ? answerOf(call.method, call.log) : { error: { code: "forbidden", text: "not allowed" } };
+      pending.set(e.tag, answer);
+      return Response.json({ id: "fixture" });
+    }
+    if (url.pathname === "/consume") {
+      const tag = url.searchParams.get("tag")!;
+      const answer = pending.get(tag); pending.delete(tag);
+      return Response.json({ body: JSON.stringify(answer) });
+    }
+    const you = cred === owner ? "owner@fixture" : cred === reader ? "reader@fixture" : "stranger@fixture";
+    const routes: Record<string, unknown> = {
+      "/identity": { version: "fixture", owner: "daemon@fixture" },
+      "/status": { you, daemon_owner: false },
+      "/ls": visible ? [rec("#other@fixture"), rec(E)] : [rec("#other@fixture")], "/inactive": [],
+      "/users": [], "/names": [], "/groups": {}, "/holders": { locks: {} }, "/config": {},
+    };
+    return url.pathname in routes ? Response.json(routes[url.pathname]) : Response.json({ error: "no fixture route" }, { status: 404 });
+  } });
+  handle = makeHandler({ daemon: daemon.url.toString(), listen: { hostname: "127.0.0.1", port: 0 }, dev: false });
+});
+afterAll(() => daemon?.stop(true));
+
+async function page(query = "", cred = owner) {
+  const response = await handle(new Request(`http://web.fixture/logs${query}`, { headers: { cookie: `agent_bus_session=${cred}` } }));
+  expect(response.status).toBe(200);
+  return response.text();
+}
+const shown = (html: string) => [...html.matchAll(/data-log-entry="([^"]+)"/g)].map(m => m[1]);
+const tab = (html: string, text: string) => html.match(new RegExp(`>${text}<[^]*?class="count"[^>]*>(\\d+)<`))?.[1];
+
+test("LOGW1 the Logs page lists the main #eventlog newest first, as the visitor, and only reads", async () => {
+  calls.length = 0;
+  const html = await page();
+  expect(html).toContain('href="/logs" class="side-link " aria-current="page"');
+  expect(shown(html)).toEqual(["ci:3", "ci:2", "ci:1", "deploys:3", "deploys:2", "deploys:1"]);
+  expect(html).toContain("&lt;b&gt;notice 3&lt;/b&gt;"); expect(html).not.toContain("<b>notice");
+  expect(html).toMatch(/data-label="Repeats" class="num">4</);
+  expect(tab(html, "All")).toBe("6"); expect(tab(html, "ci")).toBe("3"); expect(tab(html, "deploys")).toBe("3");
+  expect(html).not.toContain("data-logs-fetched");
+  expect(new Set(calls.map(c => c.method))).toEqual(new Set(["list", "read"]));
+  expect(calls.every(c => c.cred === owner && c.to === E)).toBe(true);
+  expect(calls.filter(c => c.method === "read")).toHaveLength(2);
+});
+
+test("LOGW1 level buttons are inclusive and the counts follow the other filters", async () => {
+  const warn = await page("?level=warning%2B");
+  expect(shown(warn)).toEqual(["ci:2", "ci:1", "deploys:2", "deploys:1"]);
+  expect(tab(warn, "ci")).toBe("2"); expect(tab(warn, "All")).toBe("4");
+  expect(warn).toContain(">warning+ (4)<"); expect(warn).toContain(">alert (2)<"); expect(warn).toContain(">notice+ (6)<");
+  expect(warn).toContain("Counts from the last 6 entries fetched.");
+  expect(shown(await page("?level=alert"))).toEqual(["ci:1", "deploys:1"]);
+});
+
+test("LOGW1 a log tag toggles its entries and search matches the text", async () => {
+  const ci = await page("?log=ci");
+  expect(shown(ci)).toEqual(["ci:3", "ci:2", "ci:1"]);
+  expect(ci).toContain(">notice+ (3)<");
+  expect(shown(await page())).toHaveLength(6);
+  const found = await page("?q=WARNING");
+  expect(shown(found)).toEqual(["ci:2", "deploys:2"]);
+  expect(tab(found, "deploys")).toBe("1");
+  // An unknown log is no filter.
+  expect(shown(await page("?log=nope"))).toHaveLength(6);
+});
+
+test("LOGW1 a viewer without a role on #eventlog sees no log data", async () => {
+  calls.length = 0;
+  const html = await page("", stranger);
+  expect(html).toContain("<p data-logs-not-allowed>Not allowed");
+  expect(shown(html)).toEqual([]);
+  expect(html).not.toContain("deploys"); expect(html).not.toContain("No live entries");
+  expect(calls.map(c => c.method)).toEqual(["list"]);
+  expect(shown(await page("", reader))).toHaveLength(6);
+  visible = false;
+  try { expect(await page()).toContain("No #eventlog visible to you"); } finally { visible = true; }
+});

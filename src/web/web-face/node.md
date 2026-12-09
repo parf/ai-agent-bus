@@ -430,6 +430,22 @@ None. Leftover links go to the people pages, which own the removal.
 
 Refresh; jump links; record detail per name; `#message-` anchors; `/user?name=…&return=/diagnostics`.
 
+## `/logs`
+
+The main `#eventlog`'s live entries, read as the visitor; read only ([eventlog roles](../../../docs/agents/eventlog.md#who-may-use-it)).
+
+| Method | Path | Params | Notes |
+|---|---|---|---|
+| GET | `/logs` | `log`, `level` (`alert`, `warning+`; none is `notice+`), `q`, `page` | Navigation entry Logs, `g e` |
+
+| Part | Behaviour |
+|---|---|
+| Reads | One `list`, then one `read` per active log (at most 100), six at a time; every ask waits within one 5 s deadline, so a slow instance never holds the page longer. A log not read in time is named |
+| Rights | Only what `#eventlog` answers the visitor is shown; a refusal shows "Not allowed" and no log data; no visible `#eventlog` record shows an empty state |
+| Table | Newest first by last occurrence: time, level, log, text (escaped), id, repeats |
+| Filters | Log tags as "name count", inclusive level buttons, text search; each counts against the other filters before paging. Any filter shows "Counts from the last N entries fetched" |
+| Never | write, pull, clean or subscription controls |
+
 ## `/healthz`
 
 | Heading | Value |
