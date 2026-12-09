@@ -315,6 +315,6 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
 
 Owner, 2026-12-09 (T-119): promoted from FUTURE.
 
-- ⏳ T-119 Retire a record from the MCP and the web face ([down and retired](records.md#down-and-retired))
+- ✅ T-119 Retire a record from the MCP and the web face ([down and retired](records.md#down-and-retired)). [Landed](DONE.md#retire-from-the-faces).
   - ✅ L1 `record.retire` sets `status` `retired` through `POST /manage`; the admin MCP offers it as `record_retire`, with the name repeated, and `record_reactivate` undoes it. Acceptance: a retired record comes back active and its dropped credential stays dropped; `record_retire` without the repeated name sends nothing; each seen to fail under a mutant.
-  - ☐ L2 A **Retire** card in the web Danger Zone beside **Deactivate**, confirmed by typing the name, with the same authority; the Inactive view's **Reactivate** undoes it and says a new token is needed.
+  - ✅ L2 A **Retire** card in the web Danger Zone beside **Deactivate**, confirmed by typing the name, with the same authority; the Inactive view's **Reactivate** undoes it and says a new token is needed.

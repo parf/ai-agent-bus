@@ -23,6 +23,11 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 
 - ✅ [Declared record state](records.md#down-and-retired) landed 2026-12-09 (`3723bf194`), read by W2A and W1C. A record is `active`, `down` or `retired`, set by the status edit. Down refuses a new send with `409`, and retired with `410`, which also revokes its credential. Both are listed with their state; everything else serves under its own authority; and the store's format 13 renames `inactive` to `down`.
 
+## Retire from the faces
+
+- ✅ T-119 L1 landed 2026-12-09 (`ab04ea1c`), read by W1C and W2A. The admin MCP's `record_retire` sets `status` `retired` with the name repeated, and `record_reactivate` brings the record back without its dropped credential; its two acceptance checks, a call without the repeated name sending nothing and the dropped credential staying dropped, were each seen to fail under a mutant.
+- ✅ T-119 L2 landed 2026-12-09 (`b32cbf4f`…`4e7cc2fe`), read by W2C and W2B. The web Danger Zone's **Retire** card leads to a confirmation that takes the name typed again; the Inactive view's **Reactivate** undoes it, and only for an agent says its credential was dropped and a new token is needed ([Getting a token](../../docs/02-access.md#getting-a-token)). Inactivity is checked on the name the daemon resolves, so a down record is inactive under either spelling. Mutants: a wrong name typed, no manager check, a cross-site POST, the raw-spelling inactivity check, and the token and credential text on a queue.
+
 ## Nobody is reading
 
 - ✅ [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them) landed 2026-12-09 (`23d3759a4`), read by W2A and W1C. Sends report the final inbox’s reader count, and CLI and MCP calls end their wait after a sustained gap while the request remains queued.
