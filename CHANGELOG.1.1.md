@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.7 — 2026-12-09
+
+The runner validates a kept token before a help-only agent answers and retries its start probe; fresh installs are bare end to end.
+
 ## 1.1.6 — 2026-12-09
 
 The runner shows masked recent stderr to its managers and never forwards a self-serving agent's stderr; setup registers bare runner names; the Logs page covers every #eventlog instance.

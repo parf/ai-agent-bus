@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.12
+
+Finished bulk jobs are kept seven days, then removed by the poll; running jobs are never pruned.
+
 ## 0.4.11
 
 Adds bulk_upsert from a JSONL bigfile through one #voyage batch; a caller-named bigfile must be on the caller's own record or one it manages.
