@@ -37,11 +37,12 @@ This node, owner's decision 2026-12-09: only the bus's own and runner agents and
 |---|---|
 | Candidates | extract the newest stopped-daemon backup to a private directory, run `agent-busd bare-names --db=<copy>/daemon/agent-bus.db --dry-run`, and send the list to `#ab-ceo` |
 | Names | `#ab-ceo` and the owner write the `--only-file`; apps stay out: `#mdhouse`, `#memex` and their agents, and the senders memex compares by name (`#imap/f1f`, `#slack`, `#telegram/parf`) |
-| Review | `--dry-run --only-file=<file>` on the copy; `#ab-ceo` reads every change, `dangling` and `not found` line |
+| Review | `--dry-run --only-file=<file>` on the copy; `#ab-ceo` reads every change, `taken`, `dangling`, `not found` and `free text` line |
+| Rehearse, must pass | the writing run on the copy: `agent-busd bare-names --db=<copy>/daemon/agent-bus.db --socket= --only-file=<file>` ends `the daemon loads the result`; a second run reports `0 changes written`. Any `taken` line or refusal stops the migration here |
 | Stop and back up | `systemctl stop agent-busd`, then the [stopped-daemon backup](../../docs/administration.md#stopped-daemon-backup) |
-| Run | `sudo -u agent-busd agent-busd bare-names --db=/var/lib/agent-bus/daemon/agent-bus.db --socket=/run/agent-bus/bus.sock --only-file=<file>`, the paths the unit passes |
+| Run | `install -o agent-busd -m 0600 <file> /var/lib/agent-bus/daemon/bare-names.only`, then `sudo -u agent-busd agent-busd bare-names --db=/var/lib/agent-bus/daemon/agent-bus.db --socket=/run/agent-bus/bus.sock --only-file=/var/lib/agent-bus/daemon/bare-names.only`, the paths the unit passes; it must end `the daemon loads the result` |
 | Start | `systemctl start agent-busd`, restart the runners, then `src/check-deploy.sh` |
-| Back out | restore the backup taken at "Stop and back up" |
+| Back out | restore the backup taken at "Stop and back up"; a runner of this release reads a moved token under either spelling, and for an older one, in each runner's `tokens/`, rename each moved `%23<name>` back to `%23<name>@parf.us` |
 
 - Not moved by the run: a runner's `agents.json` naming a host name, `AGENT_BUS_SESSION_FILE` holders whose `whoami` turns bare, and `--ssh-keys` lines naming a principal. Each still reaches its record through the paired spelling; list any that matter before the run.
 - Not for a node whose own realm a directory backs: the run cannot see the daemon's flags.
