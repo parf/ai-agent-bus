@@ -192,6 +192,7 @@ type runner struct {
 	readHost  string    // the hostname its reads state; empty states none
 	person    string    // the User that agent is — and so every agent it serves — owned by
 	realm     string
+	pairs     bool           // the daemon holds a name and its own-realm spelling as one record: asked at start
 	agents    string         // shared agent.d
 	bundled   string         // bundled agents; opt-in
 	identity  daemonProtocol // the daemon's identity, as read at each load; nil asks the bus
@@ -303,6 +304,13 @@ func (r *runner) become() error {
 	if n, err := protocol.ParseName(r.name); err == nil {
 		r.realm = n.Realm
 	}
+	if r.realm == "" {
+		// A runner registered bare learns the realm from the bus.
+		if r.realm, err = r.bus.realm(); err != nil {
+			return fmt.Errorf("the bus realm: %w", err)
+		}
+	}
+	r.pairs = r.spellingsPair()
 	owner, err := r.bus.ownerOf(r.name)
 	if err != nil {
 		return fmt.Errorf("whose runner %s is: %w", r.name, err)
@@ -492,10 +500,7 @@ func (r *runner) status() statusAnswer {
 			}
 		}
 		if !seen {
-			n := "#" + pkg
-			if r.realm != "" {
-				n += "@" + r.realm
-			}
+			n := r.local("#" + pkg)
 			st.Agents = append(st.Agents, agentStatus{Name: n, Key: pkg, State: "installing", Reason: "an install of " + pkg + " is under way"})
 		}
 	}
@@ -508,11 +513,17 @@ func (r *runner) agentName(in installed) string {
 	if in.Host.Name != "" {
 		return in.Host.Name
 	}
-	n := "#" + in.Key
-	if r.realm != "" {
-		n += "@" + r.realm
+	return r.local("#" + in.Key)
+}
+
+// local is a name the runner makes for its own agents: bare wherever the
+// daemon pairs it with its own-realm spelling, and on a bare runner; in the
+// realm otherwise, where the two would be different records.
+func (r *runner) local(name string) string {
+	if r.pairs || r.realm == "" || r.name != "" && r.bare(r.name) == r.name {
+		return name
 	}
-	return n
+	return name + "@" + r.realm
 }
 
 // help is the runner's self-description, its answer to an ask for help
@@ -747,6 +758,41 @@ func (c *client) postContext(parent context.Context, path string, body, into any
 		return json.Unmarshal(out, into)
 	}
 	return nil
+}
+
+// spellingsPair is whether the daemon holds a name and its own-realm spelling
+// as one record (internal/core/spelling.go), asked of the daemon itself: the
+// runner's own name, looked up in its other spelling, answers as itself.
+func (r *runner) spellingsPair() bool {
+	if r.realm == "" {
+		return false
+	}
+	other := r.bare(r.name)
+	if other == r.name {
+		other = r.name + "@" + r.realm
+	}
+	canon, err := r.bus.lookupName(other)
+	return err == nil && canon == r.name
+}
+
+// realm is the bus's own realm, as its status says it, or "".
+func (c *client) realm() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, code, err := c.do(ctx, "GET", "/status", nil, nil)
+	if err != nil {
+		return "", err
+	}
+	if code >= 400 {
+		return "", errors.New(strings.TrimSpace(string(out)))
+	}
+	var st struct {
+		Realm string `json:"realm"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil {
+		return "", fmt.Errorf("the daemon did not say: %s", strings.TrimSpace(string(out)))
+	}
+	return st.Realm, nil
 }
 
 // lookupName is the name of the record name finds, as the daemon holds it.

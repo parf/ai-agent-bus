@@ -683,11 +683,14 @@ func isRecord(as *client, who, name string) bool {
 // under its bare name. One kept before under its own-realm spelling is read
 // there until a bare one exists, whichever spelling name is given in.
 func (r *runner) tokenFile(name string) string {
+	if !r.pairs {
+		return filepath.Join(r.host, "tokens", url.PathEscape(name))
+	}
 	dir, b := filepath.Join(r.host, "tokens"), r.bare(name)
 	bare := filepath.Join(dir, url.PathEscape(b))
 	if n, err := protocol.ParseName(b); err == nil && n.Realm == "" && n.Mount == "" && r.realm != "" {
 		if _, err := os.Stat(bare); errors.Is(err, fs.ErrNotExist) {
-			if old := filepath.Join(dir, url.PathEscape(b+"@"+r.realm)); fileExists(old) {
+			if old := filepath.Join(dir, url.PathEscape(b+"@"+strings.ToLower(r.realm))); fileExists(old) {
 				return old
 			}
 		}

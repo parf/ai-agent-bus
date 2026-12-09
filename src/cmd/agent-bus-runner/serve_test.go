@@ -231,7 +231,7 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	r := &runner{realm: "h", host: t.TempDir(), say: io.Discard, person: "alice@h",
+	r := &runner{realm: "h", pairs: true, host: t.TempDir(), say: io.Discard, person: "alice@h",
 		bus: &client{http: srv.Client(), base: srv.URL, token: "tok-#runner/alice@h"}}
 	if got, want := r.tokenFile("#bare@h"), filepath.Join(r.host, "tokens", "%23bare"); got != want {
 		t.Fatalf("token file %s, not %s", got, want)
@@ -298,5 +298,62 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 	}
 	if got, err := r.claim(installed{Key: "imap/parf@comfi.com"}, in); err == nil || got != "" {
 		t.Fatalf("%s took another record's token: %q %v", in, got, err)
+	}
+}
+
+// The runner names its own agents bare only where the daemon holds the two
+// spellings as one record, which it asks the daemon at start; elsewhere a
+// bare and a qualified name are two records and are never taken for one (SN1).
+func TestTheRunnerGoesBareOnlyWhereTheDaemonPairs(t *testing.T) {
+	paired := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/status":
+			io.WriteString(w, `{"you":"#runner","realm":"h"}`)
+		case "/lookup":
+			n := req.URL.Query().Get("name")
+			if (n == "#runner@h" || n == "#runner") && paired {
+				io.WriteString(w, `{"name":"#runner","owner":"alice@h"}`)
+				return
+			}
+			if n == "#runner" {
+				io.WriteString(w, `{"name":"#runner","owner":"alice@h"}`)
+				return
+			}
+			http.Error(w, `{"error":"no such name"}`, http.StatusNotFound)
+		default:
+			http.Error(w, "fixture", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	for _, pair := range []bool{true, false} {
+		paired = pair
+		r := &runner{host: t.TempDir(), say: io.Discard, bus: &client{http: srv.Client(), base: srv.URL, token: "tok"}}
+		if err := r.become(); err != nil {
+			t.Fatal(err)
+		}
+		// A runner registered bare learns its realm from the bus.
+		if r.realm != "h" || r.pairs != pair {
+			t.Fatalf("paired %v: realm %q, pairs %v", pair, r.realm, r.pairs)
+		}
+		// A bare runner names its agents bare either way.
+		if got := r.agentName(installed{Key: "ai"}); got != "#ai" {
+			t.Fatalf("paired %v: #ai named %s", pair, got)
+		}
+		// Its token file is the bare one only where the two spellings are one record.
+		want := map[bool]string{true: "%23ai", false: url.PathEscape("#ai@h")}[pair]
+		if got := r.tokenFile("#ai@h"); got != filepath.Join(r.host, "tokens", want) {
+			t.Fatalf("paired %v: #ai@h's token file %s", pair, got)
+		}
+	}
+	// A runner in its realm keeps that realm for its agents where the daemon
+	// does not pair, and drops it where it does.
+	q := &runner{name: "#runner@h", realm: "h"}
+	if got := q.agentName(installed{Key: "ai"}); got != "#ai@h" {
+		t.Fatalf("unpaired qualified runner: #ai named %s", got)
+	}
+	q.pairs = true
+	if got := q.agentName(installed{Key: "ai"}); got != "#ai" {
+		t.Fatalf("paired qualified runner: #ai named %s", got)
 	}
 }
