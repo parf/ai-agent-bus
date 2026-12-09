@@ -8,7 +8,8 @@ Automatic lifetime and removal while served remain future scope below.
 ## Down and retired
 
 **A record says what its owner means it to be, and what separates the words is
-what a caller is told to do about it.** One verb sets it; the state is
+what a caller is told to do about it.** One verb sets it, the existing status
+edit, with `status` set to `active`, `down` or `retired`. The state is
 **declared**, never inferred — the same distinction the hostname field is built
 on ([where a member says it is](../R1.0-Release/runner-implementation.md#where-a-member-says-it-is)).
 
@@ -23,15 +24,12 @@ owner knew and the caller did not.
 
 **Both are the record's owner or its assigned maintainers, in both
 directions** — the [record management
-authority](../../docs/01-identity-and-authority.md#groups) that already
+authority](../../docs/01-identity-and-authority.md#record-authority) that already
 disables and deletes. Declaring and undoing are the same authority: whoever may
 retire a name may bring it back. That adds no new authority, needs no new
 group, and leaves nobody able to make a change they cannot reverse. The daemon
-owner is not named here because over a record with a living owner it has no
-authority to name: record management is the owner, the record's own principal,
-or the group it names ([authority](../../docs/01-identity-and-authority.md#groups)),
-and `manages` has no clause for the daemon owner — not for this or for
-anything else. A record nobody can reach is not an exception either: it is
+Owner keeps the node-wide management override it already has over a record, as
+it does for reactivating a disabled one today. A record nobody can reach is not an exception: it is
 [deleted, not adopted](../../docs/01-identity-and-authority.md#orphaned-records), so
 there is no record left to hold authority over.
 
@@ -50,9 +48,17 @@ includes our bugs ([refusals](../../docs/05-discovery.md#refusals)). An owner's
 decision answered as a server fault would be invisible there and
 indistinguishable from a daemon bug in the log.
 
-`409` is what a disabled record answers **today**, so `down` changes nothing
-for a caller that already handles it, and *conflicts with the state this
-resource is in* is what an administrative state is.
+**Both are listed, with their state.** A disabled record used to be no such
+entity: hidden from every listing and answered `404`, which is the *no such
+name* this section rules out. `down` replaces that answer with `409`, and the
+stored `inactive` is renamed `down` when the state format changes. *Conflicts
+with the state this resource is in* is what an administrative state is.
+
+Implementation notes (#ab-dir, 2026-12-09, within the owner's answers):
+
+- A record whose own state is active but whose User is suspended stays no such entity, `404`. Only a record's own declared state answers `409` or `410`.
+- A User keeps `active` and `inactive`; the rename touches records only.
+- The ACL is asked before the state, so a caller who may not send never learns it.
 
 **Nothing new accumulates is not the same as nothing is there.** A backlog
 already in the inbox is kept; what is refused is anything new. That is exactly

@@ -22,6 +22,10 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 | Reader-less calls have a grace period (U1) | [call wait](records.md#coming-back-in-a-moment-is-not-one-of-them) | Owner, 2026-12-09 |
 | Send results include the reader count (U2) | [send result](records.md#coming-back-in-a-moment-is-not-one-of-them) | Owner, 2026-12-09 |
 | Reader notices describe the instant and exclude mounts (U3) | [reader notice](records.md#coming-back-in-a-moment-is-not-one-of-them) | Owner, 2026-12-09 |
+| `down` is today's inactive record status, renamed in the store; it answers `409` and is listed with its state, replacing the hidden, no-such-entity answer | [down and retired](records.md#down-and-retired) | Owner, 2026-12-09, through #ab-ceo |
+| The daemon Owner keeps its management override over a declared state, as for reactivating today | [down and retired](records.md#down-and-retired) | Owner, 2026-12-09, through #ab-ceo |
+| The declared state is set by the existing status edit: `active`, `down` or `retired` | [down and retired](records.md#down-and-retired) | Owner, 2026-12-09, through #ab-ceo |
+| A retired record is listed with its state and refuses with `410` | [down and retired](records.md#down-and-retired) | Owner, 2026-12-09, through #ab-ceo |
 | One contract for the set | [definition](services.md#one-contract-for-the-set) | D151, D152, D153 |
 | The bus watching itself | [definition](services.md#the-bus-watching-itself) | D155, D156 |
 | People and the world outside | [definition](services.md#people-and-the-world-outside) | D157, D158, D167 |
