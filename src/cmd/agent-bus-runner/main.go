@@ -333,6 +333,7 @@ func (r *runner) become() error {
 func (r *runner) reload() {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
+	r.bareTokenFiles(r.ctx)
 	r.stopped = nil
 	r.apply()
 }

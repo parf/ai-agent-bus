@@ -30,6 +30,7 @@ func (r *runner) reloadStatusThen(parent context.Context, wait time.Duration, ap
 		before[name] = s.kept
 	}
 	r.mu.Unlock()
+	r.bareTokenFiles(ctx)
 	r.stopped = nil
 	r.apply()
 	r.mu.Lock()
