@@ -25,7 +25,8 @@ import {
   stripOuterAntigravityEnv,
 } from "./agy-plugin.ts";
 import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS, type Push } from "../mcp/push.ts";
-import { pushBinders } from "./push-binding.ts";
+import { pushBinders, unsentNotices } from "./push-binding.ts";
+import type { Held } from "../mcp/push.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
@@ -153,6 +154,10 @@ let terminal: Terminal | undefined;
 // Codex and OpenCode serve an Ask AI start's bridge here.
 let askBridge: AskAIBridge | undefined;
 let control: ReturnType<typeof serveControl> | undefined;
+// The messages the launcher's pushes consumed and could not deliver yet (J60b): told on exit, as nothing else will.
+let held: Held | undefined;
+// How long cleanup lets a stopping push finish the delivery in hand, so it lands in `held` rather than vanishing.
+const PUSH_SETTLE_MS = 2000;
 let stopping = false;
 let cleanupPromise: Promise<void> | undefined;
 function cleanup(): Promise<void> {
@@ -165,10 +170,12 @@ function cleanup(): Promise<void> {
   codex?.stop();
   opencode?.stop();
   agy?.stop();
+  if (push) await Promise.race([push.done.catch(() => {}), Bun.sleep(PUSH_SETTLE_MS)]);
   for (const child of children.splice(0).reverse()) await stop(child);
   bindings?.close();
   if (runDir) rmSync(runDir, { recursive: true, force: true });
   terminal?.restore();
+  for (const line of held ? unsentNotices(held) : []) warn(line);
   })();
 }
 process.on("SIGHUP", () => { void cleanup().then(() => process.exit(129)); });
@@ -619,10 +626,12 @@ ${COPYRIGHT}`);
   };
   saveEnv();
   // An Ask AI thread acts as the person: no other agent's message is pushed into it (J178).
-  const { bindThread, bindSession, bindAgy } = pushBinders({
+  const binders = pushBinders({
     runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn,
     codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI,
   });
+  const { bindThread, bindSession, bindAgy } = binders;
+  held = binders.held;
   if (codex) {
     const thread = fresh ? undefined : await codex.openThread(session.id);
     if (thread) bindThread(thread);

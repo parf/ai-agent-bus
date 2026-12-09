@@ -28,6 +28,13 @@ export type PushBinding = {
   inbox?: boolean;
 };
 
+/** One line per message a push consumed and still holds undelivered: what the session is told when it quits with
+ *  them, since the bus has already handed them over and nothing will deliver them again (T-114). Never the body. */
+export function unsentNotices(held: Held): string[] {
+  return [...(held.kept?.values() ?? [])].map(({ message: e }) =>
+    `message ${e.message_id} from ${e.from}${e.topic ? ` (topic ${e.topic})` : ""} was consumed but not delivered before this session quit; ask ${e.from} to send it again`);
+}
+
 export function pushBinders(b: PushBinding) {
   // The one place a push starts. The supervisor restarts a push that stopped after a failed delivery, and `held`
   // outlives each one: the message it could not deliver goes in first when the next starts, and a drop reaches the

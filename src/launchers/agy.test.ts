@@ -20,7 +20,7 @@ import {
   AGY_SHARED_LOGIN_WARNING,
 } from "./agy-plugin.ts";
 import { serveControl } from "./control.ts";
-import { pushBinders } from "./push-binding.ts";
+import { pushBinders, unsentNotices } from "./push-binding.ts";
 import { accountOf, terminalTitle } from "./terminal.ts";
 import { runtimeTags } from "../mcp/bus.ts";
 
@@ -718,5 +718,40 @@ describe("agy hold: stopping (T-114 FUTURE)", () => {
     expect(agyTransientDelivery(err)).toBe(true);
     expect(String((err as Error).message)).toContain("stopping");
     expect(sent).toEqual([]);
+  });
+});
+
+describe("a quit during the bootstrap hold (T-114 FUTURE)", () => {
+  test("the held message is kept, not sent, and the exit notice names it without its body", async () => {
+    const sent: string[] = [];
+    const agy = new Agy(["agy"], () => {}, {}, async (_b, args) => { sent.push(args[args.length - 1]!); return { status: 0, stderr: "" }; },
+      undefined, { runState: async () => "RUN_STATE_RUNNING", warn: () => {} });
+    let consumed = 0;
+    let currentPush: { stop(): void; done: Promise<void> } | undefined;
+    const fakeBus = {
+      name: "#agy/test@node",
+      async consume() {
+        if (consumed++ === 0) return { message_id: "m-7", from: "#alice@node", to: "#agy/test@node", topic: "T-9", at: "2026-12-09T00:00:00Z", body: "secret body" };
+        await Bun.sleep(10_000);
+        return null;
+      },
+    } as any;
+    const { bindAgy, held } = pushBinders({
+      runtime: "agy", session: { id: VALID_ID },
+      bindings: { lock: () => true, save: () => {} },
+      bus: () => fakeBus, env: () => ({}), name: () => "#agy/test@node", base: () => "#agy/test@node",
+      log: () => {}, warn: () => {}, agy, setPush: (p) => { currentPush = p; },
+    });
+    bindAgy({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "tok" });
+    await Bun.sleep(50);   // the message is in hand, waiting on the first turn
+    expect(unsentNotices(held)).toEqual([]);
+    // The launcher's cleanup: stop the push and the adapter, then let the push finish the delivery in hand.
+    currentPush!.stop();
+    agy.stop();
+    await currentPush!.done;
+    expect(sent).toEqual([]);
+    const notices = unsentNotices(held);
+    expect(notices).toEqual(["message m-7 from #alice@node (topic T-9) was consumed but not delivered before this session quit; ask #alice@node to send it again"]);
+    expect(notices.join()).not.toContain("secret body");
   });
 });
