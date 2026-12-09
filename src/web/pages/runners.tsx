@@ -260,9 +260,9 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
         </div>
       </> : null}
       {!answer ? <Muted>Not known: the runner did not answer, so its agents are not listed rather than shown as none.</Muted>
-        : agents.length === 0 ? <Muted>The runner serves no agents.</Muted>
-        : shown.length === 0 ? <Muted>No visible agents match these filters.</Muted>
-        : <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">
+        : matching.length === 0 ? <Muted>{filtered ? "No visible agents match these filters." : "No visible agents."}</Muted>
+        : null}
+      {shown.length > 0 ? <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">
           <thead><tr><th>Agent</th><th>State</th><th>Processes</th><th>Protection</th><th>Inbox</th><th>Last used</th><th>Manage</th></tr></thead>
           <tbody>{shown.map(a => {
             const r = visible.get(a.name);
@@ -281,7 +281,7 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
               <td data-label="Manage"><a href={settingsHref(rec.name, a.key)} data-manage>Manage</a></td>
             </tr>;
           })}</tbody>
-        </table></div></div>}
+        </table></div></div> : null}
       {showDiagnostics && shown.some(a => !visible.has(a.name)) ? <p class="muted small">The runner also reports agents whose records you cannot see. These rows are unlinked and outside the match count.</p> : null}
       {pages > 1 ? <Pager label="Runner agent pages"
         prev={page > 1 ? pageHref(page - 1) : undefined}

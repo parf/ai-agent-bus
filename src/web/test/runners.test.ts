@@ -315,6 +315,18 @@ test("RW10 counts and filters only records the visitor can see", async () => {
     expect(hiddenOnly).not.toContain("data-runner-matches");
     expect(hiddenOnly).not.toContain('id="runner-tag"');
     expect(hiddenOnly).not.toContain('id="runner-state"');
+    const hiddenOnlyFiltered = await page("&q=rw10");
+
+    responseAgents = [];
+    const empty = await page();
+    const emptyFiltered = await page("&q=rw10");
+    for (const html of [hiddenOnly, empty]) {
+      expect(html).toContain('<span class="muted">No visible agents.</span>');
+    }
+    for (const html of [hiddenOnlyFiltered, emptyFiltered]) {
+      expect(html).toContain('<span class="muted">No visible agents match these filters.</span>');
+      expect(rows(html, "agent")).toEqual([]);
+    }
   } finally {
     responseAgents = undefined;
     if (added.includes(peer)) {
@@ -359,7 +371,7 @@ test("RW10 counts matching agents before pagination", async () => {
 test("a runner that does not answer is identified, not shown with no agents", async () => {
   const t = await (await req(`/runner?name=${encodeURIComponent(B)}`, await signIn(owner))).text();
   expect(t).toContain('data-runner-problem>No answer within 2 s');
-  expect(t).not.toContain("The runner serves no agents");
+  expect(t).not.toContain("No visible agents.");
   expect(rows(t, "agent")).toEqual([]);
 });
 
