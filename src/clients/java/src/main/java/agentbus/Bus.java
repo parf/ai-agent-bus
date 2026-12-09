@@ -1,6 +1,7 @@
 package agentbus;
 
 import agentbus.BusException.IdentityMismatchException;
+import agentbus.BusException.RefusalException;
 import agentbus.Message.ReplyTo;
 import agentbus.Options.Call;
 import agentbus.Options.Connect;
@@ -74,12 +75,29 @@ public final class Bus implements AutoCloseable {
         String n = name;
         if (n == null) {
             n = String.valueOf(((Map<?, ?>) t.json("GET", "/status", null, null, false, limit)).get("you"));
-            if (expect.isPresent() && !expect.get().equals(n)) {
+            if (expect.isPresent() && !expect.get().equals(n) && !sameRecord(expect.get(), n, limit)) {
                 throw new IdentityMismatchException("the credential is " + n + ", not " + expect.get());
             }
             name = n;
         }
         return n;
+    }
+
+    /**
+     * Whether {@code expected} names the caller's own record {@code you}, as the daemon resolves it with this
+     * credential: a name and its other spelling in the bus's own realm are one record only where the daemon pairs
+     * them (src/internal/core/spelling.go). A malformed, forbidden or not-found answer, or another record, is no;
+     * any other failure is the daemon's and is thrown.
+     */
+    private boolean sameRecord(String expected, String you, Duration limit) {
+        Object rec;
+        try {
+            rec = t.json("GET", "/lookup", Map.of("name", expected), null, false, limit);
+        } catch (RefusalException e) {
+            if (e.status() == 400 || e.status() == 403 || e.status() == 404) return false;
+            throw e;
+        }
+        return rec instanceof Map<?, ?> m && you.equals(m.get("name"));
     }
 
     /** Totals, counters, and who the caller is with what authority. */

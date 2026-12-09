@@ -1597,6 +1597,48 @@ public final class BusTest {
         };
         section("shared event-log vectors", () -> eventVectors.run("events"));
         section("shared event-subscription vectors", () -> eventVectors.run("event-subscriptions"));
+        // SN1, the clients' shared case: the daemon decides whether the expected name is the caller's own record.
+        // #worker and #worker@fixture are one record; #twin and #twin@fixture are two, registered before the realm
+        // paired them; another realm, another agent and a user's realm spelling never match.
+        section("SN1 expected name", () -> {
+            try (VectorDaemon daemon = new VectorDaemon()) {
+                for (String expected : List.of("#worker", "#WORKER@Fixture")) {
+                    Throwable e = null;
+                    String you = null;
+                    try {
+                        you = Bus.connect(Connect.of(daemon.addr, (String) daemon.tokens.get("#worker@fixture")).expectName(expected).timeout(Duration.ofSeconds(10))).name();
+                    } catch (Throwable t) { e = t; }
+                    check("#worker@fixture expected as " + expected, e == null && "#worker@fixture".equals(you), e == null ? you : name(e));
+                }
+                for (List<String> c : List.of(List.of("#twin@fixture", "#twin"), List.of("#twin", "#twin@fixture"), List.of("#worker@fixture", "#worker@other"),
+                        List.of("#worker@fixture", "#caller"), List.of("owner@fixture", "owner"))) {
+                    Throwable e = thrown(() -> Bus.connect(Connect.of(daemon.addr, (String) daemon.tokens.get(c.get(0))).expectName(c.get(1)).timeout(Duration.ofSeconds(10))));
+                    check(c.get(0) + " expected as " + c.get(1) + " is a mismatch", e instanceof IdentityMismatchException, name(e));
+                }
+            }
+            // A lookup refusal of the expected name is a mismatch; a daemon failure is thrown as itself.
+            for (int code : new int[] {404, 403, 500, 503}) {
+                com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+                server.createContext("/", x -> {
+                    String path = x.getRequestURI().getPath();
+                    int status = path.equals("/lookup") ? code : 200;
+                    byte[] body = (path.equals("/identity") ? "{\"protocol\":1,\"protocol_min\":1}"
+                            : path.equals("/lookup") ? "{\"error\":\"cause\"}" : "{\"you\":\"#me@x\",\"realm\":\"x\"}").getBytes(StandardCharsets.UTF_8);
+                    x.sendResponseHeaders(status, body.length);
+                    x.getResponseBody().write(body);
+                    x.close();
+                });
+                server.start();
+                try {
+                    Throwable e = thrown(() -> Bus.connect(Connect.of("http://127.0.0.1:" + server.getAddress().getPort(), "fixture").expectName("#me").timeout(Duration.ofSeconds(5))));
+                    boolean mismatch = code == 403 || code == 404;
+                    check("lookup " + code + (mismatch ? " is a mismatch" : " is the refusal itself"),
+                            mismatch ? e instanceof IdentityMismatchException : e instanceof RefusalException r && r.status() == code, name(e));
+                } finally {
+                    server.stop(0);
+                }
+            }
+        });
         section("event-log example", () -> {
             try (VectorDaemon daemon = new VectorDaemon()) {
                 List<String> lines = EventLogExample.run(daemon.addr, daemon.tokens);
