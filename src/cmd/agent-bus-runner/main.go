@@ -195,6 +195,7 @@ type runner struct {
 	person    string    // the User that agent is — and so every agent it serves — owned by
 	realm     string
 	pairs     bool           // the daemon holds a name and its own-realm spelling as one record: asked at start
+	settled   map[string]bool // token files the daemon answered for and that stay where they are, until the next start
 	agents    string         // shared agent.d
 	bundled   string         // bundled agents; opt-in
 	identity  daemonProtocol // the daemon's identity, as read at each load; nil asks the bus

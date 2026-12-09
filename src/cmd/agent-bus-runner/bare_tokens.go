@@ -8,14 +8,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
 // bareTokenFiles moves each token kept under its own-realm spelling to the
 // bare file once the daemon names its record bare, as it does after the store
 // migration (agent-busd bare-names); the runner then names that agent bare.
-// It asks with the token itself, so the record is always its own to see. A
-// record still held under its realm keeps its file, and one the daemon could
-// not answer for is asked again at the next reload. It holds no lock.
+// It moves a token only when the token itself is the bare record and that
+// record is its person's, as a kept token must be. A file the daemon answered
+// for and that stays is not asked about again until the next start; one it
+// could not answer for, within a few seconds, is asked at the next reload.
+// The caller holds reloadMu, never r.mu.
+// askTimeout bounds each question, so a slow daemon holds a reload only briefly.
+const askTimeout = 5 * time.Second
+
 func (r *runner) bareTokenFiles(ctx context.Context) {
 	if !r.pairs || r.realm == "" {
 		return
@@ -28,6 +36,9 @@ func (r *runner) bareTokenFiles(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	if r.settled == nil {
+		r.settled = map[string]bool{}
+	}
 	suffix := "@" + strings.ToLower(r.realm)
 	for _, e := range entries {
 		name, err := url.PathUnescape(e.Name())
@@ -36,21 +47,30 @@ func (r *runner) bareTokenFiles(ctx context.Context) {
 		}
 		b := r.bare(name)
 		old, bare := filepath.Join(dir, e.Name()), filepath.Join(dir, url.PathEscape(b))
-		if b == name || fileExists(bare) {
+		if b == name || fileExists(bare) || r.settled[e.Name()] {
 			continue
 		}
 		token, err := os.ReadFile(old)
 		if err != nil {
 			continue
 		}
-		rec, err := r.bus.as(strings.TrimSpace(string(token))).lookupRecord(ctx, name)
-		if err != nil {
-			if !errors.Is(err, errNoSuchName) && ctx.Err() == nil {
+		as := r.bus.as(strings.TrimSpace(string(token)))
+		ask, cancel := context.WithTimeout(ctx, askTimeout)
+		who, err := as.whoamiIn(ask)
+		var rec protocol.Record
+		if err == nil {
+			rec, err = as.lookupRecord(ask, name)
+		}
+		cancel()
+		if err != nil && !errors.Is(err, errNoSuchName) {
+			if ctx.Err() == nil {
 				fmt.Fprintf(r.say, "%s: whether %s is bare now: %v; asked again at the next reload\n", r.name, name, err)
 			}
 			continue
 		}
-		if rec.Name != b {
+		// The token must be the bare record, and that record its person's.
+		if err != nil || who != b || rec.Name != b || rec.Owner != r.person {
+			r.settled[e.Name()] = true
 			continue
 		}
 		// A link never replaces a bare file kept meanwhile; the old name goes after.
