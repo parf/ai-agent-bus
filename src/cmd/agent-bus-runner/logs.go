@@ -69,6 +69,13 @@ func (r *runner) logOf(key string) *logRing {
 	return r.logs[key]
 }
 
+// dropLog forgets key's ring: what an earlier generation wrote is not the next one's.
+func (r *runner) dropLog(key string) {
+	r.logsMu.Lock()
+	defer r.logsMu.Unlock()
+	delete(r.logs, key)
+}
+
 // logTee writes the masked stream to the journal and to the agent's ring.
 type logTee struct {
 	out  io.Writer

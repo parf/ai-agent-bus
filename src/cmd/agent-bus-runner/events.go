@@ -325,8 +325,13 @@ func (t *teeLines) flush() {
 // stderrOf is the writer for a child's stderr: the secret masker first, then
 // the runner's journal and the agent's `logs` ring, with each finished masked
 // line also forwarded to the agent's own log when the runner writes events.
+// A self-serving generation's stderr never enters the ring: the runner never
+// read the Secret it fetched, so it cannot have masked it.
 func (r *runner) stderrOf(s *served, secrets []string) *stderrLine {
-	var out io.Writer = logTee{out: prefixed{r.say, s.name + ": "}, ring: r.logOf(s.in.Key)}
+	var out io.Writer = prefixed{r.say, s.name + ": "}
+	if s.in.Agent.Serves != "itself" {
+		out = logTee{out: out, ring: r.logOf(s.in.Key)}
+	}
 	if r.events != nil {
 		out = &teeLines{out: out, r: r, s: s}
 	}

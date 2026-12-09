@@ -3,8 +3,12 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -92,5 +96,57 @@ func TestLogsAreForTheRunnersManagersOnly(t *testing.T) {
 	r.handle(protocol.Envelope{From: "owner@h", Body: "logs nobody", Roles: []string{"owner"}})
 	if got := configurationReply(t, b).Body; !strings.HasPrefix(got, "error: no agent nobody") {
 		t.Fatalf("an unknown agent got %q", got)
+	}
+}
+
+// lockedOutput is the runner's journal, read while the agent writes to it.
+type lockedOutput struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (o *lockedOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.Write(p)
+}
+
+func (o *lockedOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
+// A self-serving generation's stderr reaches the journal, never the ring,
+// so no later generation's `logs` can hand it out.
+func TestASelfServingAgentsStderrNeverEntersTheRing(t *testing.T) {
+	out := &lockedOutput{}
+	r, _, _ := configurationFixtureOutput(t, "itself", "echo MARKER-SELF-SERVING >&2; sleep 5", out)
+	for end := time.Now().Add(3 * time.Second); !strings.Contains(out.String(), "MARKER-SELF-SERVING"); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the self-serving agent wrote nothing: %q", out.String())
+		}
+	}
+	if got := r.logOf("fixture").text(); got != "" {
+		t.Fatalf("a self-serving agent's stderr entered the ring: %q", got)
+	}
+}
+
+// A serving-mode change starts the ring afresh: what was kept under one mode
+// is never answered after a reload to the other.
+func TestAServingModeChangeClearsTheRing(t *testing.T) {
+	r, b, script := configurationFixture(t, "itself", "sleep 5")
+	io.WriteString(r.logOf("fixture"), "MARKER-OLD-GENERATION\n")
+	dir := filepath.Dir(script)
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), mustJSON(map[string]any{"description": "Test agent", "command": "/bin/sh " + script, "asks": []string{"status", "mcp"}, "processes": 1, "deadline": "100ms"}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.reload()
+	if r.servesItself("fixture") {
+		t.Fatal("the reload kept the agent self-serving")
+	}
+	r.handle(protocol.Envelope{From: "owner@h", Body: "logs fixture", Roles: []string{"owner"}})
+	if got := configurationReply(t, b).Body; strings.Contains(got, "MARKER-OLD-GENERATION") || !strings.HasPrefix(got, `{"agent":"fixture"`) {
+		t.Fatalf("after a mode change logs answered %q", got)
 	}
 }
