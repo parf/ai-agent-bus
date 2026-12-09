@@ -9,6 +9,7 @@ import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
 import { waits, currentRunnerAnswer, isRunner } from "../pages/runners.tsx";
 import { fixtureEnv } from "./fixture-env.ts";
+import { PAGE_SIZE } from "../pagination.ts";
 
 const ORIGIN = "http://127.0.0.1:6782";
 const A = "#runner/alpha@test", B = "#runner/beta@test", C = "#runner/gamma@test", D = "#runner/delta@test";
@@ -231,7 +232,7 @@ test("a runner's page lists its agents as it answered, linked back to it, a hidd
   expect(own).toContain("Hello agent");
   // The summary, the inbox from the visitor's own records, and a runner
   // newer than the node named as such.
-  expect(own).toContain("<span data-counts>1 unconfigured · 2 idle</span>");
+  expect(own).toContain("<span data-counts>1 unconfigured · 1 idle</span>");
   expect(own).toMatch(/<td data-label="Inbox" data-inbox>0 reading<\/td>/); // nothing queued: not said
   expect(own).toContain("newer than this node&#39;s"); // the fake is one patch ahead of the actual fixture daemon
   // What the runner reports of itself (RD99), each field as it said.
@@ -252,6 +253,107 @@ test("a runner's page lists its agents as it answered, linked back to it, a hidd
   expect(own).not.toContain("<dt>Asked</dt>"); // the moment the page asked: no news
   expect(own).toContain("2h ago");
   expect(t).toMatch(/<td data-label="Inbox" data-inbox><span class="muted">—<\/span><\/td>/); // bob sees no record, so no inbox
+});
+
+test("RW10 counts and filters only records the visitor can see", async () => {
+  const openlyRun = "#rw10-open@test", hidden = "#rw10-hidden@test", peer = "#runner/rw10-peer@test";
+  const added: string[] = [];
+  try {
+    for (const record of [
+      { name: openlyRun, allow: ["bob"], tags: ["rw10-shared"] },
+      { name: hidden, tags: ["rw10-private-tag"] },
+      { name: peer, allow: ["bob"] },
+    ]) {
+      await api("/register", { kind: "agent", ...record });
+      added.push(record.name);
+    }
+    responseAgents = [
+      { name: hidden, key: "rw10-hidden", enabled: true, state: "rw10-hidden-state", reason: "hidden reason marker" },
+      { name: openlyRun, key: "rw10-open", enabled: false, state: "refused", reason: "Missing fixture cable" },
+    ];
+    const cookie = await signIn(bob);
+    const path = `/runner?name=${encodeURIComponent(A)}`;
+    const page = async (filters = "") => {
+      const response = await req(path + filters, cookie);
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const unfiltered = await page();
+    expect(rows(unfiltered, "agent")).toEqual([hidden, openlyRun]); // The runner's own diagnostics are still present.
+    expect(unfiltered).toContain("<span data-counts>1 refused</span>");
+    expect(unfiltered).toContain("<span data-runner-matches>1 matching agent</span>");
+    expect(unfiltered).toContain('<option value="rw10-shared">rw10-shared</option>');
+    expect(unfiltered).toContain('<option value="refused">refused</option>');
+    for (const value of ["rw10-private-tag", "rw10-hidden-state", "no-tags"]) {
+      expect(unfiltered).not.toContain(`<option value="${value}"`);
+    }
+    const ownerPage = await (await req(path, await signIn(owner))).text();
+    expect(ownerPage).toContain('<option value="rw10-private-tag">rw10-private-tag</option>');
+    expect(ownerPage).toContain('<option value="rw10-hidden-state">rw10-hidden-state</option>');
+
+    for (const filters of ["&q=RW10-OPEN", "&q=FIXTURE+CABLE&tag=rw10-shared&state=refused"]) {
+      const filtered = await page(filters);
+      expect(rows(filtered, "agent")).toEqual([openlyRun]);
+      expect(filtered).toContain("<span data-runner-matches>1 matching agent</span>");
+    }
+    for (const filters of ["&q=hidden+reason+marker", "&tag=rw10-private-tag", "&state=rw10-hidden-state",
+      "&q=fixture+cable&tag=rw10-shared&state=idle"]) {
+      const filtered = await page(filters);
+      expect(rows(filtered, "agent")).toEqual([]);
+      expect(filtered).toContain("<span data-runner-matches>0 matching agents</span>");
+      expect(filtered).not.toContain('<option value="rw10-private-tag"');
+      expect(filtered).not.toContain('<option value="rw10-hidden-state"');
+    }
+
+    const chooser = await (await req("/runners", cookie)).text();
+    const alpha = chooser.match(/<tr data-runner="[^"]*alpha@test">[\s\S]*?<\/tr>/)?.[0];
+    expect(alpha).toContain('<td data-label="Visible agents">1</td>');
+
+    responseAgents = responseAgents.slice(0, 1);
+    const hiddenOnly = await page();
+    expect(rows(hiddenOnly, "agent")).toEqual([hidden]);
+    expect(hiddenOnly).not.toContain("data-runner-matches");
+    expect(hiddenOnly).not.toContain('id="runner-tag"');
+    expect(hiddenOnly).not.toContain('id="runner-state"');
+  } finally {
+    responseAgents = undefined;
+    if (added.includes(peer)) {
+      const token = (await api("/token", { name: peer })).token;
+      await api("/consume?wait=1ms", undefined, token, "GET");
+    }
+    for (const name of added) await api("/unregister", { name });
+  }
+});
+
+test("RW10 counts matching agents before pagination", async () => {
+  const names = Array.from({ length: PAGE_SIZE + 1 }, (_, i) => `#rw10-work-${String(i).padStart(3, "0")}@test`);
+  const added: string[] = [];
+  try {
+    for (const [i, name] of names.entries()) {
+      const tags = i === PAGE_SIZE ? ["rw10-pool", "rw10-last-page"] : ["rw10-pool"];
+      await api("/register", { kind: "agent", name, allow: ["bob"], tags });
+      added.push(name);
+    }
+    responseAgents = names.map((name, i) => ({ name, key: `rw10-work-${i}`, enabled: true, state: "idle" }));
+    const cookie = await signIn(bob);
+    const path = `/runner?name=${encodeURIComponent(A)}`;
+    const selection = path + "&q=rw10-work&tag=rw10-pool&state=idle";
+    const first = await (await req(selection, cookie)).text();
+    expect(rows(first, "agent")).toEqual(names.slice(0, PAGE_SIZE));
+    expect(first).toContain(`<span data-runner-matches>${names.length} matching agents</span>`);
+    expect(first).toContain('<option value="rw10-last-page">rw10-last-page</option>');
+    const next = first.match(/href="([^"]+)" rel="next"/)?.[1]?.replaceAll("&amp;", "&");
+    expect(next).toBe(selection + "&page=2");
+    const second = await (await req(next!, cookie)).text();
+    expect(rows(second, "agent")).toEqual(names.slice(PAGE_SIZE));
+    expect(second).toContain(`<span data-runner-matches>${names.length} matching agents</span>`);
+    const lastTag = await (await req(path + "&tag=rw10-last-page", cookie)).text();
+    expect(rows(lastTag, "agent")).toEqual(names.slice(PAGE_SIZE));
+    expect(lastTag).toContain("<span data-runner-matches>1 matching agent</span>");
+  } finally {
+    responseAgents = undefined;
+    for (const name of added) await api("/unregister", { name });
+  }
 });
 
 test("a runner that does not answer is identified, not shown with no agents", async () => {

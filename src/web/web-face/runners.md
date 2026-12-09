@@ -34,21 +34,27 @@ the records the visitor may see. A `runner` tag, or a name such as
 |---|---|
 | none | the empty state, linking [the host runner](../../../docs/runner/setup.md#the-host-runner) |
 | exactly one | `301` to its `/runner?name=`, decided from this visitor's set on every request; `Cache-Control: no-store` as on every page |
-| several | a table: runner and description, Owner, its answer (`answering · v<version>`, `no answer`, `refused`; `inactive` is not asked), its agent count |
+| several | a table: runner and description, Owner, its answer (`answering · v<version>`, `no answer`, `refused`; `inactive` is not asked), its count of agents the visitor may see |
 
 ## `/runner?name=`
 
 `404` for a name the visitor may not see, and for a visible record that is not
 a runner.
 
+In **Agents**, search by name or refusal reason and filter by tag or state.
+Filter choices and match counts use the visitor’s visible records. The match
+count covers all pages.
+
 | Card | Content |
 |---|---|
 | Head | the runner's name, Owner and description, **Ask again**, which reloads the page and asks `status` once more, and **Host settings**, to [`/runner-settings`](#runner-settingsnamekey) with no agent |
 | Alerts | only when something needs a look: a whole-load error, each refused or unconfigured agent with its reason, each stopped one, each with its sandbox off, each whose last exit was not 0, a runner older than this node |
-| Runner | answering, version — with a warning when it differs from this node's, older meaning the runner was not restarted after an update — host, the count of agents per state and, from a runner that says it, when it started; below them, one compact Agent code · Host settings row with monospace paths and a focusable help tooltip that links to the runner's own record; a whole-load error; or why there is no answer |
-| Agents | one row per agent the runner answered: drawn as the agents list draws a record, its description over its name, linked to `/agent?name=…&return=/runner?name=…` when the visitor may see it, then its tags; otherwise "its record is not visible to you"; state, with "not enabled" when it is not, and whether it serves itself or runs a script per message; processes running of max (min and max on hover), and since when; protection: sandbox, its memory, process and disk limits a bulleted list on hover, a warning when the sandbox is off, nothing when the runner does not say; its inbox, queued only when some are, then reading, and last used, both from the visitor's own record listing, so a hidden record shows none; last, **Manage**, using its inventory `key`. The status answer requires an `agents` array. Each row must be an object with nonempty string `key`, `name` and `state` and boolean `enabled`; an unsupported row refuses the whole status answer. Refused rows may retain invalid inventory names for diagnosis. Optional measurements may be absent, including for refused agents. Not answered: "not known", never an empty list |
+| Runner | answering, version — with a warning when it differs from this node's, older meaning the runner was not restarted after an update — host, the count of visible agents per state and, from a runner that says it, when it started; below them, one compact Agent code · Host settings row with monospace paths and a focusable help tooltip that links to the runner's own record; a whole-load error; or why there is no answer |
+| Agents | a paged table drawn as the agents list draws a record, its description over its name, linked to `/agent?name=…&return=/runner?name=…` when the visitor may see it, then its tags; otherwise "its record is not visible to you"; state, with "not enabled" when it is not, and whether it serves itself or runs a script per message; processes running of max (min and max on hover), and since when; protection: sandbox, its memory, process and disk limits a bulleted list on hover, a warning when the sandbox is off, nothing when the runner does not say; its inbox, queued only when some are, then reading, and last used, both from the visitor's own record listing, so a hidden record shows none; last, **Manage**, using its inventory `key`. The status answer requires an `agents` array. Each row must be an object with nonempty string `key`, `name` and `state` and boolean `enabled`; an unsupported row refuses the whole status answer. Refused rows may retain invalid inventory names for diagnosis. Optional measurements may be absent, including for refused agents. Not answered: "not known", never an empty list |
 
-The page offers no operation: it is information and alerts.
+The first unfiltered page also shows the runner’s unlinked diagnostics for agents whose records the visitor cannot see.
+
+This page shows status and alerts. Runner operations live under **Manage** and **Host settings**.
 
 ## `POST /runner-control`
 

@@ -10,9 +10,11 @@ import { h, Fragment } from "../jsx.ts";
 import { Ctx, LocalProblem, NotFound, Refusal, Unreachable, type CallResult, type Rec } from "../ctx.ts";
 import { DANGER_FIELD, verbCall } from "../capabilities.ts";
 import { respond } from "../ui/frame.tsx";
-import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, KindIcon, DocumentationLink, recordHref } from "../ui/kit.tsx";
+import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, KindIcon, DocumentationLink, Pager, recordHref } from "../ui/kit.tsx";
 import { redirect } from "../http.ts";
 import { number, relative } from "../format.ts";
+import { PAGE_SIZE } from "../pagination.ts";
+import { recordTags } from "../tags.ts";
 
 /** A runner is the host runner's bare `#runner@<realm>` or `#runner/<instance>@<realm>` (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
 export { isRunner } from "../agent-call.ts";
@@ -112,6 +114,7 @@ const STATE_TONE: Record<string, string> = { idle: "ok", running: "accent", refu
 async function runnersPage(ctx: Ctx): Promise<Response> {
   const [st, all] = await Promise.all([ctx.status(), ctx.records()]);
   const runners = all.filter(isRunner).sort((a, b) => a.name.localeCompare(b.name));
+  const visibleAgents = new Set(all.filter(r => r.kind === "agent").map(r => r.name));
   // Exactly one: straight to it, from this visitor's own set, never stored
   // (every answer of this face is no-store).
   if (runners.length === 1) return redirect(href(runners[0]!.name), 301);
@@ -127,14 +130,14 @@ async function runnersPage(ctx: Ctx): Promise<Response> {
         A runner appears here once one is set up and its access list admits you.
       </Empty>
       : <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">
-        <thead><tr><th>Runner</th><th>Owner</th><th>Answer</th><th>Agents</th></tr></thead>
+        <thead><tr><th>Runner</th><th>Owner</th><th>Answer</th><th>Visible agents</th></tr></thead>
         <tbody>{runners.map((r, i) => {
           const o = seen[i];
           return <tr data-runner={r.name}>
             <td data-label="Runner"><div class="rec-cell"><KindIcon kind="agent" /><a href={href(r.name)}><code>{r.name}</code></a></div>{r.descr ? <div class="muted small">{r.descr}</div> : null}</td>
             <td data-label="Owner"><code>{r.owner}</code></td>
             <td data-label="Answer">{!o ? <Pill>inactive</Pill> : "answer" in o ? <Pill tone="ok" dot>answering · v{o.answer.version ?? "?"}</Pill> : <Pill tone="warn" dot>{o.uncertain ? "no answer" : "refused"}</Pill>}</td>
-            <td data-label="Agents">{o && "answer" in o ? number(o.answer.agents!.length) : <Muted>—</Muted>}</td>
+            <td data-label="Visible agents">{o && "answer" in o ? number(o.answer.agents!.filter(a => visibleAgents.has(a.name)).length) : <Muted>—</Muted>}</td>
           </tr>;
         })}</tbody>
       </table></div></div>}
@@ -159,9 +162,6 @@ export function versionOrder(a: string, b: string): number {
   return 0;
 }
 
-/** A record's own tags, without the listing's marker for none. */
-
-
 /** The states in the order a reader looks for trouble. */
 const STATE_ORDER = ["refused", "unconfigured", "stopped", "installing", "running", "idle", "disabled"];
 
@@ -169,19 +169,47 @@ const STATE_ORDER = ["refused", "unconfigured", "stopped", "installing", "runnin
  *  `done` is a success the runner answered; `warning` an outcome the visitor must not read as one. */
 async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: string; warning?: string }): Promise<Response> {
   const [st, all, id] = await Promise.all([ctx.status(), ctx.records(), ctx.identity()]);
-  const visible = new Map(all.map(r => [r.name, r]));
+  const visible = new Map(all.filter(r => r.kind === "agent").map(r => [r.name, r]));
   const back = href(rec.name);
   const answer = "answer" in o ? o.answer : undefined;
   const agents = answer?.agents ?? [];
-  const counts = STATE_ORDER.map(s => [s, agents.filter(a => a.state === s).length] as const).filter(([, n]) => n > 0);
-  const other = agents.filter(a => !STATE_ORDER.includes(a.state)).length;
+  // The runner may name records that the visitor's own listing does not
+  // expose. Keep those diagnostics apart from search, options and counts.
+  const visibleAgents = agents.filter(a => visible.has(a.name));
+  const tagsByName = new Map(visibleAgents.map(a => [a.name, recordTags(visible.get(a.name)!)]));
+  const tags = [...new Set([...tagsByName.values()].flat())].sort();
+  const states = [...new Set(visibleAgents.map(a => a.state))].sort();
+  const q = ctx.q("q"), tag = ctx.q("tag").toLowerCase(), state = ctx.q("state");
+  const needle = q.toLowerCase();
+  const filtered = Boolean(q || tag || state);
+  const matching = visibleAgents.filter(a =>
+    (!needle || a.name.toLowerCase().includes(needle) || (typeof a.reason === "string" && a.reason.toLowerCase().includes(needle))) &&
+    (!tag || tagsByName.get(a.name)!.includes(tag)) &&
+    (!state || a.state === state));
+  const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(ctx.q("page"))) || 1));
+  const pageRows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pageSet = new Set(pageRows);
+  const showDiagnostics = !filtered && page === 1;
+  const shown = showDiagnostics ? agents.filter(a => !visible.has(a.name) || pageSet.has(a)) : pageRows;
+  const pageHref = (n: number) => {
+    const params = new URLSearchParams({ name: rec.name });
+    if (q) params.set("q", q);
+    if (tag) params.set("tag", tag);
+    if (state) params.set("state", state);
+    if (n > 1) params.set("page", String(n));
+    return `/runner?${params}`;
+  };
+  const view = pageHref(page);
+  const counts = STATE_ORDER.map(s => [s, visibleAgents.filter(a => a.state === s).length] as const).filter(([, n]) => n > 0);
+  const other = visibleAgents.filter(a => !STATE_ORDER.includes(a.state)).length;
   // A runner older than the node it serves on was not restarted after an
   // update (git-install does not restart runners): worth saying, not hiding.
   const skew = answer?.version && id?.version ? versionOrder(answer.version, id.version) : 0;
   const body = <>
     <PageHead icon={<Icon name="server" />} title={<code>{rec.name}</code>} back={{ href: "/runners", label: "Runners" }}
       sub={<>Owner <code>{rec.owner}</code>{rec.descr ? <> · {rec.descr}</> : null}</>}>
-      <a class="btn" href={back} data-refresh><Icon name="rotate-cw" />Ask again</a>
+      <a class="btn" href={view} data-refresh><Icon name="rotate-cw" />Ask again</a>
       <a class="btn" href={settingsHref(rec.name)} data-host-settings><Icon name="settings" />Host settings</a>
     </PageHead>
     {note?.warning ? <p class="warn" role="alert" data-runner-warning>{note.warning}</p> : null}
@@ -192,7 +220,7 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
           ["Answer", <Pill tone="ok" dot>answering</Pill>],
           ["Version", <>{answer.version ? <code>{answer.version}</code> : <Muted>—</Muted>}{skew ? <> <span data-skew><Pill tone="warn">{skew < 0 ? `older than this node's ${id!.version}: restart the runner to update it` : `newer than this node's ${id!.version}`}</Pill></span></> : null}</>],
           ["Host", <code>{rec.name.slice(rec.name.indexOf("@") + 1)}</code>],
-          ["Agents", agents.length === 0 ? <Muted>none</Muted> : <span data-counts>{[...counts.map(([s, n]) => `${number(n)} ${s}`), ...(other ? [`${number(other)} other`] : [])].join(" · ")}</span>],
+          ["Visible agents", visibleAgents.length === 0 ? <Muted>none</Muted> : <span data-counts>{[...counts.map(([s, n]) => `${number(n)} ${s}`), ...(other ? [`${number(other)} other`] : [])].join(" · ")}</span>],
           ...(answer.started_at ? [["Up since", <span title={answer.started_at}>{relative(answer.started_at)}</span>] as [string, any]] : []),
         ]} />
         {answer.agent_dir || answer.runner_dir ? <div class="runner-paths" data-paths>
@@ -207,16 +235,41 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
       </> : <p class="warn" data-runner-problem>{(o as { problem: string }).problem}</p>}
     </Card>
     <Card title="Agents" icon="kind:agent" id="agents">
+      {answer && (visibleAgents.length > 0 || filtered) ? <>
+        <form class="toolbar record-search" method="get" action="/runner">
+          <input type="hidden" name="name" value={rec.name} />
+          <div class="search"><Icon name="search" />
+            <label for="runner-query" class="sr-only">Search agents by name or refusal reason</label>
+            <input id="runner-query" type="search" name="q" value={q} placeholder="Name or refusal reason" />
+          </div>
+          <label for="runner-tag" class="seg-label">Tag</label>
+          <select id="runner-tag" name="tag">
+            <option value="">All tags</option>
+            {tags.map(t => <option value={t} selected={tag === t}>{t === "no-tags" ? "No tags" : t}</option>)}
+          </select>
+          <label for="runner-state" class="seg-label">State</label>
+          <select id="runner-state" name="state">
+            <option value="">All states</option>
+            {states.map(s => <option value={s} selected={state === s}>{s}</option>)}
+          </select>
+          <Button>Filter</Button>
+        </form>
+        <div class="results-line">
+          <span data-runner-matches>{number(matching.length)} matching {matching.length === 1 ? "agent" : "agents"}</span>
+          {filtered ? <a href={back}>Clear filters</a> : null}
+        </div>
+      </> : null}
       {!answer ? <Muted>Not known: the runner did not answer, so its agents are not listed rather than shown as none.</Muted>
         : agents.length === 0 ? <Muted>The runner serves no agents.</Muted>
+        : shown.length === 0 ? <Muted>No visible agents match these filters.</Muted>
         : <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">
           <thead><tr><th>Agent</th><th>State</th><th>Processes</th><th>Protection</th><th>Inbox</th><th>Last used</th><th>Manage</th></tr></thead>
-          <tbody>{agents.map(a => {
+          <tbody>{shown.map(a => {
             const r = visible.get(a.name);
             return <tr data-agent={a.name}>
               {/* As the agents list draws a record: description over name, then its tags. */}
               <td data-label="Agent"><div class="rec-cell"><KindIcon kind="agent" template={r?.resource?.template} />
-                <div class="rec-title">{r ? <a href={recordHref(r, { return: back })}>{r.descr ? <><strong>{r.descr}</strong><code>{a.name}</code></> : <strong><code>{a.name}</code></strong>}</a>
+                <div class="rec-title">{r ? <a href={recordHref(r, { return: view })}>{r.descr ? <><strong>{r.descr}</strong><code>{a.name}</code></> : <strong><code>{a.name}</code></strong>}</a>
                   : <><strong><code>{a.name}</code></strong><span class="muted small">its record is not visible to you</span></>}{r ? <TagBadges rec={r} /> : null}</div></div></td>
               <td data-label="State"><Pill tone={STATE_TONE[a.state] ?? ""}>{a.state}</Pill>{!a.enabled && a.state !== "disabled" ? <div class="muted small">not enabled</div> : null}
                 {a.serves ? <div class="muted small">{a.serves === "itself" ? "serves itself" : "a script per message"}</div> : null}</td>
@@ -229,7 +282,10 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
             </tr>;
           })}</tbody>
         </table></div></div>}
-      {answer && agents.some(a => !visible.has(a.name)) ? <p class="muted small">An agent whose record you may not see shows only what the runner says about it.</p> : null}
+      {showDiagnostics && shown.some(a => !visible.has(a.name)) ? <p class="muted small">The runner also reports agents whose records you cannot see. These rows are unlinked and outside the match count.</p> : null}
+      {pages > 1 ? <Pager label="Runner agent pages"
+        prev={page > 1 ? pageHref(page - 1) : undefined}
+        next={page < pages ? pageHref(page + 1) : undefined}>Page {page} of {pages}</Pager> : null}
     </Card>
   </>;
   return respond(ctx, { title: rec.name, section: "runners", signedIn: true, you: st.you, flash: note?.done }, body);
