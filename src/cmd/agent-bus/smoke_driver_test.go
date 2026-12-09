@@ -47,7 +47,9 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 	driver = regexp.MustCompile(`(?s)SHARDS=\(.*?\)`).ReplaceAllString(driver, "SHARDS=(fixture)")
 	driver = strings.Replace(driver, `python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2`, `printf "fixture\tnormal\n" >"$SMOKE_PLAN"`, 1)
 	driver = strings.Replace(driver, `bash ./build.sh "$B/bin" || exit 1`, `mkdir -p "$B/bin"`, 1)
-	driver = strings.Replace(driver, `if [ -z "$SHARD" ]; then`, `if [ -n "$SHARD" ]; then sleep `+strconv.FormatFloat(startDelay.Seconds(), 'f', 3, 64)+`; echo "$$" >"$PROBE_PID"; exec sleep 30; fi`+"\n"+`if [ -z "$SHARD" ]; then`, 1)
+	// The shard publishes its pid with a rename: the poll below must never read
+	// the file between the shell's truncate and its write.
+	driver = strings.Replace(driver, `if [ -z "$SHARD" ]; then`, `if [ -n "$SHARD" ]; then sleep `+strconv.FormatFloat(startDelay.Seconds(), 'f', 3, 64)+`; echo "$$" >"$PROBE_PID.new"; mv "$PROBE_PID.new" "$PROBE_PID"; exec sleep 30; fi`+"\n"+`if [ -z "$SHARD" ]; then`, 1)
 	dir := t.TempDir()
 	script, pidfile := filepath.Join(dir, "driver.sh"), filepath.Join(dir, "child.pid")
 	// The driver sources these beside itself.
