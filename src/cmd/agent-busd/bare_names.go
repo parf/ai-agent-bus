@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
-	"github.com/parf/ai-agent-bus/internal/auth"
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/display"
 	"github.com/parf/ai-agent-bus/internal/store/sqlite"
@@ -79,7 +78,12 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bare-names: %v\n", err)
 		return 1
 	}
-	defer st.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			st.Close()
+		}
+	}()
 	rep, err := st.BareNames(sqlite.BarePlan{Daemon: core.DaemonAgent, Only: names, All: *all, DryRun: readOnly})
 	if rep.Realm != "" {
 		fmt.Fprintf(stdout, "realm %s\n", rep.Realm)
@@ -121,7 +125,13 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%d changes written\n", len(rep.Changes))
 	// The daemon's own start, minus serving: what it would refuse is said now.
-	if err := servable(st); err != nil {
+	// The daemon takes the database alone, so the check opens it afresh.
+	closed = true
+	if err := st.Close(); err != nil {
+		fmt.Fprintf(stderr, "bare-names: %v\n", err)
+		return 1
+	}
+	if err := servable(*db); err != nil {
 		fmt.Fprintf(stderr, "bare-names: the daemon would refuse the result: %v; restore the backup taken before the run\n", err)
 		return 1
 	}
@@ -146,16 +156,21 @@ func readNames(path string, into map[string]bool) error {
 	return sc.Err()
 }
 
-// servable loads the store as the daemon does at start: records, Users and
-// credentials, each checked as it is restored.
-func servable(st *sqlite.Store) error {
+// servable checks the store as the daemon's start does: the supervisor's
+// pass over records, credentials and local accounts, then the bus's restore
+// of every record and User.
+func servable(path string) error {
+	if _, err := supervisorAccounts(config{db: path}); err != nil {
+		return err
+	}
+	st, err := sqlite.OpenCurrent(path, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
 	snap, err := st.Load()
 	if err != nil {
 		return err
 	}
-	if err := core.New().Restore(snap); err != nil {
-		return err
-	}
-	_, err = auth.Load(st.Tokens())
-	return err
+	return core.New().Restore(snap)
 }
