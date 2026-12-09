@@ -280,4 +280,5 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
   - Builds: bare input in every name position; own realm never stored or shown; realm added and stripped at the node boundary; producers write bare; one store migration
   - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>`; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
   - Mutant: store a local name with its realm and the "no own realm in output" check fails
+  - Launchers: a new automatic session name is bare; a session bound under a realm resumes its exact name ([session names](../../docs/06-launchers.md#session-names))
 
