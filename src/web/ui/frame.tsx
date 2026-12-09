@@ -158,10 +158,22 @@ export function flashRedirect(ctx: Ctx, to: string, key: keyof typeof FLASH): Re
   return res;
 }
 
+/** How long the frame waits for the node's identity and the visitor's status:
+ *  a slow daemon leaves the frame without them rather than holding the page. */
+export const FRAME_WAIT_MS = 3000;
+
+/** p's value, or undefined when it fails or takes longer than ms. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise(resolve => {
+    const t = setTimeout(() => resolve(undefined), ms);
+    p.then(v => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(undefined); });
+  });
+}
+
 export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<string> {
-  const id = await ctx.identity();
   const signedIn = o.signedIn ?? false;
-  const status = signedIn ? await ctx.status().catch(() => undefined) : undefined;
+  const [found, status] = await Promise.all([within(ctx.identity(), FRAME_WAIT_MS), signedIn ? within(ctx.status(), FRAME_WAIT_MS) : undefined]);
+  const id = found ?? null;
   const showAskAI = !!status?.you;
   // The bus setup is the daemon Owner's alone, so only they get its link.
   const busSetup = !!status?.daemon_owner;
@@ -171,7 +183,7 @@ export async function page(ctx: Ctx, o: PageOptions, body: Child): Promise<strin
       <a class="skip-link" href="#main">Skip to main content</a>
       {signedIn ? <Sidebar section={o.section ?? ""} id={id} personal={o.personal} busSetup={busSetup} /> : null}
       <div class="shell">
-        {signedIn ? <Topbar you={o.you ?? ""} section={o.section ?? ""} showAskAI={showAskAI} /> : <header class="topbar bare-top" aria-label="Site header"><Brand id={id} />
+        {signedIn ? <Topbar you={o.you || status?.you || ""} section={o.section ?? ""} showAskAI={showAskAI} /> : <header class="topbar bare-top" aria-label="Site header"><Brand id={id} />
           <button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="Switch theme"><Icon name="sun" className="when-dark" /><Icon name="moon" className="when-light" /></button></header>}
         <main id="main" tabindex="-1">
           {o.flash ? <div class="toast" role="status" data-toast>{<Icon name="circle-check" />}<span>{o.flash}</span></div> : null}

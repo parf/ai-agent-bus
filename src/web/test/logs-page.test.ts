@@ -2,6 +2,7 @@
 // real handler and Ctx.call transport, against a fixture daemon.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { makeHandler } from "../server.ts";
+import { FRAME_WAIT_MS } from "../ui/frame.tsx";
 
 const E = "#eventlog@fixture";
 const owner = "aaaaaaaa", reader = "dddddddd", stranger = "eeeeeeee";
@@ -26,6 +27,8 @@ const answerOf = (method: string, log?: string) => method === "list"
 let visible = true;
 // Slow paths: a send held this long, or a consume of a read of this log.
 let slowSend = 0, slowRead = "";
+// A daemon slow to answer the frame's own reads.
+let slowStatus = 0, slowIdentity = 0;
 const calls: { cred: string; to: string; method: string }[] = [];
 const pending = new Map<string, unknown>();
 let daemon: ReturnType<typeof Bun.serve>;
@@ -51,6 +54,8 @@ beforeAll(() => {
       const answer = pending.get(tag); pending.delete(tag);
       return Response.json({ body: JSON.stringify(answer) });
     }
+    if (url.pathname === "/status" && slowStatus) await Bun.sleep(slowStatus);
+    if (url.pathname === "/identity" && slowIdentity) await Bun.sleep(slowIdentity);
     const you = cred === owner ? "owner@fixture" : cred === reader ? "reader@fixture" : "stranger@fixture";
     const routes: Record<string, unknown> = {
       "/identity": { version: "fixture", owner: "daemon@fixture" },
@@ -147,3 +152,17 @@ test("LOGW1 a log whose answer never comes is named, and the rest is shown in ti
     expect(html).toContain("Not read in time or refused: ci.");
   } finally { slowRead = ""; }
 }, 15_000);
+
+// The frame's own waits for status and identity are bounded for every page.
+test("a slow status or identity never holds the page past the frame's bound", async () => {
+  for (const slow of ["status", "identity"] as const) {
+    if (slow === "status") slowStatus = 8000; else slowIdentity = 8000;
+    const t = Date.now();
+    try {
+      const html = await page();
+      expect(Date.now() - t).toBeLessThan(FRAME_WAIT_MS + 1500);
+      expect(shown(html)).toHaveLength(6);
+      expect(html).toContain('<a href="/logs" class="side-link "');
+    } finally { slowStatus = 0; slowIdentity = 0; }
+  }
+}, 30_000);

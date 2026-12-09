@@ -122,7 +122,9 @@ same-origin files. The design and its reasons are in
 ## Page frame
 
 Every HTML page is one document: head, then for a signed-in visitor a sidebar
-and a top bar, `<main id=main>`, and the footer. The sign-in page has a bare top
+and a top bar, `<main id=main>`, and the footer. The frame waits at most 3 s each for the node's
+identity and the visitor's status, together; one not answered by then leaves
+its parts empty rather than holding the page. The sign-in page has a bare top
 bar with the brand, the theme toggle and **Ask AI**. It has no sidebar.
 
 <details><summary>Head</summary>

@@ -81,9 +81,8 @@ const tone = (level: string) => level === "alert" ? "bad" : level === "warning" 
 
 async function logsPage(ctx: Ctx): Promise<Response> {
   const b = bound();
-  // The shared status is not waited on past the bound here; the frame's own wait for it is not covered.
-  const timeUp = new Promise<undefined>(resolve => b.signal.addEventListener("abort", () => resolve(undefined), { once: true }));
-  const [st, main] = await Promise.all([Promise.race([ctx.status().catch(() => undefined), timeUp]), mainInstance(ctx, b)]);
+  // The visitor's name comes from the frame, under its own bound.
+  const main = await mainInstance(ctx, b);
   const read = main ? await readInstance(ctx, main.name, b) : undefined;
   const q = ctx.q("q").trim(), needle = q.toLowerCase();
   const level: LevelFilter = Object.hasOwn(LEVELS, ctx.q("level")) ? ctx.q("level") as LevelFilter : "notice+";
@@ -152,7 +151,7 @@ async function logsPage(ctx: Ctx): Promise<Response> {
           </>}
       </>}
   </>;
-  return respond(ctx, { title: "Logs", section: "logs", signedIn: true, you: st?.you ?? "" }, body);
+  return respond(ctx, { title: "Logs", section: "logs", signedIn: true }, body);
 }
 
 export const handlers = { logsPage };
