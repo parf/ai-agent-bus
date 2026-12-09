@@ -92,6 +92,7 @@ Replace the name with the one from your listing. The answer includes each agent'
 ## Deploying an agent
 
 - **Who:** the runner's Owner and Maintainers, through its ordinary ACL; forwarded roles do not grant deployment access.
+- **From the Web Face:** the runner's Host settings install a package; an agent's own page updates it, or removes a writable one from its danger zone.
 - **Where:** a host-provisioned writable `--agents` directory. A read-only directory is refused; the runner creates no privileged deployment root.
 - **Source:** a bundled name, or an HTTPS/SSH repository and a full commit id. The host needs Git and a route to the repository.
 
