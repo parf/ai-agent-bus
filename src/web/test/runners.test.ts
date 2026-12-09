@@ -3,11 +3,11 @@
 // (Plans/R1.0-Release/runner/web-face.md#acceptance-checklist).
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
-import { waits, currentRunnerAnswer, isRunner } from "../pages/runners.tsx";
+import { waits, currentRunnerAnswer, isRunner, bundledPack } from "../pages/runners.tsx";
 import { fixtureEnv } from "./fixture-env.ts";
 import { PAGE_SIZE } from "../pagination.ts";
 
@@ -51,12 +51,14 @@ async function fakeRunner(name: string, token: string, delay = 0) {
     const answer = statusRefusal && e.body === "status" ? statusRefusal
       : managing && e.from !== "owner@test" ? `error: ${verb} is for the runner's Owner and Maintainers: it reaches the host's files and their secrets`
       : refuseStop && verb === "stop" ? "error: fixture refuses stop"
-      : delay ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [{ name: "#late@test", key: "late", enabled: true, state: "idle" }] })
+      : delay ? JSON.stringify({ runner: name, version: newerVersion, agent_dir: "/var/lib/agent-bus/agent.d", agents: responseAgents ?? [{ name: "#late@test", key: "late", enabled: true, state: "idle" }] })
       : verb === "read" ? JSON.stringify(file in files ? { file, exists: true, content: files[file], ...(file.endsWith("/env") ? {sha256:createHash("sha256").update(files[file]!).digest("hex"), size:files[file]!.length, names:["NAME","BUS"]} : {}) } : { file, exists: false, content: "" })
       : verb === "logs" ? (file === "secretive" ? `error: unavailable: ${file} fetches its own Secret, so its stderr can't be masked`
         : JSON.stringify({ agent: file, stderr: file === "hello" ? "started <b>bold</b>\nAPI_KEY=***\n" : file === "looks" ? "error: written by the agent\n" : "" }))
       : verb === "write" && String(e.body).includes("bad") ? `error: ${file}: line 1: not KEY=value`
       : verb === "install" && String(e.body).includes("refused") ? "error: fixture refuses this install"
+      // As a fetch failure may: the address repeated in the refusal.
+      : verb === "install" && String(e.body).includes("echo") ? `error: could not fetch ${String(e.body).split(" ").find(w => w.startsWith("https://"))}`
       : e.body === "status" || e.body === "reload" || ["start", "stop", "restart", "enable", "disable", "write", "create", "delete", "install", "remove"].includes(verb)
       ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [
           { name: "#hello@test", key: "hello", agent_dir: "/var/lib/agent-bus/agent.d/hello", enabled: true, state: "idle", processes: { running: 0, min: 0, max: 1 }, serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64, disk_bytes: 1 << 30 } },
@@ -1055,4 +1057,45 @@ test("a visitor who does not manage the runner, or a form from another site, sen
   const forged = await handle(new Request(ORIGIN + "/runner-install", { method: "POST", headers: { host: "127.0.0.1:6782", cookie: `agent_bus_session=${s}`, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ name: A, agent: "newpkg" }).toString() }));
   expect(forged.status).toBe(403);
   expect(asked.slice(before).filter(a => /^(install|remove)\b/.test(a.body))).toEqual([]);
+});
+
+test("Removed is said only on the remove's own answer; an outcome not known says so over a fresh status", async () => {
+  const s = await signIn(owner);
+  const before = { control: waits.control, status: waits.status };
+  responseAgents = [{ name: "#late@test", key: "late", agent_dir: "/var/lib/agent-bus/agent.d/late", enabled: true, state: "idle" }];
+  try {
+    // The late runner answers each call 1.5 s after the one before: the remove
+    // times out, and the fresh status after it, queued behind it, does not.
+    waits.control = 500; waits.status = 5000;
+    const t = await (await req("/runner-remove", s, { name: D, key: "late", danger: "1", confirm: "late" })).text();
+    expect(t).not.toContain("Removed late");
+    expect(t).toContain("Removing late was sent and its outcome is not known");
+    expect(t).toContain('data-agent="#late@test"'); // the agent's page, from the fresh status
+  } finally { waits.control = before.control; waits.status = before.status; responseAgents = undefined; }
+}, 20_000);
+
+test("one rule decides Remove: never a bundled name, a package outside the runner's directory, or a visitor who does not manage it", async () => {
+  const s = await signIn(owner);
+  // A bundled name, even for a writable copy: hello is made bundled here.
+  const pack = mkdtempSync(join(dir, "pack-")), was = bundledPack.dir;
+  mkdirSync(join(pack, "hello")); writeFileSync(join(pack, "hello", "agent.json"), "{}");
+  bundledPack.dir = pack;
+  try {
+    expect(await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=hello`, s)).text()).not.toContain("data-remove");
+    expect((await req(`/runner-remove?name=${encodeURIComponent(A)}&key=hello`, s)).status).toBe(400);
+    expect((await req("/runner-remove", s, { name: A, key: "hello", danger: "1", confirm: "hello" })).status).toBe(400);
+  } finally { bundledPack.dir = was; }
+  // Outside the runner's own agent directory.
+  expect((await req(`/runner-remove?name=${encodeURIComponent(A)}&key=secretive`, s)).status).toBe(400);
+  expect((await req("/runner-remove", s, { name: A, key: "secretive", danger: "1", confirm: "secretive" })).status).toBe(400);
+  // Not a manager: not even the confirmation page.
+  expect((await req(`/runner-remove?name=${encodeURIComponent(A)}&key=hello`, await signIn(bob))).status).toBe(403);
+  expect(asked.filter(a => a.runner === A && a.body.startsWith("remove ") && a.body !== "remove hello")).toEqual([]);
+});
+
+test("a refusal that repeats the repository address shows it cut out", async () => {
+  const s = await signIn(owner);
+  const t = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: "https://example.org/echo-sentinel.git", commit: COMMIT40, confirm: "hello" })).text();
+  expect(t).toContain("Updating hello was not carried out. The runner answered: error: could not fetch [the repository address]");
+  expect(t).not.toContain("echo-sentinel");
 });

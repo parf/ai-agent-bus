@@ -78,7 +78,7 @@ the page says "Access denied" once and offers no control, form or file.
 | Package, an agent's, not an instance's | the same form as Update, which replaces the package |
 | Head | as the agent's Edit page: back to the runner, the agent kind, its name and, when its record is visible, its Owner; the host's settings name the runner |
 | Agent | no heading of its own; from a fresh `status`, the agent the runner names with this `key`: one line, its state, then Start when stopped, Restart when enabled, Enable when not, and Reload, which returns here, then the danger zone; after an action that leaves it starting, short of its kept processes, or still draining after a stop, the page rechecks only its state at 2, 4, 8, 8 and 8 s within one 30 s deadline for waits and reads (`GET /runner-agent-state`, a fresh status read as the visitor, empty for an agent whose record they cannot see) until it settles, never starting in a hidden tab and stopping when the tab is hidden, the page is left or another form is sent; below it the runner's reason and its last exit — code or killed by a signal, when, and its last stderr line — when it says them; a key the runner does not name is reported with no controls |
-| Danger zone | at the end of the agent's status line, one closed `<details>`, its summary naming what it holds; opened, its summary stays visible beside the buttons and only clicking that summary toggles it; action round trips return it open, refusals fetch fresh status, and confirmation text is retained — Stop amber, Disable red — each saying on hover what it does and how long it lasts: Stop, unless stopped or disabled; Disable, when enabled; for an instance, Delete, a link to its confirmation; for a writable package, whose code is inside the status's `agent_dir`, Remove, a link to its confirmation; a bundled package is never offered it |
+| Danger zone | at the end of the agent's status line, one closed `<details>`, its summary naming what it holds; opened, its summary stays visible beside the buttons and only clicking that summary toggles it; action round trips return it open, refusals fetch fresh status, and confirmation text is retained — Stop amber, Disable red — each saying on hover what it does and how long it lasts: Stop, unless stopped or disabled; Disable, when enabled; for an instance, Delete, a link to its confirmation; Remove, a link to its confirmation, only where the one removal rule allows it: the visitor manages the runner, the key is a package, its name is not in this node's bundled pack (even for a writable copy), and its code is inside the status's `agent_dir` |
 | Recent stderr | for an agent, the runner's [`logs`](../../../docs/runner/operations.md#one-agents-recent-stderr-over-the-bus) answer as plain text: its last 200 lines or 64 KiB, secrets masked; "Nothing written on stderr since the runner started" when empty; a runner without the call is said to offer no logs |
 | The author's files | `agent.d/<agent>/agent.json` and `env.dist`, read only, as shown; each headed on one line, the file then what it is, or absent |
 | The host's files | for an agent, which of its settings wins, in the runner's [order and precedence](../../../docs/runner/configuration.md#technical-details), naming this agent's files, for an agent that serves itself only the `runner/` env layers; then when a change reaches it: a Save here applies at once, a script run per message using it on its next message and a kept process restarted when its environment or launch changed or else told by SIGHUP, while a hand edit on the host or a change of the record's Secret waits for Reload or Restart; with no `key`, "Reload the runner to apply changes"; `runner/<agent>/env` and `agent.json`, and for an instance its own two, each its own form with a Save, headed on one line by the file, what it is, absent when it is and its sample; an `agent.json` or `agents.json` links its sample of every option on GitHub ([configuration](../../../docs/runner/configuration.md)); a file the runner would not read shows why, with no form |
@@ -116,15 +116,19 @@ update, and for a repository `url`, `commit` and `confirm`. Sends
 `… git <url> <commit>`, waiting up to 2 minutes. A repository needs an
 `https://` or `ssh://` address with no user, password, query or fragment, a
 full 40- or 64-hex commit, and `confirm` equal to the name; otherwise a
-warning and nothing sent. The address is never shown again. An answer is
-the toast "Installing …" or "Updating …"; a refusal is the runner's reason.
+warning and nothing sent. The address is never shown again, and any runner
+text that repeats it shows it cut out. An answer is the toast "Installing …"
+or "Updating …"; a refusal is the runner's reason.
 
 `/runner-remove`: `name`, `key` a package, `confirm` and the danger field.
-Sends `remove <agent>` only when `confirm` equals it; otherwise the
-confirmation page again with a warning. An answer returns to the host's
-settings with the toast naming what the runner kept.
+The removal rule above, against a fresh status, decides first (`403` or
+`400`, nothing sent). Sends `remove <agent>` only when `confirm` equals it;
+otherwise the confirmation page again with a warning. Only the remove's own
+answer returns to the host's settings with the toast naming what the runner
+kept; an outcome not known shows the agent's page from a fresh status, with
+the warning.
 
-`GET /runner-remove?name=&key=`: what removing the package takes — its code,
+`GET /runner-remove?name=&key=`: under the same rule, what removing the package takes — its code,
 its inventory entries, its env files with their secrets, its overrides — and
 what stays — its work data, tokens and bus records — and the name to type
 again.

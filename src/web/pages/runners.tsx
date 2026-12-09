@@ -19,6 +19,8 @@ import { recordTags } from "../tags.ts";
 /** A runner is the host runner's `#runner` or `#runner/<instance>`, bare or with its realm (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
 export { isRunner } from "../agent-call.ts";
 import { isRunner, runnerRealm } from "../agent-call.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 /** How long each call waits for the runner, in ms; tests shorten them. */
 export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 30_000, file: 10_000, install: 120_000 };
@@ -383,11 +385,12 @@ async function postReload(ctx: Ctx): Promise<Response> {
 
 /** A call that changes the runner, and the page after it: the runner's answer,
  *  a refusal, or an outcome not known — never read as success. */
-async function act(ctx: Ctx, rec: Rec, body: string, what: string, waitMs: number): Promise<{ o: Observed; note: { done?: string; warning?: string } }> {
+async function act(ctx: Ctx, rec: Rec, body: string, what: string, waitMs: number): Promise<{ o: Observed; note: { done?: string; warning?: string }; answered: boolean }> {
   const o = await observe(ctx, rec.name, body, waitMs);
-  if ("answer" in o) return { o, note: { done: `${what}: the runner answered.` } };
-  if (!o.uncertain) return { o, note: { warning: `${what} was not carried out. ${o.problem}` } };
-  return { o: await observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status).catch(() => o), note: { warning: `${what} was sent and its outcome is not known: ${o.problem} It may still take effect; check the status before asking again.` } };
+  if ("answer" in o) return { o, answered: true, note: { done: `${what}: the runner answered.` } };
+  if (!o.uncertain) return { o, answered: false, note: { warning: `${what} was not carried out. ${o.problem}` } };
+  // A fresh status, never the call's own answer: answered stays false.
+  return { o: await observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status).catch(() => o), answered: false, note: { warning: `${what} was sent and its outcome is not known: ${o.problem} It may still take effect; check the status before asking again.` } };
 }
 
 /** start, stop, restart, enable or disable one agent. */
@@ -465,6 +468,29 @@ function repositoryProblem(url: string): string | undefined {
   if (u.search || u.hash) return "The repository address may carry no query or fragment.";
   return undefined;
 }
+
+/** The bundled pack this face ships with, this node's: a name in it is a
+ *  bundled agent, which the runner never removes, even a writable copy of it. */
+export const bundledPack = { dir: join(import.meta.dir, "../../agents") };
+const bundledName = (name: string) => [join(bundledPack.dir, name, "agent.json"), join(bundledPack.dir, "standalone", name, "agent.json")].some(f => existsSync(f));
+
+/** Why `key` may not be removed from this runner by this visitor, or nothing:
+ *  the one test behind the danger-zone link, the confirmation page and the
+ *  POST. A manager, a package name, not bundled, and, once a status is in
+ *  hand (`null` before it is asked), its code in the runner's own agent directory. */
+function notRemovable(rec: Rec, key: string, answer: Answer | null | undefined): { code: number; why: string } | undefined {
+  if (!rec.can_manage) return { code: 403, why: "only the runner's Owner and Maintainers remove packages" };
+  if (!PACKAGE.test(key)) return { code: 400, why: "only a package, <agent>, is removed" };
+  if (bundledName(key)) return { code: 400, why: `${key} is a bundled agent: disable it instead` };
+  if (answer === null) return undefined;
+  const row = answer?.agents?.find(a => a.key === key), root = answer?.agent_dir?.replace(/\/$/, "");
+  if (!row?.agent_dir || !root || !row.agent_dir.startsWith(root + "/")) return { code: 400, why: `${key} is not a package in the runner's own agent directory` };
+  return undefined;
+}
+
+/** A runner's words about an install, with the address the visitor sent cut
+ *  out: a refusal may repeat it, and it may carry what should not be shown. */
+const hideAddress = (text: string | undefined, url: string) => text && url ? text.split(url).join("[the repository address]") : text;
 
 /** Install a package, or with `agent` update that one: from its bundled copy,
  *  or from a repository at a pinned commit, which needs the name typed again. */
@@ -544,7 +570,7 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   // buttons run on to the right of it, each saying on hover what it does.
   const stop = !!row && row.state !== "stopped" && row.state !== "disabled", disable = !!row?.enabled;
   // remove takes a writable package only: one whose code is in the runner's own agent_dir.
-  const writable = !instance && !!row?.agent_dir && !!answer?.agent_dir && row.agent_dir.startsWith(answer.agent_dir.replace(/\/$/, "") + "/");
+  const writable = !instance && !notRemovable(rec, key, answer);
   const names = [stop ? "Stop" : "", disable ? "Disable" : "", instance ? "Delete" : "", writable ? "Remove" : ""].filter(Boolean);
   const dangerOpen = ctx.q("danger") === "open" || (ctx.method === "POST" && ["stop", "disable", "delete"].includes(ctx.f("verb")));
   const danger = key && (names.length || dangerOpen) ? <details class="danger-inline" data-danger-zone open={dangerOpen}>
@@ -730,19 +756,21 @@ async function postInstall(ctx: Ctx): Promise<Response> {
     args += ` git ${url} ${commit}`;
   }
   const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.install", args), `${replace ? "Updating" : "Installing"} ${agent}`, waits.install);
-  return settingsPage(ctx, rec, back, note, undefined, back && "answer" in o ? o : undefined);
+  return settingsPage(ctx, rec, back, { done: hideAddress(note.done, url), warning: hideAddress(note.warning, url) }, undefined, back && "answer" in o ? o : undefined);
 }
 
 /** Remove a writable package, with its name typed again. */
 async function postRemove(ctx: Ctx): Promise<Response> {
   const rec = await runnerFor(ctx);
   const agent = keyOf(ctx);
-  if (!PACKAGE.test(agent)) throw new LocalProblem(400, "only a package, <agent>, is removed");
-  if (!rec.can_manage) throw new LocalProblem(403, "only the runner's Owner and Maintainers remove packages");
+  await mayRemove(ctx, rec, agent);
   if (ctx.f("confirm").trim() !== agent) return confirmRemove(ctx, rec, agent, `Type ${agent} to remove it; nothing was removed.`);
-  const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.remove", agent), `Removing ${agent}`, waits.control);
-  if (!("answer" in o)) return confirmRemove(ctx, rec, agent, note.warning);
-  return settingsPage(ctx, rec, "", { done: `Removed ${agent}${o.said ? `: ${o.said}` : "."}` });
+  const { o, note, answered } = await act(ctx, rec, verbCall(ctx, "runner.remove", agent), `Removing ${agent}`, waits.control);
+  // Removed only on the remove's own answer; an unknown outcome shows the
+  // agent's page from a fresh status, with the warning.
+  if (answered && "answer" in o) return settingsPage(ctx, rec, "", { done: `Removed ${agent}${o.said ? `: ${o.said}` : "."}` });
+  if ("answer" in o) return settingsPage(ctx, rec, agent, note, undefined, o);
+  return confirmRemove(ctx, rec, agent, note.warning);
 }
 
 /** What removing a package takes and leaves, and its name typed again to do it. */
@@ -770,8 +798,18 @@ async function confirmRemove(ctx: Ctx, rec: Rec, agent: string, warning?: string
 async function removePage(ctx: Ctx): Promise<Response> {
   const rec = await runnerFor(ctx);
   const agent = keyOf(ctx);
-  if (!PACKAGE.test(agent)) throw new LocalProblem(400, "only a package, <agent>, is removed");
+  await mayRemove(ctx, rec, agent);
   return confirmRemove(ctx, rec, agent);
+}
+
+/** Refuse a removal the danger zone would not offer, from a fresh status. */
+async function mayRemove(ctx: Ctx, rec: Rec, agent: string): Promise<void> {
+  const early = notRemovable(rec, agent, null);
+  if (early) throw new LocalProblem(early.code, early.why);
+  const o = await observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status);
+  if (!("answer" in o)) throw new LocalProblem(502, `The runner's status is needed to remove a package: ${o.problem}`);
+  const no = notRemovable(rec, agent, o.answer);
+  if (no) throw new LocalProblem(no.code, no.why);
 }
 
 export const handlers = { runners: runnersPage, runner, postReload, postControl, settings, postFile, postInstance, instanceDelete, agentState, postInstall, postRemove, removePage };
