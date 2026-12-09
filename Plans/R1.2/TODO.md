@@ -165,8 +165,7 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 
 - ✅ RW10 Search and filter agents by name, tag, state and refusal reason. Count visible matches before pagination. [Landed](DONE.md#runner-web-additions).
 
-- ⏳ RW11 Show running work versus capacity, queued work, last failure and last
-  - Details: successful status refresh when the runner supplies those observations.
+- ✅ RW11 Show observed running processes, capacity, queued work, failures and successful status refresh for visible agents. [Landed](DONE.md#runner-web-additions).
 
 - ⏳ RW12 Show effective sandbox/resource limits and warnings when protection is
   - Details: disabled, without implying settings the running version does not enforce.
