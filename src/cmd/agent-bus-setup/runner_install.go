@@ -83,7 +83,7 @@ func checkRole(role string) error {
 
 // runnerFor is the host runner when role is hostRunnerRole, else the role's.
 func runnerFor(role, person, realm string) (systemRunner, error) {
-	p := systemRunner{role: role, person: person, agents: sharedAgents, name: runnerPrefix(role) + realm}
+	p := systemRunner{role: role, person: person, agents: sharedAgents, name: runnerName(runnerBase(role), realm)}
 	if role == hostRunnerRole {
 		p.account, p.private, p.unit, p.unitPath = runnerAccount, hostRunnerDir, hostRunnerUnit, hostUnitPath
 		return p, nil
@@ -97,21 +97,21 @@ func runnerFor(role, person, realm string) (systemRunner, error) {
 	return p, nil
 }
 
-// runnerPrefix is a system runner's bus name up to its realm: the host
-// runner's is the bare #runner@, a named runner's #runner/<role>@. The two
-// are separate records; neither name gives any power over the other's
+// runnerBase is a system runner's bus name without a realm: the host
+// runner's is #runner, a named runner's #runner/<role>. The two are separate
+// records; neither name gives any power over the other's
 // (docs/03-records-agent.md#agent-templates).
-func runnerPrefix(role string) string {
+func runnerBase(role string) string {
 	if role == hostRunnerRole {
-		return "#runner@"
+		return "#runner"
 	}
-	return "#runner/" + role + "@"
+	return "#runner/" + role
 }
 
 // namedRunner is the runner with its automatic name: the realm of the one
 // registered, else the bus's.
 func namedRunner(bus realmBus, role, person string) (systemRunner, error) {
-	realm, err := runnerRealm(bus, runnerPrefix(role), person)
+	realm, err := runnerRealm(bus, runnerBase(role), person)
 	if err != nil {
 		return systemRunner{}, err
 	}

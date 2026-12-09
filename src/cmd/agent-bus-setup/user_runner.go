@@ -154,7 +154,7 @@ func userRunnerFor(person, host string) (userRunner, error) {
 		return userRunner{}, fmt.Errorf("--for %s: home %q is not a home directory", person, a.home)
 	}
 	return userRunner{person: person, uid: a.uid, gid: a.gid, home: filepath.Clean(a.home),
-		name: "#runner/" + person + "-user@" + host}, nil
+		name: runnerName("#runner/"+person+"-user", host)}, nil
 }
 
 // namedUserRunner is the runner with its automatic name: the realm of the one

@@ -47,7 +47,7 @@ Replace `install` with a lifecycle verb when needed, adding `--name` for a named
 The runner accepts `--agents <dir>` (default `/var/lib/agent-bus/agent.d`)
 and `--host <dir>` for its private directory (default `/var/lib/agent-bus/runner`).
 
-Setup preserves a single existing runner record across realms; multiple matching records or a name exceeding 64 characters are refused.
+Setup registers a new runner bare, as `#runner`, `#runner/<role>` or `#runner/<person>-user`; the bus answers it in its own realm too ([names](../01-identity-and-authority.md#names)). It preserves a single existing runner record, bare or in any realm; multiple matching records or a name exceeding 64 characters are refused.
 Install and enable require an existing runner record to be an Agent owned by the intended owner. A lookup failure other than a missing record
 aborts the plan, including uninstall, before local recovery files are removed.
 

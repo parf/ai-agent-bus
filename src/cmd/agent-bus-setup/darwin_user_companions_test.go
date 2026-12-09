@@ -128,7 +128,8 @@ type selfRunnerBusFixture struct {
 	issued, checked int
 }
 
-const selfRunnerFixtureName = "#runner/alice-user@fixture"
+// A fresh runner is registered bare (SN1).
+const selfRunnerFixtureName = "#runner/alice-user"
 const selfRunnerFixtureToken = "abcdef123456"
 
 func (b *selfRunnerBusFixture) call(method, path string, body any) (int, []byte, error) {

@@ -42,10 +42,18 @@ func (f fakeRealmBus) call(method, path string, body any) (int, []byte, error) {
 // A named system runner, here role alice owned by alice, so the fixture's
 // owner-from-name rule holds.
 func TestPersonRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
-	// none: created at the bus realm, not the host's
+	// none: created bare, which the bus pairs with its own realm
 	p, err := namedRunner(fakeRealmBus{realm: "parf.us"}, "alice", "alice")
-	if err != nil || p.name != "#runner/alice@parf.us" {
-		t.Fatalf("new runner = %q, %v; want the bus realm", p.name, err)
+	if err != nil || p.name != "#runner/alice" {
+		t.Fatalf("new runner = %q, %v; want it bare", p.name, err)
+	}
+	// one registered bare: kept bare
+	if p, err = namedRunner(fakeRealmBus{realm: "parf.us", registered: []string{"#runner/alice"}}, "alice", "alice"); err != nil || p.name != "#runner/alice" {
+		t.Fatalf("a bare-registered runner = %q, %v", p.name, err)
+	}
+	// one bare and one in a realm: two records, refused by name
+	if _, err = namedRunner(fakeRealmBus{registered: []string{"#runner/alice", "#runner/alice@parf.us"}}, "alice", "alice"); err == nil || !strings.Contains(err.Error(), "#runner/alice, #runner/alice@parf.us") {
+		t.Fatalf("a bare and a realm record: %v", err)
 	}
 	// exactly one, under any realm (host name or an older bus realm): kept
 	for _, old := range []string{"node7.example", "older.test"} {
@@ -55,7 +63,7 @@ func TestPersonRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
 		}
 	}
 	// a record another principal owns is not hers: it neither counts nor is reused
-	if p, err = namedRunner(fakeRealmBus{realm: "parf.us", foreign: []string{"#runner/alice@squat.test"}}, "alice", "alice"); err != nil || p.name != "#runner/alice@parf.us" {
+	if p, err = namedRunner(fakeRealmBus{realm: "parf.us", foreign: []string{"#runner/alice@squat.test", "#runner/alice"}}, "alice", "alice"); err != nil || p.name != "#runner/alice" {
 		t.Fatalf("foreign-owned record = %q, %v", p.name, err)
 	}
 	// more than one: refused by name, nothing created
@@ -63,22 +71,18 @@ func TestPersonRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
 	if _, err = namedRunner(two, "alice", "alice"); err == nil || !strings.Contains(err.Error(), "#runner/alice@one.test") || !strings.Contains(err.Error(), "#runner/alice@two.test") {
 		t.Fatalf("two records: %v", err)
 	}
-	// a realm that leaves no room in the 64 characters: refused, never cut
+	// a bare name needs no room for a realm
 	wide := strings.Repeat("r", 62)
-	if _, err = namedRunner(fakeRealmBus{realm: wide}, "alice", "alice"); err == nil || !strings.Contains(err.Error(), "leaves no room") {
-		t.Fatalf("a 62-character realm: %v", err)
-	}
-	fits := strings.Repeat("r", 64-len("#runner/alice@"))
-	if p, err = namedRunner(fakeRealmBus{realm: fits}, "alice", "alice"); err != nil || len(p.name) != 64 {
-		t.Fatalf("the longest realm that fits = %q, %v", p.name, err)
+	if p, err = namedRunner(fakeRealmBus{realm: wide}, "alice", "alice"); err != nil || p.name != "#runner/alice" {
+		t.Fatalf("a 62-character realm = %q, %v", p.name, err)
 	}
 	// a runner already registered under a long realm keeps it
 	if p, err = namedRunner(fakeRealmBus{registered: []string{"#runner/alice@" + wide}}, "alice", "alice"); err != nil || p.name != "#runner/alice@"+wide {
 		t.Fatalf("registered long record = %q, %v", p.name, err)
 	}
-	// a bus that names no realm, and no record: refused, not answered with the host
-	if _, err = namedRunner(fakeRealmBus{}, "alice", "alice"); err == nil || !strings.Contains(err.Error(), "reports no realm") {
-		t.Fatalf("realm-less bus: %v", err)
+	// a bus that names no realm, and no record: bare, never the host name
+	if p, err = namedRunner(fakeRealmBus{}, "alice", "alice"); err != nil || p.name != "#runner/alice" {
+		t.Fatalf("realm-less bus = %q, %v", p.name, err)
 	}
 	// an existing record needs no realm from the bus
 	if p, err = namedRunner(fakeRealmBus{registered: []string{"#runner/alice@one.test"}}, "alice", "alice"); err != nil || p.name != "#runner/alice@one.test" {
@@ -89,8 +93,8 @@ func TestPersonRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
 func TestUserRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
 	fakeAccounts(t, map[string]account{"alice": {uid: 1001, gid: 1001, home: "/home/alice", shell: "/bin/bash"}})
 	u, err := namedUserRunner(fakeRealmBus{realm: "parf.us"}, "alice")
-	if err != nil || u.name != "#runner/alice-user@parf.us" {
-		t.Fatalf("new runner = %q, %v; want the bus realm", u.name, err)
+	if err != nil || u.name != "#runner/alice-user" {
+		t.Fatalf("new runner = %q, %v; want it bare", u.name, err)
 	}
 	for _, old := range []string{"node7.example", "older.test"} {
 		bus := fakeRealmBus{realm: "parf.us", registered: []string{"#runner/alice-user@" + old, "#runner/alice@system.realm"}}
@@ -98,22 +102,16 @@ func TestUserRunnerNameFollowsTheRecordOrTheBusRealm(t *testing.T) {
 			t.Fatalf("registered runner = %q, %v; its name must not change", u.name, err)
 		}
 	}
-	if _, err = namedUserRunner(fakeRealmBus{realm: strings.Repeat("r", 62)}, "alice"); err == nil || !strings.Contains(err.Error(), "leaves no room") {
-		t.Fatalf("a 62-character realm: %v", err)
-	}
-	if u, err = namedUserRunner(fakeRealmBus{realm: strings.Repeat("r", 64-len("#runner/alice-user@"))}, "alice"); err != nil || len(u.name) != 64 {
-		t.Fatalf("the longest realm that fits = %q, %v", u.name, err)
-	}
 	two := fakeRealmBus{realm: "parf.us", registered: []string{"#runner/alice-user@one.test", "#runner/alice-user@two.test"}}
 	if _, err = namedUserRunner(two, "alice"); err == nil || !strings.Contains(err.Error(), "one.test") || !strings.Contains(err.Error(), "two.test") {
 		t.Fatalf("two records: %v", err)
 	}
-	if _, err = namedUserRunner(fakeRealmBus{}, "alice"); err == nil || !strings.Contains(err.Error(), "reports no realm") {
-		t.Fatalf("realm-less bus: %v", err)
+	if u, err = namedUserRunner(fakeRealmBus{}, "alice"); err != nil || u.name != "#runner/alice-user" {
+		t.Fatalf("realm-less bus = %q, %v", u.name, err)
 	}
 }
 
-// The host runner is the bare #runner@<realm>: its realm comes from that
+// The host runner is #runner, new ones bare: its realm comes from that
 // record alone, never from a named runner #runner/<role>@ or a name whose
 // local part only begins with runner@.
 func TestHostRunnerNameIsTheBareRunner(t *testing.T) {
@@ -121,7 +119,7 @@ func TestHostRunnerNameIsTheBareRunner(t *testing.T) {
 		"#runner/ops@named.test": "parf", "#runner/parf@old.test": "parf", "#runner@a@b.test": "parf", "#runner@squat.test": "mallory",
 	}}
 	p, err := namedRunner(bus, hostRunnerRole, "parf")
-	if err != nil || p.name != "#runner@parf.us" {
+	if err != nil || p.name != "#runner" {
 		t.Fatalf("a fresh host runner: %q, %v", p.name, err)
 	}
 	bus.owned["#runner@kept.test"] = "parf"

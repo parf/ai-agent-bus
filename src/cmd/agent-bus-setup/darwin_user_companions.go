@@ -292,7 +292,7 @@ func (l darwinLayout) selfRunnerToken(bus selfRunnerBus, uid int) (string, error
 	if err != nil {
 		return "", err
 	}
-	name, err := protocol.ParseName("#runner/" + l.login + "-user@" + realm)
+	name, err := protocol.ParseName(runnerName("#runner/"+l.login+"-user", realm))
 	if err != nil {
 		return "", err
 	}

@@ -81,7 +81,7 @@ func darwinUserRunnerFor(person, realm string) (userRunner, error) {
 	if !filepath.IsAbs(home) || home == "/" || home == "/var/empty" || home == "/private/var/empty" {
 		return userRunner{}, fmt.Errorf("--for %s: %q is not a home directory", person, u.HomeDir)
 	}
-	return userRunner{person: person, uid: int(uid), gid: int(gid), home: home, name: "#runner/" + person + "-user@" + realm}, nil
+	return userRunner{person: person, uid: int(uid), gid: int(gid), home: home, name: runnerName("#runner/"+person+"-user", realm)}, nil
 }
 
 // darwinUserRunnerVerb holds the setup lock through credential changes and
@@ -125,7 +125,7 @@ func darwinUserRunnerVerb(verb, person string, purge, dry bool) error {
 	if err != nil {
 		return err
 	}
-	u.name += realm
+	u.name = runnerName(u.name, realm)
 	return darwinApplyUserRunner(verb, u, ops, purge, dry)
 }
 
