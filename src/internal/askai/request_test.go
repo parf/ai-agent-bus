@@ -1,6 +1,7 @@
 package askai
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -46,6 +47,13 @@ func TestRunnerNameTakesTheLoginRuleOfItsSystem(t *testing.T) {
 	}
 	if len(longest) != 31 {
 		t.Fatalf("the longest login here has %d characters", len(longest))
+	}
+	// A runner registered bare is named bare, and found among the records.
+	if got := RunnerNameOn("linux", "alice", ""); got != "#runner/alice-user" {
+		t.Errorf("the bare runner of alice = %q", got)
+	}
+	if got, err := FindRunner("alice", []protocol.Record{{Name: "#runner/alice-user", Owner: "alice", Kind: protocol.KindAgent}}); runtime.GOOS == "linux" && (err != nil || got != "#runner/alice-user") {
+		t.Errorf("a bare-registered runner is not found: %q %v", got, err)
 	}
 	// A realm that pushes the name past the bus limit gives no runner, never a cut name.
 	if got := RunnerNameOn("darwin", longest, strings.Repeat("r", 20)); got != "" {

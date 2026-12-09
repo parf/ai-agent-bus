@@ -29,7 +29,7 @@ func newAskAIController(ctx context.Context, start func(context.Context, askai.R
 }
 
 func (r *runner) configureAskAI() {
-	if r.askAI != nil || askai.RunnerName(r.person, r.realm) != r.name {
+	if r.askAI != nil || askai.RunnerName(r.person, nameRealm(r.name)) != r.name {
 		return
 	}
 	jobs, lease, jobsErr := askAIJobLog(r.person)

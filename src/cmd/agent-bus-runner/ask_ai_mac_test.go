@@ -57,8 +57,11 @@ func TestAskAISaysWhyALoginIsLeftOut(t *testing.T) {
 		{"darwin", "John.Smith", "#runner@h", ""},
 		{"linux", "alice", "#runner/alice-user@h", ""},
 		{"freebsd", "John.Smith", "#runner/John.Smith-user@h", ""},
+		// A runner registered bare is the person's own all the same (SN1).
+		{"darwin", "John.Smith", "#runner/John.Smith-user", "at most 31 characters"},
+		{"darwin", "John.Smith", "#runner", ""},
 	} {
-		got := askAILoginRefusal(tc.goos, tc.person, "h", tc.name)
+		got := askAILoginRefusal(tc.goos, tc.person, nameRealm(tc.name), tc.name)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || (got != "" && !strings.Contains(got, tc.person)) {
 			t.Errorf("the %s runner %s of %q answers %q, want it to hold %q", tc.goos, tc.name, tc.person, got, tc.want)
 		}

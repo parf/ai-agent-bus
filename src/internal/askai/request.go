@@ -161,17 +161,21 @@ func LoginRule(goos string) string {
 	return "a login name of lowercase letters, digits, '_' and '-', starting with a letter, at most 22 characters"
 }
 
-// RunnerName uses the same account name and canonical realm as user-runner setup.
+// RunnerName uses the same account name and realm as user-runner setup: a
+// runner registered bare has none, and its name is bare.
 func RunnerName(person, realm string) string {
 	return RunnerNameOn(runtime.GOOS, person, realm)
 }
 
 // RunnerNameOn is RunnerName under the login rule of the named system.
 func RunnerNameOn(goos, person, realm string) string {
-	if !LoginName(goos, person) || realm == "" {
+	if !LoginName(goos, person) {
 		return ""
 	}
-	runner := "#runner/" + person + "-user@" + realm
+	runner := "#runner/" + person + "-user"
+	if realm != "" {
+		runner += "@" + realm
+	}
 	n, err := protocol.ParseName(runner)
 	if err != nil || !n.Is(runner) {
 		return ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/askai"
@@ -16,10 +17,10 @@ func (r *runner) askAIResult(ctx context.Context, e protocol.Envelope) askai.Res
 		(e.ReplyTo != nil && e.ReplyTo.Name != e.From) {
 		return askai.Failure(askai.WrongRunnerOwner)
 	}
-	if why := askAILoginRefusal(runtime.GOOS, r.person, r.realm, r.name); why != "" {
+	if why := askAILoginRefusal(runtime.GOOS, r.person, nameRealm(r.name), r.name); why != "" {
 		return askai.Failure(why)
 	}
-	if !askAISupported(runtime.GOOS) || askai.RunnerName(r.person, r.realm) != r.name {
+	if !askAISupported(runtime.GOOS) || askai.RunnerName(r.person, nameRealm(r.name)) != r.name {
 		return askai.Off()
 	}
 	req, err := askai.Decode(e.Body)
@@ -58,8 +59,18 @@ func (r *runner) answerAskAI(e protocol.Envelope) {
 // A person's own runner whose login the name rule leaves out says so, where
 // any other runner only reports Ask AI as off.
 func askAILoginRefusal(goos, person, realm, name string) string {
-	if !askAISupported(goos) || askai.LoginName(goos, person) || name != "#runner/"+person+"-user@"+realm {
+	if !askAISupported(goos) || askai.LoginName(goos, person) || strings.TrimSuffix(name, "@"+realm) != "#runner/"+person+"-user" || realm != nameRealm(name) {
 		return ""
 	}
 	return askai.IneligibleLogin(goos, person)
+}
+
+// nameRealm is the realm a name is written in, "" for a bare one: a user
+// runner's Ask AI name is its own name, as registered.
+func nameRealm(name string) string {
+	n, err := protocol.ParseName(name)
+	if err != nil {
+		return ""
+	}
+	return n.Realm
 }
