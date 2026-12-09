@@ -462,6 +462,7 @@ func (r *runner) serve(ctx context.Context) {
 			fmt.Fprintf(r.say, "%s: no longer serving %s\n", r.name, name)
 		}
 	}
+	r.recheckAskers()
 	r.syncAskers(ctx)
 	for _, s := range r.served {
 		r.refreshMCP(ctx, s, mcpProbeWait)

@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,23 +241,15 @@ func TestAsksOnlyReaderAndOrdinaryReaderCoexist(t *testing.T) {
 	}
 }
 
-// A refused entry whose kept token is another record's reads no asks with it:
-// the runner never answers, as that entry, what was asked of the other record.
-func TestAReaderlessEntryNeverReadsWithAnotherRecordsToken(t *testing.T) {
-	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
-	if _, err := b.Register(protocol.Record{Name: "#other@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
-		t.Fatal(err)
-	}
-	tok, err := tokens.Issue("#other@h")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A second package, #second@h, never registered, whose kept token is #other@h's.
+// secondPackage installs #second@h beside the fixture with tok as its kept
+// token and manifest as its agent.json.
+func secondPackage(t *testing.T, r *runner, tok, manifest string) {
+	t.Helper()
 	dir := filepath.Join(r.agents, "second")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "agent.json"), mustJSON(map[string]any{"description": "Second", "command": "/bin/true", "serves": "itself", "processes": 1}), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(r.host, "agents.json"), mustJSON(map[string]any{"fixture": map[string]any{"sandbox": "off"}, "second": map[string]any{"sandbox": "off"}}), 0600); err != nil {
@@ -265,24 +262,145 @@ func TestAReaderlessEntryNeverReadsWithAnotherRecordsToken(t *testing.T) {
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		st := r.status()
 		if i := slices.IndexFunc(st.Agents, func(a agentStatus) bool { return a.Name == "#second@h" }); i >= 0 && st.Agents[i].State == "refused" {
-			break
+			return
 		}
 		if time.Now().After(end) {
 			t.Fatalf("#second@h is not refused: %+v", st.Agents)
 		}
 	}
-	if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#other@h", Ask: protocol.AskStatus}); err != nil {
-		t.Fatal(err)
-	}
+}
+
+// unanswered says no answer reaches inbox within a reader's poll and a half.
+func unanswered(t *testing.T, b *core.Bus, inbox, what string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*askPoll/2)
 	defer cancel()
 	for {
+		e, err := b.Consume(ctx, inbox, "", "", false, false)
+		if err != nil {
+			return
+		}
+		if e.Receipt == "" {
+			t.Fatalf("%s: %+v", what, e)
+		}
+	}
+}
+
+// A refused entry whose kept token is another record's reads no asks with it:
+// the runner never answers, as that entry, what was asked of the other record.
+func TestAReaderlessEntryNeverReadsWithAnotherRecordsToken(t *testing.T) {
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
+	if _, err := b.Register(protocol.Record{Name: "#other@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := tokens.Issue("#other@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second package, #second@h, never registered, whose kept token is #other@h's.
+	secondPackage(t, r, tok, `{"description":"Second","command":"/bin/true","serves":"itself","processes":1}`)
+	if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#other@h", Ask: protocol.AskStatus}); err != nil {
+		t.Fatal(err)
+	}
+	unanswered(t, b, "owner@h", "an ask of #other@h was answered with its token kept for #second@h")
+}
+
+// A kept-token reader checks its token in its own goroutine: a daemon slow to
+// answer that check holds up no status and no other reader.
+func TestAKeptTokenCheckHoldsNoLock(t *testing.T) {
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
+	if _, err := b.Register(protocol.Record{Name: "#second@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := tokens.Issue("#second@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A daemon whose lookups of #second@h hang while held.
+	var held atomic.Bool
+	release := make(chan struct{})
+	real, _ := url.Parse(r.bus.base)
+	proxy := httputil.NewSingleHostReverseProxy(real)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if held.Load() && req.URL.Path == "/lookup" && req.URL.Query().Get("name") == "#second@h" {
+			<-release
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	// Released before the server closes: cleanups run last first.
+	t.Cleanup(func() { close(release); slow.Close() })
+	r.mu.Lock()
+	r.bus = &client{http: slow.Client(), base: slow.URL, token: r.bus.token}
+	r.mu.Unlock()
+	// An unreadable manifest refuses #second@h, which still answers asks.
+	secondPackage(t, r, tok, `{"description":`)
+	held.Store(true)
+	done := make(chan struct{})
+	go func() {
+		r.mu.Lock()
+		r.recheckAskers()
+		r.syncAskersNow()
+		r.mu.Unlock()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("starting a kept-token reader waits on the daemon under the runner's lock")
+	}
+	if st := r.status(); len(st.Agents) != 2 {
+		t.Fatalf("status: %+v", st)
+	}
+}
+
+// At a reload a kept-token reader is checked again: a record transferred to
+// somebody else stops being read by this runner.
+func TestAReloadStopsAReaderOfATransferredRecord(t *testing.T) {
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
+	if _, err := b.Register(protocol.Record{Name: "#second@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := tokens.Issue("#second@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPackage(t, r, tok, `{"description":`)
+	// Read and answered while it is the runner person's: any answer says a
+	// reader holds it.
+	var got string
+	for end := time.Now().Add(8 * time.Second); got == "" && time.Now().Before(end); {
+		if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#second@h", Ask: protocol.AskStatus}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		e, err := b.Consume(ctx, "owner@h", "", "", false, false)
+		cancel()
+		if err == nil && e.Receipt == "" {
+			got = e.Body
+		}
+	}
+	if got == "" {
+		t.Fatal("#second@h is not answered before its transfer")
+	}
+	if _, err := b.SetUser("owner@h", protocol.User{Name: "greeter@h"}, true); err != nil {
+		t.Fatal(err)
+	}
+	other := "greeter@h"
+	if _, err := b.Manage("owner@h", core.Management{Name: "#second@h", Owner: &other}); err != nil {
+		t.Fatal(err)
+	}
+	r.reload()
+	// Drain what the old reader may have answered before the reload.
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_, err := b.Consume(ctx, "owner@h", "", "", false, false)
+		cancel()
 		if err != nil {
 			break
 		}
-		if e.Receipt == "" {
-			t.Fatalf("an ask of #other@h was answered with its token kept for #second@h: %+v", e)
-		}
 	}
+	if _, err := b.Send(protocol.Envelope{From: other, To: "#second@h", Ask: protocol.AskStatus}); err != nil {
+		t.Fatal(err)
+	}
+	unanswered(t, b, other, "#second@h, transferred away, was still read by this runner")
 }

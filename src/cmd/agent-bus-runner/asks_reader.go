@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -20,7 +21,12 @@ import (
 // the script).
 
 // asker is one name's asks-only reader, stopped by its cancel.
-type asker struct{ cancel context.CancelFunc }
+// asker is one asks-only reader. kept says it reads with a token from the
+// runner's store, which it checks before its first read.
+type asker struct {
+	cancel context.CancelFunc
+	kept   bool
+}
 
 const askPoll = 2 * time.Second
 
@@ -65,28 +71,30 @@ func (r *runner) syncAskers(ctx context.Context) {
 		if r.askers[name] != nil {
 			continue
 		}
-		as := r.bus
+		as, kept := r.bus, false
 		if s := r.served[name]; s != nil {
 			as = s.bus
 		} else if b, err := os.ReadFile(r.tokenFile(name)); err == nil {
-			// A kept token of a refused or unconfigured entry reads asks only
-			// as the record it is kept for, and only while that is the
-			// runner's person's: the check claim makes, never skipped here.
-			as = r.bus.as(strings.TrimSpace(string(b)))
-			who, err := as.whoami()
-			if err != nil {
-				continue
-			}
-			if theirs, why := r.ownRecord(as, who, name); theirs || why != "" {
-				continue
-			}
+			as, kept = r.bus.as(strings.TrimSpace(string(b))), true
 		} else {
 			continue
 		}
 		child, cancel := context.WithCancel(ctx)
-		a := &asker{cancel: cancel}
+		a := &asker{cancel: cancel, kept: kept}
 		r.askers[name] = a
 		go r.askLoop(child, name, a, as)
+	}
+}
+
+// recheckAskers ends every reader that reads with a kept token, so the next
+// syncAskers starts it again, checked afresh: at a reload, a record
+// transferred away stops being read. It holds r.mu.
+func (r *runner) recheckAskers() {
+	for name, a := range r.askers {
+		if a.kept {
+			a.cancel()
+			delete(r.askers, name)
+		}
 	}
 }
 
@@ -99,6 +107,27 @@ func (r *runner) askLoop(ctx context.Context, name string, self *asker, as *clie
 		}
 		r.mu.Unlock()
 	}()
+	// A kept token of a refused or unconfigured entry reads asks only as the
+	// record it is kept for, and only while that is the runner's person's:
+	// the check claim makes, never skipped here. Asked here, holding no
+	// lock, so a slow daemon holds up this reader alone; a failed check ends it.
+	if self.kept {
+		who, err := as.whoami()
+		if err != nil {
+			fmt.Fprintf(r.say, "%s: answers no asks: who its kept token is: %v\n", name, err)
+			return
+		}
+		if theirs, why := r.ownRecord(as, who, name); theirs || why != "" {
+			if theirs {
+				why = "its kept token answers as " + who
+			}
+			fmt.Fprintf(r.say, "%s: answers no asks: %s\n", name, why)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
 	for ctx.Err() == nil {
 		r.mu.Lock()
 		_, wanted := r.readerless()[name]
