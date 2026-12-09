@@ -2,7 +2,7 @@
 
 📌 **TL;DR:** This item runs one prompt over many items, and indexes many texts into RAG, through a provider's batch API. The requests go in at once and the answers come back within hours, at about half price.
 OpenRouter has a batch API, so `#ai`'s existing key can use it. Jev classification has no batch path. No agent today can keep a job for hours.
-A job names, orders and recovers its updates the way [Ask AI jobs](streaming.md#ask-ai-jobs) do. The open choices are [Q427–Q431](QUESTIONS.md#batch-ai-operations).
+A job names, orders and recovers its updates the way [Ask AI jobs](streaming.md#ask-ai-jobs) do. Its choices are settled ([RD246–RD250](DECISIONS.md#recorded-decisions)).
 
 ## Scope
 
@@ -59,9 +59,9 @@ What already fits:
 
 ## A batch job
 
-This is a proposal. Where the job lives, the first slice, unfinished items, the spend guard and privacy wait on [Q427–Q431](QUESTIONS.md#batch-ai-operations).
+A job lives in the agent that holds the key: `#ai` for prompts over OpenRouter, `#voyage` for RAG embeddings, with one shared job helper ([RD246](DECISIONS.md#recorded-decisions)). Prompts over many items come first, then bulk RAG on the same job pattern ([RD247](DECISIONS.md#recorded-decisions)).
 
-- **Accept:** the call is checked for caller, model, size and the spend cap, then answered at once with the job's name. A job over the cap is refused before any provider call.
+- **Accept:** anyone `#ai`'s ACL admits may start a job ([RD249](DECISIONS.md#recorded-decisions)). The call is checked for caller, model, size and the spend cap, then answered at once with the job's name. A job over the cap is refused before any provider call.
 - **Submit:** one provider batch per job, more only when the provider's size cap forces a split, all under the job's one name. The job is recorded before the submit is sent. A restart between the send and the provider's batch id being recorded is an unknown outcome. The job says so and does not resend.
 - **Wait:** the agent polls the provider and assumes no public host for a webhook. A restart resumes polling the same provider batch.
 - **Collect:** results are matched to items by request id, never by position, and returned in the caller's item order. The whole result goes into a bigfile whose ttl outlasts the collection. The final answer names that bigfile.
@@ -85,21 +85,21 @@ An update goes out only when the state changes, at most once per poll. The poll 
 ## Cost and limits
 
 - **Price:** about half the sync price at OpenRouter and OpenAI, a third off at Voyage. For bulk RAG the saving covers only the embeddings, because Jev runs sync.
-- **Spend:** the money is committed at submit, and a cancel cannot be relied on to stop it (see the cancel row above). So the guard runs before the submit: a per-job cap on items and estimated cost ([Q430](QUESTIONS.md#Q430)).
+- **Spend:** the money is committed at submit, and a cancel cannot be relied on to stop it (see the cancel row above). So the guard runs before the submit: a per-job cap on items and estimated cost, set in Configuration ([RD249](DECISIONS.md#recorded-decisions)).
 - **Size:** each provider caps one batch (the table above). A job over one batch is split into several batches under the same job.
 - **Time:** results can take the whole window: 24 h, 96 h on Google Vertex, 12 h at Voyage.
-- **Privacy:** at OpenRouter and OpenAI the texts stay at the provider for up to 30 days, and an OpenRouter batch cannot run under Zero Data Retention. Whether batch is on before the owner accepts that is [Q431](QUESTIONS.md#Q431); `#ai`'s user doc says so either way.
+- **Privacy:** at OpenRouter and OpenAI the texts stay at the provider for up to 30 days, and an OpenRouter batch cannot run under Zero Data Retention. Batch is on for whoever may start a job; `#ai`'s user doc names the 30-day retention, the US infrastructure and the lack of Zero Data Retention ([RD250](DECISIONS.md#recorded-decisions)).
 
 ## When a batch expires or partly fails
 
 | Outcome | What the job does |
 |---|---|
 | Some requests failed in a completed batch | Those items end failed with the provider's reason; the rest are done |
-| The batch expired | Items with results are done; the rest end unfinished. What OpenRouter returns and bills then is not documented (checked 2026-12-02) |
-| The batch was cancelled | As for expiry. Through OpenRouter only OpenAI returns finished results; on other providers nothing comes back and finished requests are still billed |
+| The batch expired | Items with results are done; the rest are dropped, and the job logs an error naming them. What OpenRouter returns and bills then is not documented (checked 2026-12-02) |
+| The batch was cancelled | As for expiry: the unfinished items are dropped with an error log. Through OpenRouter only OpenAI returns finished results; on other providers nothing comes back and finished requests are still billed |
 | The batch failed validation | The job fails with the provider's reason |
 
-- Unfinished items are never resubmitted automatically. A missing result does not prove the request never ran ([quickstart][or-quick], for OpenAI), and a resend can pay twice. The caller starts a new job for them ([Q429](QUESTIONS.md#Q429)).
+- Unfinished items are never resubmitted automatically. A missing result does not prove the request never ran ([quickstart][or-quick], for OpenAI), and a resend can pay twice. The job drops them with an error naming each; the caller may start a new job for them ([RD248](DECISIONS.md#recorded-decisions)).
 - Bulk RAG: a record whose vectors are missing is not stored, and its prior record is unchanged.
 
 [or-guide]: https://openrouter.ai/docs/guides/features/batch-api

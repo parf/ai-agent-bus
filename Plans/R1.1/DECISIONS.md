@@ -54,6 +54,12 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD240 The T-76 server install: realm `agent-bus`, web face on loopback through SSH forwarding, no new inbound ports, mdhouse serves `$HOME/mdhouse` to anyone on localhost (Q444–Q448) | [T-76 answers](resolved.md#t-76-server-install) | Owner, 2026-12-06 |
 | RD244 `ab-agy` is the interactive launcher only; Web Face Ask AI for `agy` is deferred (Q473) | [AGY1](TODO.md#post-11-antigravity-cli-launcher), [Q473](resolved.md#Q473) | Owner, 2026-12-07 |
 | RD245 `ab-agy` binds live push via a one-line `-i` bootstrap prompt posting the Language Server handle to `/bind`, rather than a `SessionStart` hook | [Architecture](ab-agy.md#architecture) | Owner, 2026-12-07 (spike on `agy` `cli-1.5.25`) |
+| RD246 Batch jobs live in the key holders: `#ai` for prompts over OpenRouter, `#voyage` for RAG embeddings, with one shared job helper (Q427) | [A batch job](batch.md#a-batch-job), [Q427](resolved.md#Q427) | Owner, 2026-12-09 |
+| RD247 Batch builds prompts over many items first, then bulk RAG on the same job pattern (Q428) | [BAT1](TODO.md#post-11-batch-ai-operations), [Q428](resolved.md#Q428) | Owner, 2026-12-09 |
+| RD248 At expiry or cancel a batch job logs an error naming its unfinished items and drops them; nothing is resubmitted automatically (Q429) | [Expiry](batch.md#when-a-batch-expires-or-partly-fails), [Q429](resolved.md#Q429) | Owner, 2026-12-09 |
+| RD249 Anyone `#ai`'s ACL admits may start a batch job, under a per-job cap on items and estimated cost checked before submit (Q430) | [Cost and limits](batch.md#cost-and-limits), [Q430](resolved.md#Q430) | Owner, 2026-12-09 |
+| RD250 Batch is on for whoever may start a job; `#ai`'s user doc names the provider's 30-day retention (Q431) | [Cost and limits](batch.md#cost-and-limits), [Q431](resolved.md#Q431) | Owner, 2026-12-09 |
+| RD251 `ab-agy`'s glyph is 🪐 (`-1`) / 🚀 (`-2`) with an amber/gold palette (Q474) | [Terminal appearance](../../docs/06-launchers.md#terminal-appearance), [Q474](resolved.md#Q474) | Owner, 2026-12-09 |
 
 ## Open
 
