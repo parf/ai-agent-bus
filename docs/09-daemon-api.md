@@ -73,7 +73,7 @@ A reply and a receipt are ordinary sends ([request and reply](04-messaging.md#re
 
 - `GET /may-send?name=%23systemd%40node.example` checks the authenticated caller's permission and answers `{"may_send":true}` when allowed.
 - A refusal has the same HTTP status and error reason as `/send`'s target check.
-- An ACL refusal stays `403`, including a name hidden from that caller; an inactive or absent target answers `404`.
+- An ACL refusal stays `403`, including a name hidden from that caller; a target declared down or retired answers `409` or `410`, and one absent or inactive through its User `404`.
 
 - Both operations use one target-admission function: active name, destination ACL (including Personal), User-inbox rules and whether the record receives bus messages.
 - There is no `from` option and no request body.
@@ -89,7 +89,7 @@ without it the caller's own form above is unchanged; unknown keys and a repeated
 |---|---|
 | `who` may send to the target | `200` `{"may_send":true,"who":"<canonical who>"}` |
 | `who` may not: refused by the ACL, Personal or User-inbox rule, an external kind, or `who` is unknown or inactive | `200` `{"may_send":false,"who":"<canonical who>"}`, one answer for each, with no reason |
-| the caller cannot see the target (hidden, absent or inactive) | `404` `no such name`, the same for each, as [`/manages?who=`](#registry) |
+| the caller cannot see the target (hidden, absent or inactive through its User) | `404` `no such name`, the same for each, as [`/manages?who=`](#registry); a target declared down or retired that the caller sees answers `may_send:false` |
 | a malformed name, an empty or repeated `who` | `400` |
 
 - A client validates the `who` echo against the requested principal; a missing or different value is an invalid answer, never permission.
@@ -142,7 +142,7 @@ Both live on a record and answer to its management authority.
 | `POST /user/state` | `{"name", "status"}`, active or inactive ([user states](01-identity-and-authority.md#user-states)) |
 | `POST /user/key` | add a User's `ssh-ed25519` key in the daemon account's `authorized_keys`; `409` when the User has one, unless the body says `"replace": true` ([SSH admin](administration.md#ssh-admin)) |
 | `POST /runner/backup-keys` | `{}`; answers a runner agent, `#runner` or `#runner/…`, its own Owner's enrolled `ssh-ed25519` public keys to encrypt its [backup](runner/operations.md#backing-up-the-runner) to; any other caller, or a field in the call, is refused |
-| `GET /inactive` | the one read-only view of inactive records, for the web face ([record status](constitution.md#common-record-fields)) |
+| `GET /inactive` | the one read-only view of records not in service, down, retired or inactive through their User, for the web face ([record status](constitution.md#common-record-fields)) |
 | `POST /user/github-refresh` · `POST /profile` | refresh a GitHub profile import; edit the profile fields |
 | `POST /identity/remove` | remove a person and what answered for them ([orphaned records](01-identity-and-authority.md#orphaned-records)) |
 | `GET /groups` · `POST /group` | group membership ([groups](01-identity-and-authority.md#groups)) |

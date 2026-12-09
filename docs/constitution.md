@@ -38,8 +38,8 @@ a [conceptual error](#errors-and-alerts), and so is a 👤 record whose
 `owner_id` names no User. Either refuses startup; neither is silently omitted.
 
 An inactive User makes every record it owns inactive too, under the
-[inactive-record rule](#common-record-fields): hidden and `404`, not a
-separate suspended state.
+[inactive-record rule](#common-record-fields): hidden and `404`, whatever the
+record's own declared state, not a separate suspended state.
 
 Under the owning [User-state contract](01-identity-and-authority.md#user-states),
 an Administrator may reactivate an ordinary User but not another
@@ -236,7 +236,7 @@ kind, and a field a kind cannot have is refused. Inactive records and failed del
 | `tags` containing `personal` | the intended audience is the Owner and the Agents that Owner owns; its `allow` and `maintainers` admit that cohort and nothing wider, except that `allow` may also name the daemon's `#bus` ([Personal rules](03-records.md#personal-and-shared)) |
 | `maintainers` | typed actor terms |
 | `allow` | typed actor terms: the ACL on every kind that has one, and the membership list on a 👥 |
-| `status` | `active` or `inactive` |
+| `status` | `active`, `down` or `retired` ([declared state](#common-record-fields)) |
 | `created_at`, `updated_at` | maintained by the system, not editable by callers |
 
 Every record carries those, except that a 👤 has neither `maintainers` nor
@@ -259,20 +259,37 @@ have it: submitting one is refused, never stored and ignored.
 </details>
 
 <details>
-<summary>An inactive record is no such entity</summary>
+<summary>Down, retired and inactive records</summary>
 
-**A record whose `status` is not `active` MUST be treated as no such entity**,
-whatever its kind:
+A record's own `status` is declared by whoever manages it, with a status edit:
+
+| Status | Means | A send from a caller the ACL admits |
+|---|---|---|
+| `active` | in service | delivered |
+| `down` | out of service, back eventually | refused `409 down`: back off, roughly one retry an hour |
+| `retired` | gone for good | refused `410 retired`: stop |
+
+A record that is down or retired:
 
 | | |
 |---|---|
-| reads, discovery, lookup, a Service's secret | show nothing |
-| every operation naming it | refused |
+| listing and lookup | show it, with its `status`, to whoever may see it |
+| a caller the ACL refuses | is refused as for an active record, and not told the state |
+| every other edit | refused with its state; only the status edit applies |
 | what it grants | nothing, so no membership path through it reaches an actor |
+| its backlog | kept, under the TTL it already had; nothing new is accepted |
 | a read already waiting | finishes as admitted; the next request is refused ([authority at the door](#authority-at-the-door)) |
-| the record itself | stays stored, keeps its canonical name reserved, and MUST refuse registration under that name |
-| the one exception | a dedicated read-only call for the web face shows inactive records to their Owner, Maintainers and own Agent, to the actors their `allow` admits, and always to the daemon Owner. It reads; it sends, consumes, drains, transfers and removes nothing |
-| reactivation | a status edit by the record's Owner, a Maintainer or the daemon Owner, never a re-creation; to anyone else the record stays no such entity |
+| its name | stays stored and refuses registration, by its owner as by anyone; [unregistering](01-identity-and-authority.md#unregistering) still frees it |
+| its credential | kept while down; retiring drops it in the same commit, and a name brought back gets one [the ordinary way](02-access.md#getting-a-token) |
+| bringing it back | a status edit by the record's Owner, a Maintainer, its own principal or the daemon Owner, never a re-creation |
+
+**A record whose User is inactive is no such entity**, whatever its own status:
+reads, discovery and lookup show nothing, every operation naming it is refused
+as unknown, and it comes back with its User. The one exception is a dedicated
+read-only call for the web face, which shows every record that is not in
+service to its Owner, Maintainers and own Agent, to the actors its `allow`
+admits, and always to the daemon Owner. It reads; it sends, consumes, drains,
+transfers and removes nothing.
 
 </details>
 

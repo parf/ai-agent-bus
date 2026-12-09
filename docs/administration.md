@@ -201,7 +201,7 @@ that answers who may do anything else.
 
 #### State format
 
-The database carries a format number. A release reads its own format, converts only format 11 on open, and refuses to start on any other, leaving the format number and data as they were:
+The database carries a format number. A release reads its own format, converts formats 11 and 12 on open (12 to 13 renames a record's `inactive` status to `down`), and refuses to start on any other, leaving the format number and data as they were:
 
 | Found | Refusal |
 |---|---|

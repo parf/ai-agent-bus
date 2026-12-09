@@ -140,9 +140,9 @@ Record management requires the [resource assignment](#record-authority).
 
 * The owner, the resource's own principal and every direct or effective member of its Maintainers list can manage it.
   - Naming a group delegates its membership to [group administration](#groups); it does not give the record's owner control over who Administrators add to it.
-* A record's `status` is `active` or `inactive`, on every kind but a 👤, which lives with its User.
-  - Deactivating makes it no such entity and retains queued messages; its name stays reserved, so nothing registers over it.
-  - Its Owner, a Maintainer or the daemon Owner can reactivate it with a status-only edit; ordinary operations naming it are refused as unknown.
+* A record's `status` is `active`, `down` or `retired`, on every kind but a 👤, which lives with its User ([declared state](constitution.md#common-record-fields)).
+  - `down` refuses new sends with `409`, `retired` with `410` and drops its credential; both keep queued messages, stay listed with their state, and hold the name so nothing registers over it.
+  - Whoever manages it, or the daemon Owner, sets and undoes either with a status-only edit (`agent-bus manage <name> --status=down`); any other edit is refused with its state.
   - Reactivating does not start a process.
   - Removing access refuses the next read; a read already waiting finishes as admitted, and delivered work is not recalled.
 * Every list — `allow` (a Group's membership), `maintainers` and `deliver_to` — is written whole, or changed by `add`, `add_to_set` and `remove` deltas that resolve against the record as the write finds it, so concurrent list deltas do not overwrite one another.
