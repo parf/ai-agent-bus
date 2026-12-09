@@ -63,6 +63,11 @@ Postponed to post-1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-dec
   - ☐ Slice 3, bulk RAG upsert: records stored, head last, once their vectors are in (#ab-dir, 2026-12-09: a separate task). Left too: splitting a job over one provider batch; one call of at most 1 MiB always fits one batch today.
   - Mutants: matching by position fails the order check. Dropping the owner check fails the second-user check. Resubmitting on restart or on expiry fails the submit count.
 
+## Post-1.1 RAG bigfile authority
+
+- ☐ J226 A: the daemon checks a bigfile read for the original caller too, `GET /bigfile?who=<sender>` by the bigfile read rule, as [`/may-send?who=`](../../docs/09-daemon-api.md#checking-permission-to-send) does for send. `#rag` then passes its sender, and the own-or-managed rule (B, [RAG guide](../../docs/agents/rag.md#large-markdown-files)) is removed (owner, 2026-12-09: "B now, A later").
+  - Acceptance: a reader the record's allow list admits, who does not manage it, gets a `upsert` from that bigfile; a caller the list does not admit is refused `bigfile_forbidden` with no download; a mutant dropping the `who` check fails that refusal.
+
 ## Post-1.1 Antigravity CLI launcher
 
 - ⏳ AGY1 Antigravity CLI launcher (`ab-agy`)
