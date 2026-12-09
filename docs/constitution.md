@@ -276,10 +276,10 @@ A record that is down or retired:
 | listing and lookup | show it, with its `status`, to whoever may see it |
 | a caller the ACL refuses | is refused as for an active record, and not told the state |
 | every other edit | refused with its state; only the status edit applies |
-| everything else | serves whoever may use or manage it as for an active record: its backlog drains, and its configuration, secret, stores, locks, logs, schedules and management answer |
+| everything else | serves its managers and the callers its ACL admits as for an active record: they drain its backlog, and its configuration, secret, stores, locks, logs, schedules and management answer |
 | what it grants | nothing, so no membership path through it reaches an actor |
 | its backlog | kept, under the TTL it already had; nothing new is accepted |
-| a read already waiting | finishes as admitted; the next request is refused ([authority at the door](#authority-at-the-door)) |
+| its own credential | suspended: a call the record makes as itself is refused `403 suspended`; a read already waiting finishes as admitted ([authority at the door](#authority-at-the-door)) |
 | its name | stays stored and refuses registration, by its owner as by anyone; [unregistering](01-identity-and-authority.md#unregistering) still frees it |
 | its credential | kept while down; retiring drops it in the same commit, and a name brought back gets one [the ordinary way](02-access.md#getting-a-token) |
 | bringing it back | a status edit by the record's Owner, a Maintainer, its own principal or the daemon Owner, never a re-creation |

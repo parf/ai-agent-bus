@@ -301,8 +301,9 @@ Existing credentials and copies already held follow the
 * Credentials are kept, not rotated or revoked. Reactivation restores their
   use. A record's own declared state is separate: retiring a record drops its
   credential ([declared state](constitution.md#common-record-fields)). Stored status survives restart; queued messages keep their expiry.
-* Nobody drains an inactive record's inbox, however admitted: the work waits
-  for its reactivation.
+* Nobody drains the inbox of a record inactive through its User, however
+  admitted: the work waits for the User's reactivation. A record declared down
+  or retired is drained by its managers and readers ([declared state](constitution.md#common-record-fields)).
 * A copy published to an inactive recipient beside live ones is that
   recipient's `dropped` and an error-log warning; see
   [Deliver-To](04-messaging.md#deliver-to).

@@ -174,7 +174,7 @@ must list the forwarding record itself, a queue source by its channel name.
 
 **ACL governs other principals' access to a record**, under its [kind-specific rules](03-records.md#record-kinds).
 - A record does not need to list itself in its own ACL: it may read its own inbox independently.
-- Caller standing and the record's status still apply: an inactive record, or one whose User is inactive, is no such record.
+- Caller standing and the record's status still apply: a record whose User is inactive is no such record; one declared down or retired refuses new sends and serves the rest ([declared state](constitution.md#common-record-fields)).
 - On an Agent, Allow governs who may discover it, send to it or read its bigfiles. It also governs which Users the Agent may send to. Only the Agent itself, its Owner and its Maintainers may consume its inbox. For an instance, use the Owner and Maintainers of that instance's record. Processes that serve an Agent use its credential, including members of a shared pool.
 - On a Queue, Allow admits callers to send messages and consume from it.
 - On a 📡 it governs who may **read the card** — address, protocol and description. [Secret](03-records-service.md#secrets) requires separate private-value authority.
