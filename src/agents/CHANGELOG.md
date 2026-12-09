@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.20 — 2026-12-09
+
+Adds batch jobs: prompt batches in #ai over OpenRouter and embedding batches in #voyage, on one shared job runner. Slack filters maintainer MCP tools per caller; agents ship the reader-count client update.
+
 ## 1.0.19 — 2026-12-07
 
 The systemd agent test fixture counts a process gone between its reads as stopped.

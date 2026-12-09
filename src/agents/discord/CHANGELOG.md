@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.7
+
+Ships the shared MCP tool description update.
+
 ## 1.0.6
 
 The Discord guide is an alpha user page, tested only against a fake Discord.

@@ -1,5 +1,9 @@
 # voyage changelog
 
+## 1.0.5
+
+Adds batch-embed, batch-get and batch-cancel over the Voyage batch API; runs as two kept processes so live embeds never wait.
+
 ## 1.0.4
 
 A body starting with "{" stays a JSON request; a failed decode answers invalid_request with an "embed <text>" hint.

@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.6
+
+MCP tools are filtered to the caller; maintainer tools are hidden from plain callers in the list and on direct calls.
+
 ## 1.0.5
 
 Catches up on start and every reconnect: reads after the saved mark, dedupes against live events, saves the mark after delivery; capped at 24 h and 200 messages per channel.

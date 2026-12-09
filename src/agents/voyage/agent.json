@@ -1,7 +1,7 @@
 {
   "description": "Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.",
-  "version": "1.0.4",
-  "released": "2026-12-04",
+  "version": "1.0.5",
+  "released": "2026-12-09",
   "command": "./voyage.py",
   "serves": "itself",
   "form": "json",

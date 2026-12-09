@@ -1,5 +1,9 @@
 # db changelog
 
+## 1.0.5
+
+Test database runs on tmpfs; no behaviour change.
+
 ## 1.0.4
 
 The database proxy ships as a bundled agent with its pinned drivers, their licenses and a NOTICE, and has its own user page.

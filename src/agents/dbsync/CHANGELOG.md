@@ -1,5 +1,9 @@
 # dbsync changelog
 
+## 1.0.7
+
+Ships the client update that exposes reader counts without changing send.
+
 ## 1.0.6
 
 Ships the shared FileScan confirmation, settle and name handling updates. Agent help omits an empty version.

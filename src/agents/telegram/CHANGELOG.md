@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.6
+
+Ships the shared MCP tool description update.
+
 ## 1.0.5
 
 Shared subscription code gains the catch-up hooks; no Telegram behaviour change.

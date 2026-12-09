@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.3 — 2026-12-09
+
+Records can be declared down (409) or retired (410); a send says when nobody is reading and stops after 30 s; agents list their MCP tools to the caller. Runner web page gains search, work and failure display, limits and configuration precedence.
+
 ## 1.1.2 — 2026-12-07
 
 R1.1 release, published as 1.1.2: the 1.1.0 code. The release workflow reads whole outputs before testing them, so pipefail no longer fails a found match. The v1.1.0 and v1.1.1 tags have no release.

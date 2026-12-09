@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.7
+
+Ships the client update that exposes reader counts without changing send.
+
 ## 1.0.6
 
 Adds confirms subscriptions and gives RAG its own delivery waits. Settles ambiguous delivery and continues replay when a large call finishes.

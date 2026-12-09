@@ -1,5 +1,9 @@
 # debug changelog
 
+## 1.0.6
+
+Ships the client update that exposes reader counts without changing send.
+
 ## 1.0.5
 
 Refreshes packaging helpers and omits an empty version from agent help.

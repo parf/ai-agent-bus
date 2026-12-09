@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.6
+
+Ships the client update that exposes reader counts without changing send.
+
 ## 1.0.5
 
 Agent help omits an empty version, and shared subscription names accept one mount prefix.

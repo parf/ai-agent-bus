@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.6
+
+Adds batch and batch-get: prompt batches over the OpenRouter batch API with item and cost caps; unfinished items are logged and dropped.
+
 ## 1.0.5
 
 Agent help omits an empty version.

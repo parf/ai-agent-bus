@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.10
+
+Ships the client update that exposes reader counts without changing send.
+
 ## 0.4.9
 
 Packages the large-document path for inline documents over eight chunks, matching classify to upsert, and omits an empty version from help.
