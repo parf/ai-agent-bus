@@ -266,9 +266,10 @@ export function resolveAgy3pModel(run: AgyModelsRun): string {
   return id;
 }
 
-/** Merge ab-agy's session-only permissions into any user-provided --settings
- *  (JSON string or file path). Never writes to settings.json on disk. */
-export function withAgySettings(args: string[], read = (p: string) => readFileSync(p, "utf8")): string[] {
+/** Merge ab-agy's session-only permissions, and trust of the launch folder `cwd`
+ *  (agy's `trustedWorkspaces`, so it does not ask), into any user-provided
+ *  --settings (JSON string or file path). Never writes to settings.json on disk. */
+export function withAgySettings(args: string[], read = (p: string) => readFileSync(p, "utf8"), cwd?: string): string[] {
   const rest: string[] = [];
   let user: Record<string, unknown> = {};
   for (let i = 0; i < args.length; i++) {
@@ -290,7 +291,9 @@ export function withAgySettings(args: string[], read = (p: string) => readFileSy
   const allow = Array.isArray(perms.allow) ? [...perms.allow] : [];
   if (!allow.includes(AGY_MCP_ALLOW)) allow.push(AGY_MCP_ALLOW);
   perms.allow = allow;
-  return [...rest, "--settings", JSON.stringify({ ...user, permissions: perms })];
+  const trusted = Array.isArray(user.trustedWorkspaces) ? [...user.trustedWorkspaces] : [];
+  if (cwd && !trusted.includes(cwd)) trusted.push(cwd);
+  return [...rest, "--settings", JSON.stringify({ ...user, permissions: perms, ...(trusted.length ? { trustedWorkspaces: trusted } : {}) })];
 }
 
 /** Build the one-line -i startup prompt that runs bind.ts once so ab-agy
@@ -333,6 +336,8 @@ export function buildAgyLaunchArgs(opts: {
   resumeId?: string;
   model?: string;
   read?: (p: string) => string;
+  /** The launch folder, trusted for the session; default the process's. */
+  cwd?: string;
 }): { runtimeArgs: string[]; restartBase: string[] } {
   const hasPrint = opts.args.some(a => a === "-p" || a === "--print" || a === "--prompt" || a.startsWith("-p=") || a.startsWith("--print=") || a.startsWith("--prompt="));
   const badSub = findDisallowedAgySubcommand(opts.args);
@@ -341,7 +346,7 @@ export function buildAgyLaunchArgs(opts: {
   const extracted = extractInteractivePrompt(opts.args);
   const hasModel = extracted.args.some(a => a === "--model" || a.startsWith("--model="));
   const withModel = opts.model && !hasModel ? ["--model", opts.model, ...extracted.args] : extracted.args;
-  const settingsArgs = withAgySettings(withModel, opts.read);
+  const settingsArgs = withAgySettings(withModel, opts.read, opts.cwd ?? process.cwd());
   const hasExplicitResume = settingsArgs.some(a =>
     a === "-r" || a === "--resume" || a === "--conversation"
     || a.startsWith("-r=") || a.startsWith("--resume=") || a.startsWith("--conversation=")

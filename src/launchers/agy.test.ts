@@ -344,6 +344,23 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
     expect(parsed.permissions.deny).toEqual(["command(rm)"]);
   });
 
+  test("withAgySettings trusts the launch folder for the session, keeping the user's trusted folders once each", () => {
+    const parse = (out: string[]) => JSON.parse(out[out.indexOf("--settings") + 1]!);
+    expect(parse(withAgySettings([], undefined, "/w/one")).trustedWorkspaces).toEqual(["/w/one"]);
+    const merged = parse(withAgySettings(["--settings={\"trustedWorkspaces\":[\"/other\",\"/w/one\"]}"], undefined, "/w/one"));
+    expect(merged.trustedWorkspaces).toEqual(["/other", "/w/one"]);
+    expect(parse(withAgySettings(["--settings={\"trustedWorkspaces\":[\"/other\"]}"], undefined, "/w/one")).trustedWorkspaces).toEqual(["/other", "/w/one"]);
+    expect(parse(withAgySettings([])).trustedWorkspaces).toBeUndefined();
+  });
+
+  test("ab-agy's start and restart argv both trust the launch folder, by default the process's", () => {
+    const built = buildAgyLaunchArgs({ args: [], bindScript: "/b/bind.ts", cwd: "/w/launch" });
+    for (const argv of [built.runtimeArgs, built.restartBase]) {
+      expect(JSON.parse(argv[argv.indexOf("--settings") + 1]!).trustedWorkspaces).toEqual(["/w/launch"]);
+    }
+    expect(JSON.parse(buildAgyLaunchArgs({ args: [], bindScript: "/b/bind.ts" }).runtimeArgs.find((_, i, a) => a[i - 1] === "--settings")!).trustedWorkspaces).toEqual([process.cwd()]);
+  });
+
   test("buildAgyLaunchArgs pins argv: never auto-adds --continue, adds --conversation on resume, refuses subcommands, allows -i help", () => {
     const bindScript = "/home/u/.gemini/config/plugins/agent-bus/bind.ts";
     // Fresh launch: never auto-passes --continue

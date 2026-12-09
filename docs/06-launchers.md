@@ -51,7 +51,7 @@ Follow the [receipt rules](04-messaging.md#receipts).
 
 ## Smart launchers
 
-`ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` start sessions as the current OS user. `ab-claude` starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
+`ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` start sessions as the current OS user. `ab-claude` starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices. `ab-agy` trusts the launch folder for that session only, through `agy --settings`, so `agy` does not ask; its settings file is never written.
 
 | Concern | Behavior |
 |---|---|

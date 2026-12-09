@@ -500,6 +500,7 @@ ${COPYRIGHT}`);
       bindScript: plugin.bindScript,
       resumeId,
       model: agyModel,
+      cwd,
     });
     runtimeArgs = built.runtimeArgs;
     resumedArgs = () => ["--dangerously-skip-permissions", ...(agy?.session ? ["--conversation", agy.session] : []), ...built.restartBase, "-i", agyBootstrapPrompt(plugin.bindScript)];
