@@ -35,25 +35,33 @@ if (args[0] === "plugin") {
   else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
   process.exit(0);
 }
-appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE_CONFIG_DIR, args }) + "\\n");
+appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE_CONFIG_DIR, args, cfc: process.env.CLAUDE_CODE_ENABLE_CFC }) + "\\n");
 `, { mode: 0o700 });
   writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const env: Record<string, string> = { ...process.env as Record<string, string>, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "",
     AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", CLAUDE_BIN: fake, CODEX_BIN: fake, AGY_BIN: fake, CLAUDE_CONFIG_DIR: configDir ? home : "", HOME: dir, XDG_STATE_HOME: join(dir, "state"),
     TEST_CALLS: calls, PATH: `${bin}:${process.env.PATH}` };
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(flag ? [flag] : [])], { cwd, env, stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
-  const code = await proc.exited;
-  clearTimeout(timer);
-  const stderr = await new Response(proc.stderr).text();
-  const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; args: string[] }) : [];
-  // Which configs trust the launch folder.
-  const folder = realpathSync(cwd);
-  const trusted = [...configs, join(dir, ".claude.json")].filter(c => JSON.parse(readFileSync(c, "utf8")).projects?.[folder]?.hasTrustDialogAccepted === true)
-    .map(c => c.slice(dir.length + 1));
-  if (readOnly) chmodSync(locked, 0o700);
-  rmSync(dir, { recursive: true, force: true });
-  return { code, stderr, runs, home, trusted };
+  // The quiet defaults are the launcher's to add: none comes from the shell running the tests.
+  for (const k of ["CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "DISABLE_COST_WARNINGS", "CLAUDE_CODE_AUTO_CONNECT_IDE", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "CLAUDE_CODE_ENABLE_CFC"]) delete env[k];
+  try {
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(flag ? [flag] : [])], { cwd, env, stdout: "pipe", stderr: "pipe" });
+    const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
+    const code = await proc.exited;
+    clearTimeout(timer);
+    const stderr = await new Response(proc.stderr).text();
+    const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; args: string[]; cfc?: string }) : [];
+    // Which configs trust the launch folder.
+    const folder = realpathSync(cwd);
+    const trusted = [...configs, join(dir, ".claude.json")].filter(c => JSON.parse(readFileSync(c, "utf8")).projects?.[folder]?.hasTrustDialogAccepted === true)
+      .map(c => c.slice(dir.length + 1));
+    // Which account folders got the auto-mode notice skipped.
+    const skipped = ["", "2", "3", "4", "5"].map(n => join(home + n, "settings.json"))
+      .filter(f => existsSync(f) && JSON.parse(readFileSync(f, "utf8")).skipAutoPermissionPrompt === true).map(f => f.slice(dir.length + 1));
+    return { code, stderr, runs, home, trusted, skipped };
+  } finally {
+    if (readOnly) chmodSync(locked, 0o700);
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 for (const n of ["2", "5"]) {
@@ -94,10 +102,28 @@ test("ab-codex trusts no Claude folder", async () => {
 });
 
 // Every failure to mark the folder trusted is a warning: Claude still starts.
-test("ab-claude still starts Claude when its config cannot be written", async () => {
+// Root writes into a 0500 folder anyway, so this proves nothing there.
+test.skipIf(process.getuid?.() === 0)("ab-claude still starts Claude when its config cannot be written", async () => {
   const r = await launch("claude", undefined, true, true);
   expect(r.stderr).toContain("could not mark this folder trusted");
   expect(r.code).toBe(0);
   expect(r.runs).toHaveLength(1);
   expect(r.trusted).toEqual([]);
+});
+
+// ab-claude starts without questions: the project's MCP servers approved per launch, Chrome off unless asked for,
+// and the auto-mode notice skipped in the selected account's settings only.
+test("ab-claude -5 starts Claude with the launch's settings, quiet defaults and account 5's notice skipped", async () => {
+  const r = await launch("claude", "-5");
+  expect(r.code).toBe(0);
+  const args = r.runs[0]!.args;
+  expect(JSON.parse(args[args.lastIndexOf("--settings") + 1]!)).toEqual({ enableAllProjectMcpServers: true });
+  expect(r.runs[0]!.cfc).toBe("0");
+  expect(r.skipped).toEqual(["claude5/settings.json"]);
+});
+
+test("ab-claude --chrome leaves Chrome to the flag", async () => {
+  const r = await launch("claude", "--chrome");
+  expect(r.runs[0]!.args).toContain("--chrome");
+  expect(r.runs[0]!.cfc).toBeUndefined();
 });

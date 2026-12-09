@@ -31,7 +31,8 @@ import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
 import { localAddress, runtimeBinary } from "./local.ts";
 import { accountOf, Terminal } from "./terminal.ts";
-import { trustClaudeFolder } from "./claude-trust.ts";
+import { skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
+import { quietClaudeEnv, withLaunchSettings } from "./claude-launch.ts";
 import { claudeHook, CodexState, opencodeEvent } from "./state-events.ts";
 import { loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
 import { automaticBase, claimFork, claimIdentity, releaseIdle } from "./identity.ts";
@@ -259,8 +260,14 @@ ${COPYRIGHT}`);
   if (address) process.env.AGENT_BUS_ADDR = address;
   // Read before the bus environment is cleared below.
   const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
-  // ab-claude trusts the folder it starts in, in the selected account; Ask AI keeps its own handling.
-  if (runtime === "claude" && !askAI) trustFolder(cwd);
+  // ab-claude starts without questions, in the selected account; Ask AI keeps its own handling.
+  const quiet = runtime === "claude" && !askAI;
+  if (quiet) {
+    answerClaudeQuestions(cwd);
+    const settings = withLaunchSettings(args);
+    args = settings.args;
+    if (settings.warning) warn(settings.warning);
+  }
   // An Ask AI Codex or OpenCode session acts as the person: it holds the person's fixed Ask AI name,
   // reachable only by the person, but takes no token and speaks only as the person (J178, T-96).
   const asPerson = !!askAI && runtime !== "claude";
@@ -271,6 +278,7 @@ ${COPYRIGHT}`);
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
+  if (quiet) quietClaudeEnv(cleanEnv, args);
   // Ask AI acts as the person: their own token, from the account socket,
   // reaches the admin MCP through the environment of the process that holds
   // the MCP servers and nothing else's (an inherited one is gone above):
@@ -895,14 +903,19 @@ ${COPYRIGHT}`);
   }, serverExit);
 }
 
-function trustFolder(cwd: string): void {
+function answerClaudeQuestions(cwd: string): void {
   try {
     const { result, file } = trustClaudeFolder(cwd, process.env);
-    if (result === "trusted") note(`trusted ${cwd} in ${file}`);
+    if (result === "changed") note(`trusted ${cwd} in ${file}`);
     else if (result === "missing") note(`no ${file} yet: Claude asks once whether to trust this folder`);
     else if (result === "corrupt") warn(`${file} is not a JSON object; left as is, so Claude may ask whether to trust this folder`);
     else if (result === "busy") warn(`${file} kept changing; this folder is not marked trusted, so Claude may ask`);
   } catch (e) { warn(`could not mark this folder trusted: ${e}`); }
+  try {
+    const { result, file } = skipAutoModeNotice(process.env);
+    if (result === "corrupt") warn(`${file} is not a JSON object; left as is, so Claude may show its auto-mode notice`);
+    else if (result === "busy") warn(`${file} kept changing; Claude may show its auto-mode notice`);
+  } catch (e) { warn(`could not skip Claude's auto-mode notice: ${e}`); }
 }
 
 // The channel plugin is installed per Claude home, so a fresh account (-2 to
