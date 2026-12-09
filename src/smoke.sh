@@ -3974,7 +3974,8 @@ mcp_rpc_body() {
         ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts \
         adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts \
         face.test.ts resources.test.ts ../launchers/held.test.ts ../launchers/review-settings.test.ts \
-        ../launchers/smoke-rows.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts \
+        ../launchers/smoke-rows.test.ts ../launchers/claude-trust.test.ts ../launchers/claude-launch.test.ts \
+        ../launchers/accounts.test.ts ../launchers/agy.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts \
         inbox.test.ts tags.test.ts tool-access.test.ts version.test.ts session-image.test.ts admin-mcp.test.ts
     # The real-launcher fixtures have their own deadline so a busy gate can
     # finish the other RPC checks even when starting those processes is slow.
