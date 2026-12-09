@@ -50,6 +50,7 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
 
 - `src/npm/pack.py`: check each macOS wheel's `WHEEL` tag against its archive's CPU, refuse Linux `psycopg_binary.libs` in a macOS archive, and refuse `..` in exempt paths.
 - `release.yml`: run the vtool summary step with `shell: bash`, so `pipefail` applies.
+- Smoke's port span is full: 66 port-using shards × 15 = 990 of the 1000-port block (`src/smoke-port.sh`). The next shard that needs fixed ports must widen the block or exempt itself in `smoke_shard_uses_ports`.
 - `ab-agy` follow-ups from T-114 ([first-turn limit](ab-agy.md#architecture)):
   - `ab_reply` for launcher-pushed messages: share the reply context from the launcher with the face, so a pushed message can be answered with `ab_reply`, not only `ab_send` on its route (CEO: FUTURE).
   - A held or kept message is lost if the session quits during the bootstrap hold (up to 60 s at start): give a notice on exit, or persist it. Codex and OpenCode share the same in-memory keep.
