@@ -4,6 +4,20 @@
 
 📌 **TL;DR:** answered R1.2 questions with their threads verbatim. Their rules are in [decisions](DECISIONS.md#recorded-decisions).
 
+## Agent capabilities
+
+- ✅ RT23 Q-a Where does a packaged agent declare its extra asks?
+  - (x) In a new `agent.json` field, served in `help-json`.
+  > Owner, 2026-12-09. [Agent capabilities](agent-capabilities.md#proposal)
+
+- ✅ RT23 Q-b Where does an agent without `agent.json` declare its extra asks?
+  - (x) In its `help` answer.
+  > Owner, 2026-12-09. [Agent capabilities](agent-capabilities.md#proposal)
+
+- ✅ RT23 Q-c What may callers ask an agent that declares nothing?
+  - (x) `help` only. The web stops probing for its status or other capabilities.
+  > Owner, 2026-12-09. [Agent capabilities](agent-capabilities.md#proposal)
+
 ## Reader notices
 
 - ✅ U1 How long does a call wait through a gap between reads?

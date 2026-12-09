@@ -76,6 +76,9 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 | Q333 AI agent images: only `#ai`'s Owner and Maintainers may generate them, stored in `#ai`'s own bigfile record with a 24-hour expiry; reference images by URL or inline | [T-36](TODO.md#ai-agent-methods) | Owner, 2026-11-05: "OK for #ai bigfile" |
 | A calendar agent (CAL.1: add, edit, delete, subscribe, smart queries from a cache) is an R1.1 placeholder; no plan or code until the owner approves one | [CAL.1](TODO.md#calendar) | Owner, 2026-11-03 11:04 |
 | Q191: agent status only on its own page, no mass polling or `ab_ls` status; web restart on `failed` only | [RT23 proposal](agent-capabilities.md#proposal) | Owner, 2026-11-01; [decision](../R1.0-Release/DECISIONS.md#recorded-decisions) |
+| RT23 Q-a: packaged agents declare extra asks | [Agent capabilities](agent-capabilities.md#proposal) | Owner, 2026-12-09 |
+| RT23 Q-b: help declares extra asks without a package | [Agent capabilities](agent-capabilities.md#proposal) | Owner, 2026-12-09 |
+| RT23 Q-c: no declaration means help only | [Agent capabilities](agent-capabilities.md#proposal) | Owner, 2026-12-09 |
 | M.14 and Q276–Q280 moved from R1.1 to R1.2 (they moved from R1 to R1.1 on 2026-11-01), keeping their IDs | [Runner hardening proposal](runner-hardening.md#runner-hardening-proposal), [task](TODO.md#runner-hardening), [Q276–Q280](runner-hardening.md#questions) | Owner, in chat to #ab-ceo, 2026-11-06 ~10:45: "Runner hardening => postpone to R.1.2" ([quoted](QUESTIONS.md#runner-hardening)) |
 | Discord (B.27a) moved from R1 to R1.1; its code stays on main and the R1 bundle and archives leave it out | [plan](discord.md#discord-agent-b27a), [task](TODO.md#discord) | 2026-10-30 owner instruction: "move discord to 1.1" |
 | Discord uses the gateway with the message-content intent on, and has no `users` or `user` methods (RD172, settles Q241, Q242 and Q243) | [plan](discord.md#decided) | #ab-dir, 2026-10-30 |

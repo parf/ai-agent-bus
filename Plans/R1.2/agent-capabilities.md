@@ -1,9 +1,12 @@
 # Agent capabilities
 
-📌 **TL;DR:** RT23 moved to R1.1 on 2026-11-01 (Q299); the status policy is settled by Q191. Existing help and status behavior is not removed.
+📌 **TL;DR:** Help is the starting point for discovering which extra asks an agent answers.
+Packaged agents declare them in `agent.json`. The web probes only declared capabilities.
 
 ## Proposal
 
-Every agent answers `help` as the minimum; callers learn which further asks it answers before sending them. An agent may also declare `status`, shown by the web with any approved actions. The same discovery applies to MCP users. Q191 is [settled](DECISIONS.md#recorded-decisions): status is shown only on the agent’s own page, while a visitor views it; no mass polling and no status in `ab_ls`. The web offers restart on `failed` only. These requirements are planned here; the move does not claim the remaining RT23 implementation is built.
+Every agent answers `help`. Packaged agents declare their extra asks in a new `agent.json` field and include that declaration in `help-json`. An agent without a manifest names its extra asks in its `help` answer. If the agent declares nothing, callers treat it as help-only. The web sends no status or other probe to that agent.
+
+Q191 still applies. The web shows declared status only on the agent’s own page, while a visitor views it. It does no mass polling and `ab_ls` carries no agent status. The web offers restart on `failed` only. [Recorded decisions](DECISIONS.md#recorded-decisions)
 
 [RT23 acceptance](TODO.md#agent-capabilities) follows that decision; today’s contract remains [agent self-description](../../docs/constitution.md#agent-self-description).
