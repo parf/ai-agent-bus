@@ -11,7 +11,7 @@ import { normalizeTags, recordTags, filterTag, isPersonal } from "../tags.ts";
 // Authority is rendered, never computed: controls follow can_manage and
 // can_transfer on the record the daemon answered for this visitor.
 import { h, Fragment, type Child } from "../jsx.ts";
-import { Ctx, NotFound, LocalProblem, ConditionsChanged, Refusal, type Rec, type Status, type UserRow } from "../ctx.ts";
+import { Ctx, NotFound, LocalProblem, ConditionsChanged, Refusal, declared, outOfService, type Rec, type Status, type UserRow } from "../ctx.ts";
 import { LocksCard, recordLocks, recordLocksHref } from "../ui/locks.tsx";
 import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { KVCard, recordKV, storeHref } from "../ui/kv.tsx";
@@ -126,7 +126,7 @@ async function list(ctx: Ctx, key: ListKey): Promise<Response> {
   let rows: Rec[] = [];
   for (const r of category) {
     if (needle && ![r.name, r.descr ?? "", r.owner].some(v => v.toLowerCase().includes(needle))) continue;
-    const recordState = r.status === "inactive" ? "inactive" : "active";
+    const recordState = outOfService(r) ? "inactive" : "active";
     const readerState = r.readers == null ? "unavailable" : r.readers > 0 ? "present" : "none";
     const holding = (r.queued ?? 0) > 0;
     const stateMatches = recordState === state;
@@ -193,7 +193,7 @@ async function list(ctx: Ctx, key: ListKey): Promise<Response> {
   const filtered = !!(q || tag || state === "inactive" || readers || work || sort);
   const clear = listUrl(path, { scope, owner: owner0 ? ownerParam : undefined });
   const helpItems = [k.blurb, personal ? "Personal: records their Owner keeps out of the shared lists; delivery is unchanged. The sidebar keeps this choice from kind to kind." : "Personal records are under the Personal tab, not in these lists.",
-    "Status: Active by default, or Inactive — hidden from use and kept.",
+    "Status: Active by default, or Inactive — down, retired or inactive through its owner: refused for new use, its work kept.",
     ...(services ? [] : ["Readers: consumers waiting on this inbox now.", key === "agents" ? "Messages: accepted total, with waiting (held now) and lost (dropped plus expired) when non-zero. Zero counts and unused times are blank." : "Accepted and Dequeued: messages in and taken out, kept across restarts."]),
     "All and My keep Personal records out by default. A selected tag searches visible Personal records too.", "Filter counts include the other selected filters, before pagination; zero-count choices are disabled."];
 
@@ -248,9 +248,9 @@ async function list(ctx: Ctx, key: ListKey): Promise<Response> {
           {filtered ? <a href={clear}>Clear filters</a> : null}</div>
         <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">
           <thead><tr><th>{firstHead}</th>{columns.map(c => <th class={c.num ? "num" : ""}>{c.head}</th>)}</tr></thead>
-          <tbody>{rows.map(r => <tr class={[r.owner === you ? "owned-record" : "", isPersonal(r) && !personal ? "personal-record" : "", r.status === "inactive" ? "inactive-record" : ""].join(" ")}>
+          <tbody>{rows.map(r => <tr class={[r.owner === you ? "owned-record" : "", isPersonal(r) && !personal ? "personal-record" : "", outOfService(r) ? "inactive-record" : ""].join(" ")}>
             <td data-label={firstHead}><div class="rec-cell">{r.kind === "agent" ? <AgentPicture name={r.name} hash={knownImages.get(r.name) ?? ""} live={!!r.readers} size={24} /> : <KindIcon kind={r.kind} owner={r.kind === "user" && r.name === nodeOwner} template={r.resource?.template} />}
-              <div class="rec-title"><a href={recordHref(r, { return: here })}>{r.descr ? <><strong>{r.descr}</strong><code>{r.name}</code></> : <strong><code>{r.name}</code></strong>}</a><TagBadges rec={r} href={tag => listUrl(k.list, { ...params, tag })} />{key === "agents" ? <EventMark summary={summaries?.get(r.name)} /> : null}</div></div></td>
+              <div class="rec-title"><a href={recordHref(r, { return: here })}>{r.descr ? <><strong>{r.descr}</strong><code>{r.name}</code></> : <strong><code>{r.name}</code></strong>}</a>{declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}<TagBadges rec={r} href={tag => listUrl(k.list, { ...params, tag })} />{key === "agents" ? <EventMark summary={summaries?.get(r.name)} /> : null}</div></div></td>
             {columns.map(c => <td class={c.num ? "num" : ""} data-label={c.head}>{c.cell(r)}</td>)}
           </tr>)}</tbody>
         </table></div></div>
@@ -521,14 +521,16 @@ async function inactiveView(ctx: Ctx, st: Status, rec: Rec): Promise<Response> {
   const n = noun(rec.kind);
   const back = returnTo(ctx.q("return"), [listPath(rec), "/runner", "/runner-settings"], listOf(rec));
   const body = <>
-    <PageHead back={{ href: back, label: "Back to records" }} icon={<Icon name={entity(rec.kind)?.icon ?? "box"} />} title={<><Name>{rec.name}</Name> <Badge>INACTIVE</Badge></>}
+    <PageHead back={{ href: back, label: "Back to records" }} icon={<Icon name={entity(rec.kind)?.icon ?? "box"} />} title={<><Name>{rec.name}</Name> <Badge>{(rec.status ?? "inactive").toUpperCase()}</Badge></>}
       sub={<div class="meta-row"><KindPill kind={rec.kind} template={rec.resource?.template} /><span class="owner-chip"><Icon name="kind:user" /><span>Owner</span><code>{rec.owner}</code></span><TagBadges rec={rec} /></div>} />
     {events ? <EventsCard events={events} name={rec.name} expanded={ctx.q("events") === "all"} /> : null}
     <Card title="Status & Policy" icon="power" className="confirm-card" id="status">
       <AccessRows rec={rec} />
       <p class="big-state"><StatePill inactive /></p>
       <ul>
-        <li>It is hidden from listings for everyone but those who may manage it, and refuses use.</li>
+        {declared(rec)
+          ? <li>It is listed as {rec.status} and refuses new sends: {rec.status === "down" ? "409, back off and retry later" : "410, gone for good; retiring also dropped its credential"}.</li>
+          : <li>Its owner is inactive, so it is hidden from listings for everyone but those who may manage it, and refuses use.</li>}
         <li>Its queued work is kept{rec.kind === "service" ? "" : <>: {number(rec.queued)} held when observed</>}.</li>
         <li>Reactivating returns it exactly as it was.</li>
       </ul>

@@ -69,7 +69,7 @@ Every page reads records as JSON from `/ls`, `/inactive` or `/lookup`.
 | `owner` | Owner, `<code>` |
 | `maintainers[]` | `👮 Maintainers: a, b` (joined `, `), omitted when empty |
 | `tags[]` | classification badges; `personal` selects the Personal view |
-| `status` | `inactive` or anything else (active). The face also stamps `inactive` on every `/inactive` row |
+| `status` | `down` or `retired` as declared ([declared state](../../../docs/constitution.md#common-record-fields)), `inactive`, or anything else (active). The face stamps `inactive` on an `/inactive` row that is neither `down` nor `retired`: inactive through its User |
 | `at` | Updated. Listing and detail: relative (`now`, `5m ago`, `3h ago`, `12d ago`, `Jan 2`, `Jan 2, 2006`), exact time in the title; zero or absent → blank |
 | `last_used` | Listing and detail: relative last use, exact timestamp in the title; absent → blank in the listing and no detail field |
 | `addr`, `protocol` | Address, Protocol |
@@ -180,7 +180,7 @@ unless the daemon Owner sees several owners.
 
 | Cell | Source |
 |---|---|
-| Name | kind mark and link `{detail path}?name={name}&return={this list URL with page}`; `descr` in bold over `name`, or `name` alone. Row class `owned-record` when `owner == you`, `inactive-record` when inactive |
+| Name | kind mark and link `{detail path}?name={name}&return={this list URL with page}`; `descr` in bold over `name`, or `name` alone. Row class `owned-record` when `owner == you`, `inactive-record` when down, retired or inactive; a badge `DOWN` or `RETIRED` after the name when declared |
 | Owner | `owner` |
 | Status | pill `Active` or `Inactive` |
 | Readers | `readers` or `unavailable`; zero is blank on Agents |
@@ -203,7 +203,7 @@ phone layout.
 | Category empty | card `No {agents|…} yet` (`No Personal {…} yet`) and the kind blurb (under the filter: `Personal records belong to their Owner's own view instead of the shared lists.`) |
 | Filters match nothing | card `No records match these filters` / `Change the active filters above or clear filters.` and `Clear filters` |
 | Personal list with rows | daemon Owner: `Only Personal records visible through your normal access; not a node-wide inventory.`; others: `Owned by <code>you</code>.` |
-| Inactive records | listed with `Inactive` under the Inactive state filter |
+| Inactive records | down, retired and inactive records, listed under the Inactive state filter |
 | Pagination | 100 rows. Links keep every parameter |
 | Bus unavailable, refusal | problem page ([shell](shell.md#problem-page)) |
 
@@ -460,7 +460,7 @@ Served by the detail addresses when `name` is in `/inactive`.
 | Visibility | daemon Owner: every inactive record; others: those their ACL, ownership or maintenance admits |
 | Calls | `/status`, `/inactive`; agents also request their Events card |
 | Title | `{Noun} {name}` |
-| Content | `Back to records`; `<h1>` kind mark, name, badge `INACTIVE`; kind pill; `Owner` chip, never linked; Status card with the `Inactive` pill and three bullets, the second `Its queued work is kept: {queued} held when observed.` (service: without the count) |
+| Content | `Back to records`; `<h1>` kind mark, name, badge `DOWN`, `RETIRED` or `INACTIVE` from its status; kind pill; `Owner` chip, never linked; Status card with the `Inactive` pill and three bullets, the second `Its queued work is kept: {queued} held when observed.` (service: without the count) |
 | Manager (not a user inbox) | `<form method=post action=/record>` hidden `name`, button `name=action value=reactivate` → `POST /manage {name, status: "active"}` → `303` detail |
 | Others | `Its owner and assigned maintainers can reactivate it.` |
 | Absent | settings, Danger Zone, activity, counters |

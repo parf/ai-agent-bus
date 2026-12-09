@@ -127,13 +127,12 @@ export class Ctx {
   status(signal?: AbortSignal) {
     return signal ? this.bus<Status>("GET", pathOf("node.status"), { signal }) : this.get<Status>(pathOf("node.status"));
   }
-  /** A record declared down or retired is listed with its state; the pages
-   * here show every record that is not live as inactive
-   * (Plans/R1.2/records.md#down-and-retired). */
   ls(signal?: AbortSignal) {
-    return (signal ? this.bus<Rec[]>("GET", pathOf("record.list"), { signal }) : this.get<Rec[]>(pathOf("record.list"))).then(r => (r ?? []).map(notLive));
+    return (signal ? this.bus<Rec[]>("GET", pathOf("record.list"), { signal }) : this.get<Rec[]>(pathOf("record.list"))).then(r => r ?? []);
   }
-  inactive() { return this.get<Rec[]>(pathOf("record.inactive")).then(r => (r ?? []).map(x => ({ ...x, status: "inactive" }))); }
+  /** Records not in service: each keeps its declared `down` or `retired`, and
+   * one inactive through its User reads `inactive`. */
+  inactive() { return this.get<Rec[]>(pathOf("record.inactive")).then(r => (r ?? []).map(x => ({ ...x, status: declared(x) ? x.status : "inactive" }))); }
   users() { return this.get<UserRow[]>(pathOf("user.list")).then(r => r ?? []); }
   groups() { return this.get<Record<string, string[] | null>>(pathOf("group.list")).then(r => r ?? {}); }
   lookup(name: string) { return this.get<Rec>(pathOf("record.lookup"), { name }); }
@@ -180,7 +179,13 @@ export class Ctx {
 
 export { Refusal, Unreachable };
 
-/** A record declared down or retired reads as inactive on these pages. */
-function notLive<T extends { status?: string }>(r: T): T {
-  return r.status === "down" || r.status === "retired" ? { ...r, status: "inactive" } : r;
+/** A record its manager declared down or retired: listed with that state
+ * (Plans/R1.2/records.md#down-and-retired). */
+export function declared(r: { status?: string }): boolean {
+  return r.status === "down" || r.status === "retired";
+}
+
+/** A record not in service: declared down or retired, or inactive through its User. */
+export function outOfService(r: { status?: string }): boolean {
+  return declared(r) || r.status === "inactive";
 }

@@ -1,6 +1,6 @@
 // Node pages: Overview, Activity, Diagnostics (src/web/web-face/node.md).
 import { h, Fragment, type Child } from "../jsx.ts";
-import { Ctx, NotFound, type Rec, type Status, type Identity } from "../ctx.ts";
+import { Ctx, NotFound, outOfService, type Rec, type Status, type Identity } from "../ctx.ts";
 import { respond } from "../ui/frame.tsx";
 import { Icon, Help, PageHead, Card, Figure, Name, Muted, recordHref, KindIcon, Empty } from "../ui/kit.tsx";
 import { Ribbon, DayChart, SERIES, total, type Slot, Spark } from "../ui/charts.tsx";
@@ -18,7 +18,7 @@ const LEVEL = { red: 0, orange: 1, blue: 2 };
 export function recordLine(r: Rec): Child {
   const parts: Child[] = [<Name>{r.name}</Name>, ` · ${number(r.queued)} held now`];
   if (r.oldest && (r.queued ?? 0) > 0) parts.push(` · oldest ${r.oldest}`);
-  if (r.status === "inactive") parts.push(" · inactive");
+  if (outOfService(r)) parts.push(` · ${r.status}`);
   if (r.at_bound) parts.push(" · at capacity", r.overflow === "ring" ? " · when full: drop the oldest" : " · when full: refuse");
   if (r.dropped) parts.push(` · ${number(r.dropped)} dropped`);
   if (r.expired) parts.push(` · ${number(r.expired)} expired`);
@@ -37,7 +37,7 @@ export function attentionItems(st: Status, records: Rec[]): Attention[] {
   for (const r of records) {
     const lost = (r.dropped ?? 0) + (r.expired ?? 0);
     let a: Pick<Attention, "level" | "title"> | undefined;
-    if (r.status === "inactive" && (r.queued ?? 0) > 0) a = { level: "orange", title: "Inactive and work is held" };
+    if (outOfService(r) && (r.queued ?? 0) > 0) a = { level: "orange", title: r.status === "inactive" ? "Inactive and work is held" : `${r.status === "down" ? "Down" : "Retired"} and work is held` };
     else if (r.at_bound) a = { level: "red", title: "Queue at capacity when observed" };
     else if (lost > 0) a = { level: "orange", title: "Messages were lost from this inbox" };
     if (a) out.push({ ...a, key: r.name, kind: r.kind, body: recordLine(r), href: recordHref(r), link: "View record" });
@@ -137,7 +137,7 @@ export async function activity(ctx: Ctx): Promise<Response> {
   if (name && !records.some(r => r.name === name)) throw new NotFound();
   const rec = records.find(r => r.name === name);
   const r = rangeFor(ctx, st);
-  const data: RangeData = rec?.status === "inactive" ? { slots: [], days: [] } : await loadRange(ctx, r, name || undefined);
+  const data: RangeData = (rec ? outOfService(rec) : false) ? { slots: [], days: [] } : await loadRange(ctx, r, name || undefined);
   const names = records.map(x => x.name).sort();
   // The chooser names each record's hits over the chosen range, from one
   // answer; a record with none has nothing to draw. A live day counts the
@@ -165,12 +165,12 @@ export async function activity(ctx: Ctx): Promise<Response> {
         <label for="scope-name" class="sr-only">Record</label>
         <select id="scope-name" name="name" data-submit-on-change>
           <option value="">All visible{hitLabel(allHits)}</option>
-          {names.filter(n => n === name || (counts.get(n) ?? 0) > 0).map(n => <option value={n} selected={n === name}>{n}{hitLabel(counts.get(n), records.find(x => x.name === n)?.status === "inactive")}</option>)}
+          {names.filter(n => n === name || (counts.get(n) ?? 0) > 0).map(n => <option value={n} selected={n === name}>{n}{hitLabel(counts.get(n), outOfService(records.find(x => x.name === n) ?? {}))}</option>)}
         </select>
       </form>
     </PageHead>
     <RangeNav r={r} href={href} label="Activity range" />
-    {rec?.status === "inactive" ? <Empty icon="moon" title="Inactive record">An inactive record serves no activity while it is inactive; its history is kept and returns when it is reactivated.</Empty>
+    {(rec ? outOfService(rec) : false) ? <Empty icon="moon" title="Inactive record">An inactive record serves no activity while it is inactive; its history is kept and returns when it is reactivated.</Empty>
       : <Card className="chart-card"><RangeChart r={r} data={data} id="activity-chart" dayHref={dayHref} /></Card>}
     <RangeTable r={r} data={data} />
   </>;
@@ -272,7 +272,7 @@ async function diagnostics(ctx: Ctx): Promise<Response> {
   const held = records.filter(r => (r.queued ?? 0) > 0).sort((a, b) => duration(b.oldest) - duration(a.oldest) || (b.queued ?? 0) - (a.queued ?? 0) || a.name.localeCompare(b.name));
   const loss = records.filter(r => (r.dropped ?? 0) + (r.expired ?? 0) > 0).sort((a, b) => ((b.dropped ?? 0) + (b.expired ?? 0)) - ((a.dropped ?? 0) + (a.expired ?? 0)) || a.name.localeCompare(b.name));
   const leftovers = "ok" in users ? users.ok.filter(u => u.kind !== "user") : [];
-  const nameCell = (r: Rec) => <td data-label="Name"><a href={recordHref(r)} class="rec-link"><KindIcon kind={r.kind} /><code>{r.name}</code></a>{r.status === "inactive" ? <> <span class="badge">INACTIVE</span></> : null}</td>;
+  const nameCell = (r: Rec) => <td data-label="Name"><a href={recordHref(r)} class="rec-link"><KindIcon kind={r.kind} /><code>{r.name}</code></a>{outOfService(r) ? <> <span class="badge">{(r.status ?? "").toUpperCase()}</span></> : null}</td>;
   const body = <>
     <PageHead icon={<Icon name="scan-search" />} title="Diagnostics" help={<Help label="About Diagnostics" tip="Find held inboxes, lost messages and retained envelope evidence on records you can see. Bodies are never shown." />}>
       <a href="/diagnostics" class="btn btn-ghost btn-sm"><Icon name="rotate-cw" />Refresh</a>

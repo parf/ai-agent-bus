@@ -269,6 +269,12 @@ describe("pages as the daemon owner", () => {
       const inactive = await (await req("/agents?q=facet-&state=inactive", { cookie: s })).text();
       expect(inactive).toContain("name=%23facet-inactive%40test");
       expect(inactive).not.toContain("name=%23facet-reading%40test");
+      // Declared down, it is listed and shown with that state
+      // (Plans/R1.2/records.md#down-and-retired).
+      expect(inactive).toMatch(/facet-inactive@test<\/code>[\s\S]*?<span class="badge[^"]*">DOWN<\/span>/);
+      const detail = await (await req(`/agent?name=${encodeURIComponent(names[2]!)}`, { cookie: s })).text();
+      expect(detail).toContain(">DOWN</span>");
+      expect(detail).toContain("listed as down and refuses new sends");
     } finally {
       stop.abort(); await poll;
     }
