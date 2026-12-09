@@ -343,6 +343,6 @@ MODE=prod # required
 - Env layers apply in order: `env.dist`, the record's Secret, `runner/<agent>/env`, then `runner/<agent>/<instance>/env`; each later one wins.
 - Option overrides apply in order: the author's `agent.json`, the agent-wide override, then the instance override.
 - Which secret source wins, and file permissions: [security](security.md#secrets).
-- Runner-started scripts get the `env.dist` defaults and required-key checks; an agent that serves itself does not.
+- Runner-started scripts get the `env.dist` defaults and required-key checks; an agent that serves itself does not, and gets no bus Secret in its environment either: its env is the `runner/` layers alone, and it reads its Secret as its record's.
 
 </details>
