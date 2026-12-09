@@ -440,7 +440,7 @@ The main `#eventlog`'s live entries, read as the visitor; read only ([eventlog r
 
 | Part | Behaviour |
 |---|---|
-| Reads | One `list`, then one `read` per active log (at most 100), six at a time; every ask waits within one 5 s deadline, so a slow instance never holds the page longer. A log not read in time is named |
+| Reads | The visitor's lookup of `#eventlog` names the main instance, as the daemon resolves it; then one `list` and one `read` per active log (at most 100), six at a time. One 5 s deadline bounds the lookup, the status wait and every send and consume, so a slow daemon or instance never holds the page longer. A log not read in time is named |
 | Rights | Only what `#eventlog` answers the visitor is shown; a refusal shows "Not allowed" and no log data; no visible `#eventlog` record shows an empty state |
 | Table | Newest first by last occurrence: time, level, log, text (escaped), id, repeats |
 | Filters | Log tags as "name count", inclusive level buttons, text search; each counts against the other filters before paging. Any filter shows "Counts from the last N entries fetched" |

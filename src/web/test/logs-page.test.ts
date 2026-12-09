@@ -24,6 +24,8 @@ const answerOf = (method: string, log?: string) => method === "list"
   : { ...summary(log!), rings: Object.fromEntries(LEVELS.map(l => [l, logs[log!]!.filter(e => e.level === l).reverse()])), now };
 
 let visible = true;
+// Slow paths: a send held this long, or a consume of a read of this log.
+let slowSend = 0, slowRead = "";
 const calls: { cred: string; to: string; method: string }[] = [];
 const pending = new Map<string, unknown>();
 let daemon: ReturnType<typeof Bun.serve>;
@@ -36,6 +38,8 @@ beforeAll(() => {
       const e = await req.json() as { to: string; body: string; tag: string };
       const call = JSON.parse(e.body) as { method: string; log?: string };
       calls.push({ cred, to: e.to, method: call.method });
+      if (slowSend) await Bun.sleep(slowSend);
+      if (call.log && call.log === slowRead) return Response.json({ id: "fixture" });
       // The instance's own role check: Owner, Maintainers, read or write.
       const answer = cred === owner || cred === reader ? answerOf(call.method, call.log) : { error: { code: "forbidden", text: "not allowed" } };
       pending.set(e.tag, answer);
@@ -43,6 +47,7 @@ beforeAll(() => {
     }
     if (url.pathname === "/consume") {
       const tag = url.searchParams.get("tag")!;
+      if (!pending.has(tag)) { await Bun.sleep(8000); return new Response(null, { status: 204 }); }
       const answer = pending.get(tag); pending.delete(tag);
       return Response.json({ body: JSON.stringify(answer) });
     }
@@ -50,9 +55,12 @@ beforeAll(() => {
     const routes: Record<string, unknown> = {
       "/identity": { version: "fixture", owner: "daemon@fixture" },
       "/status": { you, daemon_owner: false },
-      "/ls": visible ? [rec("#other@fixture"), rec(E)] : [rec("#other@fixture")], "/inactive": [],
+      // Only the visitor's lookup of #eventlog finds the main instance; another
+      // realm's #eventlog listed by /ls is never it.
+      "/ls": [rec("#other@fixture"), rec("#eventlog@elsewhere")], "/inactive": [],
       "/users": [], "/names": [], "/groups": {}, "/holders": { locks: {} }, "/config": {},
     };
+    if (url.pathname === "/lookup") return visible && url.searchParams.get("name") === "#eventlog" ? Response.json(rec(E)) : Response.json({ error: "no such name" }, { status: 404 });
     return url.pathname in routes ? Response.json(routes[url.pathname]) : Response.json({ error: "no fixture route" }, { status: 404 });
   } });
   handle = makeHandler({ daemon: daemon.url.toString(), listen: { hostname: "127.0.0.1", port: 0 }, dev: false });
@@ -113,3 +121,29 @@ test("LOGW1 a viewer without a role on #eventlog sees no log data", async () => 
   visible = false;
   try { expect(await page()).toContain("No #eventlog visible to you"); } finally { visible = true; }
 });
+
+test("LOGW1 an unknown or inherited level is no filter", async () => {
+  for (const level of ["constructor", "toString", "__proto__", "x"]) expect(shown(await page(`?level=${level}`))).toHaveLength(6);
+});
+
+// One 5 s deadline bounds discovery, every send and every consume.
+test("LOGW1 a slow send never holds the page past its deadline", async () => {
+  slowSend = 8000;
+  const t = Date.now();
+  try {
+    const html = await page();
+    expect(Date.now() - t).toBeLessThan(6500);
+    expect(html).toContain("<p data-logs-unavailable>"); expect(shown(html)).toEqual([]);
+  } finally { slowSend = 0; }
+}, 15_000);
+
+test("LOGW1 a log whose answer never comes is named, and the rest is shown in time", async () => {
+  slowRead = "ci";
+  const t = Date.now();
+  try {
+    const html = await page();
+    expect(Date.now() - t).toBeLessThan(6500);
+    expect(shown(html)).toEqual(["deploys:3", "deploys:2", "deploys:1"]);
+    expect(html).toContain("Not read in time or refused: ci.");
+  } finally { slowRead = ""; }
+}, 15_000);

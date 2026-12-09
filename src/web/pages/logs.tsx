@@ -1,14 +1,16 @@
 // The Logs page (LOGW1): the main #eventlog's entries, read as the visitor.
 // Read only: it sends `list` and `read`, never write, pull, clean or sub.
 import { h, Fragment } from "../jsx.ts";
-import { Refusal, type Ctx } from "../ctx.ts";
+import { Refusal, type Ctx, type Rec } from "../ctx.ts";
+import { pathOf } from "../capabilities.ts";
 import { respond } from "../ui/frame.tsx";
 import { Empty, Help, Icon, Muted, PageHead, Pager, Pill, Segmented, Tabs } from "../ui/kit.tsx";
 import { readLog, type EventEntry } from "../agent-events.tsx";
 import { PAGE_SIZE as PAGE } from "../pagination.ts";
 import { number, stamp } from "../format.ts";
 
-/** Each ask waits at most this long; a slow instance never holds the page longer. */
+/** One deadline for the page's reads, discovery included: a slow daemon or
+ *  instance never holds the page longer. */
 export const LOG_WAIT_MS = 5000;
 /** Reads in flight at once, and logs read per view (an instance keeps at most 100). */
 const PARALLEL = 6, MAX_LOGS = 100;
@@ -19,13 +21,22 @@ type Read = { rows: Row[]; logs: string[]; missed: string[] } | { problem: "not 
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** The main instance: the visible agent record named #eventlog, at any realm. */
-const isMain = (name: string) => name === "#eventlog" || name.startsWith("#eventlog@");
+type Bound = { deadline: number; signal: AbortSignal };
+const bound = (): Bound => ({ deadline: Date.now() + LOG_WAIT_MS, signal: AbortSignal.timeout(LOG_WAIT_MS) });
 
-async function ask(ctx: Ctx, to: string, body: object, deadline: number): Promise<unknown> {
-  const wait = Math.min(LOG_WAIT_MS, deadline - Date.now());
-  if (wait <= 0) return;
-  const answer = await ctx.call(to, JSON.stringify(body), wait);
+/** The main instance: the record the visitor's own lookup of #eventlog finds,
+ *  as the daemon resolves the name; undefined when they cannot see one. */
+async function mainInstance(ctx: Ctx, b: Bound): Promise<Rec | undefined> {
+  try {
+    const rec = await ctx.bus<Rec>("GET", pathOf("record.lookup"), { query: { name: "#eventlog" }, signal: b.signal, timeoutMs: Math.max(1, b.deadline - Date.now()) });
+    return rec?.kind === "agent" ? rec : undefined;
+  } catch { return; }
+}
+
+async function ask(ctx: Ctx, to: string, body: object, b: Bound): Promise<unknown> {
+  const wait = b.deadline - Date.now();
+  if (wait <= 0 || b.signal.aborted) return;
+  const answer = await ctx.call(to, JSON.stringify(body), wait, undefined, { signal: b.signal, deadline: b.deadline });
   if (answer.kind !== "answer" || new TextEncoder().encode(answer.body).length > 1024 * 1024) return;
   try { return JSON.parse(answer.body); } catch { return; }
 }
@@ -34,8 +45,7 @@ const forbidden = (v: unknown) => object(v) && object(v.error) && v.error.code =
 
 /** Reads one instance as the visitor. Only what the instance answers is shown:
  *  a refusal is "not allowed", never an empty log. */
-export async function readInstance(ctx: Ctx, to: string): Promise<Read> {
-  const deadline = Date.now() + LOG_WAIT_MS;
+export async function readInstance(ctx: Ctx, to: string, deadline: Bound): Promise<Read> {
   try {
     const list = await ask(ctx, to, { method: "list" }, deadline);
     if (forbidden(list)) return { problem: "not allowed" };
@@ -70,11 +80,13 @@ function url(p: Record<string, string | undefined>): string {
 const tone = (level: string) => level === "alert" ? "bad" : level === "warning" ? "warn" : "";
 
 async function logsPage(ctx: Ctx): Promise<Response> {
-  const [st, all] = await Promise.all([ctx.status(), ctx.records()]);
-  const main = all.find(r => r.kind === "agent" && isMain(r.name));
-  const read = main ? await readInstance(ctx, main.name) : undefined;
+  const b = bound();
+  // The page's shared status, which the frame reuses, waited on only until the deadline.
+  const timeUp = new Promise<undefined>(resolve => b.signal.addEventListener("abort", () => resolve(undefined), { once: true }));
+  const [st, main] = await Promise.all([Promise.race([ctx.status().catch(() => undefined), timeUp]), mainInstance(ctx, b)]);
+  const read = main ? await readInstance(ctx, main.name, b) : undefined;
   const q = ctx.q("q").trim(), needle = q.toLowerCase();
-  const level: LevelFilter = ctx.q("level") in LEVELS ? ctx.q("level") as LevelFilter : "notice+";
+  const level: LevelFilter = Object.hasOwn(LEVELS, ctx.q("level")) ? ctx.q("level") as LevelFilter : "notice+";
   const levelParam = level === "notice+" ? "" : level;
   const data = read && "rows" in read ? read : undefined;
   const log = data?.logs.includes(ctx.q("log")) ? ctx.q("log") : "";
@@ -105,7 +117,7 @@ async function logsPage(ctx: Ctx): Promise<Response> {
     {!main ? <Empty icon="scroll-text" title="No #eventlog visible to you">The Logs page reads the <code>#eventlog</code> agent; its record is not visible to you.</Empty>
       : !data ? read && "problem" in read && read.problem === "not allowed"
         ? <p data-logs-not-allowed>Not allowed: <code>{main.name}</code> gives you no log data. Its Owner, Maintainers, <code>read</code> or <code>write</code> may read it.</p>
-        : <p data-logs-unavailable>Unavailable: <code>{main.name}</code> did not answer within {LOG_WAIT_MS / 1000} s.</p>
+        : <p data-logs-unavailable>Unavailable: <code>{main.name}</code> gave no list within {LOG_WAIT_MS / 1000} s.</p>
       : <>
         <Tabs label="Logs" items={[
           { href: url({ ...params, log: undefined }), text: "All", count: [...logCounts.values()].reduce((a, b) => a + b, 0), current: !log },
@@ -140,7 +152,7 @@ async function logsPage(ctx: Ctx): Promise<Response> {
           </>}
       </>}
   </>;
-  return respond(ctx, { title: "Logs", section: "logs", signedIn: true, you: st.you }, body);
+  return respond(ctx, { title: "Logs", section: "logs", signedIn: true, you: st?.you ?? "" }, body);
 }
 
 export const handlers = { logsPage };
