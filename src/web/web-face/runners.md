@@ -12,8 +12,8 @@ Every page follows the [shell](shell.md#web-face-shell).
 
 ## What a runner is here
 
-A record of kind agent named `#runner@<realm>`, the host runner, or `#runner/<instance>@<realm>`, among
-the records the visitor may see. A `runner` tag, or a name such as
+A record of kind agent named `#runner`, the host runner, or `#runner/<instance>`, bare (this node's) or with one
+`@<realm>`, among the records the visitor may see. A bare runner's Host is the node's realm, and its agents are bare. A `runner` tag, or a name such as
 `#runner-x@host`, does not make one.
 
 ## How the face asks a runner
