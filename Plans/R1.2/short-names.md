@@ -22,6 +22,11 @@
 | Migration | One store migration renames local records and every list entry naming them; token files are renamed by setup/runner on start |
 | Unchanged | People (`alice` and `alice@team` stay different names), nodes with no realm, other realms |
 
+## Until the migration
+
+- Registering a name under the other spelling of an existing record is refused with `412` (`already registered as …`), so `agent-bus run` or `register` with `#x` over an older `#x@<realm>` record fails.
+- `agent-bus run`, `stop` and `logs` key their local note, lock and log by the name as typed, so `run '#x@<realm>'` then `stop '#x'` finds no note.
+
 ## Work
 
 Acceptance: [TODO](TODO.md#short-names). Open choices: none; the people and no-realm rows above are the recommended defaults.
