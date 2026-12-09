@@ -52,8 +52,8 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
 - `release.yml`: run the vtool summary step with `shell: bash`, so `pipefail` applies.
 - Smoke's port span is full: 66 port-using shards × 15 = 990 of the 1000-port block (`src/smoke-port.sh`). The next shard that needs fixed ports must widen the block or exempt itself in `smoke_shard_uses_ports`.
 - `ab-agy` follow-ups from T-114 ([first-turn limit](ab-agy.md#architecture)):
-  - `ab_reply` for launcher-pushed messages: share the reply context from the launcher with the face, so a pushed message can be answered with `ab_reply`, not only `ab_send` on its route (CEO: FUTURE).
-  - A held or kept message is lost if the session quits during the bootstrap hold (up to 60 s at start): give a notice on exit, or persist it. Codex and OpenCode share the same in-memory keep.
+  - `ab_reply` for launcher-pushed messages: share the reply context from the launcher with the face, so a pushed message can be answered with `ab_reply`, not only `ab_send` on its route (CEO: FUTURE). Proposal: the launcher writes each pushed envelope's route (id → from, topic, tag; the last 200, mode 0600) to a file in its private run dir and passes the path to the face in a new environment variable. On a miss in its own map, `ab_reply` and `ab_receipt` look it up there. This is a new launcher↔face contract, the face trusting a file for addressing, so it needs its own design and two readers. For `agy`, check that the variable reaches the plugin's MCP subprocess, or pass it in the one-launch `--settings`.
+  - Persist a held or kept message, so one consumed but undelivered when the session quits (the bootstrap hold included) is delivered at the next start, rather than only named on exit. Codex, OpenCode and `agy` share the in-memory keep. Size L.
   - `deliver()` re-reads the binding after the hold and throws a retryable error if it changed.
   - An unknown or missing `runState` counts as idle: treat unknown as busy, or warn.
   - Tests that pin `abortableSleep` clearing its timer on abort, and that the stop after the poll loop throws a retryable error.
