@@ -404,3 +404,135 @@ func TestAReloadStopsAReaderOfATransferredRecord(t *testing.T) {
 	}
 	unanswered(t, b, other, "#second@h, transferred away, was still read by this runner")
 }
+
+// A reader ended while its check waits on the daemon ends that request too,
+// and a check already ended asks the daemon nothing.
+func TestACancelledKeptTokenCheckEndsItsRequest(t *testing.T) {
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
+	if _, err := b.Register(protocol.Record{Name: "#second@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := tokens.Issue("#second@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held atomic.Bool
+	var lookups atomic.Int32
+	waiting, ended := make(chan struct{}, 8), make(chan struct{}, 8)
+	real, _ := url.Parse(r.bus.base)
+	proxy := httputil.NewSingleHostReverseProxy(real)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/lookup" && req.URL.Query().Get("name") == "#second@h" {
+			lookups.Add(1)
+			if held.Load() {
+				waiting <- struct{}{}
+				select {
+				case <-req.Context().Done():
+					ended <- struct{}{}
+				case <-time.After(10 * time.Second):
+				}
+				return
+			}
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	t.Cleanup(slow.Close)
+	r.mu.Lock()
+	r.bus = &client{http: slow.Client(), base: slow.URL, token: r.bus.token}
+	r.mu.Unlock()
+	secondPackage(t, r, tok, `{"description":`)
+	held.Store(true)
+	r.mu.Lock()
+	r.recheckAskers()
+	r.syncAskersNow()
+	r.mu.Unlock()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader's check never asked the daemon")
+	}
+	r.mu.Lock()
+	r.recheckAskers()
+	r.mu.Unlock()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("an ended reader's lookup is still in flight")
+	}
+	// Ended before it asks: no request at all.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	before := lookups.Load()
+	if theirs, why := r.ownRecord(ctx, r.bus.as(tok), "#second@h", "#second@h"); theirs || why == "" {
+		t.Fatalf("an ended check answered: %v %q", theirs, why)
+	}
+	if lookups.Load() != before {
+		t.Fatal("an ended check still asked the daemon")
+	}
+}
+
+// A check the daemon fails to answer is asked again, further apart: the name
+// gets its reader once the daemon answers, with no reload in between.
+func TestAKeptTokenCheckIsAskedAgainAfterAFailure(t *testing.T) {
+	// The fixture stays unconfigured: an exit would start the readers again
+	// and hide whether this one asks again on its own.
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 78\n", io.Discard)
+	if _, err := b.Register(protocol.Record{Name: "#second@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := tokens.Issue("#second@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failing atomic.Int32
+	real, _ := url.Parse(r.bus.base)
+	proxy := httputil.NewSingleHostReverseProxy(real)
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/lookup" && req.URL.Query().Get("name") == "#second@h" && failing.Add(-1) >= 0 {
+			http.Error(w, `{"error":"the store is busy"}`, http.StatusServiceUnavailable)
+			return
+		}
+		proxy.ServeHTTP(w, req)
+	}))
+	t.Cleanup(flaky.Close)
+	r.mu.Lock()
+	r.bus = &client{http: flaky.Client(), base: flaky.URL, token: r.bus.token}
+	r.mu.Unlock()
+	secondPackage(t, r, tok, `{"description":`)
+	answered := func(within time.Duration) string {
+		for end := time.Now().Add(within); time.Now().Before(end); {
+			if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#second@h", Ask: protocol.AskStatus}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			e, err := b.Consume(ctx, "owner@h", "", "", false, false)
+			cancel()
+			if err == nil && e.Receipt == "" {
+				return e.Body
+			}
+		}
+		return ""
+	}
+	// Its first reader has made its check: it answers.
+	if answered(8*time.Second) == "" {
+		t.Fatal("#second@h has no reader before the failure")
+	}
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_, err := b.Consume(ctx, "owner@h", "", "", false, false)
+		cancel()
+		if err != nil {
+			break
+		}
+	}
+	// Started again, its next reader's first check fails.
+	failing.Store(1)
+	r.mu.Lock()
+	r.recheckAskers()
+	r.syncAskersNow()
+	r.mu.Unlock()
+	got := answered(10 * time.Second)
+	if got == "" || failing.Load() >= 0 {
+		t.Fatalf("after one failed check, #second@h has no reader: %q, %d failures left", got, failing.Load())
+	}
+}

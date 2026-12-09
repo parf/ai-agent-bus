@@ -30,6 +30,10 @@ type asker struct {
 
 const askPoll = 2 * time.Second
 
+// askChecks is how many times a reader asks a daemon that does not answer
+// whether its kept token is still its record's, askPoll apart and doubling.
+const askChecks = 5
+
 // readerless is the names this runner answers asks for, with their entries.
 // It holds r.mu.
 func (r *runner) readerless() map[string]installed {
@@ -111,20 +115,37 @@ func (r *runner) askLoop(ctx context.Context, name string, self *asker, as *clie
 	// record it is kept for, and only while that is the runner's person's:
 	// the check claim makes, never skipped here. Asked here, holding no
 	// lock, so a slow daemon holds up this reader alone; a failed check ends it.
-	if self.kept {
-		who, err := as.whoami()
-		if err != nil {
-			fmt.Fprintf(r.say, "%s: answers no asks: who its kept token is: %v\n", name, err)
-			return
-		}
-		if theirs, why := r.ownRecord(as, who, name); theirs || why != "" {
-			if theirs {
-				why = "its kept token answers as " + who
+	// A daemon that does not answer is asked again, a few times, further
+	// apart; its answer that the token is not this record's ends it at once.
+	for attempt, wait := 1, askPoll; self.kept; attempt, wait = attempt+1, 2*wait {
+		who, err := as.whoamiIn(ctx)
+		if err == nil {
+			var theirs bool
+			var why string
+			if theirs, why, err = r.recordCheck(ctx, as, who, name); err == nil {
+				if ctx.Err() != nil {
+					return
+				}
+				if theirs || why != "" {
+					if theirs {
+						why = "its kept token answers as " + who
+					}
+					fmt.Fprintf(r.say, "%s: answers no asks: %s\n", name, why)
+					return
+				}
+				break
 			}
-			fmt.Fprintf(r.say, "%s: answers no asks: %s\n", name, why)
-			return
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		if attempt == askChecks {
+			fmt.Fprintf(r.say, "%s: answers no asks until the next reload: its kept token could not be checked: %v\n", name, err)
+			return
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
 			return
 		}
 	}

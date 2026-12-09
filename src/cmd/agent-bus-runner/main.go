@@ -803,7 +803,7 @@ func (r *runner) spellingsPair() (bool, error) {
 	if other == r.name {
 		other = r.name + "@" + r.realm
 	}
-	rec, err := r.bus.lookupRecord(other)
+	rec, err := r.bus.lookupRecord(context.Background(), other)
 	if errors.Is(err, errNoSuchName) {
 		return false, nil
 	}
@@ -837,9 +837,9 @@ func (c *client) realm() (string, error) {
 }
 
 // lookupRecord is the record name finds, its name as the daemon holds it and
-// its Owner, from one answer.
-func (c *client) lookupRecord(name string) (protocol.Record, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// its Owner, from one answer, ended early when parent is.
+func (c *client) lookupRecord(parent context.Context, name string) (protocol.Record, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	out, code, err := c.do(ctx, "GET", "/lookup", url.Values{"name": {name}}, nil)
 	if err != nil {
@@ -859,8 +859,11 @@ func (c *client) lookupRecord(name string) (protocol.Record, error) {
 }
 
 // whoami is the name the client's token is.
-func (c *client) whoami() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (c *client) whoami() (string, error) { return c.whoamiIn(context.Background()) }
+
+// whoamiIn is whoami, ended early when parent is.
+func (c *client) whoamiIn(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	out, code, err := c.do(ctx, "GET", "/status", nil, nil)
 	if err != nil {

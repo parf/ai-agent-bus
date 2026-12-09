@@ -641,7 +641,7 @@ func (r *runner) stillServes(as *client, name string) string {
 	if err != nil {
 		return fmt.Sprintf("its kept token no longer answers as %s", name)
 	}
-	if theirs, why := r.ownRecord(as, who, name); theirs || why != "" {
+	if theirs, why := r.ownRecord(context.Background(), as, who, name); theirs || why != "" {
 		if theirs {
 			return fmt.Sprintf("its kept token no longer answers as %s", name)
 		}
@@ -658,22 +658,38 @@ func (r *runner) stillServes(as *client, name string) string {
 // answer tells which name finds, so a name that merely looks the same never
 // takes the other's token. Its name and its Owner come from the one answer,
 // so the two checks never see two different mappings.
-func (r *runner) ownRecord(as *client, who, name string) (theirs bool, why string) {
-	rec, err := as.lookupRecord(name)
+func (r *runner) ownRecord(ctx context.Context, as *client, who, name string) (theirs bool, why string) {
+	theirs, why, err := r.recordCheck(ctx, as, who, name)
 	if err != nil {
 		return false, fmt.Sprintf("whose %s is: %v", name, err)
+	}
+	return theirs, why
+}
+
+// recordCheck is ownRecord with a failure to ask apart: err is the daemon not
+// answering, which may pass; theirs and why are its answer.
+func (r *runner) recordCheck(ctx context.Context, as *client, who, name string) (theirs bool, why string, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	rec, err := as.lookupRecord(ctx, name)
+	if errors.Is(err, errNoSuchName) {
+		return false, fmt.Sprintf("whose %s is: %v", name, err), nil
+	}
+	if err != nil {
+		return false, "", err
 	}
 	// An answer naming no record is taken as name itself, exactly.
 	if rec.Name == "" {
 		rec.Name = name
 	}
 	if rec.Name != who {
-		return true, ""
+		return true, "", nil
 	}
 	if rec.Owner != r.person {
-		return false, fmt.Sprintf("%s is %s's now, not %s's: its own person's runner serves it", name, rec.Owner, r.person)
+		return false, fmt.Sprintf("%s is %s's now, not %s's: its own person's runner serves it", name, rec.Owner, r.person), nil
 	}
-	return false, ""
+	return false, "", nil
 }
 
 // bare is name without the node's own realm. The daemon holds a name and its
@@ -735,7 +751,7 @@ func (r *runner) claim(in installed, name string) (string, error) {
 		who, err := r.bus.as(tok).whoami()
 		theirs, why := false, ""
 		if err == nil {
-			theirs, why = r.ownRecord(r.bus.as(tok), who, name)
+			theirs, why = r.ownRecord(context.Background(), r.bus.as(tok), who, name)
 		}
 		if err != nil || theirs {
 			return "", fmt.Errorf("the token kept for %s is not its any more (%v); %s", name, err, handOver)
