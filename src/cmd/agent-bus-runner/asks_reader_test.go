@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +233,56 @@ func TestAsksOnlyReaderAndOrdinaryReaderCoexist(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the unfiltered reader was refused or starved beside the asks-only reader")
+	}
+}
+
+// A refused entry whose kept token is another record's reads no asks with it:
+// the runner never answers, as that entry, what was asked of the other record.
+func TestAReaderlessEntryNeverReadsWithAnotherRecordsToken(t *testing.T) {
+	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
+	if _, err := b.Register(protocol.Record{Name: "#other@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := tokens.Issue("#other@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second package, #second@h, never registered, whose kept token is #other@h's.
+	dir := filepath.Join(r.agents, "second")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), mustJSON(map[string]any{"description": "Second", "command": "/bin/true", "serves": "itself", "processes": 1}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.host, "agents.json"), mustJSON(map[string]any{"fixture": map[string]any{"sandbox": "off"}, "second": map[string]any{"sandbox": "off"}}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.tokenFile("#second@h"), []byte(tok), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.reload()
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		st := r.status()
+		if i := slices.IndexFunc(st.Agents, func(a agentStatus) bool { return a.Name == "#second@h" }); i >= 0 && st.Agents[i].State == "refused" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("#second@h is not refused: %+v", st.Agents)
+		}
+	}
+	if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#other@h", Ask: protocol.AskStatus}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*askPoll/2)
+	defer cancel()
+	for {
+		e, err := b.Consume(ctx, "owner@h", "", "", false, false)
+		if err != nil {
+			break
+		}
+		if e.Receipt == "" {
+			t.Fatalf("an ask of #other@h was answered with its token kept for #second@h: %+v", e)
+		}
 	}
 }

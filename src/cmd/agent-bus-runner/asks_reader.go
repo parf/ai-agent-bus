@@ -69,7 +69,17 @@ func (r *runner) syncAskers(ctx context.Context) {
 		if s := r.served[name]; s != nil {
 			as = s.bus
 		} else if b, err := os.ReadFile(r.tokenFile(name)); err == nil {
+			// A kept token of a refused or unconfigured entry reads asks only
+			// as the record it is kept for, and only while that is the
+			// runner's person's: the check claim makes, never skipped here.
 			as = r.bus.as(strings.TrimSpace(string(b)))
+			who, err := as.whoami()
+			if err != nil {
+				continue
+			}
+			if theirs, why := r.ownRecord(as, who, name); theirs || why != "" {
+				continue
+			}
 		} else {
 			continue
 		}
