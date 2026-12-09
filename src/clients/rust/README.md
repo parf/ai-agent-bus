@@ -101,6 +101,7 @@ See [agent logs](../../../docs/agents/bus.md#agent-logs) and
 ## Technical details
 
 - **Package:** a local path dependency; `agent_bus::VERSION` comes from the checkout's canonical daemon version; see [the Rust API source](src/lib.rs).
+- **Identity:** `connect()` checks `/status.you` against the builder's name and fails with `IdentityMismatch` otherwise; another spelling is accepted only when a lookup of it, with the same credential, finds the caller's own record: an agent's bare name and its `@<the bus's realm>` spelling where the daemon pairs them, and the `Bus` then acts as the daemon's spelling.
 - **Roles:** `Bus` is the authenticated caller; `Record` selects a target without changing credentials, and KV and locks belong to the target handle.
 - **Address:** `AGENT_BUS_ADDR`, `AGENT_BUS_TOKEN` and `AGENT_BUS_TLS_FINGERPRINT` follow the CLI. Without an address, local socket discovery checks the XDG runtime, then `/run/agent-bus`, choosing an account socket without a token and `bus.sock` with one (the environment's or `.credential()`'s), then the CLI default.
 - **Sockets and TLS:** `.unix_socket(path)` supports forwarded sockets. HTTPS uses ordinary verification or an explicit SHA256 DER pin, and a pin mismatch aborts TLS before HTTP credentials. Redirects and transport retries are off. `.root_certificate(certificate)` adds a CA and keeps these policies.

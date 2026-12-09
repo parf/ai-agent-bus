@@ -113,7 +113,7 @@ No event-specific helper is needed for this example.
 - **Waiting, not polling:** each pending `Call` holds one filtered read open at the daemon, for up to 25 s at a time, and `Serve` holds one read while a worker is free. Ending `Serve`'s context cancels that waiting read; the daemon hands a cancelled read nothing ([one reader per inbox](../../../docs/04-messaging.md#one-reader-per-inbox)).
 
 - **Module:** see [the Go API source](bus.go).
-- **Connecting:** `Dial(Options{})` makes a caller handle without network I/O. The first operation checks `/status.you`, and `ExpectedName` requires a match. The CLI's address, token and TLS fingerprint defaults apply; unix sockets, HTTP and HTTPS work.
+- **Connecting:** `Dial(Options{})` makes a caller handle without network I/O. The first operation checks `/status.you`, and `ExpectedName` requires a match (another spelling is accepted only when a lookup of it, with the same credential, finds the caller's own record: an agent's bare name and its `@<the bus's realm>` spelling where the daemon pairs them). The CLI's address, token and TLS fingerprint defaults apply; unix sockets, HTTP and HTTPS work.
 - **TLS and transport:** HTTPS validates normal certificates or an explicit SHA256 DER pin before sending credentials. HTTP/1 connections disable keep-alive and replay, and redirects are refused.
 - **Private values:** config and secrets are read on every call.
 - **Calls:** each registers a fresh client-specific tag before sending. Each pending call reads its own exact filter even at full worker capacity, and serving takes new work only while a worker is free. Raw consume excludes calls and serving.
