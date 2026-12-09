@@ -1234,6 +1234,12 @@ func (b *Bus) MaySendAs(caller, who, name string) (bool, string, error) {
 	defer b.unlock()
 	n = b.resolve(n)
 	r, ok := b.entity(n)
+	if !ok {
+		// Declared down or retired is listed, so it is never no such name;
+		// a send to it is refused, which is a may_send false
+		// (Plans/R1.2/records.md#down-and-retired).
+		r, ok = b.declared(n)
+	}
 	if !ok || !b.canSee(caller, r) {
 		return false, "", fmt.Errorf("no such name: %s (%w)", n, ErrUnknown)
 	}

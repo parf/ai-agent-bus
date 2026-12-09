@@ -57,6 +57,13 @@ func TestADeclaredStateAnswersASendInItsOwnWords(t *testing.T) {
 			if code != c.code || refusal["kind"] != c.reason || !strings.Contains(refusal["error"], c.words) {
 				t.Fatalf("a send to a %s record: %d %s, want %d %q saying %q", c.state, code, body, c.code, c.reason, c.words)
 			}
+			if code, body := call("bob@h", "/may-send?name=jobs@h", ""); code != c.code || !strings.Contains(body, `"kind":"`+c.reason+`"`) {
+				t.Fatalf("may-send to a %s record: %d %s", c.state, code, body)
+			}
+			// For another name it is a refused send, never no such name.
+			if code, body := call("alice@h", "/may-send?who=bob@h&name=jobs@h", ""); code != 200 || !strings.Contains(body, `"may_send":false`) {
+				t.Fatalf("may-send for bob to a %s record: %d %s", c.state, code, body)
+			}
 			// A stranger the ACL refuses is told that, and not the state.
 			if code, body := call("carol@h", "/send", `{"to":"jobs@h","body":"x"}`); code != 403 || strings.Contains(body, c.state) {
 				t.Fatalf("a stranger's send to a %s record: %d %s", c.state, code, body)
