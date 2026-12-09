@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -202,4 +205,24 @@ func TestStderrOfReadsNothingAReloadReplaces(t *testing.T) {
 		io.WriteString(w, "line\n")
 	}
 	<-done
+}
+
+// The cap holds for the text answered: invalid UTF-8 becomes U+FFFD before
+// the cut, so 64 KiB of raw bytes never answers 192 KiB of text.
+func TestLogsCapTheValidTextAnswered(t *testing.T) {
+	r, b, _ := configurationFixture(t, "", "printf old")
+	ring := r.logOf("fixture")
+	// Lines of 802 raw bytes, half of them invalid: the 64 KiB kept would
+	// decode to about twice that.
+	for i := 0; i < 2*logBytes/802; i++ {
+		ring.Write(append(bytes.Repeat([]byte{0xff, 'x'}, 400), 'y', '\n'))
+	}
+	r.handle(protocol.Envelope{From: "owner@h", Body: "logs fixture", Roles: []string{"owner"}})
+	var got struct{ Stderr string }
+	if err := json.Unmarshal([]byte(configurationReply(t, b).Body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stderr) > logBytes || !utf8.ValidString(got.Stderr) || !strings.HasSuffix(got.Stderr, "xy\n") || !strings.HasPrefix(got.Stderr, "�x") {
+		t.Fatalf("answered %d bytes of text, cap %d: starts %q", len(got.Stderr), logBytes, got.Stderr[:8])
+	}
 }

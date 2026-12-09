@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -122,8 +123,25 @@ func (r *runner) answerLogs(e protocol.Envelope, body string) {
 	out, _ := json.Marshal(struct {
 		Agent  string `json:"agent"`
 		Stderr string `json:"stderr"`
-	}{key, r.logOf(key).text()})
+	}{key, validTail(r.logOf(key).text())})
 	r.answer(e, string(out))
+}
+
+// validTail is text as valid UTF-8, each invalid run one U+FFFD, cut from the
+// front to at most logBytes and to a whole line when one starts in what is
+// kept: the cap holds for the text answered, not only for the raw bytes.
+func validTail(text string) string {
+	t := strings.ToValidUTF8(text, "\uFFFD")
+	if over := len(t) - logBytes; over > 0 {
+		t = t[over:]
+		for len(t) > 0 && !utf8.RuneStart(t[0]) {
+			t = t[1:]
+		}
+		if i := strings.IndexByte(t, '\n'); i >= 0 && i+1 < len(t) {
+			t = t[i+1:]
+		}
+	}
+	return t
 }
 
 // servesItself is whether the installed agent key fetches its own Secret.
