@@ -165,6 +165,21 @@ class Bus:
             raise UnexpectedAnswer("may-send answered for another name or in an unknown shape")
         return got["may_send"]
 
+    def manages(self, who, name):
+        """Whether the daemon's record-authority rule lets `who` manage record `name`.
+
+        Asked as this caller, about a record this caller can see: a record it
+        cannot see raises Refusal (404). True or False is the daemon's answer;
+        any other answer raises UnexpectedAnswer, never returns False. Pass only
+        an authenticated sender (an envelope's `from`), never a name from a body.
+        """
+        if not isinstance(who, str) or not who.strip() or not isinstance(name, str) or not name.strip():
+            raise InvalidArgument("manages wants who and a record name")
+        got = self._request("GET", "/manages", query={"who": who.strip().lower(), "name": name.strip()})
+        if not isinstance(got, dict) or not isinstance(got.get("manages"), bool):
+            raise UnexpectedAnswer("manages answered in an unknown shape")
+        return got["manages"]
+
     def records(self, **filters):
         # /ls accepts kind; other daemon listing views are deliberately separate.
         if set(filters) - {"kind"}:

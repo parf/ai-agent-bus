@@ -335,6 +335,18 @@ class LiveClient(unittest.TestCase):
         self.assertIs(self.owner.may_send("#CALLER@Fixture", "#closed@fixture"), True)
         self.assertIsInstance(self.owner.may_send("#caller", "#closed@fixture"), bool)
 
+    def test_manages_asks_for_another_name_and_never_reads_an_error_as_no(self):
+        closed = {"name": "#closed@fixture", "kind": "agent", "allow": ["#caller@fixture"]}
+        self.owner._request("POST", "/register", closed)
+        self.assertIs(self.owner.manages("owner@fixture", "#closed@fixture"), True)
+        self.assertIs(self.owner.manages("#caller@fixture", "#closed@fixture"), False)
+        self.assertIs(self.caller.manages("#caller@fixture", "#closed@fixture"), False)
+        with self.assertRaises(Refusal) as hidden:
+            self.worker.manages("#worker@fixture", "#closed@fixture")
+        self.assertEqual(hidden.exception.status, 404)
+        with self.assertRaises(InvalidArgument):
+            self.owner.manages("", "#closed@fixture")
+
     def test_ask_travels_as_the_field_with_no_body(self):
         self.serve(self.worker, lambda m: f"ask={m.ask or ''} body={m.body}")
         self.assertEqual(self.caller.call("#worker@fixture", "", timeout=2, ask="help").message.body, "ask=help body=")
