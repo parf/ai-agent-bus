@@ -21,6 +21,7 @@ mkdir -p "$bin" "$home"
 cat >"$bin/agent-bus" <<'EOF'
 #!/bin/bash
 printf 'agent-bus %s\n' "$*" >>"$FAKE_LOG"
+printf 'ADDR=%s TOKEN=%s NAME=%s\n' "${AGENT_BUS_ADDR:-}" "${AGENT_BUS_TOKEN:-}" "${AGENT_BUS_NAME:-}" >>"$FAKE_LOG.env"
 case " $* " in
     *" ls "*) printf '%s\n' "${FAKE_LS:-[]}" ;;
     *" call "*) for m in list start stop; do [[ " $* " == *" $m"* ]] && { printf '{"body":"fake %s"}\n' "$m"; exit 0; }; done ;;
@@ -141,6 +142,10 @@ lacks 'dry-run: no start reaches the bus' "$calls" ' start'
 lacks 'dry-run: no tab is opened' "$calls" 'launch'
 FAKE_KITTY_READY=1 run_sa --run W2B CEO --dry-run --to unix:/x
 has 'CEO named: its tab opens' "$out" 'dry-run: kitty @ --to unix:/x launch --type=tab --tab-title CEO'
+FAKE_KITTY_READY=1 run_sa --run w2b '#ab-w2b' W2B --dry-run --to unix:/x
+check 'aliases are one window' "$(grep 'start W2B' <<< "$out")" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 60s start W2B'
+: >"$log.env"; AGENT_BUS_ADDR=unix:/other.sock AGENT_BUS_TOKEN=tok AGENT_BUS_NAME='#ab-w2b' run_sa -r
+check 'owner(): the daemon address is kept, the identity dropped' "$(sort -u "$log.env")" 'ADDR=unix:/other.sock TOKEN= NAME='
 run_sa --run W9 --dry-run
 check 'an unknown window is refused' "$rc" 64
 has 'unknown window: lists the windows' "$out" "unknown window 'W9'; windows: DIR W2B LEAD1 W2C QA2 GATE"

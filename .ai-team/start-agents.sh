@@ -93,8 +93,9 @@ for executable in agent-bus jq tmux; do
     command -v "$executable" >/dev/null 2>&1 || die 69 "missing command: $executable"
 done
 
-# The owner's own credential: a session's AGENT_BUS_* would act as that agent.
-owner() { env -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR -u AGENT_BUS_NAME -u AGENT_BUS_SESSION_FILE agent-bus "$@"; }
+# The owner's own credential: a session's token, name or session file would act as that agent.
+# AGENT_BUS_ADDR stays: it selects the daemon, not the identity.
+owner() { env -u AGENT_BUS_TOKEN -u AGENT_BUS_NAME -u AGENT_BUS_SESSION_FILE agent-bus "$@"; }
 body() { jq -r '.body // empty' 2>/dev/null; }
 # A call that starts, stops, opens or sends: printed instead under --dry-run, to the script's own
 # output (fd 3), so a caller that silences or captures the call's output still shows it.
@@ -160,7 +161,7 @@ if ((${#selected[@]})); then
             open_ceo=1; continue
         fi
         w=$(resolve_window "$s") || die 64 "unknown window '$s'; windows: ${windows[*]}"
-        targets+=("$w")
+        [[ " ${targets[*]} " == *" $w "* ]] || targets+=("$w")    # W2B and #ab-w2b are one window
     done
 fi
 
