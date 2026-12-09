@@ -67,6 +67,57 @@ func TestRunnerPublishesOnlyValidMCPToolLists(t *testing.T) {
 	}
 }
 
+func TestRunnerClearsMCPTagWhenAPackageStopsOfferingTools(t *testing.T) {
+	for _, change := range []string{"drop native help", "disable asks"} {
+		for _, mode := range []string{"reload", "restart"} {
+			t.Run(change+"/"+mode, func(t *testing.T) {
+				const name = "#fixture@h"
+				r, b, script := configurationFixture(t, "", `[ "$AGENT_BUS_ASK" = mcp ] && printf '%s' '`+fixtureMCPTools+`'`)
+				if _, err := b.Manage(name, core.Management{Name: name, AddToSet: &core.ListDelta{Tags: []string{"operator"}}}); err != nil {
+					t.Fatal(err)
+				}
+				manifest := filepath.Join(filepath.Dir(script), "agent.json")
+				fields := map[string]any{"description": "MCP fixture", "command": "/bin/sh " + script, "help": "native"}
+				if err := os.WriteFile(manifest, mustJSON(fields), 0600); err != nil {
+					t.Fatal(err)
+				}
+				r.reload()
+				waitForMCPRefresh(t, r, name)
+				if rec, ok := b.Lookup(name, name); !ok || !slices.Contains(rec.Tags, "mcp") {
+					t.Fatalf("native answer did not add mcp: %v", rec.Tags)
+				}
+
+				if change == "drop native help" {
+					delete(fields, "help")
+				} else {
+					fields["asks"] = "none"
+				}
+				if err := os.WriteFile(manifest, mustJSON(fields), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "restart" {
+					// A new runner loads the same package and token files.
+					// The daemon and its previously discovered tag survive.
+					r.mu.Lock()
+					r.stop(name, r.served[name], "restart the fixture runner")
+					r.mu.Unlock()
+					r = &runner{
+						ctx: t.Context(), say: io.Discard, served: make(map[string]*served),
+						name: r.name, person: r.person, realm: r.realm, host: r.host, agents: r.agents,
+						addr: r.addr, bus: r.bus,
+					}
+					t.Cleanup(r.stopKept)
+				}
+				r.reload()
+				waitForMCPRefresh(t, r, name)
+				if rec, ok := b.Lookup(name, name); !ok || slices.Contains(rec.Tags, "mcp") || !slices.Contains(rec.Tags, "operator") {
+					t.Fatalf("want the operator tag without stale mcp, got %v", rec.Tags)
+				}
+			})
+		}
+	}
+}
+
 func TestRunnerDiscoversMCPOnAKeptAgent(t *testing.T) {
 	r, b, script := configurationFixture(t, "itself", "exec /bin/sleep 30")
 	name := "#fixture@h"
@@ -208,9 +259,10 @@ func TestRunnerMCPRefreshDoesNotHoldConfigLockDuringHTTP(t *testing.T) {
 			entered := make(chan struct{})
 			release := make(chan struct{})
 			var manages atomic.Int32
+			var blocked atomic.Bool
 			defer close(release)
 			r, s := mcpRefreshFixture(t, func(w http.ResponseWriter, req *http.Request) {
-				if req.URL.Path == path {
+				if req.URL.Path == path && blocked.CompareAndSwap(false, true) {
 					close(entered)
 					<-release
 				}
@@ -256,6 +308,7 @@ func TestRunnerMCPRefreshDoesNotHoldConfigLockDuringHTTP(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Fatal("a superseded lookup kept its probe alive")
 				}
+				waitForMCPRefresh(t, r, s.name)
 				if n := manages.Load(); n != 0 {
 					t.Fatalf("superseded probe published %d updates", n)
 				}

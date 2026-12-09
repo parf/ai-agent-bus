@@ -61,7 +61,7 @@ Owner, 2026-10-30; plan in [Windows CLI client](windows-cli.md#steps-and-estimat
 
 | ID | Deliverable | Depends on | Acceptance and mutation |
 |---|---|---|---|
-| ☐ K.46 | The [MCP ask](mcp-agents.md#mcp-agents) lists the tools the caller may use. Slack applies that same authority to direct calls. The runner maintains the `mcp` tag at start and reload. | [Q178](resolved.md#Q178) settled; [K.42](../done/R0.8-MVP/TODO.md#agent-self-description) delivered | A valid, nonempty list adds the tag and `GET /ls?tag=mcp` finds it. Invalid or empty answers remove it. A timeout or bus failure leaves it as it was. A plain Slack caller can neither list nor call maintainer methods. Mutants accept an invalid list, keep a stale tag, or bypass either Slack permission check. |
+| ☐ K.46 | The [MCP ask](mcp-agents.md#mcp-agents) lists the tools the caller may use. Slack applies that same authority to direct calls. The runner maintains the `mcp` tag at start and reload. | [Q178](resolved.md#Q178) settled; [K.42](../done/R0.8-MVP/TODO.md#agent-self-description) delivered | A valid, nonempty list adds the tag and `GET /ls?tag=mcp` finds it. Invalid or empty answers remove it, as does removing native help or disabling asks. A timeout or bus failure leaves it as it was. A plain Slack caller can neither list nor call maintainer methods. Mutants accept an invalid list, keep a stale tag, or bypass either Slack permission check. |
 
 ## Storage acceptance
 

@@ -27,9 +27,6 @@ type mcpProbe struct {
 func (r *runner) refreshMCP(parent context.Context, s *served, wait time.Duration) {
 	previous := r.mcpProbes[s.name]
 	native := s.in.Agent.Help == "native" && s.in.Agent.Asks != "none"
-	if previous == nil && !native {
-		return
-	}
 	if previous != nil {
 		previous.cancel()
 	}
@@ -42,7 +39,8 @@ func (r *runner) refreshMCP(parent context.Context, s *served, wait time.Duratio
 	kept := s.in.Agent.Serves == "itself"
 	go func() {
 		defer cancel()
-		hasTools, answered := false, false
+		// Packages without native help or with asks disabled offer no tools.
+		hasTools, answered := false, !native
 		if native {
 			check, finish := context.WithTimeout(ctx, wait)
 			if kept {
