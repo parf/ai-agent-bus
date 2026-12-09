@@ -50,7 +50,6 @@ type served struct {
 	settingsMu sync.RWMutex
 
 	readDone chan struct{} // reader has stopped consuming before a mode replacement
-	mcpProbe *mcpProbe     // only the current reload may publish its result, under r.mu
 
 	in        installed
 	name      string
@@ -459,7 +458,7 @@ func (r *runner) serve(ctx context.Context) {
 	}
 	r.syncAskers(ctx)
 	for _, s := range r.served {
-		r.refreshMCP(ctx, s)
+		r.refreshMCP(ctx, s, mcpProbeWait)
 	}
 }
 
@@ -489,8 +488,8 @@ func (r *runner) notReadyWhy(s *served, conflicts map[string]string) string {
 // cause, in plain words, written to the agent's log: the runner never stops one
 // only because somebody asked.
 func (r *runner) stop(name string, s *served, why string) {
-	if s.mcpProbe != nil {
-		s.mcpProbe.cancel()
+	if probe := r.mcpProbes[name]; probe != nil {
+		probe.cancel()
 	}
 	s.cancel()
 	if s.readDone != nil {

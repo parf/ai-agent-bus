@@ -17,51 +17,85 @@ import (
 
 const mcpProbeWait = 10 * time.Second
 
-type mcpProbe struct{ cancel context.CancelFunc }
+type mcpProbe struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
 
-// refreshMCP schedules a probe with the retained agent credential. A probe
-// never holds the configuration lock while waiting for an agent to answer.
-// It holds r.mu when called.
-func (r *runner) refreshMCP(parent context.Context, s *served) {
-	if s.mcpProbe != nil {
-		s.mcpProbe.cancel()
+// refreshMCP schedules a probe with the retained agent credential. It holds
+// r.mu when called. Reading the answer and publishing the tag run off the lock.
+func (r *runner) refreshMCP(parent context.Context, s *served, wait time.Duration) {
+	previous := r.mcpProbes[s.name]
+	native := s.in.Agent.Help == "native" && s.in.Agent.Asks != "none"
+	if previous == nil && !native {
+		return
+	}
+	if previous != nil {
+		previous.cancel()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	probe := &mcpProbe{cancel: cancel}
-	s.mcpProbe = probe
-	native := s.in.Agent.Help == "native" && s.in.Agent.Asks != "none"
+	probe := &mcpProbe{cancel: cancel, done: make(chan struct{})}
+	if r.mcpProbes == nil {
+		r.mcpProbes = make(map[string]*mcpProbe)
+	}
+	r.mcpProbes[s.name] = probe
 	kept := s.in.Agent.Serves == "itself"
 	go func() {
 		defer cancel()
-		hasTools := false
+		hasTools, answered := false, false
 		if native {
-			check, done := context.WithTimeout(ctx, mcpProbeWait)
-			defer done()
+			check, finish := context.WithTimeout(ctx, wait)
 			if kept {
 				r.waitForReaders(check, map[string]bool{s.name: true})
 			}
-			hasTools = probeMCP(check, s.bus, s.name)
+			hasTools, answered = probeMCP(check, s.bus, s.name)
+			finish()
 		}
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if ctx.Err() != nil || r.closing.Load() || r.served[s.name] != s || s.mcpProbe != probe {
+		// A newer probe can read its answer immediately, but it must wait
+		// for an earlier write to finish before it looks up or edits tags.
+		if previous != nil {
+			<-previous.done
+		}
+		defer func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.mcpProbes[s.name] == probe {
+				delete(r.mcpProbes, s.name)
+			}
+			close(probe.done)
+		}()
+		if !answered || !r.currentMCPProbe(ctx, s, probe) {
 			return
 		}
-		s.mcpProbe = nil
-		// Publish under the same lock as a replacement. Bound both lookups
-		// and writes so expiry of the probe does not delay a reload.
 		update, finish := context.WithTimeout(ctx, 2*time.Second)
 		defer finish()
-		if err := updateMCPTag(update, s.bus, s.name, hasTools); err != nil {
+		change, err := mcpTagChange(update, s.bus, s.name, hasTools)
+		if change != nil && r.currentMCPProbe(update, s, probe) {
+			// Once a write is admitted, let it finish before the next
+			// probe publishes. Only its deadline can cut it short.
+			deadline, _ := update.Deadline()
+			write, finish := context.WithDeadline(context.WithoutCancel(update), deadline)
+			err = s.bus.postContext(write, "/manage", change, nil)
+			finish()
+		}
+		if err != nil && ctx.Err() == nil {
 			fmt.Fprintf(r.say, "%s: could not refresh the mcp tag on %s: %v\n", r.name, s.name, err)
 		}
 	}()
 }
 
-func probeMCP(ctx context.Context, as *client, name string) bool {
+func (r *runner) currentMCPProbe(ctx context.Context, s *served, probe *mcpProbe) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return ctx.Err() == nil && !r.closing.Load() && r.served[s.name] == s && r.mcpProbes[s.name] == probe
+}
+
+// probeMCP distinguishes an agent's answer from a failed or unanswered
+// request. Only an answer can change the published tag.
+func probeMCP(ctx context.Context, as *client, name string) (hasTools, answered bool) {
 	deadline, ok := ctx.Deadline()
 	if !ok || ctx.Err() != nil {
-		return false
+		return false, false
 	}
 	wait := time.Until(deadline)
 	tag := rand.Text()
@@ -71,7 +105,7 @@ func probeMCP(ctx context.Context, as *client, name string) bool {
 		To: name, Ask: protocol.AskMCP, Topic: "mcp-probe", Tag: tag,
 		Wait: wait.String(), TTL: wait.String(), ReplyTo: back,
 	}, &sent); err != nil || sent.ID == "" {
-		return false
+		return false, false
 	}
 	for ctx.Err() == nil {
 		left := time.Until(deadline)
@@ -79,30 +113,30 @@ func probeMCP(ctx context.Context, as *client, name string) bool {
 			"topic": {back.Topic}, "tag": {back.Tag}, "wait": {left.String()},
 		})
 		if err != nil || !got {
-			return false
+			return false, false
 		}
 		if e.From != name || e.To != name || e.Re != sent.ID || e.Receipt == protocol.ReceiptAck {
 			continue
 		}
-		return e.Receipt == "" && agentmeta.HasMCPTools(e.Body)
+		return e.Receipt == "" && agentmeta.HasMCPTools(e.Body), true
 	}
-	return false
+	return false, false
 }
 
-func updateMCPTag(ctx context.Context, as *client, name string, hasTools bool) error {
+func mcpTagChange(ctx context.Context, as *client, name string, hasTools bool) (*core.Management, error) {
 	raw, code, err := as.do(ctx, "GET", "/lookup", url.Values{"name": {name}}, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if code != http.StatusOK {
-		return fmt.Errorf("lookup returned HTTP %d", code)
+		return nil, fmt.Errorf("lookup returned HTTP %d", code)
 	}
 	var rec protocol.Record
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return err
+		return nil, err
 	}
 	if hasTools == slices.Contains(rec.Tags, mcpTag) {
-		return nil
+		return nil, nil
 	}
 	tag := &core.ListDelta{Tags: []string{mcpTag}}
 	change := core.Management{Name: name}
@@ -111,5 +145,5 @@ func updateMCPTag(ctx context.Context, as *client, name string, hasTools bool) e
 	} else {
 		change.Remove = tag
 	}
-	return as.postContext(ctx, "/manage", change, nil)
+	return &change, nil
 }

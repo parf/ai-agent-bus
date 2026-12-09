@@ -208,6 +208,7 @@ type runner struct {
 	installed    []installed
 	loadErr      string // a load that failed as a whole: agents.json unreadable
 	served       map[string]*served
+	mcpProbes    map[string]*mcpProbe     // successive tag updates for a name, under mu
 	stopped      map[string]bool          // installed keys a stop call took down; guarded by reloadMu
 	closing      atomic.Bool              // the runner is stopping: nothing new is started (J100); set under reloadMu
 	askers       map[string]*asker        // names answered asks-only without an ordinary reader; guarded by mu

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,7 +106,7 @@ func waitForMCPRefresh(t *testing.T, r *runner, name string) {
 	for time.Now().Before(end) {
 		r.mu.Lock()
 		s := r.served[name]
-		done := s != nil && s.mcpProbe == nil
+		done := s != nil && r.mcpProbes[name] == nil
 		r.mu.Unlock()
 		if done {
 			return
@@ -150,7 +152,164 @@ func TestMCPProbeRequiresTheAgentsCorrelatedAnswer(t *testing.T) {
 	as := &client{http: server.Client(), base: server.URL}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if probeMCP(ctx, as, "#agent@h") {
-		t.Fatal("an unrelated MCP reply supplied a tag")
+	if hasTools, answered := probeMCP(ctx, as, "#agent@h"); hasTools || !answered {
+		t.Fatalf("want only the correlated empty reply, got tools=%t answered=%t", hasTools, answered)
+	}
+}
+
+func TestRunnerPreservesMCPTagWithoutAnAnswer(t *testing.T) {
+	for _, phase := range []string{"send refused", "consume refused", "consume timed out"} {
+		t.Run(phase, func(t *testing.T) {
+			var tagged, attempted atomic.Bool
+			tagged.Store(true)
+			r, s := mcpRefreshFixture(t, func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/send":
+					if phase == "send refused" {
+						attempted.Store(true)
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					_, _ = io.WriteString(w, `{"message_id":"asked"}`)
+				case "/consume":
+					attempted.Store(true)
+					if phase == "consume timed out" {
+						select {
+						case <-req.Context().Done():
+						case <-t.Context().Done():
+						}
+						return
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "/lookup":
+					_, _ = io.WriteString(w, `{"tags":["mcp"]}`)
+				case "/manage":
+					tagged.Store(false)
+					_, _ = io.WriteString(w, `{}`)
+				default:
+					t.Errorf("unexpected path %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			r.mu.Lock()
+			r.refreshMCP(t.Context(), s, 250*time.Millisecond)
+			r.mu.Unlock()
+			waitForMCPRefresh(t, r, s.name)
+			if !attempted.Load() || !tagged.Load() {
+				t.Fatalf("attempted=%t, previously verified tag still present=%t", attempted.Load(), tagged.Load())
+			}
+		})
+	}
+}
+
+func TestRunnerMCPRefreshDoesNotHoldConfigLockDuringHTTP(t *testing.T) {
+	for _, path := range []string{"/lookup", "/manage"} {
+		t.Run(path, func(t *testing.T) {
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var manages atomic.Int32
+			defer close(release)
+			r, s := mcpRefreshFixture(t, func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path == path {
+					close(entered)
+					<-release
+				}
+				switch req.URL.Path {
+				case "/send":
+					_, _ = io.WriteString(w, `{"message_id":"asked"}`)
+				case "/consume":
+					_ = json.NewEncoder(w).Encode(protocol.Envelope{From: "#agent@h", To: "#agent@h", Re: "asked", Body: fixtureMCPTools})
+				case "/lookup":
+					_, _ = io.WriteString(w, `{"tags":[]}`)
+				case "/manage":
+					manages.Add(1)
+					_, _ = io.WriteString(w, `{}`)
+				default:
+					t.Errorf("unexpected path %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			r.mu.Lock()
+			r.refreshMCP(t.Context(), s, time.Second)
+			probe := r.mcpProbes[s.name]
+			r.mu.Unlock()
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				t.Fatalf("the probe never reached %s", path)
+			}
+			if !r.mu.TryLock() {
+				t.Fatalf("runner configuration was locked during %s", path)
+			}
+			if path == "/lookup" {
+				// Drop native help while its old lookup is still completing.
+				s.in.Agent.Help = ""
+				r.refreshMCP(t.Context(), s, time.Second)
+			}
+			r.mu.Unlock()
+			// Unblock the request on function return, even on assertion
+			// failure. For a superseded lookup, joining its probe first
+			// proves the canceled lookup did not admit a write.
+			if path == "/lookup" {
+				select {
+				case <-probe.done:
+				case <-time.After(time.Second):
+					t.Fatal("a superseded lookup kept its probe alive")
+				}
+				if n := manages.Load(); n != 0 {
+					t.Fatalf("superseded probe published %d updates", n)
+				}
+			}
+		})
+	}
+}
+
+func mcpRefreshFixture(t *testing.T, handler http.HandlerFunc) (*runner, *served) {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	s := &served{name: "#agent@h", bus: &client{http: server.Client(), base: server.URL}}
+	s.in.Agent.Help = "native"
+	return &runner{say: io.Discard, served: map[string]*served{s.name: s}}, s
+}
+
+func TestSlowMCPProbeDoesNotDelayStartOrReload(t *testing.T) {
+	r, _, script := configurationFixture(t, "itself", "exec /bin/sleep 30")
+	name := "#fixture@h"
+	as := r.served[name].bus
+	r.mu.Lock()
+	r.stop(name, r.served[name], "start the native help fixture")
+	r.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(filepath.Dir(script), "agent.json"), mustJSON(map[string]any{
+		"description": "Slow MCP fixture", "command": "/bin/sh " + script, "help": "native", "serves": "itself",
+	}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []string{"start", "reload"} {
+		t.Run(phase, func(t *testing.T) {
+			applied := make(chan struct{})
+			go func() {
+				r.reload()
+				close(applied)
+			}()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			e, got, err := as.next(ctx, 2*time.Second, "", false)
+			if err != nil || !got || e.Ask != protocol.AskMCP {
+				t.Fatalf("slow agent did not receive the probe: got %t, ask %q, error %v", got, e.Ask, err)
+			}
+			// The kept agent leaves this request unanswered.
+			select {
+			case <-applied:
+			case <-ctx.Done():
+				t.Fatalf("%s waited for an unanswered probe", phase)
+			}
+			r.mu.Lock()
+			pending := r.mcpProbes[name] != nil
+			r.mu.Unlock()
+			if !pending {
+				t.Fatalf("%s returned after the probe finished", phase)
+			}
+		})
 	}
 }
