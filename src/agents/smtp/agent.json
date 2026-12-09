@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Send an email through a configured account without handing callers its password. Submit one message and learn whether it was accepted, partly accepted, refused or unknown; TLS is verified. Start with send.",
-  "version": "1.0.3",
-  "released": "2026-12-03",
+  "version": "1.0.4",
+  "released": "2026-12-09",
   "command": "./smtp.py",
   "form": "json",
   "processes": "0..3",

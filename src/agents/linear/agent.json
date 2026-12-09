@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "mcp", "status"],
   "description": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.",
-  "version": "1.0.1",
-  "released": "2026-12-03",
+  "version": "1.0.2",
+  "released": "2026-12-09",
   "command": "./linear.py",
   "form": "json",
   "help": "native",

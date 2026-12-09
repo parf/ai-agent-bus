@@ -1,7 +1,7 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp", "status"],
   "description": "Connect outside events and services without sharing their credentials. Receive authenticated events or send a body to a configured destination. Start with routes to see available names; post sends once and returns the response.",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "released": "2026-12-09",
   "command": "./webhook.py",
   "form": "args",

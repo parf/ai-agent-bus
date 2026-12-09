@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Read web pages and call allowed web services without a browser. Get readable text or make one bounded HTTP request. Start with get and a URL; every destination must satisfy this instance's access rules.",
-  "version": "1.0.3",
-  "released": "2026-12-03",
+  "version": "1.0.4",
+  "released": "2026-12-09",
   "command": "./fetch.py",
   "form": "json",
   "processes": "0..3",

@@ -1,5 +1,9 @@
 # tmux-sessions changelog
 
+## 1.0.5
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.4
 
 start repairs a live server whose default socket is gone (SIGUSR1) and never starts a second server; with no server it starts normally, so reboot recovery stays.

@@ -1,5 +1,9 @@
 # voyage changelog
 
+## 1.0.7
+
+Serves the bulk upsert batch path; declares its extra asks.
+
 ## 1.0.6
 
 Batch results are kept per job in the agent's own storage, served only to the job's caller through batch-get, and removed a week after the job ends.

@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.22 — 2026-12-09
+
+Every agent declares its asks; #rag adds bulk upsert and checks a caller-named bigfile against the caller; #imap lists subscriptions in the shared structure.
+
 ## 1.0.21 — 2026-12-09
 
 Batch results in #ai and #voyage are private to the job owner; #bedrock joins the pack as a minimal Bedrock proxy.

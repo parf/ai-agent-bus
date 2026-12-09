@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.7
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.6
 
 MCP tools are filtered to the caller; maintainer tools are hidden from plain callers in the list and on direct calls.

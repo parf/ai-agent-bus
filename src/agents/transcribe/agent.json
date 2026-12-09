@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "mcp"],
   "description": "Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.",
-  "version": "1.0.1",
-  "released": "2026-12-03",
+  "version": "1.0.2",
+  "released": "2026-12-09",
   "command": "./transcribe.py",
   "form": "json",
   "processes": "0..3",

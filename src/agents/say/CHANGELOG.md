@@ -1,5 +1,9 @@
 # say changelog
 
+## 1.0.4
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.3
 
 say speaks on macOS with the built-in voice, picks an output device, and runs with its sandbox off by default.

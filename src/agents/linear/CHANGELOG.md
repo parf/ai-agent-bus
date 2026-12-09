@@ -1,5 +1,9 @@
 # Linear changelog
 
+## 1.0.2
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.1
 
 Adds workspace-checked, paginated Linear reads and team-scoped writes. Reports a rate limit, an unknown issue, and an uncertain write outcome explicitly.

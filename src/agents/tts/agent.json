@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "mcp"],
   "description": "Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.",
-  "version": "1.0.1",
-  "released": "2026-12-03",
+  "version": "1.0.2",
+  "released": "2026-12-09",
   "command": "./tts.py",
   "form": "json",
   "processes": "0..3",

@@ -1,5 +1,9 @@
 # qdrant changelog
 
+## 1.0.4
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.3
 
 Agent help omits an empty version.

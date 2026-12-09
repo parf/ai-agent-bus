@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.7
+
+JSON sub.list returns the shared structured list; declares its extra asks.
+
 ## 1.0.6
 
 Ships the client update that exposes reader counts without changing send.

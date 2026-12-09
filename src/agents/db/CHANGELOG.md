@@ -1,5 +1,9 @@
 # db changelog
 
+## 1.0.6
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.5
 
 Test database runs on tmpfs; no behaviour change.

@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.8
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.7
 
 Batch results are kept per job in the agent's own storage, served only to the job's caller through batch-get, and removed a week after the job ends.

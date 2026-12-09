@@ -1,5 +1,9 @@
 # fetch changelog
 
+## 1.0.4
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.3
 
 JSON get can return response metadata and send conditional validators on its first hop. Curl answers are one JSON object with the warning inside.

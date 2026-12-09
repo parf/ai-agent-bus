@@ -1,5 +1,9 @@
 # server-info changelog
 
+## 1.0.5
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.4
 
 Agent help omits an empty version.

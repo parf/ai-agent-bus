@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.7
+
+Declares its extra asks in agent.json; callers send it only those.
+
 ## 1.0.6
 
 Ships the shared MCP tool description update.

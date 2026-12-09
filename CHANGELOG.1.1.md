@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.5 — 2026-12-09
+
+Agents declare their extra asks and callers send only those; the web gains a Logs page, a Subscriptions block and settled runner actions; the runner names new agents bare and checks kept tokens exactly.
+
 ## 1.1.4 — 2026-12-09
 
 The runner treats a bare agent name and its own-realm spelling as one name and writes bare token files; launchers name new sessions bare.
