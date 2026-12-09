@@ -36,6 +36,7 @@ func TestEveryPackagingListNamesEveryLauncher(t *testing.T) {
 		{"src/build.sh", `install -m 0755 launchers/ab-claude `, 1},
 		{"src/package.sh", `^  launchers/ab-claude `, 1},
 		{"src/release.sh", `^launchers=\(`, 1},
+		{"src/git-install.sh", `^launchers=\(`, 1},
 		{"install.sh", `^client_links=|^client_files=|for p in ab-claude `, 3},
 		{"src/npm/pack.py", `bins = \['agent-bus'`, 1},
 		{"src/npm/launch.cjs", `const clientCommand = \[`, 1},
