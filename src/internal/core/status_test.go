@@ -181,6 +181,28 @@ func TestARetiredNameKeepsNoCredential(t *testing.T) {
 	}
 }
 
+// A retired name comes back as active by the same status edit, and its
+// dropped credential stays dropped: coming back needs a new token.
+func TestARetiredNameComesBackWithoutItsOldCredential(t *testing.T) {
+	b := New()
+	b.SetDaemonOwner("admin@h")
+	known(t, b, "alice@h", "#svc@h")
+	idx := newIndex()
+	idx.held["#svc@h"] = mustPair(t, b, "#svc@h")
+	b.BindCredentials(idx)
+	for _, state := range []string{protocol.StatusRetired, protocol.StatusActive} {
+		if _, err := b.Manage(fixtureOwner, Management{Name: "#svc@h", Status: ptr(state)}); err != nil {
+			t.Fatalf("%s: %v", state, err)
+		}
+	}
+	if r, ok := b.Lookup(fixtureOwner, "#svc@h"); !ok || r.Status != protocol.StatusActive {
+		t.Fatalf("after reactivation: %+v %v", r, ok)
+	}
+	if _, has := idx.held["#svc@h"]; has {
+		t.Error("reactivation restored the retired credential")
+	}
+}
+
 // The read-only view shows a record that is not live to the actors its ACL
 // admits and to the daemon Owner, and to nobody else.
 func TestTheInactiveViewShowsWhomTheACLAdmitsAndTheOwner(t *testing.T) {

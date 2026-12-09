@@ -431,6 +431,19 @@ test("a plain change cannot carry a destructive sibling's mark, and a state chan
   expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "down" }]);
 });
 
+test("record_retire sends status retired only with the name repeated, and record_reactivate brings it back as active", async () => {
+  for (const args of [{ name: "q@test" }, { name: "q@test", confirm: "#other@test" }, { name: "q@test", confirm: "q@test", status: "down" }]) {
+    const from = seen.length;
+    const r = await result(await call("record_retire", args, "alice-token"));
+    expect(r.isError, JSON.stringify(args)).toBe(true);
+    expect(posts(from)).toEqual([]);
+  }
+  const from = seen.length;
+  await result(await call("record_retire", { name: "q@test", confirm: "q@test" }, "alice-token"));
+  await result(await call("record_reactivate", { name: "q@test" }, "alice-token"));
+  expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "retired" }, { name: "q@test", status: "active" }]);
+});
+
 test("no plain change deactivates, transfers or rotates by a field its route's handler would act on", async () => {
   // POST /user acts on status (manage.go user), and only /user/state is destructive:
   // user_save and user_create must not deactivate around the repeated name.

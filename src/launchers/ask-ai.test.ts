@@ -770,7 +770,7 @@ test("a runtime session that never binds is refused with its own text, not left 
 // name; the safe tools and read verbs run unasked, the destructive ones are denied.
 const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
 // Destructive, and credential_issue (the Owner's /token issues any principal's bearer); registration (Q451) is allowed.
-const DESTRUCTIVE = ["record_deactivate", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
+const DESTRUCTIVE = ["record_deactivate", "record_retire", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
   "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
 const CLI = ["status", "ls", "help", "logs", "holders", "may-send", "register", "ack", "done", "unsubscribe", "group", "lock", "try-lock",
   "extend", "config", "call", "send", "reply", "publish", "schedule", "kv", "bigfile", "release", "manage", "unregister", "stop",

@@ -17,6 +17,7 @@
     {"id": "record.unsubscribe", "route": "POST /subscribe", "allow": ["channel"], "cli": "unsubscribe", "marks": {"off": true}},
     {"id": "record.reactivate", "route": "POST /manage", "allow": ["name"], "cli": "manage", "marks": {"status": "active"}},
     {"id": "record.deactivate", "route": "POST /manage", "allow": ["name"], "cli": "manage", "destructive": true, "marks": {"status": "down"}},
+    {"id": "record.retire", "route": "POST /manage", "allow": ["name"], "cli": "manage", "destructive": true, "marks": {"status": "retired"}, "faces": ["mcp"], "reason": "the Web Face Retire action follows in T-119 L2"},
     {"id": "record.transfer", "route": "POST /manage", "allow": ["name"], "cli": "manage", "destructive": true, "marks": {"owner": null}},
     {"id": "record.remove", "route": "POST /unregister", "allow": ["name"], "cli": "unregister", "destructive": true},
 
