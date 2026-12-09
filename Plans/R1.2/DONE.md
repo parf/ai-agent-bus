@@ -56,3 +56,15 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 ## Subscriptions
 
 - ✅ [SUBW1 agent-page subscriptions](TODO.md#subscriptions-section) landed 2026-12-09 (`0a6a170d`), read by W1B. The visitor sees their permitted subscriptions, and the agent authorizes adds and deletes.
+
+## Short names
+
+- ✅ SN1 fresh install, landed 2026-12-09 ([plan](short-names.md#shape)). On a node whose daemon pairs a name with its own-realm spelling, new records are bare and either spelling reaches them; the store migration stays open in [TODO](TODO.md#short-names).
+  - Launchers `4d40051a`, CLI `2a1d53a9`; pairing `0c93e1f7`, `ea622984`: an instance ending in `@something` never pairs.
+  - Runner tokens `5c0697cb`, `610a9972`: a kept token serves only the record the daemon finds for the name; files are bare, the old `@realm` file still read. Read by W2A, W1C.
+  - Runner `0d940e14`: it asks the daemon whether spellings pair, names new agents bare, keeps an unmigrated agent's spelling, and keeps the exact OriginalTo guard. Read by W1C, W1B, QA2.
+  - Web `588f1ec4`: a bare runner is listed and opened. Read by W1C.
+  - Setup and Ask AI `c642f42b`: a new runner is registered bare; an existing one keeps its spelling; a person with two user-runner records is left out of the refresh by name. Read by W1C, W1B.
+  - Acceptance and `check-deploy` `f11733a4`, `0d48dbda`: fresh-install checks call bare names; `check-deploy` defaults to the bare `#debug`. Read by W2C, W2A.
+  - Asks-only reader `f8ba8628`: a kept token is checked off the runner's lock, with the reader's context, again at each reload and after a transient failure; the pairing probe needs a valid record name. Read by W1C, W1B.
+

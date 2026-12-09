@@ -302,8 +302,8 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
 ## Short names
 
 - ⏳ SN1 Bare names everywhere on one node ([plan](short-names.md#shape))
-  - Builds: bare input in every name position; own realm never stored or shown; realm added and stripped at the node boundary; producers write bare; one store migration
-  - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>`; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
-  - Mutant: store a local name with its realm and the "no own realm in output" check fails
-  - Launchers: a new automatic session name is bare; a session bound under a realm resumes its exact name ([session names](../../docs/06-launchers.md#session-names))
+  - ✅ Fresh install, landed 2026-12-09: launchers, CLI, pairing, the runner, setup, Ask AI, the web, acceptance and `check-deploy` write and take bare names; an existing record keeps its spelling ([DONE](DONE.md#short-names))
+  - ☐ LOW Migration: one store migration renames local records and every list entry naming them; token files follow on start
+    - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>`; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
+    - Mutant: store a local name with its realm and the "no own realm in output" check fails
 

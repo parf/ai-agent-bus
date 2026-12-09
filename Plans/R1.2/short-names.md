@@ -24,6 +24,8 @@
 
 ## Until the migration
 
+The fresh-install part has landed ([DONE](DONE.md#short-names)); existing records keep the spelling they were registered under.
+
 - Registering a name under the other spelling of an existing record is refused with `412` (`already registered as …`), so `agent-bus run` or `register` with `#x` over an older `#x@<realm>` record fails.
 - `agent-bus run`, `stop` and `logs` key their local note, lock and log by the name as typed, so `run '#x@<realm>'` then `stop '#x'` finds no note.
 
