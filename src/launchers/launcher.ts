@@ -895,9 +895,6 @@ ${COPYRIGHT}`);
   }, serverExit);
 }
 
-// The channel plugin is installed per Claude home, so a fresh account (-2 to
-// -5 or a new CLAUDE_CONFIG_DIR) gets it here; without it the session starts
-// with a dead channel and every pushed message is lost.
 function trustFolder(cwd: string): void {
   try {
     const { result, file } = trustClaudeFolder(cwd, process.env);
@@ -908,6 +905,9 @@ function trustFolder(cwd: string): void {
   } catch (e) { warn(`could not mark this folder trusted: ${e}`); }
 }
 
+// The channel plugin is installed per Claude home, so a fresh account (-2 to
+// -5 or a new CLAUDE_CONFIG_DIR) gets it here; without it the session starts
+// with a dead channel and every pushed message is lost.
 function ensureClaudePlugin(binary: string[], env: NodeJS.ProcessEnv): void {
   const plugin = "agent-bus@agent-bus-local";
   const dir = join(claudeHome(), "plugins");

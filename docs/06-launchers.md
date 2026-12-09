@@ -362,7 +362,7 @@ organizations using official channel plugins must include those entries too.
 - If the cached org policy is stale, start a fresh Claude session: startup refetches `~/.claude/remote-settings.json`.
 - Confirm that it contains the allowlist; do not edit that cache.
 - Enabling Channels alone is insufficient when the private plugin is not allowlisted.
-- First-use workspace trust is separate from channel approval; trust the intended working directory before starting it unattended.
+- First-use workspace trust is separate from channel approval. `ab-claude` trusts its launch folder itself ([folder trust](#smart-launchers)), except in a fresh account with no config yet, where Claude asks once.
 
 ## Runtime isolation and recovery
 
