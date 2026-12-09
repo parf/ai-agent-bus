@@ -35,11 +35,24 @@ test("help names the image and its hash, and the image ask answers its bytes", (
     const manifest = { description: "Pictured agent.", image: "art/agent.webp", asks: ["image"] };
     const help = JSON.parse(helpAnswer(manifest, "help-json", "", [], true, "", dir));
     expect([help.image, help.image_sha256, help.asks]).toEqual(["art/agent.webp", imageLoad(dir, "art/agent.webp").sha256, ["help", "image"]]);
-    const answer = dispatchAsk("image", () => "", imageHandler(manifest, dir))!;
+    const answer = dispatchAsk("image", manifest.asks, () => "", imageHandler(manifest, dir))!;
     expect(Buffer.from(answer, "base64").equals(readFileSync(join(vectors, "lossless.webp")))).toBe(true);
-    expect(dispatchAsk("image", () => "", imageHandler({ description: "Plain." }, dir))).toBe("unsupported: image");
+    expect(dispatchAsk("image", [], () => "", imageHandler({ description: "Plain." }, dir))).toBe("unsupported: image");
     expect(helpAnswer({ description: "Plain." }, "help-json", "", [], true)).not.toContain("image");
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("a native TypeScript dispatcher answers only help and declared extras", () => {
+  for (const extras of [undefined, [], ["status"]]) {
+    const help = (ask: string) => `help callback: ${ask}`;
+    const handlers = { status: () => "ok: running", image: () => "image ran" };
+    expect(dispatchAsk(undefined, extras, help, handlers)).toBeUndefined();
+    expect(dispatchAsk("help", extras, help, handlers)).toBe("help callback: help");
+    for (const ask of ["image", "help-config", "help-secret", "help-json", "mcp"]) {
+      expect(dispatchAsk(ask, extras, help, handlers)).toBe(`unsupported: ${ask}`);
+    }
+    expect(dispatchAsk("status", extras, help, handlers)).toBe(extras?.length ? "ok: running" : "unsupported: status");
+  }
 });
 
 test("paths out of the package and links are refused", () => {

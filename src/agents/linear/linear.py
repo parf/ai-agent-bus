@@ -16,7 +16,7 @@ import queries
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'support/agents/shared' if (HERE / 'support').exists() else HERE.parent / 'shared'))
-from metadata import answer as metadata_answer, dispatch
+from metadata import ASKS, answer as metadata_answer, dispatch
 from provider_http import MAX_BYTES, arm_deadline, connect, scrub
 
 ORIGIN = urlsplit('https://api.linear.app')
@@ -621,30 +621,31 @@ def main():
     config = read_config()
     roles = {name[8:].lower() for name, value in os.environ.items() if name.startswith('AB_ROLE_') and value == '1'}
     ask = os.environ.get('AGENT_BUS_ASK')
-    if ask in ('help', 'help-config', 'help-secret', 'help-json'):
-        rendered = metadata_answer(HERE, ask, roles=roles)
+    def describe(kind):
+        rendered = metadata_answer(HERE, kind, roles=roles)
         workspace = workspace_key(config)
-        if ask == 'help':
+        if kind == 'help':
             rendered += '\nWorkspace: ' + (workspace or 'not configured')
-        elif ask == 'help-json':
-            print(wire_json(scrub({**json.loads(rendered), 'workspace': workspace}, key)))
-            return
-        print(scrub(rendered, key))
-        return
-    if ask and ask != 'status':
-        print(scrub(dispatch(HERE, ask, roles=roles), key))
-        return
-    try:
-        raw = sys.stdin.buffer.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            raise ValueError()
-        envelope = json.loads(raw) if raw else {}
-        if not isinstance(envelope, dict):
-            raise ValueError()
-    except (ValueError, RecursionError):
-        print(wire_json(invalid('Expected a bounded runner envelope.').result()))
-        return
-    print(answer(envelope, config, key, roles, status=ask == 'status'))
+        elif kind == 'help-json':
+            return wire_json(scrub({**json.loads(rendered), 'workspace': workspace}, key))
+        return scrub(rendered, key)
+
+    def run(status=False):
+        try:
+            raw = sys.stdin.buffer.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise ValueError()
+            envelope = json.loads(raw) if raw else {}
+            if not isinstance(envelope, dict):
+                raise ValueError()
+        except (ValueError, RecursionError):
+            return wire_json(invalid('Expected a bounded runner envelope.').result())
+        return answer(envelope, config, key, roles, status=status)
+
+    handlers = {kind: lambda kind=kind: describe(kind) for kind in ASKS}
+    handlers['status'] = lambda: run(status=True)
+    result = dispatch(HERE, ask, handlers=handlers, roles=roles)
+    print(run() if result is None else result)
 
 
 if __name__ == '__main__':

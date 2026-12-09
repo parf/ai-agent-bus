@@ -301,7 +301,7 @@ async function users(json: boolean, call: Extract<Call, { method: "users" }>): P
 }
 
 async function handle(e: Message): Promise<string | null> {
-  const answer = dispatchAsk(e.ask, ask => describe(mayChangeSubscriptions(e, name), ask), imageAsk);
+  const answer = dispatchAsk(e.ask, manifest.asks, ask => describe(mayChangeSubscriptions(e, name), ask), imageAsk);
   if (answer !== undefined) return answer;
   return _handle(e);
 }

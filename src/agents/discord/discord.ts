@@ -25,7 +25,7 @@ process.on('SIGHUP',()=>{api.reload();void gateway.reload();});
 await gateway.start();
 await bus.serve(async e=>{
   const help=(ask:any)=>helpAnswer(manifest,ask,envDist,[...e.roles],false,name,dir);
-  const ask=dispatchAsk(e.ask,help,{...imageHandler(manifest,dir),status:()=>`Discord gateway ${gateway.armed?'connected or reconnecting':'stopped'}`});
+  const ask=dispatchAsk(e.ask,manifest.asks,help,{...imageHandler(manifest,dir),status:()=>`Discord gateway ${gateway.armed?'connected or reconnecting':'stopped'}`});
   if(ask!==undefined)return ask;
   if(e.body.trim()==='help')return help('help');
   const at=typeof e.deadline==='string'?Date.parse(e.deadline):NaN;

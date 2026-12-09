@@ -46,7 +46,7 @@ const helpFor = (e: Message) => describe(name, mayChangeSubscriptions(e, name));
 
 function answerAsk(e: Message, status: () => string): string | undefined {
   const staff = mayChangeSubscriptions(e, name);
-  return dispatchAsk(e.ask, ask => describe(name, staff, ask), {
+  return dispatchAsk(e.ask, manifest.asks, ask => describe(name, staff, ask), {
     ...imageAsk, status, mcp: () => describeMCP(staff),
   });
 }

@@ -121,10 +121,13 @@ def dispatch(directory, ask, *, handlers=None, **options):
     """Ask first. None alone means ordinary input; unsupported is a normal reply."""
     if not ask:
         return None
+    manifest = json.loads((Path(directory) / 'agent.json').read_text())
+    if ask != 'help' and ask not in manifest.get('asks', []):
+        return 'unsupported: ' + ask
     if handlers and ask in handlers:
         return handlers[ask]()
     if ask == 'image':
-        name = json.loads((Path(directory) / 'agent.json').read_text()).get('image')
+        name = manifest.get('image')
         if name:
             return image_answer(directory, name)
     if ask in ASKS:

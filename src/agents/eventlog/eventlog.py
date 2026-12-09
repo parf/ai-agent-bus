@@ -197,10 +197,10 @@ class Agent:
     def _handle(self,message,end):
         try:
             roles = direct_roles(message,self.bus.name)
-            if message.ask=='status':
+            def status():
                 self._allow(roles,{'read','write'})
                 return 'eventlog: '+str(len(self.rings.list()['logs']))+' active logs'
-            answer = dispatch(HERE,message.ask,roles=roles)
+            answer = dispatch(HERE,message.ask,handlers={'status':status},roles=roles)
             if answer is not None: return answer
             call = parse(message.body);method = call.pop('method')
             if method=='help':return metadata_answer(HERE,roles=roles,as_json=message.body.lstrip().startswith('{'))
@@ -252,8 +252,7 @@ def run():
     # Offline metadata is authored data, not permission to read the instance.
     ask = os.environ.get('AGENT_BUS_ASK')
     if ask:
-        if ask=='status':print(error('forbidden'));return 0
-        print(dispatch(HERE,ask,roles=set()))
+        print(dispatch(HERE,ask,handlers={'status':lambda: error('forbidden')},roles=set()))
         return 0
     stopping = False
     def stop(*_):

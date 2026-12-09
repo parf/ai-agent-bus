@@ -1,4 +1,5 @@
 {
+  "asks": ["help-config", "help-secret", "help-json", "mcp"],
   "description": "Get Amazon Bedrock model answers without giving callers the AWS keys. Ask a question, or list the region's text models. Send ask with a prompt.",
   "version": "1.0.1",
   "released": "2026-12-09",

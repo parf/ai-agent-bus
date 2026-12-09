@@ -23,7 +23,7 @@ func TestImageCheckedAtPackageLoad(t *testing.T) {
 	}
 	home := t.TempDir()
 	agents := filepath.Join(home, "agent.d")
-	writeFile(t, filepath.Join(agents, "pictured", "agent.json"), `{"command":"true","description":"Has a picture.","image":"agent.avif"}`)
+	writeFile(t, filepath.Join(agents, "pictured", "agent.json"), `{"command":"true","description":"Has a picture.","image":"agent.avif","asks":["image"]}`)
 	writeFile(t, filepath.Join(agents, "pictured", "agent.avif"), read("a.avif"))
 	writeFile(t, filepath.Join(agents, "wide", "agent.json"), `{"command":"true","description":"Has a wide picture.","image":"agent.png"}`)
 	writeFile(t, filepath.Join(agents, "wide", "agent.png"), read("wide.png"))

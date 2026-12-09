@@ -7,6 +7,7 @@ import { sessionImages } from "./session-images.ts";
 export async function answerSessionAsk(bus: Bus, e: Envelope, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   if (!e.ask || e.receipt || e.to !== bus.name) return false;
   let help = "", runtime = "unknown";
+  const extras = ["help-config", "help-secret", "help-json", "mcp"];
   if (e.ask === "help" || e.ask === "help-json" || e.ask === "image") {
     const record = await bus.get(`/lookup?name=${encodeURIComponent(bus.name)}`, AbortSignal.timeout(250)).catch(() => null) as Record_ | null;
     const tags = record?.tags ?? [];
@@ -14,7 +15,6 @@ export async function answerSessionAsk(bus: Bus, e: Envelope, env: NodeJS.Proces
     const cwd = env.AGENT_BUS_CWD || process.cwd();
     const purpose = record?.descr ?? env.AGENT_BUS_DESCR ?? "";
     const description = ["AI CLI session; talk to it in plain text", purpose].filter(Boolean).join("\n");
-    const extras = ["help-config", "help-secret", "help-json", "mcp"];
     if (Object.hasOwn(sessionImages, runtime)) extras.push("image");
     help = e.ask === "help-json"
       ? JSON.stringify({ description, version, tags, runtime, cwd, body_formats: ["text"], methods: {}, config: {}, secrets: [], asks: ["help", ...extras] })
@@ -22,7 +22,7 @@ export async function answerSessionAsk(bus: Bus, e: Envelope, env: NodeJS.Proces
   }
   // The runtime's picture (Plans/R1.2/agent-images.md#how-the-web-gets-it); an unknown runtime has none.
   const image: Record<string, () => string> = Object.hasOwn(sessionImages, runtime) ? { image: () => sessionImages[runtime]! } : {};
-  const body = dispatchAsk(e.ask, () => help, { "help-config": () => "none", "help-secret": () => "none", ...image })!;
+  const body = dispatchAsk(e.ask, extras, () => help, { "help-config": () => "none", "help-secret": () => "none", ...image })!;
   const target = e.reply_to ?? { name: e.from, topic: e.topic, tag: e.tag };
   await bus.send({ to: target.name, topic: target.topic, tag: target.tag, re: e.message_id, body });
   return true;

@@ -65,6 +65,18 @@ class Package(unittest.TestCase):
         self.assertNotIn('image', metadata.answer(self.dir, 'help-json', roles=[]))
         self.assertEqual(metadata.dispatch(self.dir, 'image'), 'unsupported: image')
 
+    def test_native_dispatch_answers_only_help_and_declared_extras(self):
+        for fields in ({}, {'asks': []}, {'asks': ['status']}):
+            with self.subTest(fields=fields):
+                (self.dir / 'agent.json').write_text(json.dumps({'description': 'Fixture.', **fields}))
+                handlers = {'status':lambda: 'ok: running', 'image':lambda: 'image ran'}
+                self.assertIsNone(metadata.dispatch(self.dir, None, handlers=handlers))
+                self.assertIn('Fixture.', metadata.dispatch(self.dir, 'help', handlers=handlers))
+                for ask in ('image', 'help-config', 'help-secret', 'help-json', 'mcp'):
+                    self.assertEqual(metadata.dispatch(self.dir, ask, handlers=handlers), 'unsupported: '+ask)
+                self.assertEqual(metadata.dispatch(self.dir, 'status', handlers=handlers),
+                                 'ok: running' if fields.get('asks') else 'unsupported: status')
+
     def test_refusals(self):
         os.symlink(self.outside / 'a.png', self.dir / 'link.png')
         os.symlink(self.outside, self.dir / 'linked')

@@ -127,7 +127,24 @@ func (r *runner) answerReaderless(name string, as *client, e protocol.Envelope) 
 	handlers := map[string]agentmeta.AskHandler{}
 	manifest := agentmeta.Manifest(in.Agent)
 	if manifest.Check() == nil {
-		handlers = manifest.AskHandlers(r.codeDir(in), e.Roles, name)
+		dir := r.codeDir(in)
+		handlers = manifest.AskHandlers(dir, e.Roles, name)
+		if manifest.Help == "native" {
+			// The manifest describes the package. Only the process knows
+			// which methods its active Configuration and scope expose.
+			fallback := manifest
+			fallback.Methods, fallback.Asks = nil, nil
+			fallback.Image = ""
+			if handlers[protocol.AskImage] != nil {
+				fallback.Asks = append(fallback.Asks, protocol.AskImage)
+			}
+			if manifest.AnswersAsk(protocol.AskStatus) {
+				fallback.Asks = append(fallback.Asks, protocol.AskStatus)
+			}
+			handlers[protocol.AskHelp] = func() (string, error) {
+				return fallback.Answer(dir, protocol.AskHelp, e.Roles, false, name)
+			}
+		}
 	}
 	failed := in.Refused != "" || in.Unconfigured
 	r.mu.Unlock()

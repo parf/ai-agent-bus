@@ -59,6 +59,23 @@ func TestReaderlessEntryAnswersAsksAndLeavesOrdinaryMessagesQueued(t *testing.T)
 	}
 }
 
+func TestReaderlessNativeHelpOnlyRendersPackageDescription(t *testing.T) {
+	r, b, script := configurationFixture(t, "itself", "printf 'missing settings' >&2\nexit 78\n")
+	writeFile(t, filepath.Join(filepath.Dir(script), "agent.json"), string(mustJSON(map[string]any{
+		"command": "/bin/sh " + script, "serves": "itself", "processes": 1,
+		"description": "Native fixture description", "help": "native", "asks": []string{},
+		"methods": map[string]any{"scoped": map[string]string{"help": "runtime-scoped-method"}},
+	})))
+	r.reload()
+	awaitConfigurationState(t, r, "unconfigured")
+	if got := askAnswer(t, b, protocol.AskHelp); !strings.Contains(got, "Native fixture description") || strings.Contains(got, "runtime-scoped-method") {
+		t.Fatalf("readerless native help = %q; want the description and no runtime-scoped methods", got)
+	}
+	if got := askAnswer(t, b, protocol.AskHelpJSON); got != "unsupported: help-json" {
+		t.Fatalf("readerless native help-only answered an extra ask: %q", got)
+	}
+}
+
 // A package whose manifest cannot be read has no declared capabilities.
 func TestReaderlessEntryWithABadManifestRefusesAsks(t *testing.T) {
 	r, b, script := configurationFixture(t, "itself", "exit 0\n")

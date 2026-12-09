@@ -576,7 +576,7 @@ class DBSync:
 def run():
     ask=os.environ.get('AGENT_BUS_ASK')
     if ask:
-        print(error('forbidden') if ask=='status' else dispatch(HERE,ask,roles=set()));return 0
+        print(dispatch(HERE,ask,roles=set()));return 0
     stop=threading.Event()
     signal.signal(signal.SIGTERM,lambda *_:stop.set());signal.signal(signal.SIGINT,lambda *_:stop.set())
     work=os.environ.get('AGENT_BUS_WORK') or os.getcwd()
