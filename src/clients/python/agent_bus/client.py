@@ -57,7 +57,6 @@ class Serving:
     on_reply: object = None
 
 
-
 class Bus:
     def __init__(self, name=None, *, addr=None, token=None, timeout=30, fingerprint=None):
         self.timeout = seconds(timeout, positive=True)
@@ -118,8 +117,12 @@ class Bus:
             raise BusTimeout("identity check timed out")
         try:
             rec = self._transport.request("GET", "/lookup?" + urlencode({"name": expected}), timeout=left)
-        except Refusal:
-            return False
+        except Refusal as e:
+            # Malformed, forbidden, or absent or invisible: not this caller's
+            # record. Any other refusal is the daemon's failure, raised as is.
+            if e.status in (400, 403, 404):
+                return False
+            raise
         return isinstance(rec, dict) and rec.get("name") == you
 
     def _request(self, method, path, body=None, *, query=None, timeout=None, raw=False,

@@ -620,6 +620,35 @@ class LiveClient(unittest.TestCase):
 
 
 class TransportChecks(unittest.TestCase):
+    def test_sn1_lookup_refusal_is_a_mismatch_and_a_daemon_failure_is_not(self):
+        for code, mismatch in [(404, True), (403, True), (500, False), (503, False)]:
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *_): pass
+                def do_GET(self):
+                    status, body = 200, b'{"you":"#w@x","realm":"x"}'
+                    if self.path == '/identity':
+                        body = b'{"protocol":1,"protocol_min":1}'
+                    elif self.path.startswith('/lookup?'):
+                        status, body = code, b'{"error":"cause"}'
+                    self.send_response(status); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            bus = Bus("#w", addr='http://127.0.0.1:' + str(server.server_port), token='fixture', timeout=2)
+            try:
+                with self.subTest(code=code):
+                    try:
+                        bus.status()
+                        caught = None
+                    except Exception as e:
+                        caught = e
+                    self.assertEqual(isinstance(caught, IdentityMismatch), mismatch, f"lookup {code}: {caught!r}")
+                    if not mismatch:
+                        self.assertIsInstance(caught, Refusal)
+                        self.assertEqual(caught.status, code)
+            finally:
+                bus.close(); server.shutdown(); server.server_close(); thread.join(2)
+
     def test_streamed_response_has_absolute_deadline(self):
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_): pass

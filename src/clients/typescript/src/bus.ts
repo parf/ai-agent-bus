@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { Transport, BusError, type BinaryOptions, type Operation, budget, remaining, duration, noWait, discoverSocket, IdentityMismatch, UnexpectedAnswer, BusTimeout, BusClosed, ReaderInUse, DrainTimeout, abortError } from './transport.js';
 import { Message, bindings, type Envelope } from './message.js';
 import { RecordHandle, type Schedule } from './record.js';
+/** Lookup answers that say a name is not the caller's record: malformed,
+ *  forbidden, or absent or invisible. Any other failure is the daemon's and is thrown. */
+const NOT_THIS_RECORD = new Set([400, 403, 404]);
+
 export interface ConnectOptions { addr?: string | null; token?: string; expectName?: string; timeout?: number; fingerprint?: string }
 export interface SendOptions extends Operation { topic?: string; tag?: string; ttl?: string | number; wait?: string | number; reply_to?: { name?: string; topic?: string; tag?: string }; ask?: 'help' | 'help-config' | 'help-secret' | 'help-json' | 'image' | 'mcp' | 'status' }
 export type SendResult = { message_id: string; readers?: number };
@@ -68,7 +72,7 @@ export class Bus {
     try {
       const rec = await this.transport.request('GET',`/lookup?name=${encodeURIComponent(expected)}`,undefined,{ timeout: remaining(deadline) });
       return typeof rec?.name === 'string' && rec.name === you;
-    } catch (e) { if (e instanceof BusError) return false; throw e; }
+    } catch (e) { if (e instanceof BusError && !(e instanceof UnexpectedAnswer) && NOT_THIS_RECORD.has(e.status)) return false; throw e; }
   }
   private async bounded<T>(promise: Promise<T>, deadline: number, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted(); const left = remaining(deadline);

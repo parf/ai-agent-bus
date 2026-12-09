@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {Bus} from '../src/bus.js';
 import {KVNotFound} from '../src/record.js';
-import {BusError} from '../src/transport.js';
+import {BusError,IdentityMismatch} from '../src/transport.js';
 async function fixture(identity:unknown,run:(b:Bus,calls:string[])=>Promise<void>,refusal?:[number,string|undefined]) {
  const calls:string[]=[];
  const server=createServer((req,res)=>{calls.push(req.url!);let answer:unknown={you:'owner@test'};
@@ -76,4 +76,19 @@ test('shared refusal vectors',async()=>{
    expect([refusal.status,refusal.kind??'',refusal.message],row.id).toEqual([row.expect.status,row.expect.kind,row.expect.message]);
   },row.daemon);
  }}finally{console.warn=original;}
+});
+test('SN1 a lookup refusal of the expected name is a mismatch; a daemon failure is not',async()=>{
+ for(const [code,mismatch] of [[404,true],[403,true],[500,false],[503,false]] as const){
+  const server=createServer((req,res)=>{let answer:unknown={you:'#w@x',realm:'x'};
+   if(req.url==='/identity')answer={protocol:1,protocol_min:1};
+   if(req.url?.startsWith('/lookup?')){res.statusCode=code;answer={error:'cause'};}
+   res.end(JSON.stringify(answer));});
+  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+  const b=Bus.connect({addr:`http://127.0.0.1:${(server.address() as any).port}`,token:'fixture',expectName:'#w',timeout:2000});
+  try{
+   const e=await b.status().then(()=>undefined,(e:unknown)=>e);
+   expect(e instanceof IdentityMismatch,`lookup ${code}`).toBe(mismatch);
+   if(!mismatch)expect((e as BusError).status,`lookup ${code}`).toBe(code);
+  }finally{await b.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+ }
 });
