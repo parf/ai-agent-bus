@@ -83,6 +83,9 @@ route("GET", "/runner-agent-state", run.agentState);
 route("POST", "/runner-file", run.postFile);
 route("POST", "/runner-instance", run.postInstance);
 route("GET", "/runner-instance-delete", run.instanceDelete);
+route("POST", "/runner-install", run.postInstall);
+route("POST", "/runner-remove", run.postRemove);
+route("GET", "/runner-remove", run.removePage);
 
 import { styleguide } from "./styleguide.tsx";
 route("GET", "/_styleguide", styleguide, false);

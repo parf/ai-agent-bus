@@ -47,7 +47,8 @@
 
     {"id": "runner.status", "verb": "status"},
     {"id": "runner.reload", "verb": "reload"},
-    {"id": "runner.install", "verb": "install", "faces": ["mcp"], "reason": "MCP-only: no Web Face form (#ab-dir, 2026-12-03)"},
+    {"id": "runner.install", "verb": "install"},
+    {"id": "runner.remove", "verb": "remove", "destructive": true, "faces": ["web"], "reason": "removing a package behind a typed confirmation in the person's own browser (RW16); not offered to an AI"},
     {"id": "agent.start", "verb": "start"},
     {"id": "agent.restart", "verb": "restart"},
     {"id": "agent.enable", "verb": "enable"},
@@ -114,8 +115,6 @@
      "cli": ["cli"]},
     {"reason": "a script agent this CLI runs on its own host: run, stop and read its output there",
      "cli": ["run", "stop", "logs"]},
-    {"reason": "removing an installed package: in neither the Web Face nor the starting scope",
-     "verbs": ["remove"]},
     {"reason": "the runner's encrypted backup to its owner's keys, taken on the host",
      "verbs": ["backup"]},
     {"reason": "a runner's self-description, which every agent answers: the MCP face's ask tools",

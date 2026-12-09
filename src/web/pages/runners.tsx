@@ -21,7 +21,7 @@ export { isRunner } from "../agent-call.ts";
 import { isRunner, runnerRealm } from "../agent-call.ts";
 
 /** How long each call waits for the runner, in ms; tests shorten them. */
-export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 30_000, file: 10_000 };
+export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 30_000, file: 10_000, install: 120_000 };
 
 /** The calls that take one agent (docs/runner/operations.md#controlling-one-agent). */
 const CONTROLS = ["start", "stop", "restart", "enable", "disable"];
@@ -34,6 +34,8 @@ type AgentRow = {
   // Protection and lifecycle fields are absent when unknown.
   serves?: "runner" | "itself"; sandbox?: "on" | "off"; limits?: { memory_bytes?: number; processes?: number; disk_bytes?: number };
   started_at?: string; last_exit?: Exit;
+  // Where its code is: inside the status's agent_dir only for a writable package.
+  agent_dir?: string;
   // Its agents.json key names its files and controls.
   key: string;
 };
@@ -81,7 +83,7 @@ function observedQueue(r: Rec | undefined): number | undefined {
 const exitText = (e: Exit) => `${e.code < 0 ? "killed by a signal" : `exit ${e.code}`}${e.at ? `, ${relative(e.at)}` : ""}`;
 
 /** What one call to a runner observed: its parsed answer, or why there is none. */
-type Observed = { answer: Answer; at: Date } | { problem: string; uncertain?: boolean };
+type Observed = { answer: Answer; at: Date; said?: string } | { problem: string; uncertain?: boolean };
 
 async function observe(ctx: Ctx, name: string, verb: string, waitMs: number): Promise<Observed> {
   let r: CallResult;
@@ -95,9 +97,12 @@ async function observe(ctx: Ctx, name: string, verb: string, waitMs: number): Pr
   if (r.kind === "timeout") return { problem: `No answer within ${waitMs / 1000} s. The runner may be stopped or busy; nothing here says its agents are gone.`, uncertain: true };
   if (r.kind === "done") return { problem: "The runner finished and sent no answer.", uncertain: true };
   if (r.kind === "lost") return { problem: `The call was sent, and waiting for its answer failed: ${r.why}.`, uncertain: true };
+  // A status may be followed by a line of its own: remove says what it kept.
+  const nl = r.body.indexOf("\n");
+  const said = nl < 0 ? undefined : r.body.slice(nl + 1).trim() || undefined;
   try {
-    const a = JSON.parse(r.body) as Answer;
-    if (currentRunnerAnswer(a)) return { answer: a, at: new Date() };
+    const a = JSON.parse(nl < 0 ? r.body : r.body.slice(0, nl)) as Answer;
+    if (currentRunnerAnswer(a)) return { answer: a, at: new Date(), said };
     return { problem: "The runner returned an unsupported status response; each agent needs key, name, state and enabled fields." };
   } catch {}
   // A runner's refusal of a verb is a text answer, shown as it said it.
@@ -444,6 +449,42 @@ async function readLogs(ctx: Ctx, runner: string, key: string): Promise<Logs> {
   return { problem: `The runner answered: ${r.body.slice(0, 500)}` };
 }
 
+/** A package's name, as `install` and `remove` take it: one directory. */
+const PACKAGE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+/** A pinned commit: the full id, never a branch, tag or short one. */
+const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Why a repository address is not sent, or nothing. The address itself is
+ *  never repeated: it may carry a credential the visitor pasted by mistake. */
+function repositoryProblem(url: string): string | undefined {
+  let u: URL;
+  if (/\s/.test(url)) return "The repository address has a space in it.";
+  try { u = new URL(url); } catch { return "The repository is not an address: give an https:// or ssh:// one."; }
+  if (u.protocol !== "https:" && u.protocol !== "ssh:") return "The repository must be an https:// or ssh:// address.";
+  if (u.username || u.password) return "The repository address may carry no user name or password; it was not sent and is not shown again.";
+  if (u.search || u.hash) return "The repository address may carry no query or fragment.";
+  return undefined;
+}
+
+/** Install a package, or with `agent` update that one: from its bundled copy,
+ *  or from a repository at a pinned commit, which needs the name typed again. */
+function packageForm(rec: Rec, agent?: string) {
+  return <form method="post" action="/runner-install" class="runner-install" data-install={agent ? "update" : "new"}>
+    <input type="hidden" name="name" value={rec.name} />
+    {agent ? <><input type="hidden" name="agent" value={agent} /><input type="hidden" name="replace" value="1" /></>
+      : <label>Package <input type="text" name="agent" required autocomplete="off" spellcheck="false" /></label>}
+    <label>Repository <input type="text" name="url" autocomplete="off" spellcheck="false" placeholder="empty: the bundled package" /></label>
+    <label>Commit <input type="text" name="commit" autocomplete="off" spellcheck="false" placeholder="the full 40- or 64-hex id" /></label>
+    <label>From a repository, type {agent ? <code>{agent}</code> : "the package name"} again <input type="text" name="confirm" autocomplete="off" spellcheck="false" /></label>
+    <Button icon="file-down">{agent ? "Update" : "Install"}</Button>
+    <p class="muted small">{agent
+      ? "Update replaces the package as a whole tree, from its bundled copy or from a repository at a pinned commit; the host's settings stay."
+      : "Install copies a bundled package, or fetches one from a repository at a pinned commit, checks it and serves it."}{" "}
+      Code from a repository runs on this host as the runner's account.{" "}
+      <DocumentationLink label="Installing an agent" target="runner/operations.md#installing-changing-and-removing-an-agent" /></p>
+  </form>;
+}
+
 /** Which of an agent's settings wins, and when a change reaches it. The order
  *  is docs/runner/configuration.md's (§ technical details), which the test
  *  reads; this only names the files for this agent. */
@@ -502,7 +543,9 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   // The danger zone: closed, its summary naming what it holds; opened, its
   // buttons run on to the right of it, each saying on hover what it does.
   const stop = !!row && row.state !== "stopped" && row.state !== "disabled", disable = !!row?.enabled;
-  const names = [stop ? "Stop" : "", disable ? "Disable" : "", instance ? "Delete" : ""].filter(Boolean);
+  // remove takes a writable package only: one whose code is in the runner's own agent_dir.
+  const writable = !instance && !!row?.agent_dir && !!answer?.agent_dir && row.agent_dir.startsWith(answer.agent_dir.replace(/\/$/, "") + "/");
+  const names = [stop ? "Stop" : "", disable ? "Disable" : "", instance ? "Delete" : "", writable ? "Remove" : ""].filter(Boolean);
   const dangerOpen = ctx.q("danger") === "open" || (ctx.method === "POST" && ["stop", "disable", "delete"].includes(ctx.f("verb")));
   const danger = key && (names.length || dangerOpen) ? <details class="danger-inline" data-danger-zone open={dangerOpen}>
     <summary><Icon name="flame" /> Danger zone{names.length ? ` (${names.join(", ")})` : ""}</summary>
@@ -512,6 +555,8 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
       {control(<Button name="verb" value="disable" tone="danger" icon="power-off">Disable</Button>, true)}</span> : null}
     {instance ? <span class="danger-action" data-danger="delete" title="Its entry, env and override go; its work, kept token and record stay. The next page asks for the key again.">
       <a class="btn btn-danger" href={`/runner-instance-delete?name=${encodeURIComponent(rec.name)}&key=${encodeURIComponent(key)}`} data-delete><Icon name="trash" />Delete instance…</a></span> : null}
+    {writable ? <span class="danger-action" data-danger="remove" title="Its code, inventory entries, env and overrides go; its work data, tokens and bus records stay. The next page asks for the name again.">
+      <a class="btn btn-danger" href={`/runner-remove?name=${encodeURIComponent(rec.name)}&key=${encodeURIComponent(key)}`} data-remove><Icon name="trash" />Remove package…</a></span> : null}
     {!names.length ? <span class="muted">No dangerous actions are available in this state.</span> : null}
   </details> : null;
   // Headed as the agent's own Edit page is: its kind, its name, its Owner.
@@ -558,6 +603,8 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
         : "empty" in logs ? <Muted>{logs.empty}</Muted>
         : <p class="warn" data-logs-problem>{logs.problem}</p>}
     </Card> : null}
+    {!key ? <Card title="Install a package" icon="boxes">{packageForm(rec)}</Card>
+      : !instance && row ? <Card title="Package" icon="boxes">{packageForm(rec, key)}</Card> : null}
     {key ? <Card title="The author's files" icon="file">
       {author.map(f => { const r = of(f); const gone = !("problem" in r) && !r.exists;
         return <div class="runner-file" data-file={f}>
@@ -665,4 +712,66 @@ async function instanceDelete(ctx: Ctx): Promise<Response> {
   return confirmDelete(ctx, rec, key);
 }
 
-export const handlers = { runners: runnersPage, runner, postReload, postControl, settings, postFile, postInstance, instanceDelete, agentState };
+/** Install or update a package. The face asks first that the visitor manages
+ *  the runner; the runner decides again. A repository is sent only with its
+ *  name typed again, and its address is never repeated back. */
+async function postInstall(ctx: Ctx): Promise<Response> {
+  const rec = await runnerFor(ctx);
+  const agent = ctx.f("agent").trim(), replace = ctx.f("replace") === "1";
+  const url = ctx.f("url").trim(), commit = ctx.f("commit").trim();
+  if (!PACKAGE.test(agent)) throw new LocalProblem(400, "a package is one name: letters, digits, dot, dash and underscore");
+  if (!rec.can_manage) throw new LocalProblem(403, "only the runner's Owner and Maintainers install packages");
+  const back = replace ? agent : "";
+  let args = `${replace ? "--replace " : ""}${agent}`;
+  if (url || commit) {
+    const why = url ? repositoryProblem(url) ?? (COMMIT.test(commit) ? undefined : "The commit must be the full 40- or 64-hex id: no branch, tag or short one.") : "A commit needs its repository.";
+    if (why) return settingsPage(ctx, rec, back, { warning: `Nothing was installed. ${why}` });
+    if (ctx.f("confirm").trim() !== agent) return settingsPage(ctx, rec, back, { warning: `Type ${agent} again to install code from a repository; nothing was installed.` });
+    args += ` git ${url} ${commit}`;
+  }
+  const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.install", args), `${replace ? "Updating" : "Installing"} ${agent}`, waits.install);
+  return settingsPage(ctx, rec, back, note, undefined, back && "answer" in o ? o : undefined);
+}
+
+/** Remove a writable package, with its name typed again. */
+async function postRemove(ctx: Ctx): Promise<Response> {
+  const rec = await runnerFor(ctx);
+  const agent = keyOf(ctx);
+  if (!PACKAGE.test(agent)) throw new LocalProblem(400, "only a package, <agent>, is removed");
+  if (!rec.can_manage) throw new LocalProblem(403, "only the runner's Owner and Maintainers remove packages");
+  if (ctx.f("confirm").trim() !== agent) return confirmRemove(ctx, rec, agent, `Type ${agent} to remove it; nothing was removed.`);
+  const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.remove", agent), `Removing ${agent}`, waits.control);
+  if (!("answer" in o)) return confirmRemove(ctx, rec, agent, note.warning);
+  return settingsPage(ctx, rec, "", { done: `Removed ${agent}${o.said ? `: ${o.said}` : "."}` });
+}
+
+/** What removing a package takes and leaves, and its name typed again to do it. */
+async function confirmRemove(ctx: Ctx, rec: Rec, agent: string, warning?: string): Promise<Response> {
+  const st = await ctx.status();
+  const body = <>
+    <PageHead icon={<Icon name="trash" />} title={<>Remove <code>{agent}</code></>} back={{ href: settingsHref(rec.name, agent) + "&danger=open", label: agent }} sub={<>On <code>{rec.name}</code></>} />
+    {warning ? <p class="warn" role="alert" data-runner-warning>{warning}</p> : null}
+    <Card title="What goes" icon="trash">
+      <ul data-goes><li>its package, the code in the runner's agent directory</li><li>its entries in <code>runner/agents.json</code>, its instances' included</li><li>its env files, with the secrets in them, and its overrides</li></ul>
+      <p>The runner stops serving it. This cannot be undone here: the env is not kept anywhere else.</p>
+    </Card>
+    <Card title="What stays" icon="shield">
+      <ul data-stays><li>its work data</li><li>its kept tokens</li><li>its records on the bus, with their inboxes, secrets and configuration</li></ul>
+    </Card>
+    <form method="post" action="/runner-remove">
+      <input type="hidden" name="name" value={rec.name} /><input type="hidden" name="key" value={agent} /><input type="hidden" name={DANGER_FIELD} value="1" />
+      <label>Type <code>{agent}</code> to confirm: <input type="text" name="confirm" value={ctx.f("confirm")} autocomplete="off" required /></label>
+      <Button tone="danger" icon="trash">Remove package</Button>
+    </form>
+  </>;
+  return respond(ctx, { title: `Remove ${agent}`, section: "runners", signedIn: true, you: st.you }, body);
+}
+
+async function removePage(ctx: Ctx): Promise<Response> {
+  const rec = await runnerFor(ctx);
+  const agent = keyOf(ctx);
+  if (!PACKAGE.test(agent)) throw new LocalProblem(400, "only a package, <agent>, is removed");
+  return confirmRemove(ctx, rec, agent);
+}
+
+export const handlers = { runners: runnersPage, runner, postReload, postControl, settings, postFile, postInstance, instanceDelete, agentState, postInstall, postRemove, removePage };

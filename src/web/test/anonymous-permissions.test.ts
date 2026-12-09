@@ -18,13 +18,13 @@ const privateGets = [
   "/record-deactivate", "/record-danger", "/users", "/users/new", "/user", "/user/edit",
   "/user-danger", "/user-deactivate", "/credential-remove", "/groups", "/groups/new", "/group",
   "/group/edit", "/locks", "/kv", "/kv/record", "/kv/value", "/crons", "/ats", "/schedule",
-  "/account", "/palette.json", "/logs", "/runners", "/runner", "/runner-settings", "/runner-agent-state", "/runner-instance-delete",
+  "/account", "/palette.json", "/logs", "/runners", "/runner", "/runner-settings", "/runner-agent-state", "/runner-instance-delete", "/runner-remove",
 ];
 const privatePosts = [
   "/ask-ai", "/agent-subscription", "/record", "/record-confirm", "/user", "/groups", "/release-lock",
   "/kv-set", "/kv-inc", "/kv-delete", "/bigfile-delete", "/schedule-add", "/schedule-edit",
   "/schedule-switch", "/schedule-run", "/schedule-delete", "/runner-reload", "/runner-control",
-  "/runner-file", "/runner-instance",
+  "/runner-file", "/runner-instance", "/runner-install", "/runner-remove",
 ];
 const publicRoutes = [
   { method: "GET", path: "/", status: 200, reason: "the sign-in landing page" },

@@ -56,13 +56,14 @@ async function fakeRunner(name: string, token: string, delay = 0) {
       : verb === "logs" ? (file === "secretive" ? `error: unavailable: ${file} fetches its own Secret, so its stderr can't be masked`
         : JSON.stringify({ agent: file, stderr: file === "hello" ? "started <b>bold</b>\nAPI_KEY=***\n" : file === "looks" ? "error: written by the agent\n" : "" }))
       : verb === "write" && String(e.body).includes("bad") ? `error: ${file}: line 1: not KEY=value`
-      : e.body === "status" || e.body === "reload" || ["start", "stop", "restart", "enable", "disable", "write", "create", "delete"].includes(verb)
+      : verb === "install" && String(e.body).includes("refused") ? "error: fixture refuses this install"
+      : e.body === "status" || e.body === "reload" || ["start", "stop", "restart", "enable", "disable", "write", "create", "delete", "install", "remove"].includes(verb)
       ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [
-          { name: "#hello@test", key: "hello", enabled: true, state: "idle", processes: { running: 0, min: 0, max: 1 }, serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64, disk_bytes: 1 << 30 } },
-          { name: "#secretive@test", key: "secretive", enabled: true, state: "unconfigured", reason: "exited 78: SLACK_BOT_TOKEN is not set", serves: "itself", sandbox: "off", last_exit: { code: 78, at: new Date().toISOString(), reason: "slack: SLACK_BOT_TOKEN is not set" } },
+          { name: "#hello@test", key: "hello", agent_dir: "/var/lib/agent-bus/agent.d/hello", enabled: true, state: "idle", processes: { running: 0, min: 0, max: 1 }, serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64, disk_bytes: 1 << 30 } },
+          { name: "#secretive@test", key: "secretive", agent_dir: "/usr/share/agent-bus/agents/slack", enabled: true, state: "unconfigured", reason: "exited 78: SLACK_BOT_TOKEN is not set", serves: "itself", sandbox: "off", last_exit: { code: 78, at: new Date().toISOString(), reason: "slack: SLACK_BOT_TOKEN is not set" } },
           // A current row may have no observed protection or lifecycle yet.
           { name: "#plain@test", key: "plain", enabled: true, state: "idle" },
-        ], started_at: new Date(Date.now() - 7200_000).toISOString(), agent_dir: "/var/lib/agent-bus/agent.d", runner_dir: "/var/lib/agent-bus/runner/runner" })
+        ], started_at: new Date(Date.now() - 7200_000).toISOString(), agent_dir: "/var/lib/agent-bus/agent.d", runner_dir: "/var/lib/agent-bus/runner/runner" }) + (verb === "remove" ? "\nkept work data, tokens and bus records" : "")
       : `unknown command ${e.body}; use status or reload`;
     await api("/send", { to: e.from, topic: e.topic, tag: e.tag, body: answer, re: e.id }, token);
   }
@@ -646,7 +647,7 @@ test("the runner's page only informs and alerts; each agent's Manage, last in it
   expect(m).toMatch(/<section class="card  " id="control"><div class="card-body">/); // no heading: the page title names the agent
   const zone = m.indexOf('<details class="danger-inline" data-danger-zone><summary>');
   expect(zone).toBeGreaterThan(0); // one closed expand
-  expect(m).toMatch(/data-danger-zone><summary>[^]{0,600}?<\/(?:svg|span|i)> Danger zone \(Stop, Disable\)<\/summary>/); // naming what it holds
+  expect(m).toMatch(/data-danger-zone><summary>[^]{0,600}?<\/(?:svg|span|i)> Danger zone \(Stop, Disable, Remove\)<\/summary>/); // naming what it holds
   const before = m.slice(0, zone), after = m.slice(zone);
   expect(before).toMatch(/<span data-control><form method="post" action="\/runner-control" class="inline-form">.*?<input type="hidden" name="agent" value="hello">.*?value="restart"/);
   for (const v of ["stop", "disable"]) {
@@ -987,4 +988,71 @@ test("SN1 a bare-named runner is listed and opened, its host and agents this nod
   const settings = await (await req(`/runner-settings?name=${encodeURIComponent(E)}&key=nobody`, s)).text();
   expect(settings).toContain('<code class="name">#nobody</code>');
   expect(settings).not.toContain("#nobody@");
+});
+
+// RW16: packages installed, updated and removed from the web. The face asks
+// first that the visitor manages the runner; the runner decides again.
+const COMMIT40 = "0123456789abcdef0123456789abcdef01234567";
+const sentTo = (verb: string) => asked.filter(a => a.runner === A && a.body.split(/\s/)[0] === verb).map(a => a.body);
+
+test("a manager installs a bundled package, updates one from a pinned commit with its name typed again, and removes a writable one", async () => {
+  const s = await signIn(owner);
+  const host = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, s)).text();
+  expect(host).toContain('data-install="new"');
+  const page = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=hello`, s)).text();
+  expect(page).toContain('data-install="update"');
+  expect(page).toContain(`href="/runner-remove?name=${encodeURIComponent(A)}&amp;key=hello" data-remove`);
+  // A bundled package is never offered Remove: the runner would refuse it.
+  expect(await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=secretive`, s)).text()).not.toContain("data-remove");
+
+  const bundled = await (await req("/runner-install", s, { name: A, agent: "newpkg" })).text();
+  expect(sentTo("install")).toContain("install newpkg");
+  expect(bundled).toContain("Installing newpkg: the runner answered.");
+
+  // From a repository: nothing is sent until the name is typed again.
+  const before = sentTo("install").length;
+  const unconfirmed = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: "https://example.org/hello.git", commit: COMMIT40, confirm: "hell" })).text();
+  expect(unconfirmed).toContain("Type hello again to install code from a repository; nothing was installed.");
+  const short = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: "https://example.org/hello.git", commit: "0123abc", confirm: "hello" })).text();
+  expect(short).toContain("The commit must be the full 40- or 64-hex id");
+  expect(sentTo("install").length).toBe(before);
+  const updated = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: "https://example.org/hello.git", commit: COMMIT40, confirm: "hello" })).text();
+  expect(sentTo("install")).toContain(`install --replace hello git https://example.org/hello.git ${COMMIT40}`);
+  expect(updated).toContain("Updating hello: the runner answered.");
+  const refused = await (await req("/runner-install", s, { name: A, agent: "refused" })).text();
+  expect(refused).toContain("Installing refused was not carried out. The runner answered: error: fixture refuses this install");
+
+  // Remove: the next page asks for the name again; only then is it sent.
+  expect(await (await req(`/runner-remove?name=${encodeURIComponent(A)}&key=hello`, s)).text()).toContain("Type <code>hello</code> to confirm");
+  const wrong = await (await req("/runner-remove", s, { name: A, key: "hello", danger: "1", confirm: "hell" })).text();
+  expect(wrong).toContain("Type hello to remove it; nothing was removed.");
+  expect(sentTo("remove")).toEqual([]);
+  const removed = await (await req("/runner-remove", s, { name: A, key: "hello", danger: "1", confirm: "hello" })).text();
+  expect(sentTo("remove")).toEqual(["remove hello"]);
+  expect(removed).toContain("Removed hello: kept work data, tokens and bus records");
+});
+
+test("a repository address with a credential is neither sent nor shown again", async () => {
+  const s = await signIn(owner);
+  const before = asked.length;
+  for (const url of ["https://someone:hunter2-sentinel@example.org/r.git", "https://hunter2-sentinel@example.org/r.git", "https://example.org/r.git?token=hunter2-sentinel"]) {
+    const t = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url, commit: COMMIT40, confirm: "hello" })).text();
+    expect(t).toContain("Nothing was installed.");
+    expect(t).not.toContain("hunter2-sentinel");
+  }
+  expect(asked.slice(before).some(a => a.body.includes("hunter2-sentinel"))).toBe(false);
+});
+
+test("a visitor who does not manage the runner, or a form from another site, sends no install or remove", async () => {
+  const before = asked.length;
+  const b = await signIn(bob);
+  const install = await req("/runner-install", b, { name: A, agent: "newpkg" });
+  expect(install.status).toBe(403);
+  const remove = await req("/runner-remove", b, { name: A, key: "hello", danger: "1", confirm: "hello" });
+  expect(remove.status).toBe(403);
+  // The owner's own session, posted from another origin.
+  const s = await signIn(owner);
+  const forged = await handle(new Request(ORIGIN + "/runner-install", { method: "POST", headers: { host: "127.0.0.1:6782", cookie: `agent_bus_session=${s}`, origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ name: A, agent: "newpkg" }).toString() }));
+  expect(forged.status).toBe(403);
+  expect(asked.slice(before).filter(a => /^(install|remove)\b/.test(a.body))).toEqual([]);
 });
