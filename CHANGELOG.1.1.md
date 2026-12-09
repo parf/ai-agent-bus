@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.6 — 2026-12-09
+
+The runner shows masked recent stderr to its managers and never forwards a self-serving agent's stderr; setup registers bare runner names; the Logs page covers every #eventlog instance.
+
 ## 1.1.5 — 2026-12-09
 
 Agents declare their extra asks and callers send only those; the web gains a Logs page, a Subscriptions block and settled runner actions; the runner names new agents bare and checks kept tokens exactly.
