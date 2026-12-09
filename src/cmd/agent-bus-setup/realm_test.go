@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -133,13 +134,19 @@ func TestHostRunnerNameIsTheBareRunner(t *testing.T) {
 }
 
 // The upgrade refresh finds a user runner registered bare or in any realm,
-// one per person, and refuses a person with two (SN1).
+// one per person; a person with two is left out by name, and the others are
+// still refreshed (SN1).
 func TestUserRecordsFindsBothSpellings(t *testing.T) {
-	people, err := userRecords(fakeRealmBus{registered: []string{"#runner/alice-user", "#runner/bob-user@parf.us", "#runner/alice@parf.us"}})
+	people, err := userRecords(fakeRealmBus{registered: []string{"#runner/alice-user", "#runner/bob-user@parf.us", "#runner/alice@parf.us"}}, io.Discard)
 	if err != nil || !slices.Equal(people, []string{"alice", "bob"}) {
 		t.Fatalf("user runners = %q, %v", people, err)
 	}
-	if _, err := userRecords(fakeRealmBus{registered: []string{"#runner/alice-user", "#runner/alice-user@parf.us"}}); err == nil || !strings.Contains(err.Error(), "#runner/alice-user, #runner/alice-user@parf.us") {
-		t.Fatalf("two records of one person: %v", err)
+	var warned strings.Builder
+	people, err = userRecords(fakeRealmBus{registered: []string{"#runner/alice-user", "#runner/alice-user@parf.us", "#runner/bob-user"}}, &warned)
+	if err != nil || !slices.Equal(people, []string{"bob"}) {
+		t.Fatalf("one person with two records: %q, %v", people, err)
+	}
+	if !strings.Contains(warned.String(), "alice: left out, it has more than one record (#runner/alice-user, #runner/alice-user@parf.us)") {
+		t.Fatalf("the person left out is not named: %q", warned.String())
 	}
 }
