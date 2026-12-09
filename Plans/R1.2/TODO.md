@@ -205,11 +205,11 @@ Owner, 2026-12-09 (T-117).
 
 Owner, 2026-12-09 (T-118).
 
-- ⏳ SUBW1 Agent page section "Subscriptions" on every agent page, highlighted when it has data
-  - Owner, 2026-12-09: the block is on every agent; it is highlighted (neutral accent, never red or orange) when the viewer sees at least one subscription, and stays quiet otherwise; an agent without `sub` shows the block collapsed with "no subscriptions offered"
+- ⏳ SUBW1 Agent page section "Subscriptions" on agents that offer `sub`, highlighted when it has active rows
+  - Owner, 2026-12-09: the block appears only on an agent that supports subscriptions; it is highlighted (neutral accent, never red or orange) when the viewer sees at least one subscription, and stays quiet otherwise; an agent without `sub` shows no block
   - Builds: on the agent page, a section listing that agent's subscriptions from its `sub list`, read as the viewer: id, target, selector, filter, author, created, sent and dropped, and `reason` when invalid; a delete button where the viewer may delete (their own, or all for the Owner and Maintainers); an add form with target, selector and filter
   - One generic section for all helpers: the calls and listing come from the [shared subscription contract](../../docs/agents/subscriptions.md#the-shared-behaviour); only the selector is agent-specific text. Which agents offer `sub` comes from their declared asks once [RT23](#agent-capabilities) lands, until then from their help
-  - Acceptance: on an IMAP and a Slack or Telegram instance, the section lists what `sub list` returns for the viewer; a viewer deletes their own and is refused another author's; an agent without `sub` shows the quiet "no subscriptions offered" block; the block is highlighted only when rows exist; mutant: show every author's rows to a plain viewer and the own-rows check fails
+  - Acceptance: on an IMAP and a Slack or Telegram instance, the section lists what `sub list` returns for the viewer; a viewer deletes their own and is refused another author's; an agent without `sub` shows no block; the block is highlighted only when rows exist; mutant: show every author's rows to a plain viewer and the own-rows check fails
 
 ## Agent capabilities
 
