@@ -21,7 +21,7 @@ export function describe(name: string, staff: boolean, ask: HelpAsk = "help", js
     return JSON.stringify({ ...data, asks: [...data.asks!, "mcp"] });
   }
   const answer = helpAnswer(manifest, ask, envDist, roles, json, name, dir);
-  return ask === "help" ? answer + `\nList MCP tools with agent-bus call ${name ? " + name + " : "<agent>"} --mcp` : answer;
+  return ask === "help" ? answer + `\nList MCP tools with agent-bus call ${name ? `'${name}'` : "<agent>"} --mcp` : answer;
 }
 
 export function describeMCP(staff: boolean): string {
@@ -31,7 +31,7 @@ export function describeMCP(staff: boolean): string {
     inputSchema: {
       type: "object",
       properties: Object.fromEntries(method.args.map(arg => [arg.name, {
-        ...argumentSchema(arg.name, arg.type),
+        ...argumentSchema(name, arg.name, arg.type),
         description: arg.help,
       }])),
       required: method.args.filter(arg => !arg.optional).map(arg => arg.name),
@@ -42,7 +42,7 @@ export function describeMCP(staff: boolean): string {
   return JSON.stringify({ tools });
 }
 
-function argumentSchema(name: string, type: string | string[]) {
+function argumentSchema(method: string, name: string, type: string | string[]) {
   switch (type) {
     case "int":
       return { type: "integer", minimum: 1, maximum: maxLimit, default: 20 };
@@ -55,7 +55,7 @@ function argumentSchema(name: string, type: string | string[]) {
         ...(name === "from_users" ? {} : { minItems: 1 }),
       };
     default:
-      if (name === "filter") return { type: "string" };
+      if (method === "sub.add" && name === "filter") return { type: "string" };
       return name === "text" ? { type: "string", minLength: 1 } : { type: "string", pattern: "\\S" };
   }
 }

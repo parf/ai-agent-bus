@@ -47,6 +47,25 @@ test("MCP inputs describe the arguments the Slack JSON parser accepts", () => {
     .toMatchObject({ type: "array", minItems: 1, items: { type: "string" } });
 });
 
+test("MCP filter schemas match what each Slack method accepts", () => {
+  const tools = JSON.parse(describeMCP(true)).tools;
+  const cases = [
+    { method: "channels", args: {}, allowsBlank: false },
+    { method: "users", args: {}, allowsBlank: false },
+    { method: "sub.add", args: { channel: "#fixture", target: "#target@t" }, allowsBlank: true },
+  ];
+  for (const { method, args, allowsBlank } of cases) {
+    const schema = tools.find((tool: { name: string }) => tool.name === method).inputSchema.properties.filter;
+    expect(schema.type).toBe("string");
+    for (const filter of ["", " \t", "alerts"]) {
+      const accepted = allowsBlank || filter.trim() !== "";
+      expect(parseCall(JSON.stringify({ method, ...args, filter })).method).toBe(accepted ? method : "help");
+      const matches = schema.pattern === undefined || new RegExp(schema.pattern).test(filter);
+      expect({ method, filter, matches }).toEqual({ method, filter, matches: accepted });
+    }
+  }
+});
+
 test("secret help exposes declarations and comments, never values", () => {
   const result = helpData(manifest, "help-secret", "# required key\nTOKEN= # required\n# optional key\nURL=https://secret-sentinel.invalid\n");
   expect(JSON.stringify(result)).not.toContain("secret-sentinel");
@@ -71,6 +90,8 @@ test("human help groups arguments and uses actual text syntax", () => {
   expect(text.indexOf("post <")).toBeLessThan(text.indexOf("read <"));
   expect(text).toContain("PolyForm Strict · " + manifest.homepage.replace(/^https?:\/\//, ""));
   expect(text).toContain("More: agent-bus help '#fixture@t' config | secret | json");
+  expect(text.split("\n")).toContain("List MCP tools with agent-bus call '#fixture@t' --mcp");
+  expect(describe("", false).split("\n")).toContain("List MCP tools with agent-bus call <agent> --mcp");
   const json = helpData(manifest, "help-json", "", ["owner"], dir);
   expect(json.methods!.post!.args.find(a => a.name === "thread_ts")?.json_only).toBe(true);
 });
