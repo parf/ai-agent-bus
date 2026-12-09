@@ -917,7 +917,45 @@ function protocolRefusals(string $dir): void
 
 section('protocol rule and refusal kind', fn() => protocolRefusals($dir));
 
+// SN1: a lookup refusal of the expected name is a mismatch; a daemon failure is thrown as itself.
+section('SN1 lookup refusal', function () use ($dir) {
+    $sock = "$dir/php-sn1.sock";
+    foreach ([404 => true, 403 => true, 500 => false, 503 => false] as $code => $mismatch) {
+        $pid = fake($sock, function ($line) use ($code) {
+            if (str_starts_with($line, 'GET /identity ')) { return [0, 200, '{"protocol":1,"protocol_min":1}']; }
+            if (str_starts_with($line, 'GET /lookup')) { return [0, $code, '{"error":"cause"}']; }
+            return [0, 200, '{"you":"#me@x","realm":"x"}'];
+        }, 200, false);
+        $e = thrown(fn() => Bus::connect($sock, 't', '#me')->name());
+        check("lookup $code " . ($mismatch ? 'is a mismatch' : 'is the refusal itself'),
+            $mismatch ? $e instanceof IdentityMismatch : ($e instanceof Refusal && $e->status() === $code), $e ? get_class($e) . ': ' . $e->getMessage() : 'none');
+        unfake($pid);
+    }
+});
+
 require __DIR__ . '/vectors.php';
+
+// SN1, the clients' shared case: the daemon decides whether the expected name is the caller's own record.
+// #worker and #worker@fixture are one record; #twin and #twin@fixture are two, registered before the realm
+// paired them; another realm, another agent and a user's realm spelling never match.
+section('SN1 expected name', function () {
+    $fixture = vectorFixture();
+    $info = $fixture[2];
+    try {
+        foreach (['#worker', '#WORKER@Fixture'] as $expected) {
+            $you = null;
+            $e = thrown(function () use ($info, $expected, &$you) { $you = Bus::connect($info['addr'], $info['tokens']['#worker@fixture'], $expected, 10.0)->name(); });
+            check("#worker@fixture expected as $expected", $e === null && $you === '#worker@fixture', $e ? get_class($e) . ': ' . $e->getMessage() : (string) $you);
+        }
+        foreach ([['#twin@fixture', '#twin'], ['#twin', '#twin@fixture'], ['#worker@fixture', '#worker@other'],
+                  ['#worker@fixture', '#caller'], ['owner@fixture', 'owner']] as [$name, $expected]) {
+            $e = thrown(fn() => Bus::connect($info['addr'], $info['tokens'][$name], $expected, 10.0)->name());
+            check("$name expected as $expected is a mismatch", $e instanceof IdentityMismatch, $e ? get_class($e) . ': ' . $e->getMessage() : 'none');
+        }
+    } finally {
+        vectorFixtureStop($fixture);
+    }
+});
 
 echo "passed $pass, failed $fail\n";
 exit($fail === 0 ? 0 : 1);

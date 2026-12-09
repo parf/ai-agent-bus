@@ -86,12 +86,31 @@ final class Bus
         $this->negotiate($timeout);
         if ($this->name === null) {
             $you = (string) ($this->t->json('GET', '/status', [], null, false, $timeout)['you'] ?? '');
-            if ($this->as !== null && $you !== $this->as) {
+            if ($this->as !== null && $you !== $this->as && !$this->sameRecord($this->as, $you, $timeout)) {
                 throw new IdentityMismatch("the credential is $you, not {$this->as}");
             }
             $this->name = $you;
         }
         return $this->name;
+    }
+
+    /**
+     * Whether $expected names the caller's own record $you, as the daemon resolves it with this
+     * credential: a name and its other spelling in the bus's own realm are one record only where the
+     * daemon pairs them (src/internal/core/spelling.go). A malformed, forbidden or not-found answer,
+     * or another record, is no; any other failure is the daemon's and is thrown.
+     */
+    private function sameRecord(string $expected, string $you, ?float $timeout): bool
+    {
+        try {
+            $rec = $this->t->json('GET', '/lookup', ['name' => $expected], null, false, $timeout);
+        } catch (Refusal $e) {
+            if (in_array($e->status(), [400, 403, 404], true)) {
+                return false;
+            }
+            throw $e;
+        }
+        return is_array($rec) && ($rec['name'] ?? null) === $you;
     }
 
     /** Totals, counters, and who the caller is with what authority. */
