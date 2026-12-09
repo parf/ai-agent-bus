@@ -1,16 +1,20 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // ab-claude -2 to -5 run Claude under a sibling configuration home, and the flag never reaches Claude. Other runtimes
 // refuse a Claude account flag. Every runtime is the fake, so a refusal that fails never starts a real one. No bus: the launcher takes the plain runtime path, as in no-bus-restart.test.ts.
-async function launch(runtime: string, flag: string) {
+async function launch(runtime: string, flag?: string, configDir = true) {
   const root = resolve(import.meta.dir, "../../tmp/no-bus-tests");
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, "acct-"));
   const home = join(dir, "claude"), calls = join(dir, "calls"), cwd = join(dir, "work"), bin = join(dir, "bin");
   mkdirSync(cwd);
   mkdirSync(bin);
+  // Every account's config exists, so a trust written to the wrong one shows; the default one is ~/.claude.json.
+  const configs = ["", "2", "3", "4", "5"].map(n => join(home + n, ".claude.json"));
+  for (const c of configs) { mkdirSync(join(c, ".."), { recursive: true }); writeFileSync(c, JSON.stringify({ account: c })); }
+  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ account: "default" }));
   const fake = join(dir, "claude-fake");
   writeFileSync(fake, `#!${process.execPath}
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -26,16 +30,20 @@ appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE
 `, { mode: 0o700 });
   writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const env: Record<string, string> = { ...process.env as Record<string, string>, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "",
-    AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", CLAUDE_BIN: fake, CODEX_BIN: fake, AGY_BIN: fake, CLAUDE_CONFIG_DIR: home, XDG_STATE_HOME: join(dir, "state"),
+    AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", CLAUDE_BIN: fake, CODEX_BIN: fake, AGY_BIN: fake, CLAUDE_CONFIG_DIR: configDir ? home : "", HOME: dir, XDG_STATE_HOME: join(dir, "state"),
     TEST_CALLS: calls, PATH: `${bin}:${process.env.PATH}` };
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, flag], { cwd, env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(flag ? [flag] : [])], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
   const code = await proc.exited;
   clearTimeout(timer);
   const stderr = await new Response(proc.stderr).text();
   const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; args: string[] }) : [];
+  // Which configs trust the launch folder.
+  const folder = realpathSync(cwd);
+  const trusted = [...configs, join(dir, ".claude.json")].filter(c => JSON.parse(readFileSync(c, "utf8")).projects?.[folder]?.hasTrustDialogAccepted === true)
+    .map(c => c.slice(dir.length + 1));
   rmSync(dir, { recursive: true, force: true });
-  return { code, stderr, runs, home };
+  return { code, stderr, runs, home, trusted };
 }
 
 for (const n of ["2", "5"]) {
@@ -55,4 +63,22 @@ test("ab-codex and ab-agy refuse -5, a Claude account", async () => {
     expect(r.code).not.toBe(0);
     expect(r.stderr).toContain("-5 selects a Claude account and applies to ab-claude only");
   }
+});
+
+// ab-claude trusts its launch folder in the selected account's config, and only there.
+for (const n of ["2", "3", "4", "5"]) {
+  test(`ab-claude -${n} trusts the launch folder in account ${n}'s config only`, async () => {
+    const r = await launch("claude", `-${n}`);
+    expect(r.code).toBe(0);
+    expect(r.trusted).toEqual([`claude${n}/.claude.json`]);
+  });
+}
+
+test("ab-claude trusts the launch folder in the set CLAUDE_CONFIG_DIR, else in ~/.claude.json", async () => {
+  expect((await launch("claude")).trusted).toEqual(["claude/.claude.json"]);
+  expect((await launch("claude", undefined, false)).trusted).toEqual([".claude.json"]);
+});
+
+test("ab-codex trusts no Claude folder", async () => {
+  expect((await launch("codex")).trusted).toEqual([]);
 });

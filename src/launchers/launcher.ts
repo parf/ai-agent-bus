@@ -31,6 +31,7 @@ import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
 import { localAddress, runtimeBinary } from "./local.ts";
 import { accountOf, Terminal } from "./terminal.ts";
+import { trustClaudeFolder } from "./claude-trust.ts";
 import { claudeHook, CodexState, opencodeEvent } from "./state-events.ts";
 import { loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
 import { automaticBase, claimFork, claimIdentity, releaseIdle } from "./identity.ts";
@@ -258,6 +259,8 @@ ${COPYRIGHT}`);
   if (address) process.env.AGENT_BUS_ADDR = address;
   // Read before the bus environment is cleared below.
   const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
+  // ab-claude trusts the folder it starts in, in the selected account; Ask AI keeps its own handling.
+  if (runtime === "claude" && !askAI) trustFolder(cwd);
   // An Ask AI Codex or OpenCode session acts as the person: it holds the person's fixed Ask AI name,
   // reachable only by the person, but takes no token and speaks only as the person (J178, T-96).
   const asPerson = !!askAI && runtime !== "claude";
@@ -895,6 +898,16 @@ ${COPYRIGHT}`);
 // The channel plugin is installed per Claude home, so a fresh account (-2 to
 // -5 or a new CLAUDE_CONFIG_DIR) gets it here; without it the session starts
 // with a dead channel and every pushed message is lost.
+function trustFolder(cwd: string): void {
+  try {
+    const { result, file } = trustClaudeFolder(cwd, process.env);
+    if (result === "trusted") note(`trusted ${cwd} in ${file}`);
+    else if (result === "missing") note(`no ${file} yet: Claude asks once whether to trust this folder`);
+    else if (result === "corrupt") warn(`${file} is not a JSON object; left as is, so Claude may ask whether to trust this folder`);
+    else if (result === "busy") warn(`${file} kept changing; this folder is not marked trusted, so Claude may ask`);
+  } catch (e) { warn(`could not mark this folder trusted: ${e}`); }
+}
+
 function ensureClaudePlugin(binary: string[], env: NodeJS.ProcessEnv): void {
   const plugin = "agent-bus@agent-bus-local";
   const dir = join(claudeHome(), "plugins");
