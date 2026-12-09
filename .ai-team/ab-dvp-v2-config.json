@@ -95,7 +95,7 @@
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
     "AB_TAB_TITLE": "W2A"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude --restart --tag ab-dvp --descr Worker-2a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude -4 --model opus --effort max --restart --tag ab-dvp --descr Worker-2a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
   },
   {
    "name": "W2B",
