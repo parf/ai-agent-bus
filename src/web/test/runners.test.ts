@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { join, resolve } from "node:path";
 import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
-import { waits, currentRunnerAnswer, isRunner, bundledPack } from "../pages/runners.tsx";
+import { waits, currentRunnerAnswer, isRunner, bundledPack, packDir } from "../pages/runners.tsx";
 import { fixtureEnv } from "./fixture-env.ts";
 import { PAGE_SIZE } from "../pagination.ts";
 
@@ -1104,4 +1104,9 @@ test("a refusal that repeats the repository address shows it cut out", async () 
   const cut = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: long, commit: COMMIT40, confirm: "hello" })).text();
   expect(cut).toContain("The runner answered: error: could not fetch [the repository address]");
   expect(cut).not.toContain("private-sentinel");
+});
+
+test("the bundled pack is src/agents from the source tree and agents beside a compiled binary", () => {
+  expect(packDir("/opt/ab/src/web/pages", "/usr/bin/bun")).toBe("/opt/ab/src/agents");
+  expect(packDir("/$bunfs/root/pages", "/opt/agent-bus/1.1.7/agent-bus-ts")).toBe("/opt/agent-bus/1.1.7/agents");
 });

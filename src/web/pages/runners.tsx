@@ -20,7 +20,7 @@ import { recordTags } from "../tags.ts";
 export { isRunner } from "../agent-call.ts";
 import { isRunner, runnerRealm } from "../agent-call.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** How long each call waits for the runner, in ms; tests shorten them. */
 export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 30_000, file: 10_000, install: 120_000 };
@@ -473,7 +473,14 @@ function repositoryProblem(url: string): string | undefined {
 
 /** The bundled pack this face ships with, this node's: a name in it is a
  *  bundled agent, which the runner never removes, even a writable copy of it. */
-export const bundledPack = { dir: join(import.meta.dir, "../../agents") };
+export const bundledPack = { dir: packDir(import.meta.dir, process.execPath) };
+
+/** Where the bundled pack is: from the source tree, `src/agents`; in a
+ *  compiled release, whose own files are Bun's embedded ones, the `agents`
+ *  directory beside the binary, as assets.ts finds `web`. */
+export function packDir(moduleDir: string, execPath: string): string {
+  return moduleDir.startsWith("/$bunfs") ? join(dirname(execPath), "agents") : join(moduleDir, "../../agents");
+}
 const bundledName = (name: string) => [join(bundledPack.dir, name, "agent.json"), join(bundledPack.dir, "standalone", name, "agent.json")].some(f => existsSync(f));
 
 /** Why `key` may not be removed from this runner by this visitor, or nothing:
