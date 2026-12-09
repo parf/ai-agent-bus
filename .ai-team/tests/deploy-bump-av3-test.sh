@@ -58,8 +58,10 @@ mkrepo $base/cc; touch_commit src/clients/python/agent_bus/client.py
 check "cc the plan bumps a, the agent bundling the client" "$(DEPLOY_REPO=$PWD bash "$script" --plan | grep -c $'^bump\ta\t')" "1"
 before=$(git rev-parse HEAD)
 out=$(run --agents-summary='p' --agent-note=a='N'); has "cc --agents-summary refused, saying why and what to do" "$out" "a bundled client change bumps only the agents that bundle it); drop --agents-summary"
-out=$(run --agent-note=src/agents/a='N'); has "cc a note under another key refuses, naming the key it got" "$out" "  notes given for: 'src/agents/a' "
-out=$(run "--agent-note=a b=N"); has "cc one key holding several names shows as one quoted key" "$out" "  notes given for: 'a b' "
+out=$(run --agent-note=src/agents/a='N'); has "cc a note under another key refuses, naming the key it got" "$out" "  notes given for: src/agents/a "
+out=$(run "--agent-note=a b=N"); has "cc one key holding several names shows as one escaped key" "$out" '  notes given for: a\ b '
+out=$(run $'--agent-note=a\nb=N'); has "cc a key with a newline is escaped, unlike one with a space" "$out" "  notes given for: \$'a\\nb' "
+out=$(run "--agent-note=a'b=N"); has "cc a key with a quote is escaped" "$out" "  notes given for: a\\'b "
 check "cc no refusal committed anything" "$(git rev-parse HEAD) $(git status --porcelain | wc -l)" "$before 0"
 out=$(run --agent-note=a='Bundles the new client.'); rc=$?; echo "$out" | tail -1
 check "cc the same window with the plan's key and no --agents-summary deploys" "$rc $(git log -1 --format=%s) $(head1 src/agents/a/CHANGELOG.md)" "0 Version 1.0.6 ## 1.0.1"

@@ -329,7 +329,7 @@ while IFS=$'\t' read -r kind rel old new; do
          [[ -n ${note[$rel]+x} && -n ${note[$rel]//[[:space:]]/} ]] || {
            echo "deploy-bump refused: --agent-note=$rel='<one or two lines>' is required: agent $rel is bumped $old→$new; its commits:" >&2
            # A note under another key (src/agents/ai, ai/) is named, so the mismatch shows.
-           ((${#note[@]} == 0)) || echo "  notes given for: $(printf "'%s'\n" "${!note[@]}" | LC_ALL=C sort | tr '\n' ' ')" >&2
+           ((${#note[@]} == 0)) || echo "  notes given for: $(printf '%q\n' "${!note[@]}" | LC_ALL=C sort | tr '\n' ' ')" >&2
            python3 -I -c "$AV_PY" "$REPO" subjects "$seed" "$utoday" "$rel" | sed 's/^/  /' >&2
            exit 1; }
          lines "the note for agent $rel" "${note[$rel]}"
