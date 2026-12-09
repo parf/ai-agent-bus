@@ -190,6 +190,16 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
   - Owner, 2026-11-02 (Q311): "ideally just ignore; our values are ~ good enough for most cases". Moved from R1; today the page explains that a saved change takes effect at the next runner reload.
   - Details: needs a per-setting comparison between the record and the running process; the full text and tests are in [the R1 checklist](../R1.0-Release/runner/web-face.md#minimum-checklist).
 
+## Logs page
+
+Owner, 2026-12-09 (T-117).
+
+- ⏳ LOGW1 Web face "Logs" page for browsing `#eventlog`
+  - Builds: a "Logs" entry in the left menu; the right pane lists entries newest first (time, level, log, text, id, repeat count); a top filter bar shaped like the agents page: each log name is a tag shown as "name count", toggled on and off, plus text search; level buttons are inclusive: `alert`, `warning+`, `notice+`
+  - Read-only: no write, pull or clean, and no subscription controls on this page
+  - Shows only what the viewer may read on each `#eventlog` instance (Owner, Maintainers, `read` or `write`); with several instances, the instance is one more tag
+  - Acceptance: with two logs holding entries at each level, the tag counts match the entries shown, `warning+` hides notices, a log tag toggles its entries, and a viewer without a role sees no log data; mutant: drop the role check and the no-role check fails
+
 ## Agent capabilities
 
 - ☐ RT23 Agent capabilities: every agent answers `help` (minimum); callers learn which further asks an agent answers before sending them (owner, 2026-10-26)
