@@ -297,5 +297,11 @@ func WithoutRealm(name, realm string) string {
 		return name
 	}
 	n.Realm = ""
-	return n.String()
+	// An instance that itself ends in "@something" would read, once bare, as a
+	// name in that realm: keep the full name then.
+	bare := n.String()
+	if again, err := ParseName(bare); err != nil || again.Realm != "" {
+		return name
+	}
+	return bare
 }

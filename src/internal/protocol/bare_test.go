@@ -6,7 +6,8 @@ func TestBareStripsOnlyAnAgentsOwnRealm(t *testing.T) {
 	for _, c := range []struct{ name, realm, want string }{
 		{"#voyage@parf.us", "parf.us", "#voyage"},
 		{"#telegram/work.2@parf.us", "parf.us", "#telegram/work.2"},
-		{"#mail/parf+alerts@comfi.com@parf.us", "parf.us", "#mail/parf+alerts@comfi.com"},
+		{"#mail/parf+alerts@comfi.com@parf.us", "parf.us", "#mail/parf+alerts@comfi.com@parf.us"},
+		{"#imap/parf@comfi.com@h", "h", "#imap/parf@comfi.com@h"},
 		{"#voyage", "parf.us", "#voyage"},
 		{"#voyage@other.org", "parf.us", "#voyage@other.org"},
 		{"#remote:voyage@parf.us", "parf.us", "#remote:voyage@parf.us"},
