@@ -41,19 +41,28 @@ def job_request(word, request, error):
     return request["job"], page
 
 
+def page_bytes(page):
+    """The bytes of one stored page, {"items": [...]}, as it is written: the envelope and separators counted."""
+    return len(json.dumps({"items": page}, ensure_ascii=False).encode())
+
+
+# {"items": []} and the ", " between two items.
+PAGE_ENVELOPE, ITEM_SEPARATOR = page_bytes([]), 2
+
+
 def pages(items):
-    """The items cut into pages of at most PAGE_BYTES of JSON each; an item too large for any page fails instead."""
-    cut, page, size = [], [], 2
+    """The items cut into pages of at most PAGE_BYTES each as stored; an item too large for any page fails instead."""
+    cut, page, size = [], [], PAGE_ENVELOPE
     for item in items:
-        encoded = len(json.dumps(item, ensure_ascii=False).encode()) + 1
-        if encoded > PAGE_BYTES:
+        encoded = len(json.dumps(item, ensure_ascii=False).encode())
+        if PAGE_ENVELOPE + encoded > PAGE_BYTES:
             item = {"item": item["item"], "outcome": "failed", "error": f"its answer exceeds {PAGE_BYTES} bytes"}
-            encoded = len(json.dumps(item, ensure_ascii=False).encode()) + 1
-        if page and size + encoded > PAGE_BYTES:
+            encoded = len(json.dumps(item, ensure_ascii=False).encode())
+        if page and size + ITEM_SEPARATOR + encoded > PAGE_BYTES:
             cut.append(page)
-            page, size = [], 2
+            page, size = [], PAGE_ENVELOPE
+        size += encoded + (ITEM_SEPARATOR if page else 0)
         page.append(item)
-        size += encoded
     if page:
         cut.append(page)
     return cut
@@ -138,6 +147,9 @@ class Runner:
         state = self.jobs.update(job)
         if page is None:
             return self._answer(state)
+        if job.get("pages") and self.now() - job.get("finished", 0) > RESULT_TTL:
+            # Past its week, a page is refused even before the poll that removes it runs.
+            job = {**job, "expired": True, "pages": 0}
         if not job.get("pages"):
             return f"error: batch job {name} has no results to read" + ("; they were kept a week" if job.get("expired") else "")
         if page > job["pages"]:
@@ -242,6 +254,15 @@ class Runner:
         self.jobs.expire(job["job"])
         self.log(f"batch {job['job']}: results removed a week after the job finished")
 
+    def _drop_pages(self, job, count):
+        """Best effort: remove result pages 1..count of a job that will never name them."""
+        for page in range(1, count + 1):
+            try:
+                self.store.kv.delete(page_key(job["job"], page), kind="json")
+            except Exception as error:
+                if getattr(error, "status", None) != 404:
+                    self.log(f"batch {job['job']}: unnamed result page {page} not removed: {type(error).__name__}")
+
     def _poll_one(self, job):
         try:
             seen = self.provider.poll(job)
@@ -268,7 +289,9 @@ class Runner:
                     self.store.kv.set(page_key(job["job"], number), {"items": page}, kind="json")
                 except Exception as failure:
                     if getattr(failure, "status", None) == 413:
-                        # Over the record's KV limits: no later poll can store it, so the job ends with the reason.
+                        # Over the record's KV limits: no later poll can store it, so the job ends with the reason,
+                        # and the pages already written go, since no state will ever name them.
+                        self._drop_pages(job, number - 1)
                         self._tell(job, self.jobs.unstored(job, f"result page {number} of {len(cut)} exceeds the store's limits"))
                         return
                     self.log(f"batch {job['job']}: results not stored, trying again next poll: {type(failure).__name__}")

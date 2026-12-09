@@ -3,7 +3,8 @@
 `batch-embed {texts, model, input_type, output_dimension}` checks the caps, records the job, uploads one input file,
 creates one Voyage batch and answers the job's first state; `batch-get {job}` answers the latest state and
 `batch-cancel {job}` asks Voyage to stop the batch, both only to the caller who started it. The kept process polls
-the running jobs between messages (shared/batch_runner.py) and stores each finished job's vectors in its bigfile record.
+the running jobs between messages (shared/batch_runner.py) and keeps each finished job's vectors as result pages in
+#voyage's own KV, which `batch-get {job, page}` serves to that caller alone for a week.
 """
 import json
 import math

@@ -131,10 +131,12 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 class KV:
     def __init__(self):
-        self.values, self.refusals, self.refusal = {}, 0, 507
+        self.values, self.refusals, self.refusal, self.skip = {}, 0, 507, 0
 
     def set(self, key, value, *, kind='string'):
-        if '.page-' in key and self.refusals:
+        if '.page-' in key and self.refusals and self.skip:
+            self.skip -= 1
+        elif '.page-' in key and self.refusals:
             self.refusals -= 1
             raise Refusal(self.refusal, 'store refused')
         self.values[key] = copy.deepcopy(value)
@@ -583,6 +585,9 @@ class Batch(unittest.TestCase):
         self.poll()
         self.assertEqual(len([k for k in self.store.kv.values if '.page-' in k]), pages, 'kept within the week')
         self.store.kv.values[job]['finished'] -= batch_runner.RESULT_TTL + 1
+        self.assertEqual(self.call('batch-get ' + json.dumps({'job': job, 'page': 1})),
+                         f'error: batch job {job} has no results to read; they were kept a week',
+                         'past its week a page is refused before any poll removes it')
         self.poll()
         self.assertEqual([k for k in self.store.kv.values if '.page-' in k], [])
         state = json.loads(self.call('batch-get ' + json.dumps({'job': job})))
@@ -637,6 +642,38 @@ class Batch(unittest.TestCase):
         self.assertEqual(final['error'], "result page 1 of 1 exceeds the store's limits")
         self.poll()
         self.assertEqual(len([g for g in self.server.gets if g.endswith('/content')]), 1, 'not downloaded again')
+
+    def test_a_later_page_over_the_stores_limits_takes_the_earlier_pages_with_it(self):
+        import batch_runner
+        self.start(['a', 'b', 'c'])
+        self.store.kv.refusals, self.store.kv.refusal, self.store.kv.skip = 1, 413, 1
+        with patch.object(batch_runner, 'PAGE_BYTES', 120):
+            self.poll()
+        final = self.updates()[-1]
+        self.assertEqual(final['state'], 'failed')
+        self.assertTrue(final['error'].startswith('result page 2 of '), final['error'])
+        self.assertEqual([k for k in self.store.kv.values if '.page-' in k], [], 'no page is left that no state names')
+
+    def test_a_page_is_cut_at_its_exact_stored_size(self):
+        import batch_runner
+        limit = batch_runner.PAGE_BYTES
+        def item(n, size):
+            body = {'item': n, 'outcome': 'done', 'answer': ''}
+            body['answer'] = 'x' * (size - len(json.dumps(body).encode()))
+            return body
+        whole = item(0, limit - batch_runner.PAGE_ENVELOPE)
+        self.assertEqual(batch_runner.page_bytes([whole]), limit)
+        self.assertEqual(batch_runner.pages([whole]), [[whole]], 'a page of exactly the limit is kept')
+        over = item(0, limit - batch_runner.PAGE_ENVELOPE + 1)
+        self.assertEqual(batch_runner.pages([over])[0][0]['outcome'], 'failed', 'one byte over fails the item')
+        half = (limit - batch_runner.PAGE_ENVELOPE - batch_runner.ITEM_SEPARATOR) // 2
+        pair = [item(0, half), item(1, limit - batch_runner.PAGE_ENVELOPE - batch_runner.ITEM_SEPARATOR - half)]
+        self.assertEqual(batch_runner.page_bytes(pair), limit)
+        self.assertEqual(len(batch_runner.pages(pair)), 1, 'two items filling the page exactly share it')
+        pair[1] = item(1, len(json.dumps(pair[1]).encode()) + 1)
+        cut = batch_runner.pages(pair)
+        self.assertEqual(len(cut), 2, 'one byte more starts a second page')
+        self.assertTrue(all(batch_runner.page_bytes(page) <= limit for page in cut))
 
     def test_the_size_cap_holds_a_realistic_full_result(self):
         import batch

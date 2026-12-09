@@ -52,7 +52,7 @@ History, as checked on 2026-12-02: `#ai` (slice 1) and `#voyage` (slice 2) now k
 What already fits:
 
 - A receiver may answer twice: an `ack` now and the result later ([request and reply](../../docs/04-messaging.md#request-and-reply)).
-- A bigfile holds a large result with a ttl, as `#ai`'s pictures already do ([images](../../docs/agents/ai.md#images)).
+- The agent's own KV holds a finished job's results as pages with a week's life, read only through `batch-get` by the caller who started the job ([RD252](DECISIONS.md#recorded-decisions)).
 - KV holds small durable progress ([agent checklist](../../docs/10-writing-an-agent.md#suggested--when-it-helps-callers)).
 - RAG writes a record's head last. So if a record's vectors never arrive, the record is not stored and the prior record is unchanged ([large files](../../docs/agents/rag.md#large-markdown-files)).
 - An uncertain write is never repeated automatically ([uncertain outcomes](../../docs/04-messaging.md#timeouts-and-uncertain-outcomes)).
