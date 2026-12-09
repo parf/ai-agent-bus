@@ -66,6 +66,9 @@ def request_bytes(body, config):
     # Paths are API names, never URLs or encoded/traversing filesystem paths.
     if not isinstance(path, str) or not re.fullmatch(r'/v1/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*', path):
         raise ProxyError('path must stay within /v1/')
+    if re.match(r'/v1/(batches|files)(/|$)', path, re.IGNORECASE):
+        # Batch and file operations bill and store under the key's project: only the batch methods reach them.
+        raise ProxyError('request does not reach /v1/batches or /v1/files; use batch-embed, batch-get or batch-cancel')
     if not isinstance(raw, str) or len(raw.encode()) > MAX_BYTES:
         raise ProxyError('request exceeds 1048576 bytes or is not text')
     parsed = json.loads(raw)

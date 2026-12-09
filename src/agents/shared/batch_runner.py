@@ -33,6 +33,10 @@ def poll_interval(config, error):
     return value
 
 
+class CancelRefused(Exception):
+    """The provider answered the cancel with a clear refusal: the job runs on."""
+
+
 class Runner:
     """`send(route, text)` sends an update; `log(line)` writes the agent's log, never an item's text."""
 
@@ -118,8 +122,16 @@ class Runner:
                 return refused
             try:
                 status = self.provider.cancel(job)
+            except CancelRefused as refused:
+                return f"error: the provider refused the cancel: {refused}; the job runs on"
             except Exception as error:
-                return f"error: the provider did not take the cancel ({type(error).__name__}); the job runs on"
+                status, why = None, type(error).__name__
+            else:
+                why = "no clear answer"
+            if status is None:
+                # A server error, a timeout or an unreadable answer: the cancel may have been taken. Polling shows it.
+                self.log(f"batch {name}: cancel outcome unknown ({why}); polling shows it")
+                return "error: cancel outcome unknown; batch-get will show it"
             self.log(f"batch {name}: cancel asked by its caller; the provider says {status}")
             # The answer carries the new state; no update goes out before it.
             self.jobs.observe(job, status, job.get("counts") or {})

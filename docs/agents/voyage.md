@@ -13,15 +13,15 @@
 - ✅ **Find duplicate tickets:** two matching texts give close fingerprints.
 - ✅ **Power a RAG app:** [`#rag`](rag.md#what-it-does) calls it for every stored text.
 - ✅ **Batches:** embed many texts at a third off, within 12 hours (`batch-embed`, see [batch jobs](#batch-jobs)).
-- ✅ **One request per call:** exactly one request to Voyage, never retried.
+- ✅ **One request per call:** `embed` and `request` send exactly one request to Voyage, never retried.
 - 🚫 **Not for:** exact word or id lookups (a database is cheaper), or text that must never leave your servers (Voyage receives it).
 
 ## Batch jobs
 
 - **What:** `batch-embed` sends many texts to Voyage's [batch API](https://docs.voyageai.com/docs/batch-inference) as one uploaded input file and one batch, a third off the usual price. Voyage finishes within 12 hours. The feature is in Voyage's Public Preview.
-- **Form:** `batch-embed {"texts":["first","second"]}`, with an optional `model`, `input_type` (`query` or `document`) and `output_dimension` (256, 512, 1024 or 2048). The answer comes at once: the job's first state, `{"job":"batch-…","seq":1,"state":"running",…}`. A refusal before anything is sent is an `error:` answer instead.
+- **Form:** `batch-embed {"texts":["first","second"]}`, with an optional `input_type` (`query` or `document`) and `output_dimension` (256, 512, 1024 or 2048). It runs only the Configuration `model`, the one `batch_usd_per_mtok` prices; a request naming another model is refused. The answer comes at once: the job's first state, `{"job":"batch-…","seq":1,"state":"running",…}`. A refusal before anything is sent is an `error:` answer instead.
 - **Progress:** each later change of state comes to the caller's route as a message: the job, an increasing `seq`, the state (`running`, `done`, `failed`, `unknown` or `interrupted`), Voyage's status and the texts done, failed and waiting. Keep only the highest `seq`. After a reconnect, `batch-get {"job":"batch-…"}` answers the latest state; nothing is sent again.
-- **Result:** when the job ends, every text's vector, in your order, goes into `#voyage`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it.
+- **Result:** when the job ends, every text's vector, in your order, goes into `#voyage`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it. A result Voyage's file or the bigfile cannot hold, over 64 MiB or 32 MiB, ends the job `failed` with the reason.
 - **Cancel:** `batch-cancel {"job":"batch-…"}` asks Voyage to stop. Texts already embedded are kept and billed; the rest are dropped.
 - **Unfinished texts:** texts Voyage never ran, at expiry or after a cancel, are dropped and the log names each. Nothing is sent again: start a new job for them.
 - **Limits:** `batch_max_items`, `batch_max_usd` and `batch_usd_per_mtok` must be set, and a job over a cap is refused before anything is sent. The cost is estimated at four characters a token at `batch_usd_per_mtok`, with no batch discount. One job's vectors must fit one 32 MiB result: about 1,300 texts at 1024 numbers each, more with a smaller `output_dimension`.
@@ -66,7 +66,7 @@ agent-bus help '#voyage@node.example'
 ## Configuration
 
 - `model` selects the default embedding model; its default is `voyage-3.5`.
-- `batch_max_items` and `batch_max_usd` cap one batch job's texts and estimated cost; `batch_usd_per_mtok` is the batch model's price in USD per million tokens. `batch-embed` is refused until all three are set.
+- `batch_max_items` and `batch_max_usd` cap one batch job's texts and estimated cost; `batch_usd_per_mtok` is the price of `model` in USD per million tokens, so batch jobs run only that model. `batch-embed` is refused until all three are set.
 - `batch_poll` is the seconds between polls of running batch jobs, at least 5; default: 60.
 
 ## Secret keys
@@ -87,6 +87,8 @@ agent-bus help '#voyage@node.example'
 | A timeout | The outcome is uncertain; do not repeat it automatically |
 | `batch-embed needs Configuration …` | Ask the owner to set the batch caps and `batch_usd_per_mtok` |
 | `batch of N texts is over batch_max_items M`, `batch estimate … is over batch_max_usd` or `would not fit one 32 MiB result` | Split the texts into smaller jobs, or use a smaller `output_dimension`; nothing was sent |
+| `batch-embed runs only the Configuration model …` | Leave out `model`, or ask the owner to change `model` and `batch_usd_per_mtok` together |
+| `cancel outcome unknown; batch-get will show it` | Voyage gave no clear answer; `batch-get` shows `cancelling` or `cancelled` if it took the cancel, and you may ask again |
 | `no batch job … of yours` | Check the job name; only the caller who started a job can read or cancel it |
 | A job ends `unknown` | `#voyage` restarted while creating it, or Voyage answered with a server error, so the batch may run and bill; it is not sent again |
 | A job ends `interrupted` | Voyage no longer has the batch; start a new job |
@@ -107,10 +109,10 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <details>
 <summary>Requests and limits</summary>
 
-- Two kept processes read `#voyage`'s inbox. Only one at a time polls batch jobs, so the other always answers live calls. Each message is one POST to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
+- Two kept processes read `#voyage`'s inbox. Only one at a time polls batch jobs, so the other always answers live calls. Each `embed` or `request` message is one POST to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
 - A JSON `embed` may set `model` and `input_type` (`query`, `document` or null); model IDs contain at most 128 letters, digits, `.`, `_`, `/` or `-`.
 - `request <path> <JSON>` sends the JSON bytes unchanged; the JSON form is `{"method":"request","path":"/v1/rerank","body":"<raw JSON>"}`, where `body` is a string so its bytes survive.
-- Paths start `/v1/` and contain only slash-separated API names (letters, digits, `_`, `-`); URLs, queries, encoded paths and traversal are refused.
+- Paths start `/v1/` and contain only slash-separated API names (letters, digits, `_`, `-`); URLs, queries, encoded paths and traversal are refused. `/v1/batches` and `/v1/files` are refused too: only the batch methods reach them.
 - No retries, redirects or streaming; request and answer limits are 1 MiB; the whole request, including DNS and a trickling response, expires before the message deadline, capped at 60 seconds.
 - Provider echoes of the key are masked in JSON keys, values and text; logs hold only the model, byte counts and status, never prompts, answers or the key.
 

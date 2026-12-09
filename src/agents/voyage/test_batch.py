@@ -75,6 +75,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
         match = re.fullmatch(r'/v1/batches/(batch-[0-9]+)/cancel', self.path)
         if match:
             server.cancels.append(match.group(1))
+            if server.cancel_status != 200:
+                return self.answer(server.cancel_status, {'detail': 'cancel trouble'})
             return self.answer(200, {'id': match.group(1), 'status': 'cancelling'})
         self.answer(404, {'detail': 'not found'})
 
@@ -204,6 +206,7 @@ class Batch(unittest.TestCase):
         server.upload_status = server.create_status = server.download_status = 200
         server.gone = server.failing = False
         server.slow_poll = 0
+        server.cancel_status = 200
         create_connection = socket.create_connection
 
         def local_only(address, *args, **kwargs):
@@ -479,6 +482,56 @@ class Batch(unittest.TestCase):
         self.assertEqual(self.store.locks.extended, [proxy.POLL_LOCK] * 2)
         self.assertEqual(self.store.locks.held, set())
         self.assertEqual([u['state'] for u in self.updates()[2:]], ['done', 'done'])
+
+    def test_a_batch_runs_only_the_model_its_rate_prices(self):
+        self.assertEqual(self.start(['a'], model='voyage-3-large'),
+                         'error: batch-embed runs only the Configuration model voyage-3.5, the one batch_usd_per_mtok prices; nothing was sent')
+        self.assertEqual((self.server.uploads, self.server.submits), (0, []))
+        self.assertIn('job', json.loads(self.start(['a'], model='voyage-3.5')))
+        self.config['model'] = 'voyage-3-large'
+        self.assertIn('job', json.loads(self.start(['a'])))
+        self.assertEqual([r['request_params']['model'] for r in self.server.submits], ['voyage-3.5', 'voyage-3-large'])
+
+    def test_the_raw_request_never_reaches_voyages_batch_or_file_endpoints(self):
+        self.start(['a'])
+        before = (self.server.uploads, len(self.server.submits), list(self.server.gets))
+        for body in ('request /v1/batches {"endpoint":"/v1/embeddings"}', 'request /v1/batches/batch-1/cancel {}',
+                     'request /v1/files {}', 'request /v1/Files/file-in-1/content {}',
+                     json.dumps({'method': 'request', 'path': '/v1/batches/batch-1/cancel', 'body': '{}'})):
+            self.assertEqual(self.call(body), 'error: request does not reach /v1/batches or /v1/files; '
+                                              'use batch-embed, batch-get or batch-cancel', body)
+        self.assertEqual((self.server.uploads, len(self.server.submits), self.server.gets, self.server.cancels), before + ([],))
+        self.assertIn('0.25', self.call('request /v1/embeddings {"input":"x","model":"voyage-3.5"}'))
+
+    def test_a_result_file_over_the_read_limit_ends_the_job_failed(self):
+        import batch
+        self.start(['a', 'b'])
+        with patch.object(batch, 'DOWNLOAD_MAX', 40):
+            self.poll()
+            final = self.updates()[-1]
+            self.assertEqual(final['state'], 'failed')
+            self.assertEqual(final['error'], 'the output file exceeds 40 bytes')
+            self.poll()
+        self.assertEqual(len([g for g in self.server.gets if g.endswith('/content')]), 1, 'not downloaded again')
+
+    def test_a_cancel_answered_with_a_server_error_is_unknown_and_polling_resolves_it(self):
+        job = json.loads(self.start(['a', 'b', 'c', 'd']))['job']
+        self.server.cancel_status = 502
+        self.assertEqual(self.call('batch-cancel ' + json.dumps({'job': job})), 'error: cancel outcome unknown; batch-get will show it')
+        self.assertIn('cancel outcome unknown', self.log.getvalue())
+        self.assertEqual(self.store.bus.sent, [])
+        self.server.script = ['cancelled']  # the cancel was taken after all
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['state'], final['provider_status'], final['done']), ('done', 'cancelled', 2))
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job})))['seq'], final['seq'])
+
+    def test_a_cancel_the_provider_refuses_leaves_the_job_running(self):
+        job = json.loads(self.start(['a']))['job']
+        self.server.cancel_status = 400
+        self.assertEqual(self.call('batch-cancel ' + json.dumps({'job': job})),
+                         'error: the provider refused the cancel: 400 cancel trouble; the job runs on')
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job})))['state'], 'running')
 
     def test_the_package_ships_the_batch_code(self):
         self.assertIn('install -m 0644 "$here/batch.py"', (HERE / 'package.sh').read_text())

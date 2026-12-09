@@ -14,7 +14,7 @@ import time
 import urllib.parse
 
 from batch_job import custom_id
-from batch_runner import JOB_NAME, LOCK_TTL, Runner, poll_interval as runner_poll_interval
+from batch_runner import JOB_NAME, LOCK_TTL, CancelRefused, Runner, poll_interval as runner_poll_interval
 from provider_http import MAX_BYTES, ProxyError, arm_deadline, connect, redact
 
 MODEL_ID = r"[A-Za-z0-9._/-]{1,128}"
@@ -124,6 +124,10 @@ class Deadline:
         signal.signal(signal.SIGALRM, self.timer)
 
 
+class TooLarge(ProxyError):
+    """An answer over this agent's read limit: reading it again cannot succeed."""
+
+
 class Voyage:
     """The provider adapter for Voyage's batch API: an uploaded JSONL input file, results in output and error files."""
 
@@ -140,7 +144,7 @@ class Voyage:
             response = connection.getresponse()
             raw = response.read(limit + 1)
             if len(raw) > limit:
-                raise ProxyError(f"Voyage answer exceeds {limit} bytes")
+                raise TooLarge(f"Voyage answer exceeds {limit} bytes")
             return response.status, raw
         finally:
             connection.close()
@@ -196,8 +200,12 @@ class Voyage:
             results = []
             for field, read in (("output_file_id", self._output), ("error_file_id", self._error)):
                 if batch.get(field):
-                    status, raw = self._request(deadline, "GET", "/v1/files/" + urllib.parse.quote(batch[field], safe="")
-                                                + "/content", limit=DOWNLOAD_MAX)
+                    try:
+                        status, raw = self._request(deadline, "GET", "/v1/files/" + urllib.parse.quote(batch[field], safe="")
+                                                    + "/content", limit=DOWNLOAD_MAX)
+                    except TooLarge:
+                        # Every later poll would read the same file: the job ends failed, naming why.
+                        return "final", "failed", [], f"the {field.split('_')[0]} file exceeds {DOWNLOAD_MAX} bytes"
                     if status >= 300:
                         return "retry", f"{field.split('_')[0]} file not read: {status}"
                     for line in raw.splitlines():
@@ -237,8 +245,10 @@ class Voyage:
             status, raw = self._request(deadline, "POST", "/v1/batches/" + urllib.parse.quote(job["batch"], safe="") + "/cancel")
             result = self._json(status, raw)
             if isinstance(result, str):
-                raise ProxyError(result)
-            return result.get("status") or "cancelling"
+                if 400 <= status < 500:
+                    raise CancelRefused(result.removeprefix("error: "))
+                return None  # a server error: the cancel may have been taken
+            return result.get("status") if isinstance(result.get("status"), str) else None
 
 
 class Batches(Runner):
@@ -249,9 +259,13 @@ class Batches(Runner):
 
     def start(self, argument, caller, route, config):
         max_items, max_usd, price = caps(config)
-        model = argument["model"] or config.get("model", "voyage-3.5")
+        # One model, one rate: batch_usd_per_mtok prices the Configuration model, so a batch runs only that model.
+        model = config.get("model", "voyage-3.5")
         if not isinstance(model, str) or not re.fullmatch(MODEL_ID, model):
-            raise ProxyError("batch-embed needs a model ID (1..128 letters, digits, . _ / -)")
+            raise ProxyError("batch-embed needs Configuration model, a model ID (1..128 letters, digits, . _ / -)")
+        if argument["model"] is not None and argument["model"] != model:
+            return (f"error: batch-embed runs only the Configuration model {model}, the one batch_usd_per_mtok prices; "
+                    "nothing was sent")
         texts = argument["texts"]
         if len(texts) > max_items:
             return f"error: batch of {len(texts)} texts is over batch_max_items {max_items}; nothing was sent"

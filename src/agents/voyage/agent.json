@@ -40,7 +40,7 @@
         {
           "name": "path",
           "type": "string",
-          "help": "Voyage endpoint path beginning /v1/"
+          "help": "Voyage endpoint path beginning /v1/; /v1/batches and /v1/files are refused, the batch methods reach them"
         },
         {
           "name": "body",
@@ -58,7 +58,7 @@
           "name": "request",
           "type": "json",
           "rest": true,
-          "help": "A JSON object with texts (a list), and optionally model, input_type (query or document) and output_dimension (256, 512, 1024 or 2048); over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent"
+          "help": "A JSON object with texts (a list), and optionally input_type (query or document) and output_dimension (256, 512, 1024 or 2048). It runs the Configuration model, the one batch_usd_per_mtok prices; another model is refused. Over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent"
         }
       ]
     },
@@ -105,7 +105,7 @@
     },
     "batch_usd_per_mtok": {
       "type": "json",
-      "help": "The batch model's price in USD per million tokens; Voyage publishes no price an agent can read, so batch-embed is refused until it is set",
+      "help": "The Configuration model's price in USD per million tokens, the only model batch-embed runs; Voyage publishes no price an agent can read, so batch-embed is refused until it is set",
       "example": 0.06
     },
     "batch_poll": {

@@ -1,5 +1,5 @@
 {
-  "text": "Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.\nembed <text...>: Get an embedding for text. Send the text, or JSON that also names a model and input_type.\n  text (string): Text to embed; JSON also accepts model and input_type\nrequest <path> <body...>: Call a Voyage /v1/ endpoint, such as rerank, with a JSON body that is sent unchanged.\n  path (string): Voyage endpoint path beginning /v1/\n  body (string): Raw JSON request bytes\nbatch-embed <JSON request>: Embed many texts through Voyage's batch API, a third off, within 12 hours. The reply is the job's first state at once, naming the job; each later change comes to you as a message with an increasing seq, and the vectors go into #voyage's bigfile record in your order. Voyage stores the input file under the key's project.\n  request (json): A JSON object with texts (a list), and optionally model, input_type (query or document) and output_dimension (256, 512, 1024 or 2048); over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent\nbatch-get <JSON request>: Get a batch job's latest state: texts done, failed and waiting, Voyage's status, and when it ends the bigfile with every text's vector in your order. Only the caller who started the job can read it.\n  request (json): {\"job\":\"batch-…\"}, the name batch-embed answered\nbatch-cancel <JSON request>: Ask Voyage to stop a running batch job. Texts already embedded are kept and billed; the rest are dropped. Only the caller who started the job can cancel it.\n  request (json): {\"job\":\"batch-…\"}\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/voyage.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.\nembed <text...>: Get an embedding for text. Send the text, or JSON that also names a model and input_type.\n  text (string): Text to embed; JSON also accepts model and input_type\nrequest <path> <body...>: Call a Voyage /v1/ endpoint, such as rerank, with a JSON body that is sent unchanged.\n  path (string): Voyage endpoint path beginning /v1/; /v1/batches and /v1/files are refused, the batch methods reach them\n  body (string): Raw JSON request bytes\nbatch-embed <JSON request>: Embed many texts through Voyage's batch API, a third off, within 12 hours. The reply is the job's first state at once, naming the job; each later change comes to you as a message with an increasing seq, and the vectors go into #voyage's bigfile record in your order. Voyage stores the input file under the key's project.\n  request (json): A JSON object with texts (a list), and optionally input_type (query or document) and output_dimension (256, 512, 1024 or 2048). It runs the Configuration model, the one batch_usd_per_mtok prices; another model is refused. Over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent\nbatch-get <JSON request>: Get a batch job's latest state: texts done, failed and waiting, Voyage's status, and when it ends the bigfile with every text's vector in your order. Only the caller who started the job can read it.\n  request (json): {\"job\":\"batch-…\"}, the name batch-embed answered\nbatch-cancel <JSON request>: Ask Voyage to stop a running batch job. Texts already embedded are kept and billed; the rest are dropped. Only the caller who started the job can cancel it.\n  request (json): {\"job\":\"batch-…\"}\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/voyage.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
     "description": "Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
@@ -30,7 +30,7 @@
           {
             "type": "string",
             "name": "path",
-            "help": "Voyage endpoint path beginning /v1/"
+            "help": "Voyage endpoint path beginning /v1/; /v1/batches and /v1/files are refused, the batch methods reach them"
           },
           {
             "type": "string",
@@ -49,7 +49,7 @@
             "type": "json",
             "name": "request",
             "rest": true,
-            "help": "A JSON object with texts (a list), and optionally model, input_type (query or document) and output_dimension (256, 512, 1024 or 2048); over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent"
+            "help": "A JSON object with texts (a list), and optionally input_type (query or document) and output_dimension (256, 512, 1024 or 2048). It runs the Configuration model, the one batch_usd_per_mtok prices; another model is refused. Over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent"
           }
         ]
       },
@@ -105,7 +105,7 @@
       },
       "batch_usd_per_mtok": {
         "type": "json",
-        "help": "The batch model's price in USD per million tokens; Voyage publishes no price an agent can read, so batch-embed is refused until it is set",
+        "help": "The Configuration model's price in USD per million tokens, the only model batch-embed runs; Voyage publishes no price an agent can read, so batch-embed is refused until it is set",
         "example": 0.06
       },
       "batch_poll": {
