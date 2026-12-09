@@ -36,8 +36,12 @@ describe("the default listing", () => {
       { name: "#on@h", kind: "agent", owner: "o", readers: 1 },
       { name: "#off@h", kind: "agent", owner: "o", readers: 0 },
       { name: "#old@h", kind: "agent", owner: "o" },
+      // Declared down or retired, drained by a reader: it takes no message.
+      { name: "#down@h", kind: "agent", owner: "o", readers: 1, status: "down" },
+      { name: "#gone@h", kind: "agent", owner: "o", readers: 1, status: "retired" },
     ];
     expect(beingRead(rows).map((r) => r.name)).toEqual(["#on@h"]);
+    expect(catalogue(rows[3]!)).toStartWith("#down@h (down)  [agent]");
   });
   test("a kind or all asks for that, readers or not", () => {
     expect(listing("queue", false)).toEqual({ kind: "queue", live: false });

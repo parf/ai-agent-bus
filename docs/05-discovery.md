@@ -75,6 +75,7 @@ A pool is one name read by several machines, so the name no longer says which on
 
 `agent-bus ls --table` renders a table; plain `ls` retains JSON.
 **With no option, both list only the agents being read now** — agents with at least one reader, the ones that can take a message.
+- An agent declared down or retired is never among them, even while a reader drains it: it takes no message. `--all` lists it, marked with its state ([declared state](constitution.md#common-record-fields)).
 - `--kind k` lists every record of that kind, readers or not; `--all` lists everything the caller may see; a single name looks that record up.
 - `ab_ls` follows the same rule, with `kind` and `all: true`.
 - The web face's lists are not filtered this way.

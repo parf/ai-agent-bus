@@ -976,12 +976,15 @@ func withReaders(body []byte) ([]byte, error) {
 	kept := make([]json.RawMessage, 0, len(all))
 	for _, raw := range all {
 		var r struct {
-			Readers *int `json:"readers"`
+			Readers *int   `json:"readers"`
+			Status  string `json:"status"`
 		}
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, err
 		}
-		if r.Readers != nil && *r.Readers > 0 {
+		// One declared down or retired takes no message, whatever reads it
+		// (Plans/R1.2/records.md#down-and-retired); --all lists it.
+		if r.Readers != nil && *r.Readers > 0 && r.Status != protocol.StatusDown && r.Status != protocol.StatusRetired {
 			kept = append(kept, raw)
 		}
 	}

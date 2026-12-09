@@ -52,6 +52,7 @@ export type ResourceCard = { uri: string; template?: boolean; name?: string; tit
   size?: number; icons?: unknown[]; annotations?: Record<string, unknown>; source?: string };
 
 export type Record_ = { name: string; kind: string; addr?: string; descr?: string; owner: string;
+  status?: string; // active, or declared down or retired (Plans/R1.2/records.md#down-and-retired)
   script?: string; // what agent-bus run serves an agent with (docs/06-dedicated-runner.md#script-agents)
   resource?: ResourceCard;
   maintainers?: string[];

@@ -84,7 +84,7 @@ func TestHumanListLabelsEntitiesWithoutChangingJSONKinds(t *testing.T) {
 func TestDefaultListIsTheAgentsBeingRead(t *testing.T) {
 	t.Setenv("AGENT_BUS_TOKEN", "fixture-token")
 	var asked string
-	answer := `[{"name":"#on@h","kind":"agent","owner":"o@h","readers":1,"descr":"kept as sent"},{"name":"#idle@h","kind":"agent","owner":"o@h","readers":0},{"name":"#old@h","kind":"agent","owner":"o@h"}]`
+	answer := `[{"name":"#on@h","kind":"agent","owner":"o@h","readers":1,"descr":"kept as sent"},{"name":"#idle@h","kind":"agent","owner":"o@h","readers":0},{"name":"#old@h","kind":"agent","owner":"o@h"},{"name":"#paused@h","kind":"agent","owner":"o@h","status":"down","readers":1}]`
 	srv := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = r.URL.Query().Get("kind")
 		w.Header().Set("Content-Type", "application/json")
@@ -105,6 +105,14 @@ func TestDefaultListIsTheAgentsBeingRead(t *testing.T) {
 	}
 	if strings.Contains(raw, "#idle@h") || strings.Contains(raw, "#old@h") {
 		t.Fatalf("an agent nobody reads was listed: %s", raw)
+	}
+	// Declared down, it takes no message though a reader drains it
+	// (Plans/R1.2/records.md#down-and-retired); --all lists it with its state.
+	if strings.Contains(raw, "#paused@h") {
+		t.Fatalf("a down agent with a reader was listed by default: %s", raw)
+	}
+	if all := captureOutput(t, func() error { return ls([]string{"--table", "--all"}) }); !strings.Contains(all, "#paused@h (down)") {
+		t.Fatalf("--all does not list the down agent with its state: %s", all)
 	}
 	human := captureOutput(t, func() error { return ls([]string{"--table"}) })
 	if !strings.Contains(human, "#on@h") || strings.Contains(human, "#idle@h") {

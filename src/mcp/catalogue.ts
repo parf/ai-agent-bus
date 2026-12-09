@@ -30,7 +30,8 @@ export function catalogue(r: Record_, now = Date.now()): string {
     r.last_used ? `last used ${ago(r.last_used, now)}` : undefined,
     r.config_sha ? `configured (${r.config_sha.slice(0, 12)})` : undefined,
   ].filter(Boolean);
-  return `${r.name}  [${r.kind}]  ${r.descr ?? ""}`.trimEnd() + `\n    ${notes.join(" · ")}`;
+  const state = r.status === "down" || r.status === "retired" ? ` (${r.status})` : "";
+  return `${r.name}${state}  [${r.kind}]  ${r.descr ?? ""}`.trimEnd() + `\n    ${notes.join(" · ")}`;
 }
 
 // What ab_ls asks the daemon for and keeps. With neither a kind nor `all`, it
@@ -40,6 +41,8 @@ export function listing(kind: string | undefined, all: boolean): { kind?: string
   return kind || all ? { kind, live: false } : { kind: "agent", live: true };
 }
 
+// One declared down or retired takes no message, whatever reads it; `all`
+// lists it with its state (Plans/R1.2/records.md#down-and-retired).
 export function beingRead(records: Record_[]): Record_[] {
-  return records.filter((r) => (r.readers ?? 0) > 0);
+  return records.filter((r) => (r.readers ?? 0) > 0 && r.status !== "down" && r.status !== "retired");
 }
