@@ -269,14 +269,19 @@ if (( roster_only )); then show_roster; exit 0; fi
 # --hold and --unhold: the hold list, rewritten whole beside itself and renamed in.
 if [[ -n $hold_win || -n $unhold_win ]]; then
     w=$(resolve_window "$hold_win$unhold_win") || die 64 "unknown window '$hold_win$unhold_win'; windows: ${windows[*]}"
-    # Writers take an exclusive lock on the list's directory, so two edits never lose one another.
-    exec 9<"$(dirname "$holds_file")" && flock --wait 30 9 || die 75 "--hold: could not lock $(dirname "$holds_file") within 30 s; nothing changed"
-    if [[ -n $hold_win ]] && is_held "$w"; then echo "$w is already held."; exit 0; fi
-    if [[ -n $unhold_win ]] && ! is_held "$w"; then echo "$w is not held."; exit 0; fi
-    if (( dry_run )); then
+    flag=--hold; [[ -n $hold_win ]] || flag=--unhold
+    if (( dry_run )); then   # reads only, so it never waits on the lock
+        if [[ -n $hold_win ]] && is_held "$w"; then echo "$w is already held."; exit 0; fi
+        if [[ -n $unhold_win ]] && ! is_held "$w"; then echo "$w is not held."; exit 0; fi
         [[ -n $hold_win ]] && echo "dry-run: add $w to $holds_file" || echo "dry-run: remove $w from $holds_file"
         exit 0
     fi
+    # Writers take an exclusive lock on the list's directory, so two edits never lose one another.
+    dir=$(dirname "$holds_file")
+    [[ -d $dir ]] || die 69 "$flag: the hold list's directory $dir does not exist; nothing changed"
+    exec 9<"$dir" && flock --wait 30 9 || die 75 "$flag: could not lock $dir within 30 s; nothing changed"
+    if [[ -n $hold_win ]] && is_held "$w"; then echo "$w is already held."; exit 0; fi
+    if [[ -n $unhold_win ]] && ! is_held "$w"; then echo "$w is not held."; exit 0; fi
     tmp=$(mktemp "$holds_file.XXXXXX")
     { [[ -r $holds_file ]] && grep -vxF -- "$w" "$holds_file"; [[ -n $hold_win ]] && echo "$w"; } >"$tmp" || true
     mv "$tmp" "$holds_file"

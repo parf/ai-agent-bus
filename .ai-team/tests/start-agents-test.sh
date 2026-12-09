@@ -228,8 +228,14 @@ hsa() { HOME=$home AB_DVP_CONFIG=$config AB_DVP_HOLDS=$holds bash "$script" "$@"
 exec 8<"$base"; flock 8
 hsa --hold W2B & hp=$!; sleep 1
 check 'hold waits while another writer has the lock' "$([[ -e $holds ]] && echo written || echo waiting)" waiting
+t0=$SECONDS; run_sa --unhold W2B --dry-run
+check 'dry-run answers at once under a held lock' "$rc $((SECONDS - t0 < 3))" '0 1'
+has 'dry-run under a held lock: says what it would do' "$out" 'W2B is not held'
 echo LEAD1 >"$holds"; flock -u 8; exec 8<&-; wait $hp
 check 'hold after the lock: the other edit survives' "$(sort "$holds" | paste -sd' ')" 'LEAD1 W2B'
+rm -f "$holds"
+sa env AB_DVP_HOLDS=$base/no-such-dir/holds.local bash "$script" --unhold W2B
+check 'unhold, no list directory: its own refusal' "$rc" 69; has 'unhold, no list directory: names --unhold' "$out" '--unhold: the hold list'"'"'s directory'
 rm -f "$holds"
 for i in 1 2 3; do
     for x in W2B LEAD1 W2C QA2; do hsa --hold $x & done; wait
