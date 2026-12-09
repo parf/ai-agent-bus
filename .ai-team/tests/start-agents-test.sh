@@ -23,9 +23,11 @@ cat >"$bin/agent-bus" <<'EOF'
 printf 'agent-bus %s\n' "$*" >>"$FAKE_LOG"
 printf 'ADDR=%s TOKEN=%s NAME=%s\n' "${AGENT_BUS_ADDR:-}" "${AGENT_BUS_TOKEN:-}" "${AGENT_BUS_NAME:-}" >>"$FAKE_LOG.env"
 case " $* " in
-    *" ls "*) printf '%s\n' "${FAKE_LS:-[]}" ;;
+    *" ls "*) n=$(cat "$FAKE_LOG.lsn" 2>/dev/null || echo 0); echo $((n + 1)) >"$FAKE_LOG.lsn"
+        if [[ -n ${FAKE_LS_AFTER:-} ]] && (( n >= 1 )); then printf '%s\n' "$FAKE_LS_AFTER"; else printf '%s\n' "${FAKE_LS:-[]}"; fi ;;
     *" config "*) cat >"$FAKE_LOG.config"; [[ -z ${FAKE_CONFIG_FAIL:-} ]] || { rm -f "$FAKE_CONFIG_FAIL"; exit 1; } ;;
-    *" call "*" restart "*) [[ -z ${FAKE_RESTART_FAIL:-} ]] || exit 1; echo '{"body":"fake restart"}' ;;
+    *" call "*" restart "*) printf 'restart\n' >>"$FAKE_LOG.restarts"
+        [[ -z ${FAKE_RESTART_FAIL:-} ]] || exit 1; echo '{"body":"fake restart"}' ;;
     *" call "*" list"*) jq -cn --arg b "${FAKE_LIST:-fake list}" '{body: $b}' ;;
     *" call "*) for m in list restart start stop; do [[ " $* " == *" $m"* ]] && { printf '{"body":"fake %s"}\n' "$m"; exit 0; }; done ;;
 esac
@@ -71,7 +73,7 @@ GATE - none agent-bus run '#ab-gate' --algo=json --tags=ab-dvp /x/gate.sh
 EOF
 }
 holds=$base/holds.local
-sa() { : >"$log"; out=$(HOME=$home AB_DVP_CONFIG=$config AB_DVP_HOLDS=$holds "$@" 2>&1); rc=$?; calls=$(cat "$log"); }
+sa() { rm -f "$log.lsn" "$log.restarts"; : >"$log"; out=$(HOME=$home AB_DVP_CONFIG=$config AB_DVP_HOLDS=$holds "$@" 2>&1); rc=$?; calls=$(cat "$log"); }
 run_sa() { sa bash "$script" "$@"; }
 
 echo '# the roster without ai-usage: blank usage, exit 0'
@@ -243,7 +245,9 @@ has 'switch dry-run: would apply' "$out" 'dry-run: owner config #tmux-sessions/a
 has 'switch dry-run: would restart' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
 lacks 'switch dry-run: nothing reaches the bus' "$calls" 'config'
 rm -f "$log.config"
-FAKE_LIST='"W2B": present; pane alive=yes; pid=1' run_sa --switch w2b claude-5
+OLD='[{"name":"#ab-w2b@parf.us","readers":1,"at":"2026-12-09T10:00:00-05:00"}]'
+NEW='[{"name":"#ab-w2b@parf.us","readers":1,"at":"2026-12-09T10:05:00-05:00"}]'
+FAKE_LS=$OLD FAKE_LS_AFTER=$NEW run_sa --switch w2b claude-5
 check 'switch: exit 0' "$rc" 0
 check 'switch: the config names the new account' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-5
 check 'switch: the other windows keep theirs' "$(jq -r '.windows[] | select(.name == "DIR") | .env.AB_ACCOUNT' "$config")" claude-4
@@ -256,17 +260,22 @@ run_sa --switch W2B claude-5
 check 'switch without its launcher: refused before any change' "$rc $(acct "$config")" '69 claude-4'
 lacks 'switch without its launcher: no config applied' "$calls" ' config '
 mv "$bin/ab-claude.off" "$bin/ab-claude"
-FAKE_LIST='"W2B": missing; pane alive=no' AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
-check 'switch not back up: fails' "$rc" 70
+FAKE_LIST='"W2B": present; pane alive=no' AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
+check 'switch, a dead pane and no reader: fails' "$rc" 70
 check 'switch not back up: the config file is restored' "$(acct "$config")" claude-4
 check 'switch not back up: the restored config is applied' "$(acct "$log.config")" claude-4
-has 'switch not back up: says so' "$out" 'W2B did not come back up within 2 s; restored W2B to claude-4'
+has 'switch not back up: restarted on the old account' "$out" 'W2B did not register a new reader within 2 s; restored W2B to claude-4 in the config and #tmux-sessions, and restarted W2B on claude-4.'
+check 'switch not back up: two restarts, new then old' "$(wc -l < "$log.restarts")" 2
+FAKE_LIST='"W2B": present; pane alive=yes' FAKE_LS=$OLD AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
+check 'switch, live before and never re-registered: fails' "$rc $(acct "$config")" '70 claude-4'
 FAKE_RESTART_FAIL=1 run_sa --switch W2B claude-5
 check 'switch restart fails: restored' "$rc $(acct "$config") $(acct "$log.config")" '70 claude-4 claude-4'
+has 'switch restart fails: says the window may be down, with the fix' "$out" "it may be down or still on claude-5. Fix: agent-bus call '#tmux-sessions/ab-dvp@parf.us' 'restart W2B'"
 touch "$base/cfgfail"; FAKE_CONFIG_FAIL=$base/cfgfail run_sa --switch W2B claude-5
 check 'switch apply fails: restored and re-applied' "$rc $(acct "$config") $(acct "$log.config")" '70 claude-4 claude-4'
-FAKE_LS='[{"name":"#ab-w2b@parf.us","readers":1}]' AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
-check 'switch: a live name counts as back up' "$rc $(acct "$config")" '0 claude-5'
+check 'switch apply fails: the window is not restarted' "$([[ -e $log.restarts ]] && echo restarted || echo untouched)" untouched
+FAKE_LS_AFTER=$NEW AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
+check 'switch: a name with no record before counts once it registers' "$rc $(acct "$config")" '0 claude-5'
 good_cfg
 run_sa --switch CEO claude-1; check 'switch CEO: refused' "$rc" 64
 AGENT_BUS_NAME='#ab-w2b@parf.us' run_sa --switch W2B claude-1; check "switch the caller's own window: refused" "$rc" 64

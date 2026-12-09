@@ -68,9 +68,10 @@ so a command never names ab-claude, ab-codex, ab-opencode or -N itself.
                       cap (weekly priority X); without ai-usage, skip nothing and say so
   --switch WINDOW ACCOUNT
                       Set WINDOW's AB_ACCOUNT in the config, apply the config to
-                      #tmux-sessions, restart WINDOW and wait until it is up again
-                      (AB_SWITCH_VERIFY s, default 60); on any failure the old account is
-                      restored and applied. Then commit the config. Refuses CEO, the
+                      #tmux-sessions, restart WINDOW and wait for its bus name to get a new
+                      reader (AB_SWITCH_VERIFY s, default 60); on any failure the old account
+                      is restored, applied, and a restarted window restarted on it. Then
+                      commit the config. Refuses CEO, the
                       caller's own window and a launcher that is not installed
   --dry-run           Print what would be started, stopped, opened, sent or written; change nothing
   --to KITTY_SOCKET   Target a Kitty remote-control socket
@@ -308,25 +309,38 @@ if [[ -n $switch_win ]]; then
             && mv "$tmp" "$config" || { rm -f "$tmp"; return 1; }
     }
     apply_config() { owner config "$sessions_agent" - <"$config" >/dev/null; }
-    # Any failure after the edit puts the old account back, in the file and in #tmux-sessions.
+    # The window's bus name: "<readers> <at>", at being when its state last changed (a reader attaching).
+    reg_at() {
+        owner ls --tag ab-dvp --json | jq -r --arg n "${bus_of[$w]}" \
+            '[.[] | select(.name == $n or (.name | startswith($n + "@")))][0] // {} | "\(.readers // 0) \(.at // "-")"'
+    }
+    restarted=0
+    # Any failure after the edit puts the old account back, in the file and in #tmux-sessions, and a
+    # window already restarted on the new account is restarted on the old one.
     restore() {
         local why=$1
-        if set_account "$from" && apply_config; then
-            die 70 "$why; restored $w to $from in the config and #tmux-sessions. If $w is down, start it: .ai-team/start-agents.sh --run $w"
-        fi
-        die 70 "$why; restoring $from also failed: check $config and apply it: agent-bus config '$sessions_agent' - < $config"
+        set_account "$from" && apply_config \
+            || die 70 "$why; restoring $from also failed: check $config and apply it: agent-bus config '$sessions_agent' - < $config; then: .ai-team/start-agents.sh --run $w"
+        (( restarted )) || die 70 "$why; restored $w to $from in the config and #tmux-sessions; $w was not restarted."
+        owner call "$sessions_agent" --wait 120s restart "$w" >/dev/null \
+            && die 70 "$why; restored $w to $from in the config and #tmux-sessions, and restarted $w on $from."
+        die 70 "$why; restored $from in the config and #tmux-sessions, but restarting $w failed: it may be down or still on $switch_to. Fix: agent-bus call '$sessions_agent' 'restart $w', or .ai-team/start-agents.sh --run $w"
     }
     set_account "$switch_to" || die 70 "could not write $config; nothing changed."
     echo "Config: $w $from → $switch_to."
     apply_config || restore "applying the config to $sessions_agent failed"
     echo "Applied the config to $sessions_agent."
+    read -r _ before <<< "$(reg_at)"
+    restarted=1
     out=$(owner call "$sessions_agent" --wait 120s restart "$w") || restore "restarting $w failed"
     body <<< "$out" | sed 's/^/  /'
-    # Up again: its pane alive in #tmux-sessions, or its name live on the bus, within the deadline.
+    # Up again: its bus name has a reader that registered after the restart, within the deadline.
+    # An alive pane is not enough: the launcher can still die or stop at a login.
     deadline=$((SECONDS + ${AB_SWITCH_VERIFY:-60}))
-    until owner call "$sessions_agent" --wait 30s list | body | grep -qE "^\"$w\": present; pane alive=yes" \
-          || { [[ -n ${bus_of[$w]} ]] && is_live_name "${bus_of[$w]}" "$(live_names)"; }; do
-        (( SECONDS < deadline )) || restore "$w did not come back up within ${AB_SWITCH_VERIFY:-60} s"
+    while :; do
+        read -r readers at <<< "$(reg_at)"
+        (( readers > 0 )) && [[ $at != - && ( $before == - || $at > "$before" ) ]] && break
+        (( SECONDS < deadline )) || restore "$w did not register a new reader within ${AB_SWITCH_VERIFY:-60} s"
         sleep 2
     done
     echo "Restarted $w on $switch_to. Now commit .ai-team/ab-dvp-v2-config.json."
