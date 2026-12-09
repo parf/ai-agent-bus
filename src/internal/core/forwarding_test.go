@@ -140,8 +140,8 @@ func TestTheDestinationsRulesDecideAForward(t *testing.T) {
 	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "4"}); !errors.Is(err, ErrUnknown) {
-		t.Fatalf("a forward to an inactive destination: %v", err)
+	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "4"}); !errors.Is(err, ErrDown) {
+		t.Fatalf("a forward to a down destination: %v", err)
 	}
 }
 
@@ -348,11 +348,19 @@ func TestABrokenRouteIsLoggedAndAnUnknownNameIsNot(t *testing.T) {
 	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "y"}); !errors.Is(err, ErrUnknown) {
+	// A destination declared down or retired answers with its state, never
+	// as no such name (Plans/R1.2/records.md#down-and-retired).
+	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "y"}); !errors.Is(err, ErrDown) {
 		t.Fatal(err)
 	}
-	if !rep.has("the route from #a@h to #b@h is broken: #b@h is absent or inactive") {
-		t.Fatalf("a route to an inactive destination was not logged: %v", rep.lines)
+	if !rep.has("the route from #a@h to #b@h is broken: #b@h is down") {
+		t.Fatalf("a route to a down destination was not logged: %v", rep.lines)
+	}
+	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusRetired)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "y"}); !errors.Is(err, ErrRetired) {
+		t.Fatal(err)
 	}
 	n := len(rep.lines)
 	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "nobody@h", Body: "z"}); !errors.Is(err, ErrUnknown) {

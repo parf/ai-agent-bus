@@ -1776,6 +1776,17 @@ func (b *Bus) route(rec protocol.Record, e protocol.Envelope, observed *delivery
 		next = b.resolve(next)
 		dst, ok := b.entity(next)
 		if !ok {
+			// A destination declared down or retired answers with its state,
+			// after its ACL, as a direct send would
+			// (Plans/R1.2/records.md#down-and-retired).
+			if held, declared := b.declared(next); declared {
+				if !b.admits(held, rec.Name) {
+					b.warnRepeated("the route from %s to %s is broken: %s no longer allows %s", rec.Name, next, next, rec.Name)
+					return fmt.Errorf("%s may not forward to %s: %w", rec.Name, next, ErrNotAllow)
+				}
+				b.warnRepeated("the route from %s to %s is broken: %s is %s", rec.Name, next, next, held.Status)
+				return stateErr(held)
+			}
 			b.warnRepeated("the route from %s to %s is broken: %s is absent or inactive", rec.Name, next, next)
 			return fmt.Errorf("no such route destination: %s, from %s (%w)", next, rec.Name, ErrUnknown)
 		}
