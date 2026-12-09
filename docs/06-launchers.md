@@ -50,7 +50,7 @@ Follow the [receipt rules](04-messaging.md#receipts).
 
 ## Smart launchers
 
-`ab-claude`, `ab-codex` and `ab-opencode` start sessions as the current OS user.
+`ab-claude`, `ab-codex` and `ab-opencode` start sessions as the current OS user. `ab-claude` starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
 
 | Concern | Behavior |
 |---|---|
@@ -361,7 +361,7 @@ organizations using official channel plugins must include those entries too.
 - If the cached org policy is stale, start a fresh Claude session: startup refetches `~/.claude/remote-settings.json`.
 - Confirm that it contains the allowlist; do not edit that cache.
 - Enabling Channels alone is insufficient when the private plugin is not allowlisted.
-- First-use workspace trust is separate from channel approval; see [starting without questions](user/ai-cli.md#try-this-first).
+- First-use workspace trust is separate from channel approval; see [smart launchers](#smart-launchers).
 
 ## Runtime isolation and recovery
 
