@@ -24,7 +24,9 @@ printf 'agent-bus %s\n' "$*" >>"$FAKE_LOG"
 printf 'ADDR=%s TOKEN=%s NAME=%s\n' "${AGENT_BUS_ADDR:-}" "${AGENT_BUS_TOKEN:-}" "${AGENT_BUS_NAME:-}" >>"$FAKE_LOG.env"
 case " $* " in
     *" ls "*) printf '%s\n' "${FAKE_LS:-[]}" ;;
-    *" config "*) cat >"$FAKE_LOG.config" ;;
+    *" config "*) cat >"$FAKE_LOG.config"; [[ -z ${FAKE_CONFIG_FAIL:-} ]] || { rm -f "$FAKE_CONFIG_FAIL"; exit 1; } ;;
+    *" call "*" restart "*) [[ -z ${FAKE_RESTART_FAIL:-} ]] || exit 1; echo '{"body":"fake restart"}' ;;
+    *" call "*" list"*) jq -cn --arg b "${FAKE_LIST:-fake list}" '{body: $b}' ;;
     *" call "*) for m in list restart start stop; do [[ " $* " == *" $m"* ]] && { printf '{"body":"fake %s"}\n' "$m"; exit 0; }; done ;;
 esac
 exit 0
@@ -169,6 +171,8 @@ lacks 'all selected live: no Kitty' "$calls$out" '--detach'
 run_sa --run W2B --dry-run
 has 'one missing: a detached Kitty would open' "$out" 'dry-run: kitty --detach'
 has 'one missing: it reruns only that window' "$out" 'start-agents.sh --run W2B --to'
+run_sa --run --hold-full --dry-run
+has 'the Kitty rerun keeps --hold-full' "$out" 'start-agents.sh --run --hold-full --to'
 unset DISPLAY
 
 echo '# --stop'
@@ -239,13 +243,30 @@ has 'switch dry-run: would apply' "$out" 'dry-run: owner config #tmux-sessions/a
 has 'switch dry-run: would restart' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
 lacks 'switch dry-run: nothing reaches the bus' "$calls" 'config'
 rm -f "$log.config"
-run_sa --switch w2b claude-5
+FAKE_LIST='"W2B": present; pane alive=yes; pid=1' run_sa --switch w2b claude-5
 check 'switch: exit 0' "$rc" 0
 check 'switch: the config names the new account' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-5
 check 'switch: the other windows keep theirs' "$(jq -r '.windows[] | select(.name == "DIR") | .env.AB_ACCOUNT' "$config")" claude-4
 check 'switch: the applied config is the new file' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$log.config")" claude-5
 has 'switch: the window restarts' "$calls" 'agent-bus call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
 has 'switch: asks for the commit' "$out" 'commit .ai-team/ab-dvp-v2-config.json'
+acct() { jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$1"; }
+good_cfg; mv "$bin/ab-claude" "$bin/ab-claude.off"
+run_sa --switch W2B claude-5
+check 'switch without its launcher: refused before any change' "$rc $(acct "$config")" '69 claude-4'
+lacks 'switch without its launcher: no config applied' "$calls" ' config '
+mv "$bin/ab-claude.off" "$bin/ab-claude"
+FAKE_LIST='"W2B": missing; pane alive=no' AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
+check 'switch not back up: fails' "$rc" 70
+check 'switch not back up: the config file is restored' "$(acct "$config")" claude-4
+check 'switch not back up: the restored config is applied' "$(acct "$log.config")" claude-4
+has 'switch not back up: says so' "$out" 'W2B did not come back up within 2 s; restored W2B to claude-4'
+FAKE_RESTART_FAIL=1 run_sa --switch W2B claude-5
+check 'switch restart fails: restored' "$rc $(acct "$config") $(acct "$log.config")" '70 claude-4 claude-4'
+touch "$base/cfgfail"; FAKE_CONFIG_FAIL=$base/cfgfail run_sa --switch W2B claude-5
+check 'switch apply fails: restored and re-applied' "$rc $(acct "$config") $(acct "$log.config")" '70 claude-4 claude-4'
+FAKE_LS='[{"name":"#ab-w2b@parf.us","readers":1}]' AB_SWITCH_VERIFY=2 run_sa --switch W2B claude-5
+check 'switch: a live name counts as back up' "$rc $(acct "$config")" '0 claude-5'
 good_cfg
 run_sa --switch CEO claude-1; check 'switch CEO: refused' "$rc" 64
 AGENT_BUS_NAME='#ab-w2b@parf.us' run_sa --switch W2B claude-1; check "switch the caller's own window: refused" "$rc" 64

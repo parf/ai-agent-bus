@@ -68,8 +68,10 @@ so a command never names ab-claude, ab-codex, ab-opencode or -N itself.
                       cap (weekly priority X); without ai-usage, skip nothing and say so
   --switch WINDOW ACCOUNT
                       Set WINDOW's AB_ACCOUNT in the config, apply the config to
-                      #tmux-sessions and restart WINDOW; then commit the config.
-                      Refuses CEO and the caller's own window
+                      #tmux-sessions, restart WINDOW and wait until it is up again
+                      (AB_SWITCH_VERIFY s, default 60); on any failure the old account is
+                      restored and applied. Then commit the config. Refuses CEO, the
+                      caller's own window and a launcher that is not installed
   --dry-run           Print what would be started, stopped, opened, sent or written; change nothing
   --to KITTY_SOCKET   Target a Kitty remote-control socket
   -h, --help          Show this help and current team status
@@ -290,22 +292,43 @@ if [[ -n $switch_win ]]; then
     [[ $from != "$switch_to" ]] || { echo "$w already runs on $switch_to."; exit 0; }
     old=$(AB_ACCOUNT=$from "$team_dir/launch.sh" --which); new=$(AB_ACCOUNT=$switch_to "$team_dir/launch.sh" --which)
     [[ ${old%% *} == "${new%% *}" ]] || die 64 "--switch: $w runs ${old%% *}; $switch_to is ${new%% *} (a switch keeps the runtime)"
+    command -v "${new%% *}" >/dev/null 2>&1 || die 69 "--switch: launcher ${new%% *} is not installed; nothing changed"
     if (( dry_run )); then
         echo "dry-run: set $w's AB_ACCOUNT to $switch_to in $config"
         act owner config "$sessions_agent" - "< $config"
         sessions_call 120s restart "$w"
+        echo "dry-run: wait for $w to be up again, else restore $from"
         exit 0
     fi
-    tmp=$(mktemp "$config.XXXXXX")
-    jq --indent 1 --arg w "$w" --arg a "$switch_to" '(.windows[] | select(.name == $w) | .env.AB_ACCOUNT) = $a' "$config" >"$tmp" \
-        && mv "$tmp" "$config" || { rm -f "$tmp"; die 70 "could not write $config; nothing changed."; }
+    # The config file with WINDOW's AB_ACCOUNT set to ACCOUNT, rewritten beside itself and renamed in.
+    set_account() {
+        local tmp
+        tmp=$(mktemp "$config.XXXXXX")
+        jq --indent 1 --arg w "$w" --arg a "$1" '(.windows[] | select(.name == $w) | .env.AB_ACCOUNT) = $a' "$config" >"$tmp" \
+            && mv "$tmp" "$config" || { rm -f "$tmp"; return 1; }
+    }
+    apply_config() { owner config "$sessions_agent" - <"$config" >/dev/null; }
+    # Any failure after the edit puts the old account back, in the file and in #tmux-sessions.
+    restore() {
+        local why=$1
+        if set_account "$from" && apply_config; then
+            die 70 "$why; restored $w to $from in the config and #tmux-sessions. If $w is down, start it: .ai-team/start-agents.sh --run $w"
+        fi
+        die 70 "$why; restoring $from also failed: check $config and apply it: agent-bus config '$sessions_agent' - < $config"
+    }
+    set_account "$switch_to" || die 70 "could not write $config; nothing changed."
     echo "Config: $w $from → $switch_to."
-    owner config "$sessions_agent" - <"$config" >/dev/null \
-        || die 70 "the config file says $switch_to but #tmux-sessions was not updated; $w is untouched. Apply it: agent-bus config '$sessions_agent' - < $config"
+    apply_config || restore "applying the config to $sessions_agent failed"
     echo "Applied the config to $sessions_agent."
-    out=$(owner call "$sessions_agent" --wait 120s restart "$w") \
-        || die 70 "config applied, but restarting $w failed; start it with: .ai-team/start-agents.sh --run $w"
+    out=$(owner call "$sessions_agent" --wait 120s restart "$w") || restore "restarting $w failed"
     body <<< "$out" | sed 's/^/  /'
+    # Up again: its pane alive in #tmux-sessions, or its name live on the bus, within the deadline.
+    deadline=$((SECONDS + ${AB_SWITCH_VERIFY:-60}))
+    until owner call "$sessions_agent" --wait 30s list | body | grep -qE "^\"$w\": present; pane alive=yes" \
+          || { [[ -n ${bus_of[$w]} ]] && is_live_name "${bus_of[$w]}" "$(live_names)"; }; do
+        (( SECONDS < deadline )) || restore "$w did not come back up within ${AB_SWITCH_VERIFY:-60} s"
+        sleep 2
+    done
     echo "Restarted $w on $switch_to. Now commit .ai-team/ab-dvp-v2-config.json."
     exit 0
 fi
@@ -444,6 +467,7 @@ if (( ! kitty_ready )); then
     echo 'Opening detached Kitty; the team tabs open inside it.'
     rerun=(--run "${selected[@]}")
     (( roles )) && rerun+=(--roles)
+    (( hold_full )) && rerun+=(--hold-full)    # the rerun skips the same capped accounts
     if (( dry_run )); then act kitty --detach --listen-on "$new_socket" "$team_dir/start-agents.sh" "${rerun[@]}" --to "$new_socket"; exit 0; fi
     exec env -u KITTY_LISTEN_ON AB_DVP_KITTY_BOOTSTRAPPED=1 kitty --detach \
         --listen-on "$new_socket" -o allow_remote_control=socket-only \
