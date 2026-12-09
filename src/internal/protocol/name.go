@@ -272,3 +272,30 @@ const (
 	StatusDown     = "down"
 	StatusRetired  = "retired"
 )
+
+// Bare is an Agent's name as output shows it on a node whose own realm is
+// realm: without that ending (Plans/R1.2/short-names.md#shape). A User, a
+// Group, a mounted name, another realm and a node with no realm keep the
+// name as given, since only an Agent's two spellings are one record (and a
+// Service's, which the daemon strips itself, knowing the record's kind). A
+// name that does not parse is returned unchanged.
+func Bare(name, realm string) string {
+	if !IsAgentName(name) {
+		return name
+	}
+	return WithoutRealm(name, realm)
+}
+
+// WithoutRealm is name without the ending @realm, for a name the caller
+// knows is an Agent's or a Service's; anything else is returned unchanged.
+func WithoutRealm(name, realm string) string {
+	if realm == "" || !strings.HasSuffix(name, "@"+realm) {
+		return name
+	}
+	n, err := ParseName(name)
+	if err != nil || n.Mount != "" || n.Realm != realm {
+		return name
+	}
+	n.Realm = ""
+	return n.String()
+}
