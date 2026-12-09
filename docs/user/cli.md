@@ -169,7 +169,7 @@ A 📡 [service](../03-records-service.md#what-a-service-is) usually needs a pas
 - **Take it out of service:** `agent-bus manage jobs@demo --status down` refuses new sends with `409`; `--status retired` refuses them with `410` and drops its credential; `--status active` brings it back.
 - **Change inbox limits:** `agent-bus manage jobs@demo --bound=250 --ttl=1h --overflow=ring`. Set any of the three independently. The bound is a positive message count and the TTL is a positive duration. Use `--ttl=` for no expiry and `--overflow=strict` to refuse new messages when full. These flags apply to records with an inbox queue.
 - **Replace the labels:** `agent-bus manage jobs@demo --tags 'work,alerts'`; `--tags=` clears them ([tag rules](../03-records.md#tags)).
-- **Set a group's whole membership:** `agent-bus group @crew alice@demo '#worker'`
+- **Set a group's whole membership:** `agent-bus group @crew alice@demo '#worker@demo'` (a member is named as its record is stored)
 - Every list (allow, maintainers, deliver-to, tags) takes `--add-`, `--add-to-set-` and `--remove-`; each incremental list edit is atomic, avoiding a read-modify-replace race.
 - A record that is down or retired stays listed with its state, marked beside its name in `ls --table`; only new sends are refused, and its backlog, settings and stores serve as before ([declared state](../constitution.md#common-record-fields)).
 
