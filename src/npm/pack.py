@@ -212,7 +212,7 @@ def build(full, client, checksums, output, darwin=()):
             (root / 'bin').mkdir(parents=True)
             ship_legal(full_root, root)
             shutil.copy2(Path(__file__).with_name('launch.cjs'), root / 'launch.cjs')
-            bins = ['agent-bus', 'agent-bus-runner', 'agent-bus-mcp', 'ab-claude', 'ab-codex', 'ab-opencode']
+            bins = ['agent-bus', 'agent-bus-runner', 'agent-bus-mcp', 'ab-claude', 'ab-codex', 'ab-opencode', 'ab-agy']
             if kind == 'bus':
                 # npm does not put transitive dependencies' commands in the
                 # global prefix. Bus shims delegate to the pinned client bytes.

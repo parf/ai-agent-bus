@@ -205,7 +205,7 @@ def archive_bundle(archive, work):
     with tarfile.open(archive, 'r:gz') as bundle:
         members = bundle.getmembers()
         aliases = {name + '/' + launcher: 'launchers/' + launcher for launcher in
-                   ('ab-claude', 'ab-codex', 'ab-opencode')}
+                   ('ab-claude', 'ab-codex', 'ab-opencode', 'ab-agy')}
         for member in members:
             path = Path(member.name)
             assert not path.is_absolute() and '..' not in path.parts and path.parts[0] == name, 'unsafe archive path'
@@ -254,7 +254,7 @@ def command_links():
     links = {Path('/usr/local/bin') / name: root / name for name in
              ('agent-bus', 'agent-busd', 'agent-bus-admin', 'agent-bus-runner', 'agent-bus-setup', 'agent-bus-token')}
     links.update({Path('/usr/local/bin') / name: root / 'launchers' / name for name in
-                  ('ab-claude', 'ab-codex', 'ab-opencode')})
+                  ('ab-claude', 'ab-codex', 'ab-opencode', 'ab-agy')})
     links[Path('/usr/local/bin/agent-bus-mcp')] = root / 'agent-bus-ts'
     return links
 

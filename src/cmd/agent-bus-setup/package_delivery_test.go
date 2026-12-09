@@ -28,7 +28,7 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 	files := []string{"agent-bus", "agent-busd", "agent-bus-admin", "agent-bus-runner", "agent-bus-setup", "agent-bus-token", "web/server.ts", "web/agent-bus-web.service", "web/agent-bus-admin-mcp.service", ".claude-plugin/marketplace.json", "plugin/.claude-plugin/plugin.json", "plugin/channel.ts", "mcp/tags.ts", "plugin/commands/ls.md", "plugin/commands/send.md",
 		"plugin/skills/add-agent/SKILL.md", "plugin/skills/create-mount/SKILL.md", "plugin/skills/diagnose-offline-agent/SKILL.md",
 		"plugin/skills/rotate-secret/SKILL.md", "plugin/skills/set-up-bundled-agent/SKILL.md",
-		"agent-bus-ts", "agent-bus-mcp", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
+		"agent-bus-ts", "agent-bus-mcp", "launchers/ab-claude", "launchers/ab-codex", "launchers/ab-opencode", "launchers/ab-agy", "LICENSE.md", "licenses/NOTICE.md", "INSTALL.md",
 		"INSTALL-linux.md", "INSTALL-macos-user.md", "INSTALL-macos.md"}
 	files = append(files, []string{
 		"agents/slack/agent.json", "agents/slack/agent.webp",

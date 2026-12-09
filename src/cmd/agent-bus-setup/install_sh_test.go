@@ -96,7 +96,7 @@ func (f *installFixture) publishForged(edition, version string, checksums bool, 
 	}
 	name := edition + "-" + version + "-" + osName + "-" + arch
 	files := map[string]string{"agent-bus": "#!/bin/sh\necho agent-bus " + version + "\n", "agent-bus-runner": "#!/bin/sh\n", "agent-bus-ts": "#!/bin/sh\necho ts \"$@\"\n",
-		"launchers/ab-claude": "#!/bin/sh\n", "launchers/ab-codex": "#!/bin/sh\n", "launchers/ab-opencode": "#!/bin/sh\n",
+		"launchers/ab-claude": "#!/bin/sh\n", "launchers/ab-codex": "#!/bin/sh\n", "launchers/ab-opencode": "#!/bin/sh\n", "launchers/ab-agy": "#!/bin/sh\n",
 		"internal/version/VERSION": version + "\n"}
 	for p, body := range extra {
 		files[p] = body
@@ -201,7 +201,7 @@ func TestInstallShClientInstallsUpdatesAndRollsBack(t *testing.T) {
 	if out, err := f.run("--client", "--version", "1.0.0"); err != nil || f.current() != "1.0.0" {
 		t.Fatalf("first install: %v %s current=%s", err, out, f.current())
 	}
-	for _, link := range []string{"agent-bus", "agent-bus-runner", "agent-bus-mcp", "ab-claude", "ab-opencode"} {
+	for _, link := range []string{"agent-bus", "agent-bus-runner", "agent-bus-mcp", "ab-claude", "ab-opencode", "ab-agy"} {
 		if _, err := os.Stat(filepath.Join(f.home, ".local/bin", link)); err != nil {
 			t.Fatalf("command %s is not linked: %v", link, err)
 		}
