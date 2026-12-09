@@ -1,5 +1,9 @@
 # debug changelog
 
+## 1.0.8
+
+Ships the client that checks its own-realm name through the daemon.
+
 ## 1.0.7
 
 Declares its extra asks in agent.json; callers send it only those.

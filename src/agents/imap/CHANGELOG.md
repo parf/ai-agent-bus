@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.8
+
+Ships the client that checks its own-realm name through the daemon.
+
 ## 1.0.7
 
 JSON sub.list returns the shared structured list; declares its extra asks.

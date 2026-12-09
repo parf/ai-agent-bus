@@ -1,5 +1,9 @@
 # voyage changelog
 
+## 1.0.8
+
+Ships the client that checks its own-realm name through the daemon.
+
 ## 1.0.7
 
 Serves the bulk upsert batch path; declares its extra asks.

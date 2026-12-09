@@ -1,5 +1,9 @@
 # dbsync changelog
 
+## 1.0.9
+
+Ships the client that checks its own-realm name through the daemon.
+
 ## 1.0.8
 
 Declares its extra asks in agent.json; callers send it only those.

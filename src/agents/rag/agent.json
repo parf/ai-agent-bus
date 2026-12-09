@@ -1,7 +1,7 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp", "status"],
   "description": "Store namespaced documents and retrieve evidence by keyword, meaning or both. Start with free capabilities, then configure prompts and upsert records with their source path.",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "released": "2026-12-09",
   "command": "./rag.py",
   "form": "args",

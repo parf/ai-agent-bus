@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.8 — 2026-12-09
+
+Records can be retired and reactivated from the web and the admin MCP; the runner reports each sandboxed agent's open-files limit; every client checks its own-realm spelling through the daemon.
+
 ## 1.1.7 — 2026-12-09
 
 The runner validates a kept token before a help-only agent answers and retries its start probe; fresh installs are bare end to end.

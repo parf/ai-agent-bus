@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.13
+
+Ships the client that checks its own-realm name through the daemon.
+
 ## 0.4.12
 
 Finished bulk jobs are kept seven days, then removed by the poll; running jobs are never pruned.
