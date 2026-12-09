@@ -273,3 +273,11 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
   - Status: step 1 landed at `db97076d` (1.0.2), step 2a at `c722581c` (1.0.4), step 2c at `2b5afd82` (1.0.5): `models` answers a table of context length, price per million tokens and input kinds, a filter word or `free`, `--json`, and the default in its last line. Step 2b landed at `1bdb1a34` (1.0.11), deployed: `#ai` serves itself as two kept processes, and `image` puts each picture into its own bigfile record for 24 hours and names it; with no image model configured it is refused before any provider call ([Q333](DECISIONS.md)). The image deadline landed at `2700a811` (1.0.13): `image` gets a 90 s ceiling, 75 s of it for generation, and a shorter `--wait` is refused by name.
   - Remaining: the 1.0.13 `#ai` package deploy by `#ab-ceo` (package, runner reload, `check-deploy`; no live paid `image` call); a working provider key from the owner (the deployed one answers 401).
   - Acceptance: every method decoded from recorded provider answers, no live paid call in tests; `embed` caps its batch below the bus message limit and refuses an over-limit request by name; the provider key never appears in an answer.
+
+## Short names
+
+- ⏳ SN1 Bare names everywhere on one node ([plan](short-names.md#shape))
+  - Builds: bare input in every name position; own realm never stored or shown; realm added and stripped at the node boundary; producers write bare; one store migration
+  - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>`; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
+  - Mutant: store a local name with its realm and the "no own realm in output" check fails
+

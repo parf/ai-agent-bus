@@ -15,6 +15,7 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | Google Chat | [Agent plan](google-chat.md#google-chat-agent-b27b); corporate account required |
 | Agent runtimes | [Agent runtimes](services.md#agent-runtimes) |
 | Declared record state | [Down and retired](records.md#down-and-retired) |
+| Short names | [Bare names everywhere](short-names.md#short-names), owner 2026-12-09; [task](TODO.md#short-names) |
 | Record lifetime | [Record lifetime](records.md#how-long-a-record-lives) |
 | External services and their secrets | [promoted to MVP](records.md#external-services-and-their-secrets); R1.2 keeps only storage, rotation and read recording |
 | Agent credentials | [Agent-to-agent credentials](access.md#agent-to-agent) |
