@@ -50,6 +50,7 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 ```
 
 - `ab-claude --help` lists the launcher's own options: another account (`-2`), tags, restart after a crash.
+- `ab-claude` starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
 
 ## Talking to a live session
 

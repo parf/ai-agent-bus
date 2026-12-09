@@ -188,7 +188,8 @@ async function main(): Promise<number> {
 Discovers your local socket; AGENT_BUS_ADDR overrides discovery. AGENT_BUS_TOKEN supplies a token when needed.
 AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continuation are enforced.${runtime === "claude" ? `
 -2, -3, -4 and -5 select a separate account: the configuration home becomes ~/.claude2 to ~/.claude5,
-or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.` : runtime === "agy" ? `
+or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.
+Starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.` : runtime === "agy" ? `
 -1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
 with its own config, sessions and servers; both share one agy login, which agy keeps in the OS keyring.
 --3p selects the latest available third-party Claude Sonnet model from \`agy models\`.` : ""}
