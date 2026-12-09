@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/auth"
 	"github.com/parf/ai-agent-bus/internal/core"
+	"github.com/parf/ai-agent-bus/internal/display"
 	"github.com/parf/ai-agent-bus/internal/store/sqlite"
 )
 
@@ -31,10 +33,11 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 	onlyFile := fs.String("only-file", "", "a file of names to move, one per line; a line starting \"# \" is a comment")
 	all := fs.Bool("all", false, "move every own-realm name, for a node with nothing to keep")
 	dry := fs.Bool("dry-run", false, "print every change and write nothing; with no names, list the candidates")
-	if err := fs.Parse(args); err != nil {
+	if err := display.ParseFlags(fs, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
+		fmt.Fprintf(stderr, "bare-names: %v\n", err)
 		return 2
 	}
 	if fs.NArg() != 0 {
@@ -109,11 +112,20 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 	for _, n := range rep.Dangling {
 		fmt.Fprintf(stdout, "dangling, unchanged: %s names no record\n", n)
 	}
+	for _, m := range rep.Mentions {
+		fmt.Fprintf(stdout, "free text, unchanged: %s\n", m)
+	}
 	if *dry {
 		fmt.Fprintf(stdout, "%d changes; dry run, nothing was written\n", len(rep.Changes))
-	} else {
-		fmt.Fprintf(stdout, "%d changes written\n", len(rep.Changes))
+		return 0
 	}
+	fmt.Fprintf(stdout, "%d changes written\n", len(rep.Changes))
+	// The daemon's own start, minus serving: what it would refuse is said now.
+	if err := servable(st); err != nil {
+		fmt.Fprintf(stderr, "bare-names: the daemon would refuse the result: %v; restore the backup taken before the run\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "the daemon loads the result")
 	return 0
 }
 
@@ -132,4 +144,18 @@ func readNames(path string, into map[string]bool) error {
 		}
 	}
 	return sc.Err()
+}
+
+// servable loads the store as the daemon does at start: records, Users and
+// credentials, each checked as it is restored.
+func servable(st *sqlite.Store) error {
+	snap, err := st.Load()
+	if err != nil {
+		return err
+	}
+	if err := core.New().Restore(snap); err != nil {
+		return err
+	}
+	_, err = auth.Load(st.Tokens())
+	return err
 }

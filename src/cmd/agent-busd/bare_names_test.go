@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,14 +25,23 @@ func bareDB(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	daemon := &protocol.Record{Name: core.DaemonAgent, ID: 1, Owner: "parf", Kind: protocol.KindAgent, Config: json.RawMessage(`{"realm":"parf.us"}`)}
-	ch := ports.Change{Users: map[string]*protocol.User{"parf": {Name: "parf", ID: 100}}, Records: map[string]*protocol.Record{
-		daemon.Name:        daemon,
-		"#voyage@parf.us":  {Name: "#voyage@parf.us", ID: 2, Owner: "parf", Kind: protocol.KindAgent},
-		"#mdhouse@parf.us": {Name: "#mdhouse@parf.us", ID: 3, Owner: "parf", Kind: protocol.KindAgent, Allow: []string{"#voyage@parf.us(write)"}},
-	}}
-	if err := st.Commit(ch); err != nil {
+	bus := core.New()
+	if err := bus.Persistence(st); err != nil {
 		t.Fatal(err)
+	}
+	if err := bus.EstablishDaemon("parf", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.EstablishDaemonAgent("parf.us"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []protocol.Record{
+		{Name: "#voyage@parf.us", Kind: protocol.KindAgent, Owner: "parf"},
+		{Name: "#mdhouse@parf.us", Kind: protocol.KindAgent, Owner: "parf", Allow: []string{"#voyage@parf.us(write)"}},
+	} {
+		if _, err := bus.Register(r); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return path
 }
@@ -106,7 +114,7 @@ func TestBareNamesMovesTheNamesInItsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out := runBare(t, "--db="+path, "--socket=", "--only-file="+file)
-	if code != 0 || !strings.Contains(out, "record #voyage@parf.us: #voyage@parf.us -> #voyage") || !strings.Contains(out, "record #mdhouse@parf.us allow: #voyage@parf.us(write) -> #voyage(write)") {
+	if code != 0 || !strings.Contains(out, "record #voyage@parf.us: #voyage@parf.us -> #voyage") || !strings.Contains(out, "record #mdhouse@parf.us allow: #voyage@parf.us(write) -> #voyage(write)") || !strings.Contains(out, "the daemon loads the result") {
 		t.Fatalf("%d %s", code, out)
 	}
 	if got := names(t, path); !strings.Contains(got, "#voyage ") || !strings.Contains(got, "#mdhouse@parf.us #voyage(write)") {
@@ -234,5 +242,91 @@ func TestBareNamesListingFailsWithTheRun(t *testing.T) {
 	st.Close()
 	if code, out := runBare(t, "--db="+path, "--dry-run"); code != 1 || !strings.Contains(out, "no realm") {
 		t.Fatalf("%d %s", code, out)
+	}
+}
+
+// Grants keep their meaning across the run: the daemon, restoring the
+// migrated store, admits a moved caller through an unmoved record's ACL,
+// an unmoved caller through the moved record's, and a moved group member
+// through a group grant.
+func TestTheDaemonAdmitsTheSameCallersAfterTheRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bus.db")
+	st, err := sqlite.Open(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := core.New()
+	if err := bus.Persistence(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.EstablishDaemon("parf", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.EstablishDaemonAgent("parf.us"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []protocol.Record{
+		{Name: "#voyage@parf.us", Kind: protocol.KindAgent, Owner: "parf"},
+		{Name: "#mdhouse@parf.us", Kind: protocol.KindAgent, Owner: "parf", Allow: []string{"#voyage@parf.us(write)"}},
+		{Name: "@crew", Kind: protocol.KindGroup, Owner: "parf", Allow: []string{"#voyage@parf.us"}},
+		{Name: "#crewonly@parf.us", Kind: protocol.KindAgent, Owner: "parf", Allow: []string{"@crew"}},
+	} {
+		if _, err := bus.Register(r); err != nil {
+			t.Fatalf("%s: %v", r.Name, err)
+		}
+	}
+	if _, err := bus.Manage("parf", core.Management{Name: "#voyage@parf.us", Allow: &[]string{"#mdhouse@parf.us"}}); err != nil {
+		t.Fatal(err)
+	}
+	admitted := func(b *core.Bus, from, to string) bool {
+		_, err := b.Send(protocol.Envelope{From: from, To: to, Body: "x"})
+		return err == nil
+	}
+	cases := []struct {
+		from, to string
+		want     bool
+	}{
+		{"#voyage@parf.us", "#mdhouse@parf.us", true},
+		{"#mdhouse@parf.us", "#voyage@parf.us", true},
+		{"#voyage@parf.us", "#crewonly@parf.us", true},
+		{"#mdhouse@parf.us", "#crewonly@parf.us", false},
+	}
+	for _, c := range cases {
+		if got := admitted(bus, c.from, c.to); got != c.want {
+			t.Fatalf("before the run, %s to %s: %v", c.from, c.to, got)
+		}
+	}
+	if err := bus.FlushQueues(true); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if code, out := runBare(t, "--db="+path, "--socket=", "--only=#voyage", "--only=#crewonly"); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	st, err = sqlite.Open(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	snap, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus = core.New()
+	if err := bus.Restore(snap); err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string]string{"#voyage@parf.us": "#voyage", "#crewonly@parf.us": "#crewonly"}
+	for _, c := range cases {
+		from, to := c.from, c.to
+		if m, ok := moved[from]; ok {
+			from = m
+		}
+		if m, ok := moved[to]; ok {
+			to = m
+		}
+		if got := admitted(bus, from, to); got != c.want {
+			t.Errorf("after the run, %s to %s: %v, want %v", from, to, got, c.want)
+		}
 	}
 }
