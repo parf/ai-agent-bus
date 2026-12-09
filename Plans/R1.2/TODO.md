@@ -201,6 +201,15 @@ Owner, 2026-12-09 (T-117).
   - Shows only what the viewer may read on each instance (Owner, Maintainers, `read` or `write`)
   - Acceptance: with two instances (`#eventlog` and `#eventlog/x`), each with two logs holding entries at each level, the instance and log tag counts match the entries shown, a role on one instance shows only that instance, `warning+` hides notices, a log tag toggles its entries, and a viewer without a role sees no log data; mutant: drop the role check and the no-role check fails
 
+## Subscriptions section
+
+Owner, 2026-12-09 (T-118).
+
+- ⏳ SUBW1 Agent page section "Subscriptions" for every agent that offers `sub`
+  - Builds: on the agent page, a section listing that agent's subscriptions from its `sub list`, read as the viewer: id, target, selector, filter, author, created, sent and dropped, and `reason` when invalid; a delete button where the viewer may delete (their own, or all for the Owner and Maintainers); an add form with target, selector and filter
+  - One generic section for all helpers: the calls and listing come from the [shared subscription contract](../../docs/agents/subscriptions.md#the-shared-behaviour); only the selector is agent-specific text. Which agents offer `sub` comes from their declared asks once [RT23](#agent-capabilities) lands, until then from their help
+  - Acceptance: on an IMAP and a Slack or Telegram instance, the section lists what `sub list` returns for the viewer; a viewer deletes their own and is refused another author's; an agent without `sub` shows no section; mutant: show every author's rows to a plain viewer and the own-rows check fails
+
 ## Agent capabilities
 
 - ☐ RT23 Agent capabilities: every agent answers `help` (minimum); callers learn which further asks an agent answers before sending them (owner, 2026-10-26)
