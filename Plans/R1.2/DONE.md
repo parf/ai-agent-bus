@@ -19,6 +19,10 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
     - a timeout names the topic and tag, and a later `ab_consume` with them returns the answer
     - a wait over `5m` or not a duration is refused before anything is sent
 
+## Declared record state
+
+- ✅ [Declared record state](records.md#down-and-retired) landed 2026-12-09 (`3723bf194`), read by W2A and W1C. A record is `active`, `down` or `retired`, set by the status edit. Down refuses a new send with `409`, and retired with `410`, which also revokes its credential. Both are listed with their state; everything else serves under its own authority; and the store's format 13 renames `inactive` to `down`.
+
 ## Nobody is reading
 
 - ✅ [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them) landed 2026-12-09 (`23d3759a4`), read by W2A and W1C. Sends report the final inbox’s reader count, and CLI and MCP calls end their wait after a sustained gap while the request remains queued.
