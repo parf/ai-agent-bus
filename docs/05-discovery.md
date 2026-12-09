@@ -410,8 +410,9 @@ not* — authenticated, and refused for lack of permission. Retrying a `403` wit
 the same credential is a caller asking the same question twice; a `401` is
 worth presenting a credential for.
 
-**An inactive caller and a target out of service are different answers.** A caller that is inactive, or declared down or retired, is told it is the one refused, `403 suspended`: it is somebody, and nothing it presents makes it active.
-- A record declared down or retired is suspended as a caller, with its own credential, but not as a target: its managers and the callers its ACL admits drain its backlog and read its configuration, stores and logs as before.
+**An inactive caller and a target out of service are different answers.** A caller that is inactive, or declared down, is told it is the one refused, `403 suspended`: it is somebody, and nothing it presents makes it active.
+- A record declared down keeps its credential, and its own calls are refused `403 suspended`. A retired record's credential is revoked, so its old token is refused `401 credential`.
+- As a target, either is served as before, each operation under its own authority: only those who may drain its inbox or read its configuration do, and being on an Agent's Allow list alone grants neither.
 - A target declared down or retired answers `409 down` or `410 retired` to a caller its ACL admits, and the ACL's own refusal to anyone else. Neither is ever `404` or `500`: each is somebody's decision, not an absence and not a fault.
 - A target inactive through its User is no such name, `404 not_found`, whoever asks — the daemon Owner included — because it is no entity at all.
 - The dashboard follows it: a `suspended` refusal is a page saying the caller's access is suspended, not the permission page's "Not yours to see", and every problem page shows the daemon's sentence, never the envelope it arrived in.
