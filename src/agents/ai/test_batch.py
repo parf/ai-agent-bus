@@ -168,14 +168,19 @@ class Batch(unittest.TestCase):
         self.log = io.StringIO()
         self.answers = []
 
-    def call(self, body, caller='#alice@t', **route):
+    def call(self, body, caller='#alice@t', replied=True, **route):
+        """One message through #ai's handler; `replied` runs what the kept process does once the answer is sent."""
         envelope = {'from': caller, 'body': body, 'roles': [], 'topic': 'jobs', 'tag': 'b1', **route}
+        proxy.AFTER_REPLY.clear()
         with contextlib.redirect_stderr(self.log):
-            return proxy.handle(Message.received(envelope, None), self.config, KEY, self.store, None)
+            answer = proxy.handle(Message.received(envelope, None), self.config, KEY, self.store, None)
+        while replied and proxy.AFTER_REPLY:
+            proxy.AFTER_REPLY.pop(0)()
+        return answer
 
-    def start(self, items, caller='#alice@t', **extra):
+    def start(self, items, caller='#alice@t', replied=True, **extra):
         """The answer to batch: the job's first state, which the caller sees before any update."""
-        answer = self.call('batch ' + json.dumps({'prompt': 'Classify the review.', 'items': items, **extra}), caller)
+        answer = self.call('batch ' + json.dumps({'prompt': 'Classify the review.', 'items': items, **extra}), caller, replied)
         if answer.startswith('{'):
             self.answers.append(json.loads(answer))
         return answer
@@ -403,6 +408,7 @@ class Batch(unittest.TestCase):
         first = events[0][1]
         self.assertEqual((first['seq'], first['state'], first['items']), (1, 'running', 2))
         self.assertRegex(first['job'], r'^batch-[0-9a-f]{16}$')
+        self.assertTrue(store.kv.values[first['job']]['acked'], 'acknowledged once the answer is sent, so updates may follow')
 
     def test_results_are_stored_before_done_and_a_refused_store_is_retried(self):
         job = json.loads(self.start(['a', 'b']))['job']
@@ -427,6 +433,26 @@ class Batch(unittest.TestCase):
             self.server.price = price
             self.assertEqual(self.start(['a']), f'error: cannot price {MODEL}: the provider lists a price that is not a finite number of 0 or more')
         self.assertEqual(self.server.submits, [])
+
+
+    def test_a_second_process_sends_no_update_before_the_first_state_is_answered(self):
+        self.server.script = ['in_progress', 'in_progress']
+        job = json.loads(self.start(['a', 'b'], replied=False))['job']
+        other = proxy.batches(self.store, self.config, KEY, {})
+        with contextlib.redirect_stderr(self.log):
+            other.poll()
+        self.assertEqual(self.store.bus.sent, [], 'no update may overtake the answer still being sent')
+        proxy.AFTER_REPLY.pop(0)()  # the kept process sent the answer
+        with contextlib.redirect_stderr(self.log):
+            other.poll()
+        self.assertEqual([(body['job'], body['seq']) for _, body, _ in self.store.bus.sent], [(job, 2)])
+
+    def test_a_job_whose_answer_was_never_acknowledged_is_polled_after_its_lease(self):
+        job = json.loads(self.start(['a'], replied=False))['job']
+        proxy.AFTER_REPLY.clear()  # the process died between the submit and the answer
+        self.store.kv.values[job]['created'] -= 121
+        self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'done', 'never stranded')
 
 
 

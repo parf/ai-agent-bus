@@ -78,7 +78,7 @@ class Jobs:
         recorded then finds it unsubmitted and says the outcome is unknown, never sending it again."""
         job = {"job": PREFIX + secrets.token_hex(8), "caller": caller, "route": route, "model": model, "count": count,
                "created": int(self.now()), "seq": 0, "state": "submitting", "provider_status": None, "batch": None,
-               "counts": {"completed": 0, "failed": 0}}
+               "counts": {"completed": 0, "failed": 0}, "acked": False}
         self._save(job)
         return job
 
@@ -93,6 +93,13 @@ class Jobs:
         """The submit may have reached the provider, but no batch id came back: never sent again (it may run)."""
         self.log(f"batch {job['job']}: the submit's outcome is unknown and it is not sent again: {reason(why)}")
         return self._bump(job, state=UNKNOWN, error=reason(why))
+
+    def ack(self, name):
+        """The caller has the job's first state: updates may follow it now. Changes no seq."""
+        job = self.load(name)
+        if job is not None and not job.get("acked"):
+            job["acked"] = True
+            self._save(job)
 
     def load(self, name):
         if not isinstance(name, str) or not name.startswith(PREFIX):

@@ -121,6 +121,7 @@ class Batches:
         self.store, self.call, self.send, self.log, self.now = store, call, send, log, now
         self.jobs = Jobs(store.kv, log, now)
         self.last_poll = 0.0
+        self.started = None  # the job the last start() answered for, to ack once that answer is sent
 
     def _lock(self, name):
         """The job's lease, or None when another process holds it (409) or the lock cannot be taken (logged)."""
@@ -153,6 +154,7 @@ class Batches:
         if len(payload) > SUBMIT_MAX:
             return f"error: batch request exceeds {SUBMIT_MAX} bytes; split the items"
         job = self.jobs.create(caller, route, model, count)
+        self.started = job["job"]
         lease = self._lock(job["job"])
         # The answer is the job's first state (seq 1). Nothing is sent before it, so a caller's
         # `call` gets this answer and not an update; the poller sends every later change.
@@ -201,6 +203,8 @@ class Batches:
             listed = self.jobs.load(name)
             if listed is None or listed["state"] not in ("submitting", RUNNING):
                 continue  # final: nothing to poll, so no lock either
+            if not listed.get("acked") and self.now() - listed["created"] <= LOCK_TTL:
+                continue  # its first state may not have reached the caller yet: no update may overtake it
             lease = self._lock(name)
             if lease is None:
                 continue

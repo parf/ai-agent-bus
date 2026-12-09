@@ -122,7 +122,7 @@
           "name": "request",
           "type": "json",
           "rest": true,
-          "help": "A JSON object with prompt (the instruction for every item), items (a list of texts), and optionally model (one with a batch variant) and max_tokens (default 1024); over batch_max_items or batch_max_usd it is refused before any provider call"
+          "help": "A JSON object with prompt (the instruction for every item), items (a list of texts), and optionally model (one with a batch variant) and max_tokens (default 1024); over batch_max_items or batch_max_usd it is refused before the submit"
         }
       ]
     },
@@ -167,7 +167,7 @@
     },
     "batch_max_usd": {
       "type": "json",
-      "help": "Most USD one batch job may cost, estimated at list price before any provider call: input at four characters a token plus every item's max_tokens out",
+      "help": "Most USD one batch job may cost, estimated at list price from the model's prices before the submit: input at four characters a token plus every item's max_tokens out",
       "example": 5
     },
     "batch_poll": {

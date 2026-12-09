@@ -701,6 +701,10 @@ def batches(store, config, key, envelope):
     return Batches(store, call, send, lambda line: print("ai: " + redact(line, key), file=sys.stderr))
 
 
+# Work to do once the current message's answer is sent: a batch job may be updated only after its first state.
+AFTER_REPLY = []
+
+
 def batch_answer(batching, envelope, config, key, store):
     """batch starts a job and answers its name; batch-get answers the latest state to the caller who started it."""
     if store is None or not hasattr(store, "kv"):
@@ -714,8 +718,11 @@ def batch_answer(batching, envelope, config, key, store):
         return jobs.get(argument, caller)
     route = envelope.get("reply_to") or {}
     to = route.get("name") or caller
-    return jobs.start(argument, caller, {"to": to, "topic": route.get("topic", envelope.get("topic")),
-                                         "tag": route.get("tag", envelope.get("tag"))}, config)
+    answer = jobs.start(argument, caller, {"to": to, "topic": route.get("topic", envelope.get("topic")),
+                                           "tag": route.get("tag", envelope.get("tag"))}, config)
+    if jobs.started:
+        AFTER_REPLY.append(lambda: jobs.jobs.ack(jobs.started))
+    return answer
 
 
 def thaw(value):
@@ -759,6 +766,7 @@ def serve(bus, config, key, work):
         message = bus.consume(wait=5, share=True)
         if message is None or message.receipt or message.re:
             continue
+        AFTER_REPLY.clear()
         try:
             reply = handle(message, config, key, store, work).rstrip("\n")
         except Exception:
@@ -772,7 +780,14 @@ def serve(bus, config, key, work):
             else:
                 message.done()
         except BusError:
+            # Unsent: a batch job stays un-acked, and pollers take it up once its lease time has passed.
             print("ai: answer delivery failed", file=sys.stderr)
+            AFTER_REPLY.clear()
+        while AFTER_REPLY:
+            try:
+                AFTER_REPLY.pop(0)()
+            except Exception:
+                print("ai: batch ack failed; the job is polled once its lease time has passed", file=sys.stderr)
     return 0
 
 

@@ -11,7 +11,7 @@
 
 ## Batch AI operations
 
-- ✅ BAT1 slice 1: `#ai` `batch` and `batch-get` over OpenRouter's batch API, with one shared job helper (`src/agents/shared/batch_job.py`). Fixture acceptance in `src/agents/ai/test_batch.py`: one submit, the caller's order from shuffled results, seq updates, owner-only reads, restart, expiry and cancel drops, caps before any call. No cancel method: OpenRouter has none ([FUTURE](FUTURE.md#batch-cancel)). [User doc](../../docs/agents/ai.md#batch-jobs).
+- ✅ BAT1 slice 1: `#ai` `batch` and `batch-get` over OpenRouter's batch API, with one shared job helper (`src/agents/shared/batch_job.py`). Fixture acceptance in `src/agents/ai/test_batch.py`: one submit, the caller's order from shuffled results, seq updates, owner-only reads, restart, expiry and cancel drops, caps before the submit. No cancel method: OpenRouter cancels only OpenAI and Google Vertex batches ([FUTURE](FUTURE.md#batch-cancel)). [User doc](../../docs/agents/ai.md#batch-jobs).
 
 ## Post-1.1 gate hardening
 

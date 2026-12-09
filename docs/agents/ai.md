@@ -63,7 +63,7 @@ agent-bus call '#ai@node.example' 'embed ["first text","second text"]'
 - **Result:** when the job ends, every item's outcome, in your order, goes into `#ai`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it.
 - **Unfinished items:** if the batch expires or the provider cancels it, items without a result are dropped and the log names each. Nothing is sent again: a resend could pay twice. Start a new job for them.
 - **No cancel:** `#ai` has no method to stop a batch. OpenRouter can stop only OpenAI and Google Vertex batches, and only for organizations that have it enabled; elsewhere a batch runs, and bills, to the end.
-- **Limits:** `batch_max_items` and `batch_max_usd` must be set. A job over either is refused before any provider call. The cost is estimated at list price: four characters a token in, plus every item's whole `max_tokens` out.
+- **Limits:** `batch_max_items` and `batch_max_usd` must be set. A job over `batch_max_items` is refused before any provider call; one over `batch_max_usd` is refused after the free price lookup and before the submit. The cost is estimated at list price: four characters a token in, plus every item's whole `max_tokens` out.
 - **Privacy:** the provider keeps the texts for 30 days, runs batches on US infrastructure and allows no Zero Data Retention.
 - **Who:** anyone on the allowed list may start a job; only that caller can read it.
 
