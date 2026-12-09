@@ -279,6 +279,19 @@ describe("pages as the daemon owner", () => {
       stop.abort(); await poll;
     }
   });
+  test("a group declared down is listed and shown with its state, and its owner may reactivate it", async () => {
+    await api("/group", { name: "@paused", members: ["bob"] });
+    await api("/manage", { name: "@paused", status: "down" });
+    try {
+      const list = await (await req("/groups", { cookie: s })).text();
+      expect(list).toMatch(/@paused<\/code><\/a>[\s\S]*?<span class="badge[^"]*">DOWN<\/span>/);
+      const detail = await (await req("/group?name=%40paused", { cookie: s })).text();
+      expect(detail).toContain(">DOWN</span>");
+      expect(detail).toContain('value="reactivate"');
+    } finally {
+      await api("/manage", { name: "@paused", status: "active" });
+    }
+  });
   test("record tags preserve comma-only labels and filters count before pagination", async () => {
     for (let i=0;i<32;i++) {
       const suffix=String.fromCharCode(97+Math.floor(i/26))+String.fromCharCode(97+i%26);

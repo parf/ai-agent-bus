@@ -6,7 +6,7 @@ import { normalizeTags, isPersonal } from "../tags.ts";
 // People pages: Users, a user, the profile editor, Groups, a group, its
 // editor, Account, and their POST handlers (src/web/web-face/people.md).
 import { h, Fragment, type Child } from "../jsx.ts";
-import { Ctx, NotFound, LocalProblem, Refusal, SignInRequired, type Rec, type UserRow, type Status } from "../ctx.ts";
+import { Ctx, NotFound, LocalProblem, Refusal, SignInRequired, declared, type Rec, type UserRow, type Status } from "../ctx.ts";
 import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { respond, flashRedirect } from "../ui/frame.tsx";
 import { LocksCard, recordLocks, postReleaseLock } from "../ui/locks.tsx";
@@ -493,7 +493,7 @@ async function groupsPage(ctx: Ctx): Promise<Response> {
         const r = recs.get(n), members = groups[n];
         const visible = !!st.administrator || !!r;
         return <tr>
-          <td data-label="Group"><a class="rec-link" href={`/group?name=${encodeURIComponent(n)}`}><KindIcon kind="group" /><code>{n}</code></a>{n === "@administrators" ? <> <Pill tone="accent">protected</Pill></> : null}
+          <td data-label="Group"><a class="rec-link" href={`/group?name=${encodeURIComponent(n)}`}><KindIcon kind="group" /><code>{n}</code></a>{n === "@administrators" ? <> <Pill tone="accent">protected</Pill></> : null}{r && declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}
             {r?.descr ? <div class="muted small">{r.descr}</div> : null}</td>
           {personal ? null : <td data-label="Owner">{r ? <code>{r.owner}</code> : <Muted>Not visible to you</Muted>}</td>}
           <td data-label="Maintainers">{r ? (r.maintainers?.length ? <code>{r.maintainers.join(", ")}</code> : <Muted>None</Muted>) : <Muted>Not visible to you</Muted>}</td>
@@ -543,7 +543,7 @@ async function groupPage(ctx: Ctx): Promise<Response> {
   const protectedGroup = key === "@administrators";
   const used = usedBy(key, ls, groups);
   const body = <>
-    <PageHead back={{ href: isPersonal(rec) ? "/groups?tag=personal" : "/groups", label: "Back to Groups" }} icon={<Icon name="kind:group" />} title={<Name copy>{key}</Name>}
+    <PageHead back={{ href: isPersonal(rec) ? "/groups?tag=personal" : "/groups", label: "Back to Groups" }} icon={<Icon name="kind:group" />} title={<><Name copy>{key}</Name>{rec && declared(rec) ? <> <Badge>{(rec.status ?? "").toUpperCase()}</Badge></> : null}</>}
       sub={<div class="meta-row">
         {protectedGroup ? <Pill tone="accent"><Icon name="shield" />protected</Pill> : null}
         {rec ? <>
@@ -574,7 +574,13 @@ async function groupPage(ctx: Ctx): Promise<Response> {
         </Card>
       </div>
       <div>
-        {rec ? <Card title={<>Status &amp; Policy <StatePill /></>} icon="power" id="status"><AccessRows rec={rec} /></Card> : null}
+        {rec ? <Card title={<>Status &amp; Policy <StatePill inactive={declared(rec)} /></>} icon="power" id="status"><AccessRows rec={rec} />
+          {declared(rec) ? <>
+            <p>It is {rec.status} and grants nothing; its name stays held.</p>
+            {rec.can_manage
+              ? <form method="post" action="/record" class="actions"><input type="hidden" name="name" value={rec.name} /><Button name="action" value="reactivate" tone="primary" icon="power">Reactivate</Button></form>
+              : <p class="muted">Its owner and assigned maintainers can reactivate it.</p>}
+          </> : null}</Card> : null}
         <ConfigurationPreview value={config} sha={rec?.config_sha} editHref={`/group/edit?name=${encodeURIComponent(key)}`} />
         {rec?.can_manage ? <a class="danger-link" href={`/record-danger?name=${encodeURIComponent(key)}`}><span><Icon name="flame" /> Danger Zone</span><span class="small">ownership and retirement</span></a> : null}
       </div>

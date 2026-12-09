@@ -272,7 +272,7 @@ credential**; **Cancel**. Success → `return`.
 | Route | `GET /groups`; `tag=personal` shows the Personal groups |
 |---|---|
 | Access | any signed-in principal; stranger 401 sign-in |
-| Daemon calls | `/status`; `GET /groups` (every live group name, members only where readable); `GET /ls` (group records the caller may see: member or manager) |
+| Daemon calls | `/status`; `GET /groups` (every live group name and every one declared down or retired, members only where readable); a declared group carries a `DOWN` or `RETIRED` badge on the list and its page, whose Status card offers **Reactivate** to whoever manages it; `GET /ls` (group records the caller may see: member or manager) |
 
 | Part | Content |
 |---|---|

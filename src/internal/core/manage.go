@@ -538,7 +538,9 @@ func (b *Bus) Groups(caller string) map[string][]string {
 	defer b.unlock()
 	out := map[string][]string{}
 	for name, r := range b.records {
-		if r.Kind != protocol.KindGroup || !b.live(r) {
+		// A Group declared down or retired is listed with the rest; one
+		// inactive through its User is not (Plans/R1.2/records.md#down-and-retired).
+		if r.Kind != protocol.KindGroup || !b.live(r) && (ownActive(r) || !b.userActive(r.Owner)) {
 			continue
 		}
 		out[name] = []string{}
