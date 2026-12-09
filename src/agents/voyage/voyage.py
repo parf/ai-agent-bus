@@ -20,6 +20,10 @@ from agent_bus import Bus
 from agent_bus.errors import BusError
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
 from batch import CONFIG_KEYS as BATCH_KEYS, Batches, Voyage as VoyageBatches, batch_call
+from batch_runner import LOCK_TTL
+
+# Only the process holding this lock polls batch jobs, so the other kept process always serves live embeds.
+POLL_LOCK = 'batch-poll-tick'
 
 ORIGIN = 'https://api.voyageai.com'
 
@@ -143,6 +147,25 @@ def batches(store, config, key, envelope):
                    lambda line: print('voyage: ' + redact(line, key), file=sys.stderr))
 
 
+def poll_tick(store, poller):
+    """Poll the batch jobs if no other #voyage process is polling; renew the lock before each job. True when it polled."""
+    try:
+        lease = store.locks.try_acquire(POLL_LOCK, ttl=LOCK_TTL)
+    except Exception as error:
+        if getattr(error, 'status', None) != 409:
+            print('voyage: batch poll lock not taken; polling later', file=sys.stderr)
+        poller.last_poll = poller.now()  # the other process polls; ask again at the next interval
+        return False
+    try:
+        poller.poll(keep=lambda: lease.extend(LOCK_TTL))
+    finally:
+        try:
+            lease.release()
+        except Exception:
+            pass
+    return True
+
+
 def batch_answer(batching, envelope, config, key, store):
     """batch-embed starts a job and answers its first state; batch-get and batch-cancel serve the caller who started it."""
     if store is None or not hasattr(store, 'kv'):
@@ -202,12 +225,12 @@ def serve(bus, config, key):
     store = bus.record(bus.name)
     poller = None
     while not stopping:
-        # Between messages: poll the running batch jobs this process can lock, at most once per batch_poll.
+        # Between messages, at most once per batch_poll, and only if the other process is not polling already.
         try:
             if hasattr(store, 'kv') and isinstance(config, dict):
                 poller = poller or batches(store, config, key, {})
                 if poller.due(config):
-                    poller.poll()
+                    poll_tick(store, poller)
         except Exception:
             print('voyage: batch poll failed', file=sys.stderr)
         message = bus.consume(wait=5, share=True)

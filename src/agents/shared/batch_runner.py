@@ -137,8 +137,9 @@ class Runner:
     def due(self, config, error):
         return self.now() - self.last_poll >= poll_interval(config, error)
 
-    def poll(self):
-        """Poll every running job this process can lock; a job submitting in another process is left alone."""
+    def poll(self, keep=None):
+        """Poll every running job this process can lock; a job submitting in another process is left alone.
+        `keep`, when given, runs before each job: it renews whatever lets this process poll, and an error stops the tick."""
         self.last_poll = self.now()
         for entry in self.store.kv.list().get("json", []):
             name = entry.get("name")
@@ -149,6 +150,8 @@ class Runner:
                 continue  # final: nothing to poll, so no lock either
             if not listed.get("acked") and self.now() - listed["created"] <= LOCK_TTL:
                 continue  # its first state may not have reached the caller yet: no update may overtake it
+            if keep is not None:
+                keep()
             lease = self._lock(name)
             if lease is None:
                 continue

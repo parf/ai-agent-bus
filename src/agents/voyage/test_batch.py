@@ -14,6 +14,7 @@ import re
 import signal
 import socket
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -49,6 +50,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         server = self.server
         body = self.rfile.read(int(self.headers['Content-Length']))
         assert self.headers['Authorization'] == 'Bearer ' + KEY
+        if self.path == '/v1/embeddings':
+            return self.answer(200, {'object': 'list', 'data': [{'object': 'embedding', 'index': 0, 'embedding': [0.25]}],
+                                     'model': 'voyage-3.5', 'usage': {'total_tokens': 1}})
         if self.path == '/v1/files':
             server.uploads += 1
             if server.upload_status != 200:
@@ -86,6 +90,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
             random.Random(len(lines)).shuffle(lines)
             return self.answer(200, None, ''.join(json.dumps(line) + '\n' for line in lines).encode())
         match = re.fullmatch(r'/v1/batches/(batch-[0-9]+)', self.path)
+        if server.slow_poll:
+            time.sleep(server.slow_poll)
         if not match or match.group(1) not in server.batches:
             return self.answer(404, {'detail': 'not found'})
         if server.gone:
@@ -148,10 +154,14 @@ class Lease:
     def release(self):
         self.locks.held.discard(self.name)
 
+    def extend(self, ttl):
+        assert self.name in self.locks.held
+        self.locks.extended.append(self.name)
+
 
 class Locks:
     def __init__(self):
-        self.held = set()
+        self.held, self.extended = set(), []
 
     def try_acquire(self, name, *, ttl):
         if name in self.held:
@@ -193,6 +203,7 @@ class Batch(unittest.TestCase):
         server.files, server.batches, server.script = {}, {}, []
         server.upload_status = server.create_status = server.download_status = 200
         server.gone = server.failing = False
+        server.slow_poll = 0
         create_connection = socket.create_connection
 
         def local_only(address, *args, **kwargs):
@@ -420,6 +431,54 @@ class Batch(unittest.TestCase):
             proxy.serve(Bus(), self.config, KEY)
         self.assertEqual(events[-1][0], 'send')
         self.assertEqual(events[-1][1]['state'], 'done')
+
+    def serve_one(self, body):
+        """One message through a kept #voyage process: what it answered, and how many seconds it took."""
+        events, store = [], self.store
+        queue = [{'message_id': 'm1', 'from': '#rag@t', 'body': body}]
+
+        class Bus:
+            name = '#voyage@t'
+
+            def record(self, name):
+                return store
+
+            def consume(self, *, wait, share):
+                if not queue:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return None
+                return Message.received(queue.pop(0), self)
+
+            def reply(self, message, text):
+                events.append((time.monotonic(), text))
+
+            def done(self, message):
+                pass
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        began = time.monotonic()
+        with contextlib.redirect_stderr(self.log):
+            proxy.serve(Bus(), self.config, KEY)
+        return events[0][1], events[0][0] - began
+
+    def test_a_live_embed_is_answered_at_once_while_the_other_process_is_mid_poll(self):
+        job = json.loads(self.start(['a']))['job']
+        self.store.kv.values[job]['created'] -= 1
+        self.server.slow_poll = 3  # a slow Voyage: any poll in this process would hold the embed back 3 s
+        mid_poll = self.store.locks.try_acquire(proxy.POLL_LOCK, ttl=120)  # the other process's tick
+        answer, took = self.serve_one('embed hello')
+        self.assertIn('0.25', answer)
+        self.assertLess(took, 1.5, 'the embed waited behind a poll')
+        self.assertFalse([g for g in self.server.gets if g.startswith('/v1/batches/')], 'this process polled')
+        mid_poll.release()
+
+    def test_one_tick_polls_every_job_renewing_its_lock_and_lets_go(self):
+        for _ in range(2):
+            self.start(['a'])
+        self.assertTrue(proxy.poll_tick(self.store, proxy.batches(self.store, self.config, KEY, {})))
+        self.assertEqual(self.store.locks.extended, [proxy.POLL_LOCK] * 2)
+        self.assertEqual(self.store.locks.held, set())
+        self.assertEqual([u['state'] for u in self.updates()[2:]], ['done', 'done'])
 
     def test_the_package_ships_the_batch_code(self):
         self.assertIn('install -m 0644 "$here/batch.py"', (HERE / 'package.sh').read_text())

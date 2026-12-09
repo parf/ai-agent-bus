@@ -107,7 +107,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <details>
 <summary>Requests and limits</summary>
 
-- Two kept processes read `#voyage`'s inbox; each message is one POST to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
+- Two kept processes read `#voyage`'s inbox. Only one at a time polls batch jobs, so the other always answers live calls. Each message is one POST to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
 - A JSON `embed` may set `model` and `input_type` (`query`, `document` or null); model IDs contain at most 128 letters, digits, `.`, `_`, `/` or `-`.
 - `request <path> <JSON>` sends the JSON bytes unchanged; the JSON form is `{"method":"request","path":"/v1/rerank","body":"<raw JSON>"}`, where `body` is a string so its bytes survive.
 - Paths start `/v1/` and contain only slash-separated API names (letters, digits, `_`, `-`); URLs, queries, encoded paths and traversal are refused.
