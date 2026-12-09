@@ -14,6 +14,9 @@
 - ✅ The `agent_db` tests' MariaDB datadir is on tmpfs (`$XDG_RUNTIME_DIR/agent-bus-db`), with a fallback to `tmp/` when the runtime dir is short. The fast run logs `MariaDB datadir: … (tmpfs)`. [Fixture](../../src/agents/db/README.md).
 - ✅ The release run's `npm_container` shard runs `src/acceptance/npm-clean-install.sh`, which covers the host acceptance and `src/npm/container-check.sh`. It never runs on a landing. [Gate sets](../../.claude/docs/testing.md#gate-sets).
 
+- ✅ npm packing checks each macOS wheel's `WHEEL` tags against the archive CPU, refuses Linux `psycopg_binary.libs` on macOS, and rejects `..` in member names before extraction. Landed at `6c79c3ca3` with the npm-only fast check at `25deceac5`. Readers W1B and W2B.
+- ✅ The release workflow's vtool summary uses `shell: bash` so `pipefail` propagates a vtool failure. Landed at `197a422d1`. Readers W1B and W2B.
+
 ## Deploy refresh
 
 - ✅ T-109 (DRF1) landed at `5ce46b44` and `447da9cb`. Readers `#ab-qa1` and `#ab-qa2`. `git-install.sh` reinstalls each person's stale user-runner pack package as that person before the user-account runner refresh restarts it, and confirms it from their own listing; `--no-package-refresh` only names it. [Deploy row](../../.claude/docs/deployment.md#deploy-only-the-changed-component), [task](TODO.md#deploy-refresh).

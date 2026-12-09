@@ -48,8 +48,6 @@ Left from T-110 (2026-12-07). See the [UI.6 and MACP1 results](TODO.md#r11-relea
 
 Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](README.md#post-11) scope ([RD243](DECISIONS.md#recorded-decisions)).
 
-- `src/npm/pack.py`: check each macOS wheel's `WHEEL` tag against its archive's CPU, refuse Linux `psycopg_binary.libs` in a macOS archive, and refuse `..` in exempt paths.
-- `release.yml`: run the vtool summary step with `shell: bash`, so `pipefail` applies.
 - Smoke's port span is full: 66 port-using shards × 15 = 990 of the 1000-port block (`src/smoke-port.sh`). The next shard that needs fixed ports must widen the block or exempt itself in `smoke_shard_uses_ports`.
 - `ab-agy` follow-ups from T-114 ([first-turn limit](ab-agy.md#architecture)):
   - `ab_reply` for launcher-pushed messages: share the reply context from the launcher with the face, so a pushed message can be answered with `ab_reply`, not only `ab_send` on its route (CEO: FUTURE). Proposal: the launcher writes each pushed envelope's route (id → from, topic, tag; the last 200, mode 0600) to a file in its private run dir and passes the path to the face in a new environment variable. On a miss in its own map, `ab_reply` and `ab_receipt` look it up there. This is a new launcher↔face contract, the face trusting a file for addressing, so it needs its own design and two readers. For `agy`, check that the variable reaches the plugin's MCP subprocess, or pass it in the one-launch `--settings`.
