@@ -1,10 +1,29 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { claudeConfigFile, claudeSettingsFile, skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
 
 // Scratch configs only, under the repository's tmp/: never a real ~/.claude*.
 const root = resolve(import.meta.dir, "../../tmp/claude-trust-tests");
+// Bun reads HOME for os.homedir() once, at start, so setting it here would change nothing. These tests run in a child
+// started with a scratch HOME instead: a fallback to homedir() that bypasses the env still lands under tmp/.
+const scratchHome = join(root, "home");
+const confined = process.env.HOME === scratchHome;
+if (!confined) {
+  test("the Claude-config tests pass in a process whose HOME is scratch", () => {
+    mkdirSync(scratchHome, { recursive: true });
+    let r: ReturnType<typeof Bun.spawnSync>;
+    try {
+      r = Bun.spawnSync([process.execPath, "test", "./" + basename(import.meta.path)],
+        { cwd: import.meta.dir, env: { ...process.env, HOME: scratchHome }, stdout: "pipe", stderr: "pipe" });
+    } finally { rmSync(scratchHome, { recursive: true, force: true }); }
+    const out = r.stdout!.toString() + r.stderr!.toString();
+    if (r.exitCode !== 0) console.log(out);
+    expect(out).toMatch(/ [1-9]\d* pass/);
+    expect(r.exitCode).toBe(0);
+  }, 60_000);
+}
+const t = confined ? test : test.skip;
 const dirs: string[] = [];
 function scratch() {
   mkdirSync(root, { recursive: true });
@@ -25,14 +44,14 @@ const trust = (cwd: string, env: NodeJS.ProcessEnv, hook?: (attempt: number) => 
 const skip = (env: NodeJS.ProcessEnv, hook?: (attempt: number) => void) => { guard(env); return skipAutoModeNotice(env, hook); };
 const CWD = "/work/project";
 
-test("the account's config is inside a set CLAUDE_CONFIG_DIR, else ~/.claude.json", () => {
+t("the account's config is inside a set CLAUDE_CONFIG_DIR, else ~/.claude.json", () => {
   expect(claudeConfigFile({ CLAUDE_CONFIG_DIR: "/h/.claude5/", HOME: "/h" })).toBe("/h/.claude5/.claude.json");
   expect(claudeConfigFile({ CLAUDE_CONFIG_DIR: "/h/.claude2", HOME: "/h" })).toBe("/h/.claude2/.claude.json");
   expect(claudeConfigFile({ HOME: "/h" })).toBe("/h/.claude.json");
   expect(claudeConfigFile({ CLAUDE_CONFIG_DIR: "", HOME: "/h" })).toBe("/h/.claude.json");
 });
 
-test("trusting a folder keeps every other project and key", () => {
+t("trusting a folder keeps every other project and key", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ oauthAccount: { id: 7 }, theme: "dark",
     projects: { "/other": { hasTrustDialogAccepted: true, allowedTools: ["x"] }, [CWD]: { history: ["h"], hasTrustDialogAccepted: false } } }));
@@ -43,14 +62,14 @@ test("trusting a folder keeps every other project and key", () => {
   expect(readdirSync(dir)).toEqual([".claude.json"]); // no temporary file left behind
 });
 
-test("a config with no projects gets the folder's entry", () => {
+t("a config with no projects gets the folder's entry", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ userID: "u" }));
   expect(trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir })).toMatchObject({ result: "changed", trusted: true });
   expect(read(file)).toEqual({ userID: "u", projects: { [CWD]: { hasTrustDialogAccepted: true } } });
 });
 
-test("a folder already trusted is not written", async () => {
+t("a folder already trusted is not written", async () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ projects: { [CWD]: { hasTrustDialogAccepted: true } } }));
   const before = statSync(file);
@@ -60,13 +79,13 @@ test("a folder already trusted is not written", async () => {
   expect([after.mtimeMs, after.ino]).toEqual([before.mtimeMs, before.ino]);
 });
 
-test("a fresh account with no config is left for Claude's first run", () => {
+t("a fresh account with no config is left for Claude's first run", () => {
   const dir = scratch();
   expect(trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir }).result).toBe("missing");
   expect(readdirSync(dir)).toEqual([]);
 });
 
-test("a config that is not a JSON object is never overwritten", () => {
+t("a config that is not a JSON object is never overwritten", () => {
   for (const text of ["{ not json", "[1,2]", '{"projects": [1]}']) {
     const dir = scratch(), file = join(dir, ".claude.json");
     writeFileSync(file, text);
@@ -78,7 +97,7 @@ test("a config that is not a JSON object is never overwritten", () => {
   }
 });
 
-test("a session's write between the read and the rename is kept", () => {
+t("a session's write between the read and the rename is kept", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ projects: {} }));
   const r = trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir }, attempt => {
@@ -88,7 +107,7 @@ test("a session's write between the read and the rename is kept", () => {
   expect(read(file)).toEqual({ projects: { [CWD]: { hasTrustDialogAccepted: true } }, written: "by the session meanwhile" });
 });
 
-test("a config that keeps changing is left alone", () => {
+t("a config that keeps changing is left alone", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, "{}");
   let n = 0;
@@ -98,7 +117,7 @@ test("a config that keeps changing is left alone", () => {
   expect(readdirSync(dir)).toEqual([".claude.json"]);
 });
 
-test("a linked config is written at its target and the link stays", () => {
+t("a linked config is written at its target and the link stays", () => {
   const dir = scratch(), target = join(dir, "real.json"), home = join(dir, "home");
   mkdirSync(home);
   writeFileSync(target, JSON.stringify({ keep: 1 }));
@@ -109,7 +128,7 @@ test("a linked config is written at its target and the link stays", () => {
 });
 
 // A logged-in account's onboarding is marked complete in the same write as the trust; a fresh one is left to Claude.
-test("a logged-in account's onboarding is marked complete with the trust, in one write", () => {
+t("a logged-in account's onboarding is marked complete with the trust, in one write", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "a@b" }, theme: "dark" }));
   expect(trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir }).result).toBe("changed");
@@ -117,7 +136,7 @@ test("a logged-in account's onboarding is marked complete with the trust, in one
     projects: { [CWD]: { hasTrustDialogAccepted: true } } });
 });
 
-test("onboarding alone is written when the folder is already trusted", () => {
+t("onboarding alone is written when the folder is already trusted", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ oauthAccount: { id: 1 }, projects: { [CWD]: { hasTrustDialogAccepted: true } } }));
   const r = trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir });
@@ -126,14 +145,14 @@ test("onboarding alone is written when the folder is already trusted", () => {
   expect(trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir }).result).toBe("already");
 });
 
-test("an account that is not logged in keeps its onboarding", () => {
+t("an account that is not logged in keeps its onboarding", () => {
   const dir = scratch(), file = join(dir, ".claude.json");
   writeFileSync(file, JSON.stringify({ theme: "dark" }));
   trust(CWD, { CLAUDE_CONFIG_DIR: dir, HOME: dir });
   expect(read(file)).toEqual({ theme: "dark", projects: { [CWD]: { hasTrustDialogAccepted: true } } });
 });
 
-test("the auto-mode notice is skipped in settings.json, keeping its other keys", async () => {
+t("the auto-mode notice is skipped in settings.json, keeping its other keys", async () => {
   const dir = scratch(), file = join(dir, "settings.json");
   expect(claudeSettingsFile({ CLAUDE_CONFIG_DIR: dir })).toBe(file);
   expect(claudeSettingsFile({ HOME: "/h" })).toBe("/h/.claude/settings.json");
@@ -146,7 +165,7 @@ test("the auto-mode notice is skipped in settings.json, keeping its other keys",
   expect(statSync(file).mtimeMs).toBe(before.mtimeMs);
 });
 
-test("a missing settings.json is created holding only that key, but an account folder never is", () => {
+t("a missing settings.json is created holding only that key, but an account folder never is", () => {
   const dir = scratch(), file = join(dir, "settings.json");
   expect(skip({ CLAUDE_CONFIG_DIR: dir, HOME: dir }).result).toBe("changed");
   expect(read(file)).toEqual({ skipAutoPermissionPrompt: true });
@@ -161,14 +180,14 @@ test("a missing settings.json is created holding only that key, but an account f
   expect(existsSync(join(home, ".claude"))).toBe(false);
 });
 
-test("a settings.json that is not a JSON object is left alone", () => {
+t("a settings.json that is not a JSON object is left alone", () => {
   const dir = scratch(), file = join(dir, "settings.json");
   writeFileSync(file, "{ broken");
   expect(skip({ CLAUDE_CONFIG_DIR: dir, HOME: dir }).result).toBe("corrupt");
   expect(readFileSync(file, "utf8")).toBe("{ broken");
 });
 
-test("a settings.json a session creates while ours is being created is merged into, never replaced", () => {
+t("a settings.json a session creates while ours is being created is merged into, never replaced", () => {
   const dir = scratch(), file = join(dir, "settings.json");
   const r = skip({ CLAUDE_CONFIG_DIR: dir, HOME: dir }, attempt => {
     if (attempt === 0) writeFileSync(file, JSON.stringify({ model: "opus" }));
