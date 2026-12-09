@@ -8,7 +8,9 @@ import (
 	"testing"
 )
 
-func TestDeployCheckPrintsOnlyBodyAndDefaultsToLocalRealm(t *testing.T) {
+// With no target it checks the local bus's bare #debug, whatever the realm in
+// the caller's status or the host's name.
+func TestDeployCheckPrintsOnlyBodyAndDefaultsToTheBareDebug(t *testing.T) {
 	script, err := filepath.Abs("../../check-deploy.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -34,10 +36,10 @@ printf '%s' "$ANSWER"
 		want   string
 		ok     bool
 	}{
-		{`{"body":"✅ one\n✅ two\n✅ three\n✅ four\n✅ five\n✅ six\nChecks: 6","from":"hidden-envelope"}`, `{"you":"tester@bus.example"}`, nil, "#debug@bus.example", true},
-		{`{"body":"✅ one\n✅ two\nChecks: 2"}`, `{"you":"tester@bus.example"}`, nil, "#debug@bus.example", true},
+		{`{"body":"✅ one\n✅ two\n✅ three\n✅ four\n✅ five\n✅ six\nChecks: 6","from":"hidden-envelope"}`, `{"you":"tester@bus.example"}`, nil, "#debug", true},
+		{`{"body":"✅ one\n✅ two\nChecks: 2"}`, `{"you":"tester@bus.example"}`, nil, "#debug", true},
 		{"✅ one\n❌ failed", "", []string{"#debug@other"}, "#debug@other", false},
-		{`{"body":12}`, "invalid status", nil, "#debug@fixture.example", false},
+		{`{"body":12}`, "invalid status", nil, "#debug", false},
 	} {
 		cmd := exec.Command(script, tc.args...)
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STATUS="+tc.status, "ANSWER="+tc.answer, "TARGET_FILE="+filepath.Join(dir, "target"))
