@@ -61,7 +61,7 @@ async function fakeRunner(name: string, token: string, delay = 0) {
       : verb === "install" && String(e.body).includes("echo") ? `error: could not fetch ${String(e.body).split(" ").find(w => w.startsWith("https://"))}`
       : e.body === "status" || e.body === "reload" || ["start", "stop", "restart", "enable", "disable", "write", "create", "delete", "install", "remove"].includes(verb)
       ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [
-          { name: "#hello@test", key: "hello", agent_dir: "/var/lib/agent-bus/agent.d/hello", enabled: true, state: "idle", processes: { running: 0, min: 0, max: 1 }, serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64, disk_bytes: 1 << 30 } },
+          { name: "#hello@test", key: "hello", agent_dir: "/var/lib/agent-bus/agent.d/hello", enabled: true, state: "idle", processes: { running: 0, min: 0, max: 1 }, serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64, files: 1024, disk_bytes: 1 << 30 } },
           { name: "#secretive@test", key: "secretive", agent_dir: "/usr/share/agent-bus/agents/slack", enabled: true, state: "unconfigured", reason: "exited 78: SLACK_BOT_TOKEN is not set", serves: "itself", sandbox: "off", last_exit: { code: 78, at: new Date().toISOString(), reason: "slack: SLACK_BOT_TOKEN is not set" } },
           // A current row may have no observed protection or lifecycle yet.
           { name: "#plain@test", key: "plain", enabled: true, state: "idle" },
@@ -246,7 +246,7 @@ test("a runner's page lists its agents as it answered, linked back to it, a hidd
   // What the runner reports of itself (RD99), each field as it said.
   // The held limits in plain text, not only on hover; the disk limit apart,
   // since the runner only measures it at start and after each run (RW12).
-  expect(own).toContain('<td data-label="Protection" data-protection><span class="pill tone-ok">sandbox</span> <span class="muted"><span data-limits>512 MiB memory · 64 processes</span></span> <span class="muted"><span data-disk>1 GiB disk, soft: checked at start and after each run</span></span></td>');
+  expect(own).toContain('<td data-label="Protection" data-protection><span class="pill tone-ok">sandbox</span> <span class="muted"><span data-limits>512 MiB memory · 64 processes · 1,024 open files</span></span> <span class="muted"><span data-disk>1 GiB disk, soft: checked at start and after each run</span></span></td>');
   expect(own).not.toMatch(/<span data-limits>[^<]*disk/);
   expect(own).toMatch(/<td data-label="Protection" data-protection><span class="pill tone-warn">sandbox off<\/span><\/td>/);
   expect(own).not.toContain('data-label="Reason and last exit"'); // on the agent's own page

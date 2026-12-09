@@ -10,6 +10,7 @@ import (
 type statusLimits struct {
 	MemoryBytes int64 `json:"memory_bytes"`
 	Processes   int   `json:"processes"`
+	Files       int   `json:"files"` // open files per process, as prlimit applies it
 	DiskBytes   int64 `json:"disk_bytes"`
 }
 

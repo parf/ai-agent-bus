@@ -34,7 +34,7 @@ type Exit = { code: number; at?: string; reason?: string };
 type AgentRow = {
   name: string; enabled: boolean; state: string; reason?: string; processes?: { running: number; min: number; max: number };
   // Protection and lifecycle fields are absent when unknown.
-  serves?: "runner" | "itself"; sandbox?: "on" | "off"; limits?: { memory_bytes?: number; processes?: number; disk_bytes?: number };
+  serves?: "runner" | "itself"; sandbox?: "on" | "off"; limits?: { memory_bytes?: number; processes?: number; files: number; disk_bytes?: number };
   started_at?: string; last_exit?: Exit;
   // Where its code is: inside the status's agent_dir only for a writable package.
   agent_dir?: string;
@@ -60,11 +60,13 @@ const bytes = (n?: number) => n == null ? "" : n >= 1 << 30 ? `${+(n / (1 << 30)
 function protection(a: AgentRow) {
   if (a.sandbox === "off") return <Pill tone="warn">sandbox off</Pill>;
   if (a.sandbox !== "on") return <Muted>—</Muted>;
-  const l = a.limits ?? {};
-  // Memory and processes are the cgroup's, held while the agent runs. Disk is
+  const l = a.limits;
+  if (!l) return <Pill tone="ok">sandbox</Pill>;
+  // Memory and processes are the cgroup's, held while the agent runs, and open
+  // files each process's, set by prlimit; the runner gives all three. Disk is
   // soft: measured when the runner starts or reloads the agent and after each
   // run, so a run can pass it; it is never shown as one of them.
-  const held = [l.memory_bytes != null ? `${bytes(l.memory_bytes)} memory` : "", l.processes != null ? `${number(l.processes)} processes` : ""].filter(Boolean);
+  const held = [l.memory_bytes != null ? `${bytes(l.memory_bytes)} memory` : "", l.processes != null ? `${number(l.processes)} processes` : "", `${number(l.files)} open files`].filter(Boolean);
   const disk = l.disk_bytes != null ? `${bytes(l.disk_bytes)} disk, soft: checked at start and after each run` : "";
   return <><Pill tone="ok">sandbox</Pill>{held.length ? <> <Muted><span data-limits>{held.join(" · ")}</span></Muted></> : null}{disk ? <> <Muted><span data-disk>{disk}</span></Muted></> : null}</>;
 }

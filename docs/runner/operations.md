@@ -339,7 +339,7 @@ Optional observations describe the runner and the admitted settings, without rea
 | Runner `agent_dir`, `runner_dir` | the installed code and host-configuration paths this runner uses |
 | Agent `serves` | `runner`: a script per message; `itself`: processes that read their own inbox |
 | Agent `sandbox` | `on` or `off` for an agent currently being served; absent when not served |
-| Agent `limits` | applied `memory_bytes`, `processes` (OS process limit), and soft `disk_bytes`; absent with sandbox off or when not served. These are limits, not usage measurements |
+| Agent `limits` | applied `memory_bytes`, `processes` (OS process limit), `files` (open files per process), and soft `disk_bytes`; absent with sandbox off or when not served. These are limits, not usage measurements |
 | Agent `started_at` | earliest start among its currently live kept processes, RFC 3339 UTC; absent once none remain. Scripts report their current count in `processes.running`, without start times |
 | Agent `last_exit` | latest kept-process exit or nonzero script exit observed since this load: `code` (`-1` for a signal), `at` after the wait completed (RFC 3339 UTC), `reason` (last stderr line, empty if none; `exited <code>; see the runner journal` for an agent that serves itself), and `signal` when one ended it, such as `killed` |
 

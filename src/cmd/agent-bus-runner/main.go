@@ -459,7 +459,7 @@ func (r *runner) status() statusAnswer {
 			a.Sandbox = "off"
 			if s.box.Name() != "off" {
 				a.Sandbox = "on"
-				a.Limits = &statusLimits{MemoryBytes: s.jail.tmp, Processes: s.jail.processes, DiskBytes: s.jail.disk}
+				a.Limits = &statusLimits{MemoryBytes: s.jail.tmp, Processes: s.jail.processes, Files: s.jail.files, DiskBytes: s.jail.disk}
 			}
 		}
 		switch {

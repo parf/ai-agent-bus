@@ -24,7 +24,7 @@ func TestStatusDescribesServingAndAppliedLimits(t *testing.T) {
 	stopped := installed{Key: "disabled", Agent: agentFile{Command: "true"}, Host: hostEntry{Enabled: &disabled}}
 	refused := installed{Key: "bad", Agent: agentFile{Command: "true"}, Refused: "not runnable"}
 	r := &runner{startedAt: time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC), name: "#runner/test@h", realm: "h", agents: "/fixture/agent.d", host: "/fixture/runner", say: io.Discard, installed: []installed{on, off, self, stopped, refused}, served: map[string]*served{}}
-	r.served["#limited@h"] = &served{in: on, box: sandbox.Bwrap{}, jail: &jail{tmp: 2 << 30, processes: 48, disk: 6 << 30}}
+	r.served["#limited@h"] = &served{in: on, box: sandbox.Bwrap{}, jail: &jail{tmp: 2 << 30, processes: 48, files: 512, disk: 6 << 30}}
 	plain := &served{in: off, box: sandbox.Off{}, jail: &jail{}}
 	plain.busy.Store(2)
 	r.served["#plain@h"] = plain
@@ -44,6 +44,7 @@ func TestStatusDescribesServingAndAppliedLimits(t *testing.T) {
 			Limits  *struct {
 				Memory    int64 `json:"memory_bytes"`
 				Processes int   `json:"processes"`
+				Files     int   `json:"files"`
 				Disk      int64 `json:"disk_bytes"`
 			} `json:"limits"`
 			Processes *processes `json:"processes"`
@@ -68,7 +69,7 @@ func TestStatusDescribesServingAndAppliedLimits(t *testing.T) {
 		}
 		switch a.Name {
 		case "#limited@h":
-			if a.Sandbox != "on" || a.Limits == nil || a.Limits.Memory != 2<<30 || a.Limits.Processes != 48 || a.Limits.Disk != 6<<30 {
+			if a.Sandbox != "on" || a.Limits == nil || a.Limits.Memory != 2<<30 || a.Limits.Processes != 48 || a.Limits.Files != 512 || a.Limits.Disk != 6<<30 {
 				t.Errorf("applied limits not reported: %s", data)
 			}
 		case "#plain@h", "#kept@h":
