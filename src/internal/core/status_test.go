@@ -139,6 +139,30 @@ func TestADeclaredRecordServesEverythingButANewSend(t *testing.T) {
 	}
 }
 
+// A Group declared down or retired is listed among the groups; one inactive
+// through its User is not (Plans/R1.2/records.md#down-and-retired).
+func TestADeclaredGroupIsListed(t *testing.T) {
+	b := New()
+	b.SetDaemonOwner("admin@h")
+	known(t, b, "alice@h")
+	provision(t, b, nil, protocol.Record{Name: "@crew", Kind: protocol.KindGroup, Owner: "alice@h", Allow: []string{"alice@h"}})
+	if _, err := b.Manage("alice@h", Management{Name: "@crew", Status: ptr(protocol.StatusDown)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, listed := b.Groups("alice@h")["@crew"]; !listed {
+		t.Error("a down group is not listed")
+	}
+	if _, err := b.Manage("alice@h", Management{Name: "@crew", Status: ptr(protocol.StatusActive)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SetUserState("admin@h", "alice@h", protocol.StatusInactive); err != nil {
+		t.Fatal(err)
+	}
+	if _, listed := b.Groups("admin@h")["@crew"]; listed {
+		t.Error("a group inactive through its User is listed")
+	}
+}
+
 // Retiring drops the name's credential in its own commit; going down keeps it.
 func TestARetiredNameKeepsNoCredential(t *testing.T) {
 	for state, kept := range map[string]bool{protocol.StatusDown: true, protocol.StatusRetired: false} {
