@@ -78,10 +78,11 @@ class LiveClient(unittest.TestCase):
         self.process.stderr.close()
         self.scratch.cleanup()
 
-    # SN1, the clients' shared case: bare and @<the bus's own realm> name one agent,
-    # as the daemon pairs them (src/internal/core/spelling.go); a foreign realm,
-    # another agent and a user's realm spelling never match.
-    def test_sn1_expected_agent_matches_its_own_realm_spelling_only(self):
+    # SN1, the clients' shared case: the daemon decides whether the expected name
+    # is the caller's own record. #worker and #worker@fixture are one record;
+    # #twin and #twin@fixture are two, registered before the realm paired them;
+    # another realm, another agent and a user's realm spelling never match.
+    def test_sn1_expected_name_matches_only_the_record_the_daemon_resolves(self):
         def as_(name, expected):
             bus = Bus(expected, addr=self.info["addr"], token=self.info["tokens"][name], timeout=3)
             self.buses.append(bus)
@@ -92,7 +93,8 @@ class LiveClient(unittest.TestCase):
             except IdentityMismatch as e:
                 self.fail(f"#worker@fixture expected as {expected}: {e}")
             self.assertEqual(you, "#worker@fixture")
-        for name, expected in [("#worker@fixture", "#worker@other"), ("#worker@fixture", "#caller"), ("owner@fixture", "owner")]:
+        for name, expected in [("#twin@fixture", "#twin"), ("#twin", "#twin@fixture"), ("#worker@fixture", "#worker@other"),
+                               ("#worker@fixture", "#caller"), ("owner@fixture", "owner")]:
             with self.subTest(name=name, expected=expected), self.assertRaises(IdentityMismatch):
                 as_(name, expected).status()
 

@@ -58,29 +58,6 @@ class Serving:
 
 
 
-def same_caller(you, expected, realm):
-    """Whether you, the caller the daemon names, is expected: the same name, or
-    an agent's other spelling in the bus's own realm, bare and @<realm> being one
-    record exactly as the daemon pairs them (src/internal/core/spelling.go).
-    Never a user or group, a mounted name, a foreign realm, a name whose bare
-    part would still end in @..., or on a bus with no realm."""
-    if you == expected:
-        return True
-    own = realm.strip().lower() if isinstance(realm, str) else ""
-    if not own:
-        return False
-
-    def bare(name):
-        if not name.startswith("#") or ":" in name:
-            return None
-        if not name.endswith("@" + own):
-            return None if "@" in name else name
-        rest = name[:-len(own) - 1]
-        return None if "@" in rest else rest
-
-    a = bare(you)
-    return a is not None and a == bare(expected)
-
 class Bus:
     def __init__(self, name=None, *, addr=None, token=None, timeout=30, fingerprint=None):
         self.timeout = seconds(timeout, positive=True)
@@ -125,11 +102,25 @@ class Bus:
                     raise BusTimeout("identity check timed out")
                 status = self._transport.request("GET", "/status", timeout=left)
                 actual = status["you"]
-                if self._expected and not same_caller(actual, self._expected, status.get("realm")):
+                if self._expected and actual != self._expected and not self._same_record(self._expected, actual, deadline):
                     raise IdentityMismatch(f"expected {self._expected}, credential acts as {actual}")
                 self._name = actual
         finally:
             self._identity_lock.release()
+
+    def _same_record(self, expected, you, deadline):
+        """Whether expected names the caller's own record you, as the daemon
+        resolves it with this credential: a name and its other spelling in the
+        bus's own realm are one record only where the daemon pairs them
+        (src/internal/core/spelling.go). Anything but that record's name is no."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise BusTimeout("identity check timed out")
+        try:
+            rec = self._transport.request("GET", "/lookup?" + urlencode({"name": expected}), timeout=left)
+        except Refusal:
+            return False
+        return isinstance(rec, dict) and rec.get("name") == you
 
     def _request(self, method, path, body=None, *, query=None, timeout=None, raw=False,
                  headers=None, destructive=False, wait=0, upload=None, big_response=False, max_size=32*1024*1024,

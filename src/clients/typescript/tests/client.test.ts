@@ -43,14 +43,15 @@ async function serve(b:InstanceType<typeof Bus>,handler:(m:InstanceType<typeof l
 }
 async function fake(handler:import('node:http').RequestListener) { const server=createServer((req,res)=>{if(req.url==='/identity'){res.end('{"protocol":1,"protocol_min":1}');return;}handler(req,res);});servers.push(server);await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve)); return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`; }
 
-// SN1, the clients' shared case: bare and @<the bus's own realm> name one agent,
-// as the daemon pairs them (src/internal/core/spelling.go); a foreign realm, another
-// agent and a user's realm spelling never match.
-test('SN1 an expected agent name matches its own-realm spelling, never a foreign realm or a user',async()=>{
+// SN1, the clients' shared case: the daemon decides whether the expected name
+// is the caller's own record. #worker and #worker@fixture are one record; #twin
+// and #twin@fixture are two, registered before the realm paired them; another
+// realm, another agent and a user's realm spelling never match.
+test('SN1 an expected name matches only the record the daemon resolves it to',async()=>{
  const as=(name:string,expectName:string)=>{const b=Bus.connect({addr:info.addr,token:info.tokens[name],expectName,timeout:2000});buses.push(b);return b;};
  await expect(as('#worker@fixture','#worker').whoami()).resolves.toMatchObject({you:'#worker@fixture'});
  await expect(as('#worker@fixture','#WORKER@Fixture').whoami()).resolves.toMatchObject({you:'#worker@fixture'});
- for (const [name,expectName] of [['#worker@fixture','#worker@other'],['#worker@fixture','#caller'],['owner@fixture','owner']] as const)
+ for (const [name,expectName] of [['#twin@fixture','#twin'],['#twin','#twin@fixture'],['#worker@fixture','#worker@other'],['#worker@fixture','#caller'],['owner@fixture','owner']] as const)
   await expect(as(name,expectName).whoami(),`${name} as ${expectName}`).rejects.toBeInstanceOf(IdentityMismatch);
 });
 
