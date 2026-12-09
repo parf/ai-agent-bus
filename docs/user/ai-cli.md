@@ -3,7 +3,7 @@
 📌 **TL;DR:**
 - **Problem:** you need to hand work to an AI session open in another terminal.
 - **Outcome:** a permitted caller can message the live session and receive its reply, including a second model's review.
-- **Start:** launch the session with `ab-claude`, `ab-codex` or `ab-opencode` instead of the plain command ([Try this first](#try-this-first)).
+- **Start:** launch the session with `ab-claude`, `ab-codex`, `ab-opencode` or `ab-agy` instead of the plain command ([Try this first](#try-this-first)).
 
 ## Why you'd want it
 
@@ -32,7 +32,7 @@
 ab-claude
 ```
 
-- The others: `ab-codex` and `ab-opencode`.
+- The others: `ab-codex`, `ab-opencode` and `ab-agy`.
 - From another terminal, see the sessions that are listening:
 
 ```sh

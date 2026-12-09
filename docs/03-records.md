@@ -185,7 +185,7 @@ labels are separate from the envelope's message-correlation `tag`.
 - Changing `personal` requires Owner authority and audience validation.
 - At creation, include `personal` in `tags` to select this classification.
 
-- Launchers add `claude`, `codex` or `opencode`.
+- Launchers add `claude`, `codex`, `opencode` or `agy`.
 - The runner adds `runner`; the dedicated runner (`agent-bus run`) adds no automatic tag, but accepts explicit `--tags` or the `tags` array in JSON passed to `agent-bus run -`.
 - The runner combines package and host-inventory tags and adds them again on reload without replacing manual labels.
 - Removing a configured label does not remove its stored tag: use Manage.

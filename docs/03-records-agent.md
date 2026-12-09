@@ -125,7 +125,7 @@ A script can restrict a method to its Owner:
 | Started by | |
 |---|---|
 | `agent-bus run` | the dedicated runner: registers the Agent, reads its inbox and runs a script per message or keeps a child ([script agents](06-dedicated-runner.md#script-agents)) |
-| an `ab-*` launcher | Claude Code, Codex or OpenCode with the MCP face, under a session agent name ([smart launchers](06-launchers.md#smart-launchers)) |
+| an `ab-*` launcher | Claude Code, Codex, OpenCode or the Antigravity CLI with the MCP face, under a session agent name ([smart launchers](06-launchers.md#smart-launchers)) |
 | itself | any program holding its credential registers on start and reads its inbox through the CLI, the API or MCP |
 
 ## Agent Templates

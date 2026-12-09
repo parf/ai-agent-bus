@@ -2,7 +2,7 @@
 
 📌 **TL;DR:**
 - **Problem:** an AI session in your terminal cannot receive messages from the bus on its own.
-- **Outcome:** `ab-claude`, `ab-codex` and `ab-opencode` put a live AI session behind a bus name with the bus tools loaded, and push each message into the running session through that runtime's adapter. A script behind a name is the [dedicated runner](06-dedicated-runner.md)'s instead.
+- **Outcome:** `ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` put a live AI session behind a bus name with the bus tools loaded, and push each message into the running session through that runtime's adapter. A script behind a name is the [dedicated runner](06-dedicated-runner.md)'s instead.
 - **Start:** see what a launcher offers: `ab-claude --help` ([Try this first](#try-this-first)).
 
 ## Try this first
@@ -24,6 +24,7 @@ pushes into the *running* session.
 | Claude Code | Channels — `claude --channel`, `notifications/claude/channel`, reply tool |
 | Codex | App Server — `turn/steer` if busy, `turn/start` if idle, `thread/resume` after restart, reading only the newest turns, never the whole history, which a long session makes larger than one WebSocket message. **Two transports**: told where a shared app-server is, it attaches over a loopback WebSocket; told nothing, it spawns `codex app-server` and speaks newline-delimited JSON-RPC on stdio. What is ruled out is a WebSocket over a **unix socket**, which bun cannot open |
 | opencode | HTTP. The launcher starts `opencode serve`, selects an existing session or creates one, and starts the TUI and pusher on that explicit session ID. `POST /api/session/{id}/prompt` with `delivery: "queue"` delivers into that session, waiting for an idle turn rather than steering one. Initial TUI startup need not emit a selection event. |
+| Antigravity CLI (`agy`) | Its local Language Server. A one-line startup prompt (`-i`) runs the plugin's bind script, which posts the conversation ID and Language Server handle to the launcher's bearer-protected control endpoint; from then on each message goes in with `agy agentapi send-message --` as an agent message, a body too long for an argument through a private file. Only a connection error before acceptance is retried, never a timeout. `agy` gives plugin tools only from a conversation's second turn, so a message that arrives during the startup turn waits for it to go idle (at most 60 s) and then goes in once, in order |
 | ChatGPT | none — cannot be pushed; pull through the MCP inbox only |
 
 **Push stops rather than repeats a refusal about who is asking.** A credential the daemon does not know and an inbox somebody else already holds are answers that asking again cannot change, so the loop says so once and leaves the session running without a channel.
@@ -50,7 +51,7 @@ Follow the [receipt rules](04-messaging.md#receipts).
 
 ## Smart launchers
 
-`ab-claude`, `ab-codex` and `ab-opencode` start sessions as the current OS user. `ab-claude` starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
+`ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` start sessions as the current OS user. `ab-claude` starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
 
 | Concern | Behavior |
 |---|---|
@@ -58,11 +59,12 @@ Follow the [receipt rules](04-messaging.md#receipts).
 | Configuration | Use [access](02-access.md#getting-a-token) and [face configuration](../src/mcp/README.md#environment); an explicit address wins. Without one, discover the socket of the account the launcher runs as, found by uid rather than `$USER`, in its login runtime directory, then the installed [local socket](02-access.md#local-socket). With a token, select the shared listener instead. An `https://` address needs `AGENT_BUS_TLS_FINGERPRINT` ([over HTTPS](02-access-remote.md#over-https)) |
 | Bus tools | Load the [MCP minimum](05-discovery.md#mcp-minimum) into the launched session alongside message delivery; pre-approve Claude's non-file bus tools by name and configure Codex's non-file tools without an initial prompt; the two file tools follow their [runtime approval rules](03-records-kv.md#file-tool-approval) |
 | Session | Resume the current directory's conversation when available; otherwise start fresh. With an explicit `AGENT_BUS_NAME`, resume the newest conversation bound to that name, else the newest one bound to no name, else start fresh, so two names sharing a directory never take each other's conversation. Preserve caller arguments and route messages to the intended live session |
-| Automatic execution | Always start Claude with `--permission-mode auto`; configure Codex's App Server and fresh-thread TUI with `approval_policy="never"` and `sandbox_mode="danger-full-access"`, overriding contrary launch options. Remote TUI resumes inherit the server configuration and receive no permission overrides, including after a crash |
-| Accounts | `ab-claude` accepts `-2`, `-3`, `-4` and `-5`: the Claude configuration home becomes `~/.claude2` to `~/.claude5`, or a set `CLAUDE_CONFIG_DIR` with that digit appended, so several accounts run side by side with their own login, sessions and servers. The launcher consumes the flag; the runtime never receives it |
+| Automatic execution | Always start Claude with `--permission-mode auto`; configure Codex's App Server and fresh-thread TUI with `approval_policy="never"` and `sandbox_mode="danger-full-access"`, overriding contrary launch options; start `agy` with `--dangerously-skip-permissions` and a one-launch `--settings` that pre-approves the bus tools, never writing `~/.gemini/antigravity-cli/settings.json`. Remote TUI resumes inherit the server configuration and receive no permission overrides, including after a crash |
+| Accounts | `ab-claude` accepts `-2`, `-3`, `-4` and `-5`: the Claude configuration home becomes `~/.claude2` to `~/.claude5`, or a set `CLAUDE_CONFIG_DIR` with that digit appended, so several accounts run side by side with their own login, sessions and servers. `ab-agy` accepts `-1` and `-2`: `-2` runs `agy` with `HOME` at `~/.agy2`, or a set `AGY_HOME` with `2` appended, for its own config and sessions. `agy` keeps one login in the OS keyring for every home, so `-2` shares account 1's login and says so at start. The launcher consumes the flag; the runtime never receives it |
 | Session naming | Prefer an assigned session name under the [session naming contract](#session-names); use the launch directory as the fallback |
 | Claude wiring | Activate the installed channel and tools using the [loading contract](../src/mcp/README.md#loading-it) |
 | opencode wiring | Start the server the session runs on, and give it the face and the launcher's enforced permission through `OPENCODE_CONFIG_CONTENT`. The TUI starts on that server with `--server`. The server binds loopback with a password passed by environment, never as an argument; authenticated access can drive the session |
+| agy wiring | Install the `agent-bus` plugin in `~/.gemini/config/plugins/agent-bus/`; in a plain `agy` session it offers no tools and raises no error. Resume the conversation bound to the bus name, never passing `--continue` on its own. `--3p` picks the latest Claude Sonnet that `agy models` lists, and stops with the reason when there is none |
 | Codex wiring | Connect the terminal and pusher to the same App Server, with the tools and inbox reader arranged as [documented](../src/mcp/README.md#one-app-server-two-clients) |
 | Readiness | Report whether bus integration is active. With no bus configuration, allow a plain runtime session with an explicit notice; failed integration must never be reported as connected |
 | Lifecycle | Wait for readiness before attaching, propagate the runtime's exit status and stop only this launch's helpers. Codex and both OpenCode versions choose a loopback port when they bind. Before sending credentials, the launcher checks that its helper owns the announced listener and that no other process listens where a connection to it could land: the same address, or a wildcard that covers it. Another process on the same port at another address does not stop it. Startup failures give the path to the private log |
@@ -76,7 +78,7 @@ Launchers set terminal titles and colors when the terminal supports them.
 | Concern | Behavior |
 |---|---|
 | Title | `<glyph> <label>`, glyph first so a narrow tab still tells sessions apart; no runtime word |
-| Glyph | ✴️ Claude, 🔶 `-2`, 🌟 `-3`, 🔷 `-4`, 💠 `-5`; ❇️ Codex; 👾 OpenCode. Without a flag, a `CLAUDE_CONFIG_DIR` named `.claude2`–`.claude5` selects that account |
+| Glyph | ✴️ Claude, 🔶 `-2`, 🌟 `-3`, 🔷 `-4`, 💠 `-5`; ❇️ Codex; 👾 OpenCode; 🪐 Antigravity, 🚀 `-2`. Without a flag, a `CLAUDE_CONFIG_DIR` named `.claude2`–`.claude5` selects that account |
 | Label | The first of: the session's own choice (`ab_tab_title`, or a title set in the runtime's UI while it runs), `AB_TAB_TITLE` from the start script, the bus name's distinguishing part (`#ab-w1b` → `ab-w1b`, `#claude/home@node` → `home`), the session name, the launch directory. Refresh when any of them changes |
 | `ab_tab_title` | No argument answers the current and the recommended label; a label sets it until the launcher restarts, when the recommendation returns. Terminal only: never the bus name, the identity or the session title, so it carries no authority. The MCP instructions name the recommended label |
 | Label text | Every label, the launch directory included: control characters (C0, C1, ESC, BEL) and bidi overrides are removed and whitespace collapsed; at most 24 whole graphemes and 96 UTF-16 units |
@@ -92,6 +94,7 @@ Launchers set terminal titles and colors when the terminal supports them.
 | Claude palette | Rotate blue/cyan shades |
 | Codex palette | Rotate green shades |
 | OpenCode palette | Rotate a distinct violet palette; red stays reserved for production |
+| Antigravity palette | Rotate amber/gold shades |
 | Styling | Kitty tab backgrounds with dimmed inactive tabs and contrasting text; Konsole tab backgrounds. Address the caller's tab/session, even when another tab has focus |
 | Compatibility | Standard terminal title sequences elsewhere; unsupported restoration falls back to clearing the title for the shell. Missing or denied optional terminal controls are harmless; pipes and dumb terminals receive no styling |
 
@@ -115,7 +118,7 @@ captured at startup; a later working-directory change does not rename the sessio
 - `--descr` explicitly replaces the description.
 - Resuming keeps the saved address; changing a purpose changes only its description.
 - A title is not a credential or a unique session identifier.
-- The `ab-*` launchers derive `#runtime/instance@host`, with `claude`, `codex` or `opencode` as the template, the normalized session title (or directory) as the instance and the realm the bus reports ([bus setup](agents/bus.md#configuration)) as the realm, while the launching User stays realm-less. The bus's realm is used exactly as saved, never normalized or cut; a bus that reports no realm, or a realm too long to leave room for the session in 64 characters, refuses an automatic name; a bound session resumes its exact name when the realm changes, and an explicit name or `AGENT_BUS_REALM` is unchanged.
+- The `ab-*` launchers derive `#runtime/instance@host`, with `claude`, `codex`, `opencode` or `agy` as the template, the normalized session title (or directory) as the instance and the realm the bus reports ([bus setup](agents/bus.md#configuration)) as the realm, while the launching User stays realm-less. The bus's realm is used exactly as saved, never normalized or cut; a bus that reports no realm, or a realm too long to leave room for the session in 64 characters, refuses an automatic name; a bound session resumes its exact name when the realm changes, and an explicit name or `AGENT_BUS_REALM` is unchanged.
 - For example, a Codex session titled `home` on a bus whose realm is `node.example` derives `#codex/home@node.example`, owned by the launching User.
 - They keep a realm in the name although [a realm is optional](01-identity-and-authority.md#names): a bare `codex` or `runner` would be one name for every node and every user.
 - They register those agents as [Personal](03-records.md#personal-and-shared): a session record belongs to the launching user, not on the shared web pages.
@@ -205,13 +208,13 @@ ab-codex --tag review,billing --tag release-notes
 
 - Without `--tag`, a resumed session keeps its stored tags, including web edits.
 - An explicit option replaces the custom set; `--tag ''` alone clears custom tags.
-- The `ai-cli` tag, runtime tag (`claude`, `codex` or `opencode`) and the record's Personal classification stay.
+- The `ai-cli` tag, runtime tag (`claude`, `codex`, `opencode` or `agy`) and the record's Personal classification stay.
 - Rename, crash restart and MCP re-registration keep tags.
 - Options after `--` belong to the runtime and are not parsed by the launcher.
 
 ## Restart after a crash
 
-`ab-claude`, `ab-codex` and `ab-opencode` accept `--restart`
+`ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` accept `--restart`
 (default 30 seconds), `--restart=10` (seconds) or `--restart=2m` (minutes).
 - Use a positive whole number; other timeout forms are refused.
 - The flag belongs to the launcher and is not passed to the runtime. After `--`, it is a runtime argument and is left untouched.
@@ -276,7 +279,7 @@ OpenCode executable selection honors `OPENCODE_BIN`, then tries
 settings even when an interactive shell function hides a system executable.
 An explicit override that cannot run is an error, not a fallback.
 
-- Run the installed `ab-claude`, `ab-codex` or `ab-opencode`.
+- Run the installed `ab-claude`, `ab-codex`, `ab-opencode` or `ab-agy`.
 - Bun and the selected runtime must be installed.
 - Local socket discovery needs no environment setup; explicit addresses and tokens use the [face environment](../src/mcp/README.md#environment).
 

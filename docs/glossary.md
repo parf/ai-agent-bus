@@ -97,7 +97,7 @@ labels no record and is held for the daemon.
 | Listing observations | Daemon-observed state | [definition](05-discovery.md#what-a-listing-answers) |
 | Dedicated runner | `agent-bus run`: one script behind one agent, in the foreground; never called just "runner" | [definition](06-dedicated-runner.md#what-it-does) |
 | Runner | `agent-bus-runner`: a person's service hosting their installed agents | [guide](runner/README.md) |
-| Session launcher | `ab-claude`, `ab-codex`, `ab-opencode`: a live AI session behind a name | [definition](06-launchers.md#smart-launchers) |
+| Session launcher | `ab-claude`, `ab-codex`, `ab-opencode`, `ab-agy`: a live AI session behind a name | [definition](06-launchers.md#smart-launchers) |
 | Adapter | Runtime transport or port implementation | [definition](06-launchers.md#adapters) |
 | Supervisor and bus | Listener lifetime and request processing roles | [definition](08-processes.md#the-processes) |
 | Port and face | Dependency seam and entry point | [definition](../src/MODULES.md#the-rule) |
