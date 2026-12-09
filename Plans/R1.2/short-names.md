@@ -29,6 +29,23 @@ The fresh-install part has landed ([DONE](DONE.md#short-names)); existing record
 - Registering a name under the other spelling of an existing record is refused with `412` (`already registered as …`), so `agent-bus run` or `register` with `#x` over an older `#x@<realm>` record fails.
 - `agent-bus run`, `stop` and `logs` key their local note, lock and log by the name as typed, so `run '#x@<realm>'` then `stop '#x'` finds no note.
 
+## Migration runbook
+
+This node, owner's decision 2026-12-09: only the bus's own and runner agents and services move; each app moves later on its owner's word, by running again with its names added.
+
+| Step | As root |
+|---|---|
+| Candidates | extract the newest stopped-daemon backup to a private directory, run `agent-busd bare-names --db=<copy>/daemon/agent-bus.db --dry-run`, and send the list to `#ab-ceo` |
+| Names | `#ab-ceo` and the owner write the `--only-file`; apps stay out: `#mdhouse`, `#memex` and their agents, and the senders memex compares by name (`#imap/f1f`, `#slack`, `#telegram/parf`) |
+| Review | `--dry-run --only-file=<file>` on the copy; `#ab-ceo` reads every change, `dangling` and `not found` line |
+| Stop and back up | `systemctl stop agent-busd`, then the [stopped-daemon backup](../../docs/administration.md#stopped-daemon-backup) |
+| Run | `sudo -u agent-busd agent-busd bare-names --db=/var/lib/agent-bus/daemon/agent-bus.db --only-file=<file>` |
+| Start | `systemctl start agent-busd`, restart the runners, then `src/check-deploy.sh` |
+| Back out | restore the backup taken at "Stop and back up" |
+
+- Not moved by the run: a runner's `agents.json` naming a host name, `AGENT_BUS_SESSION_FILE` holders whose `whoami` turns bare, and `--ssh-keys` lines naming a principal. Each still reaches its record through the paired spelling; list any that matter before the run.
+- Not for a node whose own realm a directory backs: the run cannot see the daemon's flags.
+
 ## Work
 
 Acceptance: [TODO](TODO.md#short-names). Open choices: none; the people and no-realm rows above are the recommended defaults.

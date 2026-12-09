@@ -211,6 +211,25 @@ The database carries a format number. A release reads its own format, converts f
 - A downgrade is therefore safe: the older release reads only the format number of a newer state and stops before changing a byte of its data. To move back, restore the [stopped-daemon backup](#stopped-daemon-backup) taken before the upgrade.
 - Earlier releases word the same refusal as `database <path> has schema <found>; this daemon reads <own>`.
 
+#### Bare names
+
+`agent-busd bare-names` gives records in the node's own realm their bare spelling: `#x@<realm>` becomes `#x`. It runs offline on the names it is given; a record left out keeps its spelling, and the daemon still pairs the two spellings.
+
+| Option | |
+|---|---|
+| `--db=<path>` | the stopped daemon's database; the current format only |
+| `--only=<name>`, `--only-file=<file>` | the records to move, either spelling; in the file one per line, a line starting `# ` is a comment |
+| `--all` | every record the realm could move |
+| `--dry-run` | print every change and write nothing; with no names, list the candidates |
+| `--socket=<path>` | the daemon's socket, checked before a run that writes |
+
+- A run that writes refuses while a daemon answers on its socket or holds the database; a dry run opens the file read-only.
+- Each record moves with every stored name pointing at it: list entries (an entry's roles stay), owners, credentials, local accounts, queues and their messages' `from`, `to`, `original_to` and `reply_to`, activity days, schedules and event subscriptions. Tokens keep working.
+- A User's name, a group, a mounted or foreign name and a name whose instance ends in `@something` never move. A bare name already held by a record or a User refuses the whole run; an entry that names no record is listed as dangling and kept.
+- It is one transaction, and a second run moves nothing. The way back is the [stopped-daemon backup](#stopped-daemon-backup) taken before it.
+- At its next start or reload, a runner moves each token it keeps under the old spelling to the bare file, once the daemon names that record bare.
+- It does not touch files outside the database: a runner's `agents.json` names, a session file's name, and `--ssh-keys` lines name what they named before and still reach the record through the paired spelling.
+
 ### Backup and restore
 
 #### Encrypted record backups
