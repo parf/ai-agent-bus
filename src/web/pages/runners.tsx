@@ -431,11 +431,17 @@ async function readLogs(ctx: Ctx, runner: string, key: string): Promise<Logs> {
     throw e;
   }
   if (r.kind !== "answer") return { problem: r.kind === "timeout" ? `No answer within ${waits.file / 1000} s.` : "No answer came back." };
-  if (r.body.startsWith("no log: ")) return { empty: "Nothing written on stderr since the runner started." };
+  // Content is the runner's JSON answer; anything else is its refusal, told
+  // apart by shape, never by what the agent wrote on stderr.
+  let v: unknown;
+  try { v = JSON.parse(r.body); } catch { v = undefined; }
+  if (v && typeof v === "object" && (v as { agent?: unknown }).agent === key && typeof (v as { stderr?: unknown }).stderr === "string") {
+    const text = (v as { stderr: string }).stderr;
+    return text ? { text } : { empty: "Nothing written on stderr since the runner started." };
+  }
   // A runner from before the logs call names the calls it answers instead.
   if (/^error: \S+ answers .* not "logs /.test(r.body)) return { problem: "Logs are unavailable: this runner does not offer them. Update and restart it." };
-  if (r.body.startsWith("error: ")) return { problem: `The runner answered: ${r.body.slice(0, 500)}` };
-  return { text: r.body };
+  return { problem: `The runner answered: ${r.body.slice(0, 500)}` };
 }
 
 /** Which of an agent's settings wins, and when a change reaches it. The order

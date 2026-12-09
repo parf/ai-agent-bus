@@ -45,8 +45,18 @@ func TestLogsAnswerTheMaskedStderr(t *testing.T) {
 	w.flush()
 	r.handle(protocol.Envelope{From: "owner@h", Body: "logs #fixture@h", Roles: []string{"owner"}})
 	got := configurationReply(t, b).Body
-	if got != "connecting with *** now\n" {
+	if got != `{"agent":"fixture","stderr":"connecting with *** now\n"}` {
 		t.Fatalf("logs answered %q, want the masked line", got)
+	}
+}
+
+// Stderr that reads like a refusal is still content: the answer's shape says which.
+func TestLogsContentThatLooksLikeAnErrorIsContent(t *testing.T) {
+	r, b, _ := configurationFixture(t, "", "printf old")
+	io.WriteString(r.logOf("fixture"), "error: not really\n")
+	r.handle(protocol.Envelope{From: "owner@h", Body: "logs fixture", Roles: []string{"owner"}})
+	if got := configurationReply(t, b).Body; got != `{"agent":"fixture","stderr":"error: not really\n"}` {
+		t.Fatalf("logs answered %q", got)
 	}
 }
 
@@ -65,7 +75,7 @@ func TestLogsAreForTheRunnersManagersOnly(t *testing.T) {
 		}
 	}
 	r.handle(protocol.Envelope{From: "owner@h", Body: "logs fixture", Roles: []string{"maintainer"}})
-	if got := configurationReply(t, b).Body; got != "private line\n" {
+	if got := configurationReply(t, b).Body; got != `{"agent":"fixture","stderr":"private line\n"}` {
 		t.Fatalf("a maintainer got %q", got)
 	}
 	r.handle(protocol.Envelope{From: "owner@h", Body: "logs nobody", Roles: []string{"owner"}})

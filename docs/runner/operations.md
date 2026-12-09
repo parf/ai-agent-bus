@@ -293,9 +293,9 @@ journalctl -u agent-bus-runner -f
 
 ### One agent's recent stderr over the bus
 
-- **`logs <agent>`** answers what that agent wrote on stderr, as the journal got it, private values already filtered.
+- **`logs <agent>`** answers what that agent wrote on stderr, as the journal got it, private values already filtered, as JSON: `{"agent": <key>, "stderr": <text>}`. A refusal is a plain `error: …` line.
 - **Bounded:** the last 200 lines or 64 KiB, whichever is smaller.
-- **Kept in memory since the runner started:** it outlasts the agent's restarts, not the runner's. With nothing written yet it answers `no log: …`.
+- **Kept in memory since the runner started:** it outlasts the agent's restarts, not the runner's. With nothing written yet, `stderr` is empty.
 - **Only the runner's Owner and Maintainers** may call it; it answers at once, like `status`. The Web Face shows it on the agent's Manage page.
 
 ## When a call does not come back

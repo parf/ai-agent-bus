@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"fmt"
+	"encoding/json"
 	"io"
 	"strings"
 	"sync"
@@ -79,7 +79,9 @@ func (t logTee) Write(p []byte) (int, error) {
 	return t.out.Write(p)
 }
 
-// answerLogs answers `logs <agent>`: the agent's recent masked stderr.
+// answerLogs answers `logs <agent>`: the agent's recent masked stderr, as
+// JSON {"agent": key, "stderr": text}; a refusal is a plain "error: " line,
+// so a caller tells the two apart by shape, never by what stderr says.
 func (r *runner) answerLogs(e protocol.Envelope, body string) {
 	args := strings.Fields(body)
 	if len(args) != 2 {
@@ -91,9 +93,9 @@ func (r *runner) answerLogs(e protocol.Envelope, body string) {
 		r.answer(e, "error: "+err.Error())
 		return
 	}
-	text := r.logOf(key).text()
-	if text == "" {
-		text = fmt.Sprintf("no log: %s has written nothing to stderr since the runner started", args[1])
-	}
-	r.answer(e, text)
+	out, _ := json.Marshal(struct {
+		Agent  string `json:"agent"`
+		Stderr string `json:"stderr"`
+	}{key, r.logOf(key).text()})
+	r.answer(e, string(out))
 }
