@@ -3,6 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { Transport, BusError, type BinaryOptions, type Operation, budget, remaining, duration, noWait, discoverSocket, IdentityMismatch, UnexpectedAnswer, BusTimeout, BusClosed, ReaderInUse, DrainTimeout, abortError } from './transport.js';
 import { Message, bindings, type Envelope } from './message.js';
 import { RecordHandle, type Schedule } from './record.js';
+/** Whether `you`, the caller the daemon names, is `expected`: the same name, or
+ *  an agent's other spelling in the bus's own `realm`, bare and `@<realm>` being
+ *  one record exactly as the daemon pairs them (src/internal/core/spelling.go).
+ *  Never a user or group, a mounted name, a foreign realm, a name whose bare
+ *  part would still end in `@...`, or on a bus with no realm. */
+export function sameCaller(you: string, expected: string, realm?: unknown): boolean {
+  if (you === expected) return true;
+  const own = typeof realm === 'string' ? realm.trim().toLowerCase() : '';
+  if (!own) return false;
+  const bare = (name: string): string | undefined => {
+    if (!name.startsWith('#') || name.includes(':')) return undefined;
+    if (!name.endsWith('@' + own)) return name.includes('@') ? undefined : name;
+    const rest = name.slice(0, -own.length - 1);
+    return rest.includes('@') ? undefined : rest;
+  };
+  const a = bare(you);
+  return a !== undefined && a === bare(expected);
+}
 export interface ConnectOptions { addr?: string | null; token?: string; expectName?: string; timeout?: number; fingerprint?: string }
 export interface SendOptions extends Operation { topic?: string; tag?: string; ttl?: string | number; wait?: string | number; reply_to?: { name?: string; topic?: string; tag?: string }; ask?: 'help' | 'help-config' | 'help-secret' | 'help-json' | 'image' | 'mcp' | 'status' }
 export type SendResult = { message_id: string; readers?: number };
@@ -52,7 +70,7 @@ export class Bus {
         return this.transport.request('GET','/status',undefined,{ timeout: remaining(deadline) });
       }).then(result => {
         if (typeof result?.you !== 'string') throw new TypeError('status has no caller identity');
-        if (this.expected && result.you !== this.expected) throw new IdentityMismatch(result.you,this.expected);
+        if (this.expected && !sameCaller(result.you,this.expected,result.realm)) throw new IdentityMismatch(result.you,this.expected);
         this.name = result.you;
       });
       this.identityFlight = flight;

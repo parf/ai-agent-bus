@@ -78,6 +78,24 @@ class LiveClient(unittest.TestCase):
         self.process.stderr.close()
         self.scratch.cleanup()
 
+    # SN1, the clients' shared case: bare and @<the bus's own realm> name one agent,
+    # as the daemon pairs them (src/internal/core/spelling.go); a foreign realm,
+    # another agent and a user's realm spelling never match.
+    def test_sn1_expected_agent_matches_its_own_realm_spelling_only(self):
+        def as_(name, expected):
+            bus = Bus(expected, addr=self.info["addr"], token=self.info["tokens"][name], timeout=3)
+            self.buses.append(bus)
+            return bus
+        for expected in ["#worker", "#WORKER@Fixture"]:
+            try:
+                you = as_("#worker@fixture", expected).status()["you"]
+            except IdentityMismatch as e:
+                self.fail(f"#worker@fixture expected as {expected}: {e}")
+            self.assertEqual(you, "#worker@fixture")
+        for name, expected in [("#worker@fixture", "#worker@other"), ("#worker@fixture", "#caller"), ("owner@fixture", "owner")]:
+            with self.subTest(name=name, expected=expected), self.assertRaises(IdentityMismatch):
+                as_(name, expected).status()
+
     def test_identity_checked_before_write_and_roles_are_received(self):
         bad = Bus("#worker@fixture", addr=self.info["addr"], token=self.info["tokens"]["#caller@fixture"])
         self.buses.append(bad)

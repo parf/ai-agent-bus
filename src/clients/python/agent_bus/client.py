@@ -57,6 +57,30 @@ class Serving:
     on_reply: object = None
 
 
+
+def same_caller(you, expected, realm):
+    """Whether you, the caller the daemon names, is expected: the same name, or
+    an agent's other spelling in the bus's own realm, bare and @<realm> being one
+    record exactly as the daemon pairs them (src/internal/core/spelling.go).
+    Never a user or group, a mounted name, a foreign realm, a name whose bare
+    part would still end in @..., or on a bus with no realm."""
+    if you == expected:
+        return True
+    own = realm.strip().lower() if isinstance(realm, str) else ""
+    if not own:
+        return False
+
+    def bare(name):
+        if not name.startswith("#") or ":" in name:
+            return None
+        if not name.endswith("@" + own):
+            return None if "@" in name else name
+        rest = name[:-len(own) - 1]
+        return None if "@" in rest else rest
+
+    a = bare(you)
+    return a is not None and a == bare(expected)
+
 class Bus:
     def __init__(self, name=None, *, addr=None, token=None, timeout=30, fingerprint=None):
         self.timeout = seconds(timeout, positive=True)
@@ -101,7 +125,7 @@ class Bus:
                     raise BusTimeout("identity check timed out")
                 status = self._transport.request("GET", "/status", timeout=left)
                 actual = status["you"]
-                if self._expected and actual != self._expected:
+                if self._expected and not same_caller(actual, self._expected, status.get("realm")):
                     raise IdentityMismatch(f"expected {self._expected}, credential acts as {actual}")
                 self._name = actual
         finally:
