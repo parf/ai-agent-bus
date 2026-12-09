@@ -630,7 +630,7 @@ func (r *runner) stopKept() {
 // stillServes says why a token no longer lets this runner serve name, or "":
 // it must answer as name, and name must still be the runner's person's.
 func (r *runner) stillServes(as *client, name string) string {
-	if who, err := as.whoami(); err != nil || who != name {
+	if who, err := as.whoami(); err != nil || !r.same(who, name) {
 		return fmt.Sprintf("its kept token no longer answers as %s", name)
 	}
 	return r.ownedHere(as, name)
@@ -648,10 +648,35 @@ func (r *runner) ownedHere(as *client, name string) string {
 	return ""
 }
 
-// tokenFile is where the runner keeps an agent's token, in its private home.
-func (r *runner) tokenFile(name string) string {
-	return filepath.Join(r.host, "tokens", url.PathEscape(name))
+// bare is name without the node's own realm. The daemon holds a name and its
+// own-realm spelling as one record (internal/core/spelling.go), and answers a
+// token's name as it was registered, so the runner compares the two bare.
+func (r *runner) bare(name string) string {
+	if r.realm == "" {
+		return name
+	}
+	return strings.TrimSuffix(name, "@"+r.realm)
 }
+
+func (r *runner) same(a, b string) bool { return r.bare(a) == r.bare(b) }
+
+// tokenFile is where the runner keeps an agent's token, in its private home,
+// under its bare name. One kept before under its own-realm spelling is read
+// there until a bare one exists.
+func (r *runner) tokenFile(name string) string {
+	dir := filepath.Join(r.host, "tokens")
+	bare := filepath.Join(dir, url.PathEscape(r.bare(name)))
+	if r.bare(name) != name {
+		if _, err := os.Stat(bare); errors.Is(err, fs.ErrNotExist) {
+			if old := filepath.Join(dir, url.PathEscape(name)); fileExists(old) {
+				return old
+			}
+		}
+	}
+	return bare
+}
+
+func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 var errUnregisteredTemplate = errors.New("not registered, or not visible to this runner: register it, or have its owner hand this runner its token")
 
@@ -664,7 +689,7 @@ func (r *runner) claim(in installed, name string) (string, error) {
 	handOver := fmt.Sprintf("its Owner hands it over once: agent-bus token '%s' into %s", name, file)
 	if b, err := os.ReadFile(file); err == nil {
 		tok := strings.TrimSpace(string(b))
-		if who, err := r.bus.as(tok).whoami(); err != nil || who != name {
+		if who, err := r.bus.as(tok).whoami(); err != nil || !r.same(who, name) {
 			return "", fmt.Errorf("the token kept for %s is not its any more (%v); %s", name, err, handOver)
 		}
 		if why := r.ownedHere(r.bus.as(tok), name); why != "" {

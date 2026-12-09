@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -194,5 +195,57 @@ func TestAWorkDirectoryOverItsDiskLimitIsSaid(t *testing.T) {
 	}
 	if why := overDisk(dir, 0); why != "" {
 		t.Errorf("no limit: %q", why)
+	}
+}
+
+// A name registered bare and its own-realm spelling are one record: a token
+// that answers bare serves the qualified name, kept under the bare file name,
+// and a token kept before under the @realm file name still loads (SN1).
+func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		tok := req.Header.Get("X-Agent-Bus-Token")
+		switch req.URL.Path {
+		case "/lookup":
+			io.WriteString(w, `{"owner":"alice@h"}`)
+		case "/status":
+			io.WriteString(w, `{"you":"`+strings.TrimPrefix(tok, "tok-")+`"}`)
+		case "/manage":
+			io.WriteString(w, `{}`)
+		default:
+			http.Error(w, "fixture", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	r := &runner{realm: "h", host: t.TempDir(), say: io.Discard, person: "alice@h",
+		bus: &client{http: srv.Client(), base: srv.URL, token: "tok-#runner/alice@h"}}
+	if got, want := r.tokenFile("#bare@h"), filepath.Join(r.host, "tokens", "%23bare"); got != want {
+		t.Fatalf("token file %s, not %s", got, want)
+	}
+	// Registered bare, its token answers #bare: it serves #bare@h.
+	if err := keep(r.tokenFile("#bare@h"), "tok-#bare"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.claim(installed{Key: "bare"}, "#bare@h"); err != nil || got != "tok-#bare" {
+		t.Fatalf("a bare-registered agent: %q %v", got, err)
+	}
+	if why := r.stillServes(r.bus.as("tok-#bare"), "#bare@h"); why != "" {
+		t.Fatalf("still serves #bare@h: %s", why)
+	}
+	// Kept before under the @realm file name, by either spelling of the token.
+	for _, tok := range []string{"tok-#old@h", "tok-#old"} {
+		old := filepath.Join(r.host, "tokens", "%23old@h")
+		if err := keep(old, tok); err != nil {
+			t.Fatal(err)
+		}
+		if r.tokenFile("#old@h") != old {
+			t.Fatalf("the @realm token file is not read: %s", r.tokenFile("#old@h"))
+		}
+		if got, err := r.claim(installed{Key: "old"}, "#old@h"); err != nil || got != tok {
+			t.Fatalf("a token kept under the @realm file name, %s: %q %v", tok, got, err)
+		}
+	}
+	// Another realm's name is never this one's.
+	if r.same("#x@other", "#x@h") || r.same("#x@other", "#x") {
+		t.Fatal("another realm's name compared as this realm's")
 	}
 }

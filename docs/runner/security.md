@@ -100,7 +100,7 @@ The [dedicated runner](../06-dedicated-runner.md#sandboxing) is off by default. 
 - **Author settings** (`agent.json` and `env.dist`), including their packaged help, are read only from regular files; a final symlink is refused by filename. The package directory itself may be a link to a checkout; its target's writers then control the agent's code ([linked checkout](operations.md#install-a-custom-package)).
 - **A linked checkout is the host owner's.** Only the host owner places the link; the runner never writes through it: `install --replace` swaps the link for a real directory, `remove` drops the link, and the checkout stays untouched in both. `reload` after a `git pull` there runs the new code. A link whose target is inside the runner's own directory (secrets, settings) or inside `agent.d` is refused by name and the package is listed as refused; so is a link when either of those directories cannot be resolved to check it.
 
-- The Owner provisions the token in the runner’s private `tokens/` directory, named for the percent-encoded full agent name.
+- The Owner provisions the token in the runner’s private `tokens/` directory, named for the percent-encoded agent name without the node’s own realm, such as `%23bedrock`. A file named for the full `@realm` name is still read while no bare one exists. The runner takes a token that answers as either spelling of the name.
 - Use mode `0600`, owned by the runner account, then reload. Keep tokens out of command arguments and transcripts.
 - Follow the [credential handoff procedure](../agents/create-agent-prompt.md#self-serving-credential-handoff).
 
