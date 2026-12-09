@@ -181,7 +181,7 @@ Existing credentials and copies already held follow the
 - For shared management, create a group and add it to each resource's Maintainers list.
 - Choosing a group accepts its membership changes on every resource using it.
 - Retire an ordinary group by emptying it; groups are not deleted.
-- An inactive Group grants nothing and is [no such entity](constitution.md#common-record-fields) while its name stays reserved; at a publication it is skipped with an error-log warning and counts no drop.
+- A Group declared down or retired grants nothing while its name stays reserved, and is listed with its state; one inactive through its User is [no such entity](constitution.md#common-record-fields). At a publication either is skipped with an error-log warning and counts no drop.
 - Membership follows the stored graph: cycles terminate, and any valid path to a principal grants effective membership. Membership edits require existing Users, live Agents or live Groups; missing references grant nothing.
 
 <details>
@@ -299,7 +299,8 @@ Existing credentials and copies already held follow the
 * Inactivity follows the **direct owner**; only a User owns records, so there
   is no chain to follow.
 * Credentials are kept, not rotated or revoked. Reactivation restores their
-  use. Stored status survives restart; queued messages keep their expiry.
+  use. A record's own declared state is separate: retiring a record drops its
+  credential ([declared state](constitution.md#common-record-fields)). Stored status survives restart; queued messages keep their expiry.
 * Nobody drains an inactive record's inbox, however admitted: the work waits
   for its reactivation.
 * A copy published to an inactive recipient beside live ones is that
@@ -394,6 +395,6 @@ Use a record's [key-value store](03-records-kv.md#key-value-store) for durable s
 | `holders <record>` | who holds which of the record's locks and the time left; the API answers each as `{holder, expires}` |
 
 - The API names the record `record`, in a body or a query.
-- An inactive record has no locks: taking one is refused as no such entity, and any deactivation ends its locks and refuses pending takes at once ([common record fields](constitution.md#common-record-fields)).
+- A record inactive through its User has no locks: taking one is refused as no such entity, and deactivating the User ends its locks and refuses pending takes at once. A record declared down or retired keeps its locks and serves them as before ([common record fields](constitution.md#common-record-fields)).
 - The web face shows a record's locks on its page to those who may use them, and every such lock on its Locks page.
 - `GET /holders` with no record answers that listing: each lock with its record, the record's kind, holder and expiry.

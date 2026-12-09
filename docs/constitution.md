@@ -276,6 +276,7 @@ A record that is down or retired:
 | listing and lookup | show it, with its `status`, to whoever may see it |
 | a caller the ACL refuses | is refused as for an active record, and not told the state |
 | every other edit | refused with its state; only the status edit applies |
+| everything else | serves whoever may use or manage it as for an active record: its backlog drains, and its configuration, secret, stores, locks, logs, schedules and management answer |
 | what it grants | nothing, so no membership path through it reaches an actor |
 | its backlog | kept, under the TTL it already had; nothing new is accepted |
 | a read already waiting | finishes as admitted; the next request is refused ([authority at the door](#authority-at-the-door)) |
