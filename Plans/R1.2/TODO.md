@@ -197,7 +197,7 @@ Owner, 2026-12-09 (T-117).
 - ⏳ LOGW1 Web face "Logs" page for browsing `#eventlog`
   - Builds: a "Logs" entry in the left menu; the right pane lists entries newest first (time, level, log, text, id, repeat count); a top filter bar shaped like the agents page: each log name is a tag shown as "name count", toggled on and off, plus text search; level buttons are inclusive: `alert`, `warning+`, `notice+`
   - Read-only: no write, pull or clean, and no subscription controls on this page
-  - Instances: supports `#eventlog` and every `#eventlog/<instance>` the viewer can see; the instance is a tag group above the log tags, each "instance count"; an entry shows its instance
+  - Instances: supports `#eventlog` and every `#eventlog/<instance>` the viewer can see; the instance is a tag group above the log tags, each "instance count"; the page opens on the main `#eventlog` alone, other instances are off until selected; an entry shows its instance
   - Shows only what the viewer may read on each instance (Owner, Maintainers, `read` or `write`)
   - Acceptance: with two instances (`#eventlog` and `#eventlog/x`), each with two logs holding entries at each level, the instance and log tag counts match the entries shown, a role on one instance shows only that instance, `warning+` hides notices, a log tag toggles its entries, and a viewer without a role sees no log data; mutant: drop the role check and the no-role check fails
 
