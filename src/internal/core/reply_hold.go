@@ -25,17 +25,19 @@ const (
 
 // hold is one reservation on a caller's own inbox: the replies to one request.
 type hold struct {
-	from       []string // the name the request went to, and each one it was forwarded on to
-	topic, tag string
-	until      time.Time
-	timer      *time.Timer
+	from                   []string // the name the request went to, and each one it was forwarded on to
+	topic, tag             string
+	until                  time.Time
+	timer                  *time.Timer
+	requestID, destination string
+	sentAt                 time.Time
 }
 
 // reserve makes the reservation a send with a wait asks for, when it names
 // its own reply route: reply_to is the sender itself, with a topic and a tag.
 // A reply_to naming anyone else reserves nothing, since the sender is then not
 // the one reading the answer. Caller holds b.mu.
-func (b *Bus) reserve(e protocol.Envelope) {
+func (b *Bus) reserve(e protocol.Envelope, destination string) {
 	if e.ReplyTo == nil || e.ReplyTo.Name != e.From || e.To == e.From ||
 		e.Topic == "" || e.Tag == "" || e.Deadline.IsZero() ||
 		e.ReplyTo.Topic != e.Topic || e.ReplyTo.Tag != e.Tag {
@@ -70,7 +72,8 @@ func (b *Bus) reserve(e protocol.Envelope) {
 		name = rec.Subs[0]
 		from = append(from, name)
 	}
-	h := &hold{from: from, topic: e.Topic, tag: e.Tag, until: until}
+	h := &hold{from: from, topic: e.Topic, tag: e.Tag, until: until,
+		requestID: e.ID, destination: destination, sentAt: e.At}
 	h.timer = time.AfterFunc(until.Sub(now), func() { b.release(e.From, h) })
 	in.holds = append(in.holds, h)
 }
@@ -192,7 +195,7 @@ func (b *Bus) release(name string, h *hold) {
 		}
 		in.queue = take(in.queue, i)
 		in.out++
-		in.waiters = dropWaiter(in.waiters, w)
+		in.deleteWaiter(w)
 		w.ch <- e
 	}
 }
@@ -204,13 +207,4 @@ func (in *inbox) unfilteredWaiter() *waiter {
 		}
 	}
 	return nil
-}
-
-func dropWaiter(ws []*waiter, w *waiter) []*waiter {
-	for i, x := range ws {
-		if x == w {
-			return drop(ws, i)
-		}
-	}
-	return ws
 }

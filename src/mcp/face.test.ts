@@ -622,6 +622,23 @@ test("ab_call sends with a made tag, its wait and its own reply route, and retur
   expect(consumes[0].has("inbox")).toBe(false);
 });
 
+test("ab_call stops on the daemon's reader cutoff and preserves the late route", async () => {
+  const { call } = await face((_req, url) => {
+    if (url.pathname === "/send") return Response.json({ message_id: "keep-me", to: "#peer@test", readers: 0 });
+    if (url.pathname === "/consume") {
+      expect(url.searchParams.get("call")).toBe("keep-me");
+      return Response.json({ error: "no read is waiting on #peer@test now", kind: "no_readers" }, { status: 409 });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const got = await call("ab_call", { to: "#peer@test", topic: "question", text: "do work", wait: "1m" });
+  expect(got.isError).toBe(false);
+  expect(got.text).toContain("no read is waiting on #peer@test now");
+  expect(got.text).toContain("The message is still queued");
+  expect(got.text).toContain("do not resend it");
+  expect(got.text).toContain("ab_consume, topic question");
+});
+
 test("two ab_calls get different tags", async () => {
   const { call, sends } = await callFace([reply("a"), reply("b")]);
   await call("ab_call", { to: "#peer@test", text: "one" });

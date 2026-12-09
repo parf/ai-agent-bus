@@ -92,6 +92,10 @@ type callRefusal struct{ reason string }
 
 func (e callRefusal) Error() string { return e.reason }
 
+type callNoReaders struct{ reason string }
+
+func (e callNoReaders) Error() string { return e.reason }
+
 // The single-call exchange is shared by both CLI forms. The caller owns the
 // deadline, including the send; no retry can repeat an accepted operation.
 func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, receipts io.Writer) ([]byte, error) {
@@ -122,7 +126,14 @@ func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, re
 	if code >= 400 {
 		return nil, callRefusal{strings.TrimSpace(string(sent))}
 	}
+	var accepted protocol.SendResult
+	if err := json.Unmarshal(sent, &accepted); err != nil || accepted.ID == "" {
+		return nil, fmt.Errorf("could not read the send acceptance (the message may have been accepted; do not resend it)")
+	}
 	q := url.Values{"topic": {e.Topic}, "tag": {e.Tag}}
+	if accepted.Readers != nil {
+		q.Set("call", accepted.ID)
+	}
 	for {
 		left := time.Until(until)
 		if left <= 0 {
@@ -131,6 +142,10 @@ func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, re
 		q.Set("wait", left.String())
 		reply, body, got, err := next(ctx, q)
 		if err != nil {
+			var quiet callNoReaders
+			if errors.As(err, &quiet) {
+				return nil, fmt.Errorf("%w. The bus accepted %s and the message is still queued. Do not resend it", quiet, accepted.ID)
+			}
 			if ctx.Err() != nil {
 				return nil, tooLate
 			}

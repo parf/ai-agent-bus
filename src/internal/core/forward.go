@@ -285,7 +285,7 @@ func (b *Bus) forwardedAs(id string, e protocol.Envelope, out *outbound) error {
 		b.unslot(prefix)
 		out.slot = false
 	}
-	b.reserve(e)
+	b.reserve(e, "")
 	return nil
 }
 

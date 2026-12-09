@@ -262,7 +262,7 @@ export class Bus {
   }
 
   consume(
-    opts: { inbox?: string; topic?: string; tag?: string; wait?: string } = {},
+    opts: { inbox?: string; topic?: string; tag?: string; wait?: string; call?: string } = {},
     signal?: AbortSignal,
   ): Promise<Envelope | null> {
     const q = new URLSearchParams();

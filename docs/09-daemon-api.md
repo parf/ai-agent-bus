@@ -252,7 +252,9 @@ Common to every route below:
 
 ### Send and consume
 
-`POST /send` puts one message in a name's queue and answers the accepted envelope, `200`.
+`POST /send` puts one message in a name's queue and returns the accepted envelope, `200`.
+The response also has `readers` for a single local inbox, including a measured
+zero. The [count](04-messaging.md#verbs) belongs to the response only.
 
 | Field | Who sets it | Meaning |
 |---|---|---|
@@ -276,12 +278,13 @@ Common to every route below:
 |---|---|---|
 | `inbox` | the caller, only when the key is absent | the queue to read; a key that is present is taken as the name, even when empty |
 | `topic`, `tag`, `original_to` | none | select which message in the queue |
+| `call` | none | accepted message ID. On the caller's own reserved reply read (same topic and tag), watch the original local request for the [early end to the wait](04-messaging.md#timeouts-and-uncertain-outcomes) |
 | `wait` | `30s`, at most `60s` | how long to wait; not a duration is `400` |
 | `share` | absent | present, even `share=false`, says this reader is one of a pool; two readers of one inbox need both to say so |
 | `host` | none | where the reader is, a hostname for the listing; not a hostname is `400` |
 | `asks` | none | `only` takes only messages that carry an `ask`; any other value is `400` |
 
-- **Answers:** `200` with the envelope; `204` with no body when nothing arrived in time, or the caller went away (the message goes back); `409 second-reader` for an incompatible reader; the refusals of send for the rest.
+- **Answers:** `200` with the envelope; `204` with no body when nothing arrived in time, or the caller went away (the message goes back); `409 second-reader` for an incompatible reader; `409 no_readers` when a call's reply wait ends early. The send remains accepted.
 - **Delivery:** see [cancellation and reader behavior](04-messaging.md#one-reader-per-inbox) and [crash durability](04-messaging.md#durability); a crash can redeliver a message consumed since the last checkpoint.
 
 ### Key-value

@@ -508,13 +508,17 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
           for (;;) {
             const left = deadline - Date.now();
             if (left <= 0) return late(`no answer within ${wait}`);
-            const e = await bus.consume({ topic, tag, wait: `${Math.min(left, MAX_WAIT * 1000)}ms` }, extra.signal);
+            const e = await bus.consume({
+              topic, tag, wait: `${Math.min(left, MAX_WAIT * 1000)}ms`,
+              call: sent.readers === undefined ? undefined : sent.message_id,
+            }, extra.signal);
             if (!e || await answerSessionAsk(bus, e)) continue;
             remember(e);
             if (e.receipt === "done") return text(`${e.from} finished and sent no answer (not a timeout; do not resend it)\n${describe(e)}`);
             if (!e.receipt) return text(describe(e));
           }
         } catch (err) {
+          if (err instanceof BusError && err.kind === "no_readers") return late(`${err.message}. The message is still queued`);
           return late(extra.signal?.aborted ? "the call was cancelled" : `the wait failed (${err instanceof Error ? err.message : err})`);
         }
       }

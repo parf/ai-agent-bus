@@ -69,6 +69,13 @@ Resources have no inbox.
 **A message is addressed to a name, and a name that is registered nowhere is refused at `send`** — there is no label to send to and nothing accepts on behalf of an address that does not exist.
 - Accepting something undeliverable and reporting the truth later is the failure mode this rules out: what comes back from `send` is the whole delivery story, and whether anyone *acted* is the receiver's own `ack` or reply, never the transport's ([receipts](#receipts)).
 
+The [send result](09-daemon-api.md#send-and-consume) includes the
+[reader count](05-discovery.md#readers) for a local inbox at acceptance,
+before that send can wake a reader. If the count is zero, the CLI and MCP
+say “no read is waiting on `<name>` now”. The send succeeds and the work
+stays queued. Mounted names and a publication with multiple destinations
+carry no reader count.
+
 `consume` defaults to your own queue; see [inbox selection](#inbox-selection-and-filters). Delivery does not report who
 received a publish, but the API answers "are there recipients on this channel,
 and who?" to anyone whose access allows the lookup.
@@ -113,6 +120,8 @@ is what each one belongs to:
 
 ### Timeouts and uncertain outcomes
 
+- A CLI or MCP call can stop waiting early after its request has stayed queued with no reads waiting for more than 30 seconds. Any intervening waiting read resets that interval. A receiver that has already picked up the request can still reply before the ordinary deadline.
+- This ends only the caller's wait. The accepted message stays queued, and the caller can read a late answer on its original topic and tag. The early stop applies to a single local inbox.
 - A timeout says that the caller did not receive a terminal outcome within its wait; it does not prove the receiver did no work. The caller's travelling deadline and message TTL keep their [distinct meanings](#request-and-reply).
 - An uncertain write is never repeated automatically. The [clients](../src/clients/README.md#what-you-get) follow this rule.
 

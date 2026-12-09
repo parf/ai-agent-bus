@@ -12,7 +12,7 @@ import (
 var queryFields = map[string]string{
 	"GET /secret": "name", "GET /config": "name", "GET /lookup": "name",
 	"GET /manages": "name who", "GET /ls": "kind tag", "GET /may-send": "name who",
-	"GET /consume": "topic tag inbox wait host asks original_to share",
+	"GET /consume": "topic tag inbox wait host asks original_to share call",
 	"POST /lock":   "wait", "POST /try-lock": "wait", "GET /holders": "record",
 	"GET /kv": "record name kind", "GET /kv/list": "record",
 	"GET /schedule": "id", "GET /schedule/list": "record",

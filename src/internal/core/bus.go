@@ -135,7 +135,7 @@ func (w *waiter) gone() bool {
 func (in *inbox) purgeGone() {
 	for i := 0; i < len(in.waiters); {
 		if in.waiters[i].gone() {
-			in.waiters = drop(in.waiters, i)
+			in.removeWaiter(i)
 			continue
 		}
 		i++
@@ -155,6 +155,9 @@ type inbox struct {
 
 	queue   []protocol.Envelope
 	waiters []*waiter
+	// Reader transitions are recorded under the delivery lock.
+	zeroReadersSince time.Time
+	readerChanged    chan struct{}
 	// holds are the replies it keeps for its own filtered reader (reply_hold.go).
 	holds []*hold
 	// hosts are the machines that read it lately, by when (reader_hosts.go); hostsCut is when the last one was forgotten for the bound.
@@ -1707,7 +1710,11 @@ func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *out
 	if err := b.route(rec, e, o.observation); err != nil {
 		return protocol.Envelope{}, nil, err
 	}
-	b.reserve(e)
+	observedInbox := ""
+	if o.observation != nil {
+		observedInbox = o.observation.inbox
+	}
+	b.reserve(e, observedInbox)
 	b.note(e)
 	return e, nil, nil
 }
@@ -1850,7 +1857,7 @@ func (b *Bus) deliver(rec protocol.Record, in *inbox, e protocol.Envelope, obser
 			if w.filtered {
 				in.served(e, now)
 			}
-			in.waiters = drop(in.waiters, i)
+			in.removeWaiter(i)
 			in.in, in.out = in.in+1, in.out+1 // straight through: in and out at once
 			w.ch <- e
 			return nil
@@ -2238,15 +2245,32 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	}
 	w := &waiter{topic: topic, tag: tag, addressed: addressed, filtered: filtered, asks: asksOnly, share: share, ch: make(chan protocol.Envelope, 1), ctx: ctx}
 	w.alive, _ = ctx.Value(aliveKey{}).(func() bool)
-	in.waiters = append(in.waiters, w)
+	in.addWaiter(w)
 	// An admitted waiter states its host when it begins and again when it
 	// ends, so a full pool whose places are all taken stays listed.
 	if host != "" {
 		in.noteHost(host, time.Now())
 		defer b.touchHost(name, host)
 	}
+	callID, _ := ctx.Value(callIDKey{}).(string)
+	var call *hold
+	if callID != "" && caller == name && filtered && topic != "" && tag != "" {
+		for _, h := range in.holds {
+			if h.requestID == callID && h.topic == topic && h.tag == tag && h.destination != "" {
+				call = h
+				break
+			}
+		}
+	}
 	b.unlock()
 
+	if call != nil {
+		return b.waitCallReply(ctx, name, w, call)
+	}
+	return b.waitReply(ctx, name, w)
+}
+
+func (b *Bus) waitReply(ctx context.Context, name string, w *waiter) (protocol.Envelope, error) {
 	select {
 	case e := <-w.ch:
 		return b.handed(name, w, e, ctx)
@@ -2312,12 +2336,13 @@ func (b *Bus) requeue(name string, e protocol.Envelope) {
 			if w.filtered {
 				in.served(e, now) // delivered: its reservation ends, as at a send
 			}
-			in.waiters = drop(in.waiters, i)
+			in.removeWaiter(i)
 			in.out++
 			w.ch <- e
 			return
 		}
 	}
+	in.notifyReaderWatch() // a call's request can become pending again
 	// Back where its arrival puts it, so what a filtered read skipped over is
 	// not jumped.
 	at := 0
@@ -2359,7 +2384,7 @@ func (b *Bus) settle(name string, w *waiter) (protocol.Envelope, bool) {
 	}
 	for i, x := range in.waiters {
 		if x == w {
-			in.waiters = drop(in.waiters, i)
+			in.removeWaiter(i)
 			break
 		}
 	}

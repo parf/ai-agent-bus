@@ -464,6 +464,15 @@ func next(ctx context.Context, q url.Values) (protocol.Envelope, []byte, bool, e
 			err = away{err}
 		}
 		if code == http.StatusConflict {
+			if q.Get("call") != "" {
+				var terminal struct {
+					Kind  string `json:"kind"`
+					Error string `json:"error"`
+				}
+				if json.Unmarshal(body, &terminal) == nil && terminal.Kind == "no_readers" {
+					return e, nil, false, callNoReaders{terminal.Error}
+				}
+			}
 			err = twoReads{err}
 		}
 		return e, nil, false, err

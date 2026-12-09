@@ -1025,6 +1025,9 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 	// The bus asks before it hands this poll a message: a caller that has
 	// closed its end takes nothing.
 	ctx = core.WithAlive(ctx, func() bool { return !peerGone(r) })
+	if id := q.Get("call"); id != "" {
+		ctx = core.WithCallID(ctx, id)
+	}
 
 	e, err := s.bus.ConsumeAddressed(ctx, caller.String(), inbox, topic, tag, q.Get("original_to"), filtered, q.Has("share"))
 	if err == nil && peerGone(r) {
@@ -1032,6 +1035,12 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		// is there to take it, so it goes back for the next reader.
 		s.bus.Requeue(inbox, e)
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if errors.Is(err, core.ErrNoReaders) {
+		// The original send was accepted. An early end to the caller's
+		// wait is neither a refusal of that send nor an empty poll.
+		answer(w, http.StatusConflict, "no_readers", err.Error())
 		return
 	}
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
