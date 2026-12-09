@@ -4,7 +4,7 @@
 // skipped (settings.json). Live sessions rewrite these files, so only the named
 // keys change, each write replaces the file whole, and a change made meanwhile
 // is never lost.
-import { existsSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -43,13 +43,17 @@ export function mergeJsonFile(named: string, apply: (config: Json) => boolean | 
       if (!create || !existsSync(dirname(named))) return { result: "missing", file: named };
       const config: Json = {};
       if (apply(config) !== true) return { result: "already", file: named };
+      // Written whole beside it, then linked in: the name appears complete or not at all, and never replaces a file.
+      const temp = join(dirname(named), `.${basename(named)}.ab-${randomUUID()}`);
       try {
-        writeFileSync(named, JSON.stringify(config, null, 2), { mode: 0o600, flag: "wx" });
+        writeFileSync(temp, JSON.stringify(config, null, 2), { mode: 0o600, flag: "wx" });
+        beforeRename?.(attempt);
+        linkSync(temp, named);
         return { result: "changed", file: named };
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EEXIST") continue; // a session wrote it first: merge into it
         throw e;
-      }
+      } finally { if (existsSync(temp)) unlinkSync(temp); }
     }
     // A linked file is written where the link points; the link stays.
     const file = realpathSync(named);
@@ -76,15 +80,17 @@ export function mergeJsonFile(named: string, apply: (config: Json) => boolean | 
 
 /** Trust the launch folder and, for an account that is logged in, mark onboarding complete: one
  *  write to .claude.json. A missing file is a fresh account; Claude's own first run writes it. */
-export function trustClaudeFolder(cwd: string, env: NodeJS.ProcessEnv, beforeRename?: (attempt: number) => void): { result: Merge; file: string } {
-  return mergeJsonFile(claudeConfigFile(env), config => {
+export function trustClaudeFolder(cwd: string, env: NodeJS.ProcessEnv, beforeRename?: (attempt: number) => void): { result: Merge; file: string; trusted: boolean } {
+  let trusted = false;
+  const merged = mergeJsonFile(claudeConfigFile(env), config => {
+    trusted = false;
     const projects = config.projects ?? {};
     if (typeof projects !== "object" || Array.isArray(projects)) return "corrupt";
     let changed = false;
     if (projects[cwd]?.hasTrustDialogAccepted !== true) {
       projects[cwd] = { ...projects[cwd], hasTrustDialogAccepted: true };
       config.projects = projects;
-      changed = true;
+      changed = trusted = true;
     }
     if (config.oauthAccount && config.hasCompletedOnboarding !== true) {
       config.hasCompletedOnboarding = true;
@@ -92,6 +98,7 @@ export function trustClaudeFolder(cwd: string, env: NodeJS.ProcessEnv, beforeRen
     }
     return changed;
   }, false, beforeRename);
+  return { ...merged, trusted: merged.result === "changed" && trusted };
 }
 
 /** Skip the one-time auto-mode notice: Claude reads this key only from user or managed settings. */

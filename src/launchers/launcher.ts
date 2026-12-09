@@ -904,8 +904,8 @@ ${COPYRIGHT}`);
 
 function answerClaudeQuestions(cwd: string): void {
   try {
-    const { result, file } = trustClaudeFolder(cwd, process.env);
-    if (result === "changed") note(`trusted ${cwd} in ${file}`);
+    const { result, file, trusted } = trustClaudeFolder(cwd, process.env);
+    if (trusted) note(`trusted ${cwd} in ${file}`);
     else if (result === "missing") note(`no ${file} yet: Claude asks once whether to trust this folder`);
     else if (result === "corrupt") warn(`${file} is not a JSON object; left as is, so Claude may ask whether to trust this folder`);
     else if (result === "busy") warn(`${file} kept changing; this folder is not marked trusted, so Claude may ask`);
