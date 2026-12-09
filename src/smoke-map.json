@@ -742,6 +742,16 @@
           "agent_versions_test.py",
           "-v"
         ]
+      },
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./cmd/agent-bus-setup",
+          "-run",
+          "^(TestEveryFileTheAgentPackagerWritesIsInTheBundleContract|TestPackagerOutputIsAcceptedBySetup)$"
+        ]
       }
     ],
     "mcp_rpc": [

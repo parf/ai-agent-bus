@@ -28,6 +28,17 @@ class Selection(unittest.TestCase):
             running = {name for name, level in p['checks'].items() if level != 'skip'}
             self.assertEqual(running, {'agent_telegram', 'agent_pack'}, mode)
 
+    def test_an_agent_change_runs_setups_bundle_contract(self):
+        # An agent file setup's bundle contract does not list makes setup refuse the release archive,
+        # and an agent-only change selects no Go check: the pack contract runs the two setup tests that see it.
+        for path in ('src/agents/ai/batch.py', 'src/agents/shared/batch_job.py', 'src/agents/package.sh'):
+            with self.subTest(path=path):
+                self.assertEqual(self.plan([path], 'fast')['checks']['agent_pack'], 'fast')
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        self.assertIn({'argv': ['go', 'test', '-count=1', './cmd/agent-bus-setup', '-run',
+                                '^(TestEveryFileTheAgentPackagerWritesIsInTheBundleContract|TestPackagerOutputIsAcceptedBySetup)$']},
+                      config['fast']['agent_pack'])
+
     def test_a_shared_agent_helper_runs_the_agents_that_use_it_and_no_other(self):
         p = self.plan(['src/agents/shared/mail.py'])
         running = {name for name, level in p['checks'].items() if level != 'skip'}
