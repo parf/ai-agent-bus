@@ -59,7 +59,7 @@ Follow the [receipt rules](04-messaging.md#receipts).
 | Bus tools | Load the [MCP minimum](05-discovery.md#mcp-minimum) into the launched session alongside message delivery; pre-approve Claude's non-file bus tools by name and configure Codex's non-file tools without an initial prompt; the two file tools follow their [runtime approval rules](03-records-kv.md#file-tool-approval) |
 | Session | Resume the current directory's conversation when available; otherwise start fresh. With an explicit `AGENT_BUS_NAME`, resume the newest conversation bound to that name, else the newest one bound to no name, else start fresh, so two names sharing a directory never take each other's conversation. Preserve caller arguments and route messages to the intended live session |
 | Automatic execution | Always start Claude with `--permission-mode auto`; configure Codex's App Server and fresh-thread TUI with `approval_policy="never"` and `sandbox_mode="danger-full-access"`, overriding contrary launch options. Remote TUI resumes inherit the server configuration and receive no permission overrides, including after a crash |
-| Accounts | `ab-claude` accepts `-2`, `-3` and `-4`: the Claude configuration home becomes `~/.claude2`, `~/.claude3` or `~/.claude4`, or a set `CLAUDE_CONFIG_DIR` with that digit appended, so several accounts run side by side with their own login, sessions and servers. The launcher consumes the flag; the runtime never receives it |
+| Accounts | `ab-claude` accepts `-2`, `-3`, `-4` and `-5`: the Claude configuration home becomes `~/.claude2` to `~/.claude5`, or a set `CLAUDE_CONFIG_DIR` with that digit appended, so several accounts run side by side with their own login, sessions and servers. The launcher consumes the flag; the runtime never receives it |
 | Session naming | Prefer an assigned session name under the [session naming contract](#session-names); use the launch directory as the fallback |
 | Claude wiring | Activate the installed channel and tools using the [loading contract](../src/mcp/README.md#loading-it) |
 | opencode wiring | Start the server the session runs on, and give it the face and the launcher's enforced permission through `OPENCODE_CONFIG_CONTENT`. The TUI starts on that server with `--server`. The server binds loopback with a password passed by environment, never as an argument; authenticated access can drive the session |
@@ -76,7 +76,7 @@ Launchers set terminal titles and colors when the terminal supports them.
 | Concern | Behavior |
 |---|---|
 | Title | `<glyph> <label>`, glyph first so a narrow tab still tells sessions apart; no runtime word |
-| Glyph | ✴️ Claude, 🔶 `-2`, 🌟 `-3`, 🔷 `-4`; ❇️ Codex; 👾 OpenCode. Without a flag, a `CLAUDE_CONFIG_DIR` named `.claude2`–`.claude4` selects that account |
+| Glyph | ✴️ Claude, 🔶 `-2`, 🌟 `-3`, 🔷 `-4`, 💠 `-5`; ❇️ Codex; 👾 OpenCode. Without a flag, a `CLAUDE_CONFIG_DIR` named `.claude2`–`.claude5` selects that account |
 | Label | The first of: the session's own choice (`ab_tab_title`, or a title set in the runtime's UI while it runs), `AB_TAB_TITLE` from the start script, the bus name's distinguishing part (`#ab-w1b` → `ab-w1b`, `#claude/home@node` → `home`), the session name, the launch directory. Refresh when any of them changes |
 | `ab_tab_title` | No argument answers the current and the recommended label; a label sets it until the launcher restarts, when the recommendation returns. Terminal only: never the bus name, the identity or the session title, so it carries no authority. The MCP instructions name the recommended label |
 | Label text | Every label, the launch directory included: control characters (C0, C1, ESC, BEL) and bidi overrides are removed and whitespace collapsed; at most 24 whole graphemes and 96 UTF-16 units |
@@ -293,7 +293,7 @@ An explicit override that cannot run is an error, not a fallback.
 
 ## Claude channel plugin
 
-The plugin is installed per Claude account (`CLAUDE_CONFIG_DIR` or `-2`/`-3`/`-4`
+The plugin is installed per Claude account (`CLAUDE_CONFIG_DIR` or `-2` to `-5`
 selects an alternate account). `ab-claude` installs it into that home when
 missing and stops if installation fails. Start with `ab-claude`; no source
 checkout or manual marketplace path is needed.

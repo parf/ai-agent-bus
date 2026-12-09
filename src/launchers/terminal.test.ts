@@ -12,10 +12,13 @@ test("titles lead with the runtime and account glyph, then the label, with no ru
   expect(terminalTitle("claude", "DIR", 2)).toBe("🔶 DIR");
   expect(terminalTitle("claude", "x", 3)).toBe("🌟 x");
   expect(terminalTitle("claude", "x", 4)).toBe("🔷 x");
+  expect(terminalTitle("claude", "x", 5)).toBe("💠 x");
   expect(terminalTitle("codex", "MDH-CEO")).toBe("❇️ MDH-CEO");
   expect(terminalTitle("opencode", "y")).toBe("👾 y");
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude2" })).toBe(2);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude4/" })).toBe(4);
+  expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude5" })).toBe(5);
+  expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude6" })).toBe(1);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/cfg2" })).toBe(1);
   expect(accountOf({})).toBe(1);
   expect(busLabel("#ab-w1b")).toBe("ab-w1b");

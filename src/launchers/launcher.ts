@@ -94,10 +94,10 @@ const option = (names: string[]) => {
   }
 };
 const has = (...names: string[]) => args.some(a => names.includes(a) || names.some(n => a.startsWith(n + "=")));
-// One machine, several Claude accounts: -2, -3 and -4 name a sibling
+// One machine, several Claude accounts: -2 to -5 name a sibling
 // configuration home; ab-agy uses -1 (default) and -2 (sibling ~/.agy2).
 // The flag is the launcher's own and never reaches the runtime.
-const claudeAccounts = ["-2", "-3", "-4"];
+const claudeAccounts = ["-2", "-3", "-4", "-5"];
 const agyAccounts = ["-1", "-2"];
 type Child = { proc: ChildProcess; exited: Promise<number>; group: boolean };
 const children: Child[] = [];
@@ -185,7 +185,7 @@ async function main(): Promise<number> {
     console.log(`ab-${runtime}: launch ${runtime} with agent-bus tools and messaging.
 Discovers your local socket; AGENT_BUS_ADDR overrides discovery. AGENT_BUS_TOKEN supplies a token when needed.
 AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continuation are enforced.${runtime === "claude" ? `
--2, -3 and -4 select a separate account: the configuration home becomes ~/.claude2, ~/.claude3 or ~/.claude4,
+-2, -3, -4 and -5 select a separate account: the configuration home becomes ~/.claude2 to ~/.claude5,
 or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.` : runtime === "agy" ? `
 -1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
 with its own config, sessions and servers; both share one agy login, which agy keeps in the OS keyring.
@@ -204,7 +204,7 @@ ${COPYRIGHT}`);
   let agy3p = false;
   let account = 1;
   if (runtime === "agy") {
-    const badClaude = args.find(a => a === "-3" || a === "-4");
+    const badClaude = args.find(a => a === "-3" || a === "-4" || a === "-5");
     if (badClaude) throw new Error(`${badClaude} selects a Claude account and applies to ab-claude only`);
     const chosen = [...new Set(args.filter(a => agyAccounts.includes(a)))];
     if (chosen.length > 1) throw new Error("select one account at a time");
@@ -892,8 +892,8 @@ ${COPYRIGHT}`);
   }, serverExit);
 }
 
-// The channel plugin is installed per Claude home, so a fresh account (-2, -3,
-// -4 or a new CLAUDE_CONFIG_DIR) gets it here; without it the session starts
+// The channel plugin is installed per Claude home, so a fresh account (-2 to
+// -5 or a new CLAUDE_CONFIG_DIR) gets it here; without it the session starts
 // with a dead channel and every pushed message is lost.
 function ensureClaudePlugin(binary: string[], env: NodeJS.ProcessEnv): void {
   const plugin = "agent-bus@agent-bus-local";
