@@ -71,10 +71,10 @@ async function call(body: string, token = callerToken, to = name): Promise<strin
   return "(timeout)";
 }
 
-async function waitForRegistration(): Promise<void> {
+async function waitForRegistration(target = name): Promise<void> {
   for (let i = 0; i < 200; i++) {
     try {
-      const rec = await busCall(fx.socket, fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(name)}`);
+      const rec = await busCall(fx.socket, fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(target)}`);
       if (String(rec?.descr ?? "").length > 0) return;
     } catch { /* not yet */ }
     await Bun.sleep(50);
@@ -114,6 +114,37 @@ t("the agent registers, serves help and whoami through the fake Slack", async ()
   expect(help).toContain("whoami");
   expect(await call("whoami")).toBe("agentbot on Fixture Team (https://fixture-team.slack.com)");
   expect(fake.saw.at(-1)).toEqual({ method: "/api/auth.test", auth: "Bearer xoxb-fixture-bot" });
+});
+
+t("the MCP list and direct methods enforce the same Slack maintainer authority", async () => {
+  const target = `#slack-mcp-${process.pid}@t`;
+  const maintainer = `#slack-maintainer-${process.pid}@t`;
+  const token = await identity(fx, target);
+  const staffToken = await identity(fx, maintainer);
+  await fx.call(fx.ownerToken, "POST", "/manage", { name: target, maintainers: [maintainer] });
+  await fx.call(fx.ownerToken, "POST", "/secret", { name: target, secret: secret({}) });
+  startAgent(token, target);
+  await waitForRegistration(target);
+
+  async function tools(token: string): Promise<string[]> {
+    const bus = Bus.connect({ addr: fx.socket, token });
+    try {
+      const result = await bus.call(target, "", { ask: "mcp", timeout: 5000 });
+      expect(result.kind).toBe("answer");
+      if (result.kind !== "answer") throw Error("no MCP answer");
+      return JSON.parse(result.message.body).tools.map((tool: { name: string }) => tool.name);
+    } finally { bus.close(); }
+  }
+
+  const plain = await tools(callerToken);
+  expect(plain).toContain("whoami");
+  expect(plain).not.toContain("refused");
+  expect(await tools(staffToken)).toContain("refused");
+  expect(await call("refused", callerToken, target)).toContain("requires this agent's Owner or Maintainer role");
+  expect(JSON.parse(await call('{"method":"refused"}', callerToken, target))).toEqual({
+    ok: false, error: "refused requires this agent's Owner or Maintainer role",
+  });
+  expect(JSON.parse(await call('{"method":"refused"}', staffToken, target))).toEqual({ ok: true, refused: [] });
 });
 
 t("a JSON call with a key its method does not take is refused, naming the key", async () => {

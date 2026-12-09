@@ -6,7 +6,7 @@ import { helpData, secrets, helpAnswer, type Manifest } from "../shared/metadata
 import { fileURLToPath } from "node:url";
 // The agent folder, where its picture is.
 const dir = fileURLToPath(new URL(".", import.meta.url));
-import { describe } from "./describe.ts";
+import { describe, describeMCP } from "./describe.ts";
 
 test("manifest help matches the parser and every handler", () => {
   const methods = Object.keys(manifest.methods).sort();
@@ -24,10 +24,27 @@ test("manifest help matches the parser and every handler", () => {
   }
   const generated = JSON.parse(describe("#fixture@t", true, "help", true));
   expect(Object.keys(generated.methods).sort()).toEqual(methods);
-  expect(generated.asks).toEqual(["help", "help-config", "help-secret", "help-json", "image"]);
+  expect(generated.asks).toEqual(["help", "help-config", "help-secret", "help-json", "image", "mcp"]);
   expect(generated.version).toBe(manifest.version);
   expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(manifest.license).toBe("LicenseRef-PolyForm-Strict-1.0.0");
+});
+
+test("MCP inputs describe the arguments the Slack JSON parser accepts", () => {
+  const tools = JSON.parse(describeMCP(true)).tools;
+  expect(tools.map((tool: { name: string }) => tool.name).sort()).toEqual(Object.keys(KEYS).sort());
+  for (const tool of tools) {
+    expect(tool.description).toBeTruthy();
+    expect(tool.inputSchema.type).toBe("object");
+    expect(tool.inputSchema.additionalProperties).toBe(false);
+    expect(Object.keys(tool.inputSchema.properties).sort()).toEqual([...KEYS[tool.name]!].sort());
+    const method = manifest.methods[tool.name as keyof typeof manifest.methods];
+    expect(tool.inputSchema.required).toEqual(method.args.filter(arg => !("optional" in arg) || !arg.optional).map(arg => arg.name));
+  }
+  expect(tools.find((tool: { name: string }) => tool.name === "read").inputSchema.properties.limit)
+    .toMatchObject({ type: "integer", minimum: 1, maximum: 200 });
+  expect(tools.find((tool: { name: string }) => tool.name === "sub.add").inputSchema.properties.mentions)
+    .toMatchObject({ type: "array", minItems: 1, items: { type: "string" } });
 });
 
 test("secret help exposes declarations and comments, never values", () => {

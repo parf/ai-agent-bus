@@ -37,11 +37,20 @@ export function secrets(source: string) {
   }
   return out;
 }
+export function methodVisible(method: { role?: string | string[] }, roles: string[]): boolean {
+  return !method.role || roles.some(role => role === "owner" || role === "maintainer" ||
+    (Array.isArray(method.role) ? method.role.includes(role) : role === method.role));
+}
+
+export function visibleMethods(manifest: Manifest, roles: string[]) {
+  return Object.fromEntries(Object.entries(manifest.methods ?? {}).filter(([, method]) => methodVisible(method, roles))
+    .map(([name, method]) => [name, { ...typed(method), args: (method.args ?? []).map(a => typed({ ...(!a.help ? manifest.arguments?.[a.name] : {}), ...a })) }]));
+}
+
 export function helpData(manifest: Manifest, ask: HelpAsk, envDist: string, roles: string[] = [], dir = "") {
   if (ask === "help-secret") return { secrets: secrets(envDist) };
   if (ask === "help-config") return { config: Object.fromEntries(Object.entries(manifest.config ?? {}).map(([name, field]) => [name, typed(field)])) };
-  const methods = Object.fromEntries(Object.entries(manifest.methods ?? {}).filter(([, method]) => !method.role || roles.some(r => (Array.isArray(method.role) ? method.role.includes(r) : r === method.role) || r === "owner" || r === "maintainer"))
-    .map(([name, method]) => [name, { ...typed(method), args: (method.args ?? []).map(a => typed({ ...(!a.help ? manifest.arguments?.[a.name] : {}), ...a })) }]));
+  const methods = visibleMethods(manifest, roles);
   const result = { description: manifest.description, ...(manifest.version ? { version: manifest.version } : {}), ...(manifest.released ? { released: manifest.released } : {}),
     ...(manifest.license ? { license: manifest.license } : {}), ...(manifest.author ? { author: manifest.author } : {}),
     ...(manifest.homepage ? { homepage: manifest.homepage } : {}), ...(manifest.docs ? { docs: manifest.docs } : {}),

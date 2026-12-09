@@ -25,7 +25,7 @@ import { SocketMode } from "./socket.js";
 import { Catchup } from "./catchup.ts";
 import { CATCHUP_KEY, CatchupStore } from "./catchup-store.ts";
 import { postAs } from "./postas.js";
-import { describe, imageAsk } from "./describe.js";
+import { describe, describeMCP, imageAsk, mayUseMethod } from "./describe.js";
 import { SlackRouter, routingConfig, type RoutingConfig } from "./routing.ts";
 
 const name = (process.env.AGENT_BUS_NAME ?? "").trim().toLowerCase();
@@ -43,6 +43,13 @@ const subscriptions = new ChatSubscriptions(new ChatPort(bus, name), {
 });
 const help = describe(name, false);
 const helpFor = (e: Message) => describe(name, mayChangeSubscriptions(e, name));
+
+function answerAsk(e: Message, status: () => string): string | undefined {
+  const staff = mayChangeSubscriptions(e, name);
+  return dispatchAsk(e.ask, ask => describe(name, staff, ask), {
+    ...imageAsk, status, mcp: () => describeMCP(staff),
+  });
+}
 
 /** The tokens as last read, for scrubbing logs. */
 const known: { bot?: string; app?: string } = {};
@@ -347,7 +354,6 @@ async function post(ctx: Ctx, call: Extract<Call, { method: "post" }>, message: 
 async function run(ctx: Ctx, e: Message, call: Call): Promise<Result> {
   switch (call.method) {
     case "refused": {
-      if (!mayChangeSubscriptions(e, name)) return fail("refused requires this agent's Owner or Maintainer role");
       const refused = router.refused();
       return ok(refused.map(row => JSON.stringify(row)).join("\n") || "(no refused senders)", { refused });
     }
@@ -451,7 +457,7 @@ function render(json: boolean, r: Result, ctx?: Ctx): string {
 // The client's serve loop acks each message before the handler runs and
 // refuses receipts there, so they are consumed and never answered here.
 async function handle(e: Message): Promise<string | null> {
-  const answer = dispatchAsk(e.ask, ask => describe(name, mayChangeSubscriptions(e, name), ask), { ...imageAsk, status: () => (identity ? "ok" : `not ready: Slack has not said who the agent is yet (${identityWhy || "not asked yet"})`) });
+  const answer = answerAsk(e, () => identity ? "ok" : `not ready: Slack has not said who the agent is yet (${identityWhy || "not asked yet"})`);
   if (answer !== undefined) return answer;
   const json = e.body.trim().startsWith("{");
   const call = parseCall(e.body);
@@ -460,6 +466,9 @@ async function handle(e: Message): Promise<string | null> {
     // A JSON call that is no call is refused, with the help to say why.
     if (json && !isHelpCall(e.body)) return JSON.stringify({ ok: false, error: call.why ?? "not a call this agent knows", help });
     return json ? describe(name, mayChangeSubscriptions(e, name), "help", true) : help;
+  }
+  if (!mayUseMethod(call.method, mayChangeSubscriptions(e, name))) {
+    return render(json, fail(`${call.method} requires this agent's Owner or Maintainer role`));
   }
   let ctx: Ctx | string;
   try {
@@ -718,7 +727,7 @@ const earlyAsks = (async () => {
     if (!m?.ask) continue;
     const ask = m.ask;
     try {
-      await m.reply(dispatchAsk(ask, kind => describe(name, mayChangeSubscriptions(m, name), kind), { ...imageAsk, status: () => phase }) ?? `unsupported: ${ask}`);
+      await m.reply(answerAsk(m, () => phase) ?? `unsupported: ${ask}`);
     } catch {
       /* the caller gave up */
     }

@@ -5,6 +5,7 @@
   "command": "./slack.ts",
   "form": "args",
   "serves": "itself",
+  "help": "native",
   "processes": 1,
   "tags": [
     "messaging"
