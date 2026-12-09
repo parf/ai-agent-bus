@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -206,10 +207,12 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 	// The daemon's records, and its lookup: the exact name, else the
 	// record holding its other spelling in realm h.
 	records := map[string]bool{"#bare": true, "#old@h": true, "#imap/parf@comfi.com": true}
+	lookups, written := 0, []string(nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		tok := req.Header.Get("X-Agent-Bus-Token")
 		switch req.URL.Path {
 		case "/lookup":
+			lookups++
 			n := req.URL.Query().Get("name")
 			if !records[n] {
 				if b, ok := strings.CutSuffix(n, "@h"); ok && records[b] && !strings.Contains(b, "@") {
@@ -221,10 +224,17 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 					return
 				}
 			}
-			io.WriteString(w, `{"name":"`+n+`","owner":"alice@h"}`)
+			script := ""
+			if n == "#old" {
+				script = `,"script":"exec /old/run.sh"`
+			}
+			io.WriteString(w, `{"name":"`+n+`","owner":"alice@h"`+script+`}`)
 		case "/status":
 			io.WriteString(w, `{"you":"`+strings.TrimPrefix(tok, "tok-")+`"}`)
-		case "/manage":
+		case "/manage", "/register":
+			var body struct{ Name string }
+			json.NewDecoder(req.Body).Decode(&body)
+			written = append(written, req.URL.Path+" "+body.Name)
 			io.WriteString(w, `{}`)
 		default:
 			http.Error(w, "fixture", http.StatusNotFound)
@@ -243,8 +253,10 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 	if got, err := r.claim(installed{Key: "bare"}, "#bare@h"); err != nil || got != "tok-#bare" {
 		t.Fatalf("a bare-registered agent: %q %v", got, err)
 	}
-	if why := r.stillServes(r.bus.as("tok-#bare"), "#bare@h"); why != "" {
-		t.Fatalf("still serves #bare@h: %s", why)
+	// The record's name and its Owner come from one answer.
+	lookups = 0
+	if why := r.stillServes(r.bus.as("tok-#bare"), "#bare@h"); why != "" || lookups != 1 {
+		t.Fatalf("still serves #bare@h: %q after %d lookups", why, lookups)
 	}
 	// Kept before under the @realm file name, by either spelling of the token.
 	for _, tok := range []string{"tok-#old@h", "tok-#old"} {
@@ -258,8 +270,18 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 		if r.tokenFile("#old@h") != old {
 			t.Fatalf("the @realm token file is not read: %s", r.tokenFile("#old@h"))
 		}
+		written = nil
 		if got, err := r.claim(installed{Key: "old"}, "#old@h"); err != nil || got != tok {
 			t.Fatalf("a token kept under the @realm file name, %s: %q %v", tok, got, err)
+		}
+		// Its tags and its stale script are written under the name its record
+		// holds: the other spelling would be refused as a second record.
+		want := []string{"/manage " + strings.TrimPrefix(tok, "tok-")}
+		if tok == "tok-#old" {
+			want = append(want, "/register #old")
+		}
+		if !slices.Equal(written, want) {
+			t.Fatalf("%s: written %q, want %q", tok, written, want)
 		}
 	}
 	// Both kept: the bare file is read, and the @realm one is named as ignored.

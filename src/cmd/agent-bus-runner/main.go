@@ -786,8 +786,8 @@ func (r *runner) spellingsPair() bool {
 	if other == r.name {
 		other = r.name + "@" + r.realm
 	}
-	canon, err := r.bus.lookupName(other)
-	return err == nil && canon == r.name
+	rec, err := r.bus.lookupRecord(other)
+	return err == nil && rec.Name == r.name
 }
 
 // realm is the bus's own realm, as its status says it, or "".
@@ -810,24 +810,23 @@ func (c *client) realm() (string, error) {
 	return st.Realm, nil
 }
 
-// lookupName is the name of the record name finds, as the daemon holds it.
-func (c *client) lookupName(name string) (string, error) {
+// lookupRecord is the record name finds, its name as the daemon holds it and
+// its Owner, from one answer.
+func (c *client) lookupRecord(name string) (protocol.Record, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, code, err := c.do(ctx, "GET", "/lookup", url.Values{"name": {name}}, nil)
 	if err != nil {
-		return "", err
+		return protocol.Record{}, err
 	}
 	if code >= 400 {
-		return "", errors.New(strings.TrimSpace(string(out)))
+		return protocol.Record{}, errors.New(strings.TrimSpace(string(out)))
 	}
-	var rec struct {
-		Name string `json:"name"`
+	var rec protocol.Record
+	if err := json.Unmarshal(out, &rec); err != nil || rec.Owner == "" {
+		return protocol.Record{}, fmt.Errorf("the daemon did not say whose %s is", name)
 	}
-	if err := json.Unmarshal(out, &rec); err != nil || rec.Name == "" {
-		return "", fmt.Errorf("the daemon did not name %s", name)
-	}
-	return rec.Name, nil
+	return rec, nil
 }
 
 // whoami is the name the client's token is.

@@ -630,22 +630,43 @@ func (r *runner) stopKept() {
 // stillServes says why a token no longer lets this runner serve name, or "":
 // it must answer as name, and name must still be the runner's person's.
 func (r *runner) stillServes(as *client, name string) string {
-	if who, err := as.whoami(); err != nil || !isRecord(as, who, name) {
+	who, err := as.whoami()
+	if err != nil {
 		return fmt.Sprintf("its kept token no longer answers as %s", name)
 	}
-	return r.ownedHere(as, name)
-}
-
-// ownedHere says why name is not the runner's person's, or "".
-func (r *runner) ownedHere(as *client, name string) string {
-	owner, err := as.ownerOf(name)
-	if err != nil {
-		return fmt.Sprintf("whose %s is: %v", name, err)
-	}
-	if owner != r.person {
-		return fmt.Sprintf("%s is %s's now, not %s's: its own person's runner serves it", name, owner, r.person)
+	if theirs, why := r.ownRecord(as, who, name); theirs || why != "" {
+		if theirs {
+			return fmt.Sprintf("its kept token no longer answers as %s", name)
+		}
+		return why
 	}
 	return ""
+}
+
+// ownRecord asks the daemon once for the record name finds, and says whether
+// who, the name a token answers as, is another record (theirs), else why that
+// record is not the runner's person's, or "". The record name finds is name
+// itself or, in a paired realm, the record holding its other spelling; two
+// records holding the two spellings are two agents, and only the daemon's
+// answer tells which name finds, so a name that merely looks the same never
+// takes the other's token. Its name and its Owner come from the one answer,
+// so the two checks never see two different mappings.
+func (r *runner) ownRecord(as *client, who, name string) (theirs bool, why string) {
+	rec, err := as.lookupRecord(name)
+	if err != nil {
+		return false, fmt.Sprintf("whose %s is: %v", name, err)
+	}
+	// An answer naming no record is taken as name itself, exactly.
+	if rec.Name == "" {
+		rec.Name = name
+	}
+	if rec.Name != who {
+		return true, ""
+	}
+	if rec.Owner != r.person {
+		return false, fmt.Sprintf("%s is %s's now, not %s's: its own person's runner serves it", name, rec.Owner, r.person)
+	}
+	return false, ""
 }
 
 // bare is name without the node's own realm. The daemon holds a name and its
@@ -664,19 +685,6 @@ func (r *runner) bare(name string) string {
 		return name
 	}
 	return n.String()
-}
-
-// isRecord is whether who, the name a token answers as, is the record name
-// finds: name itself, or the record the daemon holds for name, which in a
-// paired realm may be its other spelling. Two records holding the two
-// spellings are two agents: only the daemon's answer tells which name finds,
-// so a name that merely looks the same never takes the other's token.
-func isRecord(as *client, who, name string) bool {
-	if who == name {
-		return true
-	}
-	canon, err := as.lookupName(name)
-	return err == nil && canon == who
 }
 
 // tokenFile is where the runner keeps an agent's token, in its private home,
@@ -718,10 +726,14 @@ func (r *runner) claim(in installed, name string) (string, error) {
 	if b, err := os.ReadFile(file); err == nil {
 		tok := strings.TrimSpace(string(b))
 		who, err := r.bus.as(tok).whoami()
-		if err != nil || !isRecord(r.bus.as(tok), who, name) {
+		theirs, why := false, ""
+		if err == nil {
+			theirs, why = r.ownRecord(r.bus.as(tok), who, name)
+		}
+		if err != nil || theirs {
 			return "", fmt.Errorf("the token kept for %s is not its any more (%v); %s", name, err, handOver)
 		}
-		if why := r.ownedHere(r.bus.as(tok), name); why != "" {
+		if why != "" {
 			return "", errors.New(why)
 		}
 		// Refreshed under the name the record holds, which a registration
