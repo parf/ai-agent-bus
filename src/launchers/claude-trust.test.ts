@@ -7,19 +7,24 @@ import { claudeConfigFile, claudeSettingsFile, skipAutoModeNotice, trustClaudeFo
 const root = resolve(import.meta.dir, "../../tmp/claude-trust-tests");
 // Bun reads HOME for os.homedir() once, at start, so setting it here would change nothing. These tests run in a child
 // started with a scratch HOME instead: a fallback to homedir() that bypasses the env still lands under tmp/.
-const scratchHome = join(root, "home");
-const confined = process.env.HOME === scratchHome;
+const confined = process.env.AB_CLAUDE_TRUST_CONFINED === "1" && !!process.env.HOME?.startsWith(root + "/");
 if (!confined) {
   test("the Claude-config tests pass in a process whose HOME is scratch", () => {
-    mkdirSync(scratchHome, { recursive: true });
+    mkdirSync(root, { recursive: true });
+    const scratchHome = mkdtempSync(join(root, "home-")); // per run: a concurrent run never removes ours
     let r: ReturnType<typeof Bun.spawnSync>;
     try {
       r = Bun.spawnSync([process.execPath, "test", "./" + basename(import.meta.path)],
-        { cwd: import.meta.dir, env: { ...process.env, HOME: scratchHome }, stdout: "pipe", stderr: "pipe" });
+        { cwd: import.meta.dir, env: { ...process.env, HOME: scratchHome, AB_CLAUDE_TRUST_CONFINED: "1" }, stdout: "pipe", stderr: "pipe" });
     } finally { rmSync(scratchHome, { recursive: true, force: true }); }
     const out = r.stdout!.toString() + r.stderr!.toString();
     if (r.exitCode !== 0) console.log(out);
-    expect(out).toMatch(/ [1-9]\d* pass/);
+    // Every confined test ran and passed: as many passes as t( tests in this file, none skipped or failed.
+    const count = (readFileSync(import.meta.path, "utf8").match(/^t\(/gm) ?? []).length;
+    expect(count).toBeGreaterThan(0);
+    expect(out).toMatch(new RegExp(`^ ${count} pass$`, "m"));
+    expect(out).toMatch(/^ 0 fail$/m);
+    expect(out).not.toMatch(/^ \d+ skip$/m);
     expect(r.exitCode).toBe(0);
   }, 60_000);
 }
