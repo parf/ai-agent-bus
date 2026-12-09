@@ -111,3 +111,107 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+// J227: a self-serving generation's stderr never reaches its Events nor a
+// subscription forwarding them; a runner-served one's still does, masked.
+// The runner never read the self-serving agent's Secret, so it could not
+// have masked a value the child fetched and printed.
+func TestASelfServingAgentsStderrNeverReachesEventsOrSubscriptions(t *testing.T) {
+	b := core.New()
+	tokens, err := auth.Load(memory.NewTokens())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := api.New(b, tokens, "owner@h")
+	t.Cleanup(server.Close)
+	if err := b.EstablishDaemonAgent("node.example"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range []protocol.Record{
+		{Name: "#a@h", Kind: protocol.KindAgent, Owner: "owner@h", Allow: []string{"*"}},
+		{Name: "#b@h", Kind: protocol.KindAgent, Owner: "owner@h", Allow: []string{"*"}},
+		{Name: "qa@h", Kind: protocol.KindQueue, Owner: "owner@h", Allow: []string{"*"}},
+		{Name: "qb@h", Kind: protocol.KindQueue, Owner: "owner@h", Allow: []string{"*"}},
+	} {
+		if _, err := b.Register(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for source, target := range map[string]string{"#a@h": "qa@h", "#b@h": "qb@h"} {
+		// Stderr is written as warnings; the completion fence below is a notice.
+		if _, err := b.SubAdd("owner@h", source, target, "warning", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := server.ServeDaemonAgent(context.Background())
+	defer stop()
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	clientOf := func(name string) *client {
+		tok, err := tokens.Issue(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &client{http: httpServer.Client(), base: httpServer.URL, token: tok}
+	}
+	r := &runner{ctx: context.Background(), say: io.Discard, name: "#runner@h", served: map[string]*served{}}
+	r.events = newEventSink(r)
+	r.events.start()
+	ca, cb := clientOf("#a@h"), clientOf("#b@h")
+	runnerServed := &served{name: "#a@h", bus: ca, logKey: "a"}
+	itself := &served{name: "#b@h", bus: cb, logKey: "b", servesSelf: true}
+	wa := r.stderrOf(runnerServed, []string{"API_KEY=sekret-value-123"})
+	io.WriteString(wa, "runner-served sekret-value-123\n")
+	wb := r.stderrOf(itself, nil)
+	io.WriteString(wb, "MARKER-SELF-FETCHED-SECRET\n")
+	wa.flush()
+	wb.flush()
+	closeSink(t, r.events)
+	// The completion fence, as above: on the single #bus reader, a waiting
+	// write is answered only after every earlier write is completed.
+	for _, c := range []*client{ca, cb} {
+		var accepted protocol.Envelope
+		if err := c.post("/send", protocol.Envelope{To: "#bus", Topic: "fence", Tag: "f", Body: "write " + map[*client]string{ca: "#a@h", cb: "#b@h"}[c] + " notice fence", Wait: "5s"}, &accepted); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if _, ok, err := c.consume(ctx, 5*time.Second, url.Values{"wait": {"5s"}}); err != nil || !ok {
+			cancel()
+			t.Fatalf("no answer to the fence: %v %v", ok, err)
+		}
+		cancel()
+	}
+
+	texts := func(name string) []string {
+		log, err := b.EventRead("owner@h", name, "")
+		if err != nil {
+			return nil
+		}
+		var all []string
+		for _, ring := range log.Rings {
+			for _, e := range ring {
+				all = append(all, e.Text)
+			}
+		}
+		return all
+	}
+	if got := texts("#a@h"); !contains(got, "runner-served ***") {
+		t.Fatalf("the runner-served agent's masked stderr is not in its Events: %v", got)
+	}
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if rec, _ := b.Lookup("owner@h", "qa@h"); rec.Queued > 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the runner-served agent's subscription forwarded nothing")
+		}
+	}
+	for _, text := range texts("#b@h") {
+		if strings.Contains(text, "MARKER") {
+			t.Fatalf("a self-serving agent's stderr reached its Events: %q", text)
+		}
+	}
+	if rec, _ := b.Lookup("owner@h", "qb@h"); rec.Queued != 0 {
+		t.Fatalf("a self-serving agent's subscription forwarded %d messages", rec.Queued)
+	}
+}
