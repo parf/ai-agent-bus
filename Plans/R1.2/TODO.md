@@ -173,8 +173,8 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 - ✅ RW13 Explain configuration precedence and whether changes need reload or a
   - Details: process restart; provide a deliberate restart action when supported.
 
-- ⏳ RW15 Offer bounded, permission-checked logs and diagnostics when available,
-  - Details: with secret redaction and a clear unavailable state.
+- ✅ RW15 Offer bounded, permission-checked logs and diagnostics when available,
+  - Details: with secret redaction and a clear unavailable state. [Landed](DONE.md#runner-web-additions).
   - Decided 2026-12-09 ([row](DECISIONS.md#recorded-decisions)): the runner's managing `logs <agent>` call, then the agent page's panel.
   - Acceptance: the call keeps the last 200 lines or 64 KiB, masks private values and refuses a caller who does not manage the runner, each seen to fail under a mutant; the agent page shows it to a manager and says when it is unavailable.
 
