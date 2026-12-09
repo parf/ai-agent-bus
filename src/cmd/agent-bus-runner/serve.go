@@ -651,24 +651,32 @@ func (r *runner) ownedHere(as *client, name string) string {
 // bare is name without the node's own realm. The daemon holds a name and its
 // own-realm spelling as one record (internal/core/spelling.go), and answers a
 // token's name as it was registered, so the runner compares the two bare.
+// Only a name that is bare once its realm is dropped is stripped: an
+// instance holding an "@", as #imap/parf@comfi.com@h, keeps its full name,
+// for without the realm it would be another realm's record.
 func (r *runner) bare(name string) string {
-	if r.realm == "" {
+	n, err := protocol.ParseName(name)
+	if r.realm == "" || err != nil || n.Mount != "" || n.Realm != strings.ToLower(r.realm) {
 		return name
 	}
-	return strings.TrimSuffix(name, "@"+r.realm)
+	n.Realm = ""
+	if m, err := protocol.ParseName(n.String()); err != nil || m.Realm != "" {
+		return name
+	}
+	return n.String()
 }
 
 func (r *runner) same(a, b string) bool { return r.bare(a) == r.bare(b) }
 
 // tokenFile is where the runner keeps an agent's token, in its private home,
 // under its bare name. One kept before under its own-realm spelling is read
-// there until a bare one exists.
+// there until a bare one exists, whichever spelling name is given in.
 func (r *runner) tokenFile(name string) string {
-	dir := filepath.Join(r.host, "tokens")
-	bare := filepath.Join(dir, url.PathEscape(r.bare(name)))
-	if r.bare(name) != name {
+	dir, b := filepath.Join(r.host, "tokens"), r.bare(name)
+	bare := filepath.Join(dir, url.PathEscape(b))
+	if n, err := protocol.ParseName(b); err == nil && n.Realm == "" && n.Mount == "" && r.realm != "" {
 		if _, err := os.Stat(bare); errors.Is(err, fs.ErrNotExist) {
-			if old := filepath.Join(dir, url.PathEscape(name)); fileExists(old) {
+			if old := filepath.Join(dir, url.PathEscape(b+"@"+r.realm)); fileExists(old) {
 				return old
 			}
 		}

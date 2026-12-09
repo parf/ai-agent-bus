@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,8 +245,27 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 			t.Fatalf("a token kept under the @realm file name, %s: %q %v", tok, got, err)
 		}
 	}
+	// Asked by its bare name, the old @realm file is still found.
+	if r.tokenFile("#old") != filepath.Join(r.host, "tokens", "%23old@h") {
+		t.Fatalf("a bare name misses its @realm token file: %s", r.tokenFile("#old"))
+	}
 	// Another realm's name is never this one's.
 	if r.same("#x@other", "#x@h") || r.same("#x@other", "#x") {
 		t.Fatal("another realm's name compared as this realm's")
+	}
+	// An instance holding an "@" keeps its full name: without the realm it
+	// would be another realm's record, whose token must never serve it.
+	in := "#imap/parf@comfi.com@h"
+	if r.bare(in) != in || r.same(in, "#imap/parf@comfi.com") {
+		t.Fatalf("%s compared as #imap/parf@comfi.com: bare %q", in, r.bare(in))
+	}
+	if got := r.tokenFile(in); got != filepath.Join(r.host, "tokens", url.PathEscape(in)) {
+		t.Fatalf("%s keeps its token under %s", in, got)
+	}
+	if err := keep(filepath.Join(r.host, "tokens", url.PathEscape("#imap/parf@comfi.com")), "tok-#imap/parf@comfi.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.claim(installed{Key: "imap/parf@comfi.com"}, in); err == nil || got != "" {
+		t.Fatalf("%s took another record's token: %q %v", in, got, err)
 	}
 }
