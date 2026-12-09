@@ -57,14 +57,14 @@ var (
 	// A record declared down or retired: its owner's decision, answered in its
 	// own words, never as no such name and never as a fault
 	// (Plans/R1.2/records.md#down-and-retired).
-	ErrDown    = errors.New("that record is down: out of service, back eventually; back off, roughly one retry an hour")
-	ErrRetired = errors.New("that record is retired: gone for good; stop sending to it")
-	ErrPrivate         = errors.New("a configuration is private to the record it belongs to")
-	ErrSecret          = errors.New("a secret is stored on an agent, a service or a group and on no other kind")
-	ErrNoSecret        = errors.New("that record holds no secret")
-	ErrNotAllow        = errors.New("not on that record's allow list")
-	ErrPersonal        = errors.New("a personal record's allow and maintainers name only its owner and the owner's agents")
-	ErrEnrol           = errors.New("enrolment")
+	ErrDown     = errors.New("that record is down: out of service, back eventually; back off, roughly one retry an hour")
+	ErrRetired  = errors.New("that record is retired: gone for good; stop sending to it")
+	ErrPrivate  = errors.New("a configuration is private to the record it belongs to")
+	ErrSecret   = errors.New("a secret is stored on an agent, a service or a group and on no other kind")
+	ErrNoSecret = errors.New("that record holds no secret")
+	ErrNotAllow = errors.New("not on that record's allow list")
+	ErrPersonal = errors.New("a personal record's allow and maintainers name only its owner and the owner's agents")
+	ErrEnrol    = errors.New("enrolment")
 	// A group is retired by emptying its membership
 	// (docs/01-identity-and-authority.md#groups), so there is no removal to
 	// ask for. A request that asks anyway is refused rather than read as a
