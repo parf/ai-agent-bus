@@ -164,7 +164,7 @@ class Proxy(unittest.TestCase):
     def test_declared_ask_method_and_bare_forms_share_provider_handler(self):
         env = dict(os.environ, AGENT_BUS_ASK='help-json')
         help_result = subprocess.run([str(HERE / 'ai.py')], env=env, text=True, capture_output=True, check=True)
-        self.assertEqual(set(json.loads(help_result.stdout)['methods']), {'ask','decide','models','model','embed'})
+        self.assertEqual(set(json.loads(help_result.stdout)['methods']), {'ask','decide','models','model','embed','batch','batch-get'})
         for body in ['hello', 'ask hello', json.dumps({'method':'ask', 'prompt':'hello'})]:
             self.assertEqual(self.call(body)[:2], ('Hello from the model', 0))
             self.assertEqual(self.server.requests[-1][2], {'model':'fixture/default','messages':[{'role':'user','content':'hello'}]})
@@ -395,14 +395,14 @@ class Proxy(unittest.TestCase):
             self.assertNotIn(KEY, result.stderr)
             result = subprocess.run([str(package / 'ai.py')], text=True, capture_output=True, timeout=5, cwd=directory,
                                     env={**env, 'AGENT_BUS_ASK': 'help-json'})
-            self.assertEqual(set(json.loads(result.stdout)['methods']), {'ask', 'decide', 'models', 'model', 'embed'})
+            self.assertEqual(set(json.loads(result.stdout)['methods']), {'ask', 'decide', 'models', 'model', 'embed', 'batch', 'batch-get'})
             self.assertTrue((package / 'support/clients/python/agent_bus/client.py').is_file())
             self.assertTrue((package / 'support/clients/LICENSE.md').is_file())
             manifest = json.loads((package / 'agent.json').read_text())
             self.assertEqual(manifest['form'], 'json')
             self.assertEqual((manifest['serves'], manifest['processes']), ('itself', 2))
             self.assertTrue(manifest['needs']['network'])
-            self.assertEqual(set(manifest['config']), {'model', 'embed_model', 'image_model', 'base_url'})
+            self.assertEqual(set(manifest['config']), {'model', 'embed_model', 'image_model', 'base_url', 'batch_max_items', 'batch_max_usd', 'batch_poll'})
 
     # Recorded provider shapes (OpenRouter API reference, 2026-11): replayed locally, never fetched live.
     MODELS = {'data': [{'id': 'openai/gpt-4.1-mini', 'canonical_slug': 'openai/gpt-4.1-mini-2025-04-14', 'name': 'GPT-4.1 Mini', 'context_length': 1047576,
@@ -564,7 +564,7 @@ class Proxy(unittest.TestCase):
         envelopes.insert(1, {'message_id': 'h', 'from': 'x@h', 'body': 'invalid normal input', 'ask': 'help-json', 'roles': ['owner']})
         code, bus = self.serve(envelopes)
         self.assertEqual(code, 0)
-        self.assertEqual(set(json.loads(bus.replies[0][1])['methods']), {'ask', 'decide', 'models', 'model', 'embed', 'balance', 'key', 'image'})
+        self.assertEqual(set(json.loads(bus.replies[0][1])['methods']), {'ask', 'decide', 'models', 'model', 'embed', 'balance', 'key', 'image', 'batch', 'batch-get'})
         self.assertEqual(bus.replies[1:], [(mid, want) for mid, _, _, _, want in cases])
         self.assertEqual(len(self.server.requests), 3, 'only the three served balance calls reach the provider')
         self.assertTrue(all(share for _, share in bus.consumed))

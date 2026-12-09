@@ -1,0 +1,336 @@
+"""BAT1 acceptance against a fixture OpenRouter batch API on loopback: no network and no paid call."""
+import contextlib
+import copy
+import http.server
+import importlib.util
+import io
+import json
+from pathlib import Path
+import random
+import re
+import socket
+import threading
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('proxy', HERE / 'ai.py')
+proxy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proxy)
+from agent_bus.message import Message
+from agent_bus.errors import Refusal
+import os
+import signal
+
+KEY = 'private-credential-for-fixtures'
+MODEL = 'fixture/batch-model'
+
+
+class Provider(http.server.BaseHTTPRequestHandler):
+    """OpenRouter's batch API as its docs describe it: POST /batches answers 202 with an id, GET /batches/{id}
+    answers the status and, once completed, every result inline and out of order, matched by custom_id."""
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, value):
+        raw = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        server = self.server
+        server.gets.append(self.path)
+        if self.path == f'/v1/models/{MODEL}/endpoints':
+            return self.answer(200, {'data': {'id': MODEL, 'endpoints': [
+                {'pricing': {'prompt': '0.000001', 'completion': '0.000002'}},
+                {'pricing': {'prompt': '0.0000005', 'completion': '0.000004'}}]}})
+        match = re.fullmatch(r'/v1/batches/(batch_[0-9]+)', self.path)
+        if not match or match.group(1) not in server.batches:
+            return self.answer(404, {'error': {'message': 'not found'}})
+        if server.gone:
+            return self.answer(410, {'error': {'message': 'gone'}})
+        requests = server.batches[match.group(1)]
+        step = server.script.pop(0) if server.script else 'completed'
+        ids = [r['custom_id'] for r in requests]
+        if step == 'in_progress':
+            return self.answer(200, {'id': match.group(1), 'status': 'in_progress', 'results': None,
+                                     'request_counts': {'total': len(ids), 'completed': len(ids) // 2, 'failed': 0}})
+        answered = ids if step == 'completed' else ids[:len(ids) // 2]
+        results = [{'custom_id': r['custom_id'], 'response': {'status_code': 200, 'body': {'choices': [
+            {'message': {'content': 'answer to ' + r['body']['messages'][1]['content']}}]}}, 'error': None}
+            for r in requests if r['custom_id'] in answered]
+        if server.failing and results:
+            results[0] = {'custom_id': results[0]['custom_id'], 'response': None, 'error': {'message': 'max_tokens too large'}}
+        random.Random(len(results)).shuffle(results)
+        self.answer(200, {'id': match.group(1), 'status': step, 'results': results,
+                          'request_counts': {'total': len(ids), 'completed': len(results), 'failed': 0}})
+
+    def do_POST(self):
+        server = self.server
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path != '/v1/batches':
+            return self.answer(404, {'error': {'message': 'not found'}})
+        server.submits.append(body)
+        if server.refuse:
+            return self.answer(400, {'error': {'message': 'model has no batch variant'}})
+        name = f'batch_{len(server.submits)}'
+        server.batches[name] = body['requests']
+        self.answer(202, {'id': name, 'object': 'batch', 'status': 'validating', 'results': None})
+
+
+class KV:
+    def __init__(self):
+        self.values = {}
+
+    def set(self, key, value, *, kind='string'):
+        self.values[key] = copy.deepcopy(value)
+
+    def get(self, key, *, kind='string'):
+        return copy.deepcopy(self.values[key])
+
+    def list(self):
+        return {'json': [{'name': name} for name in self.values]}
+
+
+class Lease:
+    def __init__(self, locks, name):
+        self.locks, self.name = locks, name
+
+    def release(self):
+        self.locks.held.discard(self.name)
+
+
+class Locks:
+    def __init__(self):
+        self.held = set()
+
+    def try_acquire(self, name, *, ttl):
+        if name in self.held:
+            raise Refusal(409, 'busy')
+        self.held.add(name)
+        return Lease(self, name)
+
+
+class Bigfile:
+    def __init__(self):
+        self.files = {}
+
+    def put(self, name, data, *, ttl):
+        self.files[name] = (bytes(data), ttl)
+
+
+class Bus:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, to, body, **options):
+        self.sent.append((to, json.loads(body), options))
+
+
+class Store:
+    """#ai's own record: its KV, locks and bigfiles, and the bus its updates go out on."""
+    def __init__(self):
+        self.name = '#ai@t'
+        self.kv, self.locks, self.bigfile, self.bus = KV(), Locks(), Bigfile(), Bus()
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
+        self.server.submits, self.server.batches, self.server.gets, self.server.script = [], {}, [], []
+        self.server.refuse = self.server.gone = self.server.failing = False
+        create_connection = socket.create_connection
+
+        def local_only(address, *args, **kwargs):
+            if address[0] != '127.0.0.1':
+                raise AssertionError('non-loopback test connection refused')
+            return create_connection(address, *args, **kwargs)
+        guard = patch('socket.create_connection', local_only)
+        guard.start()
+        self.addCleanup(guard.stop)
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        self.config = {'model': MODEL, 'base_url': f'http://127.0.0.1:{self.server.server_port}/v1',
+                       'batch_max_items': 100, 'batch_max_usd': 5, 'batch_poll': 5}
+        self.store = Store()
+        self.log = io.StringIO()
+
+    def call(self, body, caller='#alice@t', **route):
+        envelope = {'from': caller, 'body': body, 'roles': [], 'topic': 'jobs', 'tag': 'b1', **route}
+        with contextlib.redirect_stderr(self.log):
+            return proxy.handle(Message.received(envelope, None), self.config, KEY, self.store, None)
+
+    def start(self, items, caller='#alice@t', **extra):
+        return self.call('batch ' + json.dumps({'prompt': 'Classify the review.', 'items': items, **extra}), caller)
+
+    def poll(self, store=None):
+        """One poll by a kept process: `store` is the same record seen from a restarted process."""
+        with contextlib.redirect_stderr(self.log):
+            proxy.batches(store or self.store, self.config, KEY, {}).poll()
+
+    def updates(self):
+        return [body for _, body, _ in self.store.bus.sent]
+
+    def test_one_submit_and_results_in_the_callers_order(self):
+        items = [f'review {i}' for i in range(20)]
+        answer = json.loads(self.start(items))
+        job = answer['job']
+        self.assertEqual(len(self.server.submits), 1, 'exactly one provider batch')
+        sent = self.server.submits[0]
+        self.assertEqual((sent['endpoint'], sent['model'], len(sent['requests'])), ('/v1/chat/completions', MODEL, 20))
+        self.assertEqual(list(sent)[-1], 'requests', 'requests come last: OpenRouter reads the body as a stream')
+        self.server.script = ['in_progress', 'completed']
+        self.poll()
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['job'], final['state'], final['done'], final['waiting']), (job, 'done', 20, 0))
+        data, ttl = self.store.bigfile.files[final['result']]
+        result = json.loads(data)
+        self.assertEqual([i['answer'] for i in result['items']], ['answer to ' + item for item in items])
+        self.assertGreater(ttl, 86400)
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_updates_name_the_job_with_an_increasing_seq_and_the_whole_state(self):
+        job = json.loads(self.start(['a', 'b', 'c', 'd']))['job']
+        self.server.script = ['in_progress', 'in_progress', 'completed']
+        for _ in range(3):
+            self.poll()
+        updates = self.updates()
+        self.assertEqual([u['seq'] for u in updates], [1, 2, 3], 'one update per state change, none for a repeat')
+        self.assertTrue(all(u['job'] == job for u in updates))
+        self.assertEqual([(u['state'], u['provider_status']) for u in updates],
+                         [('running', 'validating'), ('running', 'in_progress'), ('done', 'completed')])
+        self.assertEqual({k: updates[1][k] for k in ('items', 'done', 'failed', 'waiting')}, {'items': 4, 'done': 2, 'failed': 0, 'waiting': 2})
+        self.assertTrue(all(to == '#alice@t' and options == {'topic': 'jobs', 'tag': 'b1'} for to, _, options in self.store.bus.sent))
+        # A reconnect asks for the job by name and gets the latest state, with no second submit.
+        latest = json.loads(self.call(json.dumps({'method': 'batch-get', 'job': job})))
+        self.assertEqual(latest, updates[-1])
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_second_user_cannot_read_the_job(self):
+        job = json.loads(self.start(['a']))['job']
+        self.assertEqual(self.call('batch-get ' + json.dumps({'job': job}), caller='#bob@t'), f'error: no batch job {job} of yours')
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job})))['job'], job)
+
+    def test_a_restart_resumes_polling_the_same_provider_batch(self):
+        items = ['x', 'y', 'z']
+        self.start(items)
+        restarted = Store()
+        restarted.kv, restarted.bigfile = self.store.kv, self.store.bigfile
+        self.server.script = ['completed']
+        self.poll(restarted)
+        final = restarted.bus.sent[-1][1]
+        self.assertEqual((final['state'], final['done']), ('done', 3))
+        self.assertEqual(len(self.server.submits), 1, 'the restart polls; it never submits again')
+
+    def test_expiry_drops_the_unfinished_items_with_an_error_naming_each_and_resubmits_nothing(self):
+        items = [f'item text {i}' for i in range(6)]
+        self.start(items)
+        self.server.script = ['expired']
+        self.poll()
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['state'], final['provider_status'], final['done']), ('done', 'expired', 3))
+        self.assertEqual(final['dropped'], ['item-3', 'item-4', 'item-5'])
+        result = json.loads(self.store.bigfile.files[final['result']][0])
+        self.assertEqual([i['outcome'] for i in result['items']], ['done'] * 3 + ['dropped'] * 3)
+        self.assertEqual([i['answer'] for i in result['items'][:3]], ['answer to ' + t for t in items[:3]])
+        self.assertIn('dropped unfinished items: item-3, item-4, item-5', self.log.getvalue())
+        self.assertNotIn('item text', self.log.getvalue(), 'the log names items, never their text')
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_provider_cancel_is_handled_as_expiry(self):
+        self.start(['a', 'b'])
+        self.server.script = ['cancelled']
+        self.poll()
+        self.assertEqual(self.updates()[-1]['dropped'], ['item-1'])
+
+    def test_a_failed_request_ends_failed_with_the_providers_reason(self):
+        self.start(['a', 'b'])
+        self.server.failing = True
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['done'], final['failed']), (1, 1))
+        self.assertEqual(list(final['failed_items'].values()), ['max_tokens too large'])
+
+    def test_a_caller_without_a_role_starts_a_job_and_a_job_over_the_caps_is_refused_before_any_call(self):
+        self.assertIn('job', json.loads(self.start(['a'], caller='#plain@t')))
+        self.server.submits.clear()
+        self.server.gets.clear()
+        self.config['batch_max_items'] = 3
+        self.assertEqual(self.start(['a', 'b', 'c', 'd']), 'error: batch of 4 items is over batch_max_items 3; nothing was sent')
+        self.assertEqual((self.server.submits, self.server.gets), ([], []), 'refused before any provider call')
+        # 3 items × 1000 max_tokens × 0.000004 USD (the dearest endpoint's output, list price) = 0.012 USD.
+        self.config['batch_max_usd'] = 0.01
+        self.assertRegex(self.start(['a', 'b', 'c'], max_tokens=1000), r'^error: batch estimate 0\.0120 USD at list price is over batch_max_usd 0\.01')
+        self.assertEqual(self.server.submits, [], 'the estimate refuses before the submit')
+        del self.config['batch_max_usd']
+        self.assertEqual(self.start(['a']), 'error: batch needs Configuration batch_max_items and batch_max_usd')
+
+    def test_a_model_without_a_batch_variant_gets_the_providers_refusal(self):
+        self.server.refuse = True
+        self.assertEqual(self.start(['a']), 'error: 400 model has no batch variant')
+        self.assertEqual(self.updates()[-1]['state'], 'failed')
+        self.poll()
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_restart_between_record_and_batch_id_is_unknown_and_never_resent(self):
+        from batch_job import Jobs
+        pending = Jobs(self.store.kv, lambda _: None).create('#alice@t', {'to': '#alice@t'}, MODEL, 2)
+        self.poll()
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': pending['job']})))['state'], 'submitting',
+                         'a submit younger than its lease may still be in flight in the other process')
+        record = self.store.kv.values[pending['job']]
+        record['created'] -= 121
+        self.poll()
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': pending['job']})))['state'], 'unknown')
+        self.poll()
+        self.assertEqual(self.server.submits, [])
+
+    def test_a_job_another_process_holds_is_left_alone_and_a_vanished_batch_interrupts(self):
+        job = json.loads(self.start(['a']))['job']
+        self.store.locks.held.add(job)
+        self.poll()
+        self.assertEqual([u['seq'] for u in self.updates()], [1], 'locked elsewhere: not polled here')
+        self.store.locks.held.clear()
+        self.server.gone = True
+        self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'interrupted')
+
+    def test_the_kept_process_polls_running_jobs_between_messages(self):
+        job = json.loads(self.start(['a', 'b']))['job']
+        self.server.script = ['completed']
+        store = self.store
+
+        class Bus:
+            name = '#ai@t'
+
+            def record(self, name):
+                return store
+
+            def consume(self, *, wait, share):
+                os.kill(os.getpid(), signal.SIGTERM)
+                return None
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        with contextlib.redirect_stderr(self.log):
+            self.assertEqual(proxy.serve(Bus(), self.config, KEY, None), 0)
+        self.assertEqual((self.updates()[-1]['job'], self.updates()[-1]['state']), (job, 'done'))
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_lock_that_cannot_be_taken_is_logged_and_the_job_waits(self):
+        job = json.loads(self.start(['a']))['job']
+        self.store.locks.try_acquire = lambda name, *, ttl: (_ for _ in ()).throw(Refusal(403, 'forbidden'))
+        self.poll()
+        self.assertEqual(len(self.updates()), 1)
+        self.assertIn(f'batch {job}: lock not taken, polling it later: Refusal 403', self.log.getvalue())
+
+
+if __name__ == '__main__':
+    unittest.main()

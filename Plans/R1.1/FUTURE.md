@@ -53,3 +53,15 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
   - `ab_reply` for launcher-pushed messages: share the reply context from the launcher with the face, so a pushed message can be answered with `ab_reply`, not only `ab_send` on its route (CEO: FUTURE). Proposal: the launcher writes each pushed envelope's route (id → from, topic, tag; the last 200, mode 0600) to a file in its private run dir and passes the path to the face in a new environment variable. On a miss in its own map, `ab_reply` and `ab_receipt` look it up there. This is a new launcher↔face contract, the face trusting a file for addressing, so it needs its own design and two readers. For `agy`, check that the variable reaches the plugin's MCP subprocess, or pass it in the one-launch `--settings`.
   - Persist a held or kept message, so one consumed but undelivered when the session quits (the bootstrap hold included) is delivered at the next start, rather than only named on exit. Codex, OpenCode and `agy` share the in-memory keep. Size L.
 - A Codex resume, and its newest-turn page, still arrive as one WebSocket message, which Bun drops over about 128 MB: page turn items, or bound a single turn, if one turn or thread preview ever grows that large ([J225](../issues/2026-12/2026-12-08.md#codex-launcher)).
+
+## Batch cancel
+
+- **What:** a `batch-cancel` method in `#ai`.
+- **Deferred:** BAT1 (#ab-dir, 2026-12-09): OpenRouter has no cancel endpoint, and a cancel that keeps billing would mislead.
+- **To start it:** OpenRouter adds a cancel endpoint.
+
+## Per-owner batch results
+
+- **What:** per-owner batch results: serve them through `batch-get` only, with no bigfile every allowed caller can read.
+- **Deferred:** BAT1 (#ab-dir, 2026-12-09): the result bigfile is readable within `#ai`'s allowed list, as pictures are ([RD249](DECISIONS.md#recorded-decisions): ACL plus caps).
+- **To start it:** the owner asks for batch results private to their caller.

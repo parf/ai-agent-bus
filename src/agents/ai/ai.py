@@ -25,6 +25,7 @@ from agent_bus import Bus
 from agent_bus.errors import BusError, Refusal
 
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
+from batch import CONFIG_KEYS as BATCH_KEYS, Batches, batch_call
 
 MODEL_ID = r"[A-Za-z0-9._/~:@+-]{1,128}"
 # Each answer goes to /send in a JSON request the daemon reads up to 1 MiB (Server.read, src/internal/api/server.go):
@@ -576,8 +577,11 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
         body = envelope["body"]
         if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
             raise ProxyError("request exceeds 1048576 bytes or is not text")
-        if not isinstance(config, dict) or set(config) - {"model", "embed_model", "image_model", "base_url"}:
-            raise ProxyError("Configuration accepts only model, embed_model, image_model and base_url")
+        if not isinstance(config, dict) or set(config) - {"model", "embed_model", "image_model", "base_url"} - BATCH_KEYS:
+            raise ProxyError("Configuration accepts only model, embed_model, image_model, base_url, batch_max_items, batch_max_usd and batch_poll")
+        batching = batch_call(body)
+        if batching is not None:
+            return batch_answer(batching, envelope, config, key, store), 0
         call = method_call(body)
         if call is not None:
             base = trusted_base(config)
@@ -682,6 +686,38 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
                           "request_bytes": sent, "answer_bytes": received, "status": status}), file=sys.stderr)
 
 
+def batches(store, config, key, envelope):
+    """#ai's batch jobs over its own record, with provider calls under the envelope's deadline (polls have none)."""
+    base = trusted_base(config)
+    root = base.path.rstrip("/")
+
+    def call(name, verb, path, payload=None, limit=None):
+        return provider_call(name, envelope, base, verb, root + path, payload, key, limit or MAX_BYTES)
+
+    def send(route, text):
+        options = {k: route[k] for k in ("topic", "tag") if route.get(k) is not None}
+        store.bus.send(route["to"], text, **options)
+
+    return Batches(store, call, send, lambda line: print("ai: " + redact(line, key), file=sys.stderr))
+
+
+def batch_answer(batching, envelope, config, key, store):
+    """batch starts a job and answers its name; batch-get answers the latest state to the caller who started it."""
+    if store is None or not hasattr(store, "kv"):
+        return "error: batch needs the kept #ai process, which keeps the jobs"
+    word, argument = batching
+    caller = envelope.get("from")
+    if not isinstance(caller, str) or not caller:
+        raise ProxyError("batch needs a caller")
+    jobs = batches(store, config, key, envelope)
+    if word == "batch-get":
+        return jobs.get(argument, caller)
+    route = envelope.get("reply_to") or {}
+    to = route.get("name") or caller
+    return jobs.start(argument, caller, {"to": to, "topic": route.get("topic", envelope.get("topic")),
+                                         "tag": route.get("tag", envelope.get("tag"))}, config)
+
+
 def thaw(value):
     """A received envelope as the plain dicts and lists answer() reads."""
     if isinstance(value, Mapping):
@@ -710,7 +746,16 @@ def serve(bus, config, key, work):
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda *_: stopping.append(True))
     store = bus.record(bus.name)
+    poller = None
     while not stopping:
+        # Between messages: poll the running batch jobs this process can lock, at most once per batch_poll.
+        try:
+            if hasattr(store, "kv") and isinstance(config, dict):
+                poller = poller or batches(store, config, key, {})
+                if poller.due(config):
+                    poller.poll()
+        except Exception:
+            print("ai: batch poll failed", file=sys.stderr)
         message = bus.consume(wait=5, share=True)
         if message is None or message.receipt or message.re:
             continue

@@ -14,6 +14,7 @@
 - ✅ **Account:** see the remaining credit (`balance`) or the key's spend limit, remaining credit and rate limit, never the key itself (`key`). Only the Owner and Maintainers may ask.
 - ✅ **Same as the provider:** every method goes to the configured provider and answers what it says. A provider without one of these methods gets `provider has no <method>`.
 - ✅ **Images:** make pictures from a prompt (`image`, see [images](#images)). Each picture goes into `#ai`'s own bigfile record for 24 hours, and the answer names it. Only the Owner and Maintainers may ask.
+- ✅ **Batches:** run one prompt over many items at about half price, answers within 24 hours (`batch`, see [batch jobs](#batch-jobs)).
 - 🚫 **Not for:** long conversations with memory (each call stands alone: send the context again), live word-by-word output (no streaming), or text that must never reach an outside AI provider (the provider sees every prompt).
 
 ## Typed decisions
@@ -53,6 +54,23 @@ agent-bus call '#ai@node.example' 'embed ["first text","second text"]'
 
 - **Download:** `agent-bus bigfile get '#ai@node.example' image-3f9c0a1b2c3d4e5f.png -o panda.png`. The Owner, Maintainers and whoever the record's allowed list admits may read it.
 - **Room:** the record holds at most 100 pictures and 256 MiB. A request that might not fit, counting 32 MiB for each picture asked for, is refused before the paid call: `#ai@node.example bigfile record is full (...)`. Wait for older pictures to expire.
+
+## Batch jobs
+
+- **What:** `batch` sends one prompt over a list of items to OpenRouter's [batch API](https://openrouter.ai/docs/guides/features/batch-api) as one provider batch, at about half the usual price. Results come within 24 hours.
+- **Form:** `batch {"prompt":"Classify the review.","items":["first","second"]}`, with an optional `model` (one with a batch variant) and `max_tokens` (default 1024). The answer is the job's name at once: `{"job":"batch-…"}`.
+- **Progress:** each change of state comes to the caller's route as a message: the job, an increasing `seq`, the state (`running`, `done`, `failed`, `unknown` or `interrupted`), the provider's status and the items done, failed and waiting. Keep only the highest `seq`. After a reconnect, `batch-get {"job":"batch-…"}` answers the latest state; no new batch is sent.
+- **Result:** when the job ends, every item's outcome, in your order, goes into `#ai`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it.
+- **Unfinished items:** if the batch expires or the provider cancels it, items without a result are dropped and the log names each. Nothing is sent again: a resend could pay twice. Start a new job for them.
+- **No cancel:** OpenRouter has no way to stop a batch once it is sent.
+- **Limits:** `batch_max_items` and `batch_max_usd` must be set. A job over either is refused before any provider call. The cost is estimated at list price: four characters a token in, plus every item's whole `max_tokens` out.
+- **Privacy:** the provider keeps the texts for 30 days, runs batches on US infrastructure and allows no Zero Data Retention.
+- **Who:** anyone on the allowed list may start a job; only that caller can read it.
+
+```sh
+agent-bus call '#ai@node.example' 'batch {"prompt":"Answer yes or no: is this review positive?","items":["Great tea","Cold and late"]}'
+agent-bus call '#ai@node.example' 'batch-get {"job":"batch-3f9c0a1b2c3d4e5f"}'
+```
 
 ## You'll need
 
@@ -105,6 +123,8 @@ agent-bus help '#ai@node.example'
 - `embed_model` is the default embedding model for `embed`, for example `openai/text-embedding-3-small`.
 - `image_model` is the default image model, for example `openai/gpt-image-2`; `models --images` marks it. Without it, `image` needs a `model` in each request.
 - `base_url` is the OpenAI-compatible API root; default: `https://openrouter.ai/api/v1`. Only a trusted administrator should change it: it receives the provider key. Redirects are not followed.
+- `batch_max_items` and `batch_max_usd` cap one batch job's items and estimated cost; `batch` is refused until both are set.
+- `batch_poll` is the seconds between polls of running batch jobs, at least 5; default: 60.
 
 ## Secret keys
 
@@ -116,6 +136,7 @@ agent-bus help '#ai@node.example'
 - **Only callers on the agent's allowed list;** it alone decides who spends the provider balance.
 - **`balance`, `key` and `image` are for the Owner and Maintainers only.** Anyone else gets `<method> needs the owner or maintainer role`, and no provider call is made. The roles are the ones the daemon puts on the message; a sender cannot add one.
 - **Every picture is readable by every allowed caller.** The bigfile record is `#ai`'s own, so anyone on its allowed list can list and download all its pictures until they expire; do not put a private prompt's picture there.
+- **A batch job is readable only by the caller who started it.** Its result bigfile, like the pictures, is readable by every allowed caller.
 - **No other roles or per-caller limits.**
 - **The provider sees each prompt** and may keep it under its own policy.
 
@@ -151,6 +172,12 @@ agent-bus manage '#ai@node.example' --remove-allow '*'
 | `balance needs the owner or maintainer role` | Ask the Owner; only the Owner and Maintainers see the account |
 | `no image model configured` | Set `image_model` in Configuration or put `model` in the `image` request |
 | `bigfile record is full` | Wait for older pictures to expire (24 hours), or delete some with `agent-bus bigfile rm` |
+| `batch needs Configuration batch_max_items and batch_max_usd` | Ask the administrator to set both caps |
+| `batch of N items is over batch_max_items M` or `batch estimate … is over batch_max_usd` | Split the items into smaller jobs; nothing was sent |
+| `400 …` from `batch` | The model has no batch variant; pick one that has |
+| `no batch job … of yours` | Check the job name; only the caller who started a job can read it |
+| A job ends `unknown` | `#ai` restarted while sending it, so the batch may run and bill; it is not sent again |
+| A job ends `interrupted` | The provider no longer has the batch; start a new job |
 | `cannot store images (<status>: ...)` | The bigfile store refused or is unavailable; see the daemon's bigfile status |
 
 ## Warnings and alerts

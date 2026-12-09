@@ -7,6 +7,7 @@ dest=${1:?usage: package.sh <agent.d/ai>}
 package_begin "$dest"
 mkdir -p "$dest"
 install -m 0755 "$here/ai.py" "$dest/ai.py"
+install -m 0644 "$here/batch.py" "$dest/batch.py"
 install -m 0644 "$here/agent.json" "$here/env.dist" "$here/../../../LICENSE.md" "$dest/"
 install -d -m 0755 "$dest/licenses"
 install -m 0644 "$here/../../../licenses/NOTICE.md" "$dest/licenses/NOTICE.md"

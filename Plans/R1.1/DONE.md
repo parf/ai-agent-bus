@@ -9,6 +9,10 @@
 - ✅ `agy`'s bootstrap hold: `deliver()` reads the binding again after the hold, and a rebind during it is a retryable error. Only `RUN_STATE_IDLE` opens it; a missing or unknown state counts as running, with one warning. Tests pin that `abortableSleep` clears its timer and that a stop after the poll loop is retryable. [Architecture](ab-agy.md#architecture).
 - ✅ A launcher that quits with a message kept after a failed delivery, or one still in hand after a 2 s settle, names each one once as "may not have been delivered", with control characters stripped. Persisting them, and `ab_reply` for launcher-pushed messages, stay in [FUTURE](FUTURE.md#post-11). [Launchers](../../docs/06-launchers.md).
 
+## Batch AI operations
+
+- ✅ BAT1 slice 1: `#ai` `batch` and `batch-get` over OpenRouter's batch API, with one shared job helper (`src/agents/shared/batch_job.py`). Fixture acceptance in `src/agents/ai/test_batch.py`: one submit, the caller's order from shuffled results, seq updates, owner-only reads, restart, expiry and cancel drops, caps before any call. No cancel method: OpenRouter has none ([FUTURE](FUTURE.md#batch-cancel)). [User doc](../../docs/agents/ai.md#batch-jobs).
+
 ## Post-1.1 gate hardening
 
 - ✅ The `agent_db` tests' MariaDB datadir is on tmpfs (`$XDG_RUNTIME_DIR/agent-bus-db`), with a fallback to `tmp/` when the runtime dir is short. The fast run logs `MariaDB datadir: … (tmpfs)`. [Fixture](../../src/agents/db/README.md).

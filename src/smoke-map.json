@@ -1036,6 +1036,20 @@
           "unittest",
           "discover",
           "-s",
+          "agents/ai",
+          "-p",
+          "test_batch.py",
+          "-v"
+        ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
           "agents/shared",
           "-p",
           "test_batch_job.py",
