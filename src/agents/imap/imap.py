@@ -300,6 +300,8 @@ class Agent:
                 elif method == 'sub.delete':
                     forwarder.delete(message, call['id'])
                     result = 'deleted'
+                elif message.body.startswith('{'):
+                    result = json.dumps({'subscriptions': forwarder.subs.list(message)})
                 else:
                     result = forwarder.text(message) + '\n\n' + forwarder.status()
                 status = 'ok'

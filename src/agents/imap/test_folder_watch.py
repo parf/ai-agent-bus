@@ -122,6 +122,24 @@ class Calls(unittest.TestCase):
         listing=self.call('sub list')
         self.assertIn('folder="Other Box"',listing)
 
+    def test_json_subscription_list_returns_only_the_viewers_rows(self):
+        own = self.add('Other Box')
+        self.envelope['from'] = '#second@t'
+        other = self.add()
+        self.envelope['from'] = '#author@t'
+
+        answer = self.call('{"method":"sub.list"}')
+        self.assertTrue(answer.startswith('{'), answer)
+        listed = json.loads(answer)['subscriptions']
+        self.assertEqual(listed, self.watch.subs.list(SimpleNamespace(envelope=self.envelope)))
+        self.assertEqual([(row['id'], row['selector']['folder']) for row in listed], [(own, 'Other Box')])
+        self.envelope['roles'] = ['maintainer']
+        self.assertEqual({row['id'] for row in json.loads(self.call('{"method":"sub.list"}'))['subscriptions']},
+                         {own, other})
+        plain = self.call('sub list')
+        self.assertIn('folder="Other Box"', plain)
+        self.assertIn('\n\n', plain)
+
     def test_provider_listing_does_not_reconstruct_missing_folder_descriptors(self):
         self.assertIn('fetched',self.call('sync --folder "Other Box"'))
         for key in list(self.bus.kv.data):

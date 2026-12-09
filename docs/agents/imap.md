@@ -211,6 +211,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 | `publish <uid>` | Sends one mail, after a warning line, to the configured destination |
 | `sub add <target> [from=<sender>,…] [/regex/] [--folder]` | Subscribes a queue or agent from the selected folder's current UIDNEXT; an absent or empty filter matches ALL future mail in that folder; `from=` forwards only mail from the listed senders |
 | `sub list` | Lists your subscriptions with folder, first UID and sent and dropped counts, plus `from=` and its `rejected` count when set, then a blank line and cached per-folder status |
+| `{"method":"sub.list"}` | Returns the same viewer-scoped subscriptions as structured rows, without the text form’s cached status |
 | `sub delete <id>` | Deletes a subscription; to change one, delete it and add it again |
 | `status` | One cached health line per synced or subscribed folder, with IDLE/polling mode, without connecting to IMAP |
 
