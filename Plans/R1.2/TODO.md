@@ -199,7 +199,7 @@ Owner, 2026-12-09 (T-117).
   - Read-only: no write, pull or clean, and no subscription controls on this page
   - Instances: supports `#eventlog` and every `#eventlog/<instance>` the viewer can see; the instance is a tag group above the log tags, each "instance count"; an entry shows its instance
   - Shows only what the viewer may read on each instance (Owner, Maintainers, `read` or `write`)
-  - Acceptance: with two instances (`#eventlog` and `#eventlog/x`), and holding entries at each level, the tag counts match the entries shown, `warning+` hides notices, a log tag toggles its entries, and a viewer without a role sees no log data; mutant: drop the role check and the no-role check fails
+  - Acceptance: with two instances (`#eventlog` and `#eventlog/x`), each with two logs holding entries at each level, the instance and log tag counts match the entries shown, a role on one instance shows only that instance, `warning+` hides notices, a log tag toggles its entries, and a viewer without a role sees no log data; mutant: drop the role check and the no-role check fails
 
 ## Agent capabilities
 
