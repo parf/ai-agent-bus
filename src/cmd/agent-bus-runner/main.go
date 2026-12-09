@@ -316,7 +316,9 @@ func (r *runner) become() error {
 			return fmt.Errorf("the bus realm: %w", err)
 		}
 	}
-	r.pairs = r.spellingsPair()
+	if r.pairs, err = r.spellingsPair(); err != nil {
+		return fmt.Errorf("whether the bus pairs %s with its other spelling: %w", r.name, err)
+	}
 	owner, err := r.bus.ownerOf(r.name)
 	if err != nil {
 		return fmt.Errorf("whose runner %s is: %w", r.name, err)
@@ -789,18 +791,30 @@ func (c *client) postContext(parent context.Context, path string, body, into any
 
 // spellingsPair is whether the daemon holds a name and its own-realm spelling
 // as one record (internal/core/spelling.go), asked of the daemon itself: the
-// runner's own name, looked up in its other spelling, answers as itself.
-func (r *runner) spellingsPair() bool {
+// runner's own name, looked up in its other spelling, answers as itself. No
+// such name means they do not; any other failure is the daemon's, and is
+// returned, so the runner starts again rather than guess wrong until its next
+// restart.
+func (r *runner) spellingsPair() (bool, error) {
 	if r.realm == "" {
-		return false
+		return false, nil
 	}
 	other := r.bare(r.name)
 	if other == r.name {
 		other = r.name + "@" + r.realm
 	}
 	rec, err := r.bus.lookupRecord(other)
-	return err == nil && rec.Name == r.name
+	if errors.Is(err, errNoSuchName) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return rec.Name == r.name, nil
 }
+
+// errNoSuchName is a lookup the daemon answered with no such name.
+var errNoSuchName = errors.New("no such name")
 
 // realm is the bus's own realm, as its status says it, or "".
 func (c *client) realm() (string, error) {
@@ -830,6 +844,9 @@ func (c *client) lookupRecord(name string) (protocol.Record, error) {
 	out, code, err := c.do(ctx, "GET", "/lookup", url.Values{"name": {name}}, nil)
 	if err != nil {
 		return protocol.Record{}, err
+	}
+	if code == http.StatusNotFound {
+		return protocol.Record{}, fmt.Errorf("%w: %s", errNoSuchName, strings.TrimSpace(string(out)))
 	}
 	if code >= 400 {
 		return protocol.Record{}, errors.New(strings.TrimSpace(string(out)))

@@ -340,13 +340,17 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 // spellings as one record, which it asks the daemon at start; elsewhere a
 // bare and a qualified name are two records and are never taken for one (SN1).
 func TestTheRunnerGoesBareOnlyWhereTheDaemonPairs(t *testing.T) {
-	paired := true
+	paired, broken := true, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/status":
 			io.WriteString(w, `{"you":"#runner","realm":"h"}`)
 		case "/lookup":
 			n := req.URL.Query().Get("name")
+			if broken && n == "#runner@h" {
+				http.Error(w, `{"error":"the store is busy"}`, http.StatusServiceUnavailable)
+				return
+			}
 			if (n == "#runner@h" || n == "#runner") && paired {
 				io.WriteString(w, `{"name":"#runner","owner":"alice@h"}`)
 				return
@@ -380,6 +384,13 @@ func TestTheRunnerGoesBareOnlyWhereTheDaemonPairs(t *testing.T) {
 		if got := r.tokenFile("#ai@h"); got != filepath.Join(r.host, "tokens", want) {
 			t.Fatalf("paired %v: #ai@h's token file %s", pair, got)
 		}
+	}
+	// A daemon that fails the question, rather than answering no such name,
+	// fails the start, so the runner starts again and asks again.
+	broken = true
+	r := &runner{host: t.TempDir(), say: io.Discard, bus: &client{http: srv.Client(), base: srv.URL, token: "tok"}}
+	if err := r.become(); err == nil || !strings.Contains(err.Error(), "the store is busy") {
+		t.Fatalf("a failed pairing question: %v, pairs %v", err, r.pairs)
 	}
 	// A runner in its realm keeps that realm for its agents where the daemon
 	// does not pair, and drops it where it does.
