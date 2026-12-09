@@ -262,6 +262,19 @@ func TestAKeptTokenServesTheBareAndTheRealmSpelling(t *testing.T) {
 			t.Fatalf("a token kept under the @realm file name, %s: %q %v", tok, got, err)
 		}
 	}
+	// Both kept: the bare file is read, and the @realm one is named as ignored.
+	var said strings.Builder
+	r.say = &said
+	if err := keep(filepath.Join(r.host, "tokens", "%23bare@h"), "tok-#stale"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.claim(installed{Key: "bare"}, "#bare@h"); err != nil || got != "tok-#bare" {
+		t.Fatalf("both token files kept: %q %v", got, err)
+	}
+	if !strings.Contains(said.String(), "%23bare@h is ignored") {
+		t.Fatalf("the ignored @realm token file is not said: %q", said.String())
+	}
+	r.say = io.Discard
 	// Asked by its bare name, the old @realm file is still found.
 	if r.tokenFile("#old") != filepath.Join(r.host, "tokens", "%23old@h") {
 		t.Fatalf("a bare name misses its @realm token file: %s", r.tokenFile("#old"))

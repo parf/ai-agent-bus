@@ -708,6 +708,12 @@ var errUnregisteredTemplate = errors.New("not registered, or not visible to this
 // taken: its Owner hands it over once (docs/02-access.md#getting-a-token).
 func (r *runner) claim(in installed, name string) (string, error) {
 	file := r.tokenFile(name)
+	if r.pairs && r.realm != "" {
+		// Both kept: the bare one is read, and the other is said once here.
+		if old := filepath.Join(r.host, "tokens", url.PathEscape(r.bare(name)+"@"+strings.ToLower(r.realm))); old != file && fileExists(old) && fileExists(file) {
+			fmt.Fprintf(r.say, "%s: reading its token from %s; %s is ignored and may be removed\n", name, file, old)
+		}
+	}
 	handOver := fmt.Sprintf("its Owner hands it over once: agent-bus token '%s' into %s", name, file)
 	if b, err := os.ReadFile(file); err == nil {
 		tok := strings.TrimSpace(string(b))
