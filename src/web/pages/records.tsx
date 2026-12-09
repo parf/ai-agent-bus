@@ -536,7 +536,7 @@ async function inactiveView(ctx: Ctx, st: Status, rec: Rec): Promise<Response> {
       <p class="big-state"><StatePill inactive /></p>
       <ul>
         {declared(rec)
-          ? <li>It is listed as {rec.status} and refuses new sends: {rec.status === "down" ? "409, back off and retry later" : "410, gone for good; retiring also dropped its credential"}.</li>
+          ? <li>It is listed as {rec.status} and refuses new sends: {rec.status === "down" ? "409, back off and retry later" : rec.kind === "agent" ? "410, gone for good; retiring also dropped its credential" : "410, gone for good"}.</li>
           : <li>Its owner is inactive, so it is hidden from listings for everyone but those who may manage it, and refuses use.</li>}
         <li>Its queued work is kept{rec.kind === "service" ? "" : <>: {number(rec.queued)} held when observed</>}.</li>
         <li>{rec.status === "retired" && rec.kind === "agent" ? <>Reactivating returns it to service without its old credential: it needs a new token (see <DocumentationLink label="Getting a token" target="02-access.md#getting-a-token" />).</> : "Reactivating returns it exactly as it was."}</li>

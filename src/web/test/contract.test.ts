@@ -702,12 +702,12 @@ describe("pages as the daemon owner", () => {
       expect(await status()).toBe("active");
       // The name typed again retires it. A queue holds no credential, so
       // nothing here speaks of a token.
-      expect(confirm).not.toContain("token");
+      for (const word of ["token", "credential"]) expect(confirm).not.toContain(word);
       const done = await req("/record", { cookie: s, form: { ...form, confirm: "retiree@test" } });
       expect(done.status).toBe(303);
       expect(await status()).toBe("retired");
       const view = await (await req(`/queue?${q}`, { cookie: s })).text();
-      expect(view).not.toContain("token");
+      for (const word of ["token", "credential"]) expect(view).not.toContain(word);
       expect(view).toContain('value="reactivate"');
       expect((await req("/record", { cookie: s, form: { action: "reactivate", name: "retiree@test" } })).status).toBe(303);
       expect(await status()).toBe("active");
@@ -722,6 +722,7 @@ describe("pages as the daemon owner", () => {
       expect(done.status).toBe(303);
       const view = await (await req(`/agent?${q}`, { cookie: s })).text();
       expect(view).toContain("it needs a new token (see ");
+      expect(view).toContain("retiring also dropped its credential");
       expect(view).toContain('href="https://github.com/parf/ai-agent-bus/blob/main/docs/02-access.md#getting-a-token"');
     } finally { await api("/unregister", { name: "#retiree@test" }); }
   });
