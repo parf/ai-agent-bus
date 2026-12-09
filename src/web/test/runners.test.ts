@@ -3,8 +3,8 @@
 // (Plans/R1.0-Release/runner/web-face.md#acceptance-checklist).
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { tmpdir, userInfo } from "node:os";
 import { makeHandler } from "../server.ts";
 import { waits, currentRunnerAnswer, isRunner } from "../pages/runners.tsx";
@@ -632,7 +632,7 @@ test("the runner's page only informs and alerts; each agent's Manage, last in it
   expect(m).toContain(`Back to ${A}</a>`);
   expect(m).toMatch(/<span class="title-text">Manage Agent <[^>]+>#hello@test<\/[a-z]+><span class="muted small"> \(owner: (?:(?!<\/h1>).)*owner@test(?:(?!<\/h1>).)*<\/h1>/s);
   expect(m).not.toContain("Only its Owner and Maintainers");
-  expect(m).toContain('<p class="muted small">Restart the agent to apply changes.</p>');
+  expect(m).toContain("data-precedence"); // which file wins and when a change applies (RW13)
   // One line: its state, then Restart and Reload; no sentence about how long each lasts.
   expect(m).toMatch(/<div class="agent-status" data-agent="#hello@test"><span class="muted">Status<\/span><span class="pill tone-ok">idle<\/span><span class="sep" aria-hidden="true"><\/span><span data-control><form[^]*?value="restart"[^]*?<\/form><\/span><form method="post" action="\/runner-reload" class="inline-form" data-reload><input type="hidden" name="name" value="#runner\/alpha@test"><input type="hidden" name="key" value="hello">/);
   expect(m).not.toContain("Start and Restart last");
@@ -868,4 +868,46 @@ test("the host runner's bare #runner is a runner; a look-alike name or another k
   for (const name of ["#runner@test", "#runner/alpha@test", "#runner/parf-user@parf.us"]) expect(isRunner({ name, kind: "agent" })).toBe(true);
   for (const name of ["#runner", "#runners@test", "#runner-x@test", "#hello/runner@test", "#runner@a@test", "#runner/a/b@test", "runner@test"]) expect(isRunner({ name, kind: "agent" })).toBe(false);
   expect(isRunner({ name: "#runner@test", kind: "queue" })).toBe(false);
+});
+
+// RW13: the settings page names an agent's files in the order the runner
+// applies them. The order is read from the runner's own documentation, its one
+// home, so the page cannot drift from it unseen.
+test("an agent's settings say which file wins, in the documented order, and when a change applies", async () => {
+  const doc = readFileSync(resolve(import.meta.dir, "../../../docs/runner/configuration.md"), "utf8");
+  const order = (lead: string) => doc.match(new RegExp(`${lead} apply in order: (.*?)(?:; each later one wins)?\\.\n`))![1]!.split(/, (?:then )?/);
+  const s = await signIn(owner);
+  const page = async (key: string) => (await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=${key}`, s)).text());
+  const inOrder = (html: string, data: string, want: string[]) => {
+    const li = html.match(new RegExp(`<li ${data}>(.*?)</li>`, "s"))![1]!;
+    let at = -1;
+    for (const w of want) {
+      const i = li.indexOf(w);
+      expect(i, `${data}: ${w} after the one before it`).toBeGreaterThan(at);
+      at = i;
+    }
+    return li;
+  };
+  for (const [key, instance] of [["hello", false], ["hello/work", true]] as const) {
+    const html = await page(key);
+    // Each documented layer as this page names it, for this agent.
+    const env = order("Env layers").filter(l => instance || !l.includes("<instance>")).map(l =>
+      l.startsWith("`") ? `<code>${l.slice(1, -1).replace("<agent>/<instance>", key).replace("<agent>", "hello")}</code>` : l.replace("'", "’"));
+    const options = order("Option overrides").filter(l => instance || !l.includes("instance")).map(l =>
+      l.includes("author") ? "the author’s <code>agent.json</code>" : l.includes("agent-wide") ? "<code>runner/hello/agent.json</code>" : `<code>runner/${key}/agent.json</code>`);
+    expect(env.length).toBe(instance ? 4 : 3);
+    expect(options.length).toBe(instance ? 3 : 2);
+    const envLi = inOrder(html, "data-env-order", env);
+    inOrder(html, "data-option-order", options);
+    if (!instance) expect(envLi).not.toContain("hello/work");
+    expect(html).toContain("Each later one wins.");
+    expect(html).toContain("runner/configuration.md#technical-details");
+    expect(html).toMatch(/data-applies>A script run per message reads a change on its next message; a kept process takes it at Reload/);
+  }
+  // An agent that serves itself is always a kept process.
+  expect(await page("secretive")).toContain("data-applies>It serves itself: it takes a change at Reload, which restarts it when its settings changed, or at Restart.");
+  // The host's own settings have no layers: one reload applies them.
+  const host = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, s)).text();
+  expect(host).not.toContain("data-precedence");
+  expect(host).toContain("Reload the runner to apply changes.");
 });

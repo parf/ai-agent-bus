@@ -384,6 +384,27 @@ async function readFile(ctx: Ctx, runner: string, file: string): Promise<FileRea
   return { problem: file.endsWith("/env") && !/^error: read is for the runner's Owner and Maintainers/.test(r.body) ? "The runner could not read this env file. Check its syntax on the host." : `The runner answered: ${r.body.slice(0, 500)}` };
 }
 
+/** Which of an agent's settings wins, and when a change reaches it. The order
+ *  is docs/runner/configuration.md's (§ technical details), which the test
+ *  reads; this only names the files for this agent. */
+function precedence(dir: string, key: string, instance: string, serves?: string) {
+  const arrow = <span aria-label="then"> → </span>;
+  const env = [<code>env.dist</code>, <>the record’s Secret</>, <code>{`runner/${dir}/env`}</code>, ...(instance ? [<code>{`runner/${key}/env`}</code>] : [])];
+  const options = [<>the author’s <code>agent.json</code></>, <code>{`runner/${dir}/agent.json`}</code>, ...(instance ? [<code>{`runner/${key}/agent.json`}</code>] : [])];
+  const join = (xs: Child[]) => xs.flatMap((x, i) => i ? [arrow, x] : [x]);
+  return <div class="muted small" data-precedence>
+    <p>Each later one wins.</p>
+    <ul>
+      <li data-env-order>Environment: {join(env)}</li>
+      <li data-option-order>Options: {join(options)}</li>
+    </ul>
+    <p data-applies>{serves === "itself"
+      ? "It serves itself: it takes a change at Reload, which restarts it when its settings changed, or at Restart."
+      : "A script run per message reads a change on its next message; a kept process takes it at Reload, which restarts it when its settings changed, or at Restart."}{" "}
+      <DocumentationLink label="Order and precedence" target="runner/configuration.md#technical-details" /></p>
+  </div>;
+}
+
 /** One agent or instance managed — its controls, stop and disable behind the
  *  danger zone, its files and instances — or with no key the host's settings:
  *  reload and the inventory. The author's files are read only, the host's each
@@ -472,7 +493,7 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
           {"problem" in r ? <p class="warn">{r.problem}</p> : r.exists ? <pre class="file-view"><Json value={r.content} /></pre> : null}</div>; })}
     </Card> : null}
     <Card title="The host's files" icon="settings">
-      <p class="muted small">{key ? "Restart the agent to apply changes." : "Reload the runner to apply changes."}</p>
+      {key ? precedence(dir, key, instance, row?.serves) : <p class="muted small">Reload the runner to apply changes.</p>}
       {host.map(f => { const r = of(f); const secret = base(f) === "env"; const content = secret ? "" : kept?.file === f ? kept.content : "problem" in r ? "" : r.content;
         const hostPath = answer?.runner_dir ? answer.runner_dir.replace(/\/$/, "") + "/" + f.slice("runner/".length) : undefined;
         return <form method="post" action="/runner-file" class="runner-file" data-file={f}>
