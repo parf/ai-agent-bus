@@ -126,8 +126,8 @@ test("LOGW1 an unknown or inherited level is no filter", async () => {
   for (const level of ["constructor", "toString", "__proto__", "x"]) expect(shown(await page(`?level=${level}`))).toHaveLength(6);
 });
 
-// One 5 s deadline bounds discovery, every send and every consume.
-test("LOGW1 a slow send never holds the page past its deadline", async () => {
+// The #eventlog requests share the 5 s bound: lookup, every send and every consume.
+test("LOGW1 a slow #eventlog send ends within the 5 s bound", async () => {
   slowSend = 8000;
   const t = Date.now();
   try {

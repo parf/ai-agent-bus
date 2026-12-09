@@ -9,8 +9,8 @@ import { readLog, type EventEntry } from "../agent-events.tsx";
 import { PAGE_SIZE as PAGE } from "../pagination.ts";
 import { number, stamp } from "../format.ts";
 
-/** One deadline for the page's reads, discovery included: a slow daemon or
- *  instance never holds the page longer. */
+/** The #eventlog requests (its lookup, list and reads, each send and
+ *  consume) share this one bound. The frame's own waits are not under it. */
 export const LOG_WAIT_MS = 5000;
 /** Reads in flight at once, and logs read per view (an instance keeps at most 100). */
 const PARALLEL = 6, MAX_LOGS = 100;
@@ -81,7 +81,7 @@ const tone = (level: string) => level === "alert" ? "bad" : level === "warning" 
 
 async function logsPage(ctx: Ctx): Promise<Response> {
   const b = bound();
-  // The page's shared status, which the frame reuses, waited on only until the deadline.
+  // The shared status is not waited on past the bound here; the frame's own wait for it is not covered.
   const timeUp = new Promise<undefined>(resolve => b.signal.addEventListener("abort", () => resolve(undefined), { once: true }));
   const [st, main] = await Promise.all([Promise.race([ctx.status().catch(() => undefined), timeUp]), mainInstance(ctx, b)]);
   const read = main ? await readInstance(ctx, main.name, b) : undefined;
