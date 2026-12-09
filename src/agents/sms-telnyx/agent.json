@@ -1,4 +1,5 @@
 {
+  "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Send one text message without handing callers the Telnyx key. The body is {to,text} or <to> <text>. An unknown result is never retried; start with send.",
   "version": "1.0.3",
   "released": "2026-12-03",

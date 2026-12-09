@@ -18,6 +18,7 @@ func TestRunnerAnswersPackageAsksWithoutScript(t *testing.T) {
 	r, b, _ := configurationFixture(t, "", "printf script-was-run")
 	s := r.served["#fixture@h"]
 	s.in.Agent.Description = "Manifest fixture"
+	s.in.Agent.Asks = []string{"help-config", "help-secret", "help-json", "mcp"}
 	s.in.Agent.Methods = map[string]agentmeta.Method{"read": {Help: "Read facts"}}
 	if err := os.WriteFile(filepath.Join(s.dir, "env.dist"), []byte("# Token purpose\nTOKEN=sentinel-no-output\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestRunnerForwardsNativeHelpAsks(t *testing.T) {
 	r, b, _ := configurationFixture(t, "", `printf 'native:%s' "$AGENT_BUS_ASK"`)
 	s := r.served["#fixture@h"]
 	s.in.Agent.Help = "native"
+	s.in.Agent.Asks = []string{"help-json", "help-config", "help-secret", "mcp"}
 	for _, ask := range []string{"help", "help-json", "help-config", "help-secret", "mcp"} {
 		r.runOne(s, protocol.Envelope{ID: "native", From: "owner@h", To: s.name, Ask: ask})
 		answer := configurationReply(t, b)
@@ -76,11 +78,11 @@ func TestSelfServingDistDescribesWithoutInjectingOrRequiring(t *testing.T) {
 func TestRunnerNoAsksAndStatusPrecedence(t *testing.T) {
 	r, b, _ := configurationFixture(t, "", `echo run >> "$AGENT_BUS_WORK/ask-marker"; printf 'script:%s:' "$AGENT_BUS_ASK"; python3 -c 'import json,sys; print(json.load(sys.stdin).get("body",""))'`)
 	s := r.served["#fixture@h"]
-	s.in.Agent.Asks = "none"
+	s.in.Agent.Asks = nil
 	for _, ask := range []string{"help", "help-config", "help-secret", "help-json", "mcp", "status", "unknown"} {
 		r.runOne(s, protocol.Envelope{ID: "no-asks", From: "owner@h", To: s.name, Ask: ask, Body: "must-be-empty"})
 		e := configurationReply(t, b)
-		if ask == "status" || ask == "unknown" {
+		if ask != "help" {
 			if e.Body != "unsupported: "+ask {
 				t.Fatal(e.Body)
 			}
@@ -89,6 +91,7 @@ func TestRunnerNoAsksAndStatusPrecedence(t *testing.T) {
 			t.Fatalf("ask %s ran script", ask)
 		}
 	}
+	s.in.Agent.Asks = []string{"status"}
 	for _, state := range []string{"starting", "stopping", "failed"} {
 		r.ctx = context.Background()
 		r.installed[0].Refused = ""
@@ -126,6 +129,7 @@ func TestRunnerNoAsksAndStatusPrecedence(t *testing.T) {
 		t.Fatal(state)
 	}
 	r.installed[0].Unconfigured = false
+	s.in.Agent.Asks = nil
 	r.installed[0].LastExit = &exitStatus{Code: 1, Reason: "bad request"}
 	r.runOne(s, protocol.Envelope{ID: "ordinary-exit", From: "owner@h", To: s.name, Ask: "status"})
 	if e := configurationReply(t, b); e.Body != "unsupported: status" {
@@ -139,7 +143,7 @@ func TestRunnerNoAsksAndStatusPrecedence(t *testing.T) {
 	if state := r.observedStatus(probe); !strings.HasPrefix(state, "starting:") {
 		t.Fatal(state)
 	}
-	s.in.Agent.Asks = ""
+	s.in.Agent.Asks = []string{"status"}
 	r.runOne(s, protocol.Envelope{ID: "forward-status", From: "owner@h", To: s.name, Ask: "status", Body: "discard"})
 	if e := configurationReply(t, b); e.Body != "script:status:" {
 		t.Fatal(e.Body)

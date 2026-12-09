@@ -123,6 +123,7 @@ func TestImageHelpAndAsk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.Asks = []string{"image"}
 	want, _ := LoadImage(dir, "art/agent.webp")
 	raw, err := m.Answer(dir, "help-json", nil, true)
 	if err != nil {
@@ -136,7 +137,7 @@ func TestImageHelpAndAsk(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Image != "art/agent.webp" || got.ImageSHA256 != want.SHA256 || strings.Join(got.Asks, ",") != "help,help-config,help-secret,help-json,image" {
+	if got.Image != "art/agent.webp" || got.ImageSHA256 != want.SHA256 || strings.Join(got.Asks, ",") != "help,image" {
 		t.Fatalf("help-json image fields: %+v", got)
 	}
 	for _, native := range []string{"", "native"} {

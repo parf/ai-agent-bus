@@ -4,7 +4,7 @@
   "released": "2026-11-24",
   "command": "./fetch.sh --quiet",
   "form": "args",
-  "asks": "none",
+  "asks": ["help-config", "help-secret", "help-json", "image"],
   "help": "native",
   "serves": "runner",
   "processes": "0..3",

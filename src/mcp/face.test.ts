@@ -249,8 +249,9 @@ test("session asks are answered by the face without entering the model push chan
   for(let i=0;i<asks.length;i++) expect(replies[i].re).toBe(`ask-${i}`);
   expect(replies[0]).toMatchObject({to:"#peer@test",topic:"description",tag:"q0"});
   expect(replies[0].body).toContain("AI CLI session; talk to it in plain text");
+  expect(replies[0].body).toContain("\nAsks: help-config, help-secret, help-json, mcp, image");
   const data=JSON.parse(replies[1].body);
-  expect(data).toMatchObject({description:expect.stringContaining("Review the bus"),runtime:"claude",cwd:"/work/review",tags:["claude","ai-cli","review"],methods:{},config:{},secrets:[]});
+  expect(data).toMatchObject({description:expect.stringContaining("Review the bus"),runtime:"claude",cwd:"/work/review",tags:["claude","ai-cli","review"],methods:{},config:{},secrets:[],asks:["help","help-config","help-secret","help-json","mcp","image"]});
   expect(replies[1]).toMatchObject({to:"#viewer@test",topic:"web",tag:"metadata"});
   expect(replies[2].body).toBe("none");expect(replies[3].body).toBe("none");
   expect(JSON.parse(replies[4].body)).toEqual({tools:[]});

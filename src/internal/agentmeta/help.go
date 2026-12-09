@@ -136,16 +136,17 @@ func (m Manifest) Answer(dir, ask string, roles []string, jsonForm bool, target 
 				methods[name] = method
 			}
 		}
-		d := helpData{Description: m.Description, License: m.License, Version: m.Version, Released: m.Released, Author: m.Author, Homepage: m.Homepage, Docs: m.Docs, Methods: methods, Asks: []string{"help", "help-config", "help-secret", "help-json"}}
+		d := helpData{Description: m.Description, License: m.License, Version: m.Version, Released: m.Released, Author: m.Author, Homepage: m.Homepage, Docs: m.Docs, Methods: methods, Asks: append([]string{"help"}, m.Asks...)}
 		if m.Image != "" {
 			img, err := LoadImage(dir, m.Image)
 			if err != nil {
 				return "", err
 			}
-			d.Image, d.ImageSHA256, d.Asks = m.Image, img.SHA256, append(d.Asks, "image")
+			d.Image, d.ImageSHA256 = m.Image, img.SHA256
 		}
 		data = d
 		b.WriteString(m.Description + "\n")
+		b.WriteString(AsksLine(m.Asks))
 		shared := map[string]Argument{}
 		examples := []string{}
 		for _, name := range methods.names() {
@@ -235,7 +236,15 @@ func (m Manifest) Answer(dir, ask string, roles []string, jsonForm bool, target 
 		if m.Docs != "" {
 			b.WriteString("Docs: " + m.Docs + "\n")
 		}
-		b.WriteString("More: agent-bus help " + name + " config | secret | json\n")
+		var more []string
+		for _, ask := range []string{"help-config", "help-secret", "help-json"} {
+			if m.AnswersAsk(ask) {
+				more = append(more, strings.TrimPrefix(ask, "help-"))
+			}
+		}
+		if len(more) > 0 {
+			b.WriteString("More: agent-bus help " + name + " " + strings.Join(more, " | ") + "\n")
+		}
 	case "help-config":
 		config := map[string]Config{}
 		for name, c := range m.Config {

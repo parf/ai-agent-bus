@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import manifest from "./agent.json";
 import { fileURLToPath } from "node:url";
-import { helpAnswer, helpData, imageHandler, methodVisible, visibleMethods, type HelpAsk, type Manifest } from "../shared/metadata.ts";
+import { helpAnswer, imageHandler, methodVisible, visibleMethods, type HelpAsk, type Manifest } from "../shared/metadata.ts";
 import { maxLimit } from "./parse.ts";
 const envDist = readFileSync(new URL("./env.dist", import.meta.url), "utf8");
 // The package folder: beside the bundle, as env.dist is.
@@ -16,12 +16,8 @@ export function mayUseMethod(name: string, staff: boolean): boolean {
 
 export function describe(name: string, staff: boolean, ask: HelpAsk = "help", json = false): string {
   const roles = rolesFor(staff);
-  if ((ask === "help" && json) || ask === "help-json") {
-    const data = helpData(manifest, ask, envDist, roles, dir);
-    return JSON.stringify({ ...data, asks: [...data.asks!, "mcp"] });
-  }
   const answer = helpAnswer(manifest, ask, envDist, roles, json, name, dir);
-  return ask === "help" ? answer + `\nList MCP tools with agent-bus call ${name ? `'${name}'` : "<agent>"} --mcp` : answer;
+  return ask === "help" && !json ? answer + `\nList MCP tools with agent-bus call ${name ? `'${name}'` : "<agent>"} --mcp` : answer;
 }
 
 export function describeMCP(staff: boolean): string {

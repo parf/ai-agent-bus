@@ -1,4 +1,5 @@
 {
+  "asks": ["help-config", "help-secret", "help-json", "image", "mcp", "status"],
   "description": "Bring your AI into your Discord servers. Post updates, catch up on messages and route human replies to the right session. Start with whoami, then configure a default channel.",
   "version": "1.0.7",
   "released": "2026-12-09",

@@ -61,7 +61,7 @@ def serve():
 
         def handle(message):
             if message.ask == "help":
-                return HELP
+                return HELP + "\nAsks: status"
             if message.ask == "status":
                 fmt, _ = settings()
                 return f"reports: {read('reports', 'int') or 0}; format: {fmt}"

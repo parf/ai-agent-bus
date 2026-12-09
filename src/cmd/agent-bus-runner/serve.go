@@ -929,11 +929,12 @@ func (r *runner) runOne(s *served, e protocol.Envelope) {
 	defer s.busy.Add(-1)
 
 	launch := r.launchSettings(s)
-	handlers := agentmeta.Manifest(launch.agent).AskHandlers(s.dir, e.Roles, s.name)
-	if state := r.observedStatus(s); state != "" {
+	manifest := agentmeta.Manifest(launch.agent)
+	handlers := manifest.AskHandlers(s.dir, e.Roles, s.name)
+	if state := r.observedStatus(s); state != "" && manifest.AnswersAsk(protocol.AskStatus) {
 		handlers[protocol.AskStatus] = func() (string, error) { return state, nil }
 	}
-	if e.Ask != "" && (handlers[e.Ask] != nil || launch.agent.Asks == "none") {
+	if e.Ask != "" && (handlers[e.Ask] != nil || !manifest.AnswersAsk(e.Ask)) {
 		body, _, err := agentmeta.DispatchAsk(e.Ask, handlers)
 		if err != nil {
 			body = "error: " + err.Error()

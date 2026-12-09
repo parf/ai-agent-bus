@@ -24,7 +24,7 @@ test("manifest help matches the parser and every handler", () => {
   }
   const generated = JSON.parse(describe(true, "help", true));
   expect(Object.keys(generated.methods).sort()).toEqual(methods);
-  expect(generated.asks).toEqual(["help", "help-config", "help-secret", "help-json", "image"]);
+  expect(generated.asks).toEqual(["help", "help-config", "help-secret", "help-json", "image", "mcp"]);
   expect(generated.version).toBe(manifest.version);
   expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(manifest.license).toBe("LicenseRef-PolyForm-Strict-1.0.0");
@@ -61,7 +61,7 @@ test("machine help reports only hidden counts and needed roles, with supported b
 });
 
 test("a manifest that declares no version shows none, in text and in JSON", () => {
-  const bare = { description: "No version", license: "LicenseRef-PolyForm-Strict-1.0.0", methods: {} } as Manifest;
+  const bare = { description: "No version", license: "LicenseRef-PolyForm-Strict-1.0.0", methods: {}, asks: ["help-json"] } as Manifest;
   expect(helpData(bare, "help-json", "", []).version).toBeUndefined();
   expect(JSON.parse(helpAnswer(bare, "help-json", "", [])).version).toBeUndefined();
   const text = helpAnswer(bare, "help", "", []);

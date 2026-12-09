@@ -24,7 +24,7 @@ test("manifest help matches the parser and every handler", () => {
   }
   const generated = JSON.parse(describe("#fixture@t", true, "help", true));
   expect(Object.keys(generated.methods).sort()).toEqual(methods);
-  expect(generated.asks).toEqual(["help", "help-config", "help-secret", "help-json", "image", "mcp"]);
+  expect(generated.asks).toEqual(["help", "help-config", "help-secret", "help-json", "image", "mcp", "status"]);
   expect(generated.version).toBe(manifest.version);
   expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(manifest.license).toBe("LicenseRef-PolyForm-Strict-1.0.0");
@@ -123,7 +123,7 @@ test("required markers and default flags never reveal values", () => {
 });
 
 test("help prints the docs link only when the manifest has one", () => {
-  const fixture: Manifest = { description: "Fixture", homepage: "https://example.test/", docs: "https://example.test/docs/agents/f.md", methods: { read: { help: "Read" } } };
+  const fixture: Manifest = { description: "Fixture", homepage: "https://example.test/", docs: "https://example.test/docs/agents/f.md", methods: { read: { help: "Read" } }, asks: ["help-json"] };
   const text = helpAnswer(fixture, "help", "", [], false, "#f@t");
   expect(text).toContain("example.test/\nDocs: https://example.test/docs/agents/f.md\nMore: agent-bus help '#f@t'");
   expect((helpData(fixture, "help-json", "") as { docs?: string }).docs).toBe("https://example.test/docs/agents/f.md");
@@ -132,7 +132,7 @@ test("help prints the docs link only when the manifest has one", () => {
 });
 
 test("the shared help prints an agent's own release day in its JSON and footer, and nothing when it declares none", () => {
-  const base: Manifest = { description: "fixture", methods: {} };
+  const base: Manifest = { description: "fixture", methods: {}, asks: ["help-json"] };
   const footer = (m: Manifest) => helpAnswer(m, "help", "", [], false, "#v@t").split("\n").at(-2)!;
   const json = (m: Manifest) => JSON.parse(helpAnswer(m, "help", "", [], true, "#v@t"));
   const both = { ...base, version: "1.2.3", released: "2026-11-07", license: "MIT" };

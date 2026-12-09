@@ -85,7 +85,6 @@ func (s *Server) daemonAnswer(e protocol.Envelope) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// TODO(RT23/Q191): add the settled capabilities line to human help.
 	methods := map[string]any{
 		"help":    map[string]string{"help": "List the methods you may call"},
 		"status":  map[string]any{"help": "Read daemon counts and uptime; --json gives the daemon's /status result", "args": []any{jsonOption}},
@@ -98,7 +97,7 @@ func (s *Server) daemonAnswer(e protocol.Envelope) (string, error) {
 	if e.Ask != "" {
 		body, _, err := agentmeta.DispatchAsk(e.Ask, map[string]agentmeta.AskHandler{
 			"help-json": func() (string, error) {
-				data, err := json.Marshal(map[string]any{"description": display.BusDescription, "version": version.String, "license": display.License, "author": display.Author, "homepage": display.Homepage, "docs": display.BusDocs, "methods": methods, "config": busConfigDeclared(), "secrets": []any{}, "asks": []string{"help", "help-json", "help-config", "help-secret", "image", "mcp", "status"}, "body_formats": []string{"text"}, "image": "bus.webp", "image_sha256": busPicture.SHA256})
+				data, err := json.Marshal(map[string]any{"description": display.BusDescription, "version": version.String, "license": display.License, "author": display.Author, "homepage": display.Homepage, "docs": display.BusDocs, "methods": methods, "config": busConfigDeclared(), "secrets": []any{}, "asks": append([]string{"help"}, daemonExtraAsks...), "body_formats": []string{"text"}, "image": "bus.webp", "image_sha256": busPicture.SHA256})
 				return string(data), err
 			},
 			"help": func() (string, error) {
@@ -134,7 +133,7 @@ func (s *Server) daemonAnswer(e protocol.Envelope) (string, error) {
 		}
 		switch args[0] {
 		case "help":
-			return s.eventHelp(e.From) + "help — list methods\nstatus [--json] — daemon counts and uptime\nversion [--json] — daemon version and build\nls [name] [--kind kind] [--tag tag] [--all] [--json] — caller-visible records\n\nLicense: " + display.License + "\nAuthor: " + display.Author + "\nHomepage: " + display.Homepage + "\nDocs: " + display.BusDocs, nil
+			return agentmeta.AsksLine(daemonExtraAsks) + s.eventHelp(e.From) + "help — list methods\nstatus [--json] — daemon counts and uptime\nversion [--json] — daemon version and build\nls [name] [--kind kind] [--tag tag] [--all] [--json] — caller-visible records\n\nLicense: " + display.License + "\nAuthor: " + display.Author + "\nHomepage: " + display.Homepage + "\nDocs: " + display.BusDocs, nil
 		case "status":
 			st := s.bus.StatusFor(caller.String())
 			return fmt.Sprintf("ok: %d records, %d readers, up %s", st.Records, st.Waiting, st.Up), nil
@@ -147,6 +146,8 @@ func (s *Server) daemonAnswer(e protocol.Envelope) (string, error) {
 		return "", fmt.Errorf("unknown method; ask help")
 	}
 }
+
+var daemonExtraAsks = []string{"help-json", "help-config", "help-secret", "image", "mcp", "status"}
 
 // busConfigDeclared is the bus setup's keys as any agent declares its
 // Configuration, so the ordinary edit page renders them.

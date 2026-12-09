@@ -1,4 +1,5 @@
 {
+  "asks": ["help-config", "help-secret", "help-json", "image", "mcp", "status"],
   "description": "Review operational events without searching unrelated output. Keep named notice, warning and alert logs, and forward matching new entries. Start with list or read; each severity has its own bounded history.",
   "version": "1.0.6",
   "released": "2026-12-09",

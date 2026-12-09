@@ -1,4 +1,5 @@
 {
+  "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Find service failures and control the services this instance permits. Inspect status and logs, then start, stop or reload a selected unit. Start with failed or status; changes stay within the configured scope and require the appropriate role.",
   "version": "1.0.4",
   "released": "2026-12-07",

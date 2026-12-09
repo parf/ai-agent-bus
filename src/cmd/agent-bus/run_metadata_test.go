@@ -39,7 +39,7 @@ func TestRunAnswersPackageAsksWithoutScript(t *testing.T) {
 	defer server.Close()
 	transport = func() (*http.Client, string) { return server.Client(), server.URL }
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "agent.json"), []byte(`{"description":"Manifest fixture","methods":{"read":{"help":"Read facts"}}}`), 0600)
+	os.WriteFile(filepath.Join(dir, "agent.json"), []byte(`{"description":"Manifest fixture","asks":["help-config","help-secret","help-json","mcp"],"methods":{"read":{"help":"Read facts"}}}`), 0600)
 	os.WriteFile(filepath.Join(dir, "env.dist"), []byte("# Token purpose\nTOKEN=sentinel-no-output\n"), 0600)
 	ag, err := describe([]string{"#fixture@h", "--algo", "args", "--package-dir", dir, "printf script-was-run"})
 	if err != nil {
@@ -121,7 +121,7 @@ func TestRunForwardsNativeHelpAsks(t *testing.T) {
 	defer server.Close()
 	transport = func() (*http.Client, string) { return server.Client(), server.URL }
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "agent.json"), []byte(`{"description":"native fixture","help":"native"}`), 0600)
+	os.WriteFile(filepath.Join(dir, "agent.json"), []byte(`{"description":"native fixture","help":"native","asks":["help-config","help-secret","help-json","mcp"]}`), 0600)
 	ag, err := describe([]string{"#fixture@h", "--algo", "args", "--package-dir", dir, `printf 'native:%s:%s' "$AGENT_BUS_ASK" "$AGENT_BUS_CONFIG"; :`})
 	if err != nil {
 		t.Fatal(err)
@@ -146,10 +146,7 @@ func TestRunForwardsNativeHelpAsks(t *testing.T) {
 	for _, policy := range []string{"flag", "package", "unpackaged"} {
 		ag.metadata = metadata
 		ag.NoAsks = policy != "package"
-		ag.metadata.Asks = ""
-		if policy == "package" {
-			ag.metadata.Asks = "none"
-		}
+		ag.metadata.Asks = nil
 		ag.metadata.Help = ""
 		if policy == "unpackaged" {
 			ag.metadata = nil
@@ -157,7 +154,7 @@ func TestRunForwardsNativeHelpAsks(t *testing.T) {
 		for _, ask := range []string{"help", "help-config", "help-secret", "help-json", "mcp", "status", "unknown"} {
 			handle(ag, protocol.Envelope{From: "caller@h", Ask: ask})
 			e := <-posts
-			if ask == "status" || ask == "unknown" || policy == "unpackaged" && ask != "mcp" {
+			if policy == "unpackaged" && ask != "mcp" || policy != "unpackaged" && ask != "help" {
 				if e.Body != "unsupported: "+ask {
 					t.Fatal(e.Body)
 				}
@@ -169,7 +166,7 @@ func TestRunForwardsNativeHelpAsks(t *testing.T) {
 	}
 	ag.NoAsks = false
 	ag.metadata = metadata
-	ag.metadata.Asks = ""
+	ag.metadata.Asks = []string{"status"}
 	handle(ag, protocol.Envelope{From: "caller@h", Ask: "status", Body: "discard"})
 	if e := <-posts; e.Body != "native:status:" {
 		t.Fatal(e.Body)

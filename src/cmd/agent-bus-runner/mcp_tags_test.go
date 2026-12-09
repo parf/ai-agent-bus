@@ -30,7 +30,7 @@ func TestRunnerPublishesOnlyValidMCPToolLists(t *testing.T) {
 	}
 	manifest := filepath.Join(filepath.Dir(script), "agent.json")
 	if err := os.WriteFile(manifest, mustJSON(map[string]any{
-		"description": "MCP fixture", "command": "/bin/sh " + script, "help": "native", "tags": []string{"mcp"},
+		"description": "MCP fixture", "command": "/bin/sh " + script, "help": "native", "asks": []string{"mcp"}, "tags": []string{"mcp"},
 	}), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestRunnerClearsMCPTagWhenAPackageStopsOfferingTools(t *testing.T) {
 					t.Fatal(err)
 				}
 				manifest := filepath.Join(filepath.Dir(script), "agent.json")
-				fields := map[string]any{"description": "MCP fixture", "command": "/bin/sh " + script, "help": "native"}
+				fields := map[string]any{"description": "MCP fixture", "command": "/bin/sh " + script, "help": "native", "asks": []string{"mcp"}}
 				if err := os.WriteFile(manifest, mustJSON(fields), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -90,7 +90,7 @@ func TestRunnerClearsMCPTagWhenAPackageStopsOfferingTools(t *testing.T) {
 				if change == "drop native help" {
 					delete(fields, "help")
 				} else {
-					fields["asks"] = "none"
+					fields["asks"] = []string{}
 				}
 				if err := os.WriteFile(manifest, mustJSON(fields), 0600); err != nil {
 					t.Fatal(err)
@@ -123,7 +123,7 @@ func TestRunnerDiscoversMCPOnAKeptAgent(t *testing.T) {
 	name := "#fixture@h"
 	as := r.served[name].bus
 	if err := os.WriteFile(filepath.Join(filepath.Dir(script), "agent.json"), mustJSON(map[string]any{
-		"description": "Kept MCP fixture", "command": "/bin/sh " + script, "help": "native", "serves": "itself",
+		"description": "Kept MCP fixture", "command": "/bin/sh " + script, "help": "native", "asks": []string{"mcp"}, "serves": "itself",
 	}), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +323,7 @@ func mcpRefreshFixture(t *testing.T, handler http.HandlerFunc) (*runner, *served
 	t.Cleanup(server.Close)
 	s := &served{name: "#agent@h", bus: &client{http: server.Client(), base: server.URL}}
 	s.in.Agent.Help = "native"
+	s.in.Agent.Asks = []string{"mcp"}
 	return &runner{say: io.Discard, served: map[string]*served{s.name: s}}, s
 }
 
@@ -334,7 +335,7 @@ func TestSlowMCPProbeDoesNotDelayStartOrReload(t *testing.T) {
 	r.stop(name, r.served[name], "start the native help fixture")
 	r.mu.Unlock()
 	if err := os.WriteFile(filepath.Join(filepath.Dir(script), "agent.json"), mustJSON(map[string]any{
-		"description": "Slow MCP fixture", "command": "/bin/sh " + script, "help": "native", "serves": "itself",
+		"description": "Slow MCP fixture", "command": "/bin/sh " + script, "help": "native", "asks": []string{"mcp"}, "serves": "itself",
 	}), 0600); err != nil {
 		t.Fatal(err)
 	}

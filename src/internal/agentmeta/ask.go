@@ -1,5 +1,15 @@
 package agentmeta
 
+import "strings"
+
+// AsksLine declares extra asks in plain help, one comma-separated line.
+func AsksLine(extras []string) string {
+	if len(extras) == 0 {
+		return ""
+	}
+	return "Asks: " + strings.Join(extras, ", ") + "\n"
+}
+
 // AskHandler answers only self-description requests, never ordinary work.
 type AskHandler func() (string, error)
 
@@ -20,7 +30,7 @@ func (m Manifest) AskHandlers(dir string, roles []string, target string) map[str
 	handlers := map[string]AskHandler{}
 	// The image is a package file like agent.json, so the runner answers for it
 	// even when the package shapes its own help.
-	if m.Image != "" {
+	if m.Image != "" && m.AnswersAsk("image") {
 		handlers["image"] = func() (string, error) {
 			img, err := LoadImage(dir, m.Image)
 			if err != nil {
@@ -32,9 +42,13 @@ func (m Manifest) AskHandlers(dir string, roles []string, target string) map[str
 	if m.Help == "native" {
 		return handlers
 	}
-	handlers["mcp"] = func() (string, error) { return `{"tools":[]}`, nil }
+	if m.AnswersAsk("mcp") {
+		handlers["mcp"] = func() (string, error) { return `{"tools":[]}`, nil }
+	}
 	for _, ask := range []string{"help", "help-config", "help-secret", "help-json"} {
-		handlers[ask] = func() (string, error) { return m.Answer(dir, ask, roles, false, target) }
+		if m.AnswersAsk(ask) {
+			handlers[ask] = func() (string, error) { return m.Answer(dir, ask, roles, false, target) }
+		}
 	}
 	return handlers
 }

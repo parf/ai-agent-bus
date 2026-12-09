@@ -1,4 +1,5 @@
 {
+  "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Understand a shared checkout before updating or deploying it. Inspect changes and history, then synchronize or publish within configured access. Start with list and status; changes use this server's Git identity and each repository's access limit.",
   "version": "1.0.3",
   "released": "2026-12-03",

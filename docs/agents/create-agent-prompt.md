@@ -67,8 +67,7 @@ roles, destructive marks and real examples. Configuration keys need help/example
 Use the shared manifest helper for help, never duplicated prose. Declare a body
 `help` method only if its advertised text or JSON grammar implements it. Test that
 body separately from the help ask. The runner normally intercepts packaged help asks;
-self-serving agents dispatch every ask through their language helper before body parsing or normal work. Unknown asks answer `unsupported: <ask>` as ordinary text. A script receives unhandled asks in `AGENT_BUS_ASK` with an empty body; declare `"asks":"none"` (or `run --no-asks`) if it knows nothing of asks. Runtime-dependent scope uses native help, with the same available methods in text
-and machine help.
+self-serving agents dispatch every ask through their language helper before body parsing or normal work. Unknown asks answer `unsupported: <ask>` as ordinary text. Declare extras in the `asks` array and omit it for help only. A script receives declared asks the runner cannot answer in `AGENT_BUS_ASK` with an empty body. Without a manifest, list extras on one `Asks:` line in plain help. Runtime-dependent scope uses native help with the same available methods in text and machine help.
 
 ### Complete minimal manifest
 

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const fixture = `{"description":"Fixture agent","license":"MIT","version":"1.2.3","released":"2026-11-07","methods":{"read":{"help":"Read facts","args":[{"name":"format","help":"Output form","type":["text","json"],"optional":true}],"returns":"facts"},"destroy":{"help":"Remove it","role":"admin","destructive":true}},"config":{"format":{"help":"Output format","type":["text","json"],"example":"other"}}}`
+const fixture = `{"description":"Fixture agent","asks":["help-config","help-secret","help-json"],"license":"MIT","version":"1.2.3","released":"2026-11-07","methods":{"read":{"help":"Read facts","args":[{"name":"format","help":"Output form","type":["text","json"],"optional":true}],"returns":"facts"},"destroy":{"help":"Remove it","role":"admin","destructive":true}},"config":{"format":{"help":"Output format","type":["text","json"],"example":"other"}}}`
 
 func TestStrictMetadataAndGeneratedHelp(t *testing.T) {
 	m, err := Decode([]byte(fixture))
@@ -135,7 +135,7 @@ func TestMachineHelpIncludesWholeDescriptionWithoutValues(t *testing.T) {
 }
 
 func TestReadableHelpPreservesOrderAndSeparatesTextFromJSON(t *testing.T) {
-	raw := `{"description":"Route conversations","version":"1.2.3","released":"2026-11-07","license":"LicenseRef-PolyForm-Strict-1.0.0","author":"Full author","homepage":"https://example.test/repo","docs":"https://example.test/docs/agents/chat.md","arguments":{"channel":{"help":"Channel name","type":"string"}},"methods":{"post":{"help":"Post a message","args":[{"name":"channel"},{"name":"thread","help":"Thread ID","json_only":true},{"name":"text","help":"Message","rest":true}],"example":"agent-bus call '#chat@t' 'post #general Hello'"},"add":{"text":"sub add <channel> <target>","help":"Forward messages","args":[{"name":"channel"},{"name":"target","help":"Destination"}],"destructive":true},"help":{"help":"Help"}}}`
+	raw := `{"description":"Route conversations","asks":["help-config","help-secret","help-json"],"version":"1.2.3","released":"2026-11-07","license":"LicenseRef-PolyForm-Strict-1.0.0","author":"Full author","homepage":"https://example.test/repo","docs":"https://example.test/docs/agents/chat.md","arguments":{"channel":{"help":"Channel name","type":"string"}},"methods":{"post":{"help":"Post a message","args":[{"name":"channel"},{"name":"thread","help":"Thread ID","json_only":true},{"name":"text","help":"Message","rest":true}],"example":"agent-bus call '#chat@t' 'post #general Hello'"},"add":{"text":"sub add <channel> <target>","help":"Forward messages","args":[{"name":"channel"},{"name":"target","help":"Destination"}],"destructive":true},"help":{"help":"Help"}}}`
 	m, err := Decode([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestReadableHelpPreservesOrderAndSeparatesTextFromJSON(t *testing.T) {
 			t.Fatalf("missing %q: %s", want, body)
 		}
 	}
-	for _, absent := range []string{"<thread>", "help:", "Author:", "License:", "Asks:", "sub.add"} {
+	for _, absent := range []string{"<thread>", "help:", "Author:", "License:", "sub.add"} {
 		if strings.Contains(body, absent) {
 			t.Fatalf("text contains %q: %s", absent, body)
 		}
@@ -242,7 +242,7 @@ func TestDocsLinkIsOptionalAndOnlyTheDocsKeyIsNew(t *testing.T) {
 	if err != nil || !strings.Contains(data, `"docs":"https://example.test/docs/agents/f.md"`) {
 		t.Fatalf("help-json lacks docs: %v %s", err, data)
 	}
-	m, err = Decode([]byte(`{"description":"Fixture"}`))
+	m, err = Decode([]byte(`{"description":"Fixture","asks":["help-json"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

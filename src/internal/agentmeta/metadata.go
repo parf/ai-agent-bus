@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,10 +119,21 @@ type Needs struct {
 	Desktop bool `json:"desktop,omitempty"`
 }
 
+type AskList []string
+
+func (a *AskList) UnmarshalJSON(raw []byte) error {
+	var names []string
+	if err := json.Unmarshal(raw, &names); err != nil || names == nil {
+		return fmt.Errorf("agent.json: asks must be an array of extra ask names; omit it for help only")
+	}
+	*a = names
+	return nil
+}
+
 // Manifest includes the existing runner fields so both consumers reject the
 // same misspelled fields, including those nested in method and config entries.
 type Manifest struct {
-	Asks        string              `json:"asks,omitempty"`
+	Asks        AskList             `json:"asks,omitempty"`
 	Help        string              `json:"help,omitempty"`
 	BodyFormats []string            `json:"body_formats,omitempty"`
 	Description string              `json:"description"`
@@ -196,8 +208,17 @@ func (m Manifest) Check() error {
 	default:
 		return fmt.Errorf("agent.json: unsupported form %q; use args, json or jsonl", m.Form)
 	}
-	if m.Asks != "" && m.Asks != "none" {
-		return fmt.Errorf("agent.json: asks must be none when set")
+	seenAsks := map[string]bool{}
+	for _, ask := range m.Asks {
+		switch ask {
+		case protocol.AskHelpConfig, protocol.AskHelpSecret, protocol.AskHelpJSON, protocol.AskImage, protocol.AskStatus, protocol.AskMCP:
+		default:
+			return fmt.Errorf("agent.json: invalid extra ask %q", ask)
+		}
+		if seenAsks[ask] {
+			return fmt.Errorf("agent.json: duplicate ask %q", ask)
+		}
+		seenAsks[ask] = true
 	}
 	if m.Help != "" && m.Help != "native" {
 		return fmt.Errorf("agent.json: help must be native when set")
@@ -276,4 +297,9 @@ func (m Manifest) Check() error {
 		}
 	}
 	return nil
+}
+
+// AnswersAsk includes the implicit help ask and the package's declared extras.
+func (m Manifest) AnswersAsk(ask string) bool {
+	return ask == protocol.AskHelp || slices.Contains(m.Asks, ask)
 }

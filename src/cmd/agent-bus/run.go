@@ -549,10 +549,10 @@ func handle(ag agent, e protocol.Envelope) {
 	} else {
 		handlers[protocol.AskMCP] = func() (string, error) { return `{"tools":[]}`, nil }
 	}
-	if state := scriptStatus(ag.stop); state != "" {
+	if state := scriptStatus(ag.stop); state != "" && (ag.metadata == nil || ag.metadata.AnswersAsk(protocol.AskStatus)) {
 		handlers[protocol.AskStatus] = func() (string, error) { return state, nil }
 	}
-	if e.Ask != "" && (handlers[e.Ask] != nil || ag.NoAsks || ag.metadata != nil && ag.metadata.Asks == "none") {
+	if e.Ask != "" && (handlers[e.Ask] != nil || ag.NoAsks || ag.metadata != nil && !ag.metadata.AnswersAsk(e.Ask)) {
 		body, _, err := agentmeta.DispatchAsk(e.Ask, handlers)
 		if err != nil {
 			body = "error: " + err.Error()

@@ -59,9 +59,8 @@ func TestReaderlessEntryAnswersAsksAndLeavesOrdinaryMessagesQueued(t *testing.T)
 	}
 }
 
-// A package whose manifest cannot be read answers status only; every other ask
-// is unsupported, and the script is never run.
-func TestReaderlessEntryWithABadManifestAnswersStatusOnly(t *testing.T) {
+// A package whose manifest cannot be read has no declared capabilities.
+func TestReaderlessEntryWithABadManifestRefusesAsks(t *testing.T) {
 	r, b, script := configurationFixture(t, "itself", "exit 0\n")
 	marker := filepath.Join(filepath.Dir(script), "ran")
 	if err := os.WriteFile(script, []byte("touch "+marker+"\n"), 0600); err != nil {
@@ -78,7 +77,7 @@ func TestReaderlessEntryWithABadManifestAnswersStatusOnly(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if got := askAnswer(t, b, protocol.AskStatus); !strings.HasPrefix(got, "failed: ") {
+	if got := askAnswer(t, b, protocol.AskStatus); got != "unsupported: status" {
 		t.Fatalf("status: %q", got)
 	}
 	if got := askAnswer(t, b, protocol.AskHelp); got != "unsupported: help" {

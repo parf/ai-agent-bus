@@ -26,7 +26,7 @@ type mcpProbe struct {
 // r.mu when called. Reading the answer and publishing the tag run off the lock.
 func (r *runner) refreshMCP(parent context.Context, s *served, wait time.Duration) {
 	previous := r.mcpProbes[s.name]
-	native := s.in.Agent.Help == "native" && s.in.Agent.Asks != "none"
+	native := s.in.Agent.Help == "native" && len(s.in.Agent.Asks) > 0
 	if previous != nil {
 		previous.cancel()
 	}

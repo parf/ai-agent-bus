@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/agentmeta"
 	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -44,6 +45,16 @@ var runnerVerbs = []runnerVerb{
 	{name: "mcp", ask: func(*runner, protocol.Envelope) string { return `{"tools":[]}` }},
 }
 
+func runnerAsksLine() string {
+	var extras []string
+	for _, verb := range runnerVerbs {
+		if verb.ask != nil && verb.name != protocol.AskHelp {
+			extras = append(extras, verb.name)
+		}
+	}
+	return agentmeta.AsksLine(extras)
+}
+
 func findRunnerVerb(name string) runnerVerb {
 	for _, verb := range runnerVerbs {
 		if verb.name == name {
@@ -80,7 +91,11 @@ func (r *runner) handle(e protocol.Envelope) {
 			r.answer(e, "unsupported: "+e.Ask)
 			return
 		}
-		r.answer(e, verb.ask(r, e))
+		body := verb.ask(r, e)
+		if e.Ask == protocol.AskHelp {
+			body = runnerAsksLine() + "\n" + body
+		}
+		r.answer(e, body)
 		return
 	}
 	body := strings.TrimSpace(e.Body)

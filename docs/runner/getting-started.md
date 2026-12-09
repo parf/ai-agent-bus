@@ -57,13 +57,13 @@ Install the code as root into the shared folder that every runner reads:
 sudo mkdir -p "$AGENTS/hello-guide"
 printf '#!/bin/sh\nprintf "hello, %%s\\n" "$1"\n' | sudo tee "$AGENTS/hello-guide/hello.sh" >/dev/null
 sudo chmod 755 "$AGENTS/hello-guide/hello.sh"
-printf '{"command":"./hello.sh","form":"args","asks":"none","description":"Greets the caller"}\n' | sudo tee "$AGENTS/hello-guide/agent.json" >/dev/null
+printf '{"command":"./hello.sh","form":"args","description":"Greets the caller"}\n' | sudo tee "$AGENTS/hello-guide/agent.json" >/dev/null
 ```
 
 - 📥 The script gets the message as one argument and prints the answer.
 - 🏷️ The folder name supplies the default agent name. Other runners using this shared directory also discover the package; disable it in their inventories if only your runner should serve it.
 - 📝 Every package needs a `description`; callers see it.
-- 🙋 `"asks":"none"` says the script knows nothing of questions about itself: the runner answers `help` from the description and replies `unsupported: <ask>` to the rest, without starting it.
+- 🙋 With `asks` omitted, the runner answers `help` from the description and replies `unsupported: <ask>` to other asks without starting the script.
 
 ## Load it and grant access
 

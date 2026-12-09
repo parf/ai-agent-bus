@@ -215,7 +215,7 @@ cp -R "$ROOT/src/clients/python/agent_bus" "$RHA/time-process/agent_bus"        
 for p in probe probenet probefree; do
   mkdir -p "$RHA/$p"; cp "$here/probes/probe.sh" "$RHA/$p/"
   net=""; [ "$p" = probenet ] && net=',"needs":{"network":["127.0.0.1"]}'
-  echo "{\"command\":\"./probe.sh\",\"form\":\"args\",\"asks\":\"none\",\"description\":\"Show what the sandbox allows\"$net}" >"$RHA/$p/agent.json"
+  echo "{\"command\":\"./probe.sh\",\"form\":\"args\",\"description\":\"Show what the sandbox allows\"$net}" >"$RHA/$p/agent.json"
 done
 echo '{"time-simple":{"enabled":true},"time-advanced":{"enabled":true},"time-process":{"enabled":true,"limits":{"cpu":"50%","memory":"256M","processes":64}},"probe":{"enabled":true,"limits":{"cpu":"50%"}},"probenet":{"enabled":true},"probefree":{"enabled":true}}' >"$GB_DIR/rh/runner/agents.json"
 runner_up || { bad "the private runner is serving"; finish; }

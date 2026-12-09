@@ -72,7 +72,7 @@ func configurationFixtureTokens(t *testing.T, serves, body string, output io.Wri
 	if err := os.WriteFile(script, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "agent.json"), mustJSON(map[string]any{"description": "Test agent", "command": "/bin/sh " + script, "serves": serves, "processes": 1, "deadline": "100ms"}), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), mustJSON(map[string]any{"description": "Test agent", "command": "/bin/sh " + script, "asks": []string{"status", "mcp"}, "serves": serves, "processes": 1, "deadline": "100ms"}), 0600); err != nil {
 		t.Fatal(err)
 	}
 	box := "off"

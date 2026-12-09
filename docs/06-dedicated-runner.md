@@ -109,13 +109,12 @@ A forced kill or an error exit leaves the registration in place; remove an idle 
 
 - Without `--package-dir`, asks reach the script as `AGENT_BUS_ASK`: `help`, `help-config`, `help-secret`, `help-json` or `status`, with an empty body.
 - Packaged metadata answers what it can; `help: native` delegates help to the script.
-- Every remaining ask follows the same path.
+- Other asks reach a packaged script only when declared in `agent.json`.
 - An unpackaged script has no MCP tools; the runner answers `mcp` with `{"tools":[]}`.
 - To offer tools, use a package with `help: native`.
 - See [package help](runner/configuration.md#package-help).
 
-Use `--no-asks` (JSON `no_asks: true`), or `"asks":"none"` in the package,
-for an unchanged shell script: metadata still answers, and everything else
+Use `--no-asks` (JSON `no_asks: true`) for an unchanged shell script: metadata still answers, and everything else
 replies `unsupported: <ask>` without starting it. A script that handles asks
 checks them before any ordinary work:
 

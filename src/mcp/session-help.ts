@@ -1,6 +1,6 @@
 // Session metadata belongs to the transport, not to the live model's turn.
 import type { Bus, Envelope, Record_ } from "./bus.ts";
-import { dispatchAsk } from "../agents/shared/asks.ts";
+import { asksLine, dispatchAsk } from "../agents/shared/asks.ts";
 import { version } from "./version.ts";
 import { sessionImages } from "./session-images.ts";
 
@@ -14,9 +14,11 @@ export async function answerSessionAsk(bus: Bus, e: Envelope, env: NodeJS.Proces
     const cwd = env.AGENT_BUS_CWD || process.cwd();
     const purpose = record?.descr ?? env.AGENT_BUS_DESCR ?? "";
     const description = ["AI CLI session; talk to it in plain text", purpose].filter(Boolean).join("\n");
+    const extras = ["help-config", "help-secret", "help-json", "mcp"];
+    if (Object.hasOwn(sessionImages, runtime)) extras.push("image");
     help = e.ask === "help-json"
-      ? JSON.stringify({ description, version, tags, runtime, cwd, body_formats: ["text"], methods: {}, config: {}, secrets: [], asks: ["help", "help-config", "help-secret", "help-json", "mcp"] })
-      : `${description}\nRuntime: ${runtime}\nCWD: ${cwd}\nTags: ${tags.join(", ") || "none"}`;
+      ? JSON.stringify({ description, version, tags, runtime, cwd, body_formats: ["text"], methods: {}, config: {}, secrets: [], asks: ["help", ...extras] })
+      : `${description}\nRuntime: ${runtime}\nCWD: ${cwd}\nTags: ${tags.join(", ") || "none"}\n${asksLine(extras)}`;
   }
   // The runtime's picture (Plans/R1.2/agent-images.md#how-the-web-gets-it); an unknown runtime has none.
   const image: Record<string, () => string> = Object.hasOwn(sessionImages, runtime) ? { image: () => sessionImages[runtime]! } : {};

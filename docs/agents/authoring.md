@@ -33,7 +33,7 @@ kind, "bus", "agent", project and repository (`homepage` links the repository).
 | Put common methods first in the manifest | Generated help follows the author's order |
 | Declare `role` and `destructive`; keep enforcing them in the handler | Callers see permissions and destructive effects before calling |
 | Dispatch every nonempty ask first, through the language metadata helper; unsupported asks reply `unsupported: <ask>`; only an empty ask reaches normal work | An ask must never run an ordinary operation |
-| Set `"asks":"none"` for a script unaware of asks (`agent-bus run --no-asks` without a package) | Metadata answers what it can; other asks never start the script |
+| Declare the extra asks you answer in `agent.json` `asks`. Omit it for help only. Without a manifest, name extras on one `Asks:` line in plain help | Callers discover support before sending optional asks |
 | Set `"help":"native"` and answer all four help asks when help depends on runtime Configuration | Generic metadata cannot apply configured caps or scope |
 | Give each Configuration key `help` and an `example` | Operators need to know what a setting changes |
 | In `env.dist` comments, say what a key is and where to get it; mark required keys with a trailing `# required`; unmarked keys are optional, and either kind may have a default | Secret help explains setup without revealing a value |

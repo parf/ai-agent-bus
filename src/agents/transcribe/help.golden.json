@@ -1,5 +1,5 @@
 {
-  "text": "Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.\ntranscribe <url>: Transcribe one audio or video file. Send an https link Deepgram can fetch, or JSON with url or audio_base64 and optional content_type, model, language and diarize.\n  url (string): https link to the audio; JSON also accepts audio_base64 instead\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/transcribe.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.\nAsks: help-config, help-secret, help-json, mcp\ntranscribe <url>: Transcribe one audio or video file. Send an https link Deepgram can fetch, or JSON with url or audio_base64 and optional content_type, model, language and diarize.\n  url (string): https link to the audio; JSON also accepts audio_base64 instead\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/transcribe.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
     "description": "Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
@@ -25,7 +25,8 @@
       "help",
       "help-config",
       "help-secret",
-      "help-json"
+      "help-json",
+      "mcp"
     ],
     "config": {
       "model": {

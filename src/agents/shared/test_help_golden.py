@@ -49,7 +49,7 @@ class GoldenHelp(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             path = Path(tmp, 'agent.json')
-            manifest = {'description': 'Version fixture', 'license': 'LicenseRef-PolyForm-Strict-1.0.0', 'methods': {}}
+            manifest = {'description': 'Version fixture', 'license': 'LicenseRef-PolyForm-Strict-1.0.0', 'methods': {}, 'asks': ['help-json']}
             for fields in ({}, {'version': ''}, {'version': None}):
                 with self.subTest(fields=fields):
                     path.write_text(json.dumps({**manifest, **fields}))

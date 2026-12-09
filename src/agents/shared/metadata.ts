@@ -3,8 +3,8 @@
 type Field = { help: string; type?: string | string[]; example?: unknown; default?: unknown };
 type Arg = Partial<Field> & { name: string; optional?: boolean; rest?: boolean; json_only?: boolean };
 type Method = Field & { args?: Arg[]; returns?: string; role?: string | string[]; destructive?: boolean; text?: string; example?: string };
-export type Manifest = { body_formats?: string[]; description: string; version?: string; released?: string; image?: string; license?: string; author?: string; homepage?: string; docs?: string; methods?: Record<string, Method>; arguments?: Record<string, Field>; config?: Record<string, Field> };
-import { asks, type HelpAsk } from "./asks.ts";
+export type Manifest = { asks?: string[]; body_formats?: string[]; description: string; version?: string; released?: string; image?: string; license?: string; author?: string; homepage?: string; docs?: string; methods?: Record<string, Method>; arguments?: Record<string, Field>; config?: Record<string, Field> };
+import { asksLine, type HelpAsk } from "./asks.ts";
 import { imageAnswer, imageLoad } from "./image.ts";
 export { asks, dispatchAsk, type HelpAsk } from "./asks.ts";
 const typed = <T extends Partial<Field>>(value: T): T => ({ ...value, type: value.type ?? "string" });
@@ -54,7 +54,7 @@ export function helpData(manifest: Manifest, ask: HelpAsk, envDist: string, role
   const result = { description: manifest.description, ...(manifest.version ? { version: manifest.version } : {}), ...(manifest.released ? { released: manifest.released } : {}),
     ...(manifest.license ? { license: manifest.license } : {}), ...(manifest.author ? { author: manifest.author } : {}),
     ...(manifest.homepage ? { homepage: manifest.homepage } : {}), ...(manifest.docs ? { docs: manifest.docs } : {}),
-    ...(manifest.image ? { image: manifest.image, image_sha256: imageLoad(dir, manifest.image).sha256 } : {}), methods, asks: [...asks, ...(manifest.image ? ["image"] : [])] };
+    ...(manifest.image ? { image: manifest.image, image_sha256: imageLoad(dir, manifest.image).sha256 } : {}), methods, asks: ["help", ...(manifest.asks ?? [])] };
   if (ask === "help-json") {
     const hidden = Object.entries(manifest.methods ?? {}).filter(([name]) => !Object.hasOwn(methods, name));
     const needed = [...new Set(hidden.flatMap(([,method]) => Array.isArray(method.role) ? method.role : method.role ? [method.role] : []))].sort();
@@ -82,6 +82,8 @@ export function helpAnswer(manifest: Manifest, ask: HelpAsk, envDist: string, ro
     return lines.join("\n") || "No Configuration keys declared.";
   }
   lines.push(data.description!);
+  const declared = asksLine(manifest.asks ?? []);
+  if (declared) lines.push(declared);
   const shared = new Map<string, Arg>();
   const examples: string[] = [];
   const argument = (a: Arg, prefix = "") => `${prefix}${a.name} (${kind(a.type)}): ${a.help}${Object.hasOwn(a, "default") ? `; default: ${JSON.stringify(a.default)}` : ""}`;
@@ -104,6 +106,8 @@ export function helpAnswer(manifest: Manifest, ask: HelpAsk, envDist: string, ro
   if (data.homepage) footer.push(data.homepage.replace(/^https?:\/\//, ""));
   if (data.author) footer.push("© " + data.author);
   const target = name ? "'" + name.replaceAll("'", "'\"'\"'") + "'" : "<name>";
-  lines.push(...(footer.length ? ["", footer.join(" · ")] : [""]), ...(data.docs ? [`Docs: ${data.docs}`] : []), `More: agent-bus help ${target} config | secret | json`);
+  lines.push(...(footer.length ? ["", footer.join(" · ")] : [""]), ...(data.docs ? [`Docs: ${data.docs}`] : []));
+  const more = ["help-config", "help-secret", "help-json"].filter(ask => manifest.asks?.includes(ask)).map(ask => ask.slice(5));
+  if (more.length) lines.push(`More: agent-bus help ${target} ${more.join(" | ")}`);
   return lines.join("\n");
 }

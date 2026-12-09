@@ -32,9 +32,9 @@ test("help names the image and its hash, and the image ask answers its bytes", (
   try {
     mkdirSync(join(dir, "art"));
     copyFileSync(join(vectors, "lossless.webp"), join(dir, "art", "agent.webp"));
-    const manifest = { description: "Pictured agent.", image: "art/agent.webp" };
+    const manifest = { description: "Pictured agent.", image: "art/agent.webp", asks: ["image"] };
     const help = JSON.parse(helpAnswer(manifest, "help-json", "", [], true, "", dir));
-    expect([help.image, help.image_sha256, help.asks]).toEqual(["art/agent.webp", imageLoad(dir, "art/agent.webp").sha256, ["help", "help-config", "help-secret", "help-json", "image"]]);
+    expect([help.image, help.image_sha256, help.asks]).toEqual(["art/agent.webp", imageLoad(dir, "art/agent.webp").sha256, ["help", "image"]]);
     const answer = dispatchAsk("image", () => "", imageHandler(manifest, dir))!;
     expect(Buffer.from(answer, "base64").equals(readFileSync(join(vectors, "lossless.webp")))).toBe(true);
     expect(dispatchAsk("image", () => "", imageHandler({ description: "Plain." }, dir))).toBe("unsupported: image");

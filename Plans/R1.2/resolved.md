@@ -7,7 +7,7 @@
 ## Agent capabilities
 
 - ✅ RT23 Q-a Where does a packaged agent declare its extra asks?
-  - (x) In a new `agent.json` field, served in `help-json`.
+  - (x) In the `asks` array in `agent.json`, served in `help-json`.
   > Owner, 2026-12-09. [Agent capabilities](agent-capabilities.md#proposal)
 
 - ✅ RT23 Q-b Where does an agent without `agent.json` declare its extra asks?

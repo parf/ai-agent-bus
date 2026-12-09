@@ -125,8 +125,9 @@ func (r *runner) answerReaderless(name string, as *client, e protocol.Envelope) 
 	}
 	kept := r.served[name]
 	handlers := map[string]agentmeta.AskHandler{}
-	if in.Agent.Asks != "none" && agentmeta.Manifest(in.Agent).Check() == nil {
-		handlers = agentmeta.Manifest(in.Agent).AskHandlers(r.codeDir(in), e.Roles, name)
+	manifest := agentmeta.Manifest(in.Agent)
+	if manifest.Check() == nil {
+		handlers = manifest.AskHandlers(r.codeDir(in), e.Roles, name)
 	}
 	failed := in.Refused != "" || in.Unconfigured
 	r.mu.Unlock()
@@ -139,7 +140,9 @@ func (r *runner) answerReaderless(name string, as *client, e protocol.Envelope) 
 			state = observed
 		}
 	}
-	handlers[protocol.AskStatus] = func() (string, error) { return state, nil }
+	if manifest.AnswersAsk(protocol.AskStatus) {
+		handlers[protocol.AskStatus] = func() (string, error) { return state, nil }
+	}
 	body, _, err := agentmeta.DispatchAsk(e.Ask, handlers)
 	if err != nil {
 		body = "error: " + err.Error()

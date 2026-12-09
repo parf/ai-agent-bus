@@ -113,7 +113,7 @@ The child gets the message as its argument (`form: "args"`) or as the envelope o
 | `AGENT_BUS_MESSAGE_ID`, `AGENT_BUS_FROM`, `AGENT_BUS_TO`, `AGENT_BUS_TOPIC`, `AGENT_BUS_TAG` | who and what this message is |
 | `AGENT_BUS_WORK` | this agent's work directory, writable, where the child starts |
 | `AGENT_BUS_CONFIG` | compact stored JSON at this start; unset when unconfigured ([configuration](../03-records-agent.md#configuring-a-template)) |
-| `AGENT_BUS_ASK` | Empty for ordinary work; every ask not answered by metadata reaches the script here with an empty body, unless `asks: none` suppresses execution ([package help](configuration.md#package-help)) |
+| `AGENT_BUS_ASK` | Empty for ordinary work. Declared extras that package metadata cannot answer reach the script here with an empty body ([package help](configuration.md#package-help)) |
 | `AB_ROLE_<NAME>=1` | one per [delivered role](../03-records-agent.md#roles), including `owner` and `maintainer`, the sender holds toward this record |
 
 - **The roles are a decision; the rest are labels.** The daemon works `AB_ROLE_*` out from the record's own allow list and overwrites anything the sender claimed, and the runner clears inherited ones before each run.

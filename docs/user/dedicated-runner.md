@@ -87,7 +87,7 @@ That single command:
 
 - **Every ask not answered by package metadata** reaches the script as `AGENT_BUS_ASK` with an empty body: `help`, `help-config`, `help-secret`, `help-json`, `mcp` or `status`.
 - **With no ask,** the variable is empty.
-- **`--no-asks`** (package `"asks":"none"`) answers unsupported without starting the script.
+- **`--no-asks`** answers unsupported for asks that would start the script.
 - **An unpackaged script has no MCP tools,** so `mcp` is answered `{"tools":[]}`; offering tools needs a package with `help: native`.
 - 📖 Native help and observed runner status: [package help](../runner/configuration.md#package-help).
 

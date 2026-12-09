@@ -100,7 +100,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | `image` | Optional picture: a file in the package folder, suggested `agent.avif` or `agent.webp`; square AVIF, WebP, PNG or JPEG, at most 512×512 and 256 KiB, never through a symlink. A file that breaks a rule refuses the package by name. Help names it with its SHA-256; the runner answers the `image` ask with it in base64; the web shows it |
 | `body_formats`, `arguments`, `methods`, `config` | Call, method and Configuration descriptions ([package help](#package-help)) |
 | `help` | `native`: the script answers the help asks itself ([package help](#package-help)); any other value refuses the package |
-| `asks` | `none`: asks the package metadata cannot answer reply `unsupported: <ask>` without running the script ([package help](#package-help)); any other value refuses the package |
+| `asks` | Array of extra asks, for example `["help-json","status"]`. Omit it or use `[]` for help only ([package help](#package-help)) |
 | `processes` | A count or `min..max`, default `0..1`. Per-message scripts use the maximum; `jsonl` pools use both bounds. An agent that serves itself takes a fixed count |
 | `in_flight` | Concurrent messages per `jsonl` process; default 1 |
 | `idle` | How long an extra idle `jsonl` process waits before shrinking the pool; default 5 minutes |
@@ -127,9 +127,9 @@ The [isolation rules](security.md#isolation-today) define which code and support
 
 ## Package help
 
-- 📖 The runner answers `help`, `help-config`, `help-secret` and `help-json` from `agent.json`, and `image` from the file it names, without running the script.
+- 📖 The runner answers `help` and any declared `help-config`, `help-secret` and `help-json` from `agent.json`, and declared `image` from the file it names, without running the script.
 - 🧠 Set `"help":"native"` when the script must shape its own help from live Configuration, as `#systemd` and `#git` do.
-- 🔇 Set `"asks":"none"` to answer every other ask with `unsupported: <ask>`; `agent-bus run` has `--no-asks` for the same.
+- 🔇 Undeclared extras answer `unsupported: <ask>` without starting the script.
 - 🧪 `agent-bus run --package-dir /path` loads a package the same way; the standalone starter uses it.
 - ✍️ Write good descriptions with the [authoring checklist](../agents/authoring.md#checklist-writing-an-agents-description-and-help); start from the [create-agent prompt](../agents/create-agent-prompt.md#prompt-to-paste).
 - 📜 The contract: [agent self-description](../constitution.md#agent-self-description).
@@ -137,16 +137,14 @@ The [isolation rules](security.md#isolation-today) define which code and support
 <details>
 <summary>Asks, status and tools</summary>
 
-- With `"help":"native"`, all four help asks run through the script with the normal context, Configuration and delivered roles.
-- Without it, the runner renders package metadata itself, and answers `mcp` with `{"tools":[]}`.
+- With `"help":"native"`, `help` and any declared help asks run through the script with the normal context, Configuration and delivered roles.
+- Without it, the runner renders package metadata itself and answers a declared `mcp` with `{"tools":[]}`.
 - Offering tools needs a package with `"help":"native"`.
-- Every other ask, `status` included, reaches the script as `AGENT_BUS_ASK` with an empty body.
+- Declared extras the runner cannot answer reach the script as `AGENT_BUS_ASK` with an empty body.
 - An unpackaged script receives every ask except `mcp`, which is answered with `{"tools":[]}`.
-- Neither policy stops the metadata answers.
 - A running script handles asks before its normal flow; an unknown ask gets an ordinary unsupported reply.
-- While it holds a reader, the runner answers `status` itself during start (`starting`), shutdown (`stopping`) or failure (`failed`).
-- A normally running agent answers its own status; with asks off it answers unsupported.
-- A refused or unconfigured entry with a stored token can answer help and status through the runner’s asks-only reader. Ordinary messages remain queued; no application script runs.
+- When it holds the reader for an agent that declares `status`, the runner can answer `starting`, `stopping` or `failed` itself. Normally the running agent answers its own status.
+- A refused or unconfigured entry with a stored token can answer package help and declared status through the runner’s asks-only reader. Ordinary messages remain queued and no application script runs.
 - An agent that serves itself answers help in its own process.
 
 </details>

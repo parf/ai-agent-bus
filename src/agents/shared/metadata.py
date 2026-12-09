@@ -75,7 +75,7 @@ def data(directory, ask='help', *, allowed=None, roles=None):
         picture = {'image': manifest['image'], 'image_sha256': image_load(directory, manifest['image'])[1]}
     return {**{key: manifest[key] for key in ('description','license','author','homepage','docs') if key in manifest},
             **({'version': manifest['version']} if manifest.get('version') else {}), **({'released': manifest['released']} if manifest.get('released') else {}),
-            **picture, 'methods': methods, 'asks': ASKS + (['image'] if picture else [])}
+            **picture, 'methods': methods, 'asks': ['help', *manifest.get('asks', [])]}
 
 
 def answer(directory, ask='help', *, allowed=None, roles=None, as_json=False):
@@ -91,6 +91,7 @@ def answer(directory, ask='help', *, allowed=None, roles=None, as_json=False):
                          for name, c in sorted(value['config'].items())) or 'No Configuration keys declared.'
     manifest = json.loads((Path(directory) / 'agent.json').read_text())
     lines, shared, examples = [value['description']], {}, []
+    if manifest.get('asks'): lines.append('Asks: ' + ', '.join(manifest['asks']))
     def argument(a, prefix=''):
         return prefix + a['name'] + ' (' + kind(a['type']) + '): ' + a['help'] + ('; default: ' + dumps(a['default']) if 'default' in a else '')
     for name, method in value['methods'].items():
@@ -110,7 +111,9 @@ def answer(directory, ask='help', *, allowed=None, roles=None, as_json=False):
     if value.get('homepage'): footer.append(value['homepage'].removeprefix('https://').removeprefix('http://'))
     if value.get('author'): footer.append('© ' + value['author'])
     target = shlex.quote(os.environ['AGENT_BUS_NAME']) if os.environ.get('AGENT_BUS_NAME') else '<name>'
-    lines += (['', ' · '.join(footer)] if footer else ['']) + (['Docs: ' + value['docs']] if value.get('docs') else []) + ['More: agent-bus help ' + target + ' config | secret | json']
+    lines += (['', ' · '.join(footer)] if footer else ['']) + (['Docs: ' + value['docs']] if value.get('docs') else [])
+    more = [ask[5:] for ask in ASKS[1:] if ask in manifest.get('asks', [])]
+    if more: lines.append('More: agent-bus help ' + target + ' ' + ' | '.join(more))
     return '\n'.join(lines)
 
 

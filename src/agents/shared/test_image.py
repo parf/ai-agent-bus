@@ -47,7 +47,7 @@ class Package(unittest.TestCase):
         shutil.copy(VECTORS / 'a.png', self.outside / 'a.png')
 
     def manifest(self, image):
-        (self.dir / 'agent.json').write_text(json.dumps({'description': 'Pictured agent.', 'image': image}))
+        (self.dir / 'agent.json').write_text(json.dumps({'description': 'Pictured agent.', 'image': image, 'asks': ['image']}))
 
     def test_help_and_ask(self):
         self.manifest('art/agent.webp')
@@ -57,7 +57,7 @@ class Package(unittest.TestCase):
         value = json.loads(metadata.answer(self.dir, 'help-json', roles=[]))
         self.assertEqual(value['image'], 'art/agent.webp')
         self.assertEqual(value['image_sha256'], metadata.image_check(data)[1])
-        self.assertEqual(value['asks'], ['help', 'help-config', 'help-secret', 'help-json', 'image'])
+        self.assertEqual(value['asks'], ['help', 'image'])
         self.assertEqual(base64.b64decode(metadata.dispatch(self.dir, 'image')), data)
 
     def test_no_image(self):
