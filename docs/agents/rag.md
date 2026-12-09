@@ -227,7 +227,7 @@ Many small records at the `#voyage` batch price: put them in one JSONL bigfile, 
 
 | Step | What RAG does |
 |---|---|
-| Accept | Reads the file, checks every line as `upsert` checks a record, and notes each record's current head. Then one [`#voyage` batch job](voyage.md#batch-jobs) embeds every chunk, and the answer names the bulk job at once. A bad line refuses the whole file before the paid batch |
+| Accept | Reads the file, on the caller's own record or one it manages as for a [large upsert](#large-markdown-files), checks every line as `upsert` checks a record, and notes each record's current head. Then one [`#voyage` batch job](voyage.md#batch-jobs) embeds every chunk, and the answer names the bulk job at once. A bad line refuses the whole file before the paid batch |
 | Wait | Between messages, every minute, RAG asks `#voyage` for the batch's state and reads its result pages when it ends |
 | Store | Each record in file order, as `upsert` stores it with its vectors supplied: Jev labels it and its head is written last |
 
