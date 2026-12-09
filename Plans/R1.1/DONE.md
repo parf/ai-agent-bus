@@ -14,6 +14,11 @@
 - ✅ BAT1 slice 1: `#ai` `batch` and `batch-get` over OpenRouter's batch API, with one shared job helper (`src/agents/shared/batch_job.py`). Fixture acceptance in `src/agents/ai/test_batch.py`: one submit, the caller's order from shuffled results, seq updates, owner-only reads, restart, expiry and cancel drops, caps before the submit. No cancel method: OpenRouter cancels only OpenAI and Google Vertex batches ([FUTURE](FUTURE.md#batch-cancel)). [User doc](../../docs/agents/ai.md#batch-jobs).
 - ✅ BAT1 slice 2: `#voyage` serves itself with two kept processes and gains `batch-embed`, `batch-get` and `batch-cancel` over Voyage's file-based batch API. The job runner moved to `src/agents/shared/batch_runner.py` with a provider adapter; `#ai` runs on it with its tests unchanged. Caps need `batch_usd_per_mtok`, since Voyage publishes no price an agent can read. Fixture acceptance in `src/agents/voyage/test_batch.py`. [User doc](../../docs/agents/voyage.md#batch-jobs).
 - ✅ BAT1 per-caller results ([RD252](DECISIONS.md#recorded-decisions)): a finished job's results are pages in the agent's own KV, at most 384 KiB each as the daemon stores them, read only through `batch-get {job, page}` by the caller who started the job, refused after a week and then removed; a store refusal removes the pages no state names, retried by polling. No bigfile. Landed `b8142ed5e`…`83125216b`. Readers W1C and W2C.
+- ✅ BAT1 slice 3: `#rag` `bulk_upsert` and `bulk_get`. A JSONL bigfile's records are checked as `upsert` checks them, then embedded by one `#voyage` batch job; each record is stored head last, skipped when its head changed since accept or a delete came after it, and resumed after a restart without storing one twice. Fixture acceptance in `src/agents/rag/test_bulk.py`. Landed `c56f732d5`…`6bd8e9c5c`. Readers W1C and W2C. [User doc](../../docs/agents/rag.md#bulk-upsert).
+
+## RAG bigfile authority
+
+- ✅ J226 B: `#rag` takes a bigfile only from the caller's own record or one the caller manages, for `upsert` and `bulk_upsert`; the Python client gains `Bus.manages`. Landed `cfc0f5a29`…`cae8a987e`. Readers W1C and W2C. [Closed issue](../issues/done/2026-12/2026-12-09.md#rag-bigfile-authority) · [RAG guide](../../docs/agents/rag.md#large-markdown-files).
 
 ## Post-1.1 gate hardening
 
