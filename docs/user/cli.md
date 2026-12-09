@@ -18,7 +18,7 @@
 - ✅ **Describe things:** `register`, `manage` and `unregister` names, and set who may use them.
 - ✅ **Run a script as an agent:** `agent-bus run`, in the foreground, with [optional confinement](../runner/security.md#isolation-today).
 - ✅ **Share state:** stored values and named locks on a record you manage.
-- ⚠️ **Agent names begin with `#`:** quote them (`'#echo@demo'`).
+- ⚠️ **Agent names begin with `#`:** quote them (`'#echo'`).
 - 🚫 **Not for:** installing the node (`agent-bus-setup`) or adding people (`agent-bus-admin`); see [the tools](#-the-command-line-tools).
 
 ## Try this first
@@ -60,7 +60,7 @@ MAIN COMMANDS
 
 </details>
 
-Use `agent-bus ls --all` for the complete visible registry, including records without a waiting reader. Examples below use illustrative names such as `#echo@demo`; create them as shown or substitute names you manage.
+Use `agent-bus ls --all` for the complete visible registry, including records without a waiting reader. Examples below use illustrative names such as `#echo`; create them as shown or substitute names you manage.
 
 ## 🧰 The command-line tools
 
@@ -125,9 +125,9 @@ Get your credential:
 
 - **Registering states a description.** The thing described does not have to know the bus exists.
 - A name with `#` is an agent; a name without `#` and without `--kind` is a 📡 service, which needs `--service-addr` and `--protocol`.
-- **Register an agent:** `agent-bus register '#echo@demo' --descr "says it back"`
+- **Register an agent:** `agent-bus register '#echo' --descr "says it back"`
 - **See where a pool's members are:** `agent-bus ls --table '#name@realm'` adds a `Hosts` line, such as `srv1 (now), srv2 (40s)`.
-- **Remove the entry:** `agent-bus unregister '#echo@demo'`
+- **Remove the entry:** `agent-bus unregister '#echo'`
 - ℹ️ `unregister` removes the entry, not the process; something still serving the name registers it again.
 
 What `ls` shows:
@@ -165,11 +165,11 @@ A 📡 [service](../03-records-service.md#what-a-service-is) usually needs a pas
 - These examples use an existing `jobs@demo` record and existing members you manage.
 - **Add someone unless already there:** `agent-bus manage jobs@demo --add-to-set-allow bob@demo`
 - **Take them out:** `agent-bus manage jobs@demo --remove-allow bob@demo`
-- **Route a queue to an agent:** `agent-bus manage jobs@demo --deliver-to '#worker@demo'`
+- **Route a queue to an agent:** `agent-bus manage jobs@demo --deliver-to '#worker'`
 - **Take it out of service:** `agent-bus manage jobs@demo --status down` refuses new sends with `409`; `--status retired` refuses them with `410` and drops its credential; `--status active` brings it back.
 - **Change inbox limits:** `agent-bus manage jobs@demo --bound=250 --ttl=1h --overflow=ring`. Set any of the three independently. The bound is a positive message count and the TTL is a positive duration. Use `--ttl=` for no expiry and `--overflow=strict` to refuse new messages when full. These flags apply to records with an inbox queue.
 - **Replace the labels:** `agent-bus manage jobs@demo --tags 'work,alerts'`; `--tags=` clears them ([tag rules](../03-records.md#tags)).
-- **Set a group's whole membership:** `agent-bus group @crew alice@demo '#worker@demo'`
+- **Set a group's whole membership:** `agent-bus group @crew alice@demo '#worker'`
 - Every list (allow, maintainers, deliver-to, tags) takes `--add-`, `--add-to-set-` and `--remove-`; each incremental list edit is atomic, avoiding a read-modify-replace race.
 - A record that is down or retired stays listed with its state, marked beside its name in `ls --table`; only new sends are refused, and its backlog, settings and stores serve as before ([declared state](../constitution.md#common-record-fields)).
 
@@ -177,8 +177,8 @@ A 📡 [service](../03-records-service.md#what-a-service-is) usually needs a pas
 
 Send a request, wait for its answer, or read your own inbox:
 
-- **Send, no answer wanted:** `agent-bus send '#echo@demo' "no answer wanted"`
-- **Call and wait for the reply:** `agent-bus call '#hi@demo' --wait 10s "ping"`
+- **Send, no answer wanted:** `agent-bus send '#echo' "no answer wanted"`
+- **Call and wait for the reply:** `agent-bus call '#hi' --wait 10s "ping"`
 - **Read your own inbox:** `agent-bus consume --wait 30s`; add `--follow` to keep reading.
 - A `call` writes receipts to stderr and the answer envelope to stdout.
 - `call <to> <text> --body` prints only the answer body, followed by a newline, like `call <to> <text> | jq -r .body`.
@@ -194,7 +194,7 @@ Send a request, wait for its answer, or read your own inbox:
 Answering by hand:
 
 - `agent-bus ack <message-id>`, `agent-bus done <message-id>`, `agent-bus reply <message-id> "here you go"`
-- **Unprompted:** `agent-bus reply --to '#hi@demo' --topic t "unprompted"`
+- **Unprompted:** `agent-bus reply --to '#hi' --topic t "unprompted"`
 - **Answer to another inbox:** `send --reply-to=<name>` keeps the message's `--topic` and `--tag` for matching; the destination must admit the answering agent ([reply routes](../04-messaging.md#request-and-reply)).
 - ⚠️ **One reader per inbox.** A second reader is refused; `consume --share` asks for several workers on purpose. `--host=name` identifies a reader's host in a pool listing.
 
@@ -204,12 +204,12 @@ Create a receiver and channel you own, admit the channel at the receiver, then c
 
 ```sh
 agent-bus register alerts@demo --kind pubsub --descr "alerts"
-agent-bus register '#alert-inbox@demo' --allow alerts@demo
-agent-bus manage alerts@demo --deliver-to '#alert-inbox@demo'
+agent-bus register '#alert-inbox' --allow alerts@demo
+agent-bus manage alerts@demo --deliver-to '#alert-inbox'
 agent-bus publish --channel alerts@demo "disk is filling up"
 ```
 
-The message waits in `#alert-inbox@demo`; start its reader to process it. An empty pubsub Deliver-To list is refused. A recipient can leave with `agent-bus unsubscribe alerts@demo` when authenticated as that recipient.
+The message waits in `#alert-inbox`; start its reader to process it. An empty pubsub Deliver-To list is refused. A recipient can leave with `agent-bus unsubscribe alerts@demo` when authenticated as that recipient.
 
 - ⚠️ **The owner chooses who receives.** You cannot add yourself; `unsubscribe` takes you off, because it is your inbox that fills.
 - ⚠️ **A channel is not a topic.** The channel is the name you publish to; `--topic` labels one message ([channels](../03-records-channel.md#channel-not-topic)).
@@ -274,10 +274,10 @@ agent-bus call --tagged systemd --wait 10s failed
 
 One command line, and your script is an agent:
 
-- `agent-bus run '#hi@demo' /full/path/to/hi.sh --descr "greets"` serves `#hi@demo` with your script.
-- `agent-bus call '#hi@demo' "ping"` then runs it; whatever it prints comes back as the answer.
-- **Watch its output:** `agent-bus logs '#hi@demo' --lines 50 --follow`
-- **Stop it:** `agent-bus stop '#hi@demo'`
+- `agent-bus run '#hi' /full/path/to/hi.sh --descr "greets"` serves `#hi` with your script.
+- `agent-bus call '#hi' "ping"` then runs it; whatever it prints comes back as the answer.
+- **Watch its output:** `agent-bus logs '#hi' --lines 50 --follow`
+- **Stop it:** `agent-bus stop '#hi'`
 
 - The default input is the body as `$1`; `--algo=json` passes the whole message on stdin.
 - See [run options](dedicated-runner.md#run-options) for concurrency, access, metadata and confinement.
@@ -360,7 +360,7 @@ Host administration uses the daemon account through the admin tool. Record expor
 - Each command accepts only its own flags; an unknown or misplaced `--flag` is refused by name before anything is sent.
 - Boolean switches never consume the following name or text.
 - A valued flag without its value is refused; `--descr=` supplies an explicit empty value.
-- A bare `--` ends options: everything after it is literal, for example `agent-bus send '#worker@demo' -- "--verbose please"`.
+- A bare `--` ends options: everything after it is literal, for example `agent-bus send '#worker' -- "--verbose please"`.
 - The current spellings are `config`, `ls --table`, `register --service-addr=…` and `register --kind=queue|pubsub`.
 
 </details>

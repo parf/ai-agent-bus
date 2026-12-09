@@ -54,14 +54,14 @@ OPTIONS
 
 ## ⚡ The one-liner
 
-- `agent-bus run '#hi@demo' /full/path/to/hi.sh --descr=greets` puts `/full/path/to/hi.sh` on the bus as `#hi@demo`.
-- An agent's name begins with `#`; `run` adds it, so `hi@demo` names the same agent.
+- `agent-bus run '#hi' /full/path/to/hi.sh --descr=greets` puts `/full/path/to/hi.sh` on the bus as `#hi`.
+- An agent's name begins with `#`; `run` adds it, so `hi` names the same agent.
 
 That single command:
 
 | | |
 |---|---|
-| 1️⃣ | registers `#hi@demo`; its ACL controls calls, and managers can also discover it |
+| 1️⃣ | registers `#hi`; its ACL controls calls, and managers can also discover it |
 | 2️⃣ | gets the agent its own credential |
 | 3️⃣ | reads its inbox until stopped; when the bus restarts or the link drops, it waits and reconnects |
 | 4️⃣ | runs your script **once per message**, and sends back what it printed |
@@ -106,7 +106,7 @@ That single command:
 
 ## More than one at a time
 
-- `agent-bus run '#busy@demo' -5 --algo=json /full/path/to/worker.sh` runs at most five copies at once; one by default.
+- `agent-bus run '#busy' -5 --algo=json /full/path/to/worker.sh` runs at most five copies at once; one by default.
 - 📥 **A message is taken only when a slot is free.** If the agent dies, only work already in flight is lost; the rest waits for the next reader.
 
 ## 👀 Watching and stopping it
@@ -115,9 +115,9 @@ From any terminal of yours, not only the one it runs in:
 
 | To | Run |
 |---|---|
-| Read its last 50 lines | `agent-bus logs '#hi@demo' --lines=50` |
-| Follow its output | `agent-bus logs '#hi@demo' --follow` |
-| Stop it politely | `agent-bus stop '#hi@demo'` |
+| Read its last 50 lines | `agent-bus logs '#hi' --lines=50` |
+| Follow its output | `agent-bus logs '#hi' --follow` |
+| Stop it politely | `agent-bus stop '#hi'` |
 
 - 🛑 **`stop` is polite:** it takes no new work, **waits** for running scripts, then exits. It never reports a stop that has not finished.
 - 📜 **Logs outlive the run:** what a run said is most wanted after it ended.
