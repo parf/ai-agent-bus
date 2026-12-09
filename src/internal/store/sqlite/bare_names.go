@@ -3,7 +3,10 @@ package sqlite
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"sort"
 	"strings"
 
@@ -12,8 +15,8 @@ import (
 )
 
 // BarePlan is one run of the bare-names migration (Plans/R1.2/short-names.md#shape):
-// which own-realm names lose their realm. Only lists them by exact name; All
-// takes every one, for a node with nothing to keep.
+// which own-realm records lose their realm. Only lists them by exact name,
+// either spelling; All takes every one, for a node with nothing to keep.
 type BarePlan struct {
 	Daemon string          // the daemon's own record, whose configuration names the realm
 	Only   map[string]bool // exact names, either spelling
@@ -21,27 +24,66 @@ type BarePlan struct {
 	DryRun bool
 }
 
-// BareChange is one stored value the run changes, or would.
-type BareChange struct{ Where, From, To string }
+// BareChange is one stored value the run changes, or would; Rows counts the
+// rows of a table keyed by the name.
+type BareChange struct {
+	Where, From, To string
+	Rows            int
+}
 
-// BareReport is what a run found: the realm, each change, the names asked for
-// that nothing holds, and the records it left with their realm because the
-// bare name is taken.
+// BareReport is what a run found.
 type BareReport struct {
 	Realm      string
+	Moves      map[string]string // each record moved: old name to bare name
 	Changes    []BareChange
-	Unused     []string
-	Collisions []string
+	Unused     []string // asked for, and no record holds it
+	Collisions []string // a record whose bare name a record or a User holds
+	Dangling   []string // an entry asked for that names no record: unchanged
 	Candidates []string // every record the realm could move, asked for or not
 }
 
-// BareNames renames this node's own-realm names to their bare spelling: each
-// record, and every place that names one. A name moves only when asked for,
-// never a User's, a group's, a mounted or foreign one, and never one whose
-// instance itself ends in a realm. One transaction; a collision refuses all
-// of it, and a dry run writes nothing.
+// OpenCurrent opens a database this release writes in, for the migration:
+// any other format is refused, never upgraded, and a read-only one is opened
+// without the daemon's lock, so a dry run changes no byte.
+func OpenCurrent(path string, readOnly bool) (*Store, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w at %s", ErrMissing, path)
+	} else if err != nil {
+		return nil, err
+	}
+	uri := (&url.URL{Scheme: "file", Opaque: url.PathEscape(path)}).String()
+	db, err := sql.Open("sqlite", uri+"?mode=ro&_pragma=busy_timeout(0)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var found int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil {
+		db.Close()
+		if strings.Contains(err.Error(), "locked") || strings.Contains(err.Error(), "busy") {
+			return nil, fmt.Errorf("database %s is in use by another daemon: %w", path, err)
+		}
+		return nil, fmt.Errorf("database %s: %w", path, err)
+	}
+	if found != schema {
+		db.Close()
+		return nil, fmt.Errorf("state %s is format %d; this migration reads only format %d: start this release's daemon once, stop it, and run it again", path, found, schema)
+	}
+	if readOnly {
+		return &Store{db: db, path: path}, nil
+	}
+	db.Close()
+	return Open(path, false)
+}
+
+// BareNames renames this node's own-realm records to their bare spelling,
+// and every stored reference to a renamed record through the same map: one
+// built from the records asked for, never a User's, a group's, a mounted or
+// foreign name, or one whose instance itself ends in a realm. A bare name a
+// record or a User holds refuses the whole run. An entry naming no record
+// keeps its spelling. One transaction; a dry run writes nothing.
 func (s *Store) BareNames(p BarePlan) (BareReport, error) {
-	var rep BareReport
+	rep := BareReport{Moves: map[string]string{}}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return rep, err
@@ -71,9 +113,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 	}); err != nil {
 		return rep, err
 	}
-	type stored struct {
-		name, body string
-	}
+	type stored struct{ name, body string }
 	var records []stored
 	held := map[string]bool{}
 	if err := eachRow(tx, `SELECT name, body FROM records ORDER BY name`, func(r rowScanner) error {
@@ -97,8 +137,8 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		bare := protocol.WithoutRealm(name, rep.Realm)
 		return bare, bare != name
 	}
-	asked := map[string]bool{}
 	// Either spelling may be asked for: a bare one stands for its full one.
+	asked := map[string]bool{}
 	for n := range p.Only {
 		if _, ok := bareOf(n); !ok {
 			if full := n + "@" + rep.Realm; protocol.WithoutRealm(full, rep.Realm) == n {
@@ -107,69 +147,95 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		}
 		asked[n] = true
 	}
-	used := map[string]bool{}
-	moves := func(name string) (string, bool) {
-		bare, ok := bareOf(name)
-		if !ok || !(p.All || asked[name]) {
-			return name, false
+	selected := func(name string) bool { return p.All || asked[name] }
+	// The one map every reference goes through: records asked for whose bare
+	// name nothing holds.
+	for _, x := range records {
+		bare, ok := bareOf(x.name)
+		if !ok {
+			continue
 		}
-		used[name] = true
-		return bare, true
+		rep.Candidates = append(rep.Candidates, x.name)
+		if !selected(x.name) {
+			continue
+		}
+		if held[bare] || users[bare] {
+			rep.Collisions = append(rep.Collisions, fmt.Sprintf("%s and %s", x.name, bare))
+			continue
+		}
+		rep.Moves[x.name] = bare
+	}
+	for n := range asked {
+		if _, moved := rep.Moves[n]; !moved && !held[n] {
+			rep.Unused = append(rep.Unused, n)
+		}
+	}
+	sort.Strings(rep.Unused)
+	if len(rep.Collisions) != 0 {
+		return rep, fmt.Errorf("%d bare names are already taken; nothing was changed", len(rep.Collisions))
+	}
+	dangling := map[string]bool{}
+	moves := func(name string) (string, bool) {
+		to, ok := rep.Moves[name]
+		if !ok && !held[name] && selected(name) {
+			if _, own := bareOf(name); own {
+				dangling[name] = true
+			}
+		}
+		return to, ok
+	}
+	// A dry run reads every row the run would and writes none.
+	exec := func(query string, args ...any) error {
+		if p.DryRun {
+			return nil
+		}
+		_, err := tx.Exec(query, args...)
+		return err
 	}
 	change := func(where, from, to string) {
-		rep.Changes = append(rep.Changes, BareChange{where, from, to})
+		rep.Changes = append(rep.Changes, BareChange{Where: where, From: from, To: to})
 	}
 	// A list entry is an actor, perhaps with its roles: the actor moves, the
 	// roles stay as written.
-	entry := func(where, raw string) string {
-		actor, roles, err := protocol.ParseACLTerm(raw)
-		if err != nil {
-			return raw
-		}
-		to, ok := moves(actor)
-		if !ok {
-			return raw
-		}
-		out := to
-		if len(roles) != 0 {
-			out = to + raw[strings.IndexByte(raw, '('):]
-		}
-		change(where, raw, out)
-		return out
-	}
 	list := func(where string, xs []string) []string {
-		for i, x := range xs {
-			xs[i] = entry(where, x)
+		for i, raw := range xs {
+			actor, roles, err := protocol.ParseACLTerm(raw)
+			if err != nil {
+				continue
+			}
+			to, ok := moves(actor)
+			if !ok {
+				continue
+			}
+			if len(roles) != 0 {
+				to += raw[strings.IndexByte(raw, '('):]
+			}
+			change(where, raw, to)
+			xs[i] = to
 		}
 		return xs
 	}
-	// Records first: collisions are known before anything is written.
-	type rewrite struct {
-		from, to string
-		body     []byte
-	}
-	var rewrites []rewrite
-	for _, x := range records {
-		if _, ok := bareOf(x.name); ok {
-			rep.Candidates = append(rep.Candidates, x.name)
+	name := func(where string, field *string) bool {
+		to, ok := moves(*field)
+		if ok {
+			change(where, *field, to)
+			*field = to
 		}
+		return ok
+	}
+	for _, x := range records {
 		var r protocol.Record
 		if err := json.Unmarshal([]byte(x.body), &r); err != nil {
 			return rep, fmt.Errorf("record %s: %w", x.name, err)
 		}
-		to, renamed := moves(x.name)
-		if renamed && (held[to] || users[to]) {
-			rep.Collisions = append(rep.Collisions, fmt.Sprintf("%s and %s", x.name, to))
-			continue
-		}
+		to, renamed := rep.Moves[x.name]
 		if renamed {
 			change("record "+x.name, x.name, to)
 			r.Name = to
+		} else {
+			to = x.name
 		}
-		if o, ok := moves(r.Owner); ok {
-			change("record "+x.name+" owner", r.Owner, o)
-			r.Owner = o
-		}
+		name("record "+x.name+" owner", &r.Owner)
 		r.Allow = list("record "+x.name+" allow", r.Allow)
 		r.Maintainers = list("record "+x.name+" maintainers", r.Maintainers)
 		r.Subs = list("record "+x.name+" subs", r.Subs)
@@ -178,56 +244,74 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 			return rep, err
 		}
 		if renamed || string(body) != x.body {
-			rewrites = append(rewrites, rewrite{x.name, to, body})
-		}
-	}
-	if len(rep.Collisions) != 0 {
-		return rep, fmt.Errorf("%d bare names are already taken; nothing was changed", len(rep.Collisions))
-	}
-	for _, w := range rewrites {
-		if _, err := tx.Exec(`UPDATE records SET name = ?, body = ? WHERE name = ?`, w.to, string(w.body), w.from); err != nil {
-			return rep, err
+			if err := exec(`UPDATE records SET name = ?, body = ? WHERE name = ?`, to, string(body), x.name); err != nil {
+				return rep, err
+			}
 		}
 	}
 	// Tables keyed by a record's name move with it.
 	for _, t := range []struct{ table, column string }{
 		{"credentials", "name"}, {"accounts", "principal"}, {"queues", "name"}, {"messages", "queue"}, {"activity_days", "name"},
 	} {
-		var names []string
-		if err := eachRow(tx, `SELECT DISTINCT `+t.column+` FROM `+t.table, func(r rowScanner) error {
+		counts := map[string]int{}
+		if err := eachRow(tx, `SELECT `+t.column+`, count(*) FROM `+t.table+` GROUP BY `+t.column, func(r rowScanner) error {
 			var n string
-			err := r.Scan(&n)
-			names = append(names, n)
+			var c int
+			err := r.Scan(&n, &c)
+			counts[n] = c
 			return err
 		}); err != nil {
 			return rep, err
 		}
+		names := make([]string, 0, len(counts))
+		for n := range counts {
+			names = append(names, n)
+		}
+		sort.Strings(names)
 		for _, n := range names {
-			to, ok := moves(n)
+			to, ok := rep.Moves[n]
 			if !ok {
 				continue
 			}
-			change(t.table+"."+t.column, n, to)
-			if _, err := tx.Exec(`UPDATE `+t.table+` SET `+t.column+` = ? WHERE `+t.column+` = ?`, to, n); err != nil {
+			rep.Changes = append(rep.Changes, BareChange{Where: t.table + "." + t.column, From: n, To: to, Rows: counts[n]})
+			if err := exec(`UPDATE `+t.table+` SET `+t.column+` = ? WHERE `+t.column+` = ?`, to, n); err != nil {
 				return rep, err
 			}
 		}
 	}
+	// A queued message names its sender, its receiver, the name it was first
+	// sent to, where an answer goes, and its schedule's creator: those move,
+	// in every queue; its topic, tag and body never do.
+	if err := rewriteRows(tx, exec, `SELECT queue || ' ' || seq, body FROM messages`, `UPDATE messages SET body = ? WHERE queue || ' ' || seq = ?`, func(id string, body []byte) ([]byte, error) {
+		var e protocol.Envelope
+		if err := json.Unmarshal(body, &e); err != nil {
+			return nil, fmt.Errorf("message %s: %w", id, err)
+		}
+		where := "message " + id
+		moved := name(where+" from", &e.From)
+		moved = name(where+" to", &e.To) || moved
+		moved = name(where+" original_to", &e.OriginalTo) || moved
+		if e.ReplyTo != nil {
+			moved = name(where+" reply_to", &e.ReplyTo.Name) || moved
+		}
+		if e.Schedule != nil {
+			moved = name(where+" schedule by", &e.Schedule.By) || moved
+		}
+		if !moved {
+			return nil, nil
+		}
+		return json.Marshal(e)
+	}); err != nil {
+		return rep, err
+	}
 	// A schedule names its target and its creator.
-	if err := rewriteBodies(tx, `SELECT id, body FROM schedules`, `UPDATE schedules SET body = ? WHERE id = ?`, func(id string, body []byte) ([]byte, error) {
+	if err := rewriteRows(tx, exec, `SELECT id, body FROM schedules`, `UPDATE schedules SET body = ? WHERE id = ?`, func(id string, body []byte) ([]byte, error) {
 		var v ports.Schedule
 		if err := json.Unmarshal(body, &v); err != nil {
 			return nil, fmt.Errorf("schedule %s: %w", id, err)
 		}
-		moved := false
-		if to, ok := moves(v.Target); ok {
-			change("schedule "+id+" target", v.Target, to)
-			v.Target, moved = to, true
-		}
-		if to, ok := moves(v.Creator); ok {
-			change("schedule "+id+" creator", v.Creator, to)
-			v.Creator, moved = to, true
-		}
+		moved := name("schedule "+id+" target", &v.Target)
+		moved = name("schedule "+id+" creator", &v.Creator) || moved
 		if !moved {
 			return nil, nil
 		}
@@ -237,7 +321,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 	}
 	// An event subscription names its target, its creator, and in its
 	// selector perhaps a sender.
-	if err := rewriteBodies(tx, `SELECT id, body FROM event_subs`, `UPDATE event_subs SET body = ? WHERE id = ?`, func(id string, body []byte) ([]byte, error) {
+	if err := rewriteRows(tx, exec, `SELECT id, body FROM event_subs`, `UPDATE event_subs SET body = ? WHERE id = ?`, func(id string, body []byte) ([]byte, error) {
 		var v map[string]json.RawMessage
 		if err := json.Unmarshal(body, &v); err != nil {
 			return nil, fmt.Errorf("event subscription %s: %w", id, err)
@@ -248,9 +332,8 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 			if json.Unmarshal(v[field], &n) != nil {
 				continue
 			}
-			if to, ok := moves(n); ok {
-				change("event subscription "+id+" "+field, n, to)
-				v[field], _ = json.Marshal(to)
+			if name("event subscription "+id+" "+field, &n) {
+				v[field], _ = json.Marshal(n)
 				moved = true
 			}
 		}
@@ -261,14 +344,17 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 				keys = append(keys, k)
 			}
 			sort.Strings(keys)
+			selMoved := false
 			for _, k := range keys {
-				if to, ok := moves(sel[k]); ok {
-					change("event subscription "+id+" selector "+k, sel[k], to)
-					sel[k] = to
-					moved = true
+				n := sel[k]
+				if name("event subscription "+id+" selector "+k, &n) {
+					sel[k], selMoved = n, true
 				}
 			}
-			v["selector"], _ = json.Marshal(sel)
+			if selMoved {
+				v["selector"], _ = json.Marshal(sel)
+				moved = true
+			}
 		}
 		if !moved {
 			return nil, nil
@@ -277,12 +363,10 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 	}); err != nil {
 		return rep, err
 	}
-	for n := range asked {
-		if !used[n] {
-			rep.Unused = append(rep.Unused, n)
-		}
+	for n := range dangling {
+		rep.Dangling = append(rep.Dangling, n)
 	}
-	sort.Strings(rep.Unused)
+	sort.Strings(rep.Dangling)
 	if p.DryRun {
 		return rep, nil
 	}
@@ -291,9 +375,9 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 
 type rowScanner interface{ Scan(...any) error }
 
-// rewriteBodies reads every (id, body) row first, then writes the bodies fix
+// rewriteRows reads every (id, body) row first, then writes the bodies fix
 // changes; a nil body is no change.
-func rewriteBodies(tx *sql.Tx, query, update string, fix func(id string, body []byte) ([]byte, error)) error {
+func rewriteRows(tx *sql.Tx, exec func(string, ...any) error, query, update string, fix func(id string, body []byte) ([]byte, error)) error {
 	type row struct{ id, body string }
 	var rows []row
 	if err := eachRow(tx, query, func(r rowScanner) error {
@@ -312,7 +396,7 @@ func rewriteBodies(tx *sql.Tx, query, update string, fix func(id string, body []
 		if body == nil {
 			continue
 		}
-		if _, err := tx.Exec(update, string(body), x.id); err != nil {
+		if err := exec(update, string(body), x.id); err != nil {
 			return err
 		}
 	}

@@ -1,7 +1,11 @@
 package sqlite
 
 import (
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -20,7 +24,7 @@ func bareFixture(t *testing.T) *Store {
 	}
 	daemon := rec("#bus", 1, protocol.KindAgent)
 	daemon.Config = json.RawMessage(`{"realm":"parf.us"}`)
-	voyage := rec("#voyage@parf.us", 2, protocol.KindAgent, "parf", "#ab-w2b@parf.us", "#far@else.org", "box:#y@parf.us")
+	voyage := rec("#voyage@parf.us", 2, protocol.KindAgent, "parf", "#ab-w2b@parf.us", "#far@else.org", "box:#y@parf.us", "bob@parf.us")
 	voyage.Maintainers = protocol.MaintainerList{"#ab-w2b@parf.us", "@crew"}
 	jobs := rec("jobs@parf.us", 13, protocol.KindQueue, "#voyage@parf.us")
 	jobs.Subs = []string{"#voyage@parf.us"}
@@ -37,7 +41,7 @@ func bareFixture(t *testing.T) *Store {
 		rec("@crew", 11, protocol.KindGroup, "#voyage@parf.us", "#memex@parf.us"),
 		rec("#a/b@c@parf.us", 12, protocol.KindAgent),
 	}
-	ch := ports.Change{Records: map[string]*protocol.Record{}, Users: map[string]*protocol.User{"parf": {Name: "parf", ID: 100}}, Accounts: map[string]string{"ab": "#voyage@parf.us"}}
+	ch := ports.Change{Records: map[string]*protocol.Record{}, Users: map[string]*protocol.User{"parf": {Name: "parf", ID: 100}, "bob": {Name: "bob", ID: 101}}, Accounts: map[string]string{"ab": "#voyage@parf.us"}}
 	for _, r := range records {
 		ch.Records[r.Name] = r
 	}
@@ -47,7 +51,7 @@ func bareFixture(t *testing.T) *Store {
 	for _, q := range []string{
 		`INSERT INTO credentials (name, current, previous, issued) VALUES ('#voyage@parf.us', 'h1', '', ''), ('#memex@parf.us', 'h2', '', '')`,
 		`INSERT INTO queues (name, in_count, out_count, dropped, expired) VALUES ('#voyage@parf.us', 1, 0, 0, 0), ('#memex@parf.us', 1, 0, 0, 0)`,
-		`INSERT INTO messages (queue, seq, body) VALUES ('#voyage@parf.us', 0, '{"from":"#memex@parf.us","to":"#voyage@parf.us"}')`,
+		`INSERT INTO messages (queue, seq, body) VALUES ('#voyage@parf.us', 0, '{"message_id":"m1","from":"#memex@parf.us","to":"#voyage@parf.us","body":"hi","at":"2026-12-09T00:00:00Z"}'), ('#memex@parf.us', 0, '{"message_id":"m2","from":"#voyage@parf.us","to":"#memex@parf.us","topic":"#voyage@parf.us","body":"from #voyage@parf.us","at":"2026-12-09T00:00:00Z","reply_to":{"name":"#voyage@parf.us","topic":"t"},"original_to":"#voyage@parf.us"}')`,
 		`INSERT INTO activity_days (day, name, slots) VALUES (1, '#voyage@parf.us', x''), (1, '#memex@parf.us', x'')`,
 		`INSERT INTO schedules (id, record_id, once, enabled, next, in_flight, body) VALUES ('s1', 2, 0, 1, 0, 0, '{"id":"s1","record":2,"once":false,"target":"#voyage@parf.us","body":"tick","creator":"#ab-w2b@parf.us","enabled":true,"runs":0,"sent":0,"dropped":0}'), ('s2', 7, 0, 1, 0, 0, '{"id":"s2","record":7,"once":false,"target":"#memex@parf.us","body":"tick","creator":"#memex@parf.us","enabled":true,"runs":0,"sent":0,"dropped":0}')`,
 		`INSERT INTO event_subs (id, source_id, body) VALUES ('e1', 10, '{"id":"e1","target":"#voyage@parf.us","selector":{"from":"#voyage@parf.us","level":"alert"},"created_by":"#ab-w2b@parf.us"}'), ('e2', 10, '{"id":"e2","target":"#memex@parf.us","selector":{"from":"#slack@parf.us"},"created_by":"#memex@parf.us"}')`,
@@ -66,7 +70,7 @@ func dump(t *testing.T, s *Store) map[string]string {
 	for _, q := range []string{
 		`SELECT 'record ' || name, body FROM records`, `SELECT 'credential ' || name, current FROM credentials`,
 		`SELECT 'account ' || account, principal FROM accounts`, `SELECT 'queue ' || name, in_count FROM queues`,
-		`SELECT 'message ' || seq, queue || ' ' || body FROM messages`, `SELECT 'day ' || name, day FROM activity_days`,
+		`SELECT 'message ' || queue || ' ' || seq, body FROM messages`, `SELECT 'day ' || name, day FROM activity_days`,
 		`SELECT 'schedule ' || id, body FROM schedules`, `SELECT 'subscription ' || id, body FROM event_subs`,
 	} {
 		rows, err := s.db.Query(q)
@@ -85,7 +89,9 @@ func dump(t *testing.T, s *Store) map[string]string {
 	return out
 }
 
-var tomorrow = map[string]bool{"#voyage@parf.us": true, "#ab-w2b": true, "jobs@parf.us": true, "#eventlog@parf.us": true, "#nosuch": true}
+// bob@parf.us names no record: asked for, it is dangling, and never becomes
+// the User bob.
+var tomorrow = map[string]bool{"#voyage@parf.us": true, "#ab-w2b": true, "jobs@parf.us": true, "#eventlog@parf.us": true, "#nosuch": true, "bob@parf.us": true}
 
 func TestBareNamesMovesOnlyTheNamesAskedForAndEveryEntryNamingThem(t *testing.T) {
 	s := bareFixture(t)
@@ -125,7 +131,7 @@ func TestBareNamesMovesOnlyTheNamesAskedForAndEveryEntryNamingThem(t *testing.T)
 		}
 	}
 	want := map[string][]string{
-		"#voyage":        {"parf", "#ab-w2b", "#far@else.org", "box:#y@parf.us"},
+		"#voyage":        {"parf", "#ab-w2b", "#far@else.org", "box:#y@parf.us", "bob@parf.us"},
 		"jobs":           {"#voyage"},
 		"#memex@parf.us": {"#imap/f1f@parf.us", "#slack@parf.us", "#telegram/parf@parf.us", "#voyage"},
 		"#eventlog":      {"#memex@parf.us(write)", "#voyage(write)"},
@@ -144,7 +150,6 @@ func TestBareNamesMovesOnlyTheNamesAskedForAndEveryEntryNamingThem(t *testing.T)
 	}
 	for k, v := range map[string]string{
 		"credential #voyage": "h1", "account ab": "#voyage", "queue #voyage": "1", "day #voyage": "1",
-		"message 0": `#voyage {"from":"#memex@parf.us","to":"#voyage@parf.us"}`,
 	} {
 		if after[k] != v {
 			t.Errorf("%s = %q, want %q", k, after[k], v)
@@ -156,8 +161,19 @@ func TestBareNamesMovesOnlyTheNamesAskedForAndEveryEntryNamingThem(t *testing.T)
 	if e := after["subscription e1"]; !strings.Contains(e, `"target":"#voyage"`) || !strings.Contains(e, `"from":"#voyage"`) || !strings.Contains(e, `"created_by":"#ab-w2b"`) {
 		t.Errorf("subscription e1: %s", e)
 	}
-	if strings.Join(rep.Unused, " ") != "#nosuch@parf.us" {
-		t.Errorf("unused %v", rep.Unused)
+	if strings.Join(rep.Unused, " ") != "#nosuch@parf.us bob@parf.us" || strings.Join(rep.Dangling, " ") != "bob@parf.us" {
+		t.Errorf("unused %v, dangling %v", rep.Unused, rep.Dangling)
+	}
+	// A queued message's names move in every queue; its topic and body never do.
+	var m1, m2 protocol.Envelope
+	if json.Unmarshal([]byte(after["message #voyage 0"]), &m1) != nil || json.Unmarshal([]byte(after["message #memex@parf.us 0"]), &m2) != nil {
+		t.Fatalf("messages: %v", after)
+	}
+	if m1.To != "#voyage" || m1.From != "#memex@parf.us" {
+		t.Errorf("message in #voyage: %+v", m1)
+	}
+	if m2.From != "#voyage" || m2.To != "#memex@parf.us" || m2.OriginalTo != "#voyage" || m2.ReplyTo == nil || m2.ReplyTo.Name != "#voyage" || m2.Topic != "#voyage@parf.us" || m2.Body != "from #voyage@parf.us" {
+		t.Errorf("message in #memex@parf.us: %+v", m2)
 	}
 	// What the daemon loads is what it stored: every body still parses.
 	if _, err := s.Load(); err != nil {
@@ -218,12 +234,84 @@ func TestBareNamesNeverMovesAMountAForeignRealmAGroupOrAUser(t *testing.T) {
 	if err := json.Unmarshal([]byte(after["record #voyage"]), &v); err != nil {
 		t.Fatal(err)
 	}
-	if a := strings.Join(v.Allow, " "); a != "parf #ab-w2b #far@else.org box:#y@parf.us" {
+	if a := strings.Join(v.Allow, " "); a != "parf #ab-w2b #far@else.org box:#y@parf.us bob@parf.us" {
 		t.Errorf("allow %s", a)
 	}
 	for _, k := range []string{"record @crew", "record #a/b@c@parf.us", "record #memex"} {
 		if _, ok := after[k]; !ok {
 			t.Errorf("%s missing", k)
+		}
+	}
+}
+
+// The migration reads only the current format, never upgrades another, and
+// a dry run through a read-only open changes no byte of the file.
+func TestBareNamesOpensOnlyTheCurrentFormatAndADryRunReadsOnly(t *testing.T) {
+	s := bareFixture(t)
+	path := s.path
+	s.Close()
+	sum := func() string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	before := sum()
+	ro, err := OpenCurrent(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := ro.BareNames(BarePlan{Daemon: "#bus", Only: tomorrow, DryRun: true}); err != nil || len(rep.Changes) == 0 {
+		t.Fatalf("%v %v", rep.Changes, err)
+	}
+	ro.Close()
+	if sum() != before {
+		t.Fatal("a dry run changed the file")
+	}
+	old, err := Open(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`PRAGMA user_version = 12`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	for _, readOnly := range []bool{true, false} {
+		if st, err := OpenCurrent(path, readOnly); err == nil || !strings.Contains(err.Error(), "format 12") {
+			if st != nil {
+				st.Close()
+			}
+			t.Fatalf("read-only %v: format 12 opened: %v", readOnly, err)
+		}
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 12 {
+		t.Fatalf("format after the refusals: %d %v", v, err)
+	}
+}
+
+// A record whose bare name is a User's would hand that User its grants: the
+// run is refused, and nothing changes.
+func TestBareNamesRefusesABareNameAUserHolds(t *testing.T) {
+	s := bareFixture(t)
+	if err := s.Commit(ports.Change{Records: map[string]*protocol.Record{"bob@parf.us": {Name: "bob@parf.us", ID: 60, Owner: "parf", Kind: protocol.KindQueue}}}); err != nil {
+		t.Fatal(err)
+	}
+	before := dump(t, s)
+	rep, err := s.BareNames(BarePlan{Daemon: "#bus", All: true})
+	if err == nil || strings.Join(rep.Collisions, ",") != "bob@parf.us and bob" {
+		t.Fatalf("%v %v", rep.Collisions, err)
+	}
+	after := dump(t, s)
+	for k, v := range before {
+		if after[k] != v {
+			t.Errorf("a refused run changed %s", k)
 		}
 	}
 }
