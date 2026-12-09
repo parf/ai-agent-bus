@@ -52,6 +52,9 @@ func main() {
 	if version.Print() {
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "bare-names" {
+		os.Exit(bareNames(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	var c config
 	socketDefault, socketDefaultErr := api.DefaultSocketPath()
 	flag.StringVar(&c.addr, "addr", "127.0.0.1:6767", "TCP listen address, any interface; plain HTTP, so off loopback tokens and bodies cross the network unencrypted. AGENT_BUS_ADDR is the CLI's socket, never this")
