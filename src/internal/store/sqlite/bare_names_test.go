@@ -315,3 +315,68 @@ func TestBareNamesRefusesABareNameAUserHolds(t *testing.T) {
 		}
 	}
 }
+
+// A leftover row under a bare name in any table keyed by names refuses the
+// run before anything is written, as a record holding it does.
+func TestBareNamesRefusesABareNameAnyKeyedTableHolds(t *testing.T) {
+	for _, q := range []string{
+		`INSERT INTO credentials (name, current, previous, issued) VALUES ('#voyage', 'x', '', '')`,
+		`INSERT INTO queues (name, in_count, out_count, dropped, expired) VALUES ('#voyage', 0, 0, 0, 0)`,
+		`INSERT INTO activity_days (day, name, slots) VALUES (1, '#voyage', x'')`,
+	} {
+		s := bareFixture(t)
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+		before := dump(t, s)
+		rep, err := s.BareNames(BarePlan{Daemon: "#bus", Only: tomorrow, DryRun: true})
+		if err == nil || len(rep.Collisions) != 1 || !strings.HasPrefix(rep.Collisions[0], "#voyage@parf.us and #voyage in ") {
+			t.Fatalf("%s: %v %v", q, rep.Collisions, err)
+		}
+		if _, err := s.BareNames(BarePlan{Daemon: "#bus", Only: tomorrow}); err == nil {
+			t.Fatalf("%s: the run went ahead", q)
+		}
+		after := dump(t, s)
+		for k, v := range before {
+			if after[k] != v {
+				t.Errorf("%s: a refused run changed %s", q, k)
+			}
+		}
+	}
+}
+
+// A record nothing moved in keeps its stored bytes, whatever their form; a
+// resource's source moves with its record; free text naming a moved record,
+// a Configuration or a filter, is reported and kept.
+func TestBareNamesKeepsUnmovedBytesAndReportsFreeText(t *testing.T) {
+	s := bareFixture(t)
+	odd := `{"owner":"parf","kind":"agent","name":"#odd@parf.us","at":"0001-01-01T00:00:00Z"}`
+	if _, err := s.db.Exec(`INSERT INTO records (name, id, kind, body, owner_id) VALUES ('#odd@parf.us', 70, 'agent', ?, 100)`, odd); err != nil {
+		t.Fatal(err)
+	}
+	card := &protocol.Record{Name: "#card@parf.us", ID: 71, Owner: "parf", Kind: protocol.KindAgent, Config: json.RawMessage(`{"peer":"#voyage@parf.us"}`), Resource: &protocol.Resource{URI: "bus://card", Source: "#voyage@parf.us"}}
+	if err := s.Commit(ports.Change{Records: map[string]*protocol.Record{card.Name: card}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO event_subs (id, source_id, body) VALUES ('e3', 10, '{"id":"e3","target":"#memex@parf.us","selector":{},"filter":"from == \"#voyage@parf.us\"","created_by":"#memex@parf.us"}')`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := s.BareNames(BarePlan{Daemon: "#bus", Only: tomorrow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := dump(t, s)
+	if after["record #odd@parf.us"] != odd {
+		t.Errorf("an unmoved record was rewritten: %s", after["record #odd@parf.us"])
+	}
+	var c protocol.Record
+	if err := json.Unmarshal([]byte(after["record #card@parf.us"]), &c); err != nil || c.Resource == nil || c.Resource.Source != "#voyage" || string(c.Config) != `{"peer":"#voyage@parf.us"}` {
+		t.Errorf("card: %s %v", after["record #card@parf.us"], err)
+	}
+	if !strings.Contains(after["subscription e3"], `#voyage@parf.us`) {
+		t.Errorf("a filter was rewritten: %s", after["subscription e3"])
+	}
+	if got := strings.Join(rep.Mentions, "; "); got != "event subscription e3 filter mentions #voyage@parf.us; record #card@parf.us configuration mentions #voyage@parf.us" {
+		t.Errorf("mentions: %s", got)
+	}
+}
