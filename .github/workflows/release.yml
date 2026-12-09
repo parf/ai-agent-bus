@@ -78,6 +78,7 @@ jobs:
       - name: Build tmux
         run: src/tools/build-tmux-darwin.sh "$RUNNER_TEMP/tmux-build" dist-tools/tmux
       - name: Each tmux slice runs on the oldest supported macOS
+        shell: bash
         run: |
           for arch in arm64 x86_64; do
             printf '%s: ' "$arch"; vtool -arch "$arch" -show-build dist-tools/tmux | awk '$1 == "minos" { print "minos", $2 }'
