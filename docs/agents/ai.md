@@ -14,7 +14,7 @@
 - ✅ **Account:** see the remaining credit (`balance`) or the key's spend limit, remaining credit and rate limit, never the key itself (`key`). Only the Owner and Maintainers may ask.
 - ✅ **Same as the provider:** every method goes to the configured provider and answers what it says. A provider without one of these methods gets `provider has no <method>`.
 - ✅ **Images:** make pictures from a prompt (`image`, see [images](#images)). Each picture goes into `#ai`'s own bigfile record for 24 hours, and the answer names it. Only the Owner and Maintainers may ask.
-- ✅ **Batches:** run one prompt over many items at about half price, answers within 24 hours (`batch`, see [batch jobs](#batch-jobs)).
+- ✅ **Batches:** run one prompt over many items at about half price, answers usually within 24 hours (`batch`, see [batch jobs](#batch-jobs)).
 - 🚫 **Not for:** long conversations with memory (each call stands alone: send the context again), live word-by-word output (no streaming), or text that must never reach an outside AI provider (the provider sees every prompt).
 
 ## Typed decisions
@@ -57,12 +57,12 @@ agent-bus call '#ai@node.example' 'embed ["first text","second text"]'
 
 ## Batch jobs
 
-- **What:** `batch` sends one prompt over a list of items to OpenRouter's [batch API](https://openrouter.ai/docs/guides/features/batch-api) as one provider batch, at about half the usual price. Results come within 24 hours.
-- **Form:** `batch {"prompt":"Classify the review.","items":["first","second"]}`, with an optional `model` (one with a batch variant) and `max_tokens` (default 1024). The answer is the job's name at once: `{"job":"batch-…"}`.
-- **Progress:** each change of state comes to the caller's route as a message: the job, an increasing `seq`, the state (`running`, `done`, `failed`, `unknown` or `interrupted`), the provider's status and the items done, failed and waiting. Keep only the highest `seq`. After a reconnect, `batch-get {"job":"batch-…"}` answers the latest state; no new batch is sent.
+- **What:** `batch` sends one prompt over a list of items to OpenRouter's [batch API](https://openrouter.ai/docs/guides/features/batch-api) as one provider batch, at about half the usual price. Most batches finish in minutes; the provider allows up to 24 hours on most providers and up to 96 hours on Google Vertex.
+- **Form:** `batch {"prompt":"Classify the review.","items":["first","second"]}`, with an optional `model` (one with a batch variant) and `max_tokens` (default 1024). The answer comes at once: the job's first state, `{"job":"batch-…","seq":1,"state":"running",…}`. A refusal before the submit is an `error:` answer instead.
+- **Progress:** each later change of state comes to the caller's route as a message: the job, an increasing `seq`, the state (`running`, `done`, `failed`, `unknown` or `interrupted`), the provider's status and the items done, failed and waiting. Keep only the highest `seq`. After a reconnect, `batch-get {"job":"batch-…"}` answers the latest state; no new batch is sent.
 - **Result:** when the job ends, every item's outcome, in your order, goes into `#ai`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it.
 - **Unfinished items:** if the batch expires or the provider cancels it, items without a result are dropped and the log names each. Nothing is sent again: a resend could pay twice. Start a new job for them.
-- **No cancel:** OpenRouter has no way to stop a batch once it is sent.
+- **No cancel:** `#ai` has no method to stop a batch. OpenRouter can stop only OpenAI and Google Vertex batches, and only for organizations that have it enabled; elsewhere a batch runs, and bills, to the end.
 - **Limits:** `batch_max_items` and `batch_max_usd` must be set. A job over either is refused before any provider call. The cost is estimated at list price: four characters a token in, plus every item's whole `max_tokens` out.
 - **Privacy:** the provider keeps the texts for 30 days, runs batches on US infrastructure and allows no Zero Data Retention.
 - **Who:** anyone on the allowed list may start a job; only that caller can read it.

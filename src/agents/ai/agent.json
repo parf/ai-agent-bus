@@ -116,7 +116,7 @@
     },
     "batch": {
       "text": "batch <JSON request>",
-      "help": "Run one prompt over many items through the provider's batch API, at about half price, with answers within 24 hours. The reply is the job's name at once; each change of its state comes to you as a message naming the job and an increasing seq. The provider keeps the texts 30 days, runs on US infrastructure and allows no Zero Data Retention.",
+      "help": "Run one prompt over many items through the provider's batch API, at about half price; most finish in minutes, some take up to 24 hours (96 on Google Vertex). The reply is the job's first state at once, naming the job; each change of its state comes to you as a message naming the job and an increasing seq. The provider keeps the texts 30 days, runs on US infrastructure and allows no Zero Data Retention.",
       "args": [
         {
           "name": "request",

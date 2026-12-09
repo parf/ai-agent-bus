@@ -5,11 +5,12 @@ the job's name; `batch-get {job}` answers the latest state to the caller who sta
 running jobs between messages and sends the caller an update on each state change (job, increasing seq, whole state).
 """
 import json
+import math
 import re
 import time
 import urllib.parse
 
-from batch_job import DONE, FAILED, FINAL_PROVIDER, RUNNING, Jobs, Refused, custom_id
+from batch_job import FINAL_PROVIDER, RUNNING, Jobs, Refused, custom_id, ordered
 from provider_http import ProxyError
 
 MODEL_ID = r"[A-Za-z0-9._/~:@+-]{1,128}"
@@ -65,8 +66,9 @@ def parse(word, request):
 def caps(config):
     """(max items, max USD) from Configuration; a batch is refused until both are set (RD249)."""
     items, money = config.get("batch_max_items"), config.get("batch_max_usd")
-    if type(items) is not int or items < 1 or not isinstance(money, (int, float)) or isinstance(money, bool) or money <= 0:
-        raise ProxyError("batch needs Configuration batch_max_items and batch_max_usd")
+    if type(items) is not int or items < 1 or not isinstance(money, (int, float)) or isinstance(money, bool) \
+            or not math.isfinite(money) or money <= 0:
+        raise ProxyError("batch needs Configuration batch_max_items and batch_max_usd, positive finite numbers")
     return items, float(money)
 
 
@@ -85,7 +87,10 @@ def list_price(call, model):
     prices = []
     for endpoint in result["data"]["endpoints"]:
         pricing = endpoint.get("pricing") or {}
-        prices.append((float(pricing["prompt"]), float(pricing["completion"])))
+        price = (float(pricing["prompt"]), float(pricing["completion"]))
+        if not all(math.isfinite(p) and p >= 0 for p in price):
+            raise ProxyError("cannot price " + model + ": the provider lists a price that is not a finite number of 0 or more")
+        prices.append(price)
     if not prices:
         raise ProxyError("cannot price " + model + ": it lists no endpoints")
     return max(p for p, _ in prices), max(c for _, c in prices)
@@ -142,38 +147,40 @@ class Batches:
         if count > max_items:
             return f"error: batch of {count} items is over batch_max_items {max_items}; nothing was sent"
         cost = estimate(argument, list_price(self.call, model))
-        if cost > max_usd:
+        if not cost <= max_usd:  # a NaN estimate is refused too
             return f"error: batch estimate {cost:.4f} USD at list price is over batch_max_usd {max_usd:g}; nothing was sent"
         payload = request_body(argument, model)
         if len(payload) > SUBMIT_MAX:
             return f"error: batch request exceeds {SUBMIT_MAX} bytes; split the items"
         job = self.jobs.create(caller, route, model, count)
         lease = self._lock(job["job"])
+        # The answer is the job's first state (seq 1). Nothing is sent before it, so a caller's
+        # `call` gets this answer and not an update; the poller sends every later change.
         try:
             try:
                 status, result = self.call("batch", "POST", "/batches", payload)
             except Exception as error:
                 # The submit may have reached the provider: recorded as unknown, never sent again.
-                self._tell(job, self.jobs.unknown(job, type(error).__name__))
-                return json.dumps({"job": job["job"]})
+                return self._answer(self.jobs.unknown(job, type(error).__name__))
             if isinstance(result, str) and status >= 500:
                 # A server error does not prove the batch was not taken: unknown, never sent again.
-                self._tell(job, self.jobs.unknown(job, result.removeprefix("error: ")))
-                return json.dumps({"job": job["job"]})
+                return self._answer(self.jobs.unknown(job, result.removeprefix("error: ")))
             if isinstance(result, str):
-                self._tell(job, self.jobs.not_submitted(job, result.removeprefix("error: ")))
+                self.jobs.not_submitted(job, result.removeprefix("error: "))
                 return result
             if not isinstance(result.get("id"), str) or not result["id"]:
-                self._tell(job, self.jobs.unknown(job, "the provider accepted the batch without an id"))
-                return json.dumps({"job": job["job"]})
-            self._tell(job, self.jobs.submitted(job, result["id"], result.get("status") or "validating"))
-            return json.dumps({"job": job["job"]})
+                return self._answer(self.jobs.unknown(job, "the provider accepted the batch without an id"))
+            return self._answer(self.jobs.submitted(job, result["id"], result.get("status") or "validating"))
         finally:
             if lease is not None:
                 try:
                     lease.release()
                 except Exception:
                     pass
+
+    @staticmethod
+    def _answer(update):
+        return json.dumps(update, ensure_ascii=False)
 
     def get(self, name, caller):
         try:
@@ -230,18 +237,20 @@ class Batches:
             self._tell(job, self.jobs.observe(job, state, result.get("request_counts") or {}))
             return
         error = (result.get("error") or {}).get("message") if isinstance(result.get("error"), dict) else None
-        results = [one for one in (result.get("results") or []) if isinstance(one, dict)]
-        update, items = self.jobs.finish(job, state, [self._result(one) for one in results], error)
-        if job["state"] == DONE:
+        results = [self._result(one) for one in (result.get("results") or []) if isinstance(one, dict)]
+        name = None
+        if state != "failed":
+            # The result is stored before `done` is published, so a done job always names a stored file.
+            # A refused store leaves the job running; the next poll reads the results again and retries.
             name = job["job"] + ".json"
+            items = ordered(job["count"], results)
             try:
                 self.store.bigfile.put(name, json.dumps({"job": job["job"], "model": job["model"], "items": items},
                                                         ensure_ascii=False).encode(), ttl=RESULT_TTL)
-                job["result"] = name
-                self.jobs.kv.set(job["job"], job, kind="json")
-                update = self.jobs.update(job)
             except Exception as failure:
-                self.log(f"batch {job['job']}: results not stored: {type(failure).__name__}")
+                self.log(f"batch {job['job']}: results not stored, trying again next poll: {type(failure).__name__}")
+                return
+        update, _ = self.jobs.finish(job, state, results, error, result_file=name)
         self._tell(job, update)
 
     @staticmethod

@@ -57,8 +57,8 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
 ## Batch cancel
 
 - **What:** a `batch-cancel` method in `#ai`.
-- **Deferred:** BAT1 (#ab-dir, 2026-12-09): OpenRouter has no cancel endpoint, and a cancel that keeps billing would mislead.
-- **To start it:** OpenRouter adds a cancel endpoint.
+- **Deferred:** BAT1 (#ab-dir, 2026-12-09): OpenRouter's `POST /api/v1/batches/{id}/cancel` stops only OpenAI and Google Vertex batches, and only where the organization has it enabled; elsewhere a cancel would keep billing and mislead.
+- **To start it:** the owner asks for cancel on the providers that support it, or OpenRouter extends it to every provider.
 
 ## Per-owner batch results
 

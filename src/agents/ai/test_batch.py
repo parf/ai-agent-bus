@@ -45,7 +45,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
         server.gets.append(self.path)
         if self.path == f'/v1/models/{MODEL}/endpoints':
             return self.answer(200, {'data': {'id': MODEL, 'endpoints': [
-                {'pricing': {'prompt': '0.000001', 'completion': '0.000002'}},
+                {'pricing': {'prompt': server.price, 'completion': '0.000002'}},
                 {'pricing': {'prompt': '0.0000005', 'completion': '0.000004'}}]}})
         match = re.fullmatch(r'/v1/batches/(batch_[0-9]+)', self.path)
         if not match or match.group(1) not in server.batches:
@@ -118,9 +118,12 @@ class Locks:
 
 class Bigfile:
     def __init__(self):
-        self.files = {}
+        self.files, self.refusals = {}, 0
 
     def put(self, name, data, *, ttl):
+        if self.refusals:
+            self.refusals -= 1
+            raise Refusal(507, 'bigfile store full')
         self.files[name] = (bytes(data), ttl)
 
 
@@ -144,6 +147,7 @@ class Batch(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
         self.server.submits, self.server.batches, self.server.gets, self.server.script = [], {}, [], []
         self.server.refuse = self.server.gone = self.server.failing = self.server.broken = False
+        self.server.price = '0.000001'
         create_connection = socket.create_connection
 
         def local_only(address, *args, **kwargs):
@@ -162,6 +166,7 @@ class Batch(unittest.TestCase):
                        'batch_max_items': 100, 'batch_max_usd': 5, 'batch_poll': 5}
         self.store = Store()
         self.log = io.StringIO()
+        self.answers = []
 
     def call(self, body, caller='#alice@t', **route):
         envelope = {'from': caller, 'body': body, 'roles': [], 'topic': 'jobs', 'tag': 'b1', **route}
@@ -169,7 +174,11 @@ class Batch(unittest.TestCase):
             return proxy.handle(Message.received(envelope, None), self.config, KEY, self.store, None)
 
     def start(self, items, caller='#alice@t', **extra):
-        return self.call('batch ' + json.dumps({'prompt': 'Classify the review.', 'items': items, **extra}), caller)
+        """The answer to batch: the job's first state, which the caller sees before any update."""
+        answer = self.call('batch ' + json.dumps({'prompt': 'Classify the review.', 'items': items, **extra}), caller)
+        if answer.startswith('{'):
+            self.answers.append(json.loads(answer))
+        return answer
 
     def poll(self, store=None):
         """One poll by a kept process: `store` is the same record seen from a restarted process."""
@@ -177,7 +186,8 @@ class Batch(unittest.TestCase):
             proxy.batches(store or self.store, self.config, KEY, {}).poll()
 
     def updates(self):
-        return [body for _, body, _ in self.store.bus.sent]
+        """Every state the caller saw: the batch answers, then the updates the poller sent."""
+        return self.answers + [body for _, body, _ in self.store.bus.sent]
 
     def test_one_submit_and_results_in_the_callers_order(self):
         items = [f'review {i}' for i in range(20)]
@@ -273,12 +283,13 @@ class Batch(unittest.TestCase):
         self.assertRegex(self.start(['a', 'b', 'c'], max_tokens=1000), r'^error: batch estimate 0\.0120 USD at list price is over batch_max_usd 0\.01')
         self.assertEqual(self.server.submits, [], 'the estimate refuses before the submit')
         del self.config['batch_max_usd']
-        self.assertEqual(self.start(['a']), 'error: batch needs Configuration batch_max_items and batch_max_usd')
+        self.assertEqual(self.start(['a']), 'error: batch needs Configuration batch_max_items and batch_max_usd, positive finite numbers')
 
     def test_a_model_without_a_batch_variant_gets_the_providers_refusal(self):
         self.server.refuse = True
         self.assertEqual(self.start(['a']), 'error: 400 model has no batch variant')
-        self.assertEqual(self.updates()[-1]['state'], 'failed')
+        self.assertEqual(self.updates(), [], 'the refusal is the answer; no update follows')
+        self.assertEqual([job['state'] for job in self.store.kv.values.values()], ['failed'])
         self.poll()
         self.assertEqual(len(self.server.submits), 1)
 
@@ -358,6 +369,65 @@ class Batch(unittest.TestCase):
         import provider_http
         ceiling = inspect.signature(provider_http.arm_deadline).parameters['ceiling'].default
         self.assertLess(ceiling, batch.LOCK_TTL, 'a poll or submit must end while its job is still locked')
+
+    def test_the_batch_answer_reaches_the_caller_before_any_update_through_the_kept_process(self):
+        events = []
+        store = self.store
+        store.bus.send = lambda to, body, **options: events.append(('send', json.loads(body)))
+        envelope = {'message_id': 'm1', 'from': '#alice@t', 'roles': [], 'topic': 'jobs', 'tag': 'b1',
+                    'body': 'batch ' + json.dumps({'prompt': 'Classify.', 'items': ['a', 'b']})}
+
+        class Bus:
+            name = '#ai@t'
+            queue = [envelope]
+
+            def record(self, name):
+                return store
+
+            def consume(self, *, wait, share):
+                if not self.queue:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return None
+                return Message.received(self.queue.pop(0), self)
+
+            def reply(self, message, body):
+                events.append(('reply', json.loads(body)))
+
+            def done(self, message):
+                events.append(('done', None))
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        with contextlib.redirect_stderr(self.log):
+            proxy.serve(Bus(), self.config, KEY, None)
+        self.assertEqual([kind for kind, _ in events], ['reply'], 'the answer comes first and nothing precedes it')
+        first = events[0][1]
+        self.assertEqual((first['seq'], first['state'], first['items']), (1, 'running', 2))
+        self.assertRegex(first['job'], r'^batch-[0-9a-f]{16}$')
+
+    def test_results_are_stored_before_done_and_a_refused_store_is_retried(self):
+        job = json.loads(self.start(['a', 'b']))['job']
+        self.store.bigfile.refusals = 1
+        self.poll()
+        self.assertEqual(self.store.bigfile.files, {})
+        latest = json.loads(self.call('batch-get ' + json.dumps({'job': job})))
+        self.assertEqual((latest['state'], latest['seq']), ('running', 1), 'never done without its stored result')
+        self.assertIn(f'batch {job}: results not stored, trying again next poll: Refusal', self.log.getvalue())
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['state'], final['seq'], final['result']), ('done', 2, job + '.json'))
+        self.assertIn(final['result'], self.store.bigfile.files)
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_cap_or_price_that_is_not_a_finite_number_is_refused_before_the_submit(self):
+        for cap in (float('nan'), float('inf')):
+            self.config['batch_max_usd'] = cap
+            self.assertEqual(self.start(['a']), 'error: batch needs Configuration batch_max_items and batch_max_usd, positive finite numbers')
+        self.config['batch_max_usd'] = 5
+        for price in ('NaN', 'Infinity', '-0.5'):
+            self.server.price = price
+            self.assertEqual(self.start(['a']), f'error: cannot price {MODEL}: the provider lists a price that is not a finite number of 0 or more')
+        self.assertEqual(self.server.submits, [])
+
 
 
 if __name__ == '__main__':
