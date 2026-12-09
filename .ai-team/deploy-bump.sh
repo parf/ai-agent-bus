@@ -313,7 +313,7 @@ elif [[ -n $agents ]]; then
   anext=$(bumped "$AV" "$AV") || exit 1
   fresh "$ACL" "$anext"
 elif ((have_asummary)); then
-  refuse "--agents-summary given, but no commit since ${last:0:8} changed src/agents/"
+  refuse "--agents-summary given, but no commit since ${last:0:8} changed src/agents/: the pack is not bumped (a bundled client change bumps only the agents that bundle it); drop --agents-summary"
 fi
 # Each bundled agent's own bump, planned before anything is written.
 utoday=$(date -u +%F)

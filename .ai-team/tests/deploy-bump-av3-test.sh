@@ -53,6 +53,14 @@ out=$(run --agent-note=a='Client note.'); echo "$out" | tail -2
 check "c  the Version commit holds exactly the bus pair and a's pair" "$(git show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')" "CHANGELOG.1.0.md src/agents/a/CHANGELOG.md src/agents/a/agent.json src/internal/version/VERSION "
 check "c  a's entry and the pack version" "$(sed -n '3,5p' src/agents/a/CHANGELOG.md | tr '\n' '|') pack=$(cat src/agents/VERSION)" "## 1.0.1||Client note.| pack=1.0.0"
 check "c  the bus changelog got the bus entry, not the note" "$(grep -c 'Client note' CHANGELOG.1.0.md)$(sed -n '5p' CHANGELOG.1.0.md)" "0s"
+# (cc) a client-only window, as #ab-ceo met it: the plan, the notes and the summary check agree
+mkrepo $base/cc; touch_commit src/clients/python/agent_bus/client.py
+check "cc the plan bumps a, the agent bundling the client" "$(DEPLOY_REPO=$PWD bash "$script" --plan | grep -c $'^bump\ta\t')" "1"
+before=$(git rev-parse HEAD)
+out=$(run --agents-summary='p' --agent-note=a='N'); has "cc --agents-summary refused, saying why and what to do" "$out" "a bundled client change bumps only the agents that bundle it); drop --agents-summary"
+check "cc no refusal committed anything" "$(git rev-parse HEAD) $(git status --porcelain | wc -l)" "$before 0"
+out=$(run --agent-note=a='Bundles the new client.'); rc=$?; echo "$out" | tail -1
+check "cc the same window with the plan's key and no --agents-summary deploys" "$rc $(git log -1 --format=%s) $(head1 src/agents/a/CHANGELOG.md)" "0 Version 1.0.6 ## 1.0.1"
 # (m) a bump missed in the previous window: --accept-missed drafts from that window and writes the entry
 mkrepo $base/m; touch_commit src/agents/b/x.py; git commit -q --allow-empty -m "other work"
 echo 1.0.6 >src/internal/version/VERSION; git commit -q -am "Version 1.0.6"; git commit -q --allow-empty -m "later work"
