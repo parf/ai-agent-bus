@@ -4,7 +4,6 @@ set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/usr/sbin
 fail() { echo "FAIL $*" >&2; exit 1; }
 pass() { echo "PASS $*"; }
-host=$(cat /proc/sys/kernel/hostname)
 
 mkdir /root/valid
 tar -xzf /package/agent-bus-*.tar.gz -C /root/valid --strip-components=1
@@ -52,7 +51,7 @@ runner=$(uctl show -p MainPID --value agent-bus-runner.service)
 [ "$(awk '/^Uid:/{print $2}' /proc/$runner/status)" = "$uid" ] || fail "runner does not run as alice"
 grep -q "user@$uid.service/.*agent-bus-runner.service" /proc/$runner/cgroup || fail "runner is not in alice's user manager: $(cat /proc/$runner/cgroup)"
 [ "$(stat -c '%U %a' /home/alice/.local/state/agent-bus/runner/runner.env)" = "alice 600" ] || fail "runner.env owner or mode"
-as_alice agent-bus help "#runner/alice-user@$host" >/evidence/runner-help.out 2>&1 || fail "the runner does not answer"
+as_alice agent-bus help "#runner/alice-user" >/evidence/runner-help.out 2>&1 || fail "the runner does not answer"
 pass "#runner/alice-user runs as alice in her user manager and answers"
 
 ./agent-bus-setup --runner install --user-runner --for alice >/evidence/install2.out 2>&1 || fail "second install"
@@ -62,11 +61,11 @@ pass "a second install plans nothing"
 pkg=/home/alice/.local/share/agent-bus/agent.d/tmux-sessions
 as_alice /usr/local/lib/agent-bus/current/agents/standalone/tmux-sessions/package.sh "$pkg" || fail "package tmux-sessions as alice"
 as_alice sh -c 'umask 077; printf "%s\n" "{\"tmux-sessions\":{\"enabled\":true,\"sandbox\":\"off\"}}" > /home/alice/.local/state/agent-bus/runner/agents.json'
-as_alice agent-bus call "#runner/alice-user@$host" --wait 20s reload >/evidence/reload1.out 2>&1 || { cat /evidence/reload1.out; fail "reload"; }
-tmux_name=$(as_alice agent-bus ls 2>/dev/null | grep -o '#tmux-sessions@[^"]*' | sed -n 1p)
+as_alice agent-bus call "#runner/alice-user" --wait 20s reload >/evidence/reload1.out 2>&1 || { cat /evidence/reload1.out; fail "reload"; }
+tmux_name=$(as_alice agent-bus ls 2>/dev/null | grep -o '#tmux-sessions\(@[^"]*\)\?' | sed -n 1p)
 [ -n "$tmux_name" ] || fail "no tmux-sessions record after reload: $(cat /evidence/reload1.out)"
 printf '%s' '{"session":"work","windows":[{"name":"w1","cwd":"/home/alice","command":"sleep 100000"}]}' | as_alice agent-bus config "$tmux_name" - >/evidence/config.out 2>&1 || fail "configure"
-as_alice agent-bus call "#runner/alice-user@$host" --wait 20s reload >/evidence/reload2.out 2>&1 || fail "reload after config"
+as_alice agent-bus call "#runner/alice-user" --wait 20s reload >/evidence/reload2.out 2>&1 || fail "reload after config"
 as_alice agent-bus call "$tmux_name" --wait 20s start >/evidence/start.out 2>&1 || { cat /evidence/start.out; fail "start"; }
 if grep -q '"body":"error' /evidence/start.out; then fail "start answered an error: $(cat /evidence/start.out)"; fi
 for _ in $(seq 1 50); do pgrep -u alice -x sleep >/dev/null && break; sleep .1; done
@@ -82,7 +81,7 @@ same() {
   [ "$(pgrep -u alice -f 'tmux new-session -d -s work' | sed -n 1p)" = "$server" ] && [ "$(pgrep -u alice -fx 'sleep 100000')" = "$pane" ] || fail "$1: tmux pids changed"
   uctl is-active --quiet ab-session-work.scope || fail "$1: the session scope is not active"
 }
-as_alice agent-bus call "#runner/alice-user@$host" --wait 20s reload >/dev/null 2>&1 || fail "reload"
+as_alice agent-bus call "#runner/alice-user" --wait 20s reload >/dev/null 2>&1 || fail "reload"
 same "runner reload"
 uctl stop agent-bus-runner.service; uctl start agent-bus-runner.service
 same "runner stop and start"
@@ -118,7 +117,7 @@ old_pid=$(pgrep -u alice -fx 'sleep 100001' || true)
 tr '\0' '\n' </proc/$old_pid/environ | grep -x "XDG_STATE_HOME=$old_state" >/dev/null || fail "old window state home"
 old_lock=$(stat -c '%i %Y %s' $old_state/sessions/launcher.lock)
 printf '%s' "$old_config" | as_alice agent-bus config "$tmux_name" - >/evidence/config-old.out 2>&1 || fail "configure the old set"
-as_alice agent-bus call "#runner/alice-user@$host" --wait 20s reload >/dev/null 2>&1 || fail "reload with the old set"
+as_alice agent-bus call "#runner/alice-user" --wait 20s reload >/dev/null 2>&1 || fail "reload with the old set"
 as_alice agent-bus call "$tmux_name" --status >/evidence/status-old.out 2>&1 || true
 grep -q 'ok: 1/1' /evidence/status-old.out || fail "status after the switch: $(cat /evidence/status-old.out)"
 as_alice agent-bus call "$tmux_name" --wait 20s start >/evidence/start-old.out 2>&1 || fail "start after the switch"
@@ -138,7 +137,7 @@ if uctl is-active --quiet agent-bus-runner.service; then fail "runner still acti
 [ ! -e /home/alice/.local/state/agent-bus/runner ] || fail "state left after uninstall"
 [ ! -e /etc/systemd/user/agent-bus-runner.service ] || fail "template left after the last uninstall"
 agent-bus-admin token owner@fresh >/root/owner.token
-code=$(curl -sS --unix-socket /run/agent-bus/bus.sock -H "X-Agent-Bus-Token: $(cat /root/owner.token)" -o /dev/null -w '%{http_code}' "http://bus/lookup?name=%23runner%2Falice-user%40$host")
+code=$(curl -sS --unix-socket /run/agent-bus/bus.sock -H "X-Agent-Bus-Token: $(cat /root/owner.token)" -o /dev/null -w '%{http_code}' "http://bus/lookup?name=%23runner%2Falice-user")
 [ "$code" = 404 ] || fail "record left after uninstall ($code)"
 same "uninstall"
 pass "uninstall removes unit, state, template and record, and leaves tmux running"

@@ -90,21 +90,21 @@ as_alice sudo /usr/local/bin/agent-bus-setup --runner install >/evidence/runner.
 cp -a /usr/local/lib/agent-bus/current/agents/debug /var/lib/agent-bus/agent.d/debug
 # debug serves itself: its Owner registers it and hands its token to the
 # runner once (docs/runner/configuration.md#agents-that-serve-themselves).
-as_alice agent-bus register "#debug@$realm" --allow=@owner >/evidence/register.log 2>&1 || { cat /evidence/register.log >&2; fail "alice could not register #debug"; }
+as_alice agent-bus register "#debug" --allow=@owner >/evidence/register.log 2>&1 || { cat /evidence/register.log >&2; fail "alice could not register #debug"; }
 tokens=/var/lib/agent-bus/runner/tokens
 install -d -o agent-bus-runner -m 700 "$tokens"
-as_alice agent-bus token "#debug@$realm" | install -o agent-bus-runner -m 600 /dev/stdin "$tokens/%23debug@$realm"
-as_alice agent-bus call "#runner@$realm" reload >/evidence/reload.log 2>&1 || { cat /evidence/reload.log >&2; fail "the runner did not reload"; }
+as_alice agent-bus token "#debug" | install -o agent-bus-runner -m 600 /dev/stdin "$tokens/%23debug"
+as_alice agent-bus call "#runner" reload >/evidence/reload.log 2>&1 || { cat /evidence/reload.log >&2; fail "the runner did not reload"; }
 for _ in $(seq 1 60); do
-  as_alice agent-bus call "#debug@$realm" --wait 2s ping >/dev/null 2>&1 && break
+  as_alice agent-bus call "#debug" --wait 2s ping >/dev/null 2>&1 && break
   sleep .5
 done
-if ! as_alice sh /fixture/check-deploy.sh >/evidence/check-deploy.log 2>&1; then
+if ! as_alice sh /fixture/check-deploy.sh '#debug' >/evidence/check-deploy.log 2>&1; then
   cat /evidence/check-deploy.log >&2
   fail "check-deploy.sh failed"
 fi
 grep -E '^Checks: [1-9]' /evidence/check-deploy.log >/dev/null || fail "check-deploy.sh ran no selftest"
-pass "check-deploy.sh: $(grep -E '^Checks: ' /evidence/check-deploy.log) passed against #debug@$realm"
+pass "check-deploy.sh: $(grep -E '^Checks: ' /evidence/check-deploy.log) passed against #debug"
 
 # The client edition, from another account and without root, joins the node.
 useradd -m -s /bin/bash bob
@@ -123,28 +123,28 @@ as_bob sh -c "curl -fsSL https://releases.test/good/install.sh | sh -s -- --clie
 [ "$(as_bob agent-bus status | python3 -c 'import json,sys; print(json.load(sys.stdin)["you"])')" = bob ] || fail "the client edition is not bob on the bus"
 # A request and its reply, from the client, to an agent the runner serves:
 # refused before alice allows bob, answered after.
-if as_bob agent-bus call "#debug@$realm" --wait 10s ping >/evidence/bob-refused.log 2>&1; then fail "debug answered bob before alice allowed him"; fi
+if as_bob agent-bus call "#debug" --wait 10s ping >/evidence/bob-refused.log 2>&1; then fail "debug answered bob before alice allowed him"; fi
 grep -q 'not on that record' /evidence/bob-refused.log || { cat /evidence/bob-refused.log >&2; fail "bob was refused for another reason"; }
-as_alice agent-bus manage "#debug@$realm" --add-to-set-allow=bob >/dev/null
-as_bob agent-bus call "#debug@$realm" --wait 10s ping >/evidence/bob-ping.log 2>&1 || { cat /evidence/bob-ping.log >&2; fail "debug did not answer bob"; }
+as_alice agent-bus manage "#debug" --add-to-set-allow=bob >/dev/null
+as_bob agent-bus call "#debug" --wait 10s ping >/evidence/bob-ping.log 2>&1 || { cat /evidence/bob-ping.log >&2; fail "debug did not answer bob"; }
 grep -q answered_at /evidence/bob-ping.log || { cat /evidence/bob-ping.log >&2; fail "debug's answer to bob is not its ping"; }
-pass "client edition installed by bob without root; it calls #debug@$realm and gets the reply"
+pass "client edition installed by bob without root; it calls #debug and gets the reply"
 
 # An MCP tool call through the client's compiled face.
 # ab_ls lists agents with a reader now; debug's reader can be between two waits, so ask again, a few times.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   as_bob python3 /fixture/mcp-call.py ab_ls '{}' /home/bob/.local/bin/agent-bus-mcp >/evidence/mcp-ls.out 2>&1 || { cat /evidence/mcp-ls.out >&2; fail "the MCP tool call failed"; }
-  ! grep -q "^#debug@$realm " /evidence/mcp-ls.out || break
+  ! grep -q "^#debug " /evidence/mcp-ls.out || break
   sleep 1
 done
-grep -q "^#debug@$realm " /evidence/mcp-ls.out || { cat /evidence/mcp-ls.out >&2; fail "the MCP listing does not show #debug@$realm"; }
-pass "MCP tool call ab_ls through the compiled agent-bus-mcp lists #debug@$realm"
+grep -q "^#debug " /evidence/mcp-ls.out || { cat /evidence/mcp-ls.out >&2; fail "the MCP listing does not show #debug"; }
+pass "MCP tool call ab_ls through the compiled agent-bus-mcp lists #debug"
 
 # The same command again with a newer release out: the node updates, keeps
 # its data and the release it replaced; --version takes it back.
 next=$(cat /fixture/NEXT)
 deploy_checked() { # label
-  as_alice sh /fixture/check-deploy.sh >"/evidence/check-deploy-$1.log" 2>&1 || { cat "/evidence/check-deploy-$1.log" >&2; fail "check-deploy.sh failed $1"; }
+  as_alice sh /fixture/check-deploy.sh '#debug' >"/evidence/check-deploy-$1.log" 2>&1 || { cat "/evidence/check-deploy-$1.log" >&2; fail "check-deploy.sh failed $1"; }
   [ "$(as_bob agent-bus status | python3 -c 'import json,sys; print(json.load(sys.stdin)["you"])')" = bob ] || fail "bob's credential stopped working $1"
 }
 release_of() { cat "/usr/local/lib/agent-bus/$(readlink /usr/local/lib/agent-bus/current)/internal/version/VERSION"; }
