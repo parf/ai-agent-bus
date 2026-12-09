@@ -664,9 +664,10 @@ var userManagerAvailable = func() error {
 
 // userRecords are the registry's user-account runners on this host, by person:
 // the refresh walks these, never the home directories.
-// A runner's realm is whichever it was registered under: the host's, or a
-// bus realm of the day.
-func userRecords(bus *ownerClient) ([]string, error) {
+// A runner's name is whichever it was registered under: bare, the host's
+// realm, or a bus realm of the day. A person with more than one is refused by
+// name, as setup refuses them (runnerRealm).
+func userRecords(bus realmBus) ([]string, error) {
 	code, out, err := bus.call("GET", "/ls?kind=agent", nil)
 	if err != nil || code != http.StatusOK {
 		return nil, fmt.Errorf("list agents: %d %v", code, err)
@@ -675,11 +676,20 @@ func userRecords(bus *ownerClient) ([]string, error) {
 	if err := json.Unmarshal(out, &rows); err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
-	re := regexp.MustCompile(`^#runner/([a-z][a-z0-9_-]{0,21})-user@.+$`)
+	re := regexp.MustCompile(`^#runner/([a-z][a-z0-9_-]{0,21})-user(@[^@]+)?$`)
 	var people []string
+	names := map[string][]string{}
 	for _, r := range rows {
 		if m := re.FindStringSubmatch(r.Name); m != nil && r.Owner == m[1] {
-			people = append(people, m[1])
+			if names[m[1]] == nil {
+				people = append(people, m[1])
+			}
+			names[m[1]] = append(names[m[1]], r.Name)
+		}
+	}
+	for _, p := range people {
+		if len(names[p]) > 1 {
+			return nil, fmt.Errorf("%s has more than one user-account runner record (%s); remove all but one", p, strings.Join(names[p], ", "))
 		}
 	}
 	return people, nil

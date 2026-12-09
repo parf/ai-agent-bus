@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -128,5 +129,17 @@ func TestHostRunnerNameIsTheBareRunner(t *testing.T) {
 	}
 	if p, err = namedRunner(bus, "ops", "parf"); err != nil || p.name != "#runner/ops@named.test" {
 		t.Fatalf("a named runner beside it: %q, %v", p.name, err)
+	}
+}
+
+// The upgrade refresh finds a user runner registered bare or in any realm,
+// one per person, and refuses a person with two (SN1).
+func TestUserRecordsFindsBothSpellings(t *testing.T) {
+	people, err := userRecords(fakeRealmBus{registered: []string{"#runner/alice-user", "#runner/bob-user@parf.us", "#runner/alice@parf.us"}})
+	if err != nil || !slices.Equal(people, []string{"alice", "bob"}) {
+		t.Fatalf("user runners = %q, %v", people, err)
+	}
+	if _, err := userRecords(fakeRealmBus{registered: []string{"#runner/alice-user", "#runner/alice-user@parf.us"}}); err == nil || !strings.Contains(err.Error(), "#runner/alice-user, #runner/alice-user@parf.us") {
+		t.Fatalf("two records of one person: %v", err)
 	}
 }
