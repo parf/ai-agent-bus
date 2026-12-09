@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
@@ -144,4 +145,38 @@ func containsRecordJSONField(t *testing.T, raw []byte, name string) bool {
 		}
 	}
 	return false
+}
+
+func TestSendResultCountsWaitingReadsBeforeDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBusWith(t, "#svc@h", "sender@h")
+		send := func(topic string, count int) protocol.SendResult {
+			t.Helper()
+			got, err := b.SendResult(protocol.Envelope{From: "sender@h", To: "#svc@h", Topic: topic, Body: "work"})
+			if err != nil || got.Readers == nil || *got.Readers != count {
+				t.Fatalf("send with %d readers: %+v / %v", count, got, err)
+			}
+			return got
+		}
+
+		idle := send("idle", 0)
+		if n := queued(b, "#svc@h"); n != 1 {
+			t.Fatalf("zero-reader send queued %d messages, want one", n)
+		}
+		picked := make(chan protocol.Envelope, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			msg, _ := b.Consume(ctx, "#svc@h", "matched", "", true, false)
+			picked <- msg
+		}()
+		synctest.Wait()
+		sent := send("matched", 1)
+		if got := <-picked; got.ID != sent.ID {
+			t.Fatalf("filtered reader got %q, want %q", got.ID, sent.ID)
+		}
+		if got, ok := taken(b, "#svc@h", "", ""); !ok || got.ID != idle.ID {
+			t.Fatalf("zero-reader send did not remain queued: %+v, %v", got, ok)
+		}
+	})
 }

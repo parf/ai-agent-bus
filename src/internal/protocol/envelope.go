@@ -13,6 +13,16 @@ import (
 // envelope and escaping. Endpoints with their own body limits set those separately.
 const MaxJSONRequestBytes = 1 << 20
 
+// SendResult is the acceptance returned only to the sender. Readers counts
+// waiting reads before delivery. A destination without a single local inbox
+// has no count.
+type SendResult struct {
+	Envelope
+	Readers *int `json:"readers,omitempty"`
+}
+
+func NoReadWaiting(name string) string { return "no read is waiting on " + name + " now" }
+
 // Envelope is what the bus reads, counts and routes. The body is carried but
 // not interpreted; from R1 it is ciphertext.
 // See docs/02-access.md#trust-boundary.

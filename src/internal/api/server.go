@@ -958,7 +958,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, caller protocol.Na
 		return
 	}
 	in.From = caller.String()
-	e, err := s.bus.Send(in)
+	e, err := s.bus.SendResult(in)
 	if err != nil {
 		s.bus.RecordRefusal(in.To)
 	}

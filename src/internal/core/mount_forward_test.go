@@ -75,7 +75,7 @@ func handedNothing(t *testing.T, b *Bus) {
 // of the local caller: no name, message id or tag. Nothing is queued here.
 func TestASendToAMountedNameGoesToItsRemoteAlone(t *testing.T) {
 	b, up, _, _ := forwardBus(t)
-	e, err := b.Send(call("30s"))
+	e, err := b.SendResult(call("30s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestASendToAMountedNameGoesToItsRemoteAlone(t *testing.T) {
 	if n := queued(b, "#g:mail@a"); n != 0 {
 		t.Errorf("#g:mail@a queued %d messages here", n)
 	}
-	if e.ID == "" || e.To != "#g:mail@a" || e.From != "ann" {
+	if e.Readers != nil || e.ID == "" || e.To != "#g:mail@a" || e.From != "ann" {
 		t.Errorf("the caller was answered %+v", e)
 	}
 }

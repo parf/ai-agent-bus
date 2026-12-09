@@ -1477,6 +1477,19 @@ func (b *Bus) Send(e protocol.Envelope) (protocol.Envelope, error) {
 	return b.send(e, sendOpts{})
 }
 
+// SendResult observes the same inbox to which the send delivers, under the
+// delivery lock. The observation is never part of the delivered envelope.
+func (b *Bus) SendResult(e protocol.Envelope) (protocol.SendResult, error) {
+	var observed deliveryObservation
+	sent, err := b.send(e, sendOpts{observation: &observed})
+	return protocol.SendResult{Envelope: sent, Readers: observed.readers}, err
+}
+
+type deliveryObservation struct {
+	inbox   string
+	readers *int
+}
+
 // SendFor delivers a message #bus sends on a principal's behalf: a
 // subscription copy, a scheduled message, an answer redirected by reply-to.
 // Every target admits #bus, so its Allow is not asked for #bus; the principal
@@ -1537,6 +1550,7 @@ type sendOpts struct {
 	answering, onBehalf string
 	guard               func() error
 	stamp               *protocol.ScheduleStamp
+	observation         *deliveryObservation
 }
 
 func (b *Bus) send(e protocol.Envelope, o sendOpts) (protocol.Envelope, error) {
@@ -1690,7 +1704,7 @@ func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *out
 		return e, out, nil
 	}
 	b.fanouts = 0
-	if err := b.route(rec, e); err != nil {
+	if err := b.route(rec, e, o.observation); err != nil {
 		return protocol.Envelope{}, nil, err
 	}
 	b.reserve(e)
@@ -1704,7 +1718,7 @@ func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *out
 // (docs/constitution.md#-channels). Every check comes before anything is
 // stored, so a refusal answers the original sender with nothing changed.
 // Caller holds the lock.
-func (b *Bus) route(rec protocol.Record, e protocol.Envelope) error {
+func (b *Bus) route(rec protocol.Record, e protocol.Envelope, observed *deliveryObservation) error {
 	if rec.Kind == protocol.KindPubSub {
 		_, err := b.fanout(rec, e)
 		return err
@@ -1744,9 +1758,9 @@ func (b *Bus) route(rec protocol.Record, e protocol.Envelope) error {
 				e.Expires = e.At.Add(d)
 			}
 		}
-		return b.route(dst, e)
+		return b.route(dst, e, observed)
 	}
-	return b.deliver(rec, b.ensure(rec.Name), e)
+	return b.deliver(rec, b.ensure(rec.Name), e, observed)
 }
 
 // rolesMayPass refuses carrying roles from src on to dst unless src's Owner
@@ -1793,7 +1807,7 @@ func (b *Bus) actor(name string) bool {
 // record said strict. It is the only door into an inbox, so a fan-out copy
 // obeys the receiver's bound and overflow exactly as a send does.
 // Caller holds the lock.
-func (b *Bus) deliver(rec protocol.Record, in *inbox, e protocol.Envelope) error {
+func (b *Bus) deliver(rec protocol.Record, in *inbox, e protocol.Envelope, observed *deliveryObservation) error {
 	// A mounted name keeps no inbox here: only its caller's own send reaches
 	// it, and that goes to the remote (sendHere). A copy, a route or a
 	// message #bus sends on someone's behalf stops at this door.
@@ -1810,6 +1824,10 @@ func (b *Bus) deliver(rec protocol.Record, in *inbox, e protocol.Envelope) error
 	// takes it, and it queues for one otherwise (reply_hold.go).
 	now := time.Now()
 	in.purgeGone()
+	if observed != nil {
+		readers := len(in.waiters)
+		*observed = deliveryObservation{inbox: rec.Name, readers: &readers}
+	}
 	held := in.held(e, now)
 	// An asks-only read is for an agent that has no reader: while an
 	// unfiltered one waits, the ask goes to it, since the agent answers about
@@ -1959,7 +1977,7 @@ func (b *Bus) fanout(topic protocol.Record, e protocol.Envelope) (protocol.Envel
 				c.Expires = e.At.Add(d)
 			}
 		}
-		if err := b.route(sub, c); errors.Is(err, errFanouts) {
+		if err := b.route(sub, c, nil); errors.Is(err, errFanouts) {
 			return protocol.Envelope{}, err
 		} else if err != nil {
 			failed, why = append(failed, s), append(why, err)

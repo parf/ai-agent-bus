@@ -477,7 +477,10 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // The topic and tag come back because they are what a reply is
         // matched on (docs/04-messaging.md#request-and-reply).
         const how = [topic && `topic ${topic}`, tag && `tag ${tag}`].filter(Boolean).join(", ");
-        return text(`the bus accepted ${e.message_id} for ${e.to}${how ? ` (${how})` : ""}`);
+        const accepted = `the bus accepted ${e.message_id} for ${e.to}${how ? ` (${how})` : ""}`;
+        if (e.readers === undefined) return text(accepted);
+        const notice = e.readers === 0 ? `\n${noReadWaiting(e.to)}` : "";
+        return { ...text(`${accepted}\nreaders: ${e.readers}${notice}`), structuredContent: { readers: e.readers } };
       }
       case "ab_call": {
         // ab_send plus a filtered ab_consume in one tool call, as `agent-bus
@@ -794,6 +797,8 @@ function renameHelp(): string {
   return "Rename the session itself first — /rename in the session, or whatever its runtime calls it — then call ab_rename again with no argument. " +
     "Or call ab_rename with a name to register under that instead.";
 }
+
+function noReadWaiting(name: string): string { return `no read is waiting on ${name} now`; }
 
 function text(body: string, isError = false) {
   return { content: [{ type: "text" as const, text: body }], ...(isError ? { isError } : {}) };

@@ -45,6 +45,8 @@ export type Envelope = {
   reply_to?: { name: string; topic?: string; tag?: string };
 };
 
+export type SendResult = Envelope & { readers?: number };
+
 // A 📚 card's MCP descriptor (docs/03-records-resource.md#what-a-resource-is).
 export type ResourceCard = { uri: string; template?: boolean; name?: string; title?: string; mimeType?: string;
   size?: number; icons?: unknown[]; annotations?: Record<string, unknown>; source?: string };
@@ -250,7 +252,7 @@ export class Bus {
   // happen. The daemon does not deduplicate, so the caller is told the
   // outcome is unknown rather than invited to resend: there are no retries
   // here, and a resend would be a second message.
-  async send(msg: { to: string; body: string; topic?: string; tag?: string; receipt?: string; re?: string; ask?: string; wait?: string; reply_to?: { name: string; topic?: string; tag?: string } }): Promise<Envelope> {
+  async send(msg: { to: string; body: string; topic?: string; tag?: string; receipt?: string; re?: string; ask?: string; wait?: string; reply_to?: { name: string; topic?: string; tag?: string } }): Promise<SendResult> {
     try {
       return await this.#call("POST", "/send", msg);
     } catch (err) {

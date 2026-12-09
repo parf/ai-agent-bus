@@ -550,6 +550,19 @@ test('MCP tool errors surface refusal kind and cause',async()=>{
  expect(got.isError).toBe(true);expect(got.text).toContain('unavailable');expect(got.text).toContain('store unavailable');expect(got.text).toContain('503');
 });
 
+test("ab_send reports the reader count and warns only on observed zero", async () => {
+  for (const readers of [0, 2, undefined]) {
+    const { call } = await face((_req, url) => url.pathname === "/send"
+      ? Response.json({ message_id: "s1", to: "#peer@test", readers })
+      : new Response(null, { status: 204 }));
+    const got = await call("ab_send", { to: "#peer@test", text: "question" });
+    expect(got.isError).toBe(false);
+    expect(got.text).toContain("the bus accepted s1 for #peer@test");
+    expect(got.text.includes(`readers: ${readers}`)).toBe(readers !== undefined);
+    expect(got.text.includes("no read is waiting on #peer@test now")).toBe(readers === 0);
+  }
+});
+
 test("unsupported daemon refuses startup before application requests", async () => {
   const paths: string[] = [];
   const daemon = Bun.serve({port: 0, hostname: '127.0.0.1', fetch(req) {

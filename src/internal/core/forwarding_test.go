@@ -251,7 +251,7 @@ func TestPubSubRoutingCounters(t *testing.T) {
 				for i := 0; i < 3; i++ {
 					if i >= c.inactive && i < c.inactive+c.full {
 						n := fmt.Sprintf("#r%d@h", i)
-						if err := b.route(b.records[n], protocol.Envelope{To: n, Body: "fill"}); err != nil {
+						if err := b.route(b.records[n], protocol.Envelope{To: n, Body: "fill"}, nil); err != nil {
 							t.Fatal(err)
 						}
 					}

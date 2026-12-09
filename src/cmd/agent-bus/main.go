@@ -438,7 +438,14 @@ func send(args []string) error {
 	if back := flags["reply-to"]; back != "" {
 		e.ReplyTo = &protocol.ReplyTo{Name: back, Topic: e.Topic, Tag: e.Tag}
 	}
-	return post("/send", e)
+	out, code, err := call("POST", "/send", nil, e)
+	if err == nil && code < 400 {
+		var sent protocol.SendResult
+		if json.Unmarshal(out, &sent) == nil && sent.Readers != nil && *sent.Readers == 0 {
+			fmt.Fprintln(os.Stderr, protocol.NoReadWaiting(sent.To))
+		}
+	}
+	return show(out, code, err)
 }
 
 // call is send plus the wait for its answer. There is no third verb on the
