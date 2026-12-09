@@ -32,6 +32,7 @@ route("GET", "/pubsub/channel", rec.pubsubChannel);
 route("GET", "/resource", rec.resource);
 for (const p of ["/agent/edit", "/service/edit", "/queue/edit", "/pubsub/channel/edit", "/resource/edit"]) route("GET", p, rec.edit);
 route("GET", "/record-deactivate", rec.deactivate);
+route("GET", "/record-retire", rec.retire);
 route("GET", "/record-danger", rec.danger);
 route("POST", "/record", rec.post);
 route("POST", "/record-confirm", rec.confirm);

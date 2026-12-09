@@ -442,6 +442,7 @@ read this agent’s events.”, never entries. Other record kinds have no Events
 |---|---|---|
 | Edit settings, route settings link, Danger Zone | shown (Danger Zone not for a user inbox) | omitted |
 | Deactivate → `GET /record-deactivate` | in Danger Zone, not for a user inbox or group | omitted |
+| Retire → `GET /record-retire` | in Danger Zone, not for a user inbox or group | omitted |
 | Take my inbox off | anyone whose name is on `subs` | same |
 
 ### Forms
@@ -449,6 +450,7 @@ read this agent’s events.”, never entries. Other record kinds have no Events
 | Form | Action | Fields | Daemon call | Result |
 |---|---|---|---|---|
 | Deactivate | `GET /record-deactivate` | `name` in URL, from Danger Zone | – | confirmation page |
+| Retire | `GET /record-retire` | `name` in URL, from Danger Zone | – | confirmation page |
 | Take my inbox off | `POST /record` | hidden `name`; button `action=unsubscribe` | `POST /subscribe {channel, off: true}` | `303` → detail |
 
 Refusals of both go to the problem page.
@@ -467,12 +469,12 @@ Served by the detail addresses when `name` is in `/inactive`.
 | Visibility | daemon Owner: every inactive record; others: those their ACL, ownership or maintenance admits |
 | Calls | `/status`, `/inactive`; agents also request their Events card |
 | Title | `{Noun} {name}` |
-| Content | `Back to records`; `<h1>` kind mark, name, badge `DOWN`, `RETIRED` or `INACTIVE` from its status; kind pill; `Owner` chip, never linked; Status card with the `Inactive` pill and three bullets, the second `Its queued work is kept: {queued} held when observed.` (service: without the count) |
+| Content | `Back to records`; `<h1>` kind mark, name, badge `DOWN`, `RETIRED` or `INACTIVE` from its status; kind pill; `Owner` chip, never linked; Status card with the `Inactive` pill and three bullets, the second `Its queued work is kept: {queued} held when observed.` (service: without the count), the third, when retired, that reactivating returns it without its old credential, so it needs a new token ([getting a token](../../../docs/02-access.md#getting-a-token)); otherwise that it returns exactly as it was |
 | Manager (not a user inbox) | `<form method=post action=/record>` hidden `name`, button `name=action value=reactivate` → `POST /manage {name, status: "active"}` → `303` detail |
 | Others | `Its owner and assigned maintainers can reactivate it.` |
 | Absent | settings, Danger Zone, activity, counters |
 
-Every other page for an inactive name (settings, deactivate, Danger Zone)
+Every other page for an inactive name (settings, deactivate, retire, Danger Zone)
 answers `404 No such name`.
 
 ## Settings
@@ -592,6 +594,19 @@ Back to detail; Cancel; Danger Zone.
 | Form | `POST /record`, hidden `name`, button `name=action value=deactivate` `Deactivate {name}` (red), `Cancel` → Danger Zone |
 | Submit | the record is re-read, then `POST /manage {name, status: "inactive"}` → `303` detail (now the inactive view) |
 
+## Retire
+
+`GET /record-retire?name=`
+
+| Part | Detail |
+|---|---|
+| Access | `can_manage`, and not a user inbox or group; else `403` `only the owner or an assigned Maintainer can retire this record` or `a user's inbox or a group is not retired here`. Stranger or inactive: `404` |
+| Calls | `/status`, `/inactive`, `/lookup` |
+| Title | `Confirm retirement · {name}` |
+| Content | `Back to the Danger Zone`; `<h1>` warning mark `Confirm retirement`; card `Retire <code>name</code>?` and bullets: gone for good, a send refused with `410` and the name kept; its credential revoked now; `Queued work is kept ({queued} held now), and running processes are not stopped.`; reactivation from its Inactive view, after which it needs a new token |
+| Form | `id=form-retire`, `POST /record`, hidden `name` and `danger=1`; `<input name=confirm required>` labelled `Type {name} to confirm`; button `name=action value=retire` `Retire {name}` (red), `Cancel` → Danger Zone |
+| Submit | the record is re-read and the access rule applied again; `confirm` other than the name exactly: this page again, `400`, `Type {name} exactly to retire it; nothing was changed.` and nothing sent; else `POST /manage {name, status: "retired"}` → `303` detail (now the inactive view) with `Retired; its credential is revoked.` |
+
 ## Danger Zone
 
 `GET /record-danger?name=`
@@ -615,6 +630,7 @@ transfer and removal ask once more before they happen.`, error summary, then:
 | Section | Shown when | Form |
 |---|---|---|
 | Deactivate | kind is agent, service, queue or pubsub | link to `GET /record-deactivate?name=`, which confirms the action |
+| Retire | kind is agent, service, queue or pubsub | link to `GET /record-retire?name=`, whose confirmation takes the name typed again |
 | Transfer ownership | `can_transfer`, name ≠ `@administrators`, name ≠ owner, not a `@<user>/…` group | `id=form-transfer`, `POST /record-confirm`, hidden `name`, `action=transfer`; `<input name=owner required>` (label `New owner`, refilled after a refusal); note on credentials; button `Continue to confirmation` |
 | Transfer note | a `@<user>/…` group | `A group named for its owner (@<user>/…) is never transferred. Its new owner creates their own instead.` |
 | Remove registration | kind is not group | `POST /record-confirm`, hidden `name`, `action=delete`; `No registration, no access: …`; button `Continue to confirmation` |
@@ -644,6 +660,7 @@ first, then `/status`. Each success is a `303` with a flash message.
 | `save` | see [Settings](#settings) | `POST /manage`, then submitted Secret and Configuration through `/secret` and `/configure` | detail |
 | `configure` | `name=#bus`, `config` | `POST /configure {name, config}` | `/agent/edit?name=%23bus` |
 | `deactivate` | `name` | re-read, `POST /manage {name, status:"inactive"}` | detail |
+| `retire` | `name`, `confirm`, `danger=1` | re-read; `confirm` must equal the name, else the retire page `400`; `POST /manage {name, status:"retired"}` | detail |
 | `reactivate` | `name` | `POST /manage {name, status:"active"}`, `GET /lookup` | detail |
 | `transfer` | `name`, `owner`, `expected_owner`, `confirmed` | re-read, `POST /manage {name, owner}`, `GET /lookup` | detail if still visible, else the record's list |
 | `delete` | `name`, `expected_owner`, `expected_queued`, `expected_readers`, `confirmed` | re-read, `POST /unregister {name}` | the record's list (`?tag=personal` when Personal) |

@@ -159,6 +159,8 @@ test("a plain change cannot carry a destructive sibling's mark, and each change 
   expect(() => withMarks(capability("user.deactivate"), { name: "bob", status: "active" })).toThrow(MarkRefused);
   // A change sets its own mark, and a transfer must name the new owner.
   expect(withMarks(capability("record.deactivate"), { name: "q@test" })).toEqual({ name: "q@test", status: "down" });
+  expect(withMarks(capability("record.retire"), { name: "q@test" })).toEqual({ name: "q@test", status: "retired" });
+  expect(() => withMarks(capability("record.retire"), { name: "q@test", status: "down" })).toThrow(MarkRefused);
   expect(() => withMarks(capability("record.transfer"), { name: "q@test" })).toThrow(MarkRefused);
   expect(withMarks(capability("record.transfer"), { name: "q@test", owner: "bob" })).toEqual({ name: "q@test", owner: "bob" });
   // A save of the record's own fields passes untouched.

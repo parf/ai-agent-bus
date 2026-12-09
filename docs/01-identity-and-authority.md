@@ -143,7 +143,7 @@ Record management requires the [resource assignment](#record-authority).
 * A record's `status` is `active`, `down` or `retired`, on every kind but a 👤, which lives with its User ([declared state](constitution.md#common-record-fields)).
   - `down` refuses new sends with `409`, `retired` with `410` and drops its credential; both keep queued messages, stay listed with their state, and hold the name so nothing registers over it.
   - Whoever manages it, or the daemon Owner, sets and undoes either with a status-only edit (`agent-bus manage <name> --status=down`); any other edit is refused with its state.
-  - The admin MCP's `record_deactivate` and `record_retire` set them, each with the name repeated, and `record_reactivate` undoes either.
+  - The admin MCP's `record_deactivate` and `record_retire` set them, each with the name repeated, and `record_reactivate` undoes either; the web face's Danger Zone has **Deactivate** and **Retire**, the second with the name typed again, and the Inactive view's **Reactivate** undoes either.
   - Reactivating does not start a process, and a retired record's dropped credential stays dropped: it needs a new token.
   - Removing access refuses the next read; a read already waiting finishes as admitted, and delivered work is not recalled.
 * Every list — `allow` (a Group's membership), `maintainers` and `deliver_to` — is written whole, or changed by `add`, `add_to_set` and `remove` deltas that resolve against the record as the write finds it, so concurrent list deltas do not overwrite one another.

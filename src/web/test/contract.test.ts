@@ -463,7 +463,7 @@ describe("pages as the daemon owner", () => {
   });
   const pages = ["/", "/agents", "/services", "/queues", "/pubsub", "/agents?tag=personal", "/queues?tag=personal", "/services?tag=personal", "/groups?tag=personal", "/agents/new", "/services/new", "/queues/new", "/pubsub/new",
     "/agent?name=%23helper@test", "/queue?name=jobs@test", "/pubsub/channel?name=news@test", "/service?name=db@test", "/agent/edit?name=%23helper@test",
-    "/record-deactivate?name=jobs@test", "/record-danger?name=jobs@test", "/activity", "/activity?name=jobs@test", "/diagnostics",
+    "/record-deactivate?name=jobs@test", "/record-retire?name=jobs@test", "/record-danger?name=jobs@test", "/activity", "/activity?name=jobs@test", "/diagnostics",
     "/users", "/users/new", "/user?name=bob", "/user/edit?name=bob", "/user-danger?name=bob", "/user-deactivate?name=bob", "/groups", "/groups/new", "/group?name=@ops", "/group/edit?name=@ops", "/account"];
   test("every page renders, with no inline style", async () => {
     for (const p of pages) {
@@ -674,6 +674,42 @@ describe("pages as the daemon owner", () => {
     }
     const group = await (await req("/record-danger?name=%40ops", { cookie: s })).text();
     expect(group).not.toContain("/record-deactivate");
+  });
+  test("retiring starts from the Danger Zone, takes the name typed again, and Reactivate undoes it", async () => {
+    await api("/register", { name: "retiree@test", kind: "queue", descr: "Retiree", allow: ["*"] });
+    try {
+      const q = "name=retiree%40test";
+      const danger = await (await req(`/record-danger?${q}`, { cookie: s })).text();
+      expect(danger).toContain(`href="/record-retire?${q}"`);
+      expect(await (await req("/record-danger?name=%40ops", { cookie: s })).text()).not.toContain("/record-retire");
+      expect((await req("/record-retire?name=%40ops", { cookie: s })).status).toBe(403);
+      const confirm = await (await req(`/record-retire?${q}`, { cookie: s })).text();
+      expect(confirm).toContain('name="confirm"');
+      expect(confirm).toContain('value="retire"');
+      const form = { action: "retire", name: "retiree@test", danger: "1" };
+      const status = async () => ((await (await fetch("http://unix/lookup?name=retiree%40test", { headers: { "X-Agent-Bus-Token": owner }, unix: join(dir, "bus.sock") } as RequestInit)).json()) as { status?: string }).status ?? "active";
+      // The wrong name, a visitor who does not manage it, or another site: nothing changes.
+      const wrong = await req("/record", { cookie: s, form: { ...form, confirm: "retiree" } });
+      expect(wrong.status).toBe(400);
+      expect(await wrong.text()).toContain("Type retiree@test exactly to retire it; nothing was changed.");
+      const b = await signIn(bob);
+      const stranger = await req("/record", { cookie: b, form: { ...form, confirm: "retiree@test" } });
+      expect(stranger.status).toBe(403);
+      expect(await stranger.text()).toContain("only the owner or an assigned Maintainer can retire this record");
+      expect((await req(`/record-retire?${q}`, { cookie: b })).status).toBe(403);
+      const cross = await req("/record", { cookie: s, form: { ...form, confirm: "retiree@test" }, origin: "http://evil.example" });
+      expect(cross.status).toBe(403);
+      expect(await status()).toBe("active");
+      // The name typed again retires it; its Inactive view says it needs a new token.
+      const done = await req("/record", { cookie: s, form: { ...form, confirm: "retiree@test" } });
+      expect(done.status).toBe(303);
+      expect(await status()).toBe("retired");
+      const view = await (await req(`/queue?${q}`, { cookie: s })).text();
+      expect(view).toContain("it needs a new token");
+      expect(view).toContain('value="reactivate"');
+      expect((await req("/record", { cookie: s, form: { action: "reactivate", name: "retiree@test" } })).status).toBe(303);
+      expect(await status()).toBe("active");
+    } finally { await api("/unregister", { name: "retiree@test" }); }
   });
   test("user deactivation starts from the user's Danger Zone", async () => {
     const detail = await (await req("/user?name=bob", { cookie: s })).text();

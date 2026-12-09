@@ -15,7 +15,7 @@ const privateGets = [
   "/agents/new", "/services/new", "/queues/new", "/pubsub/new", "/resources/new",
   "/agent", "/agent-image", "/agent-status", "/service", "/queue", "/pubsub/channel", "/resource",
   "/agent/edit", "/service/edit", "/queue/edit", "/pubsub/channel/edit", "/resource/edit",
-  "/record-deactivate", "/record-danger", "/users", "/users/new", "/user", "/user/edit",
+  "/record-deactivate", "/record-retire", "/record-danger", "/users", "/users/new", "/user", "/user/edit",
   "/user-danger", "/user-deactivate", "/credential-remove", "/groups", "/groups/new", "/group",
   "/group/edit", "/locks", "/kv", "/kv/record", "/kv/value", "/crons", "/ats", "/schedule",
   "/account", "/palette.json", "/logs", "/runners", "/runner", "/runner-settings", "/runner-agent-state", "/runner-instance-delete", "/runner-remove",
