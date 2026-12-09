@@ -1,18 +1,20 @@
 # Runner extensions
 
-📌 **TL;DR:** M.6b edge naming, M.7 named-host filtering and RT19 root-runner proposals moved from R1 to R1.1 on 2026-11-01 (Q299). These are targets, not shipped guarantees.
+📌 **TL;DR:** M.6b edge runners (`#runner@<host>`, decided 2026-12-09), M.7 named-host filtering and RT19 root-runner proposals moved from R1 to R1.1 on 2026-11-01 (Q299). These are targets, not shipped guarantees.
 
 ## Edge runners
 
-An edge box hosts agents and holds no bus state; its daemon is elsewhere.
+An edge box hosts agents and holds no bus state; its daemon is elsewhere. Owner, 2026-12-09 (M.6b).
 
-**An edge runner takes the bus's realm** (owner decision, [№Q15](../R1.0-Release/DECISIONS.md#recorded-decisions)). It has no
-daemon to vouch for an `@<edge>` realm, so it registers as an instance under
-the daemon it reports to, `#runner/<edge>@<realm>`, the way a
-[pool member](../R1.0-Release/runner-implementation.md#the-name-a-member-registers) takes the pool's name. Where it
-runs is the hostname it states, not its name. The instance is the one slot a
-person's runner also uses ([who it runs as](../R1.0-Release/runner-implementation.md#who-it-runs-as)), so an edge's
-name and a person's never mean two things at once ([№Q165](../R1.0-Release/DECISIONS.md#recorded-decisions)).
+| Part | Rule |
+|---|---|
+| Name | `#runner@<host>`: the `@` part names the box it runs on; `/` stays for instances (`#runner/<role>`, `#runner/<login>-user`) |
+| Its agents | `#<agent>@<host>`, as the runner already names agents outside the bus's own realm; never paired with the main node's bare names |
+| Host | Not the bus's own realm, not a realm a directory backs, and not a name setup did not create |
+| Registration | The remote bus's Owner registers `#runner@<host>` and issues its token; setup on the edge takes the bus address and that token, the token through standard input only |
+| Sandboxed agents | A runner-owned relay socket, mode 0600, bound into each sandboxed child, carries bytes to the remote daemon; each child calls with its own token and the relay adds no identity, so the child's network stays off |
+
+Landings: this decision; setup's remote mode and token handover; the relay; user docs.
 
 ## Named hosts
 

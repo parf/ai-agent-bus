@@ -568,10 +568,6 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30. Related historical 
   - Earlier rows: 2026-10-16 owner decision; not an account per agent
   - Home: [runner implementation § sandboxing](runner-implementation.md#sandboxing)
 
-- ✅ RD34 An edge runner with no daemon takes the bus's realm, `#runner/<edge>@<realm>` (№Q15)
-  - Earlier rows: 2026-10-16 owner decision
-  - Home: [where it runs](runner-implementation.md#where-it-runs)
-
 - ✅ RD35 A configuration change waits for `reload`, which signals each changed agent's kept processes (№Q19)
   - Earlier rows: 2026-10-16 owner decision
   - Home: [stop and reload](runner.md#stop-and-reload)
