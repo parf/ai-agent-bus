@@ -213,7 +213,7 @@ let workerURL: string | undefined;
 
 /** Resolves to the promise's value, or to undefined once `until` passes. */
 function by<T>(promise: Promise<T>, until: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>(resolve => { timer = setTimeout(resolve, Math.max(0, until - Date.now())); });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }

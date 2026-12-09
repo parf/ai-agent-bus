@@ -367,6 +367,7 @@ Being able to view the record, or being the agent itself, does not grant log acc
 | `GET /lookup?name=` | the record and its flags | problem page |
 | `GET /users` | the Owner's profile, for its photo and link | Owner shown as plain `<code>` |
 | `#bus` call `read <agent>` (agents only) | the selected agent’s retained log, as the signed-in visitor; called anew for preview and expand | the Events card shows its own state below |
+| `sub.list` on the selected agent | the [subscriptions](../../../docs/agents/subscriptions.md#the-shared-behaviour) that agent shows the visitor | the card says it could not read subscriptions |
 | `GET /activity?name=` or `/activity/days?name=&from=&to=` | the Activity card's range | the card says `Activity unavailable: {reason}` |
 
 ### Content
@@ -381,10 +382,11 @@ Being able to view the record, or being the agent itself, does not grant log acc
 | Left, 1 | **Activity** card `id=activity`: Day · Week · Month, Prev, Next and Today (links keep `name` and `return`, `#activity`), the range title, day ribbon and chart; `Open in Activity` keeps the range. A resource shows its Resource card instead. | all |
 | Left, 2 | **Events** `id=events`: recent preview or full retained log ([below](#events-card)) | agent |
 | Left, 3 | **Queue & counters** card `id=counters`: one Messages summary as on Agents; Readers only when non-zero, Oldest held only while a message is held and the age is known. Empty cards are omitted; no duplicate in/out, held or lost rows | all but service and resource |
-| Left, 4 | **Configuration** `id=configuration`: stored JSON only, pretty-printed read-only for managers, with Edit and an Expand control; long JSON scrolls within a capped block. No card when unconfigured | agent, service |
-| Left, 5 | One-line subscription notice with **Take my inbox off this list**: only for a non-manager on this pubsub's list | pubsub |
+| Left, 4 | **Package settings**: declared Configuration and Secret keys, when any; names and help only for Secret | agent |
+| Left, 5 | **Configuration** `id=configuration`: stored JSON only, pretty-printed read-only for managers, with Edit and an Expand control; long JSON scrolls within a capped block. No card when unconfigured | agent, service |
+| Left, 6 | One-line subscription notice with **Take my inbox off this list**: only for a non-manager on this pubsub's list | pubsub |
 | Right, 1 | **Status & Policy** card `id=status`: state badge beside its title in the header. First row: Updated and Last used side by side, each label inline with its timestamp, using the listing’s relative-time formatter with the exact timestamp in the title; absent times are omitted. Then non-empty Allow and Maintainers as compact name rows, non-default policy rows for agent, queue and user inbox: external reach, a configured non-zero bound or TTL, and ring overflow. Defaults and other kinds omit policy rows | all |
-| Right, 3 | **Package settings**: declared Configuration and Secret keys, when any; names and help only for Secret | agent |
+| Right, 2 | **Subscriptions** `id=subscriptions`: immediately below Status & Policy when help offers `sub list`. Shown with a neutral accent when the visitor sees an active subscription. | agent |
 | Right, 4 | **Locks** `id=locks` only when held, then **Key-value store** `id=kv` with **Open store** | permitted viewers only |
 | Right, 5 | Script, Roles, Where it is; each where applicable. Roles is absent without application-role declarations or assignments. It contains only application roles; ACL and Maintainers stay in Status & Policy. | applicable kinds |
 | Right, 6 | managers (not a user inbox): red **Danger Zone** link, naming deactivation, transfer (with `can_transfer`) and removal | all |
@@ -399,6 +401,11 @@ longer registered. Add {name} to its allow list, or clear this route.`; absent �
 The face formats daemon data, selects the recent event preview, matches the
 Owner against `/users` and checks whether your name is on `subs`. Log authority
 comes from the daemon, not those page calculations.
+
+The Subscriptions card lists ID, target, selector, filter, author, creation
+time, sent and dropped copies, and any reason a subscription is invalid.
+Add uses the target and any selectors and filter the agent offers. Delete appears
+for the author or a manager. The agent checks permission on both actions.
 
 ### Events card
 

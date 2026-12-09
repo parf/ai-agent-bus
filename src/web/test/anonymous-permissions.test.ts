@@ -21,7 +21,7 @@ const privateGets = [
   "/account", "/palette.json", "/logs", "/runners", "/runner", "/runner-settings", "/runner-agent-state", "/runner-instance-delete",
 ];
 const privatePosts = [
-  "/ask-ai", "/record", "/record-confirm", "/user", "/groups", "/release-lock",
+  "/ask-ai", "/agent-subscription", "/record", "/record-confirm", "/user", "/groups", "/release-lock",
   "/kv-set", "/kv-inc", "/kv-delete", "/bigfile-delete", "/schedule-add", "/schedule-edit",
   "/schedule-switch", "/schedule-run", "/schedule-delete", "/runner-reload", "/runner-control",
   "/runner-file", "/runner-instance",

@@ -24,6 +24,7 @@ route("GET", "/queues/new", rec.newQueue);
 route("GET", "/pubsub/new", rec.newPubsub);
 route("GET", "/resources/new", rec.newResource);
 route("GET", "/agent", rec.agent);
+route("POST", "/agent-subscription", rec.postSubscription);
 route("GET", "/agent-image", imageRoute);
 route("GET", "/service", rec.service);
 route("GET", "/queue", rec.queue);

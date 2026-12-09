@@ -1,3 +1,4 @@
+import { agentSubscriptions, changeAgentSubscription, SubscriptionsCard, type SubscriptionProblem } from "../agent-subscriptions.tsx";
 import { agentEvents, EventsCard, eventSummaries, EventMark } from "../agent-events.tsx";
 import { AccessRows } from "../ui/access.tsx";
 import { PAGE_SIZE as PAGE } from "../pagination.ts";
@@ -390,8 +391,8 @@ function routeState(r: Rec): Child {
   return <Muted>Whether this route is usable now was not reported.</Muted>;
 }
 
-async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
-  const name = ctx.q("name");
+async function detail(ctx: Ctx, pathKind: string, subscriptionError?: { name: string; back: string; problem: SubscriptionProblem }): Promise<Response> {
+  const name = subscriptionError?.name ?? ctx.q("name");
   if (!name) throw new NotFound();
   const [st, inactive] = await Promise.all([ctx.status(), ctx.inactive().catch(() => [] as Rec[])]);
   const off = inactive.find(r => r.name === name);
@@ -404,7 +405,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
     ctx.users().catch(() => null),
     loadRange(ctx, rangeFor(ctx, st), name).then(a => ({ ok: a }), e => ({ err: sectionProblem(e) })),
   ]);
-  const back = returnTo(ctx.q("return"), [listPath(rec), "/runner", "/runner-settings"], listOf(rec));
+  const back = returnTo(subscriptionError?.back || ctx.q("return"), [listPath(rec), "/runner", "/runner-settings"], listOf(rec));
   const [config, metadata] = await Promise.all([configuration(ctx, rec), agentHelp(ctx, rec)]);
   const manage = !!rec.can_manage, inbox = rec.kind === "user", n = noun(rec.kind);
   const editHref = `${detailPath(rec.kind)}/edit?${new URLSearchParams({ name, ...(ctx.q("return") ? { return: back } : {}) })}`;
@@ -418,7 +419,11 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
   };
   const fullHref = (() => { const q = new URLSearchParams({ name }); if (range.kind !== "day") q.set("range", range.kind); if (range.at !== range.today) q.set("at", String(range.at)); return `/activity?${q}`; })();
   const holds = ["agent", "queue", "pubsub"].includes(rec.kind);
-  const [locks, kv, events, schedules] = await Promise.all([recordLocks(ctx, name), recordKV(ctx, name), rec.kind === "agent" ? agentEvents(ctx, rec.name) : null, holds ? recordSchedules(ctx, name) : null]);
+  const [locks, kv, events, schedules, subscriptions] = await Promise.all([
+    recordLocks(ctx, name), recordKV(ctx, name), rec.kind === "agent" ? agentEvents(ctx, rec.name) : null,
+    holds ? recordSchedules(ctx, name) : null,
+    rec.kind === "agent" ? agentSubscriptions(ctx, rec, metadata) : null,
+  ]);
   const onList = (rec.subs ?? []).includes(st.you);
   const declaredConfig = metadata.data?.config;
   const hasDeclaredConfig = !!declaredConfig && typeof declaredConfig === "object" && Object.keys(declaredConfig).length > 0;
@@ -490,6 +495,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
         </Card>}
         {events ? <EventsCard events={events} name={rec.name} expanded={ctx.q("events") === "all"} /> : null}
         {counters}
+        {hasDeclaredConfig || hasDeclaredSecrets ? <Card title="Package settings" icon="settings">{hasDeclaredConfig ? <ConfigurationHelp help={metadata} value={config} /> : null}{hasDeclaredSecrets ? <SecretHelp help={metadata} /> : null}</Card> : null}
         <ConfigurationPreview value={config} editHref={editHref} sha={rec.config_sha} />
         {rec.kind === "pubsub" && onList && !manage ? <form method="post" action="/record" class="actions">
           <span>Your inbox receives publications from this list.</span><input type="hidden" name="name" value={rec.name} /><Button name="action" value="unsubscribe" tone="secondary" icon="log-out">Take my inbox off this list</Button>
@@ -504,7 +510,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
           {policy.length ? <Facts rows={policy} /> : null}
           <AccessRows rec={rec} />
         </Card>
-        {hasDeclaredConfig || hasDeclaredSecrets ? <Card title="Package settings" icon="settings">{hasDeclaredConfig ? <ConfigurationHelp help={metadata} value={config} /> : null}{hasDeclaredSecrets ? <SecretHelp help={metadata} /> : null}</Card> : null}
+        {subscriptions ? <SubscriptionsCard rec={rec} subscriptions={subscriptions} you={st.you} back={subscriptionError?.back || (ctx.q("return") ? back : undefined)} problem={subscriptionError?.problem} /> : null}
         {locks && Object.keys(locks).length ? <LocksCard record={rec.name} locks={locks} you={st.you} /> : null}
         {kv ? <KVCard kv={kv} /> : null}
         {schedules ? <ScheduleCard record={rec.name} list={schedules} /> : null}
@@ -513,7 +519,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
       </div>
     </div>
   </>;
-  return respond(ctx, { title: `${n} ${rec.name}`, section: sectionOf(rec), signedIn: true, you: st.you, charts: true, personal: !!isPersonal(rec) }, body);
+  return respond(ctx, { title: `${n} ${rec.name}`, section: sectionOf(rec), signedIn: true, you: st.you, charts: true, personal: !!isPersonal(rec) }, body, subscriptionError?.problem.status);
 }
 
 async function inactiveView(ctx: Ctx, st: Status, rec: Rec): Promise<Response> {
@@ -540,6 +546,15 @@ async function inactiveView(ctx: Ctx, st: Status, rec: Rec): Promise<Response> {
     </Card>
   </>;
   return respond(ctx, { title: `${n} ${rec.name}`, section: sectionOf(rec), signedIn: true, you: st.you, personal: !!isPersonal(rec) }, body);
+}
+
+async function postSubscription(ctx: Ctx): Promise<Response> {
+  const rec = await activeRecord(ctx, ctx.f("name").trim());
+  if (rec.kind !== "agent") throw new NotFound();
+  const back = ctx.f("return") ? returnTo(ctx.f("return"), [listPath(rec), "/runner", "/runner-settings"], listOf(rec)) : "";
+  const problem = await changeAgentSubscription(ctx, rec);
+  if (problem) return detail(ctx, "/agent", { name: rec.name, back, problem });
+  return redirect(recordHref(rec, back ? { return: back } : undefined) + "#subscriptions");
 }
 
 /** The record for a page that needs it active and visible; inactive reads as absent. */
@@ -898,7 +913,7 @@ export const handlers = {
   agent: (ctx: Ctx) => detail(ctx, "/agent"), service: (ctx: Ctx) => detail(ctx, "/service"), queue: (ctx: Ctx) => detail(ctx, "/queue"), pubsubChannel: (ctx: Ctx) => detail(ctx, "/pubsub/channel"), resource: (ctx: Ctx) => detail(ctx, "/resource"),
   edit: (ctx: Ctx) => settingsPage(ctx, ctx.q("name")),
   deactivate: deactivatePage, danger: (ctx: Ctx) => dangerPage(ctx, ctx.q("name")),
-  post: postRecordSettings, confirm: postConfirm,
+  post: postRecordSettings, confirm: postConfirm, postSubscription,
 };
 
 /** Each host that read lately and how long ago, as `srv1 (now), srv2 (40s)`; a cut list says so. */
