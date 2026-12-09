@@ -128,13 +128,13 @@ class Lifecycle(unittest.TestCase):
         stale = Jobs(store.kv, lambda _: None)  # the answering process, slow to ack
         store.submitted(job, "b", "in_progress")
         # A poller holding the lease finishes the job while the ack is under way (right after any read it makes).
-        store.kv.meanwhile = lambda: store.finish(job, "completed", [{"id": "item-0", "answer": "x"}], result_file="r.json")
+        store.kv.meanwhile = lambda: store.finish(job, "completed", [{"id": "item-0", "answer": "x"}], result_pages=1)
         stale.ack(job["job"])
         if store.kv.meanwhile:
             store.kv.meanwhile()
             store.kv.meanwhile = None
         saved = store.load(job["job"])
-        self.assertEqual((saved["state"], saved["seq"], saved.get("result")), (DONE, 2, "r.json"), "the later state survives the ack")
+        self.assertEqual((saved["state"], saved["seq"], saved.get("pages")), (DONE, 2, 1), "the later state survives the ack")
 
 
 if __name__ == "__main__":

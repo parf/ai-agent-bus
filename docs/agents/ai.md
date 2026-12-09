@@ -60,7 +60,7 @@ agent-bus call '#ai@node.example' 'embed ["first text","second text"]'
 - **What:** `batch` sends one prompt over a list of items to OpenRouter's [batch API](https://openrouter.ai/docs/guides/features/batch-api) as one provider batch, at about half the usual price. Most batches finish in minutes; the provider allows up to 24 hours on most providers and up to 96 hours on Google Vertex.
 - **Form:** `batch {"prompt":"Classify the review.","items":["first","second"]}`, with an optional `model` (one with a batch variant) and `max_tokens` (default 1024). The answer comes at once: the job's first state, `{"job":"batch-…","seq":1,"state":"running",…}`. A refusal before the submit is an `error:` answer instead.
 - **Progress:** each later change of state comes to the caller's route as a message: the job, an increasing `seq`, the state (`running`, `done`, `failed`, `unknown` or `interrupted`), the provider's status and the items done, failed and waiting. Keep only the highest `seq`. After a reconnect, `batch-get {"job":"batch-…"}` answers the latest state; no new batch is sent.
-- **Result:** when the job ends, every item's outcome, in your order, goes into `#ai`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it.
+- **Result:** when the job ends, every item's outcome, in your order, is kept for 7 days in result pages only you can read. The final state gives `pages`; `batch-get {"job":"batch-…","page":1}` answers the state plus that page's `results`, up to `pages`. An answer too large for one page (384 KiB) fails that item alone. After 7 days the state says `expired` and the pages are gone.
 - **Unfinished items:** if the batch expires or the provider cancels it, items without a result are dropped and the log names each. Nothing is sent again: a resend could pay twice. Start a new job for them.
 - **No cancel:** `#ai` has no method to stop a batch. OpenRouter can stop only OpenAI and Google Vertex batches, and only for organizations that have it enabled; elsewhere a batch runs, and bills, to the end.
 - **Limits:** `batch_max_items` and `batch_max_usd` must be set. A job over `batch_max_items` is refused before any provider call; one over `batch_max_usd` is refused after the free price lookup and before the submit. The cost is estimated at list price: four characters a token in, plus every item's whole `max_tokens` out.
@@ -136,7 +136,7 @@ agent-bus help '#ai@node.example'
 - **Only callers on the agent's allowed list;** it alone decides who spends the provider balance.
 - **`balance`, `key` and `image` are for the Owner and Maintainers only.** Anyone else gets `<method> needs the owner or maintainer role`, and no provider call is made. The roles are the ones the daemon puts on the message; a sender cannot add one.
 - **Every picture is readable by every allowed caller.** The bigfile record is `#ai`'s own, so anyone on its allowed list can list and download all its pictures until they expire; do not put a private prompt's picture there.
-- **A batch job is readable only by the caller who started it.** Its result bigfile, like the pictures, is readable by every allowed caller.
+- **A batch job and its results are readable only by the caller who started it,** through `batch-get`; they are in no bigfile.
 - **No other roles or per-caller limits.**
 - **The provider sees each prompt** and may keep it under its own policy.
 

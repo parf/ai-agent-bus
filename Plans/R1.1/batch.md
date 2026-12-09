@@ -64,7 +64,7 @@ A job lives in the agent that holds the key: `#ai` for prompts over OpenRouter, 
 - **Accept:** anyone `#ai`'s ACL admits may start a job ([RD249](DECISIONS.md#recorded-decisions)). The call is checked for caller, model, size and the spend cap, then answered at once with the job's name. A job over the cap is refused before any provider call.
 - **Submit:** one provider batch per job, more only when the provider's size cap forces a split, all under the job's one name. The job is recorded before the submit is sent. A restart between the send and the provider's batch id being recorded is an unknown outcome. The job says so and does not resend.
 - **Wait:** the agent polls the provider and assumes no public host for a webhook. A restart resumes polling the same provider batch.
-- **Collect:** results are matched to items by request id, never by position, and returned in the caller's item order. The whole result goes into a bigfile whose ttl outlasts the collection. The final answer names that bigfile.
+- **Collect:** results are matched to items by request id, never by position, and returned in the caller's item order. The whole result is kept in pages in the agent's own KV for 7 days, read only by the job's caller through `batch-get` (#ab-dir, 2026-12-09). The final answer gives the page count.
 - **Bulk RAG:** classification stays one Jev call per record. Embeddings go in a provider batch. Each record is stored, head last, once all its vectors are in.
 
 ## Reporting back
@@ -75,7 +75,7 @@ The job follows [Ask AI jobs](streaming.md#ask-ai-jobs) in how it names, orders 
 |---|---|
 | Each update names its job and an increasing sequence; older or duplicate updates are discarded | Same |
 | An update carries the job's state and no partial answer | Each update carries the whole state so far: items done, failed and waiting, and the provider's status |
-| The final answer arrives whole | The final state names every item's outcome and the result's bigfile |
+| The final answer arrives whole | The final state names every item's outcome and the number of result pages |
 | On reconnect, the latest state comes without a resubmit | Same: the caller asks for the job by name |
 | A second user cannot read or subscribe to the job | Only the caller who started the job can read it |
 | An unfinished job with no surviving worker after a restart is interrupted | The work runs at the provider, so a restart resumes polling. A job is interrupted only when its provider batch can no longer be found |

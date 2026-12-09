@@ -128,13 +128,13 @@
     },
     "batch-get": {
       "text": "batch-get <JSON request>",
-      "help": "Get a batch job's latest state: items done, failed and waiting, the provider's status, and when it ends the bigfile with every item's outcome in your order. Only the caller who started the job can read it.",
+      "help": "Get a batch job's latest state: items done, failed and waiting, the provider's status, and when it ends the number of result pages; name a page to get its items' outcomes too, in your order. Only the caller who started the job can read it.",
       "args": [
         {
           "name": "request",
           "type": "json",
           "rest": true,
-          "help": "{\"job\":\"batch-…\"}, the name batch answered"
+          "help": "{\"job\":\"batch-…\"}, the name batch answered, and an optional \"page\" from 1 to the final state's pages"
         }
       ]
     }

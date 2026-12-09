@@ -1,7 +1,8 @@
 """A key holder's batch jobs over its own record: submit once, poll to the end, never resubmit (Plans/R1.1/batch.md).
 
-The record's KV holds the jobs (batch_job.Jobs), its locks keep one process per job at a time, and its bigfile record
-holds each finished job's ordered results. A provider adapter does the provider's part:
+The record's KV holds the jobs (batch_job.Jobs) and each finished job's ordered results, in pages only the record's
+Owner, Maintainers and Agent can read: a caller gets them through batch-get, never a file another caller could open.
+Its locks keep one process per job at a time. A provider adapter does the provider's part:
 
 - `poll(job)` answers one of ("gone", why), ("retry", why), ("running", status, counts) or
   ("final", status, results, error); results are [{"id", "answer"} | {"id", "error"}], an unfinished item left out.
@@ -16,14 +17,46 @@ import json
 import re
 import time
 
-from batch_job import RUNNING, Jobs, Refused, ordered
+from batch_job import RUNNING, Jobs, Refused, ordered, page_key
 
 JOB_NAME = r"batch-[0-9a-f]{16}"
 DEFAULT_POLL = 60
 # A job's lease: longer than any one provider call (provider_http.arm_deadline's 60 s ceiling).
 LOCK_TTL = 120
-# The result bigfile outlives the job's collection by a week: the caller reads it after the final update.
+# A finished job's result pages are kept a week, then removed: the caller reads them after the final update.
 RESULT_TTL = 7 * 86400
+# One result page: under the KV value limit (512 KiB) and well inside one bus answer with the job's state.
+PAGE_BYTES = 384 * 1024
+
+
+def job_request(word, request, error):
+    """(job name, page) of a batch-get, or (job name, None) of another job method; page counts from 1."""
+    if not isinstance(request, dict) or not isinstance(request.get("job"), str) or not re.fullmatch(JOB_NAME, request["job"]):
+        raise error(word + " takes a job name")
+    allowed = {"job", "page"} if word == "batch-get" else {"job"}
+    page = request.get("page")
+    if set(request) - allowed or ("page" in request and (type(page) is not int or page < 1)):
+        raise error(word + (" takes a job name and an optional page, a whole number from 1" if word == "batch-get"
+                            else " takes exactly a job name"))
+    return request["job"], page
+
+
+def pages(items):
+    """The items cut into pages of at most PAGE_BYTES of JSON each; an item too large for any page fails instead."""
+    cut, page, size = [], [], 2
+    for item in items:
+        encoded = len(json.dumps(item, ensure_ascii=False).encode()) + 1
+        if encoded > PAGE_BYTES:
+            item = {"item": item["item"], "outcome": "failed", "error": f"its answer exceeds {PAGE_BYTES} bytes"}
+            encoded = len(json.dumps(item, ensure_ascii=False).encode()) + 1
+        if page and size + encoded > PAGE_BYTES:
+            cut.append(page)
+            page, size = [], 2
+        page.append(item)
+        size += encoded
+    if page:
+        cut.append(page)
+    return cut
 
 
 def poll_interval(config, error):
@@ -96,11 +129,25 @@ class Runner:
         finally:
             self._release(lease)
 
-    def get(self, name, caller):
+    def get(self, name, caller, page=None):
+        """The job's latest state; with a page, also that page of its results, to the caller who started it only."""
         try:
-            return json.dumps(self.jobs.update(self.jobs.read(name, caller)), ensure_ascii=False)
+            job = self.jobs.read(name, caller)
         except Refused as refused:
             return "error: " + str(refused)
+        state = self.jobs.update(job)
+        if page is None:
+            return self._answer(state)
+        if not job.get("pages"):
+            return f"error: batch job {name} has no results to read" + ("; they were kept a week" if job.get("expired") else "")
+        if page > job["pages"]:
+            return f"error: batch job {name} has {job['pages']} result pages"
+        try:
+            state["results"] = self.store.kv.get(page_key(name, page), kind="json")["items"]
+        except Exception as error:
+            return f"error: result page {page} of batch job {name} is not readable now ({type(error).__name__}); ask again"
+        state["page"] = page
+        return self._answer(state)
 
     def cancel(self, name, caller):
         """Ask the provider to stop the caller's running job; the next poll collects what finished."""
@@ -158,6 +205,9 @@ class Runner:
             if not isinstance(name, str) or not re.fullmatch(JOB_NAME, name):
                 continue
             listed = self.jobs.load(name)
+            if listed is not None and listed.get("pages") and self.now() - listed.get("finished", 0) > RESULT_TTL:
+                self._expire(listed)
+                continue
             if listed is None or listed["state"] not in ("submitting", RUNNING):
                 continue  # final: nothing to poll, so no lock either
             if not listed.get("acked") and self.now() - listed["created"] <= LOCK_TTL:
@@ -180,6 +230,18 @@ class Runner:
             finally:
                 self._release(lease)
 
+    def _expire(self, job):
+        """A week after the job finished: its result pages go, and its state says so. Safe to repeat."""
+        for page in range(1, job["pages"] + 1):
+            try:
+                self.store.kv.delete(page_key(job["job"], page), kind="json")
+            except Exception as error:
+                if getattr(error, "status", None) != 404:
+                    self.log(f"batch {job['job']}: result page {page} not removed, trying again next poll: {type(error).__name__}")
+                    return
+        self.jobs.expire(job["job"])
+        self.log(f"batch {job['job']}: results removed a week after the job finished")
+
     def _poll_one(self, job):
         try:
             seen = self.provider.poll(job)
@@ -196,21 +258,21 @@ class Runner:
             self._tell(job, self.jobs.observe(job, seen[1], seen[2] or {}))
             return
         _, state, results, error = seen
-        name = None
+        cut = []
         if state != "failed":
-            # The result is stored before `done` is published, so a done job always names a stored file.
-            # A refused store leaves the job running; the next poll reads the results again and retries.
-            name = job["job"] + ".json"
-            items = ordered(job["count"], results)
-            data = json.dumps({"job": job["job"], "model": job["model"], "items": items}, ensure_ascii=False).encode()
-            try:
-                self.store.bigfile.put(name, data, ttl=RESULT_TTL)
-            except Exception as failure:
-                if getattr(failure, "status", None) == 413:
-                    # Too large for any bigfile: no later poll can store it, so the job ends with the reason.
-                    self._tell(job, self.jobs.unstored(job, f"the results ({len(data)} bytes) exceed the bigfile limit"))
+            # The pages are stored before `done` is published, so a done job's pages are always there.
+            # A refused write leaves the job running; the next poll reads the results again and writes them again.
+            cut = pages(ordered(job["count"], results))
+            for number, page in enumerate(cut, 1):
+                try:
+                    self.store.kv.set(page_key(job["job"], number), {"items": page}, kind="json")
+                except Exception as failure:
+                    if getattr(failure, "status", None) == 413:
+                        # Over the record's KV limits: no later poll can store it, so the job ends with the reason.
+                        self._tell(job, self.jobs.unstored(job, f"result page {number} of {len(cut)} exceeds the store's limits"))
+                        return
+                    self.log(f"batch {job['job']}: results not stored, trying again next poll: {type(failure).__name__}")
                     return
-                self.log(f"batch {job['job']}: results not stored, trying again next poll: {type(failure).__name__}")
-                return
-        update, _ = self.jobs.finish(job, state, results, error, result_file=name)
+        update, _ = self.jobs.finish(job, state, results, error, result_pages=len(cut),
+                                     items=[item for page in cut for item in page] if state != "failed" else None)
         self._tell(job, update)

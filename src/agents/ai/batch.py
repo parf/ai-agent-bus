@@ -11,7 +11,7 @@ import time
 import urllib.parse
 
 from batch_job import FINAL_PROVIDER, custom_id
-from batch_runner import JOB_NAME, LOCK_TTL, Runner, poll_interval as runner_poll_interval
+from batch_runner import JOB_NAME, LOCK_TTL, Runner, job_request, poll_interval as runner_poll_interval
 from provider_http import ProxyError
 
 MODEL_ID = r"[A-Za-z0-9._/~:@+-]{1,128}"
@@ -43,9 +43,7 @@ def parse(word, request):
     if not isinstance(request, dict):
         raise ProxyError(word + " takes a JSON object")
     if word == "batch-get":
-        if set(request) != {"job"} or not isinstance(request["job"], str) or not re.fullmatch(JOB_NAME, request["job"]):
-            raise ProxyError("batch-get takes exactly a job name")
-        return word, request["job"]
+        return word, job_request(word, request, ProxyError)
     if not set(request) <= {"model", "prompt", "items", "max_tokens"} or "prompt" not in request or "items" not in request:
         raise ProxyError("batch takes prompt, items and an optional model and max_tokens")
     items, prompt = request["items"], request["prompt"]

@@ -183,9 +183,9 @@ def batch_answer(batching, envelope, config, key, store):
         raise ProxyError('batch-embed needs a caller')
     jobs = batches(store, config, key, envelope)
     if word == 'batch-get':
-        return jobs.get(argument, caller)
+        return jobs.get(argument[0], caller, argument[1])
     if word == 'batch-cancel':
-        return jobs.cancel(argument, caller)
+        return jobs.cancel(argument[0], caller)
     route = envelope.get('reply_to') or {}
     answer = jobs.start(argument, caller, {'to': route.get('name') or caller,
                                            'topic': route.get('topic', envelope.get('topic')),

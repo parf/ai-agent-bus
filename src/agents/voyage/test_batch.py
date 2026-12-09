@@ -29,7 +29,7 @@ KEY = 'fixture-private-voyage-key'
 
 
 def vector(text):
-    return [float(len(text)), 0.5]
+    return [float(len(text)), 0.5] + [0.25] * (len(text) // 100)
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -131,10 +131,18 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 class KV:
     def __init__(self):
-        self.values = {}
+        self.values, self.refusals, self.refusal = {}, 0, 507
 
     def set(self, key, value, *, kind='string'):
+        if '.page-' in key and self.refusals:
+            self.refusals -= 1
+            raise Refusal(self.refusal, 'store refused')
         self.values[key] = copy.deepcopy(value)
+
+    def delete(self, key, *, kind='string'):
+        if key not in self.values:
+            raise Refusal(404, 'absent')
+        del self.values[key]
 
     def get(self, key, *, kind='string'):
         return copy.deepcopy(self.values[key])
@@ -251,10 +259,15 @@ class Batch(unittest.TestCase):
     def updates(self):
         return self.answers + [body for _, body, _ in self.store.bus.sent]
 
-    def result(self, update):
-        data, ttl = self.store.bigfile.files[update['result']]
-        self.assertGreater(ttl, 86400)
-        return json.loads(data)['items']
+    def result(self, update, caller='#alice@t'):
+        """Every result page of the job, read through batch-get as its caller."""
+        items = []
+        for page in range(1, update['pages'] + 1):
+            answer = json.loads(self.call('batch-get ' + json.dumps({'job': update['job'], 'page': page}), caller=caller))
+            self.assertEqual((answer['page'], answer['seq']), (page, update['seq']))
+            items += answer['results']
+        self.assertEqual(self.store.bigfile.files, {}, 'results are served through batch-get only')
+        return items
 
     def test_one_upload_and_one_batch_and_vectors_in_the_callers_order(self):
         texts = [f'text number {i}' * (i + 1) for i in range(30)]
@@ -533,6 +546,51 @@ class Batch(unittest.TestCase):
                          'error: the provider refused the cancel: 400 cancel trouble; the job runs on')
         self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job})))['state'], 'running')
 
+    def test_results_come_in_pages_through_batch_get_to_their_caller_only(self):
+        import batch_runner
+        texts = [f'text {i}' * (i + 1) for i in range(9)]
+        job = json.loads(self.start(texts))['job']
+        with patch.object(batch_runner, 'PAGE_BYTES', 150):
+            self.poll()
+        final = self.updates()[-1]
+        self.assertGreater(final['pages'], 2)
+        self.assertEqual([i['item'] for i in self.result(final)], list(range(9)), 'pages in the caller order, none lost')
+        self.assertEqual([i['answer'] for i in self.result(final)], [vector(t) for t in texts])
+        page = json.dumps({'job': job, 'page': 1})
+        self.assertEqual(self.call('batch-get ' + page, caller='#bob@t'), f'error: no batch job {job} of yours')
+        self.assertEqual(self.call('batch-get ' + json.dumps({'job': job, 'page': final['pages'] + 1})),
+                         f"error: batch job {job} has {final['pages']} result pages")
+        for bad in (0, -1, '1', 1.0, True):
+            self.assertEqual(self.call('batch-get ' + json.dumps({'job': job, 'page': bad})),
+                             'error: batch-get takes a job name and an optional page, a whole number from 1', bad)
+        self.assertEqual(self.call('batch-cancel ' + page), 'error: batch-cancel takes exactly a job name')
+
+    def test_an_answer_too_large_for_any_page_fails_that_item_alone(self):
+        import batch_runner
+        self.start(['a', 'b' * 3000])
+        with patch.object(batch_runner, 'PAGE_BYTES', 120):
+            self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['done'], final['failed'], final.get('failed_items')), (1, 1, {'item-1': 'its answer exceeds 120 bytes'}))
+        self.assertEqual([i['outcome'] for i in self.result(final)], ['done', 'failed'])
+
+    def test_results_are_removed_a_week_after_the_job_finished(self):
+        import batch_runner
+        job = json.loads(self.start(['a', 'b', 'c']))['job']
+        with patch.object(batch_runner, 'PAGE_BYTES', 120):
+            self.poll()
+        pages = self.updates()[-1]['pages']
+        self.poll()
+        self.assertEqual(len([k for k in self.store.kv.values if '.page-' in k]), pages, 'kept within the week')
+        self.store.kv.values[job]['finished'] -= batch_runner.RESULT_TTL + 1
+        self.poll()
+        self.assertEqual([k for k in self.store.kv.values if '.page-' in k], [])
+        state = json.loads(self.call('batch-get ' + json.dumps({'job': job})))
+        self.assertEqual((state['state'], state.get('pages'), state['expired']), ('done', None, True))
+        self.assertEqual(self.call('batch-get ' + json.dumps({'job': job, 'page': 1})),
+                         f'error: batch job {job} has no results to read; they were kept a week')
+        self.assertIn('results removed a week after the job finished', self.log.getvalue())
+
     def test_the_package_ships_the_batch_code(self):
         self.assertIn('install -m 0644 "$here/batch.py"', (HERE / 'package.sh').read_text())
         self.assertIn('batch_runner.py', (HERE / 'package.sh').read_text())
@@ -570,13 +628,13 @@ class Batch(unittest.TestCase):
         self.assertEqual(self.call('batch-cancel ' + json.dumps({'job': job})), f'error: batch job {job} is done; nothing to cancel')
         self.assertEqual(self.server.cancels, [])
 
-    def test_results_too_large_for_any_bigfile_end_the_job_with_the_reason(self):
+    def test_results_over_the_stores_limits_end_the_job_with_the_reason(self):
         self.start(['a'])
-        self.store.bigfile.too_large = True
+        self.store.kv.refusals, self.store.kv.refusal = 1, 413
         self.poll()
         final = self.updates()[-1]
         self.assertEqual(final['state'], 'failed')
-        self.assertIn('exceed the bigfile limit', final['error'])
+        self.assertEqual(final['error'], "result page 1 of 1 exceeds the store's limits")
         self.poll()
         self.assertEqual(len([g for g in self.server.gets if g.endswith('/content')]), 1, 'not downloaded again')
 

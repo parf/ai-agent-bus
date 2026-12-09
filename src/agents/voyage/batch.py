@@ -14,7 +14,7 @@ import time
 import urllib.parse
 
 from batch_job import custom_id
-from batch_runner import JOB_NAME, LOCK_TTL, CancelRefused, Runner, poll_interval as runner_poll_interval
+from batch_runner import JOB_NAME, LOCK_TTL, CancelRefused, Runner, job_request, poll_interval as runner_poll_interval
 from provider_http import MAX_BYTES, ProxyError, arm_deadline, connect, redact
 
 MODEL_ID = r"[A-Za-z0-9._/-]{1,128}"
@@ -52,9 +52,7 @@ def parse(word, request):
     if not isinstance(request, dict):
         raise ProxyError(word + " takes a JSON object")
     if word in ("batch-get", "batch-cancel"):
-        if set(request) != {"job"} or not isinstance(request["job"], str) or not re.fullmatch(JOB_NAME, request["job"]):
-            raise ProxyError(word + " takes exactly a job name")
-        return word, request["job"]
+        return word, job_request(word, request, ProxyError)
     if not set(request) <= {"texts", "model", "input_type", "output_dimension"} or "texts" not in request:
         raise ProxyError("batch-embed takes texts and an optional model, input_type and output_dimension")
     texts = request["texts"]

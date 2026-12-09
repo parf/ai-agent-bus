@@ -715,7 +715,7 @@ def batch_answer(batching, envelope, config, key, store):
         raise ProxyError("batch needs a caller")
     jobs = batches(store, config, key, envelope)
     if word == "batch-get":
-        return jobs.get(argument, caller)
+        return jobs.get(argument[0], caller, argument[1])
     route = envelope.get("reply_to") or {}
     to = route.get("name") or caller
     answer = jobs.start(argument, caller, {"to": to, "topic": route.get("topic", envelope.get("topic")),

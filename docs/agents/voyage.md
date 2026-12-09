@@ -21,16 +21,17 @@
 - **What:** `batch-embed` sends many texts to Voyage's [batch API](https://docs.voyageai.com/docs/batch-inference) as one uploaded input file and one batch, a third off the usual price. Voyage finishes within 12 hours. The feature is in Voyage's Public Preview.
 - **Form:** `batch-embed {"texts":["first","second"]}`, with an optional `input_type` (`query` or `document`) and `output_dimension` (256, 512, 1024 or 2048). It runs only the Configuration `model`, the one `batch_usd_per_mtok` prices; a request naming another model is refused. The answer comes at once: the job's first state, `{"job":"batch-…","seq":1,"state":"running",…}`. A refusal before anything is sent is an `error:` answer instead.
 - **Progress:** each later change of state comes to the caller's route as a message: the job, an increasing `seq`, the state (`running`, `done`, `failed`, `unknown` or `interrupted`), Voyage's status and the texts done, failed and waiting. Keep only the highest `seq`. After a reconnect, `batch-get {"job":"batch-…"}` answers the latest state; nothing is sent again.
-- **Result:** when the job ends, every text's vector, in your order, goes into `#voyage`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it. A result Voyage's file or the bigfile cannot hold, over 64 MiB or 32 MiB, ends the job `failed` with the reason.
+- **Result:** when the job ends, every text's vector, in your order, is kept for 7 days in result pages only you can read. The final state gives `pages`; `batch-get {"job":"batch-…","page":1}` answers the state plus that page's `results`, up to `pages`. After 7 days the state says `expired` and the pages are gone. A result file over 64 MiB, or pages over the store's limits, end the job `failed` with the reason.
 - **Cancel:** `batch-cancel {"job":"batch-…"}` asks Voyage to stop. Texts already embedded are kept and billed; the rest are dropped.
 - **Unfinished texts:** texts Voyage never ran, at expiry or after a cancel, are dropped and the log names each. Nothing is sent again: start a new job for them.
 - **Limits:** `batch_max_items`, `batch_max_usd` and `batch_usd_per_mtok` must be set, and a job over a cap is refused before anything is sent. The cost is estimated at four characters a token at `batch_usd_per_mtok`, with no batch discount. One job's vectors must fit one 32 MiB result: about 1,300 texts at 1024 numbers each, more with a smaller `output_dimension`.
 - **Privacy:** the input file and results stay at Voyage under the key's project.
-- **Who:** anyone on the allowed list may start a job; only that caller can read or cancel it. The result bigfile is readable by every allowed caller.
+- **Who:** anyone on the allowed list may start a job; only that caller can read its state and results, or cancel it.
 
 ```sh
 agent-bus call '#voyage@node.example' 'batch-embed {"texts":["first note","second note"],"input_type":"document"}'
 agent-bus call '#voyage@node.example' 'batch-get {"job":"batch-3f9c0a1b2c3d4e5f"}'
+agent-bus call '#voyage@node.example' 'batch-get {"job":"batch-3f9c0a1b2c3d4e5f","page":1}'
 ```
 
 ## You'll need
@@ -89,6 +90,7 @@ agent-bus help '#voyage@node.example'
 | `batch of N texts is over batch_max_items M`, `batch estimate … is over batch_max_usd` or `would not fit one 32 MiB result` | Split the texts into smaller jobs, or use a smaller `output_dimension`; nothing was sent |
 | `batch-embed runs only the Configuration model …` | Leave out `model`, or ask the owner to change `model` and `batch_usd_per_mtok` together |
 | `cancel outcome unknown; batch-get will show it` | Voyage gave no clear answer; `batch-get` shows `cancelling` or `cancelled` if it took the cancel, and you may ask again |
+| `batch job … has no results to read; they were kept a week` | Results are kept 7 days after the job ends; start a new job |
 | `no batch job … of yours` | Check the job name; only the caller who started a job can read or cancel it |
 | A job ends `unknown` | `#voyage` restarted while creating it, or Voyage answered with a server error, so the batch may run and bill; it is not sent again |
 | A job ends `interrupted` | Voyage no longer has the batch; start a new job |

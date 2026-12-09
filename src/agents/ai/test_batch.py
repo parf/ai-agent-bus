@@ -85,10 +85,18 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 class KV:
     def __init__(self):
-        self.values = {}
+        self.values, self.refusals, self.refusal = {}, 0, 507
 
     def set(self, key, value, *, kind='string'):
+        if '.page-' in key and self.refusals:
+            self.refusals -= 1
+            raise Refusal(self.refusal, 'store refused')
         self.values[key] = copy.deepcopy(value)
+
+    def delete(self, key, *, kind='string'):
+        if key not in self.values:
+            raise Refusal(404, 'absent')
+        del self.values[key]
 
     def get(self, key, *, kind='string'):
         return copy.deepcopy(self.values[key])
@@ -201,6 +209,16 @@ class Batch(unittest.TestCase):
         """Every state the caller saw: the batch answers, then the updates the poller sent."""
         return self.answers + [body for _, body, _ in self.store.bus.sent]
 
+    def results(self, job, caller='#alice@t'):
+        """Every result page of the job, read through batch-get as its caller."""
+        state = json.loads(self.call('batch-get ' + json.dumps({'job': job}), caller=caller))
+        items = []
+        for page in range(1, state['pages'] + 1):
+            answer = json.loads(self.call('batch-get ' + json.dumps({'job': job, 'page': page}), caller=caller))
+            self.assertEqual(answer['page'], page)
+            items += answer['results']
+        return items
+
     def test_one_submit_and_results_in_the_callers_order(self):
         items = [f'review {i}' for i in range(20)]
         answer = json.loads(self.start(items))
@@ -214,10 +232,8 @@ class Batch(unittest.TestCase):
         self.poll()
         final = self.updates()[-1]
         self.assertEqual((final['job'], final['state'], final['done'], final['waiting']), (job, 'done', 20, 0))
-        data, ttl = self.store.bigfile.files[final['result']]
-        result = json.loads(data)
-        self.assertEqual([i['answer'] for i in result['items']], ['answer to ' + item for item in items])
-        self.assertGreater(ttl, 86400)
+        self.assertEqual([i['answer'] for i in self.results(job)], ['answer to ' + item for item in items])
+        self.assertEqual(self.store.bigfile.files, {}, 'results are served through batch-get only')
         self.assertEqual(len(self.server.submits), 1)
 
     def test_updates_name_the_job_with_an_increasing_seq_and_the_whole_state(self):
@@ -262,9 +278,9 @@ class Batch(unittest.TestCase):
         final = self.updates()[-1]
         self.assertEqual((final['state'], final['provider_status'], final['done']), ('done', 'expired', 3))
         self.assertEqual(final['dropped'], ['item-3', 'item-4', 'item-5'])
-        result = json.loads(self.store.bigfile.files[final['result']][0])
-        self.assertEqual([i['outcome'] for i in result['items']], ['done'] * 3 + ['dropped'] * 3)
-        self.assertEqual([i['answer'] for i in result['items'][:3]], ['answer to ' + t for t in items[:3]])
+        result = self.results(final['job'])
+        self.assertEqual([i['outcome'] for i in result], ['done'] * 3 + ['dropped'] * 3)
+        self.assertEqual([i['answer'] for i in result[:3]], ['answer to ' + t for t in items[:3]])
         self.assertIn('dropped unfinished items: item-3, item-4, item-5', self.log.getvalue())
         self.assertNotIn('item text', self.log.getvalue(), 'the log names items, never their text')
         self.assertEqual(len(self.server.submits), 1)
@@ -419,16 +435,16 @@ class Batch(unittest.TestCase):
 
     def test_results_are_stored_before_done_and_a_refused_store_is_retried(self):
         job = json.loads(self.start(['a', 'b']))['job']
-        self.store.bigfile.refusals = 1
+        self.store.kv.refusals = 1
         self.poll()
-        self.assertEqual(self.store.bigfile.files, {})
+        self.assertEqual([k for k in self.store.kv.values if '.page-' in k], [])
         latest = json.loads(self.call('batch-get ' + json.dumps({'job': job})))
         self.assertEqual((latest['state'], latest['seq']), ('running', 1), 'never done without its stored result')
         self.assertIn(f'batch {job}: results not stored, trying again next poll: Refusal', self.log.getvalue())
         self.poll()
         final = self.updates()[-1]
-        self.assertEqual((final['state'], final['seq'], final['result']), ('done', 2, job + '.json'))
-        self.assertIn(final['result'], self.store.bigfile.files)
+        self.assertEqual((final['state'], final['seq'], final['pages']), ('done', 2, 1))
+        self.assertEqual(len(self.results(job)), 2)
         self.assertEqual(len(self.server.submits), 1)
 
     def test_a_cap_or_price_that_is_not_a_finite_number_is_refused_before_the_submit(self):
@@ -470,7 +486,7 @@ class Batch(unittest.TestCase):
         self.assertEqual((finished['state'], finished['seq']), ('done', 2))
         proxy.AFTER_REPLY.pop(0)()  # the answering process acks only now
         latest = json.loads(self.call('batch-get ' + json.dumps({'job': job})))
-        self.assertEqual((latest['state'], latest['seq'], latest['result']), ('done', 2, job + '.json'))
+        self.assertEqual((latest['state'], latest['seq'], latest['pages']), ('done', 2, 1))
         self.assertEqual({**finished, 'acked': True}, self.store.kv.values[job])
 
 

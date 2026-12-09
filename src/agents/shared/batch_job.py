@@ -38,6 +38,11 @@ def reason(text):
     return text if len(text) <= REASON_MAX else text[:REASON_MAX - 1] + "…"
 
 
+def page_key(job, page):
+    """The KV name of a finished job's result page: never a job name, so a poll does not take it for a job."""
+    return f"{job}.page-{page}"
+
+
 def ordered(count, results):
     """Every item in the caller's order: results are matched by request id (never by position), and an item with no
     result is "dropped". Each result is {"id", "answer"} or {"id", "error"}; a repeated or foreign id is ignored."""
@@ -122,11 +127,12 @@ class Jobs:
             return None
         return self._bump(job, provider_status=status, counts=counts)
 
-    def finish(self, job, status, results, error=None, result_file=None):
-        """The provider batch reached a final status. Returns the update and the items in the caller's order."""
+    def finish(self, job, status, results, error=None, result_pages=0, items=None):
+        """The provider batch reached a final status. Returns the update and the items in the caller's order;
+        `items`, when given, are those already ordered (and stored), else they are ordered from `results`."""
         if status == "failed":
             return self._bump(job, state=FAILED, provider_status=status, error=reason(error or "the provider failed the batch")), []
-        items = ordered(job["count"], results)
+        items = items if items is not None else ordered(job["count"], results)
         dropped = [custom_id(i["item"]) for i in items if i["outcome"] == "dropped"]
         if dropped:
             # RD248: unfinished items are dropped with one error naming each; nothing is resubmitted.
@@ -134,7 +140,11 @@ class Jobs:
         failed = {custom_id(i["item"]): i["error"] for i in items if i["outcome"] == "failed"}
         return self._bump(job, state=DONE, provider_status=status, dropped=dropped, failed=failed,
                           counts={"completed": sum(i["outcome"] == "done" for i in items), "failed": len(failed)},
-                          result=result_file), items
+                          pages=result_pages, finished=int(self.now())), items
+
+    def expire(self, name):
+        """The result pages are gone: one atomic field edit, so a concurrent ack or edit is not lost."""
+        self.kv.json(name, {"op": "set", "key": "pages", "value": 0}, {"op": "set", "key": "expired", "value": True})
 
     def unstored(self, job, why):
         """The finished results cannot be stored at all (too large): the job ends failed, naming why."""
@@ -154,7 +164,7 @@ class Jobs:
         state = {"job": job["job"], "seq": job["seq"], "state": job["state"], "provider_status": job["provider_status"],
                  "items": job["count"], "done": done, "failed": failed,
                  "waiting": job["count"] - done - failed if job["state"] == RUNNING else 0}
-        for key in ("error", "dropped", "result"):
+        for key in ("error", "dropped", "pages", "expired"):
             if job.get(key):
                 state[key] = job[key]
         if job.get("failed") and isinstance(job["failed"], dict):
