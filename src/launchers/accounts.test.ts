@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // ab-claude -2 to -5 run Claude under a sibling configuration home, and the flag never reaches Claude. Other runtimes
 // refuse a Claude account flag. Every runtime is the fake, so a refusal that fails never starts a real one. No bus: the launcher takes the plain runtime path, as in no-bus-restart.test.ts.
-async function launch(runtime: string, flag?: string, configDir = true) {
+async function launch(runtime: string, flag?: string, configDir = true, readOnly = false) {
   const root = resolve(import.meta.dir, "../../tmp/no-bus-tests");
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, "acct-"));
@@ -15,6 +15,15 @@ async function launch(runtime: string, flag?: string, configDir = true) {
   const configs = ["", "2", "3", "4", "5"].map(n => join(home + n, ".claude.json"));
   for (const c of configs) { mkdirSync(join(c, ".."), { recursive: true }); writeFileSync(c, JSON.stringify({ account: c })); }
   writeFileSync(join(dir, ".claude.json"), JSON.stringify({ account: "default" }));
+  // The selected config linked into a folder this account cannot write: the trust write fails there.
+  const locked = join(dir, "locked");
+  if (readOnly) {
+    mkdirSync(locked);
+    writeFileSync(join(locked, "real.json"), "{}");
+    rmSync(configs[0]!);
+    symlinkSync(join(locked, "real.json"), configs[0]!);
+    chmodSync(locked, 0o500);
+  }
   const fake = join(dir, "claude-fake");
   writeFileSync(fake, `#!${process.execPath}
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -42,6 +51,7 @@ appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE
   const folder = realpathSync(cwd);
   const trusted = [...configs, join(dir, ".claude.json")].filter(c => JSON.parse(readFileSync(c, "utf8")).projects?.[folder]?.hasTrustDialogAccepted === true)
     .map(c => c.slice(dir.length + 1));
+  if (readOnly) chmodSync(locked, 0o700);
   rmSync(dir, { recursive: true, force: true });
   return { code, stderr, runs, home, trusted };
 }
@@ -81,4 +91,13 @@ test("ab-claude trusts the launch folder in the set CLAUDE_CONFIG_DIR, else in ~
 
 test("ab-codex trusts no Claude folder", async () => {
   expect((await launch("codex")).trusted).toEqual([]);
+});
+
+// Every failure to mark the folder trusted is a warning: Claude still starts.
+test("ab-claude still starts Claude when its config cannot be written", async () => {
+  const r = await launch("claude", undefined, true, true);
+  expect(r.stderr).toContain("could not mark this folder trusted");
+  expect(r.code).toBe(0);
+  expect(r.runs).toHaveLength(1);
+  expect(r.trusted).toEqual([]);
 });
