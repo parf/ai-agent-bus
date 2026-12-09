@@ -13,7 +13,9 @@ import (
 // Only the runner's Owner and Maintainers manage it, and only as the daemon
 // worked it out toward the runner itself.
 func TestOnlyTheRunnersOwnerAndMaintainersManageIt(t *testing.T) {
-	r := &runner{name: "#runner/me@h"}
+	// Paired spellings change nothing here: the daemon sets OriginalTo only
+	// on a forward, so the runner's other spelling there is a forward too.
+	r := &runner{name: "#runner/me@h", realm: "h", pairs: true}
 	for _, c := range []struct {
 		e    protocol.Envelope
 		want bool
@@ -24,6 +26,7 @@ func TestOnlyTheRunnersOwnerAndMaintainersManageIt(t *testing.T) {
 		{protocol.Envelope{}, false},
 		{protocol.Envelope{Roles: []string{"admin"}}, false},
 		{protocol.Envelope{OriginalTo: "#queue@h", Roles: []string{"owner"}}, false},
+		{protocol.Envelope{OriginalTo: "#runner/me", Roles: []string{"owner"}}, false},
 	} {
 		if got := r.mayManage(c.e); got != c.want {
 			t.Errorf("%+v: may manage %v, want %v", c.e, got, c.want)
