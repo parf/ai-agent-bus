@@ -355,12 +355,24 @@ func TestStartSweepTakesAnUnlockedLeaseAtAnyAge(t *testing.T) {
 func TestAFailedInstallClosesItsLease(t *testing.T) {
 	r, _, _ := configurationFixture(t, "", "printf old")
 	r.fetch = func(ctx context.Context, in installRequest, dest string) error { return os.ErrInvalid }
+	// Only descriptors on files under the agents directory, where a lease lives: the fixture daemon's
+	// keep-alive sockets come and go on their own and once made this count flaky.
 	open := func() int {
 		entries, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
 			t.Skip("no /proc/self/fd")
 		}
-		return len(entries)
+		agents, err := filepath.EvalSymlinks(r.agents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range entries {
+			if target, err := os.Readlink("/proc/self/fd/" + e.Name()); err == nil && strings.HasPrefix(target, agents+string(filepath.Separator)) {
+				n++
+			}
+		}
+		return n
 	}
 	_ = r.installPackage(context.Background(), "install newagent git https://fixture.invalid/repo "+installPin) // warm up
 	// A leaked *os.File is closed by its finalizer at the next collection: hold the collector off so
