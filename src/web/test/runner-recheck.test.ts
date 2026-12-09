@@ -35,3 +35,23 @@ test("RW17 a stopped recheck reads nothing more and never shows a late answer", 
   expect(await recheckAgentState(async () => { reads++; return "x"; }, () => true, before.signal, async () => {})).toBe("stopped");
   expect(reads).toBe(1);
 });
+
+// One deadline bounds the waits and the reads together: slow reads never
+// stretch the recheck past about 30 s, and each read is told the time left.
+test("RW17 one 30 s deadline covers both the waits and the reads", async () => {
+  let t = 0;
+  const lefts: number[] = [];
+  const end = await recheckAgentState(async (_s, left) => { lefts.push(left); t += Math.min(12_000, left); return "starting"; }, () => false,
+    new AbortController().signal, async ms => { t += ms; }, () => t);
+  expect(end).toBe("unsettled");
+  expect(t).toBeLessThanOrEqual(30_000);
+  expect(lefts).toEqual([28_000, 12_000]);
+});
+
+test("RW17 a page hidden from the start reads nothing", async () => {
+  const hidden = new AbortController();
+  hidden.abort();
+  let reads = 0, slept = 0;
+  expect(await recheckAgentState(async () => { reads++; return "x"; }, () => true, hidden.signal, async () => { slept++; })).toBe("stopped");
+  expect([reads, slept]).toEqual([0, 0]);
+});

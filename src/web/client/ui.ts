@@ -311,11 +311,13 @@ function initRecheck() {
   const host = $<HTMLElement>("[data-recheck]");
   if (!host) return;
   const stop = new AbortController();
+  // A page opened in a background tab never starts polling.
+  if (document.hidden) stop.abort();
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop.abort(); });
   window.addEventListener("pagehide", () => stop.abort());
   document.addEventListener("submit", () => stop.abort(), true);
-  const read = async (signal: AbortSignal) => {
-    const r = await fetch(host.dataset.recheck!, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
+  const read = async (signal: AbortSignal, leftMs: number) => {
+    const r = await fetch(host.dataset.recheck!, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.min(12_000, leftMs))]) });
     return r.ok ? r.text() : "";
   };
   // The server renders an escaped fragment as the visitor; it marks a settled state.
