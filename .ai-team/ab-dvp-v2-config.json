@@ -10,7 +10,7 @@
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
     "AB_TAB_TITLE": "DIR",
-    "AB_ACCOUNT": "claude-4"
+    "AB_ACCOUNT": "claude-3"
    },
    "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Director --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/dir.md"
   },
@@ -49,7 +49,7 @@
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
     "AB_TAB_TITLE": "W1B",
-    "AB_ACCOUNT": "claude-4"
+    "AB_ACCOUNT": "claude-3"
    },
    "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-1b --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md"
   },
@@ -101,7 +101,7 @@
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
     "AB_TAB_TITLE": "W2A",
-    "AB_ACCOUNT": "claude-4"
+    "AB_ACCOUNT": "claude-3"
    },
    "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --model opus --effort max --restart --tag ab-dvp --descr Worker-2a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
   },
@@ -114,7 +114,7 @@
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
     "AB_TAB_TITLE": "W2B",
-    "AB_ACCOUNT": "claude-4"
+    "AB_ACCOUNT": "claude-3"
    },
    "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-2b --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
   },

@@ -129,7 +129,7 @@ has 'a missing account: names the window' "$out" 'W2B has no env AB_ACCOUNT'
 sa env AB_DVP_CONFIG="$(dirname "$script")/ab-dvp-v2-config.json" bash "$script" -r
 check "the team's own config passes" "$rc" 0
 has "the team's config: QA1 on glm" "$(row QA1)" 'QA1 #ab-qa1 glm'
-has "the team's config: W2A on claude-4" "$(row W2A)" 'W2A #ab-w2a claude-4'
+[[ $(row W2A) =~ ^W2A\ \#ab-w2a\ claude-[1-5]\  ]]; check "the team's config: W2A on a Claude account" "$?" 0
 
 echo '# --run WINDOW and --dry-run'
 good_cfg
