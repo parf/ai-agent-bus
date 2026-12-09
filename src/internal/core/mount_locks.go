@@ -85,7 +85,7 @@ func (b *Bus) lockEntry(record, name string) (*LockTurn, error) {
 	b.mu.Lock()
 	defer b.unlock()
 	record = b.resolve(record)
-	r, live := b.entity(record)
+	r, live := b.served(record)
 	if !live {
 		return nil, ErrUnknown
 	}

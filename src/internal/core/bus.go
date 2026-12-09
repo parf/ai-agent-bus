@@ -1049,7 +1049,7 @@ func (b *Bus) Config(name, caller string) (json.RawMessage, error) {
 	b.mu.Lock()
 	defer b.unlock()
 	n = b.resolve(n)
-	r, known := b.entity(n)
+	r, known := b.served(n)
 	// The order Secret uses: unseen is no such name, then the kind, then who
 	// reads it. mayReadPrivate is within canSee.
 	if !known || !b.canSee(who, r) {
@@ -1097,7 +1097,7 @@ func (b *Bus) SetSecret(name, caller, secret string) (protocol.Record, error) {
 	b.mu.Lock()
 	defer b.unlock()
 	n = b.resolve(n)
-	r, known := b.entity(n)
+	r, known := b.served(n)
 	if !known {
 		return protocol.Record{}, fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
@@ -1142,7 +1142,7 @@ func (b *Bus) Secret(name, caller string) (string, error) {
 	b.mu.Lock()
 	defer b.unlock()
 	n = b.resolve(n)
-	r, known := b.entity(n)
+	r, known := b.served(n)
 	// Asked before the kind and before the secret exists, so a caller who may
 	// not see the name learns only that — the same order Send uses. One who
 	// sees it and may not read it is told it is private: the Owner, the
@@ -1207,7 +1207,7 @@ func (b *Bus) Manages(caller, who, name string) (bool, error) {
 	b.mu.Lock()
 	defer b.unlock()
 	n = b.resolve(n)
-	r, ok := b.entity(n)
+	r, ok := b.served(n)
 	if !ok || !b.canSee(caller, r) {
 		return false, fmt.Errorf("no such name: %s (%w)", n, ErrUnknown)
 	}
@@ -2071,7 +2071,7 @@ func (b *Bus) Subscribe(caller, channel string, on bool) (protocol.Record, error
 	b.mu.Lock()
 	defer b.unlock()
 	n = b.resolve(n)
-	r, known := b.entity(n)
+	r, known := b.served(n)
 	// A channel you may not see does not exist as far as you are concerned,
 	// exactly as a lookup answers — except to a name it delivers to, which
 	// would otherwise have no way to stop copies it never asked for. Being
@@ -2216,7 +2216,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	// wait could never end anyway, because Send refuses an unknown
 	// receiver, so nothing can ever arrive in it.
 	name = b.resolve(name)
-	rec, known := b.entity(name)
+	rec, known := b.served(name)
 	if !known {
 		b.unlock()
 		return protocol.Envelope{}, fmt.Errorf("no inbox for %s: register it first (%w)", name, ErrUnknown)

@@ -79,8 +79,10 @@ func TestActivityIsFilteredAndSummed(t *testing.T) {
 	if _, err := b.Activity("alice@h", "#hidden@h"); !errors.Is(err, ErrUnknown) {
 		t.Fatal("forbidden record's day returned")
 	}
-	if _, err := b.Activity("alice@h", "#asleep@h"); !errors.Is(err, ErrUnknown) {
-		t.Fatal("an inactive record's day was served")
+	// A record declared down still serves its history to whoever may see it
+	// (Plans/R1.2/records.md#down-and-retired).
+	if _, err := b.Activity("alice@h", "#asleep@h"); err != nil {
+		t.Fatalf("a down record's day was refused: %v", err)
 	}
 }
 

@@ -51,17 +51,9 @@ func (s *Server) account(w http.ResponseWriter, r *http.Request, caller protocol
 func (s *Server) manage(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
 	var change core.Management
 	if s.read(w, r, &change) {
-		var rec protocol.Record
-		err := s.locks.Change(func() (err error) {
-			rec, err = s.bus.Manage(caller.String(), change)
-			return err
-		}, func(record string) bool {
-			if change.Status == nil || *change.Status != protocol.StatusDown && *change.Status != protocol.StatusRetired {
-				return false
-			}
-			live, _ := s.bus.LockAccess("", record)
-			return !live
-		})
+		// A record declared down or retired keeps its locks: only new sends
+		// are refused (Plans/R1.2/records.md#down-and-retired).
+		rec, err := s.bus.Manage(caller.String(), change)
 		s.reply(w, rec, err)
 	}
 }

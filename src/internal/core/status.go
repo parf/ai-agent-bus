@@ -50,6 +50,18 @@ func (b *Bus) declared(name string) (protocol.Record, bool) {
 	return r, true
 }
 
+// served is the record under name for everything but a new send or call:
+// live, or declared down or retired, which serves an authorized caller
+// exactly as an active record does — its configuration, secret, stores,
+// locks, schedules and backlog — and refuses only what is new
+// (Plans/R1.2/records.md#down-and-retired). Caller holds b.mu.
+func (b *Bus) served(name string) (protocol.Record, bool) {
+	if r, ok := b.entity(name); ok {
+		return r, true
+	}
+	return b.declared(name)
+}
+
 // stateErr is a declared record's refusal: down and retired are each their
 // own answer (Plans/R1.2/records.md#down-and-retired).
 func stateErr(r protocol.Record) error {

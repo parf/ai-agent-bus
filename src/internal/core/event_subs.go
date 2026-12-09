@@ -183,7 +183,7 @@ func (s subBus) Kind(target string) (string, string, error) {
 	s.b.mu.Lock()
 	defer s.b.unlock()
 	name = s.b.resolve(name)
-	r, ok := s.b.entity(name)
+	r, ok := s.b.served(name)
 	if !ok {
 		return "", "", subscription.ErrNoSuchTarget
 	}
@@ -286,7 +286,7 @@ func (b *Bus) managesNow(who, name string, id uint32) bool {
 	b.mu.Lock()
 	defer b.unlock()
 	name = b.resolve(name)
-	r, ok := b.entity(name)
+	r, ok := b.served(name)
 	return ok && r.ID == id && b.acting(who) == nil && b.eventReader(who, r)
 }
 
@@ -441,7 +441,7 @@ func (b *Bus) SubList(caller, source string) ([]SubscriptionEntry, error) {
 	for _, id := range authored {
 		if name := b.recordByID[id]; name != "" {
 			if _, ok := managed[name]; !ok {
-				if r, live := b.entity(name); live {
+				if r, live := b.served(name); live {
 					managed[name] = r
 				}
 			}
@@ -482,7 +482,7 @@ func (b *Bus) authoredSource(caller, source string) (protocol.Record, bool) {
 		return protocol.Record{}, false
 	}
 	source = b.resolve(source)
-	r, live := b.entity(source)
+	r, live := b.served(source)
 	var port ports.SubscriptionStore = &b.subFallback
 	if b.store != nil {
 		if p, ok := b.store.(ports.SubscriptionStore); ok {
@@ -526,7 +526,7 @@ func (b *Bus) SubDelete(caller, id string) error {
 	b.mu.Lock()
 	name := b.recordByID[source]
 	name = b.resolve(name)
-	r, live := b.entity(name)
+	r, live := b.served(name)
 	manager := live && b.eventReader(caller, r)
 	b.unlock()
 	if !found || !live {

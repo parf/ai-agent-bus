@@ -67,7 +67,9 @@ func TestKVIsTheRecordsManagersAlone(t *testing.T) {
 	}
 }
 
-func TestKVStoreIsNoSuchEntityWhileItsRecordIsInactive(t *testing.T) {
+// A record declared down still serves its store to whoever may use it
+// (Plans/R1.2/records.md#down-and-retired).
+func TestKVStoreIsServedWhileItsRecordIsDown(t *testing.T) {
 	b, _ := kvFixture(t)
 	if err := b.KVSet("alice@h", "#svc@h", ports.KVInt, "n", ports.KVValue{Int: 7}, ""); err != nil {
 		t.Fatal(err)
@@ -75,8 +77,11 @@ func TestKVStoreIsNoSuchEntityWhileItsRecordIsInactive(t *testing.T) {
 	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.KVGet("alice@h", "#svc@h", ports.KVInt, "n"); !errors.Is(err, ErrUnknown) {
-		t.Fatalf("an inactive record's store answered %v", err)
+	if v, err := b.KVGet("alice@h", "#svc@h", ports.KVInt, "n"); err != nil || v.Int != 7 {
+		t.Fatalf("a down record's store answered %+v, %v", v, err)
+	}
+	if _, err := b.KVGet("bob@h", "#svc@h", ports.KVInt, "n"); err == nil {
+		t.Fatal("a caller with no use of the store read it while down")
 	}
 	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr("active")}); err != nil {
 		t.Fatal(err)
@@ -522,7 +527,7 @@ func TestKVJSONValueIsOneValue(t *testing.T) {
 
 // A store is listed to whoever may use it and to nobody else, every kind with
 // sizes and previews cut at ports.KVPreview; the listing of every store keeps
-// the records the caller manages and drops an inactive one.
+// the records the caller manages, a down one included.
 func TestKVListsAStoreToItsManagersAlone(t *testing.T) {
 	b, _ := kvFixture(t)
 	long := strings.Repeat("x", ports.KVPreview+50)
@@ -558,7 +563,7 @@ func TestKVListsAStoreToItsManagersAlone(t *testing.T) {
 	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ := b.KVStores("alice@h"); len(rows) != 0 {
-		t.Fatalf("an inactive record's store is listed: %+v", rows)
+	if rows, _ := b.KVStores("alice@h"); len(rows) != 1 {
+		t.Fatalf("a down record's store is not listed: %+v", rows)
 	}
 }

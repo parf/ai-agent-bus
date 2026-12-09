@@ -58,7 +58,7 @@ func (b *Bus) bigStore(caller, record, name string, write bool) (ports.BigStore,
 	record = LockRecord(record)
 	b.mu.Lock()
 	record = b.resolve(record)
-	r, live := b.entity(record)
+	r, live := b.served(record)
 	may := live && b.resourceManages(caller, r)
 	if live && !write {
 		// The daemon's own record admits everyone to send to it; that is not a

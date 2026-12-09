@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/store/memory"
 	"strings"
@@ -546,7 +547,7 @@ func TestEventCapabilitiesIgnoreAnInactiveAgent(t *testing.T) {
 // registered, so a former rights-holder cannot tell "suspended" from "gone" (and a caller with no
 // right still learns nothing). Nothing is listed, deleted or delivered from it meanwhile.
 func TestAnInactiveAgentsLogAnswersAsAMissingNameDoesForEveryCaller(t *testing.T) {
-	for _, how := range []string{"record inactive", "user inactive"} {
+	for _, how := range []string{"user inactive"} {
 		t.Run(how, func(t *testing.T) {
 			b := eventFixture(t)
 			if _, err := b.Register(protocol.Record{Name: "#sink@h", Kind: protocol.KindAgent, Owner: "alice@h", Allow: []string{"*"}}); err != nil {
@@ -609,5 +610,26 @@ func TestAnInactiveAgentsLogAnswersAsAMissingNameDoesForEveryCaller(t *testing.T
 				t.Errorf("%d copies reached the subscription's target from an inactive source", len(got))
 			}
 		})
+	}
+}
+
+// A record declared down still serves its log to whoever may read it, as an
+// active one does; a caller who may not is answered as for a missing name
+// (Plans/R1.2/records.md#down-and-retired).
+func TestADownAgentsLogIsServedToItsReaders(t *testing.T) {
+	b := eventFixture(t)
+	if _, err := b.EventWrite("#a@h", "#a@h", "alert", "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("alice@h", Management{Name: "#a@h", Status: ptr(protocol.StatusDown)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.EventRead("maint@h", "#a@h", ""); err != nil || !strings.Contains(fmt.Sprint(got), "kept") {
+		t.Errorf("the maintainer read the down agent's log as %v, %v", got, err)
+	}
+	_, down := b.EventRead("bob@h", "#a@h", "")
+	_, missing := b.EventRead("bob@h", "#ghost@h", "")
+	if eventlog.Code(down) != eventlog.Code(missing) {
+		t.Errorf("a stranger tells a down agent's log (%v) from a missing one (%v)", down, missing)
 	}
 }

@@ -20,7 +20,7 @@ func (b *Bus) LockAccess(caller, record string) (live, may bool) {
 	b.mu.Lock()
 	defer b.unlock()
 	record = b.resolve(record)
-	r, ok := b.entity(record)
+	r, ok := b.served(record)
 	return ok, ok && b.resourceManages(caller, r)
 }
 
@@ -30,7 +30,7 @@ func (b *Bus) LockKind(caller, record string) (kind string, may bool) {
 	b.mu.Lock()
 	defer b.unlock()
 	record = b.resolve(record)
-	r, ok := b.entity(record)
+	r, ok := b.served(record)
 	if !ok || !b.resourceManages(caller, r) {
 		return "", false
 	}

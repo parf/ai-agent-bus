@@ -119,7 +119,7 @@ func (b *Bus) scheduleHolder(caller, holder string) (ports.ScheduleStore, protoc
 	holder = LockRecord(holder)
 	b.mu.Lock()
 	holder = b.resolve(holder)
-	r, live := b.entity(holder)
+	r, live := b.served(holder)
 	may := live && b.resourceManages(caller, r) && b.acting(caller) == nil
 	store, _ := b.store.(ports.ScheduleStore)
 	b.unlock()
@@ -165,6 +165,14 @@ func (b *Bus) scheduleOf(caller, id string) (ports.ScheduleStore, protocol.Recor
 	}
 	b.mu.Lock()
 	r, live := b.holderByID(v.Record)
+	if !live {
+		// A holder declared down or retired still manages its schedules
+		// (Plans/R1.2/records.md#down-and-retired).
+		if name, ok := b.recordByID[v.Record]; ok {
+			r, live = b.declared(name)
+			live = live && r.ID == v.Record
+		}
+	}
 	may := live && b.resourceManages(caller, r) && b.acting(caller) == nil
 	b.unlock()
 	if !may {
@@ -504,7 +512,7 @@ func (b *Bus) ScheduleList(caller, holder string) ([]ScheduleView, error) {
 		if _, held := counts[r.ID]; !held || !active {
 			continue
 		}
-		if live, ok := b.entity(name); ok && b.resourceManages(caller, live) {
+		if live, ok := b.served(name); ok && b.resourceManages(caller, live) {
 			holders = append(holders, live)
 		}
 	}

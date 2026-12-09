@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -93,6 +94,48 @@ func TestWhoeverManagesARecordBringsItBack(t *testing.T) {
 				t.Fatalf("%s: back by %s as %+v, %v; want it back with its work", state, back, r, ok)
 			}
 		}
+	}
+}
+
+// A declared record refuses only what is new: whoever may use or manage it is
+// served as for an active record — its backlog drained, its configuration,
+// secret and management answered — and a stranger is told nothing
+// (Plans/R1.2/records.md#down-and-retired).
+func TestADeclaredRecordServesEverythingButANewSend(t *testing.T) {
+	for _, state := range []string{protocol.StatusDown, protocol.StatusRetired} {
+		t.Run(state, func(t *testing.T) {
+			b := declaredFixture(t, state)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if e, err := b.ConsumeAs(ctx, "reader@h", "jobs@h", "", "", false, false); err != nil || e.Body != "kept" {
+				t.Errorf("the backlog of a %s queue: %+v, %v", state, e, err)
+			}
+			if ok, err := b.Manages("alice@h", "maint@h", "jobs@h"); err != nil || !ok {
+				t.Errorf("manages on a %s record: %v, %v", state, ok, err)
+			}
+			if _, err := b.Manages("stranger@h", "maint@h", "jobs@h"); !errors.Is(err, ErrUnknown) {
+				t.Errorf("a stranger asked manages on a %s record: %v", state, err)
+			}
+			provision(t, b, nil, protocol.Record{Name: "#svc@h", Kind: protocol.KindAgent, Owner: "alice@h", Full: protocol.OverflowStrict})
+			if _, err := b.Configure("#svc@h", "alice@h", []byte(`{"k":1}`)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.SetSecret("#svc@h", "alice@h", "TOKEN=s3cret\n"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(state)}); err != nil {
+				t.Fatal(err)
+			}
+			if cfg, err := b.Config("#svc@h", "alice@h"); err != nil || string(cfg) != `{"k":1}` {
+				t.Errorf("a %s record's configuration: %s, %v", state, cfg, err)
+			}
+			if sec, err := b.Secret("#svc@h", "alice@h"); err != nil || sec != "TOKEN=s3cret\n" {
+				t.Errorf("a %s record's secret: %q, %v", state, sec, err)
+			}
+			if _, err := b.Config("#svc@h", "stranger@h"); err == nil {
+				t.Errorf("a stranger read a %s record's configuration", state)
+			}
+		})
 	}
 }
 

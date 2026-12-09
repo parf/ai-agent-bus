@@ -70,7 +70,7 @@ func (b *Bus) kvStore(caller, record, name string) (ports.KVStore, uint32, *moun
 	record = LockRecord(record)
 	b.mu.Lock()
 	record = b.resolve(record)
-	r, live := b.entity(record)
+	r, live := b.served(record)
 	may := live && b.resourceManages(caller, r)
 	var op *mountOp
 	var routed error
@@ -575,7 +575,7 @@ func (b *Bus) KVStores(caller string) ([]KVStoreRow, error) {
 			continue
 		}
 		name = b.resolve(name)
-		r, live := b.entity(name)
+		r, live := b.served(name)
 		if !live || !b.resourceManages(caller, r) || mountPrefix(name) != "" {
 			continue
 		}

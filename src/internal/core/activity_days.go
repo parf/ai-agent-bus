@@ -204,7 +204,7 @@ func (b *Bus) rangeDays(caller, name string, from, to activity.Date) (map[string
 	now := b.clock()
 	if name != "" {
 		name = b.resolve(name)
-		r, known := b.entity(name)
+		r, known := b.served(name)
 		if !known || !b.canSee(caller, r) {
 			b.unlock()
 			return nil, false, ErrUnknown

@@ -251,50 +251,27 @@ func TestUserRouteDeactivationEndsLocks(t *testing.T) {
 	}
 }
 
-// Deactivating a Group through /manage ends its locks: the manage route's
-// reset is its own, not a side effect of the user-state one.
-func TestManageDeactivationEndsLocks(t *testing.T) {
-	s, tok, _ := locksFixture(t)
-	alice := tok("alice@h")
-	if code, _ := take(s, alice, "/try-lock", `{"record":"ops@h","name":"deploy","ttl":"10m"}`); code != http.StatusOK {
-		t.Fatal("the member could not take the lock first")
-	}
-	// ops@h is alice's; deactivating the record itself through /manage.
-	if code, body := send(s, alice, "POST", "/manage", `{"name":"ops@h","status":"down"}`, ""); code != http.StatusOK {
-		t.Fatalf("manage deactivation: %d %s", code, body)
-	}
-	// The group is back; the lock it held is gone.
-	if _, err := s.bus.Manage("alice@h", core.Management{Name: "ops@h", Status: &[]string{"active"}[0]}); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.locks.Holders("ops@h"); len(got) != 0 {
-		t.Fatalf("the hold outlived the group's deactivation through /manage: %v", got)
-	}
-	if code, _ := take(s, tok("bob@h"), "/try-lock", `{"record":"ops@h","name":"deploy","ttl":"10m"}`); code != http.StatusOK {
-		t.Fatal("the lock stayed wedged after the group's return")
-	}
-}
-
-// Deactivating one record ends its locks and nobody else's.
-func TestDeactivatingOneRecordLeavesOtherLocks(t *testing.T) {
-	s, tok, _ := locksFixture(t)
-	alice := tok("alice@h")
-	if _, err := s.bus.Register(protocol.Record{Name: "old@h", Kind: protocol.KindQueue, Owner: "alice@h"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, rec := range []string{"ops@h", "old@h"} {
-		if code, _ := take(s, alice, "/try-lock", `{"record":"`+rec+`","name":"deploy","ttl":"10m"}`); code != http.StatusOK {
-			t.Fatalf("could not take %s's lock", rec)
+// A record declared down or retired keeps its locks, as it keeps its other
+// state; only new sends are refused (Plans/R1.2/records.md#down-and-retired).
+func TestADeclaredRecordKeepsItsLocks(t *testing.T) {
+	for _, state := range []string{"down", "retired"} {
+		s, tok, _ := locksFixture(t)
+		alice := tok("alice@h")
+		if _, err := s.bus.Register(protocol.Record{Name: "old@h", Kind: protocol.KindQueue, Owner: "alice@h"}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if code, body := send(s, alice, "POST", "/manage", `{"name":"old@h","status":"down"}`, ""); code != http.StatusOK {
-		t.Fatalf("deactivate: %d %s", code, body)
-	}
-	if got := s.locks.Holders("ops@h"); got["deploy"].Holder != "alice@h" {
-		t.Fatalf("an unrelated record's lock went with the deactivation: %v", got)
-	}
-	if got := s.locks.Holders("old@h"); len(got) != 0 {
-		t.Fatalf("the deactivated record kept its lock: %v", got)
+		if code, _ := take(s, alice, "/try-lock", `{"record":"old@h","name":"deploy","ttl":"10m"}`); code != http.StatusOK {
+			t.Fatal("could not take the lock")
+		}
+		if code, body := send(s, alice, "POST", "/manage", `{"name":"old@h","status":"`+state+`"}`, ""); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", state, code, body)
+		}
+		if got := s.locks.Holders("old@h"); got["deploy"].Holder != "alice@h" {
+			t.Fatalf("a %s record lost its lock: %v", state, got)
+		}
+		if code, body := take(s, alice, "/release", `{"record":"old@h","name":"deploy"}`); code != http.StatusOK {
+			t.Fatalf("its holder could not release it while %s: %d %s", state, code, body)
+		}
 	}
 }
 
@@ -385,7 +362,6 @@ func TestUnregisterDeletesEveryRecordLock(t *testing.T) {
 // refuse it rather than grant it when cleanup wakes it.
 func TestRecordLifecycleRefusesWaitingLocks(t *testing.T) {
 	for _, end := range []struct{ name, path, body, actor string }{
-		{"manage", "/manage", `{"name":"ops@h","status":"down"}`, "alice@h"},
 		{"owner", "/user/state", `{"name":"alice@h","status":"inactive"}`, "admin@h"},
 		{"unregister", "/unregister", `{"name":"ops@h"}`, "alice@h"},
 	} {
