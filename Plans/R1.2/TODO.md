@@ -8,7 +8,7 @@ Moved from R1.1 to R1 on 2026-11-11, shipped in 1.0.x: FileScan, DBSync, T-35 ta
 
 ## Next step
 
-Resolve [catalogue and scope questions](QUESTIONS.md#open-questions), then select the first tools with the owner.
+Build [Declared record state](records.md#down-and-retired) first, then [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them) ([decision](DECISIONS.md#recorded-decisions)). The [catalogue and scope questions](QUESTIONS.md#open-questions) stay open for the tools after them.
 
 ## Dependencies
 
