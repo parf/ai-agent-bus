@@ -119,8 +119,10 @@ type Envelope struct {
 	Wait       string   `json:"wait,omitempty"`
 	At         string   `json:"at,omitempty"`
 	Expires    string   `json:"expires,omitempty"`
-	roles      []string
-	Fields     map[string]json.RawMessage `json:"-"`
+	// Readers is set only on send acceptance for a single local inbox.
+	Readers *int `json:"readers,omitempty"`
+	roles   []string
+	Fields  map[string]json.RawMessage `json:"-"`
 }
 
 func (e *Envelope) UnmarshalJSON(data []byte) error {

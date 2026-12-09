@@ -69,6 +69,15 @@ test('an asks-only read takes the ask, leaves ordinary messages queued and waits
  expect(await asker.consume({wait:0,asks:'only'})).toBeNull();
  await owner.send('#worker@fixture','later');expect((await waiting)?.body).toBe('later');
 });
+test('sendResult reports readers and send still returns the message ID',async()=>{
+ const owner=bus('owner@fixture'),worker=bus('#worker@fixture');
+ const accepted=await owner.sendResult('#worker@fixture','first');
+ expect(accepted).toEqual({message_id:expect.any(String),readers:0});
+ expect((await worker.consume({wait:0}))?.message_id).toBe(accepted.message_id);
+ const id=await owner.send('#worker@fixture','second');
+ expect(typeof id).toBe('string');
+ expect((await worker.consume({wait:0}))?.message_id).toBe(id);
+});
 test('a zero wait is a send without one',async()=>{
  const owner=bus('owner@fixture'),worker=bus('#worker@fixture');
  for(const wait of [0,'0s','0','0ms']) {

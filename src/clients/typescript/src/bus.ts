@@ -5,6 +5,7 @@ import { Message, bindings, type Envelope } from './message.js';
 import { RecordHandle, type Schedule } from './record.js';
 export interface ConnectOptions { addr?: string | null; token?: string; expectName?: string; timeout?: number; fingerprint?: string }
 export interface SendOptions extends Operation { topic?: string; tag?: string; ttl?: string | number; wait?: string | number; reply_to?: { name?: string; topic?: string; tag?: string }; ask?: 'help' | 'help-config' | 'help-secret' | 'help-json' | 'image' | 'mcp' | 'status' }
+export type SendResult = { message_id: string; readers?: number };
 export interface CallOptions extends Omit<SendOptions,'tag'|'wait'> { timeout: number; onAck?: (message: Message) => void }
 /** `asks: 'only'` takes only messages that carry an ask and leaves the rest queued; it may wait beside the unfiltered reader of the same inbox. */
 export interface ConsumeOptions extends Operation { inbox?: string; topic?: string; tag?: string; wait?: string | number; share?: boolean; asks?: 'only' }
@@ -103,7 +104,13 @@ export class Bus {
     if (Object.keys(options).some(key => !allowed.has(key))) throw new TypeError('unsupported send option');
     return { to,body,topic:options.topic,tag:options.tag,ttl:options.ttl === undefined ? undefined : duration(options.ttl),wait:options.wait === undefined || noWait(options.wait) ? undefined : duration(options.wait),reply_to:options.reply_to,ask:options.ask };
   }
-  async send(to: string, body: string, options: SendOptions = {}): Promise<string> { return (await this.request('POST','/send',this.payload(to,body,options),options)).message_id; }
+  async sendResult(to: string, body: string, options: SendOptions = {}): Promise<SendResult> {
+    const { message_id, readers } = await this.request('POST', '/send', this.payload(to, body, options), options);
+    return readers === undefined ? { message_id } : { message_id, readers };
+  }
+  async send(to: string, body: string, options: SendOptions = {}): Promise<string> {
+    return (await this.sendResult(to, body, options)).message_id;
+  }
   publish(channel:string,body:string,options:SendOptions = {}): Promise<string> { return this.send(channel,body,options); }
   unsubscribe(channel:string,options:Operation = {}): Promise<any> { return this.request('POST','/subscribe',{channel,off:true},options); }
   private async respond(message:Message,body:string,receipt?:string,options:Operation = {}): Promise<string> {

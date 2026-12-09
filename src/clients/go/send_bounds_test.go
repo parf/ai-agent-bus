@@ -66,6 +66,57 @@ func TestSendLeavesOutAZeroWaitAndTTLAndNeverHidesANegativeOne(t *testing.T) {
 	}
 }
 
+func TestSendCarriesOnlyObservedReaderCounts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/identity":
+			fmt.Fprint(w, `{"protocol":1,"protocol_min":1}`)
+		case "/status":
+			fmt.Fprint(w, `{"you":"owner@fixture"}`)
+		case "/send":
+			var input struct {
+				To string `json:"to"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Errorf("decode send: %v", err)
+			}
+			out := map[string]any{"message_id": "m1", "to": input.To}
+			switch input.To {
+			case "#idle@fixture":
+				out["readers"] = 0
+			case "#active@fixture":
+				out["readers"] = 2
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	b, err := Dial(Options{Addr: server.URL, Token: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"#idle@fixture", 0},
+		{"#active@fixture", 2},
+		{"#mount:agent@fixture", -1},
+	} {
+		got, err := b.Send(t.Context(), tc.name, "work")
+		if err != nil || got.ID != "m1" {
+			t.Fatalf("%s send: %+v / %v", tc.name, got, err)
+		}
+		if tc.want == -1 && got.Readers != nil || tc.want >= 0 && (got.Readers == nil || *got.Readers != tc.want) {
+			t.Fatalf("%s: got readers %v, want %d (-1 means absent)", tc.name, got.Readers, tc.want)
+		}
+	}
+}
+
 // A call whose context has already ended says so and sends nothing: its wait
 // would be negative, and "no wait" is not what the caller asked for.
 func TestCallWithAnExpiredContextReturnsItsErrorBeforeSending(t *testing.T) {

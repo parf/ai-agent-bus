@@ -263,6 +263,14 @@ class LiveClient(unittest.TestCase):
             result = future.result(timeout=4)
         self.assertEqual((result.message.body, result.message.topic), ("a", "build"))
 
+    def test_send_result_reports_readers_and_send_still_returns_the_id(self):
+        accepted = self.owner.send_result(self.worker.name, "first")
+        self.assertEqual(accepted["readers"], 0)
+        self.assertEqual(self.worker.consume(wait=0).id, accepted["message_id"])
+        message_id = self.owner.send(self.worker.name, "second")
+        self.assertIsInstance(message_id, str)
+        self.assertEqual(self.worker.consume(wait=0).id, message_id)
+
     def test_send_with_a_zero_wait_is_a_send_without_one(self):
         # The daemon refuses a zero wait, so a client never sends it.
         for wait in (0, 0.0, "0s", "0", "0ms"):

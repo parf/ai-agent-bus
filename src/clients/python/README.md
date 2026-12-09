@@ -13,6 +13,7 @@
 
 ## What you get
 
+- **Send:** `send()` returns the message ID. Use `send_result()` for a dict with `message_id` and, for a single local inbox, `readers`. Zero means no read was waiting when the daemon accepted the send. See [send results](../../../docs/04-messaging.md#verbs).
 - ✅ **Call and serve:** `bus.call(to, body, timeout=...)` returns a reply; `bus.serve(handler, workers=...)` answers messages with a bounded pool, and `on_reply=` reads the answers to your own sends.
 - ✅ **Targets:** `bus.record(name)` gives that record's `kv`, `locks` and `schedules`; `bus.config` reads the agent's Configuration.
 - ✅ **Your own name works:** a call to yourself is answered by your own handler.

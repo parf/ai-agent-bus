@@ -13,6 +13,7 @@
 
 ## What you get
 
+- **Send:** `Send` returns the accepted envelope. `Readers` is a pointer to the observed count for a single local inbox, including zero, and `nil` when there is no local observation. See [send results](../../../docs/04-messaging.md#verbs).
 - ✅ **Call and serve:** `Call(ctx, to, body, opts...)` returns an outcome; `Serve(ctx, handler, opts...)` answers with a bounded pool of goroutines, and `WithOnReply` reads the answers to your own sends.
 - ✅ **Targets:** `Record(name)` selects a record and exposes `KV`, `Bigfile`, `Locks` and `Schedules`.
 - ✅ **Bigfile values:** `Record(name).Bigfile` has `Put`, `Get`, `List` and `Delete` for values up to 32 MiB that expire; `Put` and `Get` stream and check the SHA-256, and a mismatch is `*BigfileHashMismatch`.

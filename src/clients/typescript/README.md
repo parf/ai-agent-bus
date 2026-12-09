@@ -13,6 +13,7 @@
 
 ## What you get
 
+- **Send:** `send()` returns the message ID. Use `sendResult()` for `{message_id, readers?}`. A count of zero means no read was waiting when the daemon accepted the send. See [send results](../../../docs/04-messaging.md#verbs).
 - ✅ **Call and serve:** `call()` returns `answer`, `done` or `timeout` (with `acked`); `serve(handler, { workers })` answers with a bounded pool.
 - ✅ **Targets:** `bus.record(name)` selects a record and exposes `kv`, `locks` and `schedules`.
 - ✅ **Your own name works:** a call to yourself is answered by your own handler.

@@ -1,5 +1,5 @@
 export { Bus } from './bus.js';
-export type { ConnectOptions, SendOptions, CallOptions, CallOutcome, ConsumeOptions, ServeOptions } from './bus.js';
+export type { ConnectOptions, SendOptions, SendResult, CallOptions, CallOutcome, ConsumeOptions, ServeOptions } from './bus.js';
 export { Message, Secret } from './message.js';
 export type { Json, Envelope } from './message.js';
 export { RecordHandle, RecordHandle as Record, RecordKV, RecordLocks, RecordSchedules, KVNotFound } from './record.js';

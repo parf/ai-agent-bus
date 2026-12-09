@@ -205,6 +205,10 @@ class Bus:
         return self.record(self.name).refresh(*names)
 
     def send(self, to, body, **options):
+        return self.send_result(to, body, **options)["message_id"]
+
+    def send_result(self, to, body, **options):
+        """Return the accepted message ID and the reader count, when observed."""
         allowed = {"topic", "tag", "ttl", "wait", "reply_to", "ask"}
         if set(options) - allowed:
             raise InvalidArgument("unsupported send option")
@@ -215,7 +219,11 @@ class Bus:
         for key in ("ttl", "wait"):
             if key in options and isinstance(options[key], (int, float)):
                 options[key] = duration(options[key])
-        return self._request("POST", "/send", {"to": to, "body": body, **options})["message_id"]
+        accepted = self._request("POST", "/send", {"to": to, "body": body, **options})
+        result = {"message_id": accepted["message_id"]}
+        if "readers" in accepted:
+            result["readers"] = accepted["readers"]
+        return result
 
     def publish(self, channel, body, **options):
         return self.send(channel, body, **options)
