@@ -10,7 +10,7 @@ ROOT=HERE.parents[2]
 sys.path[:0]=[str(HERE),str(ROOT/'src/clients/python'),str(ROOT/'src/agents/shared')]
 from rules import *
 from core import Core
-from bulk import JOBS_KEY,CHANGED,job_key
+from bulk import JOBS_KEY,CHANGED,DELETED,job_key
 from chunks import extract
 import rag
 from test_rag import CFG,PROMPT,KV
@@ -38,13 +38,20 @@ class Voyage(LargeStore):
         return state
 
 
+class StrictKV(KV):
+    """The daemon's JSON KV contract (core/kv.go): a value is one JSON object, never a list or a scalar."""
+    def set(self,k,v):
+        if not isinstance(v,dict):raise RagError('KV JSON value must be an object')
+        super().set(k,v)
+
+
 def jsonl(*records):
     return '\n'.join(json.dumps(r) for r in records)+'\n'
 
 
 class Bulk(unittest.TestCase):
     def setUp(self):
-        self.store=Voyage();self.kv=KV();self.app=Core(CFG,self.store,self.kv)
+        self.store=Voyage();self.kv=StrictKV();self.app=Core(CFG,self.store,self.kv)
         self.app.cache.set('team','notes',PROMPT)
     def call(self,**v):
         return self.app.run(parse(dumps({'namespace':'team','tableName':'notes',**v})),{'from':CALLER})
@@ -65,7 +72,7 @@ class Bulk(unittest.TestCase):
         self.assertEqual(len(embed),1)
         self.assertEqual({k:v for k,v in embed[0].items() if k!='texts'},
                          {'method':'batch-embed','model':'voyage-3.5','input_type':'document','output_dimension':2})
-        self.assertEqual(self.kv.values[JOBS_KEY],[state['job']])
+        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[state['job']]})
         self.assertEqual(self.heads(),{},'nothing is stored at accept')
         self.app.bulk.tick()
         self.assertEqual(self.heads(),{},'a running batch stores nothing')
@@ -75,7 +82,7 @@ class Bulk(unittest.TestCase):
         self.assertEqual(set(self.heads()),{'tea','coffee'})
         self.assertEqual(self.call(method='get',id='tea')['embeddings'],[[.75,.25]])
         self.assertEqual([t for t,_ in self.store.paid].count('voyage'),0,'no live embed: the vectors came from the batch')
-        self.assertEqual(self.kv.values[JOBS_KEY],[])
+        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[]})
         self.assertNotIn('data',json.dumps(self.kv.values[job_key(state['job'])]),'record text is dropped when the job ends')
         self.app.bulk.tick()
         self.assertEqual(len([r for t,r in self.store.paid if t=='batch' and r['method']=='batch-get']),3,'a finished job is never polled again')
@@ -146,6 +153,31 @@ class Bulk(unittest.TestCase):
         self.assertEqual(str(bulk.exception),'line 2: '+str(upsert.exception))
         self.assertEqual([t for t,_ in self.store.paid if t in ('batch','voyage','ai')],[],'nothing was paid for')
 
+    def test_a_delete_after_accept_wins_even_when_the_record_did_not_exist_at_accept(self):
+        state=self.bulk(self.record('tea'),self.record('coffee'),self.record('milk'))
+        self.call(method='upsert',**self.record('tea','Tea written meanwhile.'))
+        self.call(method='delete',id='tea')
+        self.assertNotIn('tea',self.heads())
+        self.call(method='delete',all=True,key1='x')
+        self.store.state='done';self.app.bulk.tick()
+        outcomes=self.job(state['job'])['outcomes']
+        self.assertEqual(outcomes,{'tea':DELETED,'coffee':DELETED,'milk':DELETED},'a filtered delete marks every record it may remove')
+        self.assertEqual(self.heads(),{},'nothing deleted came back')
+        state=self.bulk(self.record('tea'),self.record('coffee'))
+        with self.assertRaises(NamedRefusal):self.call(method='delete',id='coffee')   # absent now, and still meant
+        self.store.state='done';self.app.bulk.tick()
+        self.assertEqual(self.job(state['job'])['outcomes'],{'tea':'stored','coffee':DELETED})
+        self.assertEqual(set(self.heads()),{'tea'})
+
+    def test_every_kv_value_a_job_writes_is_an_object_the_daemon_accepts(self):
+        try:
+            state=self.bulk(self.record('tea'))
+            self.store.state='done';self.app.bulk.tick()
+        except RagError as error:
+            self.fail(f'the daemon KV contract refused a bulk write: {error}')
+        self.assertEqual(self.job(state['job'])['outcomes'],{'tea':'stored'})
+        self.assertTrue(all(isinstance(v,dict) for v in self.kv.values.values()))
+
     def test_only_the_caller_who_started_a_job_reads_it(self):
         state=self.bulk(self.record('tea'))
         with self.assertRaises(NamedRefusal):
@@ -157,7 +189,7 @@ class Bulk(unittest.TestCase):
         with self.assertRaises(RagError):self.bulk(self.record('tea'))
         jobs=[v for k,v in self.kv.values.items() if k.startswith('bulk-job-')]
         self.assertEqual([j['state'] for j in jobs],['failed'])
-        self.assertEqual(self.kv.values[JOBS_KEY],[])
+        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[]})
 
     def test_voyage_updates_on_rags_inbox_get_no_answer(self):
         self.assertTrue(rag.update('{"job":"batch-00000000000000aa","seq":2,"state":"done","items":1}'))

@@ -13,11 +13,12 @@ import time
 from chunks import extract
 from rules import RagError,NamedRefusal,Unknown,CHUNK_MAX,LARGE_MAX,dumps,parse
 
-JOBS_KEY='bulk-jobs'          # the names of unfinished bulk jobs, so a restart resumes them
+JOBS_KEY='bulk-jobs'          # {"jobs": [names]} of unfinished bulk jobs, so a restart resumes them; KV holds objects only
 JOB_MAX=448<<10               # one job, records included, in one KV value (512 KiB)
 LINE_FIELDS={'id','data','mime-type','key1','key2','source','content_hash'}
 RUNNING,DONE,FAILED='running','done','failed'
 CHANGED='skipped: changed since accepted'
+DELETED='skipped: deleted since accepted'
 
 
 def job_key(name):return 'bulk-job-'+name
@@ -106,7 +107,18 @@ class Bulk:
     # --- poll and store ------------------------------------------------------------------------------------------
 
     def pending(self):
-        return list(self.kv.get(JOBS_KEY) or [])
+        return list((self.kv.get(JOBS_KEY) or {}).get('jobs') or [])
+
+    def forget(self,namespace,table=None,id=None):
+        """A delete is about to run: every record it may remove that an unfinished job holds is marked, first and
+        durably, so the job never brings it back. A head that is simply absent at both ends cannot tell this."""
+        for name in self.pending():
+            job=self.kv.get(job_key(name))
+            if job is None or job['state']!=RUNNING or job['namespace']!=namespace or table is not None and job['tableName']!=table:continue
+            gone=set(job.get('deleted') or [])
+            hit={e['record']['id'] for e in job['records'][job['next']:] if id is None or e['record']['id']==id}-gone
+            if hit:
+                job['deleted']=sorted(gone|hit);self.save(job)
 
     def tick(self):
         """One pass over the unfinished jobs: store those whose batch ended. Called between messages, never during one."""
@@ -141,7 +153,8 @@ class Bulk:
         while job['next']<len(job['records']):
             entry=job['records'][job['next']];record=entry['record']
             wanted=[vectors.get(i) for i in range(entry['first'],entry['first']+entry['chunks'])]
-            job['outcomes'][record['id']]=self.one(record,entry['head'],wanted)
+            if record['id'] in (job.get('deleted') or []):job['outcomes'][record['id']]=DELETED
+            else:job['outcomes'][record['id']]=self.one(record,entry['head'],wanted)
             job['next']+=1
             self.save(job)
         job['state']=DONE
@@ -170,4 +183,4 @@ class Bulk:
     def index(self,add=None,remove=None):
         names=[n for n in self.pending() if n!=remove]
         if add and add not in names:names.append(add)
-        self.kv.set(JOBS_KEY,names)
+        self.kv.set(JOBS_KEY,{'jobs':names})

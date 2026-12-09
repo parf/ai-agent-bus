@@ -93,7 +93,11 @@ class Core:
         if legacy['count']:raise NamedRefusal('legacy_data','namespace-free rows require owner re-feed into a fresh collection')
         if method=='bulk_get':return self.bulk.get(request['job'],(envelope or {}).get('from'))
         if method=='namespaces':return self.namespaces(request)
-        if method=='drop_namespace':return self.drop_namespace(request)
+        # A delete wins over a bulk job accepted before it: the job is told first (bulk.py forget).
+        if method=='delete':self.bulk.forget(request['namespace'],request.get('tableName'),request.get('id'))
+        if method=='drop_namespace':
+            self.bulk.forget(request['namespace'])
+            return self.drop_namespace(request)
         repo=self.catalogue.bind(request['namespace'],self.cache,request.get('tableName'))
         try:
             if method=='prompts':
