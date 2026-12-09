@@ -295,7 +295,9 @@
       "paths": [
         "src/agents/ai/",
         "src/agents/shared/metadata.py",
-        "src/agents/shared/provider_http.py"
+        "src/agents/shared/provider_http.py",
+        "src/agents/shared/batch_job.py",
+        "src/agents/shared/test_batch_job.py"
       ]
     },
     "agent_sms": {
@@ -1023,6 +1025,20 @@
           "agents/ai",
           "-p",
           "test_ai.py",
+          "-v"
+        ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/shared",
+          "-p",
+          "test_batch_job.py",
           "-v"
         ]
       }
