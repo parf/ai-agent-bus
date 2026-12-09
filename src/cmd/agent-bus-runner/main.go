@@ -810,6 +810,10 @@ func (r *runner) spellingsPair() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// A found record that names nothing valid answers nothing either way.
+	if n, err := protocol.ParseName(rec.Name); err != nil || n.String() != rec.Name {
+		return false, fmt.Errorf("the daemon found %s but named no valid record: %q", other, rec.Name)
+	}
 	return rec.Name == r.name, nil
 }
 
