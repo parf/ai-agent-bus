@@ -365,3 +365,43 @@ async fn a_zero_wait_is_a_send_without_one() {
         .unwrap();
     assert_eq!(got.map(|m| m.body().to_string()), Some("zero".to_string()));
 }
+
+// SN1, the clients' shared case: the daemon decides whether the expected name
+// is the caller's own record. #worker and #worker@fixture are one record; #twin
+// and #twin@fixture are two, registered before the realm paired them; another
+// realm, another agent and a user's realm spelling never match.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sn1_expected_name_matches_only_the_record_the_daemon_resolves() {
+    let (_fixture, v) = fixture();
+    let connect_as = |name: &'static str, expected: &'static str| {
+        let v = v.clone();
+        async move {
+            Bus::builder(expected)
+                .transport(v["addr"].as_str().unwrap())
+                .credential(v["tokens"][name].as_str().unwrap())
+                .timeout(Duration::from_secs(2))
+                .connect()
+                .await
+        }
+    };
+    for expected in ["#worker", "#WORKER@Fixture"] {
+        match connect_as("#worker@fixture", expected).await {
+            Ok(bus) => assert_eq!(bus.name(), "#worker@fixture", "expected as {expected}"),
+            Err(e) => panic!("#worker@fixture expected as {expected}: {e}"),
+        }
+    }
+    for (name, expected) in [
+        ("#twin@fixture", "#twin"),
+        ("#twin", "#twin@fixture"),
+        ("#worker@fixture", "#worker@other"),
+        ("#worker@fixture", "#caller"),
+        ("owner@fixture", "owner"),
+    ] {
+        let result = connect_as(name, expected).await;
+        assert!(
+            matches!(result, Err(BusError::IdentityMismatch { .. })),
+            "{name} expected as {expected}: {:?}",
+            result.err()
+        );
+    }
+}

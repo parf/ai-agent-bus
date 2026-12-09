@@ -418,7 +418,7 @@ impl BusBuilder {
             builder = builder.use_preconfigured_tls(tls::pinned_config(&pin)?);
         }
         let client = builder.build()?;
-        let bus = Bus {
+        let mut bus = Bus {
             inner: Arc::new(Inner {
                 call_prefix: format!("call-{}-", uuid::Uuid::new_v4()),
                 poll_gate: tokio::sync::Mutex::new(()),
@@ -441,10 +441,18 @@ impl BusBuilder {
             .and_then(Value::as_str)
             .ok_or_else(|| BusError::Protocol("status lacks caller identity".into()))?;
         if actual != bus.inner.name {
-            return Err(BusError::IdentityMismatch {
-                expected: bus.inner.name.clone(),
-                actual: actual.into(),
-            });
+            if !bus.same_record(&bus.inner.name, actual).await? {
+                return Err(BusError::IdentityMismatch {
+                    expected: bus.inner.name.clone(),
+                    actual: actual.into(),
+                });
+            }
+            // The same record in the daemon's spelling: that is the name it acts as.
+            let actual = actual.to_owned();
+            match Arc::get_mut(&mut bus.inner) {
+                Some(inner) => inner.name = actual,
+                None => return Err(BusError::Protocol("bus shared before its identity was checked".into())),
+            }
         }
         tokio::spawn(dispatcher(Arc::downgrade(&bus.inner)));
         Ok(bus)
@@ -469,6 +477,18 @@ impl Bus {
     }
     pub async fn identity(&self) -> Result<Value> {
         self.json(Method::GET, "/identity", &[], None, None).await
+    }
+    /// Whether `expected` names the caller's own record `you`, as the daemon
+    /// resolves it with this credential: a name and its other spelling in the
+    /// bus's own realm are one record only where the daemon pairs them
+    /// (src/internal/core/spelling.go). A malformed, forbidden or not-found
+    /// answer, or another record, is no; any other failure is the daemon's.
+    async fn same_record(&self, expected: &str, you: &str) -> Result<bool> {
+        match self.json(Method::GET, "/lookup", &[("name", expected)], None, None).await {
+            Ok(rec) => Ok(rec.get("name").and_then(Value::as_str) == Some(you)),
+            Err(BusError::Refusal { status: 400 | 403 | 404, .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
     pub async fn status(&self) -> Result<Value> {
         self.json(Method::GET, "/status", &[], None, None).await
