@@ -167,6 +167,22 @@ test("an ordinary busy turn is still steered, never waited for", async () => {
   } finally { c.stop(); f.stop(); }
 });
 
+test("a steer refused for another reason asks the server about the delivering thread, then starts a turn when none runs", async () => {
+  const f = fakeServer((method, params) => method === "turn/start" ? { result: { turn: { id: "t2" } } }
+    : method === "turn/steer" ? { error: { code: -32602, message: "expected turn mismatch" } }
+    : method === "thread/resume" ? { result: { thread: { id: params.threadId, turns: [] } } }
+    : method === "thread/turns/list" ? { result: { data: [{ id: "t2", status: "completed" }] } }
+    : base(method));
+  const { c, lines } = await codexOn(f);
+  try {
+    expect(await c.deliver("one", "m1")).toBe("turn/start");
+    expect(await c.deliver("two", "m2")).toBe("turn/start");
+    expect(attempts(f, "thread/resume").map((a) => a.params.threadId)).toEqual(["t1"]);
+    expect(attempts(f, "turn/start").map((a) => a.params.threadId)).toEqual(["t1", "t1"]);
+    expect(lines.some((l) => l.includes("asking the server what is running"))).toBe(true);
+  } finally { c.stop(); f.stop(); }
+});
+
 test("past the bound the message fails and its id is logged", async () => {
   const f = fakeServer((method) => method === "turn/start" ? { error: NOT_STEERABLE } : base(method));
   const { c, lines } = await codexOn(f, { steerWaitMs: 150, retryMs: 20 });

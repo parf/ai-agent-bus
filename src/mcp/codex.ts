@@ -313,7 +313,7 @@ export class Codex {
         if (notSteerable(err)) return this.#startWhenIdle(common, id);
         if (err.code === -32001) throw err; // overload: retrying is not the fix
         this.#log(`codex: steer rejected (${err.code} ${err.message}); asking the server what is running`);
-        await this.#refresh();
+        await this.#refresh(common.threadId);
         if (this.#activeTurn) throw err; // a turn *is* running — do not add another
       }
     }
@@ -365,9 +365,9 @@ export class Codex {
 
   // Ask the server what is actually running, rather than guessing from a
   // rejection — Legacy-V1's lesson, in one call.
-  async #refresh(): Promise<void> {
+  async #refresh(threadId: string): Promise<void> {
     try {
-      this.#setThread(await this.#resume({ threadId: this.#thread, ...this.#policy }, 60_000), true);
+      this.#setThread(await this.#resume({ threadId, ...this.#policy }, 60_000), true);
     } catch (err) {
       this.#log(`codex: could not refresh the thread: ${err}`);
     }
