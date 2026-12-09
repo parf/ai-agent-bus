@@ -30,3 +30,7 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 ## MCP agents
 
 - ✅ [K.46 MCP agents](mcp-agents.md#mcp-agents) landed 2026-12-09 (`3dfd0c89`), read by W2A and W1C. Slack lists the tools each caller may use, and the runner maintains the `mcp` tag at startup and reload.
+
+## Runner web additions
+
+- ✅ [RW10 Runner agent search and filters](runner-web.md#useful-additions) landed 2026-12-09 (`552fc7fe`), read by W1C. The filters and counts use the visitor’s visible agent records, and the match count covers every page.
