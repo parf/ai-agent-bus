@@ -323,10 +323,10 @@ func (t *teeLines) flush() {
 }
 
 // stderrOf is the writer for a child's stderr: the secret masker first, then
-// the runner's journal, with each finished masked line also forwarded to the
-// agent's own log when the runner writes events.
+// the runner's journal and the agent's `logs` ring, with each finished masked
+// line also forwarded to the agent's own log when the runner writes events.
 func (r *runner) stderrOf(s *served, secrets []string) *stderrLine {
-	var out io.Writer = prefixed{r.say, s.name + ": "}
+	var out io.Writer = logTee{out: prefixed{r.say, s.name + ": "}, ring: r.logOf(s.in.Key)}
 	if r.events != nil {
 		out = &teeLines{out: out, r: r, s: s}
 	}

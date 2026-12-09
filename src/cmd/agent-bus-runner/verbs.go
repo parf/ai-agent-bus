@@ -29,6 +29,7 @@ var runnerVerbs = []runnerVerb{
 	{name: "restart", managing: true, call: (*runner).answerControl},
 	{name: "enable", managing: true, call: (*runner).answerControl},
 	{name: "disable", managing: true, call: (*runner).answerControl},
+	{name: "logs", managing: true, call: (*runner).answerLogs},
 	{name: "read", managing: true, call: (*runner).answerReadFile},
 	{name: "write", managing: true, call: (*runner).answerWriteFile},
 	{name: "create", managing: true, call: (*runner).answerInstanceChange},

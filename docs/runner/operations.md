@@ -291,6 +291,13 @@ journalctl -u agent-bus-runner -f
 - **A per-message script's stdout is its answer** and is not logged; a self-serving agent's stdout goes to the journal too.
 - **Both streams pass the [private-value filter](security.md#secrets).**
 
+### One agent's recent stderr over the bus
+
+- **`logs <agent>`** answers what that agent wrote on stderr, as the journal got it, private values already filtered.
+- **Bounded:** the last 200 lines or 64 KiB, whichever is smaller.
+- **Kept in memory since the runner started:** it outlasts the agent's restarts, not the runner's. With nothing written yet it answers `no log: …`.
+- **Only the runner's Owner and Maintainers** may call it; it answers at once, like `status`.
+
 ## When a call does not come back
 
 | Symptom | Cause |

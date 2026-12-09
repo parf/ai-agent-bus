@@ -117,6 +117,8 @@
      "verbs": ["remove"]},
     {"reason": "the runner's encrypted backup to its owner's keys, taken on the host",
      "verbs": ["backup"]},
+    {"reason": "an agent's recent stderr: the Web Face's agent page will show it (RW15)",
+     "verbs": ["logs"]},
     {"reason": "a runner's self-description, which every agent answers: the MCP face's ask tools",
      "verbs": ["help", "help-config", "help-secret", "image", "mcp"]},
     {"reason": "Ask AI's own session protocol, under its own authorization",

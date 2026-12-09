@@ -77,6 +77,7 @@ BUS COMMANDS
   reload — reread packages and host settings
   start|stop|restart <agent> — control until the next reload
   enable|disable <agent> — persist whether an agent runs
+  logs <agent> — an agent's recent stderr, secrets masked
   read <path> — read a host settings file
   write <path> — write a host file from the following body lines
   create|delete <agent>/<instance> — manage instances
@@ -216,6 +217,9 @@ type runner struct {
 	askers       map[string]*asker        // names answered asks-only without an ordinary reader; guarded by mu
 	installing   map[string]*installWatch // installs under way, by package; guarded by mu
 	queue        controlQueue             // the control worker's FIFO (control_queue.go)
+
+	logsMu sync.Mutex
+	logs   map[string]*logRing // each installed key's recent masked stderr (logs.go); guarded by logsMu
 
 	probe     sync.Once // whether this host can sandbox, asked once
 	noSandbox error
@@ -580,6 +584,10 @@ The calls below are for the runner's Owner and Maintainers only.
 - enable <agent>, disable <agent>
   Writes enabled true or false on its runner/agents.json entry, which lasts,
   then applies it. Answers as status does.
+- logs <agent>
+  Answers the agent's recent stderr as the runner journaled it, secrets
+  masked: the last 200 lines or 64 KiB, whichever is smaller, kept in memory
+  since the runner started.
 - read <file>
   Answers JSON: the file and whether it exists. Host env files give only
   sha256, size and variable names, never values; other files give content. A file is
