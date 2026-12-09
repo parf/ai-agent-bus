@@ -56,7 +56,9 @@ func run() error {
 	s := api.New(bus, tokens, "owner@fixture")
 	defer s.Close()
 	credentials := map[string]string{}
-	for _, name := range []string{"owner@fixture", "#caller@fixture", "#worker@fixture", "#helper@fixture", "#outsider@fixture"} {
+	// #twin and #twin@fixture are two records: registered before the realm is
+	// set, so the daemon never pairs them (core TestAnExistingPairKeepsItsOwnRecords).
+	for _, name := range []string{"owner@fixture", "#caller@fixture", "#worker@fixture", "#helper@fixture", "#outsider@fixture", "#twin", "#twin@fixture"} {
 		if name != "owner@fixture" {
 			_, err = bus.Register(protocol.Record{Name: name, Owner: "owner@fixture", Kind: protocol.KindAgent,
 				Allow: []string{"*"}, Full: protocol.OverflowStrict})
