@@ -130,7 +130,7 @@ func TestABrokenScheduleIsSetAsideAndNeverDue(t *testing.T) {
 // what it holds.
 func TestASchema11DatabaseGainsSchedules(t *testing.T) {
 	s, path := scheduleStore(t)
-	for _, q := range []string{`DROP TABLE schedules`, `DROP TABLE schedule_outcomes`, `PRAGMA user_version = 11`} {
+	for _, q := range []string{`DROP TABLE schedules`, `DROP TABLE schedule_outcomes`, `UPDATE records SET body = json_set(body, '$.status', 'inactive') WHERE name = 'jobs@h'`, `PRAGMA user_version = 11`} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -145,6 +145,11 @@ func TestASchema11DatabaseGainsSchedules(t *testing.T) {
 	var name string
 	if err := s.db.QueryRow(`SELECT name FROM records WHERE id = 3`).Scan(&name); err != nil || name != "jobs@h" {
 		t.Fatalf("the upgrade lost a record: %q %v", name, err)
+	}
+	// And it goes on through 12 to 13: an inactive record reads down.
+	var status string
+	if err := s.db.QueryRow(`SELECT json_extract(body, '$.status') FROM records WHERE id = 3`).Scan(&status); err != nil || status != "down" {
+		t.Fatalf("format 11 skipped the rename: %q %v", status, err)
 	}
 	if _, err := s.db.Exec(`PRAGMA user_version = 10`); err != nil {
 		t.Fatal(err)
