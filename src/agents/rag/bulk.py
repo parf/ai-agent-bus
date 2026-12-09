@@ -141,8 +141,16 @@ class Bulk:
                 job['deleted']=sorted(gone|hit);self.save(job)
 
     def tick(self):
-        """One pass over the unfinished jobs: store those whose batch ended, then remove finished jobs past their week.
-        Called between messages, never during one."""
+        """Two independent passes, called between messages, never during one: remove finished jobs past their week,
+        then store the jobs whose batch ended. A failure in either never skips the other; the first is raised after."""
+        failure=None
+        for step in (self.prune,self.advance):
+            try:step()
+            except Exception as error:failure=failure or error
+        if failure is not None:raise failure
+
+    def advance(self):
+        """One pass over the unfinished jobs: store those whose batch ended."""
         for name in self.pending():
             job=self.kv.get(job_key(name))
             if job is None:
@@ -158,16 +166,20 @@ class Bulk:
                 job.update(state=FAILED,error='stopped before #voyage named its batch; nothing was stored')
                 self.finish(job);continue
             self.poll(job)
-        self.prune()
 
     def prune(self):
         """Each finished job past its week loses its key, records and outcomes, then its index entry. A job still
         running is never in the finished list."""
         finished=dict((self.kv.get(JOBS_KEY) or {}).get('finished') or {})
+        failure=None
         for name,at in sorted(finished.items()):
             if self.now()-at<=KEEP:continue
-            self.kv.delete(job_key(name))
-            self.index(forget=name)
+            # The index entry goes only after its key: a failed delete stays listed, and the next tick tries again.
+            try:
+                self.kv.delete(job_key(name))
+                self.index(forget=name)
+            except Exception as error:failure=failure or error
+        if failure is not None:raise failure
 
     def poll(self,job):
         backend=self.core.backend

@@ -251,6 +251,36 @@ class Bulk(unittest.TestCase):
         with self.assertRaises(NamedRefusal):self.job(name)   # refused before any prune
         self.assertIn(job_key(name),self.kv.values)
 
+    def test_a_refused_poll_of_another_job_never_skips_the_prune_and_a_failed_delete_is_retried(self):
+        clock=[1_000_000]
+        self.app.bulk.now=lambda:clock[0]
+        old=self.bulk(self.record('tea'))['job']
+        self.store.state='done';self.app.bulk.tick()
+        self.store.state='running';running=self.bulk(self.record('coffee'))['job']
+        clock[0]+=7*86400+1
+        real=self.store.batch
+        def refused(request):
+            if request.get('method')=='batch-get':raise RagError('voyage refused the request')
+            return real(request)
+        self.store.batch=refused
+        with self.assertRaises(RagError):self.app.bulk.tick()   # the refusal is still reported
+        self.assertNotIn(job_key(old),self.kv.values,'the expired job is pruned despite the refused poll')
+        self.assertIn(job_key(running),self.kv.values)
+        self.store.batch=real
+        # A delete that fails keeps the job listed, and the next tick removes it.
+        other=self.bulk(self.record('milk'))['job']
+        self.store.state='done';self.app.bulk.tick()
+        clock[0]+=7*86400+1
+        kv_delete=self.kv.delete
+        def failing(key):raise RagError('uncertain KV write')
+        self.kv.delete=failing
+        with self.assertRaises(RagError):self.app.bulk.tick()
+        self.assertIn(other,self.kv.values[JOBS_KEY]['finished'])
+        self.kv.delete=kv_delete
+        self.app.bulk.tick()
+        self.assertNotIn(job_key(other),self.kv.values)
+        self.assertNotIn(other,self.kv.values[JOBS_KEY]['finished'])
+
     def test_only_the_caller_who_started_a_job_reads_it(self):
         state=self.bulk(self.record('tea'))
         with self.assertRaises(NamedRefusal):
