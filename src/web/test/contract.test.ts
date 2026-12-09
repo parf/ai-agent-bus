@@ -711,6 +711,26 @@ describe("pages as the daemon owner", () => {
       expect(await status()).toBe("active");
     } finally { await api("/unregister", { name: "retiree@test" }); }
   });
+  test("a down record is inactive under either spelling: no Retire, Deactivate or Danger Zone page", async () => {
+    // With the realm set, the daemon pairs #pausing with #pausing@test.
+    const bus = await (await fetch("http://unix/config?name=%23bus", { headers: { "X-Agent-Bus-Token": owner }, unix: join(dir, "bus.sock") } as RequestInit)).json() as { config?: Record<string, unknown> };
+    await api("/configure", { name: "#bus", config: { ...(bus.config ?? {}), realm: "test" } });
+    await api("/register", { name: "#pausing@test", kind: "agent", descr: "Pausing", allow: ["@owner"] });
+    try {
+      expect((await req("/agent?name=%23pausing", { cookie: s })).status).toBe(200);
+      await api("/manage", { name: "#pausing@test", status: "down" });
+      for (const name of ["#pausing@test", "#pausing"]) {
+        for (const path of ["/record-retire", "/record-deactivate", "/record-danger"]) {
+          expect(`${path} ${name} ${(await req(`${path}?name=${encodeURIComponent(name)}`, { cookie: s })).status}`).toBe(`${path} ${name} 404`);
+        }
+        const post = await req("/record", { cookie: s, form: { action: "retire", name, danger: "1", confirm: name } });
+        expect(`POST ${name} ${post.status}`).toBe(`POST ${name} 404`);
+      }
+    } finally {
+      await api("/unregister", { name: "#pausing@test" });
+      if (bus.config) await api("/configure", { name: "#bus", config: bus.config });
+    }
+  });
   test("user deactivation starts from the user's Danger Zone", async () => {
     const detail = await (await req("/user?name=bob", { cookie: s })).text();
     expect(detail).toContain("/user-danger?name=bob");

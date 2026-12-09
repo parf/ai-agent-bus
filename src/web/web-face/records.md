@@ -475,7 +475,8 @@ Served by the detail addresses when `name` is in `/inactive`.
 | Absent | settings, Danger Zone, activity, counters |
 
 Every other page for an inactive name (settings, deactivate, retire, Danger Zone)
-answers `404 No such name`.
+answers `404 No such name`, under either spelling: inactivity is checked on the
+name `/lookup` resolves.
 
 ## Settings
 

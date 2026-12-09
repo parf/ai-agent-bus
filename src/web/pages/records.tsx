@@ -561,9 +561,11 @@ async function postSubscription(ctx: Ctx): Promise<Response> {
 /** The record for a page that needs it active and visible; inactive reads as absent. */
 async function activeRecord(ctx: Ctx, name: string): Promise<Rec> {
   if (!name) throw new NotFound();
-  const inactive = await ctx.inactive().catch(() => [] as Rec[]);
-  if (inactive.some(r => r.name === name)) throw new NotFound();
-  return ctx.lookup(name);
+  // Inactive by the name the daemon resolved, never the spelling asked for:
+  // a bare and a full spelling of one record are one record.
+  const [inactive, rec] = await Promise.all([ctx.inactive().catch(() => [] as Rec[]), ctx.lookup(name)]);
+  if (inactive.some(r => r.name === rec.name)) throw new NotFound();
+  return rec;
 }
 
 // ------------------------------------------------------------------ settings
