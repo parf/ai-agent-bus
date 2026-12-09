@@ -155,7 +155,9 @@ class Core:
         except Exception:
             raise Unknown('namespace drop incomplete or outcome unknown; explicitly confirm continuation') from None
         return {'status':'dropped','namespace':name}
-    def prepare(self,v,repo,source,chunks):
+    def preflight(self,v,repo,source,chunks):
+        """Every check an inline upsert makes before paying a provider: (base fields, settings, Jev request, embed batches).
+        bulk_upsert runs it on each record before its one paid batch."""
         dimensions=self.cfg['dimensions']
         if len(chunks)*dimensions>SCALARS_MAX:raise RagError('chunks times dimensions exceeds 8192 scalars before provider work')
         settings=repo.prompt('get',v['tableName'])
@@ -168,10 +170,14 @@ class Core:
         if estimate>RECORD_MAX:raise RagError(f'worst-case record {estimate} bytes exceeds {RECORD_MAX} before provider work')
         summary_estimate=len(dumps({k:base[k] for k in SUMMARY_FIELDS if k in base},ascii=True).encode())+label_budget+1024
         if summary_estimate>SUMMARY_MAX:raise RagError('worst-case summary exceeds 32768 bytes before provider work')
-        supplied=supplied_vectors(v,len(chunks),dimensions)
         classification=self._classification(settings,source)
         batches=[{'model':self.cfg['embedding_model'],'input':chunks[i:i+4],'input_type':'document','output_dimension':dimensions,'output_dtype':'float'} for i in range(0,len(chunks),4)]
         if any(len(dumps(x).encode())>(1<<20)-1024 for x in [classification,*batches]):raise RagError('provider request exceeds 1 MiB before provider work')
+        return base,settings,classification,batches
+    def prepare(self,v,repo,source,chunks):
+        dimensions=self.cfg['dimensions']
+        base,settings,classification,batches=self.preflight(v,repo,source,chunks)
+        supplied=supplied_vectors(v,len(chunks),dimensions)
         labels,_=self._labels(self.backend.decide(classification),settings)
         vectors=supplied
         if vectors is None:

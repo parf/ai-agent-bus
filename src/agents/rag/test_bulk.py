@@ -11,6 +11,7 @@ sys.path[:0]=[str(HERE),str(ROOT/'src/clients/python'),str(ROOT/'src/agents/shar
 from rules import *
 from core import Core
 from bulk import JOBS_KEY,CHANGED,job_key
+from chunks import extract
 import rag
 from test_rag import CFG,PROMPT,KV
 from test_large import LargeStore
@@ -20,8 +21,8 @@ CALLER='#alice@node'
 
 class Voyage(LargeStore):
     """#voyage's batch methods as it answers them: a job state, then result pages of {item, outcome, answer}."""
-    def __init__(self):
-        super().__init__();self.batches=[];self.state='running';self.drop=set();self.page_size=2;self.refuse=None
+    def __init__(self,dimensions=2):
+        super().__init__(dimensions);self.batches=[];self.state='running';self.drop=set();self.page_size=2;self.refuse=None
     def batch(self,request):
         self.paid.append(('batch',deepcopy(request)))
         if request['method']=='batch-embed':
@@ -133,6 +134,17 @@ class Bulk(unittest.TestCase):
         ref=self.store.put_file(jsonl(self.record('tea')),record='#alice@node',name='x.jsonl')
         with self.assertRaises(NamedRefusal):self.call(method='bulk_upsert',bigfile={**ref,'sha256':'0'*64})
         self.assertEqual([t for t,_ in self.store.paid if t=='batch'],[])
+
+    def test_a_record_ordinary_upsert_would_refuse_is_refused_before_the_paid_batch(self):
+        cfg={**CFG,'dimensions':2048}
+        self.store=Voyage(2048);self.app=Core(cfg,self.store,self.kv);self.app.cache.set('team','notes',PROMPT)
+        data='\n\n'.join(f'Paragraph {n} '+'word '*700 for n in range(6))
+        _,chunks=extract({'data':data,'mime-type':'text/plain'})
+        self.assertGreater(len(chunks)*2048,SCALARS_MAX)
+        with self.assertRaises(RagError) as upsert:self.call(method='upsert',**self.record('big',data))
+        with self.assertRaises(RagError) as bulk:self.bulk(self.record('tea'),self.record('big',data))
+        self.assertEqual(str(bulk.exception),'line 2: '+str(upsert.exception))
+        self.assertEqual([t for t,_ in self.store.paid if t in ('batch','voyage','ai')],[],'nothing was paid for')
 
     def test_only_the_caller_who_started_a_job_reads_it(self):
         state=self.bulk(self.record('tea'))

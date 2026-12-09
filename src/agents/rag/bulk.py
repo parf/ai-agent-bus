@@ -50,7 +50,8 @@ class Bulk:
                 raise RagError(f'line {number}: a record takes only id, data, mime-type, key1, key2, source and content_hash')
             try:
                 record=parse(dumps({**row,'method':'upsert','namespace':v['namespace'],'tableName':v['tableName']}))
-                _,chunks=extract(record)
+                source,chunks=extract(record)
+                if len(chunks)<=CHUNK_MAX:core.preflight(record,repo,source,chunks)
             except RagError as error:raise RagError(f'line {number}: {error}') from None
             if record['id'] in seen:raise RagError(f'line {number}: id {record["id"]!r} appears twice')
             if len(chunks)>CHUNK_MAX:raise RagError(f'line {number}: record is over {CHUNK_MAX} chunks; send it with upsert')
