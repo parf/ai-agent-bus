@@ -9,9 +9,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "DIR"
+    "AB_TAB_TITLE": "DIR",
+    "AB_ACCOUNT": "claude-4"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude -4 --restart --tag ab-dvp --descr Director --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/dir.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Director --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/dir.md"
   },
   {
    "name": "LEAD1",
@@ -21,9 +22,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "LEAD1"
+    "AB_TAB_TITLE": "LEAD1",
+    "AB_ACCOUNT": "claude-1"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude --restart --tag ab-dvp --descr Lead-1 --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/lead1.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Lead-1 --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/lead1.md"
   },
   {
    "name": "W1A",
@@ -33,9 +35,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "W1A"
+    "AB_TAB_TITLE": "W1A",
+    "AB_ACCOUNT": "claude-1"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude --restart --tag ab-dvp --descr Worker-1a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-1a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md"
   },
   {
    "name": "W1B",
@@ -45,9 +48,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "W1B"
+    "AB_TAB_TITLE": "W1B",
+    "AB_ACCOUNT": "claude-4"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude -4 --restart --tag ab-dvp --descr Worker-1b --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-1b --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md"
   },
   {
    "name": "W1C",
@@ -57,9 +61,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "W1C"
+    "AB_TAB_TITLE": "W1C",
+    "AB_ACCOUNT": "codex"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-codex --restart --tag ab-dvp --descr Worker-1c 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md. Read it now and follow it; then wait for tasks on the bus.'"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-1c 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker1.md. Read it now and follow it; then wait for tasks on the bus.'"
   },
   {
    "name": "QA1",
@@ -69,9 +74,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "QA1"
+    "AB_TAB_TITLE": "QA1",
+    "AB_ACCOUNT": "glm"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-opencode --restart --tag ab-dvp --descr QA-1 --prompt 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/qa1.md. Read it now and follow it; then wait for tasks on the bus.'"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr QA-1 --prompt 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/qa1.md. Read it now and follow it; then wait for tasks on the bus.'"
   },
   {
    "name": "LEAD2",
@@ -81,9 +87,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "LEAD2"
+    "AB_TAB_TITLE": "LEAD2",
+    "AB_ACCOUNT": "claude-1"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude --restart --tag ab-dvp --descr Lead-2 --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/lead2.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Lead-2 --model claude-opus-5-5 --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/lead2.md"
   },
   {
    "name": "W2A",
@@ -93,9 +100,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "W2A"
+    "AB_TAB_TITLE": "W2A",
+    "AB_ACCOUNT": "claude-4"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude -4 --model opus --effort max --restart --tag ab-dvp --descr Worker-2a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --model opus --effort max --restart --tag ab-dvp --descr Worker-2a --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
   },
   {
    "name": "W2B",
@@ -105,9 +113,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "W2B"
+    "AB_TAB_TITLE": "W2B",
+    "AB_ACCOUNT": "claude-4"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-claude -4 --restart --tag ab-dvp --descr Worker-2b --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-2b --append-system-prompt-file /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md"
   },
   {
    "name": "W2C",
@@ -117,9 +126,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "W2C"
+    "AB_TAB_TITLE": "W2C",
+    "AB_ACCOUNT": "codex"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-codex --restart --tag ab-dvp --descr Worker-2c 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md. Read it now and follow it; then wait for tasks on the bus.'"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr Worker-2c 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/worker2.md. Read it now and follow it; then wait for tasks on the bus.'"
   },
   {
    "name": "QA2",
@@ -129,9 +139,10 @@
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
-    "AB_TAB_TITLE": "QA2"
+    "AB_TAB_TITLE": "QA2",
+    "AB_ACCOUNT": "glm"
    },
-   "command": "env -u CLAUDE_CODE_CHILD_SESSION ab-opencode --restart --tag ab-dvp --descr QA-2 --prompt 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/qa2.md. Read it now and follow it; then wait for tasks on the bus.'"
+   "command": "env -u CLAUDE_CODE_CHILD_SESSION /usr/local/src/ai-agent-bus/.ai-team/launch.sh --restart --tag ab-dvp --descr QA-2 --prompt 'Your role is in /usr/local/src/ai-agent-bus/Plans/Team.v2/roles/qa2.md. Read it now and follow it; then wait for tasks on the bus.'"
   },
   {
    "name": "GATE",
@@ -141,7 +152,8 @@
     "SSH_ASKPASS_REQUIRE": "never",
     "AGENT_BUS_BIGFILE_DIR": "/var/lib/agent-bus/users/parf/files",
     "AB_TAB_TITLE": "GATE",
-    "GATE_SMOKE": "src/smoke.sh --fast"
+    "GATE_SMOKE": "src/smoke.sh --fast",
+    "AB_ACCOUNT": "none"
    },
    "command": "agent-bus run '#ab-gate' --algo=json --allow=@owner --tags=ab-dvp --descr 'Lands branches on main: rebase, light gate, bump, ff-merge' /usr/local/src/ai-agent-bus/.ai-team/gate.sh"
   }

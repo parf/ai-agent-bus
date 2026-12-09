@@ -16,6 +16,10 @@ Run from a graphical session with Kitty, or select its remote-control socket wit
 ## Files
 
 - [Launcher configuration](ab-dvp-v2-config.json) names windows, commands and their working directories.
+  Each window's account is its `env.AB_ACCOUNT` (`claude-1`..`claude-5`, `codex`, `glm`, or `none`), the only place it is named;
+  [launch.sh](launch.sh) turns it into the launcher and adds it to the description. The file is the
+  `#tmux-sessions/ab-dvp` Configuration: `agent-bus config '#tmux-sessions/ab-dvp@parf.us' - < .ai-team/ab-dvp-v2-config.json`;
+  a changed command takes effect at that window's next start.
 - Each working directory keeps its handoff and checkpoint notes in Git.
 - [Team roles](../Plans/Team.v2/README.md#roles) define responsibilities.
 - Gate and deployment scripts live here alongside the launcher.
