@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.9 — 2026-12-09
+
+agent-busd gains the offline bare-names migration; the runner moves a kept token file to its bare name once the daemon names the record bare.
+
 ## 1.1.8 — 2026-12-09
 
 Records can be retired and reactivated from the web and the admin MCP; the runner reports each sandboxed agent's open-files limit; every client checks its own-realm spelling through the daemon.
