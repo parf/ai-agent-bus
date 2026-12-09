@@ -51,7 +51,7 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 
 ## Logs page
 
-- ✅ LOGW1 Logs page landed 2026-12-09 (`d1084080`, read by W1C; instances `baca4b77`, `7624369e`, read by W1B). A read-only page lists the entries the visitor may read on `#eventlog` and each visible `#eventlog/<instance>`, newest first, with instance and log tags, inclusive level buttons and search; the `#eventlog` requests share one 5 s bound. Spec: [/logs](../../src/web/web-face/node.md#logs).
+- ✅ LOGW1 Logs page landed 2026-12-09 (`d1084080`, read by W1C; instances `baca4b77`, `7624369e`, and list-only counts for unselected ones `eae4f401`, read by W1B). A read-only page lists the entries the visitor may read on `#eventlog` and each visible `#eventlog/<instance>`, newest first, with instance and log tags, inclusive level buttons and search; the `#eventlog` requests share one 5 s bound. Spec: [/logs](../../src/web/web-face/node.md#logs).
 
 ## Subscriptions
 
