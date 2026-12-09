@@ -51,7 +51,7 @@ func TestHumanListLabelsEntitiesWithoutChangingJSONKinds(t *testing.T) {
 	t.Setenv("AGENT_BUS_TOKEN", "fixture-token")
 	// "generic" is no longer a kind, so it stands in for one the daemon never
 	// stated: an unknown kind is printed as it came and never guessed at.
-	answer := `[{"name":"svc@h","kind":"service","owner":"owner@h","maintainers":["alice@h","@ops"],"readers":0},{"name":"bot@h","kind":"agent","owner":"owner@h","readers":0},{"name":"jobs@h","kind":"queue","owner":"owner@h","readers":0},{"name":"news@h","kind":"pubsub","owner":"owner@h","readers":0},{"name":"alice@h","kind":"user","owner":"owner@h","readers":0},{"name":"old@h","kind":"generic","owner":"owner@h","readers":0}]`
+	answer := `[{"name":"svc@h","kind":"service","owner":"owner@h","maintainers":["alice@h","@ops"],"readers":0},{"name":"bot@h","kind":"agent","owner":"owner@h","readers":0},{"name":"jobs@h","kind":"queue","owner":"owner@h","status":"down","readers":0},{"name":"news@h","kind":"pubsub","owner":"owner@h","status":"retired","readers":0},{"name":"alice@h","kind":"user","owner":"owner@h","readers":0},{"name":"old@h","kind":"generic","owner":"owner@h","readers":0}]`
 	srv := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, answer)
@@ -63,7 +63,7 @@ func TestHumanListLabelsEntitiesWithoutChangingJSONKinds(t *testing.T) {
 	t.Cleanup(func() { cliAddress, transport = oldAddress, oldTransport })
 
 	human := captureOutput(t, func() error { return ls([]string{"--table", "--all"}) })
-	for _, want := range []string{"📡 Service", "👾 Agent", "📮 Queue", "📣 PubSub", "👤 User", "old@h", "generic"} {
+	for _, want := range []string{"📡 Service", "👾 Agent", "📮 Queue", "📣 PubSub", "👤 User", "old@h", "generic", "jobs@h (down)", "news@h (retired)"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("human listing lacks %q:\n%s", want, human)
 		}

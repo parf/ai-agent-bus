@@ -365,7 +365,13 @@ func ls(args []string) error {
 		if r.LastUsed != nil {
 			used = display.Ago(*r.LastUsed, now)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(r.Name), display.Entity(r.Kind), cell(r.Owner), readers, queued, used, cell(r.Descr))
+		// A record declared down or retired says so beside its name
+		// (Plans/R1.2/records.md#down-and-retired).
+		name := cell(r.Name)
+		if r.Status == protocol.StatusDown || r.Status == protocol.StatusRetired {
+			name += " (" + r.Status + ")"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, display.Entity(r.Kind), cell(r.Owner), readers, queued, used, cell(r.Descr))
 	}
 	if err := w.Flush(); err != nil {
 		return err
