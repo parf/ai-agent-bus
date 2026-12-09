@@ -313,7 +313,9 @@
       "paths": [
         "src/agents/voyage/",
         "src/agents/shared/metadata.py",
-        "src/agents/shared/provider_http.py"
+        "src/agents/shared/provider_http.py",
+        "src/agents/shared/batch_job.py",
+        "src/agents/shared/batch_runner.py"
       ]
     },
     "agent_linear": {
@@ -1096,6 +1098,20 @@
           "agents/voyage",
           "-p",
           "test_voyage.py",
+          "-v"
+        ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/voyage",
+          "-p",
+          "test_batch.py",
           "-v"
         ]
       }

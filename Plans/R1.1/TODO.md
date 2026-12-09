@@ -58,7 +58,9 @@ Postponed to post-1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-dec
     - The fixture expires the batch with part done. The final state lists the done items' results, the unfinished items are dropped and an error is logged naming each, and nothing is resubmitted.
     - A caller `#ai`'s ACL admits, who is not its Owner or a Maintainer, can start a job. A job over the configured cap is refused before any provider call: the fixture counts none.
     - Bulk RAG, when built: a record whose vectors expired keeps its prior record, and `get` with `check:true` still shows the old head.
-  - ✅ Slice 1, prompts in `#ai`: [done](DONE.md#batch-ai-operations). Left: splitting a job over one provider batch (slice 1 takes one call of at most 1 MiB, so one batch always fits), then bulk RAG in `#voyage`.
+  - ✅ Slice 1, prompts in `#ai`: [done](DONE.md#batch-ai-operations).
+  - ✅ Slice 2, embeddings in `#voyage`: [done](DONE.md#batch-ai-operations).
+  - ☐ Slice 3, bulk RAG upsert: records stored, head last, once their vectors are in (#ab-dir, 2026-12-09: a separate task). Left too: splitting a job over one provider batch; one call of at most 1 MiB always fits one batch today.
   - Mutants: matching by position fails the order check. Dropping the owner check fails the second-user check. Resubmitting on restart or on expiry fails the submit count.
 
 ## Post-1.1 Antigravity CLI launcher

@@ -1,0 +1,425 @@
+"""BAT1 slice 2 acceptance against a fixture Voyage batch API on loopback: no network and no paid call."""
+import contextlib
+import copy
+import email.parser
+import email.policy
+import http.server
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import random
+import re
+import signal
+import socket
+import threading
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('voyage', HERE / 'voyage.py')
+proxy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proxy)
+from agent_bus.errors import Refusal
+from agent_bus.message import Message
+
+KEY = 'fixture-private-voyage-key'
+
+
+def vector(text):
+    return [float(len(text)), 0.5]
+
+
+class Provider(http.server.BaseHTTPRequestHandler):
+    """Voyage's batch API as its docs describe it: an uploaded JSONL input file, a batch over it, and results in
+    output and error files whose lines are out of order and matched by custom_id."""
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, value, raw=None):
+        raw = raw if raw is not None else json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_POST(self):
+        server = self.server
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        assert self.headers['Authorization'] == 'Bearer ' + KEY
+        if self.path == '/v1/files':
+            server.uploads += 1
+            if server.upload_status != 200:
+                return self.answer(server.upload_status, {'detail': 'upload refused'})
+            message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+                b'Content-Type: ' + self.headers['Content-Type'].encode() + b'\r\n\r\n' + body)
+            parts = {part.get_param('name', header='content-disposition'): part.get_payload(decode=True) for part in message.iter_parts()}
+            assert parts['purpose'] == b'batch'
+            name = f'file-in-{server.uploads}'
+            server.files[name] = [json.loads(line) for line in parts['file'].splitlines()]
+            return self.answer(200, {'object': 'file', 'id': name, 'purpose': 'batch'})
+        if self.path == '/v1/batches':
+            request = json.loads(body)
+            server.submits.append(request)
+            if server.create_status != 200:
+                return self.answer(server.create_status, {'detail': 'model has no batch support'})
+            name = f'batch-{len(server.submits)}'
+            server.batches[name] = server.files[request['input_file_id']]
+            return self.answer(200, {'id': name, 'object': 'batch', 'status': 'validating'})
+        match = re.fullmatch(r'/v1/batches/(batch-[0-9]+)/cancel', self.path)
+        if match:
+            server.cancels.append(match.group(1))
+            return self.answer(200, {'id': match.group(1), 'status': 'cancelling'})
+        self.answer(404, {'detail': 'not found'})
+
+    def do_GET(self):
+        server = self.server
+        server.gets.append(self.path)
+        match = re.fullmatch(r'/v1/files/(file-[a-z]+-[0-9]+)/content', self.path)
+        if match:
+            if server.download_status != 200:
+                status, server.download_status = server.download_status, 200
+                return self.answer(status, {'detail': 'busy'})
+            lines = list(server.files[match.group(1)])
+            random.Random(len(lines)).shuffle(lines)
+            return self.answer(200, None, ''.join(json.dumps(line) + '\n' for line in lines).encode())
+        match = re.fullmatch(r'/v1/batches/(batch-[0-9]+)', self.path)
+        if not match or match.group(1) not in server.batches:
+            return self.answer(404, {'detail': 'not found'})
+        if server.gone:
+            return self.answer(410, {'detail': 'gone'})
+        name, requests = match.group(1), server.batches[match.group(1)]
+        step = server.script.pop(0) if server.script else 'completed'
+        total = len(requests)
+        if step in ('in_progress', 'cancelling'):
+            return self.answer(200, {'id': name, 'status': step, 'output_file_id': None, 'error_file_id': None,
+                                     'request_counts': {'total': total, 'completed': total // 2, 'failed': 0}})
+        if step == 'failed':
+            return self.answer(200, {'id': name, 'status': 'failed', 'errors': {'message': 'input line 2 is not JSON'},
+                                     'request_counts': {'total': total, 'completed': 0, 'failed': 0}})
+        ran = requests if step == 'completed' else requests[:total // 2]
+        output = [{'batch_id': name, 'custom_id': r['custom_id'], 'error': None, 'response': {'status_code': 200, 'body': {
+            'object': 'list', 'data': [{'object': 'embedding', 'index': 0, 'embedding': vector(r['body']['input'][0])}]}}}
+            for r in ran]
+        errors = [{'batch_id': name, 'custom_id': r['custom_id'], 'response': None,
+                   'error': {'code': 'batch_expired' if step == 'expired' else 'batch_cancelled', 'message': 'not run'}}
+                  for r in requests[len(ran):]]
+        if server.failing and output:
+            failed = output.pop(0)
+            errors.append({'batch_id': name, 'custom_id': failed['custom_id'], 'error': None,
+                           'response': {'status_code': 400, 'message': 'input too long'}})
+        server.files[f'file-out-{name[6:]}'] = output
+        server.files[f'file-err-{name[6:]}'] = errors
+        self.answer(200, {'id': name, 'status': 'cancelled' if step == 'cancelled' else 'completed',
+                          'output_file_id': f'file-out-{name[6:]}' if output else None,
+                          'error_file_id': f'file-err-{name[6:]}' if errors else None,
+                          'request_counts': {'total': total, 'completed': len(output), 'failed': len(errors)}})
+
+
+class KV:
+    def __init__(self):
+        self.values = {}
+
+    def set(self, key, value, *, kind='string'):
+        self.values[key] = copy.deepcopy(value)
+
+    def get(self, key, *, kind='string'):
+        return copy.deepcopy(self.values[key])
+
+    def list(self):
+        return {'json': [{'name': name} for name in self.values]}
+
+    def json(self, key, *operations):
+        for operation in operations:
+            assert operation['op'] == 'set'
+            self.values.setdefault(key, {})[operation['key']] = copy.deepcopy(operation['value'])
+        return [{'op': o['op'], 'key': o['key'], 'changed': True} for o in operations]
+
+
+class Lease:
+    def __init__(self, locks, name):
+        self.locks, self.name = locks, name
+
+    def release(self):
+        self.locks.held.discard(self.name)
+
+
+class Locks:
+    def __init__(self):
+        self.held = set()
+
+    def try_acquire(self, name, *, ttl):
+        if name in self.held:
+            raise Refusal(409, 'busy')
+        self.held.add(name)
+        return Lease(self, name)
+
+
+class Bigfile:
+    def __init__(self):
+        self.files = {}
+
+    def put(self, name, data, *, ttl):
+        self.files[name] = (bytes(data), ttl)
+
+
+class Bus:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, to, body, **options):
+        self.sent.append((to, json.loads(body), options))
+
+
+class Store:
+    """#voyage's own record: its KV, locks and bigfiles, and the bus its updates go out on."""
+    def __init__(self):
+        self.name = '#voyage@t'
+        self.kv, self.locks, self.bigfile, self.bus = KV(), Locks(), Bigfile(), Bus()
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
+        server = self.server
+        server.uploads, server.submits, server.cancels, server.gets = 0, [], [], []
+        server.files, server.batches, server.script = {}, {}, []
+        server.upload_status = server.create_status = server.download_status = 200
+        server.gone = server.failing = False
+        create_connection = socket.create_connection
+
+        def local_only(address, *args, **kwargs):
+            if address[0] != '127.0.0.1':
+                raise AssertionError('non-loopback test connection refused')
+            return create_connection(address, *args, **kwargs)
+        for guard in (patch('socket.create_connection', local_only),
+                      patch.object(proxy, 'ORIGIN', f'http://127.0.0.1:{server.server_port}')):
+            guard.start()
+            self.addCleanup(guard.stop)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.config = {'model': 'voyage-3.5', 'batch_max_items': 100, 'batch_max_usd': 1, 'batch_poll': 5,
+                       'batch_usd_per_mtok': 0.06}
+        self.store = Store()
+        self.log = io.StringIO()
+        self.answers = []
+
+    def call(self, body, caller='#alice@t', replied=True):
+        """One message through #voyage's handler; `replied` runs what the kept process does once the answer is sent."""
+        envelope = {'from': caller, 'body': body, 'topic': 'jobs', 'tag': 'v1'}
+        proxy.AFTER_REPLY.clear()
+        with contextlib.redirect_stderr(self.log):
+            answer = proxy.handle(Message.received(envelope, None), self.config, KEY, self.store)
+        while replied and proxy.AFTER_REPLY:
+            proxy.AFTER_REPLY.pop(0)()
+        return answer
+
+    def start(self, texts, caller='#alice@t', replied=True, **extra):
+        answer = self.call('batch-embed ' + json.dumps({'texts': texts, **extra}), caller, replied)
+        if answer.startswith('{'):
+            self.answers.append(json.loads(answer))
+        return answer
+
+    def poll(self, store=None):
+        with contextlib.redirect_stderr(self.log):
+            proxy.batches(store or self.store, self.config, KEY, {}).poll()
+
+    def updates(self):
+        return self.answers + [body for _, body, _ in self.store.bus.sent]
+
+    def result(self, update):
+        data, ttl = self.store.bigfile.files[update['result']]
+        self.assertGreater(ttl, 86400)
+        return json.loads(data)['items']
+
+    def test_one_upload_and_one_batch_and_vectors_in_the_callers_order(self):
+        texts = [f'text number {i}' * (i + 1) for i in range(30)]
+        first = json.loads(self.start(texts, input_type='document'))
+        self.assertEqual((first['seq'], first['state'], first['items']), (1, 'running', 30))
+        self.assertEqual((self.server.uploads, len(self.server.submits)), (1, 1))
+        request = self.server.submits[0]
+        self.assertEqual((request['endpoint'], request['completion_window'], request['request_params']),
+                         ('/v1/embeddings', '12h', {'model': 'voyage-3.5', 'input_type': 'document'}))
+        self.assertEqual([line['custom_id'] for line in self.server.files[request['input_file_id']]], [f'item-{i}' for i in range(30)])
+        self.server.script = ['in_progress', 'completed']
+        self.poll()
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['state'], final['done'], final['seq']), ('done', 30, 3))
+        self.assertEqual([item['answer'] for item in self.result(final)], [vector(text) for text in texts])
+        self.assertEqual((self.server.uploads, len(self.server.submits)), (1, 1))
+
+    def test_updates_follow_the_answer_with_an_increasing_seq_and_a_reconnect_gets_the_latest(self):
+        job = json.loads(self.start(['a', 'b', 'c', 'd']))['job']
+        self.server.script = ['in_progress', 'in_progress', 'completed']
+        for _ in range(3):
+            self.poll()
+        self.assertEqual([u['seq'] for u in self.updates()], [1, 2, 3])
+        self.assertTrue(all(to == '#alice@t' and options == {'topic': 'jobs', 'tag': 'v1'} for to, _, options in self.store.bus.sent))
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job}))), self.updates()[-1])
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_second_user_can_neither_read_nor_cancel_the_job(self):
+        job = json.loads(self.start(['a']))['job']
+        for method in ('batch-get', 'batch-cancel'):
+            self.assertEqual(self.call(method + ' ' + json.dumps({'job': job}), caller='#bob@t'), f'error: no batch job {job} of yours')
+        self.assertEqual(self.server.cancels, [])
+
+    def test_a_restart_resumes_polling_the_same_batch(self):
+        self.start(['x', 'y'])
+        restarted = Store()
+        restarted.kv, restarted.bigfile = self.store.kv, self.store.bigfile
+        self.poll(restarted)
+        self.assertEqual(restarted.bus.sent[-1][1]['state'], 'done')
+        self.assertEqual((self.server.uploads, len(self.server.submits)), (1, 1))
+
+    def test_expiry_drops_the_unrun_texts_with_one_error_naming_each_and_sends_nothing_again(self):
+        texts = [f'private text {i}' for i in range(6)]
+        self.start(texts)
+        self.server.script = ['expired']
+        self.poll()
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['state'], final['done'], final.get('dropped')), ('done', 3, ['item-3', 'item-4', 'item-5']))
+        self.assertEqual([i['outcome'] for i in self.result(final)], ['done'] * 3 + ['dropped'] * 3)
+        self.assertIn('dropped unfinished items: item-3, item-4, item-5', self.log.getvalue())
+        self.assertNotIn('private text', self.log.getvalue())
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_the_caller_cancels_and_the_unrun_texts_are_dropped(self):
+        job = json.loads(self.start(['a', 'b', 'c', 'd']))['job']
+        cancelled = json.loads(self.call('batch-cancel ' + json.dumps({'job': job})))
+        self.assertEqual((cancelled['state'], cancelled['provider_status']), ('running', 'cancelling'))
+        self.assertEqual(self.server.cancels, ['batch-1'])
+        self.server.script = ['cancelled']
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['provider_status'], final['done'], final.get('dropped')), ('cancelled', 2, ['item-2', 'item-3']))
+        self.assertIn('cancel asked by its caller', self.log.getvalue())
+        self.assertEqual(self.call('batch-cancel ' + json.dumps({'job': job})), f'error: batch job {job} is done; nothing to cancel')
+        self.assertEqual((len(self.server.cancels), len(self.server.submits)), (1, 1))
+
+    def test_a_failed_text_ends_failed_with_the_providers_reason(self):
+        self.start(['a', 'b'])
+        self.server.failing = True
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['done'], final['failed']), (1, 1))
+        self.assertEqual(list(final['failed_items'].values()), ['input too long'])
+
+    def test_a_failed_batch_ends_failed(self):
+        self.start(['a'])
+        self.server.script = ['failed']
+        self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'failed')
+        self.assertIn('not JSON', self.updates()[-1]['error'])
+
+    def test_an_unread_result_file_is_read_again_next_poll(self):
+        self.start(['a'])
+        self.server.download_status = 503
+        self.poll()
+        self.assertEqual(len(self.updates()), 1)
+        self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'done')
+
+    def test_a_vanished_batch_interrupts(self):
+        self.start(['a'])
+        self.server.gone = True
+        self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'interrupted')
+
+    def test_a_caller_without_a_role_starts_a_job_and_every_cap_refuses_before_any_provider_call(self):
+        self.assertIn('job', json.loads(self.start(['a'], caller='#plain@t')))
+        self.server.uploads, self.server.submits = 0, []
+        self.config['batch_max_items'] = 2
+        self.assertEqual(self.start(['a', 'b', 'c']), 'error: batch of 3 texts is over batch_max_items 2; nothing was sent')
+        self.config['batch_max_items'] = 100
+        # 400,000 characters ≈ 100,000 tokens × 10 USD per million = 1 USD.
+        self.config['batch_usd_per_mtok'], self.config['batch_max_usd'] = 10, 0.5
+        self.assertRegex(self.start(['x' * 200000, 'y' * 200000]), r'^error: batch estimate 1\.0000 USD at batch_usd_per_mtok is over batch_max_usd 0\.5')
+        self.config['batch_max_usd'] = 1
+        for price in (None, float('nan'), 0, float('inf'), True):
+            self.config['batch_usd_per_mtok'] = price
+            if price is None:
+                del self.config['batch_usd_per_mtok']
+            self.assertTrue(self.start(['a']).startswith('error: batch-embed needs Configuration batch_usd_per_mtok'), price)
+        self.config['batch_usd_per_mtok'] = 0.06
+        self.config['batch_max_items'] = 5000
+        self.assertRegex(self.start(['t'] * 2000), r'^error: 2000 vectors of 1024 numbers would not fit one 32 MiB result')
+        self.assertIn('job', json.loads(self.start(['t'] * 2000, output_dimension=256)))
+        self.assertEqual((self.server.uploads, len(self.server.submits)), (1, 1), 'only the last job reached Voyage')
+
+    def test_an_upload_refusal_sends_no_batch_and_a_create_refusal_is_the_answer(self):
+        self.server.upload_status = 413
+        self.assertEqual(self.start(['a']), 'error: 413 upload refused')
+        self.assertEqual(self.server.submits, [])
+        self.server.upload_status, self.server.create_status = 200, 400
+        self.assertEqual(self.start(['a']), 'error: 400 model has no batch support')
+        self.assertEqual(self.updates(), [])
+
+    def test_a_create_answered_with_a_server_error_is_unknown_and_never_resent(self):
+        self.server.create_status = 502
+        answer = self.start(['a'])
+        self.assertEqual(self.updates()[-1:] and self.updates()[-1]['state'], 'unknown', answer)
+        job = json.loads(answer)['job']
+        self.poll()
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job})))['state'], 'unknown')
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_no_update_overtakes_the_answer_and_a_lost_answer_is_polled_after_the_lease(self):
+        job = json.loads(self.start(['a'], replied=False))['job']
+        self.poll()
+        self.assertEqual(self.store.bus.sent, [])
+        proxy.AFTER_REPLY.clear()  # the answer was never sent
+        self.store.kv.values[job]['created'] -= 121
+        self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'done')
+
+    def test_the_kept_process_answers_first_acks_and_polls_between_messages(self):
+        events = []
+        store = self.store
+        store.bus.send = lambda to, body, **options: events.append(('send', json.loads(body)))
+        queue = [{'message_id': 'm1', 'from': '#alice@t', 'body': 'batch-embed ' + json.dumps({'texts': ['a', 'b']})}]
+
+        class Bus:
+            name = '#voyage@t'
+
+            def record(self, name):
+                return store
+
+            def consume(self, *, wait, share):
+                if not queue:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return None
+                return Message.received(queue.pop(0), self)
+
+            def reply(self, message, body):
+                events.append(('reply', json.loads(body)))
+
+            def done(self, message):
+                events.append(('done', None))
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        with contextlib.redirect_stderr(self.log):
+            proxy.serve(Bus(), self.config, KEY)
+        self.assertEqual([kind for kind, _ in events], ['reply'])
+        job = events[0][1]['job']
+        self.assertTrue(store.kv.values[job]['acked'])
+        store.kv.values[job]['created'] -= 1  # a later process start polls it
+        with contextlib.redirect_stderr(self.log):
+            proxy.serve(Bus(), self.config, KEY)
+        self.assertEqual(events[-1][0], 'send')
+        self.assertEqual(events[-1][1]['state'], 'done')
+
+    def test_the_package_ships_the_batch_code(self):
+        self.assertIn('install -m 0644 "$here/batch.py"', (HERE / 'package.sh').read_text())
+        self.assertIn('batch_runner.py', (HERE / 'package.sh').read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

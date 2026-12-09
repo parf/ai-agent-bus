@@ -1,5 +1,5 @@
 {
-  "description": "Turn text into embeddings without giving callers the Voyage key. Embed text, or pass one JSON request to a Voyage endpoint. Start with embed and your text.",
+  "description": "Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.",
   "version": "1.0.4",
   "released": "2026-12-04",
   "command": "./voyage.py",
@@ -49,6 +49,42 @@
           "help": "Raw JSON request bytes"
         }
       ]
+    },
+    "batch-embed": {
+      "text": "batch-embed <JSON request>",
+      "help": "Embed many texts through Voyage's batch API, a third off, within 12 hours. The reply is the job's first state at once, naming the job; each later change comes to you as a message with an increasing seq, and the vectors go into #voyage's bigfile record in your order. Voyage stores the input file under the key's project.",
+      "args": [
+        {
+          "name": "request",
+          "type": "json",
+          "rest": true,
+          "help": "A JSON object with texts (a list), and optionally model, input_type (query or document) and output_dimension (256, 512, 1024 or 2048); over batch_max_items or batch_max_usd, or too large for one result, it is refused before anything is sent"
+        }
+      ]
+    },
+    "batch-get": {
+      "text": "batch-get <JSON request>",
+      "help": "Get a batch job's latest state: texts done, failed and waiting, Voyage's status, and when it ends the bigfile with every text's vector in your order. Only the caller who started the job can read it.",
+      "args": [
+        {
+          "name": "request",
+          "type": "json",
+          "rest": true,
+          "help": "{\"job\":\"batch-…\"}, the name batch-embed answered"
+        }
+      ]
+    },
+    "batch-cancel": {
+      "text": "batch-cancel <JSON request>",
+      "help": "Ask Voyage to stop a running batch job. Texts already embedded are kept and billed; the rest are dropped. Only the caller who started the job can cancel it.",
+      "args": [
+        {
+          "name": "request",
+          "type": "json",
+          "rest": true,
+          "help": "{\"job\":\"batch-…\"}"
+        }
+      ]
     }
   },
   "config": {
@@ -56,6 +92,26 @@
       "type": "string",
       "help": "Default embedding model",
       "default": "voyage-3.5"
+    },
+    "batch_max_items": {
+      "type": "int",
+      "help": "Most texts one batch job may hold; batch-embed is refused until this, batch_max_usd and batch_usd_per_mtok are set",
+      "example": 1000
+    },
+    "batch_max_usd": {
+      "type": "json",
+      "help": "Most USD one batch job may cost, estimated before anything is sent: four characters a token at batch_usd_per_mtok",
+      "example": 1
+    },
+    "batch_usd_per_mtok": {
+      "type": "json",
+      "help": "The batch model's price in USD per million tokens; Voyage publishes no price an agent can read, so batch-embed is refused until it is set",
+      "example": 0.06
+    },
+    "batch_poll": {
+      "type": "int",
+      "help": "Seconds between polls of the running batch jobs, at least 5",
+      "default": 60
     }
   }
 }

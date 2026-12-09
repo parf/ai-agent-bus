@@ -89,7 +89,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#tmux-sessions`](tmux-sessions.md) — Organize long-running work in named terminal windows. Inspect configured windows and start, stop or restart them together or separately. Start with list; each window runs its configured command in one tmux session.
 - [`#transcribe`](transcribe.md) — Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.
 - [`#tts`](tts.md) — Turn text into speech without giving callers the Deepgram key. Send the text; the answer carries the audio file as base64. Start with speak and your text.
-- [`#voyage`](voyage.md) — Turn text into embeddings without giving callers the Voyage key. Embed text, or pass one JSON request to a Voyage endpoint. Start with embed and your text.
+- [`#voyage`](voyage.md) — Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.
 - [`#webhook`](webhook.md) — Connect outside events and services without sharing their credentials. Receive authenticated events or send a body to a configured destination. Start with routes to see available names; post sends once and returns the response.
 <!-- /bundled-agents -->
 

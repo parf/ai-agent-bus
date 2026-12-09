@@ -177,7 +177,7 @@ class Voyage(unittest.TestCase):
                 if ask in ('status','other'):
                     self.assertEqual(result.stdout.strip(),'unsupported: '+ask)
                 elif ask == 'help-json':
-                    self.assertEqual(set(json.loads(result.stdout)['methods']), {'embed','request'})
+                    self.assertEqual(set(json.loads(result.stdout)['methods']), {'embed','request','batch-embed','batch-get','batch-cancel'})
             result = subprocess.run([str(package/'voyage.py')],input='{}',text=True,capture_output=True,
                 cwd=directory,env={'PATH':os.environ['PATH']},timeout=2)
             self.assertEqual(result.returncode,78)

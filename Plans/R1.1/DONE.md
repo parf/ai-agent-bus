@@ -12,6 +12,7 @@
 ## Batch AI operations
 
 - ✅ BAT1 slice 1: `#ai` `batch` and `batch-get` over OpenRouter's batch API, with one shared job helper (`src/agents/shared/batch_job.py`). Fixture acceptance in `src/agents/ai/test_batch.py`: one submit, the caller's order from shuffled results, seq updates, owner-only reads, restart, expiry and cancel drops, caps before the submit. No cancel method: OpenRouter cancels only OpenAI and Google Vertex batches ([FUTURE](FUTURE.md#batch-cancel)). [User doc](../../docs/agents/ai.md#batch-jobs).
+- ✅ BAT1 slice 2: `#voyage` serves itself with two kept processes and gains `batch-embed`, `batch-get` and `batch-cancel` over Voyage's file-based batch API. The job runner moved to `src/agents/shared/batch_runner.py` with a provider adapter; `#ai` runs on it with its tests unchanged. Caps need `batch_usd_per_mtok`, since Voyage publishes no price an agent can read. Fixture acceptance in `src/agents/voyage/test_batch.py`. [User doc](../../docs/agents/voyage.md#batch-jobs).
 
 ## Post-1.1 gate hardening
 

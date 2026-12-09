@@ -19,6 +19,7 @@ from metadata import dispatch
 from agent_bus import Bus
 from agent_bus.errors import BusError
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
+from batch import CONFIG_KEYS as BATCH_KEYS, Batches, Voyage as VoyageBatches, batch_call
 
 ORIGIN = 'https://api.voyageai.com'
 
@@ -26,8 +27,8 @@ ORIGIN = 'https://api.voyageai.com'
 def request_bytes(body, config):
     if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
         raise ProxyError('request exceeds 1048576 bytes or is not text')
-    if not isinstance(config, dict) or set(config) - {'model'}:
-        raise ProxyError('Configuration accepts only model')
+    if not isinstance(config, dict) or set(config) - {'model'} - BATCH_KEYS:
+        raise ProxyError('Configuration accepts only model, batch_max_items, batch_max_usd, batch_poll and batch_usd_per_mtok')
     if body.startswith('request '):
         path, separator, raw = body[8:].partition(' ')
         if not separator:
@@ -128,13 +129,66 @@ def thaw(value):
     return value
 
 
+# Work to do once the current message's answer is sent: a batch job may be updated only after its first state.
+AFTER_REPLY = []
+
+
+def batches(store, config, key, envelope):
+    """#voyage's batch jobs over its own record, with provider calls under the envelope's deadline (polls have none)."""
+    def send(route, text):
+        options = {k: route[k] for k in ('topic', 'tag') if route.get(k) is not None}
+        store.bus.send(route['to'], text, **options)
+
+    return Batches(store, VoyageBatches(ORIGIN, key, envelope), send,
+                   lambda line: print('voyage: ' + redact(line, key), file=sys.stderr))
+
+
+def batch_answer(batching, envelope, config, key, store):
+    """batch-embed starts a job and answers its first state; batch-get and batch-cancel serve the caller who started it."""
+    if store is None or not hasattr(store, 'kv'):
+        return 'error: batch-embed needs the kept #voyage process, which keeps the jobs'
+    if not isinstance(envelope.get('body'), str) or len(envelope['body'].encode()) > MAX_BYTES:
+        raise ProxyError('request exceeds 1048576 bytes or is not text')
+    if not isinstance(config, dict) or set(config) - {'model'} - BATCH_KEYS:
+        raise ProxyError('Configuration accepts only model, batch_max_items, batch_max_usd, batch_poll and batch_usd_per_mtok')
+    word, argument = batching
+    caller = envelope.get('from')
+    if not isinstance(caller, str) or not caller:
+        raise ProxyError('batch-embed needs a caller')
+    jobs = batches(store, config, key, envelope)
+    if word == 'batch-get':
+        return jobs.get(argument, caller)
+    if word == 'batch-cancel':
+        return jobs.cancel(argument, caller)
+    route = envelope.get('reply_to') or {}
+    answer = jobs.start(argument, caller, {'to': route.get('name') or caller,
+                                           'topic': route.get('topic', envelope.get('topic')),
+                                           'tag': route.get('tag', envelope.get('tag'))}, config)
+    if jobs.started:
+        AFTER_REPLY.append(lambda: jobs.jobs.ack(jobs.started))
+    return answer
+
+
 def handle(message, config, key, store):
-    """One message's answer text: a help ask, or the same answer a per-call run gave."""
+    """One message's answer text: a help ask, a batch method, or the same answer a per-call run gave."""
     asked = dispatch(HERE, message.ask)
     if asked is not None:
         return asked
+    envelope = thaw(message.envelope)
     try:
-        return answer(thaw(message.envelope), config, key)[0]
+        batching = batch_call(envelope.get('body')) if isinstance(envelope.get('body'), str) else None
+        if batching is not None:
+            return redact(batch_answer(batching, envelope, config, key, store), key)
+    except ProxyError as error:
+        return 'error: ' + redact(str(error), key)
+    except TimeoutError:
+        return 'error: provider request timed out'
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return 'error: invalid request, Configuration or provider response'
+    except (OSError, http.client.HTTPException):
+        return 'error: provider connection failed'
+    try:
+        return answer(envelope, config, key)[0]
     except (ValueError, TypeError, RecursionError):
         return 'error: invalid message or Configuration'
 
@@ -146,10 +200,20 @@ def serve(bus, config, key):
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda *_: stopping.append(True))
     store = bus.record(bus.name)
+    poller = None
     while not stopping:
+        # Between messages: poll the running batch jobs this process can lock, at most once per batch_poll.
+        try:
+            if hasattr(store, 'kv') and isinstance(config, dict):
+                poller = poller or batches(store, config, key, {})
+                if poller.due(config):
+                    poller.poll()
+        except Exception:
+            print('voyage: batch poll failed', file=sys.stderr)
         message = bus.consume(wait=5, share=True)
         if message is None or message.receipt or message.re:
             continue
+        AFTER_REPLY.clear()
         try:
             reply = handle(message, config, key, store).rstrip('\n')
         except Exception:
@@ -163,7 +227,14 @@ def serve(bus, config, key):
             else:
                 message.done()
         except BusError:
+            # Unsent: a batch job stays un-acked, and pollers take it up once its lease time has passed.
             print('voyage: answer delivery failed', file=sys.stderr)
+            AFTER_REPLY.clear()
+        while AFTER_REPLY:
+            try:
+                AFTER_REPLY.pop(0)()
+            except Exception:
+                print('voyage: batch ack failed; the job is polled once its lease time has passed', file=sys.stderr)
     return 0
 
 
