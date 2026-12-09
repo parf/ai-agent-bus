@@ -217,6 +217,9 @@ class Runner:
             if not isinstance(name, str) or not re.fullmatch(JOB_NAME, name):
                 continue
             listed = self.jobs.load(name)
+            if listed is not None and listed.get("orphan_pages"):
+                self._clean(name, listed["orphan_pages"])
+                continue
             if listed is not None and listed.get("pages") and self.now() - listed.get("finished", 0) > RESULT_TTL:
                 self._expire(listed)
                 continue
@@ -254,14 +257,16 @@ class Runner:
         self.jobs.expire(job["job"])
         self.log(f"batch {job['job']}: results removed a week after the job finished")
 
-    def _drop_pages(self, job, count):
-        """Best effort: remove result pages 1..count of a job that will never name them."""
+    def _clean(self, name, count):
+        """Remove result pages 1..count of a failed job that names none of them; a refusal leaves it to the next poll."""
         for page in range(1, count + 1):
             try:
-                self.store.kv.delete(page_key(job["job"], page), kind="json")
+                self.store.kv.delete(page_key(name, page), kind="json")
             except Exception as error:
                 if getattr(error, "status", None) != 404:
-                    self.log(f"batch {job['job']}: unnamed result page {page} not removed: {type(error).__name__}")
+                    self.log(f"batch {name}: unnamed result page {page} not removed, trying again next poll: {type(error).__name__}")
+                    return
+        self.jobs.cleaned(name)
 
     def _poll_one(self, job):
         try:
@@ -290,9 +295,12 @@ class Runner:
                 except Exception as failure:
                     if getattr(failure, "status", None) == 413:
                         # Over the record's KV limits: no later poll can store it, so the job ends with the reason,
-                        # and the pages already written go, since no state will ever name them.
-                        self._drop_pages(job, number - 1)
-                        self._tell(job, self.jobs.unstored(job, f"result page {number} of {len(cut)} exceeds the store's limits"))
+                        # and the pages already written go, since no state will ever name them. The job keeps their
+                        # count first, so a refused delete or a restart leaves them to the next poll, never forever.
+                        self._tell(job, self.jobs.unstored(job, f"result page {number} of {len(cut)} exceeds the store's limits",
+                                                           orphans=number - 1))
+                        if number > 1:
+                            self._clean(job["job"], number - 1)
                         return
                     self.log(f"batch {job['job']}: results not stored, trying again next poll: {type(failure).__name__}")
                     return

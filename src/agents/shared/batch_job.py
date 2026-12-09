@@ -146,10 +146,15 @@ class Jobs:
         """The result pages are gone: one atomic field edit, so a concurrent ack or edit is not lost."""
         self.kv.json(name, {"op": "set", "key": "pages", "value": 0}, {"op": "set", "key": "expired", "value": True})
 
-    def unstored(self, job, why):
-        """The finished results cannot be stored at all (too large): the job ends failed, naming why."""
+    def unstored(self, job, why, orphans=0):
+        """The finished results cannot be stored at all (too large): the job ends failed, naming why. `orphans` counts
+        the pages already written that no state names: kept on the job until a poll has removed them."""
         self.log(f"batch {job['job']}: results not stored: {reason(why)}")
-        return self._bump(job, state=FAILED, error=reason(why))
+        return self._bump(job, state=FAILED, error=reason(why), **({"orphan_pages": orphans} if orphans else {}))
+
+    def cleaned(self, name):
+        """The orphaned result pages are gone: one atomic field edit."""
+        self.kv.json(name, {"op": "set", "key": "orphan_pages", "value": 0})
 
     def interrupted(self, job, why):
         """The provider batch can no longer be found (404 or 410): the job ends without results."""

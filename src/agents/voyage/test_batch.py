@@ -131,7 +131,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 class KV:
     def __init__(self):
-        self.values, self.refusals, self.refusal, self.skip = {}, 0, 507, 0
+        self.values, self.refusals, self.refusal, self.skip, self.delete_refusals = {}, 0, 507, 0, 0
 
     def set(self, key, value, *, kind='string'):
         if '.page-' in key and self.refusals and self.skip:
@@ -142,6 +142,9 @@ class KV:
         self.values[key] = copy.deepcopy(value)
 
     def delete(self, key, *, kind='string'):
+        if '.page-' in key and self.delete_refusals:
+            self.delete_refusals -= 1
+            raise Refusal(503, 'store unavailable')
         if key not in self.values:
             raise Refusal(404, 'absent')
         del self.values[key]
@@ -653,6 +656,21 @@ class Batch(unittest.TestCase):
         self.assertEqual(final['state'], 'failed')
         self.assertTrue(final['error'].startswith('result page 2 of '), final['error'])
         self.assertEqual([k for k in self.store.kv.values if '.page-' in k], [], 'no page is left that no state names')
+
+    def test_a_refused_delete_of_an_unnamed_page_is_retried_by_the_next_poll(self):
+        import batch_runner
+        job = json.loads(self.start(['a', 'b', 'c']))['job']
+        self.store.kv.refusals, self.store.kv.refusal, self.store.kv.skip = 1, 413, 1
+        self.store.kv.delete_refusals = 1
+        with patch.object(batch_runner, 'PAGE_BYTES', 120):
+            self.poll()
+        self.assertEqual(self.updates()[-1]['state'], 'failed')
+        self.assertEqual(len([k for k in self.store.kv.values if '.page-' in k]), 1, 'the refused delete left page 1')
+        self.assertEqual(self.store.kv.values[job]['orphan_pages'], 1)
+        self.poll()
+        self.assertEqual([k for k in self.store.kv.values if '.page-' in k], [], 'the next poll removed it')
+        self.assertEqual(self.store.kv.values[job]['orphan_pages'], 0)
+        self.assertNotIn('orphan_pages', json.loads(self.call('batch-get ' + json.dumps({'job': job}))))
 
     def test_a_page_is_cut_at_its_exact_stored_size(self):
         import batch_runner
