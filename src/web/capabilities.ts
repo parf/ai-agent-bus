@@ -55,12 +55,15 @@ export async function perform<T = any>(ctx: Ctx, id: string, o: CallOptions = {}
   return ctx.bus<T>(method, path, { ...o, body });
 }
 
+/** The runner's reads: status, a host file and an agent's logs. */
+const READS = new Set(["runner.status", "runner.read", "agent.logs"]);
+
 /** The runner call for a verb capability, `<verb> <args>`, once admitted.
- *  Reads such as status and read are admitted without a danger check. */
+ *  Reads are admitted without a danger check. */
 export function verbCall(ctx: Ctx, id: string, args = ""): string {
   const c = capability(id);
   if (!c.verb) throw new Error(`capability ${id} is not a runner verb`);
-  if (id !== "runner.status" && id !== "runner.read") admit(ctx, c);
+  if (!READS.has(id)) admit(ctx, c);
   else if (!offered(c, "web")) throw new Error(`capability ${id} is not offered by the Web Face`);
   return args ? `${c.verb} ${args}` : c.verb;
 }

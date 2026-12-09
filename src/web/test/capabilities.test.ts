@@ -209,9 +209,9 @@ test("a change sends only the fields its allow list and marks name, a written bo
   expect(() => withMarks(capability("record.unsubscribe"), { channel: "news@test", off: false })).toThrow(MarkRefused);
 });
 
-test("the host's files reach the person's browser and never an AI", () => {
-  const hostFiles = capabilities.filter(c => c.verb === "read" || c.verb === "write");
-  expect(hostFiles.map(c => c.id).sort()).toEqual(["runner.read", "runner.write"]);
+test("the host's files and an agent's logs reach the person's browser and never an AI", () => {
+  const hostFiles = capabilities.filter(c => c.verb === "read" || c.verb === "write" || c.verb === "logs");
+  expect(hostFiles.map(c => c.id).sort()).toEqual(["agent.logs", "runner.read", "runner.write"]);
   for (const c of hostFiles) {
     expect(aiOffered(c), `${c.id} is offered to an AI`).toBe(false);
     expect(offered(c, "web"), `${c.id} is not the Web Face's`).toBe(true);

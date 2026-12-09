@@ -56,7 +56,8 @@
     {"id": "instance.create", "verb": "create"},
     {"id": "instance.delete", "verb": "delete", "destructive": true},
     {"id": "runner.read", "verb": "read", "faces": ["web"], "reason": "the host's files and their secrets reach only the person's own browser, never an AI's transcript"},
-    {"id": "runner.write", "verb": "write", "faces": ["web"], "reason": "the host's files and their secrets reach only the person's own browser, never an AI's transcript"}
+    {"id": "runner.write", "verb": "write", "faces": ["web"], "reason": "the host's files and their secrets reach only the person's own browser, never an AI's transcript"},
+    {"id": "agent.logs", "verb": "logs", "faces": ["web"], "reason": "an agent's stderr reaches only the person's own browser, never an AI's transcript"}
   ],
   "not_exposed": [
     {"reason": "derived or observed by the daemon, or written only by its own capability (configure, secret); a registration does not set them",
@@ -117,8 +118,6 @@
      "verbs": ["remove"]},
     {"reason": "the runner's encrypted backup to its owner's keys, taken on the host",
      "verbs": ["backup"]},
-    {"reason": "an agent's recent stderr: the Web Face's agent page will show it (RW15)",
-     "verbs": ["logs"]},
     {"reason": "a runner's self-description, which every agent answers: the MCP face's ask tools",
      "verbs": ["help", "help-config", "help-secret", "image", "mcp"]},
     {"reason": "Ask AI's own session protocol, under its own authorization",

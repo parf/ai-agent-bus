@@ -418,6 +418,26 @@ async function readFile(ctx: Ctx, runner: string, file: string): Promise<FileRea
   return { problem: file.endsWith("/env") && !/^error: read is for the runner's Owner and Maintainers/.test(r.body) ? "The runner could not read this env file. Check its syntax on the host." : `The runner answered: ${r.body.slice(0, 500)}` };
 }
 
+type Logs = { text: string } | { empty: string } | { problem: string };
+
+/** An agent's recent stderr, as the runner kept it, secrets masked
+ *  (docs/runner/operations.md#one-agents-recent-stderr-over-the-bus). */
+async function readLogs(ctx: Ctx, runner: string, key: string): Promise<Logs> {
+  let r: CallResult;
+  try { r = await ctx.call(runner, verbCall(ctx, "agent.logs", key), waits.file); }
+  catch (e) {
+    if (e instanceof Refusal) return { problem: `The bus refused the call: ${e.detail}` };
+    if (e instanceof Unreachable) return { problem: "The daemon did not answer the call." };
+    throw e;
+  }
+  if (r.kind !== "answer") return { problem: r.kind === "timeout" ? `No answer within ${waits.file / 1000} s.` : "No answer came back." };
+  if (r.body.startsWith("no log: ")) return { empty: "Nothing written on stderr since the runner started." };
+  // A runner from before the logs call names the calls it answers instead.
+  if (/^error: \S+ answers .* not "logs /.test(r.body)) return { problem: "Logs are unavailable: this runner does not offer them. Update and restart it." };
+  if (r.body.startsWith("error: ")) return { problem: `The runner answered: ${r.body.slice(0, 500)}` };
+  return { text: r.body };
+}
+
 /** Which of an agent's settings wins, and when a change reaches it. The order
  *  is docs/runner/configuration.md's (§ technical details), which the test
  *  reads; this only names the files for this agent. */
@@ -452,7 +472,7 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   const author = key ? [`agent.d/${dir}/agent.json`, `agent.d/${dir}/env.dist`] : [];
   const host = !key ? ["runner/agents.json"]
     : [`runner/${dir}/env`, `runner/${dir}/agent.json`, ...(instance ? [`runner/${key}/env`, `runner/${key}/agent.json`] : [])];
-  const read = await Promise.all([...author, ...host].map(f => readFile(ctx, rec.name, f)));
+  const [read, logs] = await Promise.all([Promise.all([...author, ...host].map(f => readFile(ctx, rec.name, f))), key ? readLogs(ctx, rec.name, key) : undefined]);
   // The runner's own refusal of a visitor who may see it but not manage it:
   // the page says that once and offers nothing it would refuse.
   const denied = read.some(r => "problem" in r && /^The runner answered: error: \w+ is for the runner's Owner and Maintainers/.test(r.problem));
@@ -526,6 +546,12 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
           </dl> : null}
         </>}
     </Card>}
+    {logs ? <Card title="Recent stderr" icon="scroll-text" id="logs">
+      <p class="muted small">The last 200 lines or 64 KiB, whichever is smaller, as the runner journaled them since it started; secret values are masked.</p>
+      {"text" in logs ? <pre class="file-view" data-logs>{logs.text}</pre>
+        : "empty" in logs ? <Muted>{logs.empty}</Muted>
+        : <p class="warn" data-logs-problem>{logs.problem}</p>}
+    </Card> : null}
     {key ? <Card title="The author's files" icon="file">
       {author.map(f => { const r = of(f); const gone = !("problem" in r) && !r.exists;
         return <div class="runner-file" data-file={f}>

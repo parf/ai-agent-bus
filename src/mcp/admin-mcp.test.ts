@@ -491,9 +491,9 @@ test("a token is issued into the answer, and a Secret goes in but never comes ba
   expect(JSON.stringify(set)).not.toContain(value);
 });
 
-test("the host's files are never a tool", async () => {
+test("the host's files and an agent's logs are never a tool", async () => {
   const names = ((await result(await rpc("tools/list", {}, { token: "alice-token" }))).tools as { name: string }[]).map(t => t.name);
-  for (const name of ["runner_read", "runner_write"]) expect(names).not.toContain(name);
+  for (const name of ["runner_read", "runner_write", "agent_logs"]) expect(names).not.toContain(name);
 });
 
 test("each change both faces offer reaches the same operation with the same body, or both refuse it", async () => {

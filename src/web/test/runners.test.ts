@@ -53,6 +53,7 @@ async function fakeRunner(name: string, token: string, delay = 0) {
       : refuseStop && verb === "stop" ? "error: fixture refuses stop"
       : delay ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [{ name: "#late@test", key: "late", enabled: true, state: "idle" }] })
       : verb === "read" ? JSON.stringify(file in files ? { file, exists: true, content: files[file], ...(file.endsWith("/env") ? {sha256:createHash("sha256").update(files[file]!).digest("hex"), size:files[file]!.length, names:["NAME","BUS"]} : {}) } : { file, exists: false, content: "" })
+      : verb === "logs" ? (file === "hello" ? "started <b>bold</b>\nAPI_KEY=***\n" : `no log: ${file} has written nothing to stderr since the runner started`)
       : verb === "write" && String(e.body).includes("bad") ? `error: ${file}: line 1: not KEY=value`
       : e.body === "status" || e.body === "reload" || ["start", "stop", "restart", "enable", "disable", "write", "create", "delete"].includes(verb)
       ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [
@@ -689,6 +690,24 @@ test("RW17 after an action an unsettled agent is rechecked until it settles", as
     expect(await (await req(`/runner-agent-state?name=${encodeURIComponent(A)}&key=hidden-agent`, s)).text()).toBe("");
   } finally { responseAgents = undefined; }
   expect((await req(`/runner-agent-state?name=${encodeURIComponent(A)}&key=a%20b`, s)).status).toBe(400);
+});
+
+// RW15: the agent page shows the runner's recent stderr for that agent, escaped
+// as text, says when there is none, and shows nothing to a visitor it refuses.
+test("RW15 an agent's page shows its recent stderr, or says there is none", async () => {
+  const before = askedOf("logs hello");
+  const t = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=hello`, await signIn(owner))).text();
+  expect(askedOf("logs hello")).toBe(before + 1);
+  expect(t).toContain('<pre class="file-view" data-logs>started &lt;b&gt;bold&lt;/b&gt;\nAPI_KEY=***\n</pre>');
+  const none = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=plain`, await signIn(owner))).text();
+  expect(none).toContain("Nothing written on stderr since the runner started.");
+  expect(none).not.toContain("data-logs>");
+  const host = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, await signIn(owner))).text();
+  expect(host).not.toContain('id="logs"'); // the host's settings have no agent
+  const visitor = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=hello`, await signIn(bob))).text();
+  expect(visitor).toContain("data-denied");
+  expect(visitor).not.toContain("started &lt;b&gt;");
+  expect(visitor).not.toContain('id="logs"');
 });
 
 test("a control is the runner's answer; an unknown verb is never sent", async () => {
