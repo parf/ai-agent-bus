@@ -6,6 +6,7 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 
 | Decision topic | Substance | Earlier rows |
 |---|---|---|
+| RW15 runner logs: a managing `logs <agent>` runner call answers the agent's last 200 lines or 64 KiB of stderr, whichever is smaller, masked by the runner's existing secret filter; the Web Face shows it on the agent page | [task](TODO.md#runner-web-additions) | Owner, 2026-12-09, through #ab-dir |
 | Runner hardening (M.14) and Q276–Q280 move from R1.1 to R1.2, keeping their IDs | [Runner hardening proposal](runner-hardening.md#runner-hardening-proposal), [task](TODO.md#runner-hardening), [questions](runner-hardening.md#questions) | Owner, in chat to #ab-ceo, 2026-11-06 ~10:45: "Runner hardening => postpone to R.1.2" ([quoted](QUESTIONS.md#runner-hardening)) |
 | Discord (B.27a) moves from R1.1 to R1.2; its code stays on main and releases leave it out | [Discord plan](discord.md#discord-agent-b27a), [task](TODO.md#discord) | Owner, 2026-11-05: "discord => 1.2" |
 | Google Chat needs a corporate Google Workspace account; a personal account cannot host it, and the Cloud project, app and service account are created in that organisation when it exists (Q247, Q248) | [Google Chat plan](google-chat.md#proposed-methods-for-approval) | Owner, 2026-11-06: "we need corp acct. cant use personal"; Q248: "see q247" |
