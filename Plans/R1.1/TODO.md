@@ -61,6 +61,7 @@ Postponed to post-1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-dec
   - ✅ Slice 1, prompts in `#ai`: [done](DONE.md#batch-ai-operations).
   - ✅ Slice 2, embeddings in `#voyage`: [done](DONE.md#batch-ai-operations).
   - ☐ Slice 3, bulk RAG upsert: records stored, head last, once their vectors are in (#ab-dir, 2026-12-09: a separate task). Left too: splitting a job over one provider batch; one call of at most 1 MiB always fits one batch today.
+    - Acceptance: `bulk_upsert` takes records as a JSONL bigfile (owner, 2026-12-09), skips a record whose head changed since accept (#ab-dir), keeps a record's prior version when a vector is missing, and resumes after a restart without storing a record twice. Left for a second landing: progress messages to the caller, pruning finished bulk jobs.
   - Mutants: matching by position fails the order check. Dropping the owner check fails the second-user check. Resubmitting on restart or on expiry fails the submit count.
 
 ## Post-1.1 RAG bigfile authority

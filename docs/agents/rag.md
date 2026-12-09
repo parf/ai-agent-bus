@@ -221,6 +221,22 @@ An inline `upsert` uses the same batched storage when its text needs more than e
 - **Delete:** deleting an id that has no head sweeps chunks a failed attempt left, then answers `not_found`.
 - Records stored before large files keep answering unchanged; no reindex is needed.
 
+## Bulk upsert
+
+Many small records at the `#voyage` batch price: put them in one JSONL bigfile, one record object per line, then send `bulk_upsert` naming the namespace, table and file. [agent.json](../../src/agents/rag/agent.json) owns the fields.
+
+| Step | What RAG does |
+|---|---|
+| Accept | Reads the file, checks every line as `upsert` checks a record, and notes each record's current head. Then one [`#voyage` batch job](voyage.md#batch-jobs) embeds every chunk, and the answer names the bulk job at once. A bad line refuses the whole file before the paid batch |
+| Wait | Between messages, every minute, RAG asks `#voyage` for the batch's state and reads its result pages when it ends |
+| Store | Each record in file order, as `upsert` stores it with its vectors supplied: Jev labels it and its head is written last |
+
+- **Outcome per record:** `stored`; `skipped: changed since accepted` when its head changed after the call; or `not stored: …`, and its prior version stays, when a vector is missing.
+- **A failed batch** stores nothing; `bulk_get` names why.
+- **Progress:** `bulk_get` with the job name answers the state and each stored record's outcome, to the caller who started it only.
+- **Limits:** one record of at most eight chunks a line (a longer one uses `upsert`); one job's records within 448 KiB; `#voyage`'s batch caps apply. `#rag` must be on `#voyage`'s allowed list.
+- **Restart:** a stop between records resumes at the next record. A record stored just before the stop is reported `skipped: changed since accepted`.
+
 ## Namespace state and removal
 
 - A new namespace binds immutably to the configured model and dimensions before any paid work. A failed first insertion can leave a known empty namespace. Binding drift refuses before payment.
