@@ -902,10 +902,15 @@ test("an agent's settings say which file wins, in the documented order, and when
     if (!instance) expect(envLi).not.toContain("hello/work");
     expect(html).toContain("Each later one wins.");
     expect(html).toContain("runner/configuration.md#technical-details");
-    expect(html).toMatch(/data-applies>A script run per message reads a change on its next message; a kept process takes it at Reload/);
+    expect(html).toMatch(/data-applies>A Save here applies at once: a script run per message uses it on its next message; a kept process is restarted when its environment or launch changed, and otherwise told by SIGHUP\. A hand edit on the host, or a change of the record’s Secret, waits for Reload or Restart\./);
   }
-  // An agent that serves itself is always a kept process.
-  expect(await page("secretive")).toContain("data-applies>It serves itself: it takes a change at Reload, which restarts it when its settings changed, or at Restart.");
+  // An agent that serves itself gets only the host's env layers: no env.dist,
+  // no bus Secret in its environment (serve.go environmentWithSecrets).
+  const own = await page("secretive");
+  const ownEnv = inOrder(own, "data-env-order", order("Env layers").filter(l => l.startsWith("`runner/<agent>/env")).map(l => `<code>${l.slice(1, -1).replace("<agent>", "secretive")}</code>`));
+  expect(ownEnv).not.toContain("env.dist");
+  expect(ownEnv).not.toContain("Secret");
+  expect(own).toContain("data-applies>A Save here applies at once: the agent is restarted when its environment or launch changed, and otherwise told by SIGHUP. A hand edit on the host waits for Reload or Restart.");
   // The host's own settings have no layers: one reload applies them.
   const host = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, s)).text();
   expect(host).not.toContain("data-precedence");

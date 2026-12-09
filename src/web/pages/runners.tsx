@@ -389,7 +389,10 @@ async function readFile(ctx: Ctx, runner: string, file: string): Promise<FileRea
  *  reads; this only names the files for this agent. */
 function precedence(dir: string, key: string, instance: string, serves?: string) {
   const arrow = <span aria-label="then"> → </span>;
-  const env = [<code>env.dist</code>, <>the record’s Secret</>, <code>{`runner/${dir}/env`}</code>, ...(instance ? [<code>{`runner/${key}/env`}</code>] : [])];
+  // An agent that serves itself gets neither env.dist nor its bus Secret in
+  // its environment: it reads its Secret as its record's.
+  const itself = serves === "itself";
+  const env = [...(itself ? [] : [<code>env.dist</code>, <>the record’s Secret</>]), <code>{`runner/${dir}/env`}</code>, ...(instance ? [<code>{`runner/${key}/env`}</code>] : [])];
   const options = [<>the author’s <code>agent.json</code></>, <code>{`runner/${dir}/agent.json`}</code>, ...(instance ? [<code>{`runner/${key}/agent.json`}</code>] : [])];
   const join = (xs: Child[]) => xs.flatMap((x, i) => i ? [arrow, x] : [x]);
   return <div class="muted small" data-precedence>
@@ -398,9 +401,9 @@ function precedence(dir: string, key: string, instance: string, serves?: string)
       <li data-env-order>Environment: {join(env)}</li>
       <li data-option-order>Options: {join(options)}</li>
     </ul>
-    <p data-applies>{serves === "itself"
-      ? "It serves itself: it takes a change at Reload, which restarts it when its settings changed, or at Restart."
-      : "A script run per message reads a change on its next message; a kept process takes it at Reload, which restarts it when its settings changed, or at Restart."}{" "}
+    <p data-applies>{itself
+      ? "A Save here applies at once: the agent is restarted when its environment or launch changed, and otherwise told by SIGHUP. A hand edit on the host waits for Reload or Restart."
+      : "A Save here applies at once: a script run per message uses it on its next message; a kept process is restarted when its environment or launch changed, and otherwise told by SIGHUP. A hand edit on the host, or a change of the record’s Secret, waits for Reload or Restart."}{" "}
       <DocumentationLink label="Order and precedence" target="runner/configuration.md#technical-details" /></p>
   </div>;
 }
