@@ -546,6 +546,14 @@ test("a mounted runner name is never taken for the person's runner", async () =>
   expect(sent.map(row => row.to)).toEqual([RUNNER]);
 });
 
+// SN1: a person's runner registered bare is this node's, and is theirs.
+test("a bare-named user runner is the person's runner", async () => {
+  records = records.filter(r => r.name !== RUNNER);
+  records.push({ name: "#runner/alice-user", owner: "alice", kind: "agent" }, { name: "#runner/alice-user2", owner: "alice", kind: "agent" });
+  expect((await request("/ask-ai", ALICE, { action: "open" })).status).toBe(200);
+  expect(sent.map(row => row.to)).toEqual(["#runner/alice-user"]);
+});
+
 test("Ask AI refuses plaintext on a non-loopback Web Face bind", async () => {
   for (const hostname of ["0.0.0.0", "::", "192.0.2.8", "127.0.0.1.example.test"]) {
     handle = makeHandler({ daemon: join(dir, "bus.sock"), listen: { hostname, port: 6780 }, dev: false });

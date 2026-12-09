@@ -16,9 +16,9 @@ import { number, relative, stamp } from "../format.ts";
 import { PAGE_SIZE } from "../pagination.ts";
 import { recordTags } from "../tags.ts";
 
-/** A runner is the host runner's bare `#runner@<realm>` or `#runner/<instance>@<realm>` (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
+/** A runner is the host runner's `#runner` or `#runner/<instance>`, bare or with its realm (Plans/R1.0-Release/DECISIONS.md#recorded-decisions, RD84); a tag never makes one. */
 export { isRunner } from "../agent-call.ts";
-import { isRunner } from "../agent-call.ts";
+import { isRunner, runnerRealm } from "../agent-call.ts";
 
 /** How long each call waits for the runner, in ms; tests shorten them. */
 export const waits = { status: 10_000, chooser: 3_000, reload: 30_000, control: 30_000, file: 10_000 };
@@ -275,7 +275,7 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
         <Facts rows={[
           ["Answer", <Pill tone="ok" dot>answering</Pill>],
           ["Version", <>{answer.version ? <code>{answer.version}</code> : <Muted>—</Muted>}{skew ? <> <span data-skew><Pill tone="warn">{skew < 0 ? `older than this node's ${id!.version}: restart the runner to update it` : `newer than this node's ${id!.version}`}</Pill></span></> : null}</>],
-          ["Host", <code>{rec.name.slice(rec.name.indexOf("@") + 1)}</code>],
+          ["Host", runnerRealm(rec.name) || st.realm ? <code>{runnerRealm(rec.name) || st.realm}</code> : <Muted>this node</Muted>],
           ["Visible agents", visibleAgents.length === 0 ? <Muted>none</Muted> : <span data-counts>{[...counts.map(([s, n]) => `${number(n)} ${s}`), ...(other ? [`${number(other)} other`] : [])].join(" · ")}</span>],
           ...(processObservations.length ? [["Observed processes", <span data-runner-processes>{number(processTotals.running)} of {number(processTotals.max)}</span>] as [string, Child]] : []),
           ...(queueObservations.length ? [["Observed queued work", <span data-runner-queued>{number(queuedTotal)}</span>] as [string, Child]] : []),
@@ -470,7 +470,8 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   // The sample files of every option (docs/runner/configuration.md).
   const base = (f: string) => f.slice(f.lastIndexOf("/") + 1);
   const sample: Record<string, string> = { "agents.json": "agents.json.dist", "agent.json": "agent.json.dist" };
-  const agentName = row?.name ?? `#${key}@${rec.name.slice(rec.name.indexOf("@") + 1)}`;
+  // A bare runner's agents are bare too (SN1).
+  const agentName = row?.name ?? (runnerRealm(rec.name) ? `#${key}@${runnerRealm(rec.name)}` : `#${key}`);
   const record = all.find(r => r.name === agentName);
   // The danger zone: closed, its summary naming what it holds; opened, its
   // buttons run on to the right of it, each saying on hover what it does.

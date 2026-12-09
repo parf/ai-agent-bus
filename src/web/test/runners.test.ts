@@ -893,8 +893,8 @@ test("a package the runner is installing is counted as installing, not as other"
 });
 
 test("the host runner's bare #runner is a runner; a look-alike name or another kind is not", () => {
-  for (const name of ["#runner@test", "#runner/alpha@test", "#runner/parf-user@parf.us"]) expect(isRunner({ name, kind: "agent" })).toBe(true);
-  for (const name of ["#runner", "#runners@test", "#runner-x@test", "#hello/runner@test", "#runner@a@test", "#runner/a/b@test", "runner@test"]) expect(isRunner({ name, kind: "agent" })).toBe(false);
+  for (const name of ["#runner@test", "#runner/alpha@test", "#runner/parf-user@parf.us", "#runner", "#runner/alpha", "#runner/parf-user"]) expect(isRunner({ name, kind: "agent" })).toBe(true);
+  for (const name of ["#runners", "#runner/", "#runners@test", "#runner-x@test", "#hello/runner@test", "#runner@a@test", "#runner/a/b@test", "runner@test"]) expect(isRunner({ name, kind: "agent" })).toBe(false);
   expect(isRunner({ name: "#runner@test", kind: "queue" })).toBe(false);
 });
 
@@ -943,4 +943,22 @@ test("an agent's settings say which file wins, in the documented order, and when
   const host = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, s)).text();
   expect(host).not.toContain("data-precedence");
   expect(host).toContain("Reload the runner to apply changes.");
+});
+
+// SN1: a runner registered bare is this node's: listed, opened, its Host the
+// node's realm, and an agent with no status row named bare, never "#key@#runner".
+test("SN1 a bare-named runner is listed and opened, its host and agents this node's", async () => {
+  const E = "#runner/eps";
+  await api("/register", { name: E, kind: "agent", descr: "bare runner" });
+  void fakeRunner(E, (await api("/token", { name: E })).token);
+  const s = await signIn(owner);
+  expect(await (await req("/runners", s)).text()).toContain(`<code>${E}</code>`);
+  const page = await (await req(`/runner?name=${encodeURIComponent(E)}`, s)).text();
+  // The node's realm from the visitor's status, never the runner's own name.
+  const realm = (await api("/status", undefined, owner, "GET")).realm;
+  expect(page.match(/<dt>Host<\/dt><dd>([^]*?)<\/dd>/)?.[1]).toBe(realm ? `<code>${realm}</code>` : '<span class="muted">this node</span>');
+  expect(page).not.toContain("<code>#runner/eps</code></dd>");
+  const settings = await (await req(`/runner-settings?name=${encodeURIComponent(E)}&key=nobody`, s)).text();
+  expect(settings).toContain('<code class="name">#nobody</code>');
+  expect(settings).not.toContain("#nobody@");
 });

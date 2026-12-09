@@ -170,11 +170,11 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     const { you } = await ctx.status(discover);
     if (!loginName(you)) return { state: "disabled", message: ineligibleLogin(you) };
     // Match the owner and user-runner name as setup does when it keeps an existing
-    // record across a change to the bus realm.
-    const prefix = `#runner/${you}-user@`;
+    // record across a change to the bus realm; a bare name is this node's (SN1).
+    const bare = `#runner/${you}-user`, prefix = `${bare}@`;
     const candidates = (await ctx.ls(discover)).filter(r =>
-      r.kind === "agent" && r.owner === you && r.name.startsWith(prefix) &&
-      /^[a-z0-9][a-z0-9._-]*$/.test(r.name.slice(prefix.length)));
+      r.kind === "agent" && r.owner === you && (r.name === bare || r.name.startsWith(prefix) &&
+      /^[a-z0-9][a-z0-9._-]*$/.test(r.name.slice(prefix.length))));
     if (candidates.length > 1) return failure(duplicateRunners);
     const runner = candidates[0];
     if (!runner) return { state: "disabled", message: noRunner };
