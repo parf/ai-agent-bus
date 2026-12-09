@@ -80,7 +80,7 @@ unsupported format; ask help
 ```sh
 case "${AGENT_BUS_ASK:-}" in
   "") ;;
-  help) echo "time [now|iso|epoch] - the current UTC time, now in the configured format; history - the last five reports"; exit 0 ;;
+  help) printf '%s\n' 'Asks: status'; echo "time [now|iso|epoch] - the current UTC time, now in the configured format; history - the last five reports"; exit 0 ;;
   status)
     echo "reports: $(cat "$AGENT_BUS_WORK/reports" 2>/dev/null || echo 0); format: $(printf '%s' "${AGENT_BUS_CONFIG:-}" | sed -n 's/.*"format":"\([a-z]*\)".*/\1/p' | grep . || echo iso)"
     exit 0 ;;
