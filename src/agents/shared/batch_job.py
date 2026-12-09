@@ -95,11 +95,9 @@ class Jobs:
         return self._bump(job, state=UNKNOWN, error=reason(why))
 
     def ack(self, name):
-        """The caller has the job's first state: updates may follow it now. Changes no seq."""
-        job = self.load(name)
-        if job is not None and not job.get("acked"):
-            job["acked"] = True
-            self._save(job)
+        """The caller has the job's first state: updates may follow it now. One atomic field edit, never a rewrite:
+        a poller holding the job's lease may have saved a later state (done, with its result) in the meantime."""
+        self.kv.json(name, {"op": "set", "key": "acked", "value": True})
 
     def load(self, name):
         if not isinstance(name, str) or not name.startswith(PREFIX):

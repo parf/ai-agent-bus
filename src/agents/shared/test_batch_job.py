@@ -18,10 +18,19 @@ class FakeKV:
     def get(self, key, *, kind="string"):
         if key not in self.values:
             raise KeyError(key)
-        return copy.deepcopy(self.values[key])
+        value = copy.deepcopy(self.values[key])
+        meanwhile, self.meanwhile = getattr(self, "meanwhile", None), None
+        if meanwhile:
+            meanwhile()  # another process writes right after this read
+        return value
 
     def list(self):
         return {"json": [{"name": name} for name in self.values]}
+
+    def json(self, key, *operations):
+        for operation in operations:
+            assert operation["op"] == "set"
+            self.values.setdefault(key, {})[operation["key"]] = copy.deepcopy(operation["value"])
 
 
 def jobs():
@@ -112,6 +121,20 @@ class Lifecycle(unittest.TestCase):
         store.submitted(job, "b", "in_progress")
         self.assertEqual(store.interrupted(job, "410 Gone")["state"], INTERRUPTED)
         self.assertEqual(store.load(job["job"])["state"], INTERRUPTED)
+
+    def test_a_late_ack_changes_only_acked(self):
+        store, _ = jobs()
+        job = store.create("#a@n", {}, "m", 1)
+        stale = Jobs(store.kv, lambda _: None)  # the answering process, slow to ack
+        store.submitted(job, "b", "in_progress")
+        # A poller holding the lease finishes the job while the ack is under way (right after any read it makes).
+        store.kv.meanwhile = lambda: store.finish(job, "completed", [{"id": "item-0", "answer": "x"}], result_file="r.json")
+        stale.ack(job["job"])
+        if store.kv.meanwhile:
+            store.kv.meanwhile()
+            store.kv.meanwhile = None
+        saved = store.load(job["job"])
+        self.assertEqual((saved["state"], saved["seq"], saved.get("result")), (DONE, 2, "r.json"), "the later state survives the ack")
 
 
 if __name__ == "__main__":

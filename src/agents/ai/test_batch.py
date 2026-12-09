@@ -96,6 +96,13 @@ class KV:
     def list(self):
         return {'json': [{'name': name} for name in self.values]}
 
+    def json(self, key, *operations):
+        """The daemon's atomic JSON edit, as far as set goes."""
+        for operation in operations:
+            assert operation['op'] == 'set'
+            self.values.setdefault(key, {})[operation['key']] = copy.deepcopy(operation['value'])
+        return [{'op': o['op'], 'key': o['key'], 'changed': True} for o in operations]
+
 
 class Lease:
     def __init__(self, locks, name):
@@ -454,6 +461,17 @@ class Batch(unittest.TestCase):
         self.poll()
         self.assertEqual(self.updates()[-1]['state'], 'done', 'never stranded')
 
+
+    def test_a_late_ack_leaves_a_job_finished_meanwhile_intact(self):
+        job = json.loads(self.start(['a'], replied=False))['job']
+        self.store.kv.values[job]['created'] -= 121
+        self.poll()  # past the lease time: another process polls it to done
+        finished = copy.deepcopy(self.store.kv.values[job])
+        self.assertEqual((finished['state'], finished['seq']), ('done', 2))
+        proxy.AFTER_REPLY.pop(0)()  # the answering process acks only now
+        latest = json.loads(self.call('batch-get ' + json.dumps({'job': job})))
+        self.assertEqual((latest['state'], latest['seq'], latest['result']), ('done', 2, job + '.json'))
+        self.assertEqual({**finished, 'acked': True}, self.store.kv.values[job])
 
 
 if __name__ == '__main__':
