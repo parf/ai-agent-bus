@@ -477,25 +477,116 @@ test('MCP big tools transfer files, require output_path and preserve unavailable
  for(const [name,args] of [['ab_bigfile_put',{record:'r',name:'n',input_path:input}],['ab_bigfile_get',{record:'r',name:'n',output_path:output}],['ab_bigfile_ls',{record:'r'}],['ab_bigfile_rm',{record:'r',name:'n'}]] as const){const refusal=await call(name,args);expect(refusal.isError).toBe(true);expect(refusal.text).toContain('503');expect(refusal.text).toContain('disk path blocked');}
 });
 
-test('MCP big tools roundtrip local files through the real daemon without returning content',async()=>{
- const scratch=await mkdtemp(resolve(import.meta.dir,'../../tmp/mcp-real-big-'));
- let client:Client|undefined,daemon:ReturnType<typeof Bun.spawn<"pipe","pipe","pipe">>|undefined;
- try{
-  const fixture=process.env.AB_CLIENT_FIXTURE??join(scratch,'client-fixture');
-  if(!process.env.AB_CLIENT_FIXTURE){
-   const build=spawnSync('go',['build','-o',fixture,'./clients/fixture'],{cwd:resolve(import.meta.dir,'..'),encoding:'utf8',timeout:20000});
-   expect(build.status,build.stderr||String(build.error??'fixture build failed')).toBe(0);
+function buildRealTestProgram(out: string, target: string) {
+  const build = spawnSync("go", ["build", "-o", out, target], {
+    cwd: resolve(import.meta.dir, ".."), encoding: "utf8", timeout: 20_000,
+  });
+  expect(build.status, build.stderr || String(build.error ?? "fixture build failed")).toBe(0);
+}
+
+async function realFace(scratch: string) {
+  const fixture = process.env.AB_CLIENT_FIXTURE ?? join(scratch, "client-fixture");
+  if (!process.env.AB_CLIENT_FIXTURE) buildRealTestProgram(fixture, "./clients/fixture");
+  const daemon = Bun.spawn([fixture], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  cleanup.push(async () => {
+    daemon.stdin.end();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([daemon.exited, new Promise<void>(resolve => {
+      timer = setTimeout(() => { daemon.kill(); resolve(); }, 3000);
+    })]).finally(() => clearTimeout(timer));
+    await daemon.exited;
+  });
+  const reader = daemon.stdout.getReader();
+  const ready = async () => {
+    let line = "";
+    while (!line.includes("\n")) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error("real fixture closed before readiness");
+      line += new TextDecoder().decode(chunk.value);
+    }
+    return JSON.parse(line.split("\n")[0]!) as { addr: string; tokens: Record<string, string> };
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const info = await Promise.race([ready(), new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("real fixture readiness timed out")), 3000);
+  })]).finally(() => clearTimeout(timer));
+  reader.releaseLock();
+  const name = "#helper@fixture";
+  const env = { PATH: process.env.PATH ?? "", AGENT_BUS_NAME: name, AGENT_BUS_ADDR: info.addr, AGENT_BUS_TOKEN: info.tokens[name]! };
+  const client = new Client({ name: "real-face-test", version: "1" });
+  cleanup.push(() => client.close());
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [join(import.meta.dir, "server.ts")], stderr: "pipe",
+    env: { ...env, AGENT_BUS_BIGFILE_DIR: scratch },
+  }));
+  return { client, info, env };
+}
+
+test("forwarded sends report final inbox readers under the original address in CLI and MCP", async () => {
+  const scratch = await mkdtemp(resolve(import.meta.dir, "../../tmp/mcp-forward-readers-"));
+  cleanup.push(() => rm(scratch, { recursive: true, force: true }));
+  const cli = process.env.SMOKE_BIN ? join(process.env.SMOKE_BIN, "agent-bus") : join(scratch, "agent-bus");
+  if (!process.env.SMOKE_BIN) buildRealTestProgram(cli, "./cmd/agent-bus");
+  const { client, info, env } = await realFace(scratch);
+  const address = "jobs@fixture", destination = "#worker@fixture";
+  const owner = info.tokens["owner@fixture"]!;
+  const request = async (path: string, body?: object) => {
+    const res = await fetch(info.addr + path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Agent-Bus-Token": owner, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(2000),
+    });
+    const text = await res.text();
+    expect(res.ok, path + ": " + text).toBe(true);
+    return JSON.parse(text);
+  };
+  await request("/manage", { name: destination, allow: [address] });
+  await request("/manage", { name: address, subs: [destination] });
+  const lookup = (name: string) => request("/lookup?" + new URLSearchParams({ name }));
+  const abort = new AbortController();
+  const read = fetch(info.addr + "/consume?" + new URLSearchParams({ inbox: address, topic: "other", wait: "20s" }), {
+    headers: { "X-Agent-Bus-Token": owner }, signal: abort.signal,
+  }).catch(() => undefined);
+  try {
+    let source = await lookup(address);
+    const deadline = performance.now() + 2000;
+    while (source.readers !== 1 && performance.now() < deadline) {
+      await Bun.sleep(10);
+      source = await lookup(address);
+    }
+    expect(source.readers).toBe(1);
+    expect((await lookup(destination)).readers).toBe(0);
+
+    const warning = `no read is waiting on ${address} now`;
+    const send = spawnSync(cli, ["send", address, "CLI message"], {
+      env: { ...env, XDG_CACHE_HOME: scratch, TMPDIR: scratch }, encoding: "utf8", timeout: 3000,
+    });
+    expect(send.status, send.stderr || String(send.error ?? "CLI send failed")).toBe(0);
+    expect(JSON.parse(send.stdout)).toMatchObject({ to: address, readers: 0 });
+    expect(send.stderr.trim()).toBe(warning);
+    expect(send.stdout + send.stderr).not.toContain(destination);
+
+    const result = await client.callTool({ name: "ab_send", arguments: { to: address, text: "MCP message" } });
+    expect(result.isError ?? false).toBe(false);
+    expect(result.structuredContent).toEqual({ readers: 0 });
+    expect(JSON.stringify(result.content)).toContain(warning);
+    expect(JSON.stringify(result)).not.toContain(destination);
+    expect((await lookup(address)).readers).toBe(1);
+    expect((await lookup(destination)).queued).toBe(2);
+  } finally {
+    abort.abort();
+    await read;
   }
-  daemon=Bun.spawn([fixture],{stdin:'pipe',stdout:'pipe',stderr:'pipe'});
-  const reader=daemon.stdout.getReader();let text='';
-  const ready=(async()=>{while(!text.includes('\n')){const chunk=await reader.read();if(chunk.done)throw new Error('real fixture closed before readiness');text+=new TextDecoder().decode(chunk.value);}return JSON.parse(text.split('\n')[0]!);})();
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  const info=await Promise.race([ready,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('real fixture readiness timed out')),3000);})]).finally(()=>clearTimeout(timer));
+}, 60_000);
+
+test('MCP big tools roundtrip local files through the real daemon without returning content',async()=>{
+  const scratch=await mkdtemp(resolve(import.meta.dir,'../../tmp/mcp-real-big-'));
+  cleanup.push(() => rm(scratch, { recursive: true, force: true }));
+  const {client}=await realFace(scratch);
   const name='#helper@fixture';
-  const transport=new StdioClientTransport({command:process.execPath,args:[join(import.meta.dir,'server.ts')],stderr:'pipe',env:{PATH:process.env.PATH??'',AGENT_BUS_NAME:name,AGENT_BUS_ADDR:info.addr,AGENT_BUS_TOKEN:info.tokens[name],AGENT_BUS_BIGFILE_DIR:scratch}});
-  client=new Client({name:'big-real-test',version:'1'});await client.connect(transport);
   const call=async(tool:string,args:Record<string,unknown>)=>{
-   const reply:any=await client!.callTool({name:tool,arguments:args});
+   const reply:any=await client.callTool({name:tool,arguments:args});
    expect(reply.isError??false).toBe(false);return JSON.parse(reply.content[0].text);
   };
   const input=join(scratch,'input'),output=join(scratch,'output'),bytes=Buffer.alloc(1048577,255);
@@ -506,12 +597,6 @@ test('MCP big tools roundtrip local files through the real daemon without return
   expect(down.sha256).toBe(sha256);expect(down.size).toBe(bytes.length);expect(await readFile(output)).toEqual(bytes);
   expect((await call('ab_bigfile_ls',{record:name})).keys.map((key:any)=>key.name)).toEqual(['raw']);
   expect((await call('ab_bigfile_rm',{record:name,name:'raw'})).deleted).toBe(true);
- }finally{
-  await client?.close();daemon?.stdin.end();
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  if(daemon)await Promise.race([daemon.exited,new Promise<never>((_,reject)=>{timer=setTimeout(()=>{daemon!.kill();reject(new Error('real fixture did not stop'));},3000);})]).finally(()=>clearTimeout(timer));
-  await rm(scratch,{recursive:true,force:true});
- }
 },30000);
 
 test('MCP large file puts preserve early refusal status and cause',async()=>{

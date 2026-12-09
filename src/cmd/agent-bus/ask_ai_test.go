@@ -33,6 +33,7 @@ func TestAskAICLIOpensTheUserRunnerSession(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 						t.Fatal(err)
 					}
+					body = `{"message_id":"m1"}`
 				case "/consume":
 					action := askai.Open
 					if calls > 0 {

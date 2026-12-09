@@ -54,9 +54,9 @@ unfiltered together. No separate counters or breakdown by filter type.
 - A positive count does not promise that a particular message matches, or that any work has finished.
 - Count waiting requests, not processes, sessions or completed reads.
 
-The [send result](04-messaging.md#verbs) takes a separate snapshot of this
-count as the daemon accepts a send to a local inbox. Zero reads waiting
-still permits the send.
+The [send result](04-messaging.md#verbs) takes a separate snapshot as the
+daemon accepts the send. For a forwarded name, it counts the reads waiting
+in the final inbox, where the message was delivered.
 
 See the [full-inbox reading rule](04-messaging.md#one-reader-per-inbox) for how waiting readers share work.
 

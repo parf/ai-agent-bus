@@ -70,7 +70,8 @@ Resources have no inbox.
 - Accepting something undeliverable and reporting the truth later is the failure mode this rules out: what comes back from `send` is the whole delivery story, and whether anyone *acted* is the receiver's own `ack` or reply, never the transport's ([receipts](#receipts)).
 
 - The [send result](09-daemon-api.md#send-and-consume) includes the [reader count](05-discovery.md#readers) for a local inbox before that send can wake a reader.
-- At zero, the CLI and MCP say “no read is waiting on `<name>` now”. The send succeeds and the work stays queued.
+- When a name forwards the message, the count is for the inbox where the message was delivered.
+- At zero, the CLI and MCP say “no read is waiting on `<name>` now”, using the address the sender sent to. The send succeeds and the work stays queued.
 - Mounted names and fan-out publications carry no reader count.
 
 `consume` defaults to your own queue; see [inbox selection](#inbox-selection-and-filters). Delivery does not report who
