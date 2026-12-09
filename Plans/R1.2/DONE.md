@@ -26,3 +26,7 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 ## Nobody is reading
 
 - ✅ [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them) landed 2026-12-09 (`23d3759a4`), read by W2A and W1C. Sends report the final inbox’s reader count, and CLI and MCP calls end their wait after a sustained gap while the request remains queued.
+
+## MCP agents
+
+- ✅ [K.46 MCP agents](mcp-agents.md#mcp-agents) landed 2026-12-09 (`3dfd0c89`), read by W2A and W1C. Slack lists the tools each caller may use, and the runner maintains the `mcp` tag at startup and reload.
