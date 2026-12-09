@@ -4211,8 +4211,8 @@ samples() {
   ok_exit "a named runner's install is planned" $rc
   has "with an account of its own" "$out" 'would create the system account agent-bus-runner-ops '
   has "a private directory the account alone reads" "$out" "would make /var/lib/agent-bus/runner-ops agent-bus-runner-ops's own, 0700"
-  has "its own agent on the bus, the person's" "$out" "would create #runner/ops@$(hostname), rplain's agent, allowing @owner"
-  has "its token where only the runner reads it" "$out" "would write /var/lib/agent-bus/runner-ops/runner.env with #runner/ops@$(hostname)'s token"
+  has "its own agent on the bus, the person's" "$out" "would create #runner/ops, rplain's agent, allowing @owner"
+  has "its token where only the runner reads it" "$out" "would write /var/lib/agent-bus/runner-ops/runner.env with #runner/ops's token"
   has "and its start" "$out" 'would enable and start agent-bus-runner@ops.service'
   out=$(AGENT_BUS_ADDR=$S "$D/agent-bus-setup" --runner install --name ops --for nobodyhere --dry-run 2>&1); rc=$?
   bad_exit "a runner for a name that is no bus User is refused" $rc
