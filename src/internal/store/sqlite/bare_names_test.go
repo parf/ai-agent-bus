@@ -380,3 +380,40 @@ func TestBareNamesKeepsUnmovedBytesAndReportsFreeText(t *testing.T) {
 		t.Errorf("mentions: %s", got)
 	}
 }
+
+// An owner, a maintainer or a group member matches its exact spelling, so a
+// stale bare reference grants nothing today; moving the record to that bare
+// name would grant it. Such a reference refuses the run as taken; a plain
+// allow entry pairs either way and does not.
+func TestBareNamesRefusesAStaleBareReferenceThatWouldGrant(t *testing.T) {
+	for field, rec := range map[string]*protocol.Record{
+		"maintainers": {Name: "#vault@parf.us", ID: 80, Owner: "parf", Kind: protocol.KindAgent, Maintainers: []string{"#voyage"}},
+		"owner":       {Name: "#vault@parf.us", ID: 80, Owner: "#voyage", Kind: protocol.KindAgent},
+		"members":     {Name: "@vault", ID: 80, Owner: "parf", Kind: protocol.KindGroup, Allow: []string{"#voyage"}},
+	} {
+		s := bareFixture(t)
+		if err := s.Commit(ports.Change{Records: map[string]*protocol.Record{rec.Name: rec}}); err != nil {
+			t.Fatal(err)
+		}
+		before := dump(t, s)
+		rep, err := s.BareNames(BarePlan{Daemon: "#bus", Only: tomorrow})
+		want := "#voyage@parf.us and #voyage in record " + rec.Name + " " + field
+		if err == nil || len(rep.Collisions) != 1 || rep.Collisions[0] != want {
+			t.Fatalf("%s: %v %v", field, rep.Collisions, err)
+		}
+		after := dump(t, s)
+		for k, v := range before {
+			if after[k] != v {
+				t.Errorf("%s: a refused run changed %s", field, k)
+			}
+		}
+	}
+	s := bareFixture(t)
+	plain := &protocol.Record{Name: "#vault@parf.us", ID: 80, Owner: "parf", Kind: protocol.KindAgent, Allow: []string{"#voyage(write)"}}
+	if err := s.Commit(ports.Change{Records: map[string]*protocol.Record{plain.Name: plain}}); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := s.BareNames(BarePlan{Daemon: "#bus", Only: tomorrow, DryRun: true}); err != nil {
+		t.Fatalf("a plain allow entry refused the run: %v %v", rep.Collisions, err)
+	}
+}

@@ -191,6 +191,34 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 			}
 		}
 	}
+	// An owner, a maintainer or a group member is matched by its exact
+	// spelling: a stale bare reference grants nothing today, and would grant
+	// the moved record what it never had. Such a reference is taken too.
+	targets := map[string]string{}
+	for from, bare := range rep.Moves {
+		targets[bare] = from
+	}
+	for _, x := range records {
+		var r protocol.Record
+		if err := json.Unmarshal([]byte(x.body), &r); err != nil {
+			return rep, fmt.Errorf("record %s: %w", x.name, err)
+		}
+		refs := map[string][]string{"owner": {r.Owner}, "maintainers": r.Maintainers}
+		if r.Kind == protocol.KindGroup {
+			refs["members"] = r.Allow
+		}
+		for _, field := range []string{"owner", "maintainers", "members"} {
+			for _, raw := range refs[field] {
+				actor := raw
+				if a, _, err := protocol.ParseACLTerm(raw); err == nil {
+					actor = a
+				}
+				if from, ok := targets[actor]; ok {
+					rep.Collisions = append(rep.Collisions, fmt.Sprintf("%s and %s in record %s %s", from, actor, x.name, field))
+				}
+			}
+		}
+	}
 	if len(rep.Collisions) != 0 {
 		return rep, fmt.Errorf("%d bare names are already taken; nothing was changed", len(rep.Collisions))
 	}
