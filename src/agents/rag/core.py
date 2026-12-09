@@ -93,10 +93,9 @@ class Core:
         if legacy['count']:raise NamedRefusal('legacy_data','namespace-free rows require owner re-feed into a fresh collection')
         if method=='bulk_get':return self.bulk.get(request['job'],(envelope or {}).get('from'))
         if method=='namespaces':return self.namespaces(request)
-        # A delete wins over a bulk job accepted before it: the job is told first (bulk.py forget).
-        if method=='delete':self.bulk.forget(request['namespace'],request.get('tableName'),request.get('id'))
         if method=='drop_namespace':
-            self.bulk.forget(request['namespace'])
+            # A drop wins over a bulk job accepted before it: the job is told first (bulk.py forget).
+            self.bulk.forget({'namespace':request['namespace']})
             return self.drop_namespace(request)
         repo=self.catalogue.bind(request['namespace'],self.cache,request.get('tableName'))
         try:
@@ -116,7 +115,10 @@ class Core:
             if method=='complete':return self.complete(request,repo)
             if method=='classify':return self.classify(request,repo)
             if method=='keyword_index':return self.keyword_index(envelope,repo)
-            if method=='delete':return self.delete(request,repo)
+            if method=='delete':
+                # A delete wins over a bulk job accepted before it: the job is told first (bulk.py forget).
+                self.bulk.forget(request,repo)
+                return self.delete(request,repo)
             raise RagError('unknown method')
         finally:
             if method in ('upsert','bulk_upsert','delete','keyword_index'):self.index_state.pop(repo.name,None)

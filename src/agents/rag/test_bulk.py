@@ -154,20 +154,26 @@ class Bulk(unittest.TestCase):
         self.assertEqual([t for t,_ in self.store.paid if t in ('batch','voyage','ai')],[],'nothing was paid for')
 
     def test_a_delete_after_accept_wins_even_when_the_record_did_not_exist_at_accept(self):
-        state=self.bulk(self.record('tea'),self.record('coffee'),self.record('milk'))
+        state=self.bulk(self.record('tea'),self.record('coffee'))
         self.call(method='upsert',**self.record('tea','Tea written meanwhile.'))
         self.call(method='delete',id='tea')
         self.assertNotIn('tea',self.heads())
-        self.call(method='delete',all=True,key1='x')
-        self.store.state='done';self.app.bulk.tick()
-        outcomes=self.job(state['job'])['outcomes']
-        self.assertEqual(outcomes,{'tea':DELETED,'coffee':DELETED,'milk':DELETED},'a filtered delete marks every record it may remove')
-        self.assertEqual(self.heads(),{},'nothing deleted came back')
-        state=self.bulk(self.record('tea'),self.record('coffee'))
         with self.assertRaises(NamedRefusal):self.call(method='delete',id='coffee')   # absent now, and still meant
         self.store.state='done';self.app.bulk.tick()
-        self.assertEqual(self.job(state['job'])['outcomes'],{'tea':'stored','coffee':DELETED})
-        self.assertEqual(set(self.heads()),{'tea'})
+        self.assertEqual(self.job(state['job'])['outcomes'],{'tea':DELETED,'coffee':DELETED})
+        self.assertEqual(self.heads(),{},'nothing deleted came back')
+
+    def test_a_filtered_delete_marks_only_the_records_it_removes(self):
+        keep,remove={**self.record('keep'),'key1':'keep'},{**self.record('gone'),'key1':'remove'}
+        written={**self.record('moved','Written meanwhile.'),'key1':'remove'}
+        state=self.bulk(keep,remove,{**self.record('moved'),'key1':'keep'})
+        self.call(method='upsert',**written)
+        self.call(method='delete',all=True,key1='remove')
+        self.store.state='done';self.app.bulk.tick()
+        self.assertEqual(self.job(state['job'])['outcomes'],
+                         {'keep':'stored','gone':DELETED,'moved':DELETED},
+                         'its filter as the job holds it, and a live head it removed, and nothing else')
+        self.assertEqual(set(self.heads()),{'keep'})
 
     def test_every_kv_value_a_job_writes_is_an_object_the_daemon_accepts(self):
         try:

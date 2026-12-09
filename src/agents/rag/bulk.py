@@ -109,14 +109,28 @@ class Bulk:
     def pending(self):
         return list((self.kv.get(JOBS_KEY) or {}).get('jobs') or [])
 
-    def forget(self,namespace,table=None,id=None):
-        """A delete is about to run: every record it may remove that an unfinished job holds is marked, first and
-        durably, so the job never brings it back. A head that is simply absent at both ends cannot tell this."""
+    def forget(self,v,repo=None):
+        """A delete v is about to run: every pending record it removes is marked, first and durably, so the job never
+        brings it back (a head absent at both ends cannot tell this). Marked: a record the delete's own filter matches
+        as the job holds it, and one whose live head the delete removes, keys as stored now. With repo None
+        (drop_namespace) every pending record of the namespace."""
+        def matches(fields):
+            if 'id' in v:return fields.get('id')==v['id']
+            return all(fields.get(k)==v[k] for k in ('key1','key2') if k in v)
         for name in self.pending():
             job=self.kv.get(job_key(name))
-            if job is None or job['state']!=RUNNING or job['namespace']!=namespace or table is not None and job['tableName']!=table:continue
+            if job is None or job['state']!=RUNNING or job['namespace']!=v['namespace']:continue
+            if repo is not None and 'tableName' in v and job['tableName']!=v['tableName']:continue
             gone=set(job.get('deleted') or [])
-            hit={e['record']['id'] for e in job['records'][job['next']:] if id is None or e['record']['id']==id}-gone
+            hit=set()
+            for entry in job['records'][job['next']:]:
+                record=entry['record']
+                if record['id'] in gone:continue
+                if repo is None or matches(record):
+                    hit.add(record['id']);continue
+                point=repo.qdrant('GET','/points/'+repo.point_id(record))   # None when absent, as delete reads it
+                payload=(point or {}).get('payload') or {}
+                if payload.get('_rag_kind')=='head' and matches(payload):hit.add(record['id'])
             if hit:
                 job['deleted']=sorted(gone|hit);self.save(job)
 
