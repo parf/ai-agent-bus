@@ -172,7 +172,7 @@ Keep secrets in Secret and settings in Configuration ([configuration](../03-reco
 
 - **Use the bus Secret** for a credential several hosts or people must share.
 - **Use the runner's host files** for one used only by this runner.
-- **The runner merges both** into the agent's environment at start; **the runner's own secrets take over** a bus Secret key of the same name.
+- **The runner merges both** into the agent's environment at start; **the runner's own secrets take over** a bus Secret key of the same name. An agent that serves itself gets only the host files there, and reads its bus Secret as its record's ([order and precedence](configuration.md#technical-details)).
 
 Secrets are injected into the process before it starts, never as a path the code could open:
 

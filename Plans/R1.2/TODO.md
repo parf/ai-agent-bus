@@ -170,7 +170,7 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 - ✅ RW12 Show effective sandbox/resource limits and warnings when protection is
   - Details: disabled, without implying settings the running version does not enforce.
 
-- ⏳ RW13 Explain configuration precedence and whether changes need reload or a
+- ✅ RW13 Explain configuration precedence and whether changes need reload or a
   - Details: process restart; provide a deliberate restart action when supported.
 
 - ⏳ RW15 Offer bounded, permission-checked logs and diagnostics when available,
