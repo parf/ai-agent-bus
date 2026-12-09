@@ -156,6 +156,10 @@ class Batches:
                 # The submit may have reached the provider: recorded as unknown, never sent again.
                 self._tell(job, self.jobs.unknown(job, type(error).__name__))
                 return json.dumps({"job": job["job"]})
+            if isinstance(result, str) and status >= 500:
+                # A server error does not prove the batch was not taken: unknown, never sent again.
+                self._tell(job, self.jobs.unknown(job, result.removeprefix("error: ")))
+                return json.dumps({"job": job["job"]})
             if isinstance(result, str):
                 self._tell(job, self.jobs.not_submitted(job, result.removeprefix("error: ")))
                 return result
@@ -187,6 +191,9 @@ class Batches:
             name = entry.get("name")
             if not isinstance(name, str) or not re.fullmatch(JOB_NAME, name):
                 continue
+            listed = self.jobs.load(name)
+            if listed is None or listed["state"] not in ("submitting", RUNNING):
+                continue  # final: nothing to poll, so no lock either
             lease = self._lock(name)
             if lease is None:
                 continue

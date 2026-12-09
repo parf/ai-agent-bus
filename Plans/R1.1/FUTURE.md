@@ -65,3 +65,7 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
 - **What:** per-owner batch results: serve them through `batch-get` only, with no bigfile every allowed caller can read.
 - **Deferred:** BAT1 (#ab-dir, 2026-12-09): the result bigfile is readable within `#ai`'s allowed list, as pictures are ([RD249](DECISIONS.md#recorded-decisions): ACL plus caps).
 - **To start it:** the owner asks for batch results private to their caller.
+
+## Pruning finished batch jobs
+
+- **What:** delete a finished batch job from `#ai`'s KV once the provider's 30-day retention has passed; today each final job stays, and every poll lists it.

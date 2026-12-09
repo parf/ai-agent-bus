@@ -76,6 +76,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
         server.submits.append(body)
         if server.refuse:
             return self.answer(400, {'error': {'message': 'model has no batch variant'}})
+        if server.broken:
+            return self.answer(502, {'error': {'message': 'upstream error'}})
         name = f'batch_{len(server.submits)}'
         server.batches[name] = body['requests']
         self.answer(202, {'id': name, 'object': 'batch', 'status': 'validating', 'results': None})
@@ -141,7 +143,7 @@ class Batch(unittest.TestCase):
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
         self.server.submits, self.server.batches, self.server.gets, self.server.script = [], {}, [], []
-        self.server.refuse = self.server.gone = self.server.failing = False
+        self.server.refuse = self.server.gone = self.server.failing = self.server.broken = False
         create_connection = socket.create_connection
 
         def local_only(address, *args, **kwargs):
@@ -330,6 +332,32 @@ class Batch(unittest.TestCase):
         self.poll()
         self.assertEqual(len(self.updates()), 1)
         self.assertIn(f'batch {job}: lock not taken, polling it later: Refusal 403', self.log.getvalue())
+
+    def test_a_submit_answered_with_a_server_error_is_unknown_and_never_resent(self):
+        self.server.broken = True
+        answer = self.start(['a'])
+        self.assertEqual(self.updates()[-1]['state'], 'unknown', 'a 5xx does not prove nothing was taken or billed')
+        job = json.loads(answer)['job']
+        self.server.broken = False
+        self.poll()
+        self.assertEqual(json.loads(self.call('batch-get ' + json.dumps({'job': job})))['state'], 'unknown')
+        self.assertEqual(len(self.server.submits), 1)
+
+    def test_a_final_job_is_not_locked_on_a_poll(self):
+        self.start(['a'])
+        self.poll()
+        taken = []
+        acquire = self.store.locks.try_acquire
+        self.store.locks.try_acquire = lambda name, *, ttl: taken.append(name) or acquire(name, ttl=ttl)
+        self.poll()
+        self.assertEqual(taken, [])
+
+    def test_a_provider_call_ends_before_the_job_lease(self):
+        import inspect
+        import batch
+        import provider_http
+        ceiling = inspect.signature(provider_http.arm_deadline).parameters['ceiling'].default
+        self.assertLess(ceiling, batch.LOCK_TTL, 'a poll or submit must end while its job is still locked')
 
 
 if __name__ == '__main__':

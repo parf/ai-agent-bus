@@ -176,7 +176,7 @@ agent-bus manage '#ai@node.example' --remove-allow '*'
 | `batch of N items is over batch_max_items M` or `batch estimate … is over batch_max_usd` | Split the items into smaller jobs; nothing was sent |
 | `400 …` from `batch` | The model has no batch variant; pick one that has |
 | `no batch job … of yours` | Check the job name; only the caller who started a job can read it |
-| A job ends `unknown` | `#ai` restarted while sending it, so the batch may run and bill; it is not sent again |
+| A job ends `unknown` | `#ai` restarted while sending it, or the provider answered the submit with a server error, so the batch may run and bill; it is not sent again |
 | A job ends `interrupted` | The provider no longer has the batch; start a new job |
 | `cannot store images (<status>: ...)` | The bigfile store refused or is unavailable; see the daemon's bigfile status |
 
