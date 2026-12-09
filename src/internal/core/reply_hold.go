@@ -30,6 +30,7 @@ type hold struct {
 	until                  time.Time
 	timer                  *time.Timer
 	requestID, destination string
+	selfAsk                bool
 	sentAt                 time.Time
 }
 
@@ -38,9 +39,19 @@ type hold struct {
 // A reply_to naming anyone else reserves nothing, since the sender is then not
 // the one reading the answer. Caller holds b.mu.
 func (b *Bus) reserve(e protocol.Envelope, destination string) {
-	if e.ReplyTo == nil || e.ReplyTo.Name != e.From || e.To == e.From ||
-		e.Topic == "" || e.Tag == "" || e.Deadline.IsZero() ||
-		e.ReplyTo.Topic != e.Topic || e.ReplyTo.Tag != e.Tag {
+	if e.ReplyTo == nil || e.ReplyTo.Name != e.From ||
+		e.Topic == "" || e.Tag == "" || e.Deadline.IsZero() {
+		return
+	}
+	self := e.To == e.From
+	if self {
+		// A self-ask's reply uses a separate route in the same inbox. The
+		// unfiltered reader keeps getting the request and its other work.
+		if e.Ask == "" || e.ReplyTo.Topic == "" || e.ReplyTo.Tag == "" ||
+			e.ReplyTo.Topic == e.Topic || e.ReplyTo.Tag == e.Tag {
+			return
+		}
+	} else if e.ReplyTo.Topic != e.Topic || e.ReplyTo.Tag != e.Tag {
 		return
 	}
 	// Only a name with a queue here keeps reservations.
@@ -72,8 +83,8 @@ func (b *Bus) reserve(e protocol.Envelope, destination string) {
 		name = rec.Subs[0]
 		from = append(from, name)
 	}
-	h := &hold{from: from, topic: e.Topic, tag: e.Tag, until: until,
-		requestID: e.ID, destination: destination, sentAt: e.At}
+	h := &hold{from: from, topic: e.ReplyTo.Topic, tag: e.ReplyTo.Tag, until: until,
+		requestID: e.ID, destination: destination, sentAt: e.At, selfAsk: self}
 	h.timer = time.AfterFunc(until.Sub(now), func() { b.release(e.From, h) })
 	in.holds = append(in.holds, h)
 }
@@ -107,7 +118,8 @@ func liveHolds(hs []*hold, now time.Time) []*hold {
 // filtered reader: from a name the request was sent or forwarded to, on its
 // topic and tag.
 func (h *hold) holds(e protocol.Envelope, now time.Time) bool {
-	return now.Before(h.until) && h.sender(e.From) && e.Topic == h.topic && e.Tag == h.tag
+	return now.Before(h.until) && h.sender(e.From) && e.Topic == h.topic && e.Tag == h.tag &&
+		(!h.selfAsk || e.Re == h.requestID)
 }
 
 func (in *inbox) held(e protocol.Envelope, now time.Time) bool {
