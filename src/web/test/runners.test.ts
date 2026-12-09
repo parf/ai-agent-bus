@@ -53,7 +53,7 @@ async function fakeRunner(name: string, token: string, delay = 0) {
       : refuseStop && verb === "stop" ? "error: fixture refuses stop"
       : delay ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [{ name: "#late@test", key: "late", enabled: true, state: "idle" }] })
       : verb === "read" ? JSON.stringify(file in files ? { file, exists: true, content: files[file], ...(file.endsWith("/env") ? {sha256:createHash("sha256").update(files[file]!).digest("hex"), size:files[file]!.length, names:["NAME","BUS"]} : {}) } : { file, exists: false, content: "" })
-      : verb === "logs" ? (file === "secretive" ? `error: logs is for the runner's Owner and Maintainers`
+      : verb === "logs" ? (file === "secretive" ? `error: unavailable: ${file} fetches its own Secret, so its stderr can't be masked`
         : JSON.stringify({ agent: file, stderr: file === "hello" ? "started <b>bold</b>\nAPI_KEY=***\n" : file === "looks" ? "error: written by the agent\n" : "" }))
       : verb === "write" && String(e.body).includes("bad") ? `error: ${file}: line 1: not KEY=value`
       : e.body === "status" || e.body === "reload" || ["start", "stop", "restart", "enable", "disable", "write", "create", "delete"].includes(verb)
@@ -707,7 +707,7 @@ test("RW15 an agent's page shows its recent stderr, or says there is none", asyn
   const looks = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=looks`, await signIn(owner))).text();
   expect(looks).toContain('<pre class="file-view" data-logs>error: written by the agent\n</pre>');
   const itself = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=secretive`, await signIn(owner))).text();
-  expect(itself).toContain("The runner answered: error: logs is for the runner&#39;s Owner and Maintainers");
+  expect(itself).toContain("The runner answered: error: unavailable: secretive fetches its own Secret, so its stderr can&#39;t be masked");
   expect(itself).not.toContain("data-logs>");
   const host = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, await signIn(owner))).text();
   expect(host).not.toContain('id="logs"'); // the host's settings have no agent

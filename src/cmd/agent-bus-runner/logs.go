@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -93,9 +94,27 @@ func (r *runner) answerLogs(e protocol.Envelope, body string) {
 		r.answer(e, "error: "+err.Error())
 		return
 	}
+	// The runner never reads a self-serving agent's bus Secret, so it cannot
+	// mask a value the agent fetched itself: its stderr is never handed out.
+	if r.servesItself(key) {
+		r.answer(e, fmt.Sprintf("error: unavailable: %s fetches its own Secret, so its stderr can't be masked", args[1]))
+		return
+	}
 	out, _ := json.Marshal(struct {
 		Agent  string `json:"agent"`
 		Stderr string `json:"stderr"`
 	}{key, r.logOf(key).text()})
 	r.answer(e, string(out))
+}
+
+// servesItself is whether the installed agent key fetches its own Secret.
+func (r *runner) servesItself(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, in := range r.installed {
+		if in.Key == key {
+			return in.Agent.Serves == "itself"
+		}
+	}
+	return false
 }

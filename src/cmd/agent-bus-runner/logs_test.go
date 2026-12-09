@@ -50,6 +50,17 @@ func TestLogsAnswerTheMaskedStderr(t *testing.T) {
 	}
 }
 
+// A self-serving agent fetches its own Secret, which the runner never reads
+// and so cannot mask: its stderr is refused, never answered.
+func TestLogsRefuseASelfServingAgent(t *testing.T) {
+	r, b, _ := configurationFixture(t, "itself", "printf old")
+	io.WriteString(r.logOf("fixture"), "token sekret-from-the-bus\n")
+	r.handle(protocol.Envelope{From: "owner@h", Body: "logs fixture", Roles: []string{"owner"}})
+	if got := configurationReply(t, b).Body; got != "error: unavailable: fixture fetches its own Secret, so its stderr can't be masked" {
+		t.Fatalf("a self-serving agent's logs answered %q", got)
+	}
+}
+
 // Stderr that reads like a refusal is still content: the answer's shape says which.
 func TestLogsContentThatLooksLikeAnErrorIsContent(t *testing.T) {
 	r, b, _ := configurationFixture(t, "", "printf old")
