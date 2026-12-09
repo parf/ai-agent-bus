@@ -184,7 +184,7 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 - ✅ RW17 Recheck status after an action and show the resulting agent state; refresh
   - Details: without changing a separate agent editor or overwriting a newer action result. [Landed](DONE.md#runner-web-additions).
 
-- ☐ T-120 Show a sandboxed agent's open-files limit beside its memory and processes
+- ✅ T-120 Show a sandboxed agent's open-files limit beside its memory and processes. [Landed](DONE.md#runner-web-additions).
   - Details: the runner's `status` reports the `prlimit` open-files value it applies, in its `limits` with the others; promoted from FUTURE (owner OK, 2026-12-09). No behaviour change.
   - Acceptance: a sandboxed agent's status `limits` carries `files`, the value the runner applies, and the runner page shows it beside memory and processes; with the sandbox off there are no limits. A mutant that drops the field fails the runner test, and one that drops it from the page fails the web test.
 

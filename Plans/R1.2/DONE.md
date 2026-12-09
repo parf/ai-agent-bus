@@ -43,6 +43,8 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 
 - ✅ [RW12 Runner sandbox and limits](runner-web.md#useful-additions) landed 2026-12-09 (`6aa711f0`), read by W1B. The runner page shows a sandboxed agent's memory and process limits as text, its disk limit apart as soft (checked at start and after each run), and a warning when the sandbox is off.
 
+- ✅ T-120 Runner open-files limit landed 2026-12-09 (`dd69e8f4`…`b26e395b`), read by W2C, W1C and W2B. A sandboxed agent's runner status reports `limits.files`, the open-files value it applies with `prlimit`, and the runner page shows it beside memory and processes, only when reported.
+
 - ✅ [RW13 Runner settings precedence](runner-web.md#useful-additions) landed 2026-12-09 (`09f92aba`), read by W1B. An agent's settings page lists its env and option layers in the runner's documented order (host layers only for an agent that serves itself) and says when a change applies: a Save at once, a hand edit or a Secret change at Reload or Restart.
 
 - ✅ [RW15 Runner logs](runner-web.md#useful-additions) landed 2026-12-09 (`ac01aba7` to `6d812aea`), read by W2C and W1C. The runner's `logs` call answers an agent's last 200 lines or 64 KiB of masked stderr as JSON, to the agent's Owner and Maintainers; its Manage page shows it. An agent that serves itself is refused, since the runner never read its Secret, and its stderr stays in the journal ([J227](../issues/done/2026-12/2026-12-09.md#self-serving-agent-stderr-in-events)).
