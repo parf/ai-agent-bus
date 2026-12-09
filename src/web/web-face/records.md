@@ -278,7 +278,7 @@ Hidden: `action=create`, `kind={agent|service|queue|pubsub|resource}`,
 
 | `name` | Control | Kinds | Required | Prefill | Placeholder / values | Meaning |
 |---|---|---|---|---|---|---|
-| `name` | `<input id=create-name>` | all | yes | `#@<configured realm>` for agents, `@<configured realm>` for the other kinds; empty if no realm is available | `#name@realm` (agent, hint `An agent's name starts with #.`), else `name@realm` | Complete the name before `@`; change or remove the suggested realm for an explicit identity. A fresh form reads the current status realm; refused forms retain their submitted name, including an empty one. POST never expands or rewrites names. The saved identity is unchangeable. |
+| `name` | `<input id=create-name>` | all | yes | `#` for agents, empty for the other kinds; never a realm | `#name` (agent, hint `An agent's name starts with #.`), else `name` | A bare name is the norm on this node; `@realm` only for a name in another realm. Refused forms retain their submitted name, including an empty one. POST never expands or rewrites names. The saved identity is unchangeable. |
 | `descr` | input | all | no | empty | `What this {Noun} is for` | `Shown first in the registry.` |
 | `addr` | input | service | yes | empty | `host:port, a path, or a URL` | where a caller reaches it |
 | `protocol` | input | service | yes | empty | `https, postgresql, smtp` | a hint; the daemon checks nothing |

@@ -277,8 +277,8 @@ function RecordFields({ kind, st, mode, rec, errId, metadata = {} }: { metadata?
     : personal ? `While Personal: the Owner, the Owner’s own agents, @owner${kind === "agent" ? " or @agent" : ""}, one per line.` : "One identity, group, @owner, or * per line.";
   return <div class="form-grid">
     {mode === "create"
-      ? <TextField name="name" label="Name" st={st} errId={errId} required placeholder={kind === "agent" ? "#name@realm" : "name@realm"} id="create-name"
-          help={{ label: "About the name", tip: "The routing identity callers use. Complete the name before @; you can change or remove the suggested realm. It cannot be changed afterwards." }}
+      ? <TextField name="name" label="Name" st={st} errId={errId} required placeholder={kind === "agent" ? "#name" : "name"} id="create-name"
+          help={{ label: "About the name", tip: "The routing identity callers use. A bare name is the norm on this node; add @realm only for a name in another realm. It cannot be changed afterwards." }}
           hint={kind === "agent" ? "An agent's name starts with #." : undefined} />
       : <input type="hidden" name="name" value={rec!.name} />}
     <TextField name="descr" label="Description" st={st} errId={errId} value={v("descr", rec?.descr ?? "")} placeholder={`What this ${n} is for`} hint="Shown first in the registry." wide={mode !== "create"} />
@@ -349,9 +349,10 @@ function RecordFields({ kind, st, mode, rec, errId, metadata = {} }: { metadata?
 
 async function registerPage(ctx: Ctx, kind: Kind, st: FormState = { values: {} }, status = 200): Promise<Response> {
   const s = await ctx.status();
-  // Suggest only on a fresh form. Submitted names (including an empty one)
-  // remain explicit identities, never expanded or rewritten on POST.
-  if (st.values.name == null && s.realm) st = { ...st, values: { ...st.values, name: `${kind === "agent" ? "#" : ""}@${s.realm}` } };
+  // A fresh agent form starts with its "#"; no form suggests a realm, since a
+  // local name is bare (SN1). Submitted names (including an empty one) remain
+  // explicit identities, never expanded or rewritten on POST.
+  if (st.values.name == null && kind === "agent") st = { ...st, values: { ...st.values, name: "#" } };
   const k = KINDS[kind];
   // Arriving from a Personal list: the form starts Personal, and Back returns there.
   const fromPersonal = ctx.q("tag") === "personal" || normalizeTags(st.values.tags ?? "").includes("personal");
