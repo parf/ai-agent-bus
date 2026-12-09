@@ -218,3 +218,21 @@ test("LOGW1 a role on one instance shows only that instance", async () => {
   const none = await page("?inst=%23eventlog%2C%23eventlog%2Fx", stranger);
   expect(inst(none)).toEqual([]); expect(none).not.toContain("jobs"); expect(none).not.toContain("deploys");
 });
+
+test("LOGW1 an unselected instance sends only list, and its tag shows its live counts", async () => {
+  calls.length = 0;
+  const html = await page();
+  // The main instance is read in full; #eventlog/x answers one list and no read.
+  expect(calls.filter(c => c.to === X).map(c => c.method)).toEqual(["list"]);
+  expect(calls.filter(c => c.to === E).map(c => c.method).sort()).toEqual(["list", "read", "read"]);
+  expect(instTab(html, "#eventlog/x")).toBe("5");
+  // Its count follows the level and log filters from list's totals.
+  expect(instTab(await page("?level=alert"), "#eventlog/x")).toBe("2");
+  // A search cannot narrow totals: the unselected tag is left uncounted.
+  expect(await page("?q=alert")).toMatch(/>#eventlog\/x<\/a>/);
+  // Selecting x reads it in full.
+  calls.length = 0;
+  await page("?inst=%23eventlog%2Fx");
+  expect(calls.filter(c => c.to === X).map(c => c.method).sort()).toEqual(["list", "read", "read"]);
+  expect(calls.filter(c => c.to === E).map(c => c.method)).toEqual(["list"]);
+});

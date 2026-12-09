@@ -440,8 +440,8 @@ Refresh; jump links; record detail per name; `#message-` anchors; `/user?name=â€
 
 | Part | Behaviour |
 |---|---|
-| Reads | The visitor's lookup of `#eventlog` names the main instance, as the daemon resolves it; its other instances are the visible `#eventlog/<instance>` records in the same spelling, bare or at its realm, at most 19. Each instance gets one `list` and one `read` per active log (at most 100), six at a time. The `#eventlog` requests share one 5 s bound: the lookup, the listing and every send and consume. A log not read in time is named |
-| Instances | With more than one, an instance tag group above the log tags, each "name count"; it opens on the main `#eventlog` alone; selecting an instance adds its entries, and the table names each entry's instance |
+| Reads | The visitor's lookup of `#eventlog` names the main instance, as the daemon resolves it; its other instances are the visible `#eventlog/<instance>` records in the same spelling, bare or at its realm, at most 19. Each selected instance gets one `list` and one `read` per active log (at most 100), six at a time; an unselected one gets only `list`, whose live counts its tag shows. The `#eventlog` requests share one 5 s bound: the lookup, the listing and every send and consume. A log not read in time is named |
+| Instances | With more than one, an instance tag group above the log tags, each "name count"; an unselected instance counts its live totals by the level and log filters, and shows no count during a search; it opens on the main `#eventlog` alone; selecting an instance adds its entries, and the table names each entry's instance |
 | Rights | Only what each instance answers the visitor is shown; a refusing instance's tag says "no access" and a selected one shows "Not allowed" and no log data; no visible `#eventlog` record shows an empty state |
 | Table | Newest first by last occurrence: time, level, log, text (escaped), id, repeats |
 | Filters | Log tags across the selected instances as "name count", inclusive level buttons, text search; each tag and button counts against the other filters before paging. Any filter shows "Counts from the last N entries fetched" |

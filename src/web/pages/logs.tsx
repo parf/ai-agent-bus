@@ -20,7 +20,10 @@ const MAX_INSTANCES = 20;
 const LEVELS = { alert: ["alert"], "warning+": ["alert", "warning"], "notice+": ["alert", "warning", "notice"] } as const;
 type LevelFilter = keyof typeof LEVELS;
 type Row = EventEntry & { log: string; inst: string };
-type Read = { rows: Row[]; logs: string[]; missed: string[] } | { problem: "not allowed" | "unavailable" };
+/** A selected instance is read in full; an unselected one gives only its
+ *  `list`: each log's live counts by level. */
+type Listed = { listed: Record<string, Record<string, number>> };
+type Read = { rows: Row[]; logs: string[]; missed: string[] } | Listed | { problem: "not allowed" | "unavailable" };
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -60,14 +63,22 @@ async function ask(ctx: Ctx, to: string, body: object, b: Bound): Promise<unknow
 
 const forbidden = (v: unknown) => object(v) && object(v.error) && v.error.code === "forbidden";
 
-/** Reads one instance as the visitor. Only what the instance answers is shown:
- *  a refusal is "not allowed", never an empty log. */
-export async function readInstance(ctx: Ctx, to: string, deadline: Bound): Promise<Read> {
+/** Reads one instance as the visitor: in full, or only its `list` when not
+ *  selected. Only what the instance answers is shown: a refusal is
+ *  "not allowed", never an empty log. */
+export async function readInstance(ctx: Ctx, to: string, deadline: Bound, full = true): Promise<Read> {
   try {
     const list = await ask(ctx, to, { method: "list" }, deadline);
     if (forbidden(list)) return { problem: "not allowed" };
     if (!object(list) || !Array.isArray(list.logs)) return { problem: "unavailable" };
     const logs = list.logs.map(l => object(l) && typeof l.log === "string" ? l.log : "").filter(Boolean).slice(0, MAX_LOGS);
+    if (!full) {
+      const listed: Listed["listed"] = {};
+      for (const l of list.logs.slice(0, MAX_LOGS)) if (object(l) && typeof l.log === "string" && l.log) {
+        listed[l.log] = Object.fromEntries(Object.entries(object(l.counts) ? l.counts : {}).filter(([, n]) => Number.isSafeInteger(n) && (n as number) >= 0)) as Record<string, number>;
+      }
+      return { listed };
+    }
     const rows: Row[] = [], missed: string[] = [];
     const queue = [...logs];
     const worker = async () => {
@@ -101,13 +112,13 @@ async function logsPage(ctx: Ctx): Promise<Response> {
   // The visitor's name comes from the frame, under its own bound.
   const main = await mainInstance(ctx, b);
   const instances = main ? [main, ...await otherInstances(ctx, main, b)] : [];
-  // One read per instance the visitor can see, all under the one bound, so
-  // each instance's tag counts what it would show.
-  const reads = new Map((await Promise.all(instances.map(async i => [i.name, await readInstance(ctx, i.name, b)] as const))));
   // The page opens on the main instance alone; `inst` names the selected ones.
   const asked = new Set(ctx.q("inst").split(",").map(s => s.trim()).filter(Boolean));
   let selected = instances.filter(i => asked.has(short(i.name))).map(i => i.name);
   if (!selected.length && main) selected = [main.name];
+  // All under the one bound: each selected instance is read in full; each
+  // other one sends only `list`, whose live counts its tag shows.
+  const reads = new Map((await Promise.all(instances.map(async i => [i.name, await readInstance(ctx, i.name, b, selected.includes(i.name))] as const))));
   const instParam = selected.length === 1 && selected[0] === main?.name ? "" : selected.map(short).join(",");
   const q = ctx.q("q").trim(), needle = q.toLowerCase();
   const level: LevelFilter = Object.hasOwn(LEVELS, ctx.q("level")) ? ctx.q("level") as LevelFilter : "notice+";
@@ -122,7 +133,14 @@ async function logsPage(ctx: Ctx): Promise<Response> {
   const logOk = (r: Row) => !log || r.log === log;
   // Each filter counts against the others, before paging.
   const instCounts = new Map<string, number>();
-  for (const i of instances) { const d = ok(i.name); if (d) instCounts.set(i.name, d.rows.filter(r => levelOk(r) && textOk(r) && logOk(r)).length); }
+  for (const i of instances) {
+    const r = reads.get(i.name), d = ok(i.name);
+    if (d) instCounts.set(i.name, d.rows.filter(r => levelOk(r) && textOk(r) && logOk(r)).length);
+    // An unselected instance's live counts follow the level and log filters;
+    // its text is not read, so a search leaves its tag uncounted.
+    else if (r && "listed" in r && !needle) instCounts.set(i.name, Object.entries(r.listed).filter(([l]) => !log || l === log)
+      .reduce((sum, [, c]) => sum + LEVELS[level].reduce((n, lv) => n + (c[lv] ?? 0), 0), 0));
+  }
   const logCounts = new Map<string, number>(allLogs.map(l => [l, 0]));
   const levelCounts = Object.fromEntries(Object.keys(LEVELS).map(l => [l, 0])) as Record<LevelFilter, number>;
   const rows: Row[] = [];
@@ -152,13 +170,13 @@ async function logsPage(ctx: Ctx): Promise<Response> {
         "#eventlog's live entries and those of each #eventlog/<instance> you can see, newest first, read as you: only what each lets you read.",
         "The page opens on the main #eventlog; select an instance to add its entries.",
         "Read only: writing, pulling, cleaning and subscriptions stay with the agent's own calls.",
-        "Each instance, log tag and level counts the entries matching the other filters, before paging.",
+        "Each instance, log tag and level counts the entries matching the other filters, before paging; an unselected instance counts from its live totals, and not during a search.",
       ]} />} />
     {!main ? <Empty icon="scroll-text" title="No #eventlog visible to you">The Logs page reads the <code>#eventlog</code> agent; its record is not visible to you.</Empty>
       : <>
         {many ? <Tabs label="Instances" items={instances.map(i => {
           const r = reads.get(i.name);
-          return { href: toggle(i.name), text: r && "rows" in r ? short(i.name) : `${short(i.name)} (${r?.problem === "not allowed" ? "no access" : "unavailable"})`, count: instCounts.get(i.name), current: selected.includes(i.name) };
+          return { href: toggle(i.name), text: r && !("problem" in r) ? short(i.name) : `${short(i.name)} (${r?.problem === "not allowed" ? "no access" : "unavailable"})`, count: instCounts.get(i.name), current: selected.includes(i.name) };
         })} /> : null}
         {problems.map(([name, r]) => r.problem === "not allowed"
           ? <p data-logs-not-allowed>Not allowed: <code>{name}</code> gives you no log data. Its Owner, Maintainers, <code>read</code> or <code>write</code> may read it.</p>
