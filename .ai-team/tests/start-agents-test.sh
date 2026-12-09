@@ -24,7 +24,8 @@ printf 'agent-bus %s\n' "$*" >>"$FAKE_LOG"
 printf 'ADDR=%s TOKEN=%s NAME=%s\n' "${AGENT_BUS_ADDR:-}" "${AGENT_BUS_TOKEN:-}" "${AGENT_BUS_NAME:-}" >>"$FAKE_LOG.env"
 case " $* " in
     *" ls "*) printf '%s\n' "${FAKE_LS:-[]}" ;;
-    *" call "*) for m in list start stop; do [[ " $* " == *" $m"* ]] && { printf '{"body":"fake %s"}\n' "$m"; exit 0; }; done ;;
+    *" config "*) cat >"$FAKE_LOG.config" ;;
+    *" call "*) for m in list restart start stop; do [[ " $* " == *" $m"* ]] && { printf '{"body":"fake %s"}\n' "$m"; exit 0; }; done ;;
 esac
 exit 0
 EOF
@@ -67,7 +68,8 @@ QA2 #ab-qa2 glm env -u CLAUDE_CODE_CHILD_SESSION $L --restart --tag ab-dvp --des
 GATE - none agent-bus run '#ab-gate' --algo=json --tags=ab-dvp /x/gate.sh
 EOF
 }
-sa() { : >"$log"; out=$(HOME=$home AB_DVP_CONFIG=$config "$@" 2>&1); rc=$?; calls=$(cat "$log"); }
+holds=$base/holds.local
+sa() { : >"$log"; out=$(HOME=$home AB_DVP_CONFIG=$config AB_DVP_HOLDS=$holds "$@" 2>&1); rc=$?; calls=$(cat "$log"); }
 run_sa() { sa bash "$script" "$@"; }
 
 echo '# the roster without ai-usage: blank usage, exit 0'
@@ -190,6 +192,67 @@ echo '# --roles --dry-run'
 run_sa --roles --dry-run
 has 'roles dry-run: prints the send' "$out" "dry-run: owner send --topic=role --tag=ab-dvp-role-ab-w2b #ab-w2b Read your role again now: $P/worker2.md"
 lacks 'roles dry-run: nothing sent' "$calls" ' send '
+
+echo '# holds'
+good_cfg; rm -f "$holds"
+run_sa --hold w2b --dry-run
+check 'hold dry-run: no file written' "$([[ -e $holds ]] && echo written || echo none)" none
+has 'hold dry-run: says what it would do' "$out" "dry-run: add W2B to $holds"
+run_sa --hold '#ab-w2b'
+check 'hold: the window is listed' "$(cat "$holds")" W2B
+run_sa --hold LEAD1; run_sa --hold w2b; has 'hold twice: one line' "$out" 'W2B is already held'
+check 'hold: two windows' "$(sort "$holds" | paste -sd' ')" 'LEAD1 W2B'
+run_sa -r; check 'roster: a held window says so' "$(row W2B)" 'W2B #ab-w2b claude-4 - - - - stopped, held'
+FAKE_KITTY_READY=1 run_sa --run --dry-run --to unix:/x
+has 'run: a held window is skipped, saying so' "$out" 'Skipping W2B: held (--unhold W2B).'
+has 'run: the others start by name' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 60s start DIR W2C QA2 GATE'
+FAKE_KITTY_READY=1 run_sa --run W2B LEAD1 --dry-run --to unix:/x
+has 'run only held windows: nothing to start' "$out" 'Nothing to start: every selected window is held.'
+lacks 'run only held windows: no start' "$out" 'wait 60s start'
+printf '%s\n' DIR W2B LEAD1 W2C QA2 GATE >"$holds"
+FAKE_KITTY_READY=1 run_sa --run --dry-run --to unix:/x
+lacks 'every window held, CEO run: never a bare start' "$out" 'wait 60s start'
+printf '%s\n' W2B LEAD1 >"$holds"
+run_sa --unhold w2b; check 'unhold: removed' "$(cat "$holds")" LEAD1
+run_sa --unhold w2b; has 'unhold twice: not held' "$out" 'W2B is not held'
+run_sa --hold W9; check 'hold an unknown window: refused' "$rc" 64
+rm -f "$holds"
+
+echo '# --run --hold-full'
+printf '%s\n' '#!/bin/bash' "echo '{\"claude\":{\"weekly\":[94,1757],\"week-P\":\"X\"},\"claude-4\":{\"weekly\":[47,8837],\"week-P\":6},\"codex\":{\"weekly\":[99,100],\"P\":\"X\"},\"glm\":{\"weekly\":[1,10]}}'" >"$home/bin/ai-usage"
+chmod +x "$home/bin/ai-usage"
+FAKE_KITTY_READY=1 run_sa --run --hold-full --dry-run --to unix:/x
+has 'hold-full: an account at its cap is skipped' "$out" 'Skipping LEAD1: account claude-1 is at its cap.'
+has 'hold-full: codex at its cap (P) is skipped' "$out" 'Skipping W2C: account codex is at its cap.'
+has 'hold-full: the rest start' "$out" 'start DIR W2B QA2 GATE'
+rm "$home/bin/ai-usage"
+FAKE_KITTY_READY=1 run_sa --run --hold-full --dry-run --to unix:/x
+has 'hold-full without ai-usage: says so' "$out" 'No usage data'
+lacks 'hold-full without ai-usage: skips nothing' "$out" 'Skipping'
+
+echo '# --switch'
+good_cfg
+run_sa --switch w2b claude-5 --dry-run
+check 'switch dry-run: exit 0' "$rc" 0
+check 'switch dry-run: config unchanged' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-4
+has 'switch dry-run: would apply' "$out" 'dry-run: owner config #tmux-sessions/ab-dvp@parf.us -'
+has 'switch dry-run: would restart' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
+lacks 'switch dry-run: nothing reaches the bus' "$calls" 'config'
+rm -f "$log.config"
+run_sa --switch w2b claude-5
+check 'switch: exit 0' "$rc" 0
+check 'switch: the config names the new account' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-5
+check 'switch: the other windows keep theirs' "$(jq -r '.windows[] | select(.name == "DIR") | .env.AB_ACCOUNT' "$config")" claude-4
+check 'switch: the applied config is the new file' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$log.config")" claude-5
+has 'switch: the window restarts' "$calls" 'agent-bus call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
+has 'switch: asks for the commit' "$out" 'commit .ai-team/ab-dvp-v2-config.json'
+good_cfg
+run_sa --switch CEO claude-1; check 'switch CEO: refused' "$rc" 64
+AGENT_BUS_NAME='#ab-w2b@parf.us' run_sa --switch W2B claude-1; check "switch the caller's own window: refused" "$rc" 64
+run_sa --switch W2B codex; check 'switch to another runtime: refused' "$rc" 64
+run_sa --switch W2B claude-9; check 'switch to an unknown account: refused' "$rc" 64
+run_sa --switch GATE claude-1; check 'switch a window with no AI: refused' "$rc" 64
+check 'refused switches: config unchanged' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-4
 
 echo '# launch.sh'
 la() { out=$(PATH=$bin:/usr/bin:/bin AB_ACCOUNT=$1 "$launch" "${@:2}" 2>&1); rc=$?; }

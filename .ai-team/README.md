@@ -12,6 +12,9 @@
 .ai-team/start-agents.sh --roles     # re-read roles and checkpoints
 .ai-team/start-agents.sh --stop      # stop the team except DIR; CEO stays running
 .ai-team/start-agents.sh --stop W2B --dry-run   # show what would be stopped
+.ai-team/start-agents.sh --hold W2B  # --run skips W2B until --unhold W2B (list in holds.local, untracked)
+.ai-team/start-agents.sh --run --hold-full      # also skip windows whose account is at its cap
+.ai-team/start-agents.sh --switch W2B claude-5  # new account in the config, applied, W2B restarted
 ```
 
 Run from a graphical session with Kitty, or select its remote-control socket with `--to`. The team uses the configured `#tmux-sessions/ab-dvp@parf.us` instance.

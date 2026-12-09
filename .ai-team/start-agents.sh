@@ -15,7 +15,14 @@ stop=0
 status=0
 roster_only=0
 dry_run=0
+hold_win=''
+unhold_win=''
+switch_win=''
+switch_to=''
+hold_full=0
 declare -a selected=()
+# Windows --run leaves alone, one name a line; untracked. --hold and --unhold edit it.
+holds_file=${AB_DVP_HOLDS:-$team_dir/holds.local}
 kitty_socket=${KITTY_LISTEN_ON:-}
 kitty_bg_image=${KITTY_BG_IMAGE:-$HOME/.config/kitty/bg/ab.png}
 # The caller's own bus name, read before owner() drops it: --stop stops the caller's window last.
@@ -55,7 +62,15 @@ so a command never names ab-claude, ab-codex, ab-opencode or -N itself.
   --roles             Send every team window a message to re-read its role file,
                       Plans/Team.v2/roles/common.md and its checkpoint; sent,
                       not waited for (after --run when both)
-  --dry-run           Print what would be started, stopped, opened or sent; change nothing
+  --hold WINDOW       Add WINDOW to .ai-team/holds.local: --run skips it until --unhold
+  --unhold WINDOW     Take WINDOW off the hold list
+  --hold-full         With --run: also skip windows whose account ai-usage reports at its
+                      cap (weekly priority X); without ai-usage, skip nothing and say so
+  --switch WINDOW ACCOUNT
+                      Set WINDOW's AB_ACCOUNT in the config, apply the config to
+                      #tmux-sessions and restart WINDOW; then commit the config.
+                      Refuses CEO and the caller's own window
+  --dry-run           Print what would be started, stopped, opened, sent or written; change nothing
   --to KITTY_SOCKET   Target a Kitty remote-control socket
   -h, --help          Show this help and current team status
 
@@ -73,6 +88,14 @@ while (($#)); do
             shift
             while (($#)) && [[ $1 != -* ]]; do selected+=("$1"); shift; done ;;
         --roles) roles=1; shift ;;
+        --hold|--unhold)
+            (($# >= 2)) && [[ $2 != -* ]] || die 64 "$1 takes a WINDOW"
+            [[ $1 == --hold ]] && hold_win=$2 || unhold_win=$2
+            shift 2 ;;
+        --switch)
+            (($# >= 3)) || die 64 '--switch takes WINDOW ACCOUNT, e.g. --switch W2B claude-5'
+            switch_win=$2; switch_to=$3; shift 3 ;;
+        --hold-full) hold_full=1; shift ;;
         --status) status=1; shift ;;
         -r|--roster) roster_only=1; shift ;;
         --dry-run) dry_run=1; shift ;;
@@ -86,8 +109,11 @@ while (($#)); do
     esac
 done
 
-if (( ! run && ! stop && ! roles && ! status && ! roster_only )); then run=1; fi
-if (( run && stop )); then die 64 '--run and --stop together'; fi
+edit=$(( ${#hold_win} > 0 || ${#unhold_win} > 0 || ${#switch_win} > 0 ))
+if (( ( ${#hold_win} > 0 ) + ( ${#unhold_win} > 0 ) + ( ${#switch_win} > 0 ) + run + stop > 1 )); then
+    die 64 '--run, --stop, --hold, --unhold and --switch are exclusive'
+fi
+if (( ! run && ! stop && ! roles && ! status && ! roster_only && ! edit )); then run=1; fi
 
 for executable in agent-bus jq tmux; do
     command -v "$executable" >/dev/null 2>&1 || die 69 "missing command: $executable"
@@ -196,13 +222,20 @@ paint() {
         cat
     fi
 }
+# ~/bin/ai-usage -c as JSON, only when it is installed; empty when missing, slow, failing or not JSON.
+usage_data() {
+    local json=''
+    if [[ -x $HOME/bin/ai-usage ]]; then
+        json=$(timeout "${AB_USAGE_TIMEOUT:-20}" "$HOME/bin/ai-usage" -c 2>/dev/null || true)
+        jq -e 'type == "object"' <<< "$json" >/dev/null 2>&1 || json=''
+    fi
+    printf '%s' "$json"
+}
+is_held() { [[ -r $holds_file ]] && grep -qxF -- "$1" "$holds_file"; }
 # Every window with its account, that account's usage and the window's state.
 show_roster() {
-    local usage_json='' live w acct key h hm wk wm state
-    if [[ -x $HOME/bin/ai-usage ]]; then
-        usage_json=$(timeout "${AB_USAGE_TIMEOUT:-20}" "$HOME/bin/ai-usage" -c 2>/dev/null || true)
-        jq -e 'type == "object"' <<< "$usage_json" >/dev/null 2>&1 || usage_json=''
-    fi
+    local usage_json live w acct key h hm wk wm state
+    usage_json=$(usage_data)
     live=$(live_names)
     if [[ -n $usage_json ]]; then
         echo 'Roster (account from env AB_ACCOUNT; usage % used and LEFT until it resets, from ~/bin/ai-usage -c):'
@@ -222,12 +255,60 @@ show_roster() {
             fi
             state=stopped
             [[ -n ${bus_of[$w]} ]] && is_live_name "${bus_of[$w]}" "$live" && state=live
+            is_held "$w" && state="$state, held"
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$w" "${bus_of[$w]:--}" "$acct" "$h" "$hm" "$wk" "$wm" "$state"
         done
     } | column -t -s $'\t' | sed 's/^/  /' | paint
 }
 
 if (( roster_only )); then show_roster; exit 0; fi
+
+# --hold and --unhold: the hold list, rewritten whole beside itself and renamed in.
+if [[ -n $hold_win || -n $unhold_win ]]; then
+    w=$(resolve_window "$hold_win$unhold_win") || die 64 "unknown window '$hold_win$unhold_win'; windows: ${windows[*]}"
+    if [[ -n $hold_win ]] && is_held "$w"; then echo "$w is already held."; exit 0; fi
+    if [[ -n $unhold_win ]] && ! is_held "$w"; then echo "$w is not held."; exit 0; fi
+    if (( dry_run )); then
+        [[ -n $hold_win ]] && echo "dry-run: add $w to $holds_file" || echo "dry-run: remove $w from $holds_file"
+        exit 0
+    fi
+    tmp=$(mktemp "$holds_file.XXXXXX")
+    { [[ -r $holds_file ]] && grep -vxF -- "$w" "$holds_file"; [[ -n $hold_win ]] && echo "$w"; } >"$tmp" || true
+    mv "$tmp" "$holds_file"
+    [[ -n $hold_win ]] && echo "Held $w: --run skips it until --unhold $w." || echo "Released $w: the next --run starts it."
+    exit 0
+fi
+
+# --switch: the window's account in the config, the config applied, the window restarted.
+if [[ -n $switch_win ]]; then
+    [[ ${switch_win,,} != ceo && ${switch_win,,} != '#ab-ceo' ]] || die 64 '--switch: CEO is a Kitty tab, not a team window'
+    w=$(resolve_window "$switch_win") || die 64 "unknown window '$switch_win'; windows: ${windows[*]}"
+    [[ -z $caller || ${bus_of[$w]%%@*} != "${caller%%@*}" ]] || die 64 "--switch: refusing the caller's own window $w"
+    from=${account_of[$w]}
+    case $switch_to in claude-[1-5]|codex|glm) ;; *) die 64 "--switch: unknown account '$switch_to' (claude-1..5, codex, glm)" ;; esac
+    [[ $from != none ]] || die 64 "--switch: $w runs no AI account"
+    [[ $from != "$switch_to" ]] || { echo "$w already runs on $switch_to."; exit 0; }
+    old=$(AB_ACCOUNT=$from "$team_dir/launch.sh" --which); new=$(AB_ACCOUNT=$switch_to "$team_dir/launch.sh" --which)
+    [[ ${old%% *} == "${new%% *}" ]] || die 64 "--switch: $w runs ${old%% *}; $switch_to is ${new%% *} (a switch keeps the runtime)"
+    if (( dry_run )); then
+        echo "dry-run: set $w's AB_ACCOUNT to $switch_to in $config"
+        act owner config "$sessions_agent" - "< $config"
+        sessions_call 120s restart "$w"
+        exit 0
+    fi
+    tmp=$(mktemp "$config.XXXXXX")
+    jq --indent 1 --arg w "$w" --arg a "$switch_to" '(.windows[] | select(.name == $w) | .env.AB_ACCOUNT) = $a' "$config" >"$tmp" \
+        && mv "$tmp" "$config" || { rm -f "$tmp"; die 70 "could not write $config; nothing changed."; }
+    echo "Config: $w $from → $switch_to."
+    owner config "$sessions_agent" - <"$config" >/dev/null \
+        || die 70 "the config file says $switch_to but #tmux-sessions was not updated; $w is untouched. Apply it: agent-bus config '$sessions_agent' - < $config"
+    echo "Applied the config to $sessions_agent."
+    out=$(owner call "$sessions_agent" --wait 120s restart "$w") \
+        || die 70 "config applied, but restarting $w failed; start it with: .ai-team/start-agents.sh --run $w"
+    body <<< "$out" | sed 's/^/  /'
+    echo "Restarted $w on $switch_to. Now commit .ai-team/ab-dvp-v2-config.json."
+    exit 0
+fi
 
 # The role file a window was started with: its prompt file, or the file its first prompt names.
 role_file() {
@@ -309,6 +390,28 @@ fi
 
 # The windows this run starts, and every launcher they need, checked before anything starts.
 ((${#selected[@]})) || targets=("${windows[@]}")
+# Held windows, and with --hold-full windows whose account is at its cap, are left alone.
+full=()
+if (( hold_full )); then
+    usage_json=$(usage_data)
+    if [[ -z $usage_json ]]; then
+        echo 'No usage data (~/bin/ai-usage missing, slow or failing): --hold-full skips nothing.'
+    else
+        for w in "${targets[@]}"; do
+            key=$(usage_key "${account_of[$w]}"); [[ -n $key ]] || continue
+            [[ $(jq -r --arg k "$key" '.[$k] | (.["week-P"] // .P // "") | tostring' <<< "$usage_json") == X ]] && full+=("$w")
+        done
+    fi
+fi
+skipped=0
+kept=()
+for w in "${targets[@]}"; do
+    if is_held "$w"; then echo "Skipping $w: held (--unhold $w)."; skipped=1
+    elif [[ " ${full[*]} " == *" $w "* ]]; then echo "Skipping $w: account ${account_of[$w]} is at its cap."; skipped=1
+    else kept+=("$w"); fi
+done
+targets=("${kept[@]}")
+((${#targets[@]} || open_ceo)) || { echo 'Nothing to start: every selected window is held.'; exit 0; }
 needed=()
 for w in "${targets[@]}"; do
     [[ ${account_of[$w]} == none ]] && continue
@@ -348,9 +451,12 @@ if (( ! kitty_ready )); then
         --directory "$repo_dir" "$team_dir/start-agents.sh" "${rerun[@]}" --to "$new_socket"
 fi
 
-if ((${#selected[@]})); then
-    printf 'Starting through #tmux-sessions, if missing: %s\n' "${targets[*]}"
-    sessions_call 60s start "${targets[@]}"
+if ((${#selected[@]} || skipped)); then
+    # Never a bare start here: with no names it would start every window, the held ones too.
+    if ((${#targets[@]})); then
+        printf 'Starting through #tmux-sessions, if missing: %s\n' "${targets[*]}"
+        sessions_call 60s start "${targets[@]}"
+    fi
 else
     echo 'Starting missing windows through #tmux-sessions:'
     sessions_call 60s start
