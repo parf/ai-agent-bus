@@ -47,6 +47,8 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 
 - ✅ [RW15 Runner logs](runner-web.md#useful-additions) landed 2026-12-09 (`ac01aba7` to `6d812aea`), read by W2C and W1C. The runner's `logs` call answers an agent's last 200 lines or 64 KiB of masked stderr as JSON, to the agent's Owner and Maintainers; its Manage page shows it. An agent that serves itself is refused, since the runner never read its Secret, and its stderr stays in the journal ([J227](../issues/done/2026-12/2026-12-09.md#self-serving-agent-stderr-in-events)).
 
+- ✅ [RW16 Runner packages](runner-web.md#useful-additions) landed 2026-12-09 (`d49a46ea` to `d8af7edf`), read by W1C and W1B, 9 mutants. A runner's Owner and Maintainers install a bundled package, update one from a repository at a full pinned commit, and remove a writable one, from same-origin forms. Repository code and removal need the package name typed again; a bundled name gets no Remove. An address with a credential, query or fragment is never sent, and a refusal shows the address cut out, before any truncation.
+
 - ✅ [RW17 Recheck after an action](runner-web.md#useful-additions) landed 2026-12-09 (`57bf0928`, `b4f43e69`), read by W2C. After an action leaves an agent unsettled, its Manage page rechecks only that agent's state, as the visitor, within one 30 s deadline; it never starts in a hidden tab and stops when the page is left or another form is sent.
 
 ## Logs page

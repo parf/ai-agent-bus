@@ -178,8 +178,8 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
   - Decided 2026-12-09 ([row](DECISIONS.md#recorded-decisions)): the runner's managing `logs <agent>` call, then the agent page's panel.
   - Acceptance: the call keeps the last 200 lines or 64 KiB, masks private values and refuses a caller who does not manage the runner, each seen to fail under a mutant; the agent page shows it to a manager and says when it is unavailable.
 
-- ⏳ RW16 Add agents from installed packages/templates, then install/update/remove
-  - Details: packages when the runner supports remote management. Keep removal and interruption behind consequence confirmations.
+- ✅ RW16 Add agents from installed packages/templates, then install/update/remove
+  - Details: packages when the runner supports remote management. Keep removal and interruption behind consequence confirmations. [Landed](DONE.md#runner-web-additions).
 
 - ✅ RW17 Recheck status after an action and show the resulting agent state; refresh
   - Details: without changing a separate agent editor or overwriting a newer action result. [Landed](DONE.md#runner-web-additions).
