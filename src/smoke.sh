@@ -120,12 +120,13 @@ if [ -n "$SHARD" ]; then
 fi
 
 # Each shard that uses fixed ports gets a disjoint range of fifteen from
-# PORT. Linear mocks GraphQL in-process; the runner's Web Face contract uses
-# its own Unix socket. Neither needs fixed ports or the common daemon.
+# PORT. Linear mocks GraphQL in-process and Bedrock's fixture binds 127.0.0.1:0;
+# the runner's Web Face contract uses its own Unix socket. None needs fixed
+# ports or the common daemon.
 # npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
 # npm_pack uses only local archive files.
 smoke_shard_uses_ports() {
-  [ "$1" != agent_linear ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ]
+  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ]
 }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).

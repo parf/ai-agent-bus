@@ -64,7 +64,7 @@ Configuration refuses any other key, and any `AWS_…` name: keys belong in the 
 
 | If you see… | Do this |
 |---|---|
-| `AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set` | Store the keys in the agent's Secret |
+| `AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret` | Store the keys in the agent's Secret |
 | `the provider refused the configured key (403: …)` | Check the keys, their Bedrock permissions, and that the model is enabled in the region |
 | `error: <status> <provider message>` (including 429) | Bedrock refused; check the model ID, quota or request |
 | `Configuration region must be an AWS region …` | Set `region` to a region name such as `us-east-2` |

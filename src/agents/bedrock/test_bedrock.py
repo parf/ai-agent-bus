@@ -201,7 +201,7 @@ class Bedrock(unittest.TestCase):
 
     def test_missing_credentials_exit_78_without_a_connection(self):
         self.assertEqual(self.call('ask hi', env={})[0:2],
-                         ("error: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put it in the record's Secret", 78))
+                         ("error: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret", 78))
         self.assertEqual(self.call('ask hi', env={'AWS_ACCESS_KEY_ID': ACCESS})[1], 78)
         self.assertEqual(self.server.requests, [])
 

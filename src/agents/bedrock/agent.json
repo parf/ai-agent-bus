@@ -8,8 +8,8 @@
   "deadline": "90s",
   "needs": {
     "network": [
-      "bedrock-runtime.amazonaws.com",
-      "bedrock.amazonaws.com"
+      "bedrock-runtime.<region>.amazonaws.com",
+      "bedrock.<region>.amazonaws.com"
     ]
   },
   "tags": [],

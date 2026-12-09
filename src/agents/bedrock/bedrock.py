@@ -233,7 +233,9 @@ def answer(envelope, config, credentials):
     """(output, exit code) for one message. Never logs a prompt, an answer, a URL, provider text or a credential."""
     missing = credentials.missing()
     if missing:
-        return 'error: ' + ' and '.join(missing) + (' is' if len(missing) == 1 else ' are') + ' not set; put it in the record\'s Secret', 78
+        if len(missing) == 1:
+            return f"error: {missing[0]} is not set; put it in the record's Secret", 78
+        return "error: " + ' and '.join(missing) + " are not set; put them in the record's Secret", 78
     status, model, sent, received = 'invalid', '', 0, 0
     try:
         body = envelope['body']
