@@ -67,6 +67,12 @@ type served struct {
 	dir       string        // the agent's checkout, the one directory it reads
 	net       bool          // its agent.json asked for the network
 	cancel    context.CancelFunc
+
+	// Fixed at adoption, read unlocked by its stderr writers: its installed
+	// key and whether it serves itself. A reload that changes the serving mode
+	// retires this generation; one that only replaces in never changes them.
+	logKey     string
+	servesSelf bool
 }
 
 // launchSettings is one start's view of the fields reload replaces. The other
@@ -878,7 +884,7 @@ func (r *runner) adopt(ctx context.Context, in installed, name string, as *clien
 		max = 1
 	}
 	rctx, cancel := context.WithCancel(ctx)
-	s := &served{in: in, name: name, work: work, bus: as, env: env, secretEnv: private,
+	s := &served{in: in, name: name, logKey: in.Key, servesSelf: in.Agent.Serves == "itself", work: work, bus: as, env: env, secretEnv: private,
 		box: box, jail: j, dir: r.codeDir(in), net: wantsNet(in),
 		cmd:   command(r.codeDir(in), in.Agent.Command),
 		slots: make(chan struct{}, max), cancel: cancel}

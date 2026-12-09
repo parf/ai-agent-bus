@@ -329,8 +329,8 @@ func (t *teeLines) flush() {
 // read the Secret it fetched, so it cannot have masked it.
 func (r *runner) stderrOf(s *served, secrets []string) *stderrLine {
 	var out io.Writer = prefixed{r.say, s.name + ": "}
-	if s.in.Agent.Serves != "itself" {
-		out = logTee{out: out, ring: r.logOf(s.in.Key)}
+	if !s.servesSelf {
+		out = logTee{out: out, ring: r.logOf(s.logKey)}
 	}
 	if r.events != nil {
 		out = &teeLines{out: out, r: r, s: s}

@@ -42,7 +42,7 @@ func TestLogsKeepTheLastLinesWithinTheByteCap(t *testing.T) {
 // across writes is masked too.
 func TestLogsAnswerTheMaskedStderr(t *testing.T) {
 	r, b, _ := configurationFixture(t, "", "printf old")
-	s := &served{name: "#fixture@h", in: installed{Key: "fixture"}}
+	s := &served{name: "#fixture@h", in: installed{Key: "fixture"}, logKey: "fixture"}
 	w := r.stderrOf(s, []string{"API_KEY=sekret-value-123"})
 	io.WriteString(w, "connecting with sekret-")
 	io.WriteString(w, "value-123 now\n")
@@ -178,4 +178,28 @@ func TestADisabledAgentsModeChangeClearsTheRing(t *testing.T) {
 	if got := configurationReply(t, b).Body; strings.Contains(got, "MARKER-BEFORE-THE-CHANGE") {
 		t.Fatalf("a disabled agent's mode change kept its stderr: %q", got)
 	}
+}
+
+// A reload replaces a served agent's settings while its processes start: the
+// stderr writer reads only what was fixed at adoption, so -race finds nothing.
+func TestStderrOfReadsNothingAReloadReplaces(t *testing.T) {
+	r, _, _ := configurationFixture(t, "", "sleep 5")
+	r.mu.Lock()
+	s := r.served["#fixture@h"]
+	r.mu.Unlock()
+	if s == nil || s.logKey != "fixture" || s.servesSelf {
+		t.Fatalf("the adopted agent is %+v", s)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			r.reload()
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		w := r.stderrOf(s, nil)
+		io.WriteString(w, "line\n")
+	}
+	<-done
 }
