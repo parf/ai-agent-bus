@@ -19,7 +19,8 @@ printf 'own token: %s\n' "$AGENT_BUS_TOKEN"
 exit 78
 `, &log)
 	st := awaitConfigurationState(t, r, "unconfigured")
-	if st.Reason != "stderr reason" || st.LastExit == nil || st.LastExit.Reason != "stderr reason" {
+	// A self-serving agent's stderr stays in the journal; status points there (J227).
+	if st.Reason != "unconfigured; see the runner journal" || st.LastExit == nil || st.LastExit.Reason != "exited 78; see the runner journal" || !strings.Contains(log.String(), "stderr reason") {
 		t.Fatal("stdout replaced the stderr diagnostic")
 	}
 	raw, err := os.ReadFile(r.tokenFile("#fixture@h"))

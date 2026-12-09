@@ -28,7 +28,7 @@ func (r *runner) recordExit(s *served, k *keeper, cmd *exec.Cmd) {
 	}
 	exit := &exitStatus{Code: cmd.ProcessState.ExitCode(), At: time.Now().UTC()}
 	if stderr, ok := cmd.Stderr.(*stderrLine); ok {
-		exit.Reason = stderr.reason()
+		exit.Reason = stderr.exitReason(exit.Code)
 	}
 	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 		exit.Signal = ws.Signal().String()

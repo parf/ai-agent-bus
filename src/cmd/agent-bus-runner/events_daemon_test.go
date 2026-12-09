@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"net/url"
@@ -213,5 +214,29 @@ func TestASelfServingAgentsStderrNeverReachesEventsOrSubscriptions(t *testing.T)
 	}
 	if rec, _ := b.Lookup("owner@h", "qb@h"); rec.Queued != 0 {
 		t.Fatalf("a self-serving agent's subscription forwarded %d messages", rec.Queued)
+	}
+}
+
+// J227: what a self-serving child prints before it exits is never quoted in
+// status, neither as its last exit's reason nor as its unconfigured reason;
+// status points to the runner journal instead.
+func TestASelfServingAgentsStderrNeverReachesStatus(t *testing.T) {
+	for _, code := range []string{"3", "78"} {
+		r, _, _ := configurationFixture(t, "itself", "printf 'MARKER-BEFORE-EXIT\\n' >&2\nexit "+code+"\n")
+		end := time.Now().Add(3 * time.Second)
+		for {
+			st := r.status()
+			if len(st.Agents) == 1 && st.Agents[0].LastExit != nil {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("exit %s never recorded: %+v", code, st)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		raw, _ := json.Marshal(r.status())
+		if strings.Contains(string(raw), "MARKER") || !strings.Contains(string(raw), "exited "+code+"; see the runner journal") {
+			t.Fatalf("exit %s: status is %s", code, raw)
+		}
 	}
 }

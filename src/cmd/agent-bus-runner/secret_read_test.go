@@ -104,7 +104,8 @@ exit 78
 	if strings.Contains(string(raw), strings.TrimSpace(string(token))) || strings.Contains(journal.String(), strings.TrimSpace(string(token))) {
 		t.Fatal("keeper token escaped into status or journal")
 	}
-	if st.Reason != "missing credential ***" || st.LastExit == nil || st.LastExit.Reason != "missing credential ***" || !strings.Contains(journal.String(), "missing credential ***") {
+	// Masked in the journal; status quotes none of a self-serving agent's stderr (J227).
+	if st.Reason != "unconfigured; see the runner journal" || st.LastExit == nil || st.LastExit.Reason != "exited 78; see the runner journal" || !strings.Contains(journal.String(), "missing credential ***") {
 		t.Fatal("masked exit78 reason missing from status or journal")
 	}
 }

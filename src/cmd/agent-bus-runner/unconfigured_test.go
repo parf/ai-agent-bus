@@ -251,7 +251,8 @@ func configurationReply(t *testing.T, b *core.Bus) protocol.Envelope {
 func TestKeptExit78StopsUntilReloadWithLastStderrReason(t *testing.T) {
 	r, _, script := configurationFixture(t, "itself", "echo started >> \"$AGENT_BUS_WORK/starts\"\nprintf 'older detail\nmissing token' >&2\nexit 78\n")
 	st := awaitConfigurationState(t, r, "unconfigured")
-	if st.Reason != "missing token" {
+	// A self-serving agent's stderr is never quoted in status (J227).
+	if st.Reason != "unconfigured; see the runner journal" {
 		t.Fatalf("last stderr reason: %q", st.Reason)
 	}
 	r.mu.Lock()

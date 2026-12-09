@@ -151,12 +151,12 @@ func TestKeptStartClearsAndExit78RetainsLastExit(t *testing.T) {
 		t.Fatal("keeper did not finish")
 	}
 	st = r.status().Agents[0]
-	if st.StartedAt != nil || st.Processes.Running != 0 || st.LastExit == nil || st.LastExit.Code != -1 || st.LastExit.Reason != "ready" {
+	if st.StartedAt != nil || st.Processes.Running != 0 || st.LastExit == nil || st.LastExit.Code != -1 || st.LastExit.Reason != "exited -1; see the runner journal" {
 		t.Fatalf("exited process still current, or exit missing: %+v", st)
 	}
 	r2, _, script := configurationFixture(t, "itself", "printf 'need token\n' >&2\nexit 78\n")
 	st = awaitConfigurationState(t, r2, "unconfigured")
-	if st.StartedAt != nil || st.LastExit == nil || st.LastExit.Code != 78 || st.LastExit.Reason != "need token" {
+	if st.StartedAt != nil || st.LastExit == nil || st.LastExit.Code != 78 || st.LastExit.Reason != "exited 78; see the runner journal" {
 		t.Fatalf("unconfigured exit snapshot lost: %+v", st)
 	}
 	if err := os.WriteFile(script, []byte("exec sleep 30\n"), 0600); err != nil {

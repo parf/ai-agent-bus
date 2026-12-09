@@ -20,6 +20,9 @@ type stderrLine struct {
 	ended   bool
 	secrets []string
 	pending []byte
+	// journalOnly: a self-serving generation's stderr, which the runner could
+	// not mask, goes to the journal only; no status reason ever quotes it (J227).
+	journalOnly bool
 }
 
 // secretStderr filters private-source values before either journaling or retaining a
@@ -111,6 +114,15 @@ func (s *stderrLine) writeClean(p []byte) (int, error) {
 
 func (s *stderrLine) reason() string { return strings.TrimSuffix(string(s.line), "\r") }
 
+// exitReason is what status says of an exit with code: the last stderr line,
+// or for a journal-only writer a fixed pointer to the journal.
+func (s *stderrLine) exitReason(code int) string {
+	if s.journalOnly {
+		return fmt.Sprintf("exited %d; see the runner journal", code)
+	}
+	return s.reason()
+}
+
 func configurationExit(cmd *exec.Cmd, err error) (string, bool) {
 	var exited *exec.ExitError
 	if !errors.As(err, &exited) || exited.ExitCode() != 78 {
@@ -121,6 +133,9 @@ func configurationExit(cmd *exec.Cmd, err error) (string, bool) {
 	stderr, ok := cmd.Stderr.(*stderrLine)
 	if !ok {
 		return "", false
+	}
+	if stderr.journalOnly {
+		return "unconfigured; see the runner journal", true
 	}
 	return stderr.reason(), true
 }

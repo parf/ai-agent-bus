@@ -39,7 +39,8 @@ func TestReaderlessEntryAnswersAsksAndLeavesOrdinaryMessagesQueued(t *testing.T)
 	if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#fixture@h", Body: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := askAnswer(t, b, protocol.AskStatus); got != "failed: missing token" {
+	// A self-serving agent's stderr is never quoted to its askers (J227).
+	if got := askAnswer(t, b, protocol.AskStatus); got != "failed: unconfigured; see the runner journal" {
 		t.Fatalf("status of an unconfigured entry: %q", got)
 	}
 	if got := askAnswer(t, b, protocol.AskHelp); !strings.Contains(got, "Test agent") {
