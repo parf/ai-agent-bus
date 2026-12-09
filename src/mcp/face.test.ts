@@ -10,7 +10,14 @@ import { startTime } from "./face-mark.ts";
 // claim, so every check reads the request the daemon saw, not the face's word.
 type Handler = (req: Request, url: URL) => Response | Promise<Response>;
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
+afterEach(async () => {
+  const errors: unknown[] = [];
+  for (const f of cleanup.splice(0).reverse()) {
+    try { await f(); } catch (error) { errors.push(error); }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, "face cleanup failed");
+});
 
 async function face(route: Handler, env: Record<string, string> = {}, more?: (port: number) => Record<string, string>, identity: object = {protocol:1,protocol_min:1}) {
   const daemon = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => {
@@ -484,18 +491,40 @@ function buildRealTestProgram(out: string, target: string) {
   expect(build.status, build.stderr || String(build.error ?? "fixture build failed")).toBe(0);
 }
 
+async function stopRealFixture(
+  daemon: { stdin: { end(): unknown }; exited: Promise<unknown>; kill(): void },
+  waitMs = 3000,
+) {
+  daemon.stdin.end();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([daemon.exited, new Promise<void>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      daemon.kill();
+      reject(new Error("real fixture did not stop"));
+    }, waitMs);
+  })]).finally(() => clearTimeout(timer));
+}
+
+test("real fixture cleanup kills a stalled daemon and rejects", async () => {
+  const calls: string[] = [];
+  let exit!: () => void;
+  const daemon = {
+    stdin: { end() { calls.push("close stdin"); } },
+    exited: new Promise<void>(resolve => { exit = resolve; }),
+    kill() {
+      calls.push("kill");
+      queueMicrotask(exit);
+    },
+  };
+  await expect(stopRealFixture(daemon, 1)).rejects.toThrow("real fixture did not stop");
+  expect(calls).toEqual(["close stdin", "kill"]);
+});
+
 async function realFace(scratch: string) {
   const fixture = process.env.AB_CLIENT_FIXTURE ?? join(scratch, "client-fixture");
   if (!process.env.AB_CLIENT_FIXTURE) buildRealTestProgram(fixture, "./clients/fixture");
   const daemon = Bun.spawn([fixture], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  cleanup.push(async () => {
-    daemon.stdin.end();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([daemon.exited, new Promise<void>(resolve => {
-      timer = setTimeout(() => { daemon.kill(); resolve(); }, 3000);
-    })]).finally(() => clearTimeout(timer));
-    await daemon.exited;
-  });
+  cleanup.push(() => stopRealFixture(daemon));
   const reader = daemon.stdout.getReader();
   const ready = async () => {
     let line = "";
