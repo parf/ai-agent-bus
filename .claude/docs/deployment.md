@@ -62,7 +62,7 @@ makes maintenance skip that run. They never delete session records.
 
 ### Post-deploy check
 
-- Run `src/check-deploy.sh` after each deploy; its optional target overrides the default `#debug@<realm>` derived from `agent-bus status` (or the host name if no realm can be read).
+- Run `src/check-deploy.sh` after each deploy; its optional target overrides the default, the local bus's bare `#debug`.
 - For a specific instance, use `src/check-deploy.sh '#debug@<node>'`, as a caller allowed by debug’s `@owner` ACL.
 - A failed or missing selftest fails the check; see [the bus doctor](../../docs/agents/debug.md#check-the-bus-in-a-minute).
 

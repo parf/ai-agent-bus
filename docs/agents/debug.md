@@ -49,6 +49,7 @@ agent-bus call '#debug@node.example' doctor
 - `doctor full` and `doctor disks` add the raw facts.
 - `selftest` exercises ping, echo, a short wait and an error locally, then debug's own KV and lock through the bus; your request and its reply are the external round trip.
 - It does not test self-addressed bus calls.
+- After a deploy, `src/check-deploy.sh` runs `selftest` on the local `#debug`, by its bare name, or on the target it is given; a ❌ or a missing check fails it.
 
 ## Use examples
 

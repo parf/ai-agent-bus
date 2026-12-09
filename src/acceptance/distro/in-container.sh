@@ -82,7 +82,7 @@ pass "curl | sh installed $version with sudo: daemon and compiled web face runni
 
 you=$(as_alice agent-bus status | python3 -c 'import json,sys; print(json.load(sys.stdin)["you"])') || fail "alice cannot ask the bus who she is"
 [ "$you" = alice ] || fail "alice is $you on the bus"
-# The node's realm is its host name, as check-deploy.sh falls back to.
+# The node's realm is its host name, which the #kept record below is named in.
 realm=$(hostname -f)
 # By its path, as the docs give it: RHEL's sudo secure_path leaves
 # /usr/local/bin out, so a bare "sudo agent-bus-setup" is not found on AlmaLinux.
@@ -99,7 +99,7 @@ for _ in $(seq 1 60); do
   as_alice agent-bus call "#debug" --wait 2s ping >/dev/null 2>&1 && break
   sleep .5
 done
-if ! as_alice sh /fixture/check-deploy.sh '#debug' >/evidence/check-deploy.log 2>&1; then
+if ! as_alice sh /fixture/check-deploy.sh >/evidence/check-deploy.log 2>&1; then
   cat /evidence/check-deploy.log >&2
   fail "check-deploy.sh failed"
 fi
@@ -144,7 +144,7 @@ pass "MCP tool call ab_ls through the compiled agent-bus-mcp lists #debug"
 # its data and the release it replaced; --version takes it back.
 next=$(cat /fixture/NEXT)
 deploy_checked() { # label
-  as_alice sh /fixture/check-deploy.sh '#debug' >"/evidence/check-deploy-$1.log" 2>&1 || { cat "/evidence/check-deploy-$1.log" >&2; fail "check-deploy.sh failed $1"; }
+  as_alice sh /fixture/check-deploy.sh >"/evidence/check-deploy-$1.log" 2>&1 || { cat "/evidence/check-deploy-$1.log" >&2; fail "check-deploy.sh failed $1"; }
   [ "$(as_bob agent-bus status | python3 -c 'import json,sys; print(json.load(sys.stdin)["you"])')" = bob ] || fail "bob's credential stopped working $1"
 }
 release_of() { cat "/usr/local/lib/agent-bus/$(readlink /usr/local/lib/agent-bus/current)/internal/version/VERSION"; }

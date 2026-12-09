@@ -1,16 +1,8 @@
 #!/bin/sh
-# An explicit target overrides the local host's usual debug instance.
+# The local bus's #debug, by its bare name, which finds it however it was
+# registered; an explicit target overrides it.
 set -eu
-name=${1:-}
-if [ -z "$name" ]; then
-  realm=$(agent-bus status 2>/dev/null | python3 -c 'import json,sys
-try:
- name=json.load(sys.stdin).get("you", "")
- print(name.rsplit("@",1)[1] if "@" in name else "")
-except (ValueError,TypeError,AttributeError): pass' || true)
-  [ -n "$realm" ] || realm=$(hostname -f)
-  name="#debug@$realm"
-fi
+name=${1:-#debug}
 # Capture errors separately so successful delayed-ack chatter stays hidden.
 python3 - "$name" <<'PYTHON'
 import json,re,subprocess,sys
