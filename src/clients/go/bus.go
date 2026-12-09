@@ -360,7 +360,10 @@ func (b *Bus) ensure(ctx context.Context) error {
 			e = errors.New("status omitted caller")
 		}
 		if e == nil && b.expected != "" && b.expected != s.You {
-			e = &IdentityMismatch{b.expected, s.You}
+			var same bool
+			if same, e = b.sameRecord(ctx, b.expected, s.You); e == nil && !same {
+				e = &IdentityMismatch{b.expected, s.You}
+			}
 		}
 		b.mu.Lock()
 		if e == nil {
@@ -373,6 +376,29 @@ func (b *Bus) ensure(ctx context.Context) error {
 		return e
 	}
 }
+
+// sameRecord says whether expected names the caller's own record you, as the
+// daemon resolves it with this credential: a name and its other spelling in
+// the bus's own realm are one record only where the daemon pairs them
+// (src/internal/core/spelling.go). A not-found, forbidden or malformed answer, or
+// another record, is no; any other failure is an error.
+func (b *Bus) sameRecord(ctx context.Context, expected, you string) (bool, error) {
+	data, e := b.request(ctx, "GET", "/lookup", url.Values{"name": {expected}}, nil)
+	// Malformed, forbidden, or absent or invisible: not this caller's record.
+	// Any other refusal is the daemon's failure, returned as itself.
+	var refused *BusError
+	if errors.As(e, &refused) && (refused.Status == 400 || refused.Status == 403 || refused.Status == 404) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	var rec struct {
+		Name string `json:"name"`
+	}
+	return json.Unmarshal(data, &rec) == nil && rec.Name == you, nil
+}
+
 func (b *Bus) request(ctx context.Context, method, path string, q url.Values, body any) ([]byte, error) {
 	if b.ctx.Err() != nil {
 		return nil, ErrClosed

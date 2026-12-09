@@ -39,6 +39,8 @@ func TestExpectedNameCheckedBeforeWriteAndCanceledVerificationRetries(t *testing
 	b := fakeBus(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/status" {
 			io.WriteString(w, `{"you":"#wrong"}`)
+		} else if r.URL.Path == "/lookup" {
+			http.Error(w, `{"error":"no such name"}`, http.StatusNotFound)
 		} else {
 			writes.Add(1)
 			acceptance(w, r)
@@ -366,5 +368,33 @@ func protocolFixtureHandler(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		next(w, r)
+	}
+}
+
+// SN1: a lookup refusal of the expected name is a mismatch; a daemon failure
+// is returned as itself, never as an identity it did not decide.
+func TestSN1LookupRefusalIsAMismatchAndADaemonFailureIsNot(t *testing.T) {
+	for _, c := range []struct {
+		code     int
+		mismatch bool
+	}{{404, true}, {403, true}, {500, false}, {503, false}} {
+		b := fakeBus(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/status":
+				io.WriteString(w, `{"you":"#me@x","realm":"x"}`)
+			case "/lookup":
+				w.WriteHeader(c.code)
+				io.WriteString(w, `{"error":"cause"}`)
+			}
+		})
+		_, e := b.Status(context.Background())
+		var mismatch *IdentityMismatch
+		var refused *BusError
+		if errors.As(e, &mismatch) != c.mismatch {
+			t.Errorf("lookup %d: %v", c.code, e)
+		}
+		if !c.mismatch && (!errors.As(e, &refused) || refused.Status != c.code) {
+			t.Errorf("lookup %d: %v, want the refusal", c.code, e)
+		}
 	}
 }

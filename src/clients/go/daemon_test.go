@@ -497,3 +497,33 @@ func TestRealDaemonCancelledCallReadLeavesTheReply(t *testing.T) {
 		t.Fatalf("replacement reader got the reply twice: %+v, %v", got, err)
 	}
 }
+
+// SN1, the clients' shared case: the daemon decides whether the expected name
+// is the caller's own record. #worker and #worker@fixture are one record;
+// #twin and #twin@fixture are two, registered before the realm paired them;
+// another realm, another agent and a user's realm spelling never match.
+func TestSN1ExpectedNameMatchesOnlyTheRecordTheDaemonResolves(t *testing.T) {
+	addr, tokens := realFixture(t)
+	as := func(name, expected string) error {
+		b, e := Dial(Options{Addr: addr, Token: tokens[name], ExpectedName: expected, Timeout: 2 * time.Second})
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer b.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, e = b.Status(ctx)
+		return e
+	}
+	for _, expected := range []string{"#worker", "#WORKER@Fixture"} {
+		if e := as("#worker@fixture", expected); e != nil {
+			t.Errorf("#worker@fixture expected as %s: %v", expected, e)
+		}
+	}
+	for _, c := range [][2]string{{"#twin@fixture", "#twin"}, {"#twin", "#twin@fixture"}, {"#worker@fixture", "#worker@other"}, {"#worker@fixture", "#caller"}, {"owner@fixture", "owner"}} {
+		var mismatch *IdentityMismatch
+		if e := as(c[0], c[1]); !errors.As(e, &mismatch) {
+			t.Errorf("%s expected as %s: %v, want IdentityMismatch", c[0], c[1], e)
+		}
+	}
+}
