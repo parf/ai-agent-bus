@@ -36,6 +36,7 @@ function visitor(session: string, help: Record<string, unknown> | undefined, ima
       asks.push(ask ?? "");
       if (ask === "image") return image();
       if (!help) return { kind: "lost", why: "refused" };
+      if (ask === "help") return { kind: "answer", body: "Pictured.\nAsks: help-json, image" };
       return { kind: "answer", body: JSON.stringify({ description: "Pictured.", methods: {}, ...help }) };
     },
   } as unknown as Ctx;
@@ -49,7 +50,7 @@ test("a bundled agent's file on disk with the help hash is served without an ima
   expect(res.status).toBe(200);
   expect(res.headers.get("Content-Type")).toBe("image/avif");
   expect(Buffer.from(await res.arrayBuffer()).equals(avif)).toBe(true);
-  expect([imageStats.disk, imageStats.asked, asks]).toEqual([1, 0, ["help-json"]]);
+  expect([imageStats.disk, imageStats.asked, asks]).toEqual([1, 0, ["help", "help-json"]]);
 });
 
 test("with no matching file on disk the agent is asked once, and its hash is cached", async () => {
@@ -89,7 +90,18 @@ test("help refused to this visitor serves nothing, even when another visitor cac
   const asks: string[] = [];
   const refused = (): Answer => ({ kind: "lost", why: "refused" });
   expect((await imageRoute(visitor("stranger", undefined, refused, asks))).status).toBe(404);
-  expect(asks).toEqual(["help-json", "image"]);
+  expect(asks).toEqual(["help"]);
+});
+
+test("a direct picture request never asks a help-only agent for an image", async () => {
+  const asks: string[] = [];
+  const ctx = visitor("plain", {}, never);
+  ctx.call = (async (_name: string, _body: string, _wait: number, ask: string) => {
+    asks.push(ask);
+    return { kind: "answer", body: ask === "help" ? "Plain help" : webp.toString("base64") };
+  }) as Ctx["call"];
+  expect((await imageRoute(ctx)).status).toBe(404);
+  expect(asks).toEqual(["help"]);
 });
 
 test("without a hash in help the visitor's own image ask decides, and its outcome is kept a minute", async () => {

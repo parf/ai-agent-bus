@@ -26,7 +26,7 @@ type mcpProbe struct {
 // r.mu when called. Reading the answer and publishing the tag run off the lock.
 func (r *runner) refreshMCP(parent context.Context, s *served, wait time.Duration) {
 	previous := r.mcpProbes[s.name]
-	native := s.in.Agent.Help == "native" && len(s.in.Agent.Asks) > 0
+	native := s.in.Agent.Help == "native" && agentmeta.Manifest(s.in.Agent).AnswersAsk(protocol.AskMCP)
 	if previous != nil {
 		previous.cancel()
 	}
@@ -39,7 +39,7 @@ func (r *runner) refreshMCP(parent context.Context, s *served, wait time.Duratio
 	kept := s.in.Agent.Serves == "itself"
 	go func() {
 		defer cancel()
-		// Packages without native help or with asks disabled offer no tools.
+		// Only native packages declaring the MCP ask can offer tools.
 		hasTools, answered := false, !native
 		if native {
 			check, finish := context.WithTimeout(ctx, wait)

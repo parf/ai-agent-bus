@@ -1,11 +1,12 @@
 import { Json } from "./ui/json.tsx";
+import { declaredAsks } from "../agents/shared/asks.ts";
 // Agent-owned descriptions, queried as the visitor. Never read /secret.
 import type { Ctx, Rec } from "./ctx.ts";
 import { h, Fragment } from "./jsx.ts";
 import { Card, Facts, Icon } from "./ui/kit.tsx";
 
 type Fields = Record<string, unknown>;
-export type AgentHelp = { data?: Fields; text?: string; unavailable?: string };
+export type AgentHelp = { data?: Fields; text?: string; asks?: string[]; unavailable?: string };
 const object = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): string => typeof v === "string" ? v : "";
 const entries = (v: unknown): [string, Fields][] => object(v) ? Object.entries(v).filter((row): row is [string, Fields] => object(row[1])) : [];
@@ -31,24 +32,27 @@ export async function agentHelp(ctx: Ctx, rec: Rec): Promise<AgentHelp> {
     return answer;
   };
   try {
-    const answer = await ctx.call(rec.name, "", Math.max(1, until - Date.now()), "help-json").catch(() => ({kind: "timeout" as const}));
+    const answer = await ctx.call(rec.name, "", metadataWait.ms, "help");
     if (Date.now() >= until || answer.kind === "timeout") return timeout;
     if (answer.kind !== "answer") return { unavailable: "description unavailable" };
-    if (answer.kind === "answer") {
+    const asks = declaredAsks(answer.body);
+    const plain = { text: answer.body, asks };
+    const remaining = until - Date.now();
+    if (asks.includes("help-json") && remaining > 0) {
+      const structured = await ctx.call(rec.name, "", remaining, "help-json").catch(() => undefined);
       try {
-        const data: unknown = JSON.parse(answer.body);
-        if (object(data) && typeof data.description === "string" && object(data.methods)) {
-          if (typeof data.image_sha256 === "string" && /^[0-9a-f]{64}$/.test(data.image_sha256)) {
+        const data: unknown = structured?.kind === "answer" && JSON.parse(structured.body);
+        if (Date.now() < until && object(data) && typeof data.description === "string" && object(data.methods)) {
+          if (asks.includes("image") && typeof data.image_sha256 === "string" && /^[0-9a-f]{64}$/.test(data.image_sha256)) {
             if (knownImages.size >= 4096 && !knownImages.has(rec.name)) knownImages.delete(knownImages.keys().next().value!);
             knownImages.set(rec.name, data.image_sha256);
           } else knownImages.delete(rec.name);
-          return remember({ data });
+          return remember({ data, asks });
         }
       } catch {}
     }
-    const fallback = await ctx.call(rec.name, "", Math.max(1, until - Date.now()), "help");
-    if (fallback.kind === "timeout" || Date.now() >= until) return timeout;
-    return fallback.kind === "answer" ? remember({ text: fallback.body }) : { unavailable: "description unavailable" };
+    knownImages.delete(rec.name);
+    return remember(plain);
   } catch { return Date.now() >= until ? timeout : { unavailable: "description unavailable" }; }
 }
 

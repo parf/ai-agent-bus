@@ -21,11 +21,6 @@ export const imageStats = { disk: 0, asked: 0 };
 export function clearImageCache() { pictures.clear(); imageStats.disk = imageStats.asked = 0; }
 
 const sha = (v: unknown) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : "";
-/** The image hash help gave this visitor, or "" for none. */
-export async function imageHash(ctx: Ctx, rec: Rec): Promise<string> {
-  return sha((await agentHelp(ctx, rec)).data?.image_sha256);
-}
-
 /** `#name/instance@realm` → `name`, the bundled agent's folder. */
 const bundledName = (name: string) => /^#([a-z0-9][a-z0-9_-]*)(?:[/@]|$)/.exec(name)?.[1] ?? "";
 
@@ -41,12 +36,14 @@ function fromDisk(name: string, want: string): Picture | undefined {
   } catch { return undefined; }
 }
 
-// Without a hash in help, the visitor's own image ask is the check; its outcome
-// is kept per visitor and agent for a minute, as help is.
+// When help declares image without a hash, keep the ask's outcome per visitor
+// and agent for a minute, as with help.
 const asked = new Map<string, { until: number; sha: string }>();
 
 export async function agentPicture(ctx: Ctx, rec: Rec): Promise<Picture | undefined> {
-  let want = await imageHash(ctx, rec);
+  const help = await agentHelp(ctx, rec);
+  if (!help.asks?.includes("image")) return undefined;
+  let want = sha(help.data?.image_sha256);
   const key = JSON.stringify([ctx.session, rec.name, rec.at]);
   if (!want) {
     const seen = asked.get(key);

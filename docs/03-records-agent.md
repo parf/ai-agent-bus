@@ -57,8 +57,10 @@ never at an address ([how to call it](03-records.md#how-to-call-it)).
 
 ## About an agent
 
-The web record page asks the agent for `help-json` as the signed-in visitor.
-It shows the description, version, license, author and homepage, plus methods
+The web record page asks the agent for `help` as the signed-in visitor.
+
+When the agent declares `help-json`, the page requests it and shows the
+description, version, license, author and homepage, plus methods
 with arguments, enum choices, returns, roles and destructive markers. These are
 agent-written descriptions; the agent still checks every call.
 
@@ -67,8 +69,9 @@ agent-written descriptions; the agent still checks every call.
 - Secret shows only names, comments and required status; no stored value is read or displayed.
 - See [package help](runner/configuration.md#package-help).
 
-- An agent without machine-readable help falls back to its `help` text, without invented tables.
-- The query has one two-second deadline; a timeout says “description unavailable (timed out)”.
+- With no machine-readable answer, the page shows the plain help it received.
+- Discovery and machine-readable help share one two-second deadline. If the initial help times out, the page says “description unavailable (timed out)”.
+- The page requests live status and images only when help declares those asks.
 - Answers are cached for 60 seconds per visitor session, agent name and record update time.
 - Offline agents receive no help request on page visits.
 

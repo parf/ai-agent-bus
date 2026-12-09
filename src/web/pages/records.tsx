@@ -465,7 +465,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
   </Card> : null;
 
   const body = <>
-    <PageHead back={{ href: back, label: "Back to records" }} icon={rec.kind === "agent" ? <AgentPicture name={rec.name} hash={typeof metadata.data?.image_sha256 === "string" ? metadata.data.image_sha256 : ""} live={!!rec.readers} /> : <Icon name={entity(rec.kind)?.icon ?? "box"} />}
+    <PageHead back={{ href: back, label: "Back to records" }} icon={rec.kind === "agent" ? <AgentPicture name={rec.name} hash={metadata.asks?.includes("image") && typeof metadata.data?.image_sha256 === "string" ? metadata.data.image_sha256 : ""} live={!!metadata.asks?.includes("image")} /> : <Icon name={entity(rec.kind)?.icon ?? "box"} />}
       title={<><Name copy>{rec.name}</Name>{isPersonal(rec) ? <span class="muted"> · Personal</span> : null}</>}
       sub={<div class="meta-row">
         <KindPill kind={rec.kind} template={rec.resource?.template} />
@@ -496,7 +496,7 @@ async function detail(ctx: Ctx, pathKind: string): Promise<Response> {
         </form> : null}
       </div>
       <div>
-        <Card title={<>Status &amp; Policy <StatePill />{rec.kind === "agent" && ((rec.readers ?? 0) > 0) ? <span class="agent-status-answer" data-agent-status={`/agent-status?name=${encodeURIComponent(rec.name)}`} aria-live="polite"></span> : null}</>} icon="power" id="status">
+        <Card title={<>Status &amp; Policy <StatePill />{rec.kind === "agent" && (rec.readers ?? 0) > 0 && metadata.asks?.includes("status") ? <span class="agent-status-answer" data-agent-status={`/agent-status?name=${encodeURIComponent(rec.name)}`} aria-live="polite"></span> : null}</>} icon="power" id="status">
           <div class="status-times">
             {validTime(rec.at) ? <span class="status-time">Updated {recordTime(rec.at, true)}</span> : null}
             {validTime(rec.last_used) ? <span class="status-time">Last used {recordTime(rec.last_used)}</span> : null}

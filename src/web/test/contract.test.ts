@@ -1440,7 +1440,10 @@ test("agent metadata pages show every declaration but never Secret values", asyn
       if (!e) continue;
       asks.push(e.ask);
       const body = JSON.stringify({ body_formats: ["text", "json"], description: "Metadata fixture purpose", version: "1.2.3", license: "MIT", author: "Fixture author", homepage: "https://example.com/agent", methods: { help: { help: "Fixture help entry", args: [] }, destroy: { help: "Delete fixture", args: [{ name: "mode", help: "Choose format", type: ["text", "json"], optional: true, rest: true }], returns: "Deletion result", role: ["operate", "admin"], destructive: true } }, config: { mode: { type: ["text", "json"], help: "Formatting mode", example: "text", default: "json" } }, secrets: [{ name: "TOKEN", help: "API token purpose", required: true, value: sentinel }] });
-      await api("/send", { to: e.from, topic: e.topic, tag: e.tag, re: e.id, body: e.ask === "status" ? "unsupported: status" : bare ? (e.ask === "help" ? "Bare fixture help" : "unknown ask") : body }, token);
+      // The bare agent never answers other asks.
+      if (bare && e.ask !== "help") continue;
+      const reply = e.ask === "help" ? (bare ? "Bare fixture help" : "Fixture help\nAsks: help-json, status") : e.ask === "status" ? "unsupported: status" : body;
+      await api("/send", { to: e.from, topic: e.topic, tag: e.tag, re: e.id, body: reply }, token);
       // Keep the reproduced reply-to-next-consume gap in the regression.
       if (e.ask === "status") await Bun.sleep(150);
     }
@@ -1479,10 +1482,11 @@ test("agent metadata pages show every declaration but never Secret values", asyn
     const edit = await (await req(`/agent/edit?name=${encodeURIComponent(name)}`, { cookie: c })).text();
     for (const item of ["Formatting mode", "Example:", "Default:", "text | json", "Undocumented Configuration keys: extra", "Expected Secret keys", "TOKEN", "API token purpose"]) expect(edit).toContain(item);
     expect(edit).not.toContain(sentinel);
-    expect(asks).toEqual(["help-json", "help-json"]);
+    expect(asks).toEqual(["help", "help-json", "help", "help-json"]);
     await ready();
     expect(await (await req(`/agent-status?name=${encodeURIComponent(name)}`, {cookie:c})).text()).toBe("");
     expect(asks.at(-1)).toBe("status");
+    const beforeBare = asks.length;
     bare = true;
     await api("/register", { name, kind: "agent", descr: "changed metadata" });
     await ready();
@@ -1490,7 +1494,12 @@ test("agent metadata pages show every declaration but never Secret values", asyn
     expect(fallback).toContain("Bare fixture help");
     expect(fallback).not.toContain("<th>Method</th>");
     expect(fallback).not.toContain("Expected Secret keys");
-    expect(asks.slice(-2)).toEqual(["help-json", "help"]);
+    expect(fallback).not.toContain("data-agent-status=");
+    expect(fallback).not.toContain('src="/agent-image?name=');
+    await ready();
+    expect(await (await req(`/agent-status?name=${encodeURIComponent(name)}`, {cookie:c})).text()).toBe("");
+    expect((await req(`/agent-image?name=${encodeURIComponent(name)}`, {cookie:c})).status).toBe(404);
+    expect(asks.slice(beforeBare)).toEqual(["help"]);
   } finally { serving = false; stop.abort(); await loop; }
 }, 15000);
 

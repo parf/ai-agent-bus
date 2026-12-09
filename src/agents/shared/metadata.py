@@ -10,6 +10,16 @@ import struct
 from pathlib import Path
 
 ASKS = ['help', 'help-config', 'help-secret', 'help-json']
+EXTRA_ASKS = frozenset([*ASKS[1:], 'image', 'mcp', 'status'])
+
+
+def declared_asks(help_text):
+    lines = [line[5:] for line in help_text.split('\n') if line.startswith('Asks:')]
+    if len(lines) != 1:
+        return set()
+    names = [name.strip() for name in lines[0].split(',')]
+    unique = set(names)
+    return unique if len(unique) == len(names) and unique <= EXTRA_ASKS else set()
 
 
 def secrets(source):

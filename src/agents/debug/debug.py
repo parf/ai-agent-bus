@@ -21,7 +21,7 @@ sys.path.insert(0, str(SUPPORT / 'clients/python'))
 sys.path.insert(0, str(SUPPORT / 'agents/shared'))
 from agent_bus import Bus
 from agent_bus.errors import BusError
-from metadata import answer as metadata_answer, ASKS, dispatch, normalize_tags
+from metadata import answer as metadata_answer, ASKS, declared_asks, dispatch, normalize_tags
 
 MAX_BODY = 16384
 MAX_SLEEP = 30
@@ -249,6 +249,11 @@ def doctor(bus, budget, mode=None):
                 return '\n'.join(results)
             remaining -= 1
             try:
+                help_text = bus.call(target, '', ask='help', timeout=budget.left(2)).message.body
+                asks = declared_asks(help_text)
+                if not asks:
+                    results.append(target + ': help only')
+                    continue
                 request = dumps({'method':body}) if mode is None and capability in ('server-info','systemd') else body
                 reply = bus.call(target, request, timeout=budget.left(2)).message.body
                 if mode in ('full', 'disks'):
@@ -261,12 +266,13 @@ def doctor(bus, budget, mode=None):
                         results.append('unavailable: ' + capability + ' facts from ' + target)
                 if mode == 'disks':
                     continue
-                try:
-                    description = bus.call(target, '', ask='help-json', timeout=budget.left(2)).message.body
-                    version = response_json(description).get('version')
-                    if isinstance(version, str): versions[target] = one_line(version, 80)
-                    else: results.append('unavailable: version for ' + target)
-                except (BusError, ValueError, TimeoutError, AttributeError): results.append('unavailable: version for ' + target)
+                if 'help-json' in asks:
+                    try:
+                        description = bus.call(target, '', ask='help-json', timeout=budget.left(2)).message.body
+                        version = response_json(description).get('version')
+                        if isinstance(version, str): versions[target] = one_line(version, 80)
+                        else: results.append('unavailable: version for ' + target)
+                    except (BusError, ValueError, TimeoutError, AttributeError): results.append('unavailable: version for ' + target)
                 if capability == 'server-info':
                     tls_check(bus, budget, target, results)
             except BusError as error:

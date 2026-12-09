@@ -1,14 +1,14 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { agentHelp, AgentDescription, SecretHelp, ConfigurationHelp, clearMetadataCache, methodExamples } from "../agent-metadata.tsx";
 import type { Ctx, Rec } from "../ctx.ts";
 import { render } from "../jsx.ts";
 
-test("bare agent falls back to help text without invented tables", async () => {
+test("a help-only agent costs one round trip without a timeout or invented tables", async () => {
   const asks: (string | undefined)[] = [];
-  const ctx = { call: async (_name: string, body: string, _wait: number, ask?: string) => { expect(body).toBe(""); asks.push(ask); return { kind: "answer", body: ask === "help" ? "Bare agent instructions" : "unsupported ask" }; } } as Ctx;
+  const ctx = { call: async (_name: string, body: string, _wait: number, ask?: string) => { expect(body).toBe(""); asks.push(ask); return ask === "help" ? { kind: "answer", body: "Bare agent instructions" } : { kind: "timeout" }; } } as Ctx;
   const help = await agentHelp(ctx, { kind: "agent", name: "#bare@h", owner: "owner", readers: 1 } as Rec);
   const html = render(AgentDescription({ help }));
-  expect(asks).toEqual(["help-json", "help"]);
+  expect(asks).toEqual(["help"]);
   expect(html).toContain("Bare agent instructions");
   expect(html).not.toContain("<table");
   expect(render(SecretHelp({ help }))).toBe("");
@@ -57,11 +57,25 @@ test("stalled metadata send or answer has one shared deadline and a visible time
   } finally { metadataWait.ms = original; }
 }, 3000);
 
-test("a silent help-json ask consumes the budget without a second ask", async () => {
+test("a silent help ask consumes the budget without any extra ask", async () => {
  clearMetadataCache(); const asks:string[]=[];
- const ctx={session:"bare-silent",call:async(_name:string,_body:string,_ms:number,ask:string)=>{asks.push(ask);return ask==="help-json"?{kind:"timeout"}:{kind:"answer",body:"Legacy help"};}} as unknown as Ctx;
+ const ctx={session:"bare-silent",call:async(_name:string,_body:string,_ms:number,ask:string)=>{asks.push(ask);return ask==="help"?{kind:"timeout"}:{kind:"answer",body:"Unexpected extra ask"};}} as unknown as Ctx;
  const help=await agentHelp(ctx,{kind:"agent",name:"#silent-json@h",readers:1} as Rec);
- expect(help.unavailable).toContain("timed out"); expect(asks).toEqual(["help-json"]);
+ expect(help.unavailable).toContain("timed out"); expect(asks).toEqual(["help"]);
+});
+
+test("a malformed or ambiguous declaration sends no extra ask", async () => {
+  for (const declaration of ["Asks: help-json,", "Asks: status, unknown", "Asks: help-json, help-json", "Asks: help-json\nAsks: status"]) {
+    clearMetadataCache();
+    const asks: string[] = [];
+    const ctx = { call: async (_name: string, _body: string, _wait: number, ask: string) => {
+      asks.push(ask);
+      return { kind: "answer", body: `Plain help\n${declaration}` };
+    } } as unknown as Ctx;
+    const help = await agentHelp(ctx, { kind: "agent", name: "#fixture@h", readers: 1 } as Rec);
+    expect(help.asks).toEqual([]);
+    expect(asks).toEqual(["help"]);
+  }
 });
 
 const methods = {
@@ -136,17 +150,21 @@ test("hidden-method footer reports only the agent's count and required roles",()
  expect(all).not.toContain("hidden by your roles");
 });
 
-test("help-json gets the full metadata deadline before any fallback",async()=>{
+test("declared help-json uses the remaining deadline and falls back to plain help",async()=>{
  const {metadataWait}=await import("../agent-metadata.tsx");const original=metadataWait.ms;metadataWait.ms=80;clearMetadataCache();
  const asks:string[]=[];
+ let now = 100;
+ const clock = spyOn(Date, "now").mockImplementation(() => now);
  try {
   const ctx={session:"full-budget",call:async(_name:string,_body:string,wait:number,ask:string)=>{
-   asks.push(ask);if(ask!=="help-json")return {kind:"answer",body:"Legacy help"};
-   await Bun.sleep(Math.min(wait,60));return wait<60?{kind:"timeout"}:{kind:"answer",body:JSON.stringify({description:"Structured",methods:{read:{help:"Read"}}})};
+   asks.push(ask);
+   if(ask==="help") { now += 10; return {kind:"answer",body:"Plain help\nAsks: help-json"}; }
+   expect(wait).toBe(70);
+   return {kind:"timeout"};
   }} as unknown as Ctx;
   const help=await agentHelp(ctx,{kind:"agent",name:"#budget@h",readers:1} as Rec);
-  expect(help.data?.description).toBe("Structured");expect(asks).toEqual(["help-json"]);
- }finally{metadataWait.ms=original;}
+  expect(help.text).toContain("Plain help");expect(asks).toEqual(["help", "help-json"]);
+ }finally{clock.mockRestore();metadataWait.ms=original;}
 });
 
 test("method filtering keeps the settings return address",()=>{
@@ -168,7 +186,7 @@ test("Methods is a closed disclosure with anchored method copy buttons", () => {
 });
 
 test("About shows the agent's docs page only when its help gives an https link", async () => {
-  const ctx = (docs?: string) => ({ call: async () => ({ kind: "answer", body: JSON.stringify({ description: "fixture", methods: {}, ...(docs ? { docs } : {}) }) }) }) as unknown as Ctx;
+  const ctx = (docs?: string) => ({ call: async (_name: string, _body: string, _wait: number, ask: string) => ({ kind: "answer", body: ask === "help" ? "Fixture\nAsks: help-json" : JSON.stringify({ description: "fixture", methods: {}, ...(docs ? { docs } : {}) }) }) }) as unknown as Ctx;
   clearMetadataCache();
   const html = render(AgentDescription({ help: await agentHelp(ctx("https://github.com/o/r/blob/main/docs/agents/f.md"), { kind: "agent", name: "#f@h", readers: 1, at: "1" } as Rec) }));
   expect(html).toContain('<dt>Docs</dt><dd class="no-wrap"><a href="https://github.com/o/r/blob/main/docs/agents/f.md" rel="noreferrer">docs/agents/f.md</a>');
@@ -186,7 +204,7 @@ test("a key name breaks only after an underscore, in the secret and configuratio
     secrets: [{ name: "IMAP_CLIENT_SECRET", required: true, help: "the client secret" }, { name: "TOKEN", help: "one word" }],
     config: { allow_plaintext: { type: "boolean", help: "plain" } },
   });
-  const ctx = { session: "keys", call: async () => ({ kind: "answer", body }) } as unknown as Ctx;
+  const ctx = { session: "keys", call: async (_name: string, _body: string, _wait: number, ask: string) => ({ kind: "answer", body: ask === "help" ? "Fixture\nAsks: help-json" : body }) } as unknown as Ctx;
   const help = await agentHelp(ctx, { kind: "agent", name: "#imap/gmail@h", owner: "owner", readers: 1, at: "keys" } as Rec);
   const secrets = render(SecretHelp({ help }));
   expect(secrets).toContain("<dt><code>IMAP_<wbr>CLIENT_<wbr>SECRET</code>");
@@ -196,7 +214,7 @@ test("a key name breaks only after an underscore, in the secret and configuratio
 
 test("the About card shows the agent's own version and release day, and a row only when the agent declares it", async () => {
   const card = async (fields: Record<string, string>) => {
-    const ctx = { call: async () => ({ kind: "answer", body: JSON.stringify({ description: "fixture", methods: {}, ...fields }) }) } as unknown as Ctx;
+    const ctx = { call: async (_name: string, _body: string, _wait: number, ask: string) => ({ kind: "answer", body: ask === "help" ? "Fixture\nAsks: help-json" : JSON.stringify({ description: "fixture", methods: {}, ...fields }) }) } as unknown as Ctx;
     const help = await agentHelp(ctx, { kind: "agent", name: "#v@h", owner: "owner", readers: 1, at: JSON.stringify(fields) } as Rec);
     return render(AgentDescription({ help }));
   };

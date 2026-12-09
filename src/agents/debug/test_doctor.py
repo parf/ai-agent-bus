@@ -109,6 +109,28 @@ class Doctor(unittest.TestCase):
         self.assertEqual(result.count('not allowed:'),5)
         self.assertNotIn('private detail',result)
 
+    def test_doctor_sends_only_declared_asks(self):
+        for help_text, expected in [('Help only', ['help']),
+                                    ('Help\nAsks: status', ['help', None]),
+                                    ('Help\nAsks: status,', ['help']),
+                                    ('Help\nAsks: help-json', ['help', None, 'help-json'])]:
+            with self.subTest(help=help_text):
+                calls = []
+                bus = Bus()
+                bus._request = lambda *_args, **_kwargs: [{'name':'#telegram@fixture','kind':'agent'}]
+                def call(_name, body, *, ask=None, **_kwargs):
+                    calls.append((ask, body))
+                    if ask not in expected:
+                        raise TimeoutError('unexpected ask would not answer')
+                    reply = help_text if ask == 'help' else json.dumps({'version':agent.VERSION})
+                    return SimpleNamespace(message=SimpleNamespace(body=reply))
+                bus.call = call
+                report = agent.answer('doctor', AUTH, bus=bus)
+                self.assertEqual([ask for ask, _ in calls], expected)
+                self.assertNotIn('(deadline)', report)
+                if expected == ['help']:
+                    self.assertIn('#telegram@fixture: help only', report)
+
     def test_doctor_tls_expiry_and_pin(self):
         for days, same in [(45, True), (30, True), (29.9, True), (-1, True), (45, False)]:
             with self.subTest(days=days, same=same):
@@ -118,6 +140,8 @@ class Doctor(unittest.TestCase):
                 calls = []
                 def call(name, body, **kwargs):
                     calls.append((name, body))
+                    if kwargs.get('ask') == 'help':
+                        return SimpleNamespace(message=SimpleNamespace(body='Help\nAsks: help-json'))
                     result = {'tls':[{'status':0,'data':facts},{'status':0}]} if body == '{"method":"tls"}' else {'version':agent.VERSION}
                     return SimpleNamespace(message=SimpleNamespace(body=json.dumps(result)))
                 bus.call = call
@@ -142,6 +166,8 @@ class Doctor(unittest.TestCase):
                 ('#telegram-fake@fixture','agent',['telegram'])]]
         def call(name, body, **kwargs):
             calls.append((name, body))
+            if kwargs.get('ask') == 'help':
+                return SimpleNamespace(message=SimpleNamespace(body='Help\nAsks: help-json'))
             return SimpleNamespace(message=SimpleNamespace(body=json.dumps({'version':agent.VERSION})))
         bus._request = request
         bus.call = call
@@ -168,7 +194,7 @@ class Doctor(unittest.TestCase):
             {'name':'#units/foreign@elsewhere','kind':'agent','tags':['systemd']},
             {'name':'#systemd-untagged@fixture','kind':'agent','tags':['ops']},
         ]
-        bus.call = lambda name, body, **kw: (calls.append((name,body)) or SimpleNamespace(message=SimpleNamespace(body='{}')))
+        bus.call = lambda name, body, **kw: (calls.append((name,body)) or SimpleNamespace(message=SimpleNamespace(body='Help\nAsks: help-json' if kw.get('ask') == 'help' else '{}')))
         agent.answer('doctor', AUTH, bus=bus)
         self.assertIn(('#units/custom@fixture','{"method":"failed"}'),calls)
         self.assertNotIn(('#units/foreign@elsewhere','{"method":"failed"}'),calls)
@@ -177,6 +203,8 @@ class Doctor(unittest.TestCase):
     def summary_bus(self, percent=38, failed=25):
         bus = Bus()
         def call(name, body, **kwargs):
+            if kwargs.get('ask') == 'help':
+                return SimpleNamespace(message=SimpleNamespace(body='Help\nAsks: help-json'))
             if kwargs.get('ask') == 'help-json': value = {'version':agent.VERSION}
             elif body in ('disks', '{"method":"disks"}'):
                 value = {'disks':[{'command':['lsblk'], 'status':0, 'stdout':'RAW-DISK-SENTINEL'},

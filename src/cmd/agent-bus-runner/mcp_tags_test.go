@@ -253,6 +253,33 @@ func TestRunnerPreservesMCPTagWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+func TestRunnerNeverProbesAnUndeclaredMCPAsk(t *testing.T) {
+	var sends, removals atomic.Int32
+	r, s := mcpRefreshFixture(t, func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/send":
+			sends.Add(1)
+			http.Error(w, "unexpected ask", http.StatusBadRequest)
+		case "/lookup":
+			_, _ = io.WriteString(w, `{"tags":["mcp"]}`)
+		case "/manage":
+			removals.Add(1)
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			t.Errorf("unexpected path %s", req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	s.in.Agent.Asks = []string{"status"}
+	r.mu.Lock()
+	r.refreshMCP(t.Context(), s, time.Second)
+	r.mu.Unlock()
+	waitForMCPRefresh(t, r, s.name)
+	if sends.Load() != 0 || removals.Load() != 1 {
+		t.Fatalf("got %d asks and %d stale-tag removals; want no asks and one removal", sends.Load(), removals.Load())
+	}
+}
+
 func TestRunnerMCPRefreshDoesNotHoldConfigLockDuringHTTP(t *testing.T) {
 	for _, path := range []string{"/lookup", "/manage"} {
 		t.Run(path, func(t *testing.T) {

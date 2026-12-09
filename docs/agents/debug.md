@@ -136,8 +136,9 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <summary>How doctor decides</summary>
 
 - Doctor finds visible helpers in its own realm by exact template name or template/instance prefix; systemd by its shared capability tag. It never assumes a default name and says "none installed" when none is visible.
+- Doctor asks for help first. A helper without declared extras gets only that request.
 - Up to 32 targets and 30 seconds in total; two seconds and 4096 characters per remote answer; structured facts capped at 256 KiB and 1000 disk/unit rows. It never forwards caller-chosen commands.
 - Verdicts: the fullest filesystem warns at 85% and fails at 95%; any failed unit is a warning, instances counted by template prefix.
-- Versions are compared from help-json, missing ones marked unavailable; [server-info TLS facts](server-info.md#tls-certificate) flag fewer than 30 days or a pin mismatch. Debug never reads the host certificate.
+- Doctor reports versions when a helper declares `help-json`. [Server-info TLS facts](server-info.md#tls-certificate) flag fewer than 30 days or a pin mismatch. Debug never reads the host certificate.
 
 </details>

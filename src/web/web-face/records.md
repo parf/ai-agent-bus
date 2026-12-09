@@ -729,11 +729,12 @@ The [detail content table](#content-2) separates application Roles from Allow an
 
 ## Agent metadata
 
-The record page and editor use the visitor's `help-json` ask to show
+The record page and editor start with `help` as the visitor. When that answer
+declares `help-json`, the face uses it for
 [agent descriptions and settings declarations](../../../docs/03-records-agent.md#about-an-agent).
-Unavailable metadata leaves the rest of the page usable; bare agents fall back
-to text help. Secret declaration rendering selects name, help and required only,
-never arbitrary fields from the answer. The page does not request stored Secret.
+Otherwise the face shows the text answer. It requests `status` and `image` only
+when help declares them. Secret declaration rendering selects name, help and
+required only. The page does not request stored Secret.
 
 ### Method rows
 
