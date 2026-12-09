@@ -469,7 +469,7 @@ Served by the detail addresses when `name` is in `/inactive`.
 | Visibility | daemon Owner: every inactive record; others: those their ACL, ownership or maintenance admits |
 | Calls | `/status`, `/inactive`; agents also request their Events card |
 | Title | `{Noun} {name}` |
-| Content | `Back to records`; `<h1>` kind mark, name, badge `DOWN`, `RETIRED` or `INACTIVE` from its status; kind pill; `Owner` chip, never linked; Status card with the `Inactive` pill and three bullets, the second `Its queued work is kept: {queued} held when observed.` (service: without the count), the third, when retired, that reactivating returns it without its old credential, so it needs a new token ([getting a token](../../../docs/02-access.md#getting-a-token)); otherwise that it returns exactly as it was |
+| Content | `Back to records`; `<h1>` kind mark, name, badge `DOWN`, `RETIRED` or `INACTIVE` from its status; kind pill; `Owner` chip, never linked; Status card with the `Inactive` pill and three bullets, the second `Its queued work is kept: {queued} held when observed.` (service: without the count), the third, when a retired agent, that reactivating returns it without its old credential, so it needs a new token, with the `Getting a token` documentation link ([getting a token](../../../docs/02-access.md#getting-a-token)); otherwise that it returns exactly as it was |
 | Manager (not a user inbox) | `<form method=post action=/record>` hidden `name`, button `name=action value=reactivate` → `POST /manage {name, status: "active"}` → `303` detail |
 | Others | `Its owner and assigned maintainers can reactivate it.` |
 | Absent | settings, Danger Zone, activity, counters |
@@ -604,9 +604,9 @@ Back to detail; Cancel; Danger Zone.
 | Access | `can_manage`, and not a user inbox or group; else `403` `only the owner or an assigned Maintainer can retire this record` or `a user's inbox or a group is not retired here`. Stranger or inactive: `404` |
 | Calls | `/status`, `/inactive`, `/lookup` |
 | Title | `Confirm retirement · {name}` |
-| Content | `Back to the Danger Zone`; `<h1>` warning mark `Confirm retirement`; card `Retire <code>name</code>?` and bullets: gone for good, a send refused with `410` and the name kept; its credential revoked now; `Queued work is kept ({queued} held now), and running processes are not stopped.`; reactivation from its Inactive view, after which it needs a new token |
+| Content | `Back to the Danger Zone`; `<h1>` warning mark `Confirm retirement`; card `Retire <code>name</code>?` and bullets: gone for good, a send refused with `410` and the name kept; for an agent, its credential revoked now; `Queued work is kept ({queued} held now), and running processes are not stopped.`; reactivation from its Inactive view, after which an agent needs a new token |
 | Form | `id=form-retire`, `POST /record`, hidden `name` and `danger=1`; `<input name=confirm required>` labelled `Type {name} to confirm`; button `name=action value=retire` `Retire {name}` (red), `Cancel` → Danger Zone |
-| Submit | the record is re-read and the access rule applied again; `confirm` other than the name exactly: this page again, `400`, `Type {name} exactly to retire it; nothing was changed.` and nothing sent; else `POST /manage {name, status: "retired"}` → `303` detail (now the inactive view) with `Retired; its credential is revoked.` |
+| Submit | the record is re-read and the access rule applied again; `confirm` other than the name exactly: this page again, `400`, `Type {name} exactly to retire it; nothing was changed.` and nothing sent; else `POST /manage {name, status: "retired"}` → `303` detail (now the inactive view) with `Retired; its credential is revoked.` for an agent, else `Retired.` |
 
 ## Danger Zone
 

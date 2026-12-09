@@ -700,16 +700,30 @@ describe("pages as the daemon owner", () => {
       const cross = await req("/record", { cookie: s, form: { ...form, confirm: "retiree@test" }, origin: "http://evil.example" });
       expect(cross.status).toBe(403);
       expect(await status()).toBe("active");
-      // The name typed again retires it; its Inactive view says it needs a new token.
+      // The name typed again retires it. A queue holds no credential, so
+      // nothing here speaks of a token.
+      expect(confirm).not.toContain("token");
       const done = await req("/record", { cookie: s, form: { ...form, confirm: "retiree@test" } });
       expect(done.status).toBe(303);
       expect(await status()).toBe("retired");
       const view = await (await req(`/queue?${q}`, { cookie: s })).text();
-      expect(view).toContain("it needs a new token");
+      expect(view).not.toContain("token");
       expect(view).toContain('value="reactivate"');
       expect((await req("/record", { cookie: s, form: { action: "reactivate", name: "retiree@test" } })).status).toBe(303);
       expect(await status()).toBe("active");
     } finally { await api("/unregister", { name: "retiree@test" }); }
+  });
+  test("a retired agent's pages say its credential is revoked and a new token is needed", async () => {
+    await api("/register", { name: "#retiree@test", kind: "agent", descr: "Retiree", allow: ["@owner"] });
+    try {
+      const q = `name=${encodeURIComponent("#retiree@test")}`;
+      expect(await (await req(`/record-retire?${q}`, { cookie: s })).text()).toContain("Its own credential is revoked now");
+      const done = await req("/record", { cookie: s, form: { action: "retire", name: "#retiree@test", danger: "1", confirm: "#retiree@test" } });
+      expect(done.status).toBe(303);
+      const view = await (await req(`/agent?${q}`, { cookie: s })).text();
+      expect(view).toContain("it needs a new token (see ");
+      expect(view).toContain('href="https://github.com/parf/ai-agent-bus/blob/main/docs/02-access.md#getting-a-token"');
+    } finally { await api("/unregister", { name: "#retiree@test" }); }
   });
   test("a down record is inactive under either spelling: no Retire, Deactivate or Danger Zone page", async () => {
     // With the realm set, the daemon pairs #pausing with #pausing@test.

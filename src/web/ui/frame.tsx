@@ -127,7 +127,7 @@ export function theme(ctx: Ctx): "dark" | "light" | undefined {
 
 /** Success messages a 303 may carry to the next page, by key; nothing else is ever shown. */
 export const FLASH: Record<string, string> = {
-  registered: "Registered.", saved: "Settings saved.", configured: "Configuration replaced.", deactivated: "Deactivated.", retired: "Retired; its credential is revoked.",
+  registered: "Registered.", saved: "Settings saved.", configured: "Configuration replaced.", deactivated: "Deactivated.", retired: "Retired.", "retired-agent": "Retired; its credential is revoked.",
   reactivated: "Reactivated.", transferred: "Ownership transferred.", removed: "Registration removed.", unsubscribed: "Your inbox is off the list.",
   "profile-saved": "Profile saved.", "user-created": "User registered.", "user-created-key": "User registered with an SSH key.", "ssh-key-added": "SSH key added.", "ssh-key-replaced": "SSH key replaced; the old key no longer works.",
   "user-deactivated": "User deactivated.", "user-reactivated": "User reactivated.", "credential-removed": "Credential removed.",

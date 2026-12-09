@@ -18,7 +18,7 @@ import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { KVCard, recordKV, storeHref } from "../ui/kv.tsx";
 import { ScheduleCard, recordSchedules } from "../ui/schedule.tsx";
 import { respond, flashRedirect, type Section } from "../ui/frame.tsx";
-import { Icon, Help, PageHead, Card, Name, Muted, KindIcon, KindPill, Pill, StatePill, Badge, Empty, Tabs, Segmented, Pager, Button, LinkButton, Avatar, Facts, recordHref, detailPath } from "../ui/kit.tsx";
+import { DocumentationLink, Icon, Help, PageHead, Card, Name, Muted, KindIcon, KindPill, Pill, StatePill, Badge, Empty, Tabs, Segmented, Pager, Button, LinkButton, Avatar, Facts, recordHref, detailPath } from "../ui/kit.tsx";
 import { TextField, LinesField, SecretField, TagsField, ConfigurationField, privateHint, CheckField, MaintainersField, ErrorSummary, FieldError, keep, terms, lines, type FormState, type FormError } from "../ui/forms.tsx";
 import { rangeFor, loadRange, rangeTitle, RangeNav, RangeChart } from "../ui/range.tsx";
 import { redirect, local, returnTo } from "../http.ts";
@@ -539,7 +539,7 @@ async function inactiveView(ctx: Ctx, st: Status, rec: Rec): Promise<Response> {
           ? <li>It is listed as {rec.status} and refuses new sends: {rec.status === "down" ? "409, back off and retry later" : "410, gone for good; retiring also dropped its credential"}.</li>
           : <li>Its owner is inactive, so it is hidden from listings for everyone but those who may manage it, and refuses use.</li>}
         <li>Its queued work is kept{rec.kind === "service" ? "" : <>: {number(rec.queued)} held when observed</>}.</li>
-        <li>{rec.status === "retired" ? <>Reactivating returns it to service without its old credential: it needs a new token, got <a href="/docs/02-access.md#getting-a-token">the ordinary way</a>.</> : "Reactivating returns it exactly as it was."}</li>
+        <li>{rec.status === "retired" && rec.kind === "agent" ? <>Reactivating returns it to service without its old credential: it needs a new token (see <DocumentationLink label="Getting a token" target="02-access.md#getting-a-token" />).</> : "Reactivating returns it exactly as it was."}</li>
       </ul>
       {rec.can_manage && rec.kind !== "user"
         ? <form method="post" action="/record" class="actions"><input type="hidden" name="name" value={rec.name} /><Button name="action" value="reactivate" tone="primary" icon="power">Reactivate</Button></form>
@@ -669,6 +669,8 @@ async function retirePage(ctx: Ctx, name = ctx.q("name"), mismatch = false): Pro
   const [s, rec] = await Promise.all([ctx.status(), activeRecord(ctx, name)]);
   mayRetire(rec);
   const back = `/record-danger?name=${encodeURIComponent(rec.name)}`;
+  // Only an agent holds a credential of its own to lose.
+  const agent = rec.kind === "agent";
   const st: FormState = { values: { confirm: mismatch ? ctx.f("confirm") : "" }, error: mismatch ? { status: 400, message: `Type ${rec.name} exactly to retire it; nothing was changed.`, field: "confirm" } : undefined };
   const body = <>
     <PageHead back={{ href: back, label: "Back to the Danger Zone" }} icon={<Icon name="triangle-alert" />} title="Confirm retirement" />
@@ -676,9 +678,9 @@ async function retirePage(ctx: Ctx, name = ctx.q("name"), mismatch = false): Pro
     <Card className="confirm-card" tone="danger" title={<>Retire <code>{rec.name}</code>?</>} icon="archive">
       <ul>
         <li>It is gone for good: a send to it is refused with 410, and its name stays taken.</li>
-        <li>Its own credential is revoked now; the old token never works again.</li>
+        {agent ? <li>Its own credential is revoked now; the old token never works again.</li> : null}
         <li>Queued work is kept ({number(rec.queued)} held now), and running processes are not stopped.</li>
-        <li>Its owner and maintainers can reactivate it from its Inactive view; it then needs a new token.</li>
+        <li>Its owner and maintainers can reactivate it from its Inactive view{agent ? "; it then needs a new token" : ""}.</li>
       </ul>
       <form id="form-retire" method="post" action="/record"><input type="hidden" name="name" value={rec.name} /><input type="hidden" name={DANGER_FIELD} value="1" />
         <TextField name="confirm" label={<>Type <code>{rec.name}</code> to confirm</>} st={st} errId="retire-error" required />
@@ -717,7 +719,7 @@ export async function dangerPage(ctx: Ctx, name: string, err?: { section: "trans
         <div class="actions"><a class="btn btn-danger" href={`/record-deactivate?name=${encodeURIComponent(rec.name)}`}><Icon name="power" />Continue to confirmation</a></div>
       </Card> : null}
       {!group ? <Card title="Retire" icon="archive" tone="danger">
-        <p>Take this record out of service for good: sends are refused with 410 and its credential is revoked. Queued work is kept.</p>
+        <p>Take this record out of service for good: sends are refused with 410{rec.kind === "agent" ? " and its credential is revoked" : ""}. Queued work is kept.</p>
         <div class="actions"><a class="btn btn-danger" href={`/record-retire?name=${encodeURIComponent(rec.name)}`}><Icon name="archive" />Continue to confirmation</a></div>
       </Card> : null}
       {transferable ? <Card title="Transfer ownership" icon="arrow-right-left" tone="danger">
@@ -907,7 +909,7 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
       mayRetire(rec);
       if (ctx.f("confirm").trim() !== rec.name) return retirePage(ctx, name, true);
       await perform(ctx, "record.retire", { body: { name, status: "retired" } });
-      return flashRedirect(ctx, recordHref(rec), "retired");
+      return flashRedirect(ctx, recordHref(rec), rec.kind === "agent" ? "retired-agent" : "retired");
     }
     case "reactivate": {
       await perform(ctx, "record.reactivate", { body: { name, status: "active" } });
