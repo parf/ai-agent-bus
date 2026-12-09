@@ -228,6 +228,35 @@ func TestAnExistingPairKeepsItsOwnRecords(t *testing.T) {
 }
 
 // A node with no realm pairs nothing.
+// An instance that itself ends in "@comfi.com" never pairs: bare, it would be
+// a name in realm comfi.com, another realm's record.
+func TestAnInstanceEndingInARealmNeverPairsWithAnotherRealmsName(t *testing.T) {
+	b := spellingFixture(t)
+	local, foreign := "#imap/parf@comfi.com@node.example", "#imap/parf@comfi.com"
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: local, Owner: "alice@h", Allow: []string{"alice@h"}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := b.Lookup("alice@h", foreign); ok {
+		t.Fatalf("%s found this node's %s", foreign, r.Name)
+	}
+	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: foreign, Owner: "alice@h", Allow: []string{"alice@h"}}); err != nil {
+		t.Fatalf("the other realm's name was refused as a second spelling: %v", err)
+	}
+	if r, ok := b.Lookup("alice@h", local); !ok || r.Name != local {
+		t.Fatalf("%s found %q %v", local, r.Name, ok)
+	}
+	b.mu.Lock()
+	defer b.unlock()
+	for _, name := range []string{local, foreign} {
+		if alt := b.otherSpelling(name); alt != "" {
+			t.Fatalf("%s pairs with %s", name, alt)
+		}
+	}
+	if alt := b.otherSpelling("#tg@node.example"); alt != "#tg" {
+		t.Fatalf("an ordinary own-realm name no longer pairs: %q", alt)
+	}
+}
+
 func TestNoRealmMeansNoOtherSpelling(t *testing.T) {
 	b := ownerFixture(t)
 	if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: "#e", Owner: "alice@h", Allow: []string{"alice@h"}}); err != nil {

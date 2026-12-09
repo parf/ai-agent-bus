@@ -12,7 +12,9 @@ import (
 // it (Plans/issues/2026-12/2026-12-06.md J212). An exact match always wins, so
 // two records that already hold both spellings each keep their own; a
 // foreign realm, a mounted name and a node with no realm are never paired,
-// nor is a realm a directory backs, whose names are enrolled, not registered.
+// nor is a realm a directory backs, whose names are enrolled, not registered,
+// nor a name whose instance itself ends in "@something": bare, it would name
+// a record in that other realm.
 // Users are never paired either: `alice` and `alice@team` stay two people.
 
 // otherSpelling is name's other spelling on this node, or "" when it has
@@ -34,7 +36,13 @@ func (b *Bus) otherSpelling(name string) string {
 	}
 	switch n.Realm {
 	case own:
-		n.Realm = ""
+		// An instance ending in "@something" would read, once bare, as a name
+		// in that realm: such a name has no other spelling.
+		full := n.String()
+		if bare := protocol.WithoutRealm(full, own); bare != full {
+			return bare
+		}
+		return ""
 	case "":
 		n.Realm = own
 	default:
