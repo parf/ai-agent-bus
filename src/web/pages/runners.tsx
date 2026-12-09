@@ -87,28 +87,30 @@ const exitText = (e: Exit) => `${e.code < 0 ? "killed by a signal" : `exit ${e.c
 /** What one call to a runner observed: its parsed answer, or why there is none. */
 type Observed = { answer: Answer; at: Date; said?: string } | { problem: string; uncertain?: boolean };
 
-async function observe(ctx: Ctx, name: string, verb: string, waitMs: number): Promise<Observed> {
+async function observe(ctx: Ctx, name: string, verb: string, waitMs: number, hide: (text: string) => string = t => t): Promise<Observed> {
   let r: CallResult;
   try { r = await ctx.call(name, verb, waitMs); }
   catch (e) {
-    if (e instanceof Refusal) return { problem: `The bus refused the call: ${e.detail}` };
+    if (e instanceof Refusal) return { problem: `The bus refused the call: ${hide(e.detail)}` };
     // The send itself went unanswered: it may have arrived.
     if (e instanceof Unreachable) return { problem: "The daemon did not answer the call; it may still have been sent.", uncertain: true };
     throw e;
   }
   if (r.kind === "timeout") return { problem: `No answer within ${waitMs / 1000} s. The runner may be stopped or busy; nothing here says its agents are gone.`, uncertain: true };
   if (r.kind === "done") return { problem: "The runner finished and sent no answer.", uncertain: true };
-  if (r.kind === "lost") return { problem: `The call was sent, and waiting for its answer failed: ${r.why}.`, uncertain: true };
+  if (r.kind === "lost") return { problem: `The call was sent, and waiting for its answer failed: ${hide(r.why)}.`, uncertain: true };
+  // Hidden before anything is cut: a cut could split what is hidden.
+  const body = hide(r.body);
   // A status may be followed by a line of its own: remove says what it kept.
-  const nl = r.body.indexOf("\n");
-  const said = nl < 0 ? undefined : r.body.slice(nl + 1).trim() || undefined;
+  const nl = body.indexOf("\n");
+  const said = nl < 0 ? undefined : body.slice(nl + 1).trim() || undefined;
   try {
-    const a = JSON.parse(nl < 0 ? r.body : r.body.slice(0, nl)) as Answer;
+    const a = JSON.parse(nl < 0 ? body : body.slice(0, nl)) as Answer;
     if (currentRunnerAnswer(a)) return { answer: a, at: new Date(), said };
     return { problem: "The runner returned an unsupported status response; each agent needs key, name, state and enabled fields." };
   } catch {}
   // A runner's refusal of a verb is a text answer, shown as it said it.
-  return { problem: `The runner answered: ${r.body.slice(0, 500)}` };
+  return { problem: `The runner answered: ${body.slice(0, 500)}` };
 }
 
 const href = (name: string) => `/runner?name=${encodeURIComponent(name)}`;
@@ -385,8 +387,8 @@ async function postReload(ctx: Ctx): Promise<Response> {
 
 /** A call that changes the runner, and the page after it: the runner's answer,
  *  a refusal, or an outcome not known — never read as success. */
-async function act(ctx: Ctx, rec: Rec, body: string, what: string, waitMs: number): Promise<{ o: Observed; note: { done?: string; warning?: string }; answered: boolean }> {
-  const o = await observe(ctx, rec.name, body, waitMs);
+async function act(ctx: Ctx, rec: Rec, body: string, what: string, waitMs: number, hide?: (text: string) => string): Promise<{ o: Observed; note: { done?: string; warning?: string }; answered: boolean }> {
+  const o = await observe(ctx, rec.name, body, waitMs, hide);
   if ("answer" in o) return { o, answered: true, note: { done: `${what}: the runner answered.` } };
   if (!o.uncertain) return { o, answered: false, note: { warning: `${what} was not carried out. ${o.problem}` } };
   // A fresh status, never the call's own answer: answered stays false.
@@ -490,7 +492,7 @@ function notRemovable(rec: Rec, key: string, answer: Answer | null | undefined):
 
 /** A runner's words about an install, with the address the visitor sent cut
  *  out: a refusal may repeat it, and it may carry what should not be shown. */
-const hideAddress = (text: string | undefined, url: string) => text && url ? text.split(url).join("[the repository address]") : text;
+const hideAddress = (text: string, url: string) => url ? text.split(url).join("[the repository address]") : text;
 
 /** Install a package, or with `agent` update that one: from its bundled copy,
  *  or from a repository at a pinned commit, which needs the name typed again. */
@@ -755,8 +757,8 @@ async function postInstall(ctx: Ctx): Promise<Response> {
     if (ctx.f("confirm").trim() !== agent) return settingsPage(ctx, rec, back, { warning: `Type ${agent} again to install code from a repository; nothing was installed.` });
     args += ` git ${url} ${commit}`;
   }
-  const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.install", args), `${replace ? "Updating" : "Installing"} ${agent}`, waits.install);
-  return settingsPage(ctx, rec, back, { done: hideAddress(note.done, url), warning: hideAddress(note.warning, url) }, undefined, back && "answer" in o ? o : undefined);
+  const { o, note } = await act(ctx, rec, verbCall(ctx, "runner.install", args), `${replace ? "Updating" : "Installing"} ${agent}`, waits.install, t => hideAddress(t, url));
+  return settingsPage(ctx, rec, back, note, undefined, back && "answer" in o ? o : undefined);
 }
 
 /** Remove a writable package, with its name typed again. */

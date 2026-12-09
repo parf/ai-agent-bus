@@ -1099,4 +1099,9 @@ test("a refusal that repeats the repository address shows it cut out", async () 
   const t = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: "https://example.org/echo-sentinel.git", commit: COMMIT40, confirm: "hello" })).text();
   expect(t).toContain("Updating hello was not carried out. The runner answered: error: could not fetch [the repository address]");
   expect(t).not.toContain("echo-sentinel");
+  // Longer than the 500 characters shown of a refusal: hidden before the cut.
+  const long = `https://example.org/${"private-sentinel/".repeat(40)}echo.git`;
+  const cut = await (await req("/runner-install", s, { name: A, agent: "hello", replace: "1", url: long, commit: COMMIT40, confirm: "hello" })).text();
+  expect(cut).toContain("The runner answered: error: could not fetch [the repository address]");
+  expect(cut).not.toContain("private-sentinel");
 });
