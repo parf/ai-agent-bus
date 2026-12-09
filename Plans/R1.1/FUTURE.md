@@ -69,3 +69,9 @@ Release and test follow-ups from the 1.1.2 publication, for the [post-1.1](READM
 ## Pruning finished batch jobs
 
 - **What:** delete a finished batch job from `#ai`'s KV once the provider's 30-day retention has passed; today each final job stays, and every poll lists it.
+
+## Bedrock cost and more
+
+- **What:** `#bedrock` cost reporting: prices per model in Configuration, or from the AWS Price List API; `#ai`'s `model <id>` lookup; an opt-in live test.
+- **Deferred:** T-116 (owner via #ab-dir, 2026-12-09): v1 is a minimal proxy, `ask` and `models` only.
+- **To start it:** the owner asks for cost on Bedrock calls.

@@ -209,6 +209,16 @@ agent_voyage() {
   else skipped=$((skipped+1)); fi
 }
 
+agent_bedrock() {
+  if normal; then
+    sec "Bedrock proxy signing, region form and AWS credential secrecy"
+    local out rc
+    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/bedrock -p 'test_*.py' -v 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "Bedrock transport, signing and key secrecy" "$rc"
+  else skipped=$((skipped+1)); fi
+}
+
 
 agent_linear() {
   if normal; then

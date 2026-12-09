@@ -318,6 +318,14 @@
         "src/agents/shared/batch_runner.py"
       ]
     },
+    "agent_bedrock": {
+      "tags": "L",
+      "paths": [
+        "src/agents/bedrock/",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/provider_http.py"
+      ]
+    },
     "agent_linear": {
       "tags": "L",
       "paths": [
@@ -1112,6 +1120,22 @@
           "agents/voyage",
           "-p",
           "test_batch.py",
+          "-v"
+        ]
+      }
+    ],
+    "agent_bedrock": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/bedrock",
+          "-p",
+          "test_*.py",
           "-v"
         ]
       }

@@ -1,0 +1,67 @@
+{
+  "description": "Get Amazon Bedrock model answers without giving callers the AWS keys. Ask a question, or list the region's text models. Send ask with a prompt.",
+  "version": "1.0.0",
+  "released": "2026-12-09",
+  "command": "./bedrock.py",
+  "form": "json",
+  "processes": "0..3",
+  "deadline": "90s",
+  "needs": {
+    "network": [
+      "bedrock-runtime.amazonaws.com",
+      "bedrock.amazonaws.com"
+    ]
+  },
+  "tags": [],
+  "license": "LicenseRef-PolyForm-Strict-1.0.0",
+  "author": "Sergey Porfiriev",
+  "homepage": "https://parf.dev/agent-bus/",
+  "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/bedrock.md",
+  "body_formats": [
+    "text",
+    "json"
+  ],
+  "methods": {
+    "ask": {
+      "help": "Get a model answer. Send prompt text for a text reply with its token usage, or a Bedrock Converse request for the provider response as JSON.",
+      "args": [
+        {
+          "name": "prompt",
+          "type": "json",
+          "rest": true,
+          "help": "Prompt text, or a Converse request object in JSON with an optional model; text returns assistant text, an object returns provider JSON"
+        }
+      ]
+    },
+    "models": {
+      "text": "models [--json] [<word>]",
+      "help": "List the region's text models as a table: provider, input kinds and inference types; the configured default is marked.",
+      "args": [
+        {
+          "name": "json",
+          "type": "bool",
+          "optional": true,
+          "help": "Return the provider's model summaries instead of the table"
+        },
+        {
+          "name": "filter",
+          "type": "string",
+          "optional": true,
+          "help": "Keep models whose ID or name contains this word"
+        }
+      ]
+    }
+  },
+  "config": {
+    "model": {
+      "type": "string",
+      "help": "Default model ID for ask without model",
+      "default": "openai.gpt-oss-120b-1:0"
+    },
+    "region": {
+      "type": "string",
+      "help": "AWS region of the Bedrock endpoints, such as us-east-2",
+      "default": "us-east-2"
+    }
+  }
+}
