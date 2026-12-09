@@ -214,12 +214,12 @@ Owner, 2026-12-09 (T-118).
 
 ## Agent capabilities
 
-- ☐ RT23 Agent capabilities: every agent answers `help` (minimum); callers learn which further asks an agent answers before sending them (owner, 2026-10-26)
+- ✅ RT23 Agent capabilities: every agent answers `help` (minimum); callers learn which further asks an agent answers before sending them (owner, 2026-10-26)
   - Plus an optional `status` an agent may declare; the web shows it and may offer actions based on it (owner, 2026-10-26)
   - Exposed to bus MCP users too: `status` as an `ab_send` ask, and the capabilities line read before other asks (owner, 2026-10-26)
   - Q191 settled: status only on the agent’s own page; no mass polling or status in `ab_ls`; the web offers restart on `failed` only ([policy](agent-capabilities.md#proposal), [decision](DECISIONS.md#recorded-decisions)).
   - Acceptance: the web record page and doctor send no ask an agent did not declare; an agent that answers only `help` costs one round trip and never a timeout
-  - Remaining: document and implement capability discovery (constitution § agent self-description, authoring checklist, create-agent prompt), updating every bundled and standalone agent and the MCP face. The settled status policy is not reopened.
+  - State: the declarations landed in `644efa79` and caller checks in `96e81534`, read by W1C. The Web Face fixture checks that a help-only agent gets one `help` call and no extra probe.
   - Home: [proposal](agent-capabilities.md#proposal).
 
 ## Node cleanup
