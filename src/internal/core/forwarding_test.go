@@ -441,3 +441,27 @@ func TestStoredPubsubQueueSettingsAreRefused(t *testing.T) {
 		{Name: "timed@h", Kind: protocol.KindPubSub, Owner: "alice@h", TTL: "1h", Bound: 5, Full: protocol.OverflowRing},
 	}}, "alice@h"), ""))
 }
+
+// The destination's ACL is asked before its declared state: a down
+// destination that no longer allows its source is the ACL's refusal, and is
+// logged as one (Plans/R1.2/records.md#down-and-retired).
+func TestADeclaredDestinationsACLComesBeforeItsState(t *testing.T) {
+	b := forwardFixture(t)
+	rep := &reports{}
+	b.Journal(rep)
+	if _, err := b.Manage("alice@h", Management{Name: "#a@h", Subs: &[]string{"#b@h"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Allow: &[]string{"sender@h"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusDown)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "y"}); !errors.Is(err, ErrNotAllow) || errors.Is(err, ErrDown) {
+		t.Fatalf("a down destination that no longer allows its source: %v", err)
+	}
+	if !rep.has("the route from #a@h to #b@h is broken: #b@h no longer allows #a@h") {
+		t.Fatalf("the declared destination's ACL refusal was not logged: %v", rep.lines)
+	}
+}
