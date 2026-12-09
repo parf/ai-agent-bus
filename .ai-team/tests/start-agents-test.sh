@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Test .ai-team/start-agents.sh and .ai-team/launch.sh with fake agent-bus, kitty, tmux, launchers and ai-usage
+# under tmp/: nothing real is started, stopped, opened or sent, and the live team is never called.
+# Run: bash .ai-team/tests/start-agents-test.sh [path of start-agents.sh under test]   (default .ai-team/start-agents.sh)
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+script=$(realpath "${1:-$here/../start-agents.sh}")
+launch=$(dirname "$script")/launch.sh
+base=$(mktemp -d /usr/local/src/ai-agent-bus/tmp/start-agents-test.XXXXXX) || exit 1
+trap 'rm -rf "$base"' EXIT
+fails=0
+check() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fails=$((fails+1)); fi; }
+has() { if [[ $2 == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: '$3' not in: $2"; fails=$((fails+1)); fi; }
+# A roster row, its columns joined by one space: row WINDOW.
+row() { grep -E "^  $1 " <<< "$out" | tr -s ' ' | sed 's/^ //'; }
+lacks() { if [[ $2 != *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: '$3' found in: $2"; fails=$((fails+1)); fi; }
+
+bin=$base/bin; home=$base/home; log=$base/calls.log
+mkdir -p "$bin" "$home"
+# agent-bus: logs every call; ls answers $FAKE_LS, a tmux-sessions call answers its method, send answers ok.
+cat >"$bin/agent-bus" <<'EOF'
+#!/bin/bash
+printf 'agent-bus %s\n' "$*" >>"$FAKE_LOG"
+case " $* " in
+    *" ls "*) printf '%s\n' "${FAKE_LS:-[]}" ;;
+    *" call "*) for m in list start stop; do [[ " $* " == *" $m"* ]] && { printf '{"body":"fake %s"}\n' "$m"; exit 0; }; done ;;
+esac
+exit 0
+EOF
+# kitty: `@ ... ls` works only when FAKE_KITTY_READY=1; everything else is logged.
+cat >"$bin/kitty" <<'EOF'
+#!/bin/bash
+printf 'kitty %s\n' "$*" >>"$FAKE_LOG"
+if [[ " $* " == *" ls "* ]]; then [[ ${FAKE_KITTY_READY:-0} == 1 ]] && echo '[{"tabs":[]}]' && exit 0; exit 1; fi
+exit 0
+EOF
+printf '#!/bin/bash\nprintf "tmux %%s\\n" "$*" >>"$FAKE_LOG"\n' >"$bin/tmux"
+# Launchers print what they were given.
+for l in ab-claude ab-codex ab-opencode; do printf '#!/bin/bash\nprintf "%s"; printf " [%%s]" "$@"; echo\n' "$l" >"$bin/$l"; done
+chmod +x "$bin"/*
+export FAKE_LOG=$log
+PATH=$bin:/usr/bin:/bin
+unset KITTY_LISTEN_ON AGENT_BUS_NAME DISPLAY WAYLAND_DISPLAY NO_COLOR
+
+config=$base/config.json
+cfg() { # window lines "NAME BUSNAME ACCOUNT COMMAND..." → $config
+    local name bus acct cmd first=1
+    { echo '{"session":"AB-DVP","windows":['
+      while read -r name bus acct cmd; do
+          ((first)) || echo ','; first=0
+          jq -n --arg n "$name" --arg b "$bus" --arg a "$acct" --arg c "$cmd" \
+              '{name: $n, cwd: "/", command: $c, env: ({AB_ACCOUNT: $a} + (if $b == "-" then {} else {AGENT_BUS_NAME: $b} end))}
+               | if $a == "omit" then .env |= del(.AB_ACCOUNT) else . end'
+      done
+      echo ']}'; } >"$config"
+}
+L=/usr/local/src/ai-agent-bus/.ai-team/launch.sh
+P=/usr/local/src/ai-agent-bus/Plans/Team.v2/roles
+good_cfg() {
+    cfg <<EOF
+DIR #ab-dir claude-4 env -u CLAUDE_CODE_CHILD_SESSION $L --restart --tag ab-dvp --descr Director --append-system-prompt-file $P/dir.md
+W2B #ab-w2b claude-4 env -u CLAUDE_CODE_CHILD_SESSION $L --restart --tag ab-dvp --descr Worker-2b --append-system-prompt-file $P/worker2.md
+LEAD1 #ab-lead1 claude-1 env -u CLAUDE_CODE_CHILD_SESSION $L --restart --tag ab-dvp --descr Lead-1 --append-system-prompt-file $P/lead1.md
+W2C #ab-w2c codex env -u CLAUDE_CODE_CHILD_SESSION $L --restart --tag ab-dvp --descr Worker-2c 'Read $P/worker2.md'
+QA2 #ab-qa2 glm env -u CLAUDE_CODE_CHILD_SESSION $L --restart --tag ab-dvp --descr QA-2 --prompt 'Read $P/qa2.md'
+GATE - none agent-bus run '#ab-gate' --algo=json --tags=ab-dvp /x/gate.sh
+EOF
+}
+sa() { : >"$log"; out=$(HOME=$home AB_DVP_CONFIG=$config "$@" 2>&1); rc=$?; calls=$(cat "$log"); }
+run_sa() { sa bash "$script" "$@"; }
+
+echo '# the roster without ai-usage: blank usage, exit 0'
+good_cfg
+run_sa -r
+check 'no ai-usage: exit 0' "$rc" 0
+has 'no ai-usage: says so' "$out" 'no usage: ~/bin/ai-usage is missing'
+check 'no ai-usage: W2B row, account, blanks' "$(row W2B)" 'W2B #ab-w2b claude-4 - - - - stopped'
+check 'no ai-usage: the gate is known by its run name' "$(row GATE)" 'GATE #ab-gate none - - - - stopped'
+lacks 'not a terminal: no colour' "$out" $'\033['
+
+echo '# the roster with ai-usage'
+mkdir -p "$home/bin"
+cat >"$home/bin/ai-usage" <<'EOF'
+#!/bin/bash
+[[ $1 == -c ]] || exit 2
+echo '{"claude":{"5hr":[10,137],"weekly":[94,1757]},"claude-4":{"5hr":[48,27],"weekly":[47,8837]},"codex":{"weekly":[73,7492]},"glm":{"5hr":[3,284],"weekly":[1,10062]}}'
+EOF
+chmod +x "$home/bin/ai-usage"
+FAKE_LS='[{"name":"#ab-w2b@parf.us","readers":1},{"name":"#ab-dir","readers":0}]' run_sa -r
+check 'ai-usage: exit 0' "$rc" 0
+check 'ai-usage: claude-4 usage and time left' "$(row W2B)" 'W2B #ab-w2b claude-4 48% 27m 47% 6d3h live'
+check 'ai-usage: claude-1 reads the key claude' "$(row LEAD1)" 'LEAD1 #ab-lead1 claude-1 10% 2h17m 94% 1d5h stopped'
+check 'ai-usage: codex has no 5h window' "$(row W2C)" 'W2C #ab-w2c codex - - 73% 5d4h stopped'
+check 'ai-usage: a window with no reader is stopped' "$(row DIR)" 'DIR #ab-dir claude-4 48% 27m 47% 6d3h stopped'
+FAKE_LS='[{"name":"#ab-w2b@parf.us","readers":1}]' sa python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' bash "$script" -r
+has 'a terminal: usage is coloured' "$out" $'\033[31m94%'
+has 'a terminal: a stopped window is dim' "$out" $'\033[2m'
+printf '#!/bin/bash\nsleep 30\n' >"$home/bin/ai-usage"
+start=$SECONDS; AB_USAGE_TIMEOUT=1 run_sa -r
+check 'a hanging ai-usage: exit 0' "$rc" 0
+check 'a hanging ai-usage: bounded by the timeout' "$(( SECONDS - start < 10 ))" 1
+has 'a hanging ai-usage: blank usage' "$out" 'no usage'
+printf '#!/bin/bash\necho not json; exit 3\n' >"$home/bin/ai-usage"
+run_sa -r
+check 'a failing ai-usage: exit 0' "$rc" 0
+has 'a failing ai-usage: blank usage' "$out" 'no usage'
+rm "$home/bin/ai-usage"
+
+echo '# the config names each account once'
+good_cfg
+run_sa --status
+check 'the status shows the roster' "$(grep -c '^  W2B ' <<< "$out")" 1
+lacks 'status starts nothing' "$calls" ' start'
+sed -i "s| $L --restart --tag ab-dvp --descr Worker-2b| ab-claude -4 --restart --tag ab-dvp --descr Worker-2b|" "$config"
+run_sa -r
+check 'a command naming its launcher is refused' "$rc" 65
+has 'refused: says why' "$out" 'W2B (claude-4) must start through'
+good_cfg; sed -i "s|$L --restart --tag ab-dvp --descr Worker-2b|$L -3 --restart --tag ab-dvp --descr Worker-2b|" "$config"
+run_sa -r
+check 'a command naming -N is refused' "$rc" 65
+has 'refused -N: says AB_ACCOUNT decides' "$out" 'W2B names its launcher or account in its command; AB_ACCOUNT=claude-4 decides it'
+good_cfg; sed -i 's/"claude-1"/"claude-9"/' "$config"
+run_sa -r
+check 'an unknown account is refused' "$rc" 65
+good_cfg; jq '.windows[1].env |= del(.AB_ACCOUNT)' "$config" >"$config.n" && mv "$config.n" "$config"
+run_sa -r
+check 'a missing account is refused' "$rc" 65
+has 'a missing account: names the window' "$out" 'W2B has no env AB_ACCOUNT'
+sa env AB_DVP_CONFIG="$(dirname "$script")/ab-dvp-v2-config.json" bash "$script" -r
+check "the team's own config passes" "$rc" 0
+has "the team's config: QA1 on glm" "$(row QA1)" 'QA1 #ab-qa1 glm'
+has "the team's config: W2A on claude-4" "$(row W2A)" 'W2A #ab-w2a claude-4'
+
+echo '# --run WINDOW and --dry-run'
+good_cfg
+FAKE_KITTY_READY=1 run_sa --run w2b '#ab-w2c' --dry-run --to unix:/x
+check 'run two windows: exit 0' "$rc" 0
+has 'run two windows: one start call naming them' "$out" "dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 60s start W2B W2C"
+lacks 'run two windows: no CEO tab' "$out" 'CEO'
+lacks 'dry-run: no start reaches the bus' "$calls" ' start'
+lacks 'dry-run: no tab is opened' "$calls" 'launch'
+FAKE_KITTY_READY=1 run_sa --run W2B CEO --dry-run --to unix:/x
+has 'CEO named: its tab opens' "$out" 'dry-run: kitty @ --to unix:/x launch --type=tab --tab-title CEO'
+run_sa --run W9 --dry-run
+check 'an unknown window is refused' "$rc" 64
+has 'unknown window: lists the windows' "$out" "unknown window 'W9'; windows: DIR W2B LEAD1 W2C QA2 GATE"
+rm "$bin/ab-codex"
+FAKE_KITTY_READY=1 run_sa --run W2C --dry-run --to unix:/x
+check 'a missing launcher stops the run' "$rc" 69
+has 'missing launcher: named' "$out" 'missing launcher: ab-codex'
+lacks 'missing launcher: before any start' "$out" 'start W2C'
+FAKE_KITTY_READY=1 run_sa --run W2B GATE --dry-run --to unix:/x
+check 'a run without the missing launcher goes on' "$rc" 0
+printf '#!/bin/bash\nprintf "ab-codex"; printf " [%%s]" "$@"; echo\n' >"$bin/ab-codex"; chmod +x "$bin/ab-codex"
+
+echo '# nothing to start opens no Kitty'
+export DISPLAY=:0
+FAKE_LS='[{"name":"#ab-w2b@parf.us","readers":1}]' run_sa --run W2B --dry-run
+check 'all selected live: exit 0' "$rc" 0
+has 'all selected live: says so' "$out" 'Every selected window already runs: no Kitty opened.'
+lacks 'all selected live: no Kitty' "$calls$out" '--detach'
+run_sa --run W2B --dry-run
+has 'one missing: a detached Kitty would open' "$out" 'dry-run: kitty --detach'
+has 'one missing: it reruns only that window' "$out" 'start-agents.sh --run W2B --to'
+unset DISPLAY
+
+echo '# --stop'
+good_cfg
+run_sa --stop --dry-run
+check 'bare stop: exit 0' "$rc" 0
+has 'bare stop: DIR is left running' "$out" 'Leaving DIR running: name it to stop it.'
+has 'bare stop: every other window' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B LEAD1 W2C QA2 GATE'
+lacks 'stop dry-run: nothing reaches the bus' "$calls" ' stop'
+AGENT_BUS_NAME='#ab-w2b' run_sa --stop w2b DIR qa2 --dry-run
+has 'named stop: the others first' "$out" 'stop DIR QA2'
+check "named stop: the caller's own window in a last call" "$(grep 'dry-run:' <<< "$out" | tail -1)" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B'
+AGENT_BUS_NAME='#ab-w2b@parf.us' run_sa --stop --dry-run
+check 'a bare stop from a window: its own last' "$(grep 'dry-run:' <<< "$out" | tail -1)" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B'
+run_sa --stop CEO
+check 'stop CEO is refused' "$rc" 64
+FAKE_KITTY_READY=1 run_sa --stop W2B --to unix:/x
+has 'a real stop calls #tmux-sessions with the window' "$calls" "agent-bus call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B"
+
+echo '# --roles --dry-run'
+run_sa --roles --dry-run
+has 'roles dry-run: prints the send' "$out" "dry-run: owner send --topic=role --tag=ab-dvp-role-ab-w2b #ab-w2b Read your role again now: $P/worker2.md"
+lacks 'roles dry-run: nothing sent' "$calls" ' send '
+
+echo '# launch.sh'
+la() { out=$(PATH=$bin:/usr/bin:/bin AB_ACCOUNT=$1 "$launch" "${@:2}" 2>&1); rc=$?; }
+la claude-4 --which; check 'claude-4: ab-claude -4' "$out" 'ab-claude -4'
+la claude-1 --which; check 'claude-1: ab-claude alone' "$out" 'ab-claude'
+la codex --which; check 'codex: ab-codex' "$out" 'ab-codex'
+la glm --which; check 'glm: ab-opencode' "$out" 'ab-opencode'
+la none --which; check 'none is not an AI account' "$rc" 64
+la '' --restart; check 'no account is refused' "$rc" 64
+la claude-4 --model opus --effort max --restart --descr Worker-2a --append-system-prompt-file /r.md
+check 'launch: flag from the account, descr gains it, the rest unchanged' "$out" \
+    'ab-claude [-4] [--model] [opus] [--effort] [max] [--restart] [--descr] [Worker-2a, account claude-4] [--append-system-prompt-file] [/r.md]'
+la codex --descr=W --restart 'a prompt'
+check 'launch: --descr= form' "$out" 'ab-codex [--descr=W, account codex] [--restart] [a prompt]'
+
+echo
+(( fails == 0 )) && echo "all passed" || echo "$fails failed"
+exit $(( fails > 0 ))

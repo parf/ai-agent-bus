@@ -4,55 +4,80 @@ set -euo pipefail
 
 team_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo_dir=$(git -C "$team_dir" rev-parse --show-toplevel)
-config=$team_dir/ab-dvp-v2-config.json
+config=${AB_DVP_CONFIG:-$team_dir/ab-dvp-v2-config.json}
+# The path the configured commands name; tests point it at the copy under test.
+launch=${AB_DVP_LAUNCH:-/usr/local/src/ai-agent-bus/.ai-team/launch.sh}
 session=AB-DVP
 sessions_agent='#tmux-sessions/ab-dvp@parf.us'
 run=0
 roles=0
 stop=0
 status=0
+roster_only=0
+dry_run=0
+declare -a selected=()
 kitty_socket=${KITTY_LISTEN_ON:-}
 kitty_bg_image=${KITTY_BG_IMAGE:-$HOME/.config/kitty/bg/ab.png}
+# The caller's own bus name, read before owner() drops it: --stop stops the caller's window last.
+caller=${AGENT_BUS_NAME:-}
+# The window a bare --stop leaves running: the director, who runs the team. Name it to stop it.
+protected=DIR
 
 usage() {
     cat <<'EOF'
-Usage: .ai-team/start-agents.sh [--status | --stop | --roles] [--to KITTY_SOCKET]
+Usage: .ai-team/start-agents.sh [--run [WINDOW ...] | --stop [WINDOW ...] | --status | -r | --roles]
+                                [--dry-run] [--to KITTY_SOCKET]
 
 Without arguments, start the whole team and CEO. Use --status to inspect without starting.
+A WINDOW is a configured window name (W2B) or its bus name (#ab-w2b); case does not matter.
 
 On start:
   1. start missing windows through #tmux-sessions/ab-dvp (never by hand);
   2. open two Kitty tabs: CEO (the #ab-ceo session, unless it is already live)
      and AB-DVP (the team's tmux session; switch windows inside it);
-  3. return at once; a detached follow-up waits up to 120 s for every #ab- name
-     to have a reader (and sends --roles), logging to tmp/start-agents.log.
+  3. return at once; a detached follow-up waits up to 120 s for every started
+     name to have a reader (and sends --roles), logging to tmp/start-agents.log.
 An unavailable Kitty socket starts a detached Kitty with remote control
-(unix:$XDG_RUNTIME_DIR/ab-dvp-kitty-$UID); the tabs open inside it.
-Open tabs are kept; live windows are never restarted.
+(unix:$XDG_RUNTIME_DIR/ab-dvp-kitty-$UID) and the tabs open inside it, unless
+every selected window already runs. Open tabs are kept; live windows are never restarted.
 
-  --run              Start the team and open the tabs (also the default)
-  --status           Show help, Kitty availability and team status only
-  --stop             Stop every team window through #tmux-sessions (SIGTERM, 10 s to
-                     save); the CEO tab is not a team window and keeps running
-  --roles            Send every team window a message to re-read its role file,
-                     Plans/Team.v2/roles/common.md and its checkpoint; sent,
-                     not waited for (after --run when both)
-  --to KITTY_SOCKET  Target a Kitty remote-control socket
-  -h, --help         Show this help and current team status
+A window's account is its env AB_ACCOUNT in ab-dvp-v2-config.json: claude-1..5, codex,
+glm, or none for a window without AI. .ai-team/launch.sh turns it into the launcher,
+so a command never names ab-claude, ab-codex, ab-opencode or -N itself.
+
+  --run [WINDOW ...]  Start the team and open the tabs (also the default); with WINDOWs,
+                      start only those, and open the CEO tab only when CEO is named
+  --status            Show help, Kitty availability, team status and the roster only
+  -r, --roster        Show only the roster: each window's account, its usage and state
+  --stop [WINDOW ...] Stop team windows through #tmux-sessions (SIGTERM, 10 s to save);
+                      no WINDOW = every window except DIR, which stops only when named.
+                      The caller's own window stops last. CEO is a tab, not a window
+  --roles             Send every team window a message to re-read its role file,
+                      Plans/Team.v2/roles/common.md and its checkpoint; sent,
+                      not waited for (after --run when both)
+  --dry-run           Print what would be started, stopped, opened or sent; change nothing
+  --to KITTY_SOCKET   Target a Kitty remote-control socket
+  -h, --help          Show this help and current team status
+
+Roster usage comes from ~/bin/ai-usage -c when it is installed: percent used, and LEFT
+until that window resets. Without it the usage columns stay blank.
 EOF
 }
 
+die() { local code=$1; shift; echo "start-agents: $*" >&2; exit "$code"; }
+
 while (($#)); do
     case "$1" in
-        --run) run=1; shift ;;
+        --run|--stop)
+            [[ $1 == --run ]] && run=1 || stop=1
+            shift
+            while (($#)) && [[ $1 != -* ]]; do selected+=("$1"); shift; done ;;
         --roles) roles=1; shift ;;
-        --stop) stop=1; shift ;;
         --status) status=1; shift ;;
+        -r|--roster) roster_only=1; shift ;;
+        --dry-run) dry_run=1; shift ;;
         --to)
-            if (($# < 2)) || [[ -z $2 ]]; then
-                echo 'start-agents: --to requires a Kitty socket' >&2
-                exit 64
-            fi
+            (($# >= 2)) && [[ -n $2 ]] || die 64 '--to requires a Kitty socket'
             kitty_socket=$2
             shift 2
             ;;
@@ -61,32 +86,147 @@ while (($#)); do
     esac
 done
 
-if (( ! run && ! stop && ! roles && ! status )); then run=1; fi
-
-if (( run && stop )); then echo 'start-agents: --run and --stop together' >&2; exit 64; fi
+if (( ! run && ! stop && ! roles && ! status && ! roster_only )); then run=1; fi
+if (( run && stop )); then die 64 '--run and --stop together'; fi
 
 for executable in agent-bus jq tmux; do
-    if ! command -v "$executable" >/dev/null 2>&1; then
-        echo "start-agents: missing command: $executable" >&2
-        exit 69
-    fi
+    command -v "$executable" >/dev/null 2>&1 || die 69 "missing command: $executable"
 done
 
 # The owner's own credential: a session's AGENT_BUS_* would act as that agent.
 owner() { env -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR -u AGENT_BUS_NAME -u AGENT_BUS_SESSION_FILE agent-bus "$@"; }
 body() { jq -r '.body // empty' 2>/dev/null; }
+# A call that starts, stops, opens or sends: printed instead under --dry-run, to the script's own
+# output (fd 3), so a caller that silences or captures the call's output still shows it.
+exec 3>&1
+act() { if (( dry_run )); then printf 'dry-run: %s\n' "$*" >&3; else "$@"; fi; }
+# A start or stop through #tmux-sessions: WAIT METHOD [WINDOW ...]; its answer indented.
+sessions_call() {
+    local wait=$1; shift
+    if (( dry_run )); then printf 'dry-run: owner call %s --wait %s %s\n' "$sessions_agent" "$wait" "$*"; return; fi
+    owner call "$sessions_agent" --wait "$wait" "$@" | body | sed 's/^/  /'
+}
 
-mapfile -t windows < <(jq -r '.windows[].name' "$config")
-mapfile -t names < <(jq -r '.windows[].env.AGENT_BUS_NAME // empty' "$config")
-expected=("${names[@]}" '#ab-gate' '#ab-ceo')
+# One pass over the configuration, in config order: window, bus name, account, command.
+# A window without AGENT_BUS_NAME (the gate) is known by the name its `agent-bus run` registers.
+declare -a windows=() names=()
+declare -A bus_of=() account_of=() command_of=()
+while IFS=$'\x1f' read -r w n env_name a c; do
+    windows+=("$w"); bus_of[$w]=$n; account_of[$w]=$a; command_of[$w]=$c
+    [[ -n $env_name ]] && names+=("$env_name")
+done < <(jq -r '.windows[] | [.name,
+        (.env.AGENT_BUS_NAME // ((.command | capture("agent-bus run '\''(?<n>#[^'\'']+)'\''")?.n) // "")),
+        (.env.AGENT_BUS_NAME // ""), (.env.AB_ACCOUNT // ""), .command] | join("\u001f")' "$config")
+expected=()
+for w in "${windows[@]}"; do [[ -n ${bus_of[$w]} ]] && expected+=("${bus_of[$w]}"); done
+expected+=('#ab-ceo')
+
+# Every window names its account; an AI window starts through launch.sh and names no launcher or -N itself.
+check_config() {
+    local w a c bad=0
+    for w in "${windows[@]}"; do
+        a=${account_of[$w]}; c=${command_of[$w]}
+        case $a in
+            none) continue ;;
+            claude-[1-5]|codex|glm) ;;
+            '') echo "start-agents: config: $w has no env AB_ACCOUNT" >&2; bad=1; continue ;;
+            *) echo "start-agents: config: $w has unknown AB_ACCOUNT '$a' (claude-1..5, codex, glm, none)" >&2; bad=1; continue ;;
+        esac
+        if [[ " $c " != *" $launch "* ]]; then
+            echo "start-agents: config: $w ($a) must start through $launch" >&2; bad=1
+        elif [[ " $c " =~ [[:space:]](ab-claude|ab-codex|ab-opencode)[[:space:]] || " $c " =~ [[:space:]]-[1-9][[:space:]] ]]; then
+            echo "start-agents: config: $w names its launcher or account in its command; AB_ACCOUNT=$a decides it" >&2; bad=1
+        fi
+    done
+    return "$bad"
+}
+check_config || exit 65
+
+# A WINDOW argument → its configured window name.
+resolve_window() {
+    local want=${1,,} w
+    for w in "${windows[@]}"; do
+        [[ ${w,,} == "$want" || ${bus_of[$w],,} == "$want" ]] && { printf '%s\n' "$w"; return 0; }
+    done
+    return 1
+}
+declare -a targets=()
+open_ceo=1
+if ((${#selected[@]})); then
+    open_ceo=0
+    for s in "${selected[@]}"; do
+        if [[ ${s,,} == ceo || ${s,,} == '#ab-ceo' ]]; then
+            (( run )) || die 64 '--stop: CEO is a Kitty tab, not a team window; close its tab to stop it'
+            open_ceo=1; continue
+        fi
+        w=$(resolve_window "$s") || die 64 "unknown window '$s'; windows: ${windows[*]}"
+        targets+=("$w")
+    done
+fi
 
 live_names() { owner ls --tag ab-dvp --json | jq -r '.[] | select((.readers // 0) > 0) | .name' 2>/dev/null || true; }
+is_live_name() { grep -qxF -- "$1" <<< "$2" || grep -q -- "^$1@" <<< "$2"; }
 missing_names() {
-    local live; live=$(live_names)
-    for name in "${expected[@]}"; do
-        grep -qxF -- "$name" <<< "$live" || grep -q -- "^$name@" <<< "$live" || printf '%s\n' "$name"
-    done
+    local live name; live=$(live_names)
+    for name in "$@"; do is_live_name "$name" "$live" || printf '%s\n' "$name"; done
 }
+
+# ai-usage -c key of an account; none has no usage.
+usage_key() { case $1 in claude-1) echo claude ;; none|'') ;; *) echo "$1" ;; esac; }
+# Minutes → "41m", "3h14m", "2d20h".
+dur() {
+    local m=$1
+    if (( m < 60 )); then echo "${m}m"
+    elif (( m < 1440 )); then echo "$((m / 60))h$((m % 60))m"
+    else echo "$((m / 1440))d$((m % 1440 / 60))h"; fi
+}
+# On a terminal only: usage under 25% green, from 70% yellow, from 90% red; a stopped window dim.
+paint() {
+    if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+        awk 'BEGIN { G = "\033[32m"; Y = "\033[33m"; R = "\033[31m"; D = "\033[2m"; Z = "\033[0m" }
+            NR > 1 { s = $0; out = ""
+                while (match(s, /[0-9]+%/)) { p = substr(s, RSTART, RLENGTH - 1) + 0
+                    col = p >= 90 ? R : p >= 70 ? Y : p < 25 ? G : ""
+                    out = out substr(s, 1, RSTART - 1) col substr(s, RSTART, RLENGTH) (col == "" ? "" : Z)
+                    s = substr(s, RSTART + RLENGTH) }
+                $0 = out s; if ($0 ~ /stopped *$/) $0 = D $0 Z }
+            { print }'
+    else
+        cat
+    fi
+}
+# Every window with its account, that account's usage and the window's state.
+show_roster() {
+    local usage_json='' live w acct key h hm wk wm state
+    if [[ -x $HOME/bin/ai-usage ]]; then
+        usage_json=$(timeout "${AB_USAGE_TIMEOUT:-20}" "$HOME/bin/ai-usage" -c 2>/dev/null || true)
+        jq -e 'type == "object"' <<< "$usage_json" >/dev/null 2>&1 || usage_json=''
+    fi
+    live=$(live_names)
+    if [[ -n $usage_json ]]; then
+        echo 'Roster (account from env AB_ACCOUNT; usage % used and LEFT until it resets, from ~/bin/ai-usage -c):'
+    else
+        echo 'Roster (account from env AB_ACCOUNT; no usage: ~/bin/ai-usage is missing or gave nothing):'
+    fi
+    {
+        printf 'WINDOW\tAGENT\tACCOUNT\t5H\tLEFT\tWEEK\tLEFT\tSTATE\n'
+        for w in "${windows[@]}"; do
+            acct=${account_of[$w]}; key=$(usage_key "$acct"); h=-; hm=-; wk=-; wm=-
+            if [[ -n $usage_json && -n $key ]]; then
+                IFS=$'\t' read -r h hm wk wm < <(jq -r --arg k "$key" '.[$k] // {}
+                    | [(.["5hr"][0] // "-"), (.["5hr"][1] // "-"), (.weekly[0] // "-"), (.weekly[1] // "-")]
+                    | map(tostring) | @tsv' <<< "$usage_json" 2>/dev/null || printf -- '-\t-\t-\t-\n')
+                [[ $h =~ ^[0-9]+$ ]] && h="$h%"; [[ $hm =~ ^[0-9]+$ ]] && hm=$(dur "$hm")
+                [[ $wk =~ ^[0-9]+$ ]] && wk="$wk%"; [[ $wm =~ ^[0-9]+$ ]] && wm=$(dur "$wm")
+            fi
+            state=stopped
+            [[ -n ${bus_of[$w]} ]] && is_live_name "${bus_of[$w]}" "$live" && state=live
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$w" "${bus_of[$w]:--}" "$acct" "$h" "$hm" "$wk" "$wm" "$state"
+        done
+    } | column -t -s $'\t' | sed 's/^/  /' | paint
+}
+
+if (( roster_only )); then show_roster; exit 0; fi
 
 # The role file a window was started with: its prompt file, or the file its first prompt names.
 role_file() {
@@ -103,8 +243,10 @@ tell_roles() {
         file=$(role_file "$name")
         [[ -n $file ]] || { printf 'start-agents: no role file for %s in the config.\n' "$name" >&2; failed=1; continue; }
         # Fire and forget: the message waits in the name's inbox until the window reads it.
-        if out=$(owner send --topic=role --tag="ab-dvp-role-${name#\#}" "$name" "$(role_message "$file")" 2>&1); then
-            grep -qxF -- "$name" <<< "$live" && printf 'told %s\n' "$name" || printf 'queued for %s (no reader now)\n' "$name"
+        if out=$(act owner send --topic=role --tag="ab-dvp-role-${name#\#}" "$name" "$(role_message "$file")" 2>&1); then
+            if (( dry_run )); then :
+            elif grep -qxF -- "$name" <<< "$live"; then printf 'told %s\n' "$name"
+            else printf 'queued for %s (no reader now)\n' "$name"; fi
         else
             printf 'start-agents: could not send to %s: %s\n' "$name" "$out" >&2; failed=1
         fi
@@ -122,7 +264,7 @@ elif [[ -z $kitty_socket ]]; then
 elif kitty "${kitty_args[@]}" ls >/dev/null 2>&1; then
     printf 'Kitty: remote control ready (%s).\n' "$kitty_socket"
     kitty_ready=1
-    if (( run )) && [[ -r $kitty_bg_image ]]; then
+    if (( run && ! dry_run )) && [[ -r $kitty_bg_image ]]; then
         kitty "${kitty_args[@]}" set-background-image --all --layout centered "$kitty_bg_image" >/dev/null 2>&1 || true
     fi
 else
@@ -131,13 +273,31 @@ fi
 
 echo 'Windows (#tmux-sessions):'
 owner call "$sessions_agent" --wait 30s list | body | sed 's/^/  /'
-mapfile -t missing < <(missing_names)
+mapfile -t missing < <(missing_names "${expected[@]}")
 printf 'Team names: %d with a reader, %d missing%s\n' \
     "$(( ${#expected[@]} - ${#missing[@]} ))" "${#missing[@]}" \
     "$( ((${#missing[@]})) && printf ': %s' "${missing[*]}")"
+if (( ! run && ! stop )); then show_roster; fi
+
 if (( stop )); then
-    echo 'Stopping every team window through #tmux-sessions:'
-    owner call "$sessions_agent" --wait 120s stop | body | sed 's/^/  /'
+    if ((${#targets[@]} == 0)); then
+        for w in "${windows[@]}"; do [[ $w == "$protected" ]] || targets+=("$w"); done
+        printf 'Leaving %s running: name it to stop it.\n' "$protected"
+    fi
+    # The caller's own window stops last, after the call for every other window has returned.
+    own=''
+    rest=()
+    for w in "${targets[@]}"; do
+        if [[ -n $caller && -n ${bus_of[$w]} && ${bus_of[$w]%%@*} == "${caller%%@*}" ]]; then own=$w; else rest+=("$w"); fi
+    done
+    if ((${#rest[@]})); then
+        printf 'Stopping through #tmux-sessions: %s\n' "${rest[*]}"
+        sessions_call 120s stop "${rest[@]}"
+    fi
+    if [[ -n $own ]]; then
+        printf 'Stopping the caller'\''s own window last: %s\n' "$own"
+        sessions_call 120s stop "$own"
+    fi
     echo 'CEO keeps running; close its tab to stop it.'
     exit 0
 fi
@@ -146,37 +306,68 @@ if (( ! run )); then
     exit 0
 fi
 
+# The windows this run starts, and every launcher they need, checked before anything starts.
+((${#selected[@]})) || targets=("${windows[@]}")
+needed=()
+for w in "${targets[@]}"; do
+    [[ ${account_of[$w]} == none ]] && continue
+    l=$(AB_ACCOUNT=${account_of[$w]} "$team_dir/launch.sh" --which) || die 65 "no launcher for $w (${account_of[$w]})"
+    needed+=("${l%% *}")
+done
+(( open_ceo )) && needed+=(ab-claude)
+for l in $(printf '%s\n' "${needed[@]}" | sort -u); do
+    command -v "$l" >/dev/null 2>&1 || die 69 "missing launcher: $l (needed by the selected windows)"
+done
+
+# Bus names the selected windows and the CEO tab bring up.
+want=()
+for w in "${targets[@]}"; do [[ -n ${bus_of[$w]} ]] && want+=("${bus_of[$w]}"); done
+(( open_ceo )) && want+=('#ab-ceo')
+mapfile -t pending < <(missing_names "${want[@]}")
+
 if (( ! kitty_ready )); then
+    if ((${#pending[@]} == 0)); then
+        echo 'Every selected window already runs: no Kitty opened.'
+        exit 0
+    fi
     if [[ ${AB_DVP_KITTY_BOOTSTRAPPED:-0} == 1 ]]; then
-        echo 'start-agents: new Kitty did not provide a working socket; check remote control.' >&2
-        exit 69
+        die 69 'new Kitty did not provide a working socket; check remote control.'
     fi
     if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
-        echo 'start-agents: no graphical display; run from a desktop session or pass --to.' >&2
-        exit 69
+        die 69 'no graphical display; run from a desktop session or pass --to.'
     fi
     new_socket="unix:${XDG_RUNTIME_DIR:-/tmp}/ab-dvp-kitty-$UID"
     echo 'Opening detached Kitty; the team tabs open inside it.'
+    rerun=(--run "${selected[@]}")
+    (( roles )) && rerun+=(--roles)
+    if (( dry_run )); then act kitty --detach --listen-on "$new_socket" "$team_dir/start-agents.sh" "${rerun[@]}" --to "$new_socket"; exit 0; fi
     exec env -u KITTY_LISTEN_ON AB_DVP_KITTY_BOOTSTRAPPED=1 kitty --detach \
         --listen-on "$new_socket" -o allow_remote_control=socket-only \
         -o background_image="$kitty_bg_image" -o background_image_layout=centered \
-        --directory "$repo_dir" "$team_dir/start-agents.sh" --run --to "$new_socket"
+        --directory "$repo_dir" "$team_dir/start-agents.sh" "${rerun[@]}" --to "$new_socket"
 fi
 
-echo 'Starting missing windows through #tmux-sessions:'
-owner call "$sessions_agent" --wait 60s start | body | sed 's/^/  /'
+if ((${#selected[@]})); then
+    printf 'Starting through #tmux-sessions, if missing: %s\n' "${targets[*]}"
+    sessions_call 60s start "${targets[@]}"
+else
+    echo 'Starting missing windows through #tmux-sessions:'
+    sessions_call 60s start
+fi
 
 open_titles=$(kitty "${kitty_args[@]}" ls | jq -r '.[].tabs[].title')
 has_tab() { grep -qxF -- "$1" <<< "$open_titles"; }
 
-# Tab 1: the CEO session, unless #ab-ceo is already live somewhere.
-if grep -qxF -- '#ab-ceo' <<< "$(live_names)"; then
+# Tab 1: the CEO session, when selected and unless #ab-ceo is already live somewhere.
+if (( ! open_ceo )); then
+    :
+elif grep -qxF -- '#ab-ceo' <<< "$(live_names)"; then
     echo 'Keeping CEO: #ab-ceo is already live.'
 elif has_tab CEO; then
     echo 'Keeping tab CEO: already open.'
 else
     # A launch from a Claude Code tool shell inherits CLAUDE_CODE_CHILD_SESSION, which turns transcripts off.
-    kitty "${kitty_args[@]}" launch --type=tab --tab-title CEO --title CEO --cwd "$team_dir/ceo" \
+    act kitty "${kitty_args[@]}" launch --type=tab --tab-title CEO --title CEO --cwd "$team_dir/ceo" \
         env -u CLAUDE_CODE_CHILD_SESSION -u AGENT_BUS_TOKEN AGENT_BUS_NAME='#ab-ceo' AB_TAB_TITLE=CEO \
         ab-claude -2 --tag ab-dvp --descr 'CEO: owner contact for AB-DVP' \
         --model claude-opus-5-5 \
@@ -189,10 +380,11 @@ fi
 if has_tab "$session"; then
     printf 'Keeping tab %s: already open.\n' "$session"
 else
-    kitty "${kitty_args[@]}" launch --type=tab --tab-title "$session" --title "$session" \
-        --cwd "$repo_dir" tmux attach -t "=$session" >/dev/null
+    act kitty "${kitty_args[@]}" launch --type=tab --tab-title "$session" --title "$session" \
+        --cwd "$repo_dir" tmux attach -t "=$session"
     printf 'Opened tab %s.\n' "$session"
 fi
+(( dry_run )) && exit 0
 
 # Wait for readers in a detached follow-up, so --run returns at once.
 log=$repo_dir/tmp/start-agents.log
@@ -200,9 +392,9 @@ mkdir -p "$repo_dir/tmp"
 follow_up() {
     local deadline=$((SECONDS + 120))
     while :; do
-        mapfile -t missing < <(missing_names)
+        mapfile -t missing < <(missing_names "${want[@]}")
         if ((${#missing[@]} == 0)); then
-            echo "$(date '+%F %T') all team names have a reader."
+            echo "$(date '+%F %T') all started team names have a reader."
             (( roles )) && tell_roles
             return
         fi
