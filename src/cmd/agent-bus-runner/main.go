@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -518,9 +519,23 @@ func (r *runner) agentName(in installed) string {
 
 // local is a name the runner makes for its own agents: bare wherever the
 // daemon pairs it with its own-realm spelling, and on a bare runner; in the
-// realm otherwise, where the two would be different records.
+// realm otherwise, where the two would be different records. An agent whose
+// only kept token is the old @realm file keeps that spelling, its record's,
+// until it is migrated: the listing, the web face and a re-registration all
+// name the record as registered.
 func (r *runner) local(name string) string {
-	if r.pairs || r.realm == "" || r.name != "" && r.bare(r.name) == r.name {
+	if r.realm == "" {
+		return name
+	}
+	full := name + "@" + strings.ToLower(r.realm)
+	if r.pairs {
+		dir := filepath.Join(r.host, "tokens")
+		if !fileExists(filepath.Join(dir, url.PathEscape(name))) && fileExists(filepath.Join(dir, url.PathEscape(full))) {
+			return full
+		}
+		return name
+	}
+	if r.name != "" && r.bare(r.name) == r.name {
 		return name
 	}
 	return name + "@" + r.realm

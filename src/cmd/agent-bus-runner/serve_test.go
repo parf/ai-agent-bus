@@ -369,4 +369,19 @@ func TestTheRunnerGoesBareOnlyWhereTheDaemonPairs(t *testing.T) {
 	if got := q.agentName(installed{Key: "ai"}); got != "#ai" {
 		t.Fatalf("paired qualified runner: #ai named %s", got)
 	}
+	// An agent registered before SN1, whose only kept token is the old
+	// @realm file, keeps its record's spelling until it is migrated.
+	q.host = t.TempDir()
+	if err := keep(filepath.Join(q.host, "tokens", "%23old@h"), "tok"); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.agentName(installed{Key: "old"}); got != "#old@h" {
+		t.Fatalf("an unmigrated agent: #old named %s", got)
+	}
+	if err := keep(filepath.Join(q.host, "tokens", "%23old"), "tok"); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.agentName(installed{Key: "old"}); got != "#old" {
+		t.Fatalf("a migrated agent: #old named %s", got)
+	}
 }

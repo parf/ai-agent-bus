@@ -224,7 +224,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | Key | Meaning |
 |---|---|
 | `enabled` | `false` keeps the entry installed but unserved; default `true` for shared packages and `false` for bundled packages. The runner's `enable` and `disable` [calls](operations.md#controlling-one-agent) write it |
-| `name` | A complete bus name, taken as written; default `#<key>`, bare. Only where the bus keeps a name and its own-realm spelling as two records, as in a directory-backed realm, and the runner's own name carries the realm, is the default `#<key>@<realm>` |
+| `name` | A complete bus name, taken as written; default `#<key>`, bare. An agent whose only kept token is named `#<key>@<realm>` keeps that name. So does every agent where the bus keeps a name and its own-realm spelling as two records, as in a directory-backed realm, when the runner's own name carries the realm |
 | `tags` | Labels added to the package's own |
 | `share` | `true` makes this agent's reads say they are one of a pool, so a second runner may read the same name beside it; default `false`. The second runner is handed the name's token once, as for any name it did not register, and its entry says `share` too. Each read also states the runner's host, the machine's hostname, which the listing shows; a hostname the daemon would refuse is left out, never failing the read ([where a pool member says it is](../05-discovery.md#where-a-pool-member-says-it-is)) |
 | `sandbox` | Linux only: `on` (the default, except for an agent with `needs.desktop`) or `off` for this entry; read [security](security.md#isolation-today) first. On macOS the key is refused by name ([macOS runner](../platforms/macos.md#client-and-runner)) |
