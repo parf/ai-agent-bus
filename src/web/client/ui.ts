@@ -2,6 +2,7 @@ import { initAskAI } from "./ask-ai.ts";
 import { askAIKeyInHelp, askAIOpensOn } from "./ask-ai-controls.ts";
 import { rowsFor } from "../textarea.ts";
 import { normalizeTags } from "../tags.ts";
+import { recheckAgentState } from "./runner-recheck.ts";
 // The browser side: icons, theme, sidebar, palette, shortcuts, copy, charts.
 // It reads the page, palette and the viewed agent’s status.
 declare const lucide: any;
@@ -305,6 +306,22 @@ function initAgentStatus() {
       .catch(() => {});
   }
 }
+/** RW17: the Manage page's recheck after an action (runner-recheck.ts). */
+function initRecheck() {
+  const host = $<HTMLElement>("[data-recheck]");
+  if (!host) return;
+  const stop = new AbortController();
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stop.abort(); });
+  window.addEventListener("pagehide", () => stop.abort());
+  document.addEventListener("submit", () => stop.abort(), true);
+  const read = async (signal: AbortSignal) => {
+    const r = await fetch(host.dataset.recheck!, { credentials: "same-origin", signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
+    return r.ok ? r.text() : "";
+  };
+  // The server renders an escaped fragment as the visitor; it marks a settled state.
+  void recheckAgentState(read, fragment => { host.innerHTML = fragment; return !!host.querySelector("[data-settled]"); }, stop.signal);
+}
+
 /** A schedule's instants in the viewer's own zone; the page wrote them in UTC, and the title keeps that. */
 function initLocalTimes() {
   for (const t of $$<HTMLTimeElement>("time[data-local]")) {
@@ -328,6 +345,7 @@ function start() {
   initShortcuts();
   initCharts();
   initAgentStatus();
+  initRecheck();
   initLocalTimes();
   openMethodAnchor();
   window.addEventListener("hashchange", openMethodAnchor);

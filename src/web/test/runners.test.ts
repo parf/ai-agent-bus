@@ -634,7 +634,7 @@ test("the runner's page only informs and alerts; each agent's Manage, last in it
   expect(m).not.toContain("Only its Owner and Maintainers");
   expect(m).toContain("data-precedence"); // which file wins and when a change applies (RW13)
   // One line: its state, then Restart and Reload; no sentence about how long each lasts.
-  expect(m).toMatch(/<div class="agent-status" data-agent="#hello@test"><span class="muted">Status<\/span><span class="pill tone-ok">idle<\/span><span class="sep" aria-hidden="true"><\/span><span data-control><form[^]*?value="restart"[^]*?<\/form><\/span><form method="post" action="\/runner-reload" class="inline-form" data-reload><input type="hidden" name="name" value="#runner\/alpha@test"><input type="hidden" name="key" value="hello">/);
+  expect(m).toMatch(/<div class="agent-status" data-agent="#hello@test"><span class="muted">Status<\/span><span data-agent-state><span class="pill tone-ok">idle<\/span><span hidden data-settled><\/span><\/span><span class="sep" aria-hidden="true"><\/span><span data-control><form[^]*?value="restart"[^]*?<\/form><\/span><form method="post" action="\/runner-reload" class="inline-form" data-reload><input type="hidden" name="name" value="#runner\/alpha@test"><input type="hidden" name="key" value="hello">/);
   expect(m).not.toContain("Start and Restart last");
   // Stop and Disable look different: stop is a pause of hours, disable lasts.
   expect(m).toMatch(/<button type="submit" class="btn btn-warn" name="verb" value="stop"><i class="ic " data-lucide="square"/);
@@ -661,6 +661,34 @@ test("the runner's page only informs and alerts; each agent's Manage, last in it
   const unknown = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=nobody`, s)).text();
   expect(unknown).toContain("The runner names no agent nobody");
   expect(unknown).not.toContain('action="/runner-control"');
+});
+
+// RW17: an action that leaves an agent short of its processes marks the state
+// for a recheck; the recheck is a fresh status read as the visitor, marked
+// settled once the agent is, and shows nothing of an agent the visitor cannot see.
+test("RW17 after an action an unsettled agent is rechecked until it settles", async () => {
+  const s = await signIn(owner);
+  const starting = [{ name: "#hello@test", key: "hello", enabled: true, state: "idle", processes: { running: 0, min: 1, max: 1 } }];
+  const state = `/runner-agent-state?name=${encodeURIComponent(A)}&key=hello`;
+  try {
+    responseAgents = starting;
+    const t = await (await req("/runner-control", s, { name: A, verb: "restart", agent: "hello" })).text();
+    expect(t).toContain(`<span data-agent-state data-recheck="${state.replace(/&/g, "&amp;")}">`);
+    expect(t).not.toContain("data-settled");
+    // A plain view is not an action: nothing is rechecked.
+    expect(await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=hello`, s)).text()).not.toContain("data-recheck");
+    const before = askedOf("status");
+    const still = await (await req(state, s)).text();
+    expect(askedOf("status")).toBe(before + 1);
+    expect(still).toContain('<span class="pill tone-ok">idle</span>');
+    expect(still).not.toContain("data-settled");
+    responseAgents = [{ ...starting[0], processes: { running: 1, min: 1, max: 1 } }];
+    expect(await (await req(state, s)).text()).toContain("data-settled");
+    // An agent the visitor's records do not show is never shown here.
+    responseAgents = [{ name: "#hidden-agent@test", key: "hidden-agent", enabled: true, state: "idle" }];
+    expect(await (await req(`/runner-agent-state?name=${encodeURIComponent(A)}&key=hidden-agent`, s)).text()).toBe("");
+  } finally { responseAgents = undefined; }
+  expect((await req(`/runner-agent-state?name=${encodeURIComponent(A)}&key=a%20b`, s)).status).toBe(400);
 });
 
 test("a control is the runner's answer; an unknown verb is never sent", async () => {

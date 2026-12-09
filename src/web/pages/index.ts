@@ -78,6 +78,7 @@ route("GET", "/runner", run.runner);
 route("POST", "/runner-reload", run.postReload);
 route("POST", "/runner-control", run.postControl);
 route("GET", "/runner-settings", run.settings);
+route("GET", "/runner-agent-state", run.agentState);
 route("POST", "/runner-file", run.postFile);
 route("POST", "/runner-instance", run.postInstance);
 route("GET", "/runner-instance-delete", run.instanceDelete);

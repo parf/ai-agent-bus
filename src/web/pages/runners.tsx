@@ -6,12 +6,12 @@ import { TagBadges } from "../ui/tags.tsx";
 // runner and nothing more: every observation is the runner's answer, every
 // action a call the runner's ACL decides — its controls and the host's files
 // (docs/runner/operations.md#controlling-one-agent) — and no record is edited here.
-import { h, Fragment, type Child } from "../jsx.ts";
+import { h, Fragment, render, type Child } from "../jsx.ts";
 import { Ctx, LocalProblem, NotFound, Refusal, Unreachable, type CallResult, type Rec } from "../ctx.ts";
 import { DANGER_FIELD, verbCall } from "../capabilities.ts";
 import { respond } from "../ui/frame.tsx";
 import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, KindIcon, DocumentationLink, Pager, recordHref } from "../ui/kit.tsx";
-import { redirect } from "../http.ts";
+import { html, redirect } from "../http.ts";
 import { number, relative, stamp } from "../format.ts";
 import { PAGE_SIZE } from "../pagination.ts";
 import { recordTags } from "../tags.ts";
@@ -127,6 +127,40 @@ function alertsCard(agents: readonly AgentRow[], loadError: string | undefined, 
 }
 
 const STATE_TONE: Record<string, string> = { idle: "ok", running: "accent", refused: "bad", unconfigured: "warn", disabled: "muted", stopped: "warn" };
+
+/** Whether an agent's row has settled after an action (RW17): not mid-install,
+ *  not short of the processes it keeps, not still draining after a stop. */
+export function settled(a: AgentRow): boolean {
+  if (a.state === "installing") return false;
+  const p = a.processes;
+  if (!p) return true;
+  const down = a.state === "stopped" || a.state === "disabled";
+  return down ? p.running === 0 : !(a.enabled && p.running < p.min);
+}
+
+/** The state part of an agent's status line: what a recheck replaces. */
+function StatePart({ row }: { row: AgentRow }) {
+  return <>{<Pill tone={STATE_TONE[row.state] ?? ""}>{row.state}</Pill>}{!row.enabled && row.state !== "disabled" ? <Muted>not enabled</Muted> : null}
+    {settled(row) ? <span hidden data-settled></span> : null}</>;
+}
+
+const stateHref = (name: string, key: string) => `/runner-agent-state?name=${encodeURIComponent(name)}&key=${encodeURIComponent(key)}`;
+
+/** GET /runner-agent-state: one agent's state, from a fresh status read as the
+ *  visitor — the same call and rights the Manage page uses — rendered as an
+ *  escaped fragment for the page's recheck after an action (RW17). Empty when
+ *  the runner does not answer, names no such agent, or the visitor may not see
+ *  the agent's record. */
+async function agentState(ctx: Ctx): Promise<Response> {
+  const rec = await runnerFor(ctx);
+  const key = ctx.q("key");
+  if (!KEY.test(key)) throw new LocalProblem(400, "an agent's key is <agent> or <agent>/<instance>");
+  const [o, all] = await Promise.all([observe(ctx, rec.name, verbCall(ctx, "runner.status"), waits.status), ctx.records()]);
+  const row = "answer" in o ? o.answer.agents?.find(a => a.key === key) : undefined;
+  // As the runner page: only an agent whose record the visitor may see.
+  const visible = row && all.some(r => r.kind === "agent" && r.name === row.name);
+  return html(visible ? render(<StatePart row={row} />) : "");
+}
 
 async function runnersPage(ctx: Ctx): Promise<Response> {
   const [st, all] = await Promise.all([ctx.status(), ctx.records()]);
@@ -472,7 +506,9 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
         : <>
           {/* One line: its state, then what may be done to it now. */}
           <div class="agent-status" data-agent={row.name}>
-            <span class="muted">Status</span><Pill tone={STATE_TONE[row.state] ?? ""}>{row.state}</Pill>{!row.enabled && row.state !== "disabled" ? <Muted>not enabled</Muted> : null}
+            <span class="muted">Status</span>
+            {/* After an action, an unsettled state is rechecked by the page (RW17). */}
+            <span data-agent-state {...(ctx.method === "POST" && !settled(row) ? { "data-recheck": stateHref(rec.name, key) } : {})}><StatePart row={row} /></span>
             <span class="sep" aria-hidden="true"></span>
             <span data-control>{control(<>
               {row.state === "stopped" ? <Button name="verb" value="start" icon="play">Start</Button> : null}
@@ -596,4 +632,4 @@ async function instanceDelete(ctx: Ctx): Promise<Response> {
   return confirmDelete(ctx, rec, key);
 }
 
-export const handlers = { runners: runnersPage, runner, postReload, postControl, settings, postFile, postInstance, instanceDelete };
+export const handlers = { runners: runnersPage, runner, postReload, postControl, settings, postFile, postInstance, instanceDelete, agentState };
