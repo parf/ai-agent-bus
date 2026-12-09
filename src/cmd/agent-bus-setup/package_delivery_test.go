@@ -97,6 +97,7 @@ func TestPackagerOutputIsAcceptedBySetup(t *testing.T) {
 		"agents/rag/rules.py",
 		"agents/rag/core.py",
 		"agents/rag/namespaces.py",
+		"agents/rag/bulk.py",
 		"agents/rag/chunks.py",
 		"agents/rag/prompts.py",
 		"agents/rag/blocks.py",

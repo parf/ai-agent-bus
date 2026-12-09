@@ -25,7 +25,7 @@ CHUNK_FORMAT = 'utf8-ws4096-half-v1'
 KEYWORD_MODES = ('builtin','external')
 QUERY_MAX = 1024
 SEARCH_MODES = ('keyword','semantic','hybrid')
-METHODS = ('upsert','get','list','search','count','similar','complete','classify','keyword_index','delete','prompts','capabilities','namespaces','drop_namespace')
+METHODS = ('upsert','bulk_upsert','bulk_get','get','list','search','count','similar','complete','classify','keyword_index','delete','prompts','capabilities','namespaces','drop_namespace')
 FACET_MAX = 64      # distinct labels count answers; more says labels_truncated
 # Below own-KV's 512 KiB and the proxy body cap, including worst-case JSON escaping.
 CATALOGUE_MAX = 256 << 10
@@ -145,12 +145,16 @@ def parse(raw):
     if method=='capabilities':
         if set(v)!={'method'}: raise RagError('unknown method field')
         return v
+    if method=='bulk_get':
+        if set(v)!={'method','job'} or not isinstance(v['job'],str) or not re.fullmatch('bulk-[0-9a-f]{16}',v['job']): raise RagError('bulk_get takes exactly a job name')
+        return v
     if method=='namespaces':
         if set(v)-{'method','limit','cursor'}: raise RagError('unknown method field')
         integer(v.setdefault('limit',16),1,16,'limit')
         if 'cursor' in v: text(v['cursor'],'cursor',128)
         return v
     allowed={'upsert':{'namespace','tableName','id','data','mime-type','key1','key2','embeddings','source','content_hash','bigfile'},
+             'bulk_upsert':{'namespace','tableName','bigfile'},
              'get':{'namespace','tableName','id','check'},'list':{'namespace','tableName','key1','key2','limit','cursor'},
              'search':{'namespace','tableName','key1','key2','query','limit','mode','rerank'},
              'count':{'namespace','tableName','key1','key2'},'complete':{'namespace','prefix','tableName','key1','key2','limit'},'similar':{'namespace','tableName','id','key1','key2','limit'},
@@ -164,7 +168,7 @@ def parse(raw):
     if method=='drop_namespace':
         if 'confirm' in v: text(v['confirm'],'confirm',128,nfc=True)
         return v
-    required=('tableName','id') if method in ('upsert','get','similar') else ('tableName',) if method in ('prompts','classify') else ()
+    required=('tableName','id') if method in ('upsert','get','similar') else ('tableName',) if method in ('prompts','classify','bulk_upsert') else ()
     for k in required: text(v.get(k),k,128,nfc=True)
     for k in ('tableName','id'):
         if k in v: text(v[k],k,128,nfc=True)
@@ -178,6 +182,12 @@ def parse(raw):
         text(v.get('prefix'),'prefix',QUERY_MAX)
         if not tokens(v['prefix']): raise RagError('prefix has no searchable words')
         integer(v.setdefault('limit',16),1,16,'limit')
+    if method=='bulk_upsert':
+        ref=v.get('bigfile')
+        if not isinstance(ref,dict) or set(ref)!={'record','name','size','sha256'}: raise RagError('bigfile needs record, name, size and sha256')
+        text(ref['record'],'bigfile record',256,nfc=True);text(ref['name'],'bigfile name',256,nfc=True)
+        integer(ref['size'],1,LARGE_MAX,'bigfile size')
+        if not isinstance(ref['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',ref['sha256']): raise RagError('bigfile sha256 must be lower-case SHA256')
     if method=='upsert' and 'bigfile' in v:
         # A large Markdown file by reference: the bytes come from the sender's bigfile, checked against content_hash.
         text(v.get('source'),'source',SOURCE_MAX,nfc=True)

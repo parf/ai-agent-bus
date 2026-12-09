@@ -137,7 +137,7 @@
       "type": "json",
       "optional": true,
       "json_only": true,
-      "help": "A Markdown file of up to 1 MiB in a bigfile on the caller's own record or one the caller manages, which this agent may also download (else bigfile_forbidden): record, name, size and sha256 (the SHA-256 of the file's bytes, equal to content_hash, which is then required). Replaces data and embeddings; mime-type is text/markdown. Downloaded and checked before any paid call; less than 120 s of deadline left is refused deadline_too_short."
+      "help": "A Markdown file of up to 1 MiB in a bigfile on the caller's own record or one the caller manages, which this agent may also download (else bigfile_forbidden): record, name, size and sha256 (the SHA-256 of the file's bytes, equal to content_hash, which is then required). Replaces data and embeddings; mime-type is text/markdown. Downloaded and checked before any paid call; less than 120 s of deadline left is refused deadline_too_short. With bulk_upsert, a JSONL file of up to 1 MiB, one record object per line (id, data, source, and optional mime-type, key1, key2, content_hash)."
     },
     "check": {
       "type": "bool",
@@ -145,6 +145,11 @@
       "json_only": true,
       "default": false,
       "help": "get only: true answers whether the stored version is complete, free, without data or vectors; any other value is refused."
+    },
+    "job": {
+      "type": "string",
+      "json_only": true,
+      "help": "A bulk job's name, as bulk_upsert answered it; only the caller who started it may read it"
     }
   },
   "methods": {
@@ -195,6 +200,34 @@
       ],
       "returns": "Full record JSON up to 256 KiB for the inline storage path. Batched storage returns a summary with source and content_hash, with data and embeddings omitted. Both forms include classification_ids (label to probability). Omitting key1/key2 clears them.",
       "example": "agent-bus call '#rag@node.example' '{\"method\":\"upsert\",\"namespace\":\"team\",\"tableName\":\"notes\",\"id\":\"tea\",\"data\":\"Tea is a drink.\",\"source\":\"notes/tea.md\"}'"
+    },
+    "bulk_upsert": {
+      "help": "Store many sourced records from one JSONL bigfile, one record object per line, embedded by one #voyage batch job at its batch price. Answers the job at once; the records are stored when the batch ends, each like upsert. A record changed since the call is skipped; one missing a vector keeps its prior version.",
+      "text": "bulk_upsert (JSON only)",
+      "args": [
+        {
+          "name": "namespace"
+        },
+        {
+          "name": "tableName"
+        },
+        {
+          "name": "bigfile"
+        }
+      ],
+      "returns": "The job: job, state (running, done or failed), records, stored, and once stored each record's outcome by id.",
+      "example": "agent-bus call '#rag@node.example' '{\"method\":\"bulk_upsert\",\"namespace\":\"team\",\"tableName\":\"notes\",\"bigfile\":{\"record\":\"#me@node.example\",\"name\":\"notes.jsonl\",\"size\":4096,\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}'"
+    },
+    "bulk_get": {
+      "help": "See a bulk job you started: its state and each stored record's outcome.",
+      "text": "bulk_get (JSON only)",
+      "args": [
+        {
+          "name": "job"
+        }
+      ],
+      "returns": "The job's state, as bulk_upsert answers it.",
+      "example": "agent-bus call '#rag@node.example' '{\"method\":\"bulk_get\",\"job\":\"bulk-0123456789abcdef\"}'"
     },
     "get": {
       "help": "Get one record in the required namespace; a missing or foreign-namespace id answers not_found. With check:true, a free completeness check instead: no data or vectors.",

@@ -85,6 +85,9 @@ class Blocks:
         except BigfileHashMismatch:raise RagError('bigfile download did not match its SHA-256') from None
         except BusError:raise RagError('bigfile download failed') from None
         return data
+    def batch(self,request):
+        """A #voyage batch method (batch-embed or batch-get), answered as its job state."""
+        return self.invoke('voyage',request)
     def rerank(self,request):return self.invoke('voyage',{'method':'request','path':'/v1/rerank','body':dumps(request)})
 
 

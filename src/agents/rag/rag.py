@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One kept, sandboxed app identity; one worker for record and cache changes."""
+"""One kept, sandboxed app identity; one worker for record and cache changes, and bulk jobs polled between messages."""
 import json
 import os
 from pathlib import Path
@@ -17,9 +17,11 @@ from agent_bus.errors import BusError
 from metadata import dispatch
 from blocks import Blocks,OwnKV,Budget
 from core import Core
-from rules import RagError,Unknown,Incomplete,config,dumps,loads,parse,BODY_MAX,RECORD_MAX,DATA_MAX,CHUNK_MAX,SCALARS_MAX,QUERY_MAX,SEARCH_MODES,METHODS,CATALOGUE_MAX,NAMESPACE_MAX,TABLES_MAX
+from rules import LARGE_DEADLINE,RagError,Unknown,Incomplete,config,dumps,loads,parse,BODY_MAX,RECORD_MAX,DATA_MAX,CHUNK_MAX,SCALARS_MAX,QUERY_MAX,SEARCH_MODES,METHODS,CATALOGUE_MAX,NAMESPACE_MAX,TABLES_MAX
 
 VERSION=json.loads((HERE/'agent.json').read_text())['version']
+POLL=60   # seconds between polls of unfinished bulk jobs
+DRAIN=LARGE_DEADLINE+30   # a pause for a poll waits for the message in hand, a large upsert included
 
 
 class Agent:
@@ -46,7 +48,17 @@ class Agent:
                 self.core.budget=Budget(envelope);self.core.backend.begin(self.core.budget);self.core.verify()
             except (RagError,BusError):self.core.health='failed: collection verification failed'
         return ('failed: '+self.problem if self.core is None else self.core.health)+' (RAG '+VERSION+')'
+    def tick(self):
+        """Store the bulk jobs whose #voyage batch ended; between messages only, so the single worker stays single."""
+        if self.core is None:return
+        try:
+            self.core.budget=Budget(None,LARGE_DEADLINE);self.core.backend.begin(self.core.budget)
+            self.core.bulk.tick()
+        except Exception:
+            # The job stays in the index and the next poll tries again; never log the exception, it may hold text.
+            print(json.dumps({'method':'bulk_poll','status':'error'}),file=sys.stderr)
     def handle(self,message):
+        if update(message.body):return None   # a #voyage batch update for a bulk job: the poll reads the state itself
         result=dispatch(HERE,message.ask,handlers={'status':lambda:self.status(message.envelope)},roles=message.roles)
         if result is not None:return result
         method='invalid';status='error'
@@ -72,6 +84,14 @@ class Agent:
             print(json.dumps({'method':method,'status':status}),file=sys.stderr)
 
 
+def update(body):
+    """A batch job's state update, as #voyage sends to the route that started it."""
+    if not isinstance(body,str) or not body.startswith('{"job":'):return False
+    try:value=json.loads(body)
+    except ValueError:return False
+    return isinstance(value,dict) and 'method' not in value and {'job','seq','state'}<=set(value)
+
+
 def main():
     # Direct package help must work without an identity, key, or Configuration.
     result=dispatch(HERE,os.environ.get('AGENT_BUS_ASK'),handlers={'status':lambda:'unknown: RAG '+VERSION+' has not verified its collection'})
@@ -84,7 +104,17 @@ def main():
             try:cfg=bus.config
             except BusError:cfg=None
             agent=Agent(bus,cfg)
-            bus.serve(agent.handle,workers=1,stop=stop,drain_timeout=3)
+            while not stop.is_set():
+                # Serve until the next poll is due (or a stop), then poll with no message in hand.
+                pause=threading.Event()
+                timer=threading.Timer(POLL,pause.set);timer.daemon=True;timer.start()
+                def watch(pause=pause):
+                    while not pause.is_set():
+                        if stop.wait(.5):pause.set()
+                threading.Thread(target=watch,daemon=True).start()
+                try:bus.serve(agent.handle,workers=1,stop=pause,drain_timeout=DRAIN)
+                finally:timer.cancel()
+                if not stop.is_set():agent.tick()
         return 0
     except BusError:
         print('rag: bus unavailable',file=sys.stderr);return 1

@@ -16,6 +16,7 @@ from namespaces import Catalogue,manager,SCHEMA
 from rules import NamedRefusal,PROVENANCE_FIELDS,provenance,FACET_MAX,PREFIX_FIELD,PREFIX_INDEX,COMPLETE_CHUNKS,tokens,LARGE_MAX,LARGE_DEADLINE
 import chunks as mdchunks
 from chunks import LARGE_FORMAT,LARGE_CHUNKS,chunk_bound
+from bulk import Bulk
 
 CITATION_FIELDS=('_rag_heading','_rag_lines')
 EMBED_BATCH=32      # chunks per #voyage request for a large file
@@ -49,7 +50,7 @@ class Core:
     def __init__(self,cfg,backend,kv,keyword=None):
         self.caller=None   # the authenticated sender of the request being run
         self.cfg=config(cfg);self.backend=backend;self.cache=Cache(kv);self.keyword=keyword;self.catalogue=Catalogue(kv,backend,self.cfg);self.index_state={}
-        self.budget=Budget();self.cursors=OrderedDict();self.health='unknown: collection not verified';self.bm25=False;self.prefix=False;self.keyword_state=NO_VECTOR;self.indexed=False;self.checked=0.0
+        self.bulk=Bulk(self);self.budget=Budget();self.cursors=OrderedDict();self.health='unknown: collection not verified';self.bm25=False;self.prefix=False;self.keyword_state=NO_VECTOR;self.indexed=False;self.checked=0.0
     def verify(self):
         try:
             info=self.backend.qdrant('GET','')
@@ -84,12 +85,13 @@ class Core:
         if method=='drop_namespace' and request.get('confirm')!=request['namespace']:
             raise NamedRefusal('confirmation_required','confirm must equal the requested namespace')
         self.caller=(envelope or {}).get('from')
-        self.budget=Budget(envelope,LARGE_DEADLINE if method=='upsert' and 'bigfile' in request else 120);self.backend.begin(self.budget)
+        self.budget=Budget(envelope,LARGE_DEADLINE if method=='bulk_upsert' or method=='upsert' and 'bigfile' in request else 120);self.backend.begin(self.budget)
         self.verify()
         # This count is a provisioning check, not an unscoped record read.
         legacy=self.backend.qdrant('POST','/points/count',{'filter':{'must':[{'is_empty':{'key':'namespace'}}]},'exact':True})
         if not isinstance(legacy,dict) or type(legacy.get('count')) is not int or legacy['count']<0:raise RagError('invalid legacy count')
         if legacy['count']:raise NamedRefusal('legacy_data','namespace-free rows require owner re-feed into a fresh collection')
+        if method=='bulk_get':return self.bulk.get(request['job'],(envelope or {}).get('from'))
         if method=='namespaces':return self.namespaces(request)
         if method=='drop_namespace':return self.drop_namespace(request)
         repo=self.catalogue.bind(request['namespace'],self.cache,request.get('tableName'))
@@ -98,6 +100,7 @@ class Core:
                 result=repo.prompt(request['action'],request['tableName'],request.get('data'))
                 return result if request['action']=='get' else {'status':'ok'}
             if method=='upsert':return self.upsert(request,repo)
+            if method=='bulk_upsert':return self.bulk.accept(request,repo,(envelope or {}).get('from'))
             if method=='get':
                 result=self.check(request,repo) if request.get('check') else self.get(request,repo)
                 if result is None:raise NamedRefusal('not_found','record is absent from this namespace')
@@ -112,7 +115,7 @@ class Core:
             if method=='delete':return self.delete(request,repo)
             raise RagError('unknown method')
         finally:
-            if method in ('upsert','delete','keyword_index'):self.index_state.pop(repo.name,None)
+            if method in ('upsert','bulk_upsert','delete','keyword_index'):self.index_state.pop(repo.name,None)
 
     def namespaces(self,v):
         names=sorted(self.catalogue.load());signature=dumps(['namespaces',v['limit']]);after=None
