@@ -218,8 +218,9 @@ type runner struct {
 	installing   map[string]*installWatch // installs under way, by package; guarded by mu
 	queue        controlQueue             // the control worker's FIFO (control_queue.go)
 
-	logsMu sync.Mutex
-	logs   map[string]*logRing // each installed key's recent masked stderr (logs.go); guarded by logsMu
+	logsMu   sync.Mutex
+	logs     map[string]*logRing // each installed key's recent masked stderr (logs.go); guarded by logsMu
+	logModes map[string]bool     // each key's last installed serving mode, itself or not (logs.go); guarded by logsMu
 
 	probe     sync.Once // whether this host can sandbox, asked once
 	noSandbox error
@@ -359,6 +360,9 @@ func (r *runner) apply() {
 				list[i].Refused = fmt.Sprintf("publish merged overrides: %v", err)
 			}
 		}
+	}
+	if err == nil {
+		r.noteModes(list)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

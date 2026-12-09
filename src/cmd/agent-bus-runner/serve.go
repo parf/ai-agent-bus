@@ -370,11 +370,6 @@ func (r *runner) serve(ctx context.Context) {
 		// a minimum-only change also changes the pool policy.
 		if s := r.served[name]; s != nil && (in.Source != s.in.Source || in.Span != s.in.Span || (s.in.Agent.Serves == "itself") != (in.Agent.Serves == "itself") || (s.stream != nil) != isStream(*in)) {
 			r.stop(name, s, "its package, process span or serving mode changed")
-			// A serving-mode change starts the `logs` ring afresh: stderr kept
-			// under one mode is never answered under the other (RW15).
-			if (s.in.Agent.Serves == "itself") != (in.Agent.Serves == "itself") {
-				r.dropLog(in.Key)
-			}
 		}
 		r.waitRetired(in.Key)
 		var old *jail

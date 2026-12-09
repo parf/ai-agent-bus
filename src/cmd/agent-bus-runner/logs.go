@@ -69,11 +69,23 @@ func (r *runner) logOf(key string) *logRing {
 	return r.logs[key]
 }
 
-// dropLog forgets key's ring: what an earlier generation wrote is not the next one's.
-func (r *runner) dropLog(key string) {
+// noteModes drops the ring of every key whose installed serving mode differs
+// from the last one seen for it, whether or not that agent is running, stopped,
+// disabled or refused: stderr kept under one mode is never answered under the
+// other. It remembers a key's mode even after the key leaves the inventory.
+func (r *runner) noteModes(list []installed) {
 	r.logsMu.Lock()
 	defer r.logsMu.Unlock()
-	delete(r.logs, key)
+	if r.logModes == nil {
+		r.logModes = map[string]bool{}
+	}
+	for _, in := range list {
+		itself := in.Agent.Serves == "itself"
+		if was, seen := r.logModes[in.Key]; seen && was != itself {
+			delete(r.logs, in.Key)
+		}
+		r.logModes[in.Key] = itself
+	}
 }
 
 // logTee writes the masked stream to the journal and to the agent's ring.

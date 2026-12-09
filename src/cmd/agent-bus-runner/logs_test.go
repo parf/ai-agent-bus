@@ -150,3 +150,32 @@ func TestAServingModeChangeClearsTheRing(t *testing.T) {
 		t.Fatalf("after a mode change logs answered %q", got)
 	}
 }
+
+// A disabled agent's serving mode can change too, while nothing serves it:
+// its ring is dropped all the same, so a later start under the other mode
+// never answers the old stderr.
+func TestADisabledAgentsModeChangeClearsTheRing(t *testing.T) {
+	r, b, script := configurationFixture(t, "", "sleep 5")
+	r.handle(protocol.Envelope{From: "owner@h", Body: "disable fixture", Roles: []string{"owner"}})
+	_ = configurationReply(t, b)
+	io.WriteString(r.logOf("fixture"), "MARKER-BEFORE-THE-CHANGE\n")
+	dir := filepath.Dir(script)
+	for _, serves := range []string{"itself", ""} {
+		if err := os.WriteFile(filepath.Join(dir, "agent.json"), mustJSON(map[string]any{"description": "Test agent", "command": "/bin/sh " + script, "asks": []string{"status", "mcp"}, "serves": serves, "processes": 1, "deadline": "100ms"}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r.reload()
+		if serves == "itself" {
+			r.mu.Lock()
+			_, running := r.served["#fixture@h"]
+			r.mu.Unlock()
+			if running {
+				t.Fatal("the disabled agent was served again")
+			}
+		}
+	}
+	r.handle(protocol.Envelope{From: "owner@h", Body: "logs fixture", Roles: []string{"owner"}})
+	if got := configurationReply(t, b).Body; strings.Contains(got, "MARKER-BEFORE-THE-CHANGE") {
+		t.Fatalf("a disabled agent's mode change kept its stderr: %q", got)
+	}
+}
