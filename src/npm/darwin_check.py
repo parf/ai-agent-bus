@@ -9,6 +9,7 @@ the acceptance steps in the plan. Nothing is published.
   NPM_DIST=<dir> python3 src/npm/darwin_check.py     reuses built Linux archives
 """
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import json
@@ -37,7 +38,7 @@ DARWIN_WHEEL = {
     'agents/db/support/lib/psycopg_binary/__init__.py': '',
     'agents/db/support/lib/psycopg_binary/_psycopg.cpython-312-darwin.so': 'mach-o stand-in',
     'agents/db/support/lib/psycopg_binary/.dylibs/libpq.5.dylib': 'mach-o stand-in',
-    'agents/db/support/lib/psycopg_binary-3.3.6.dist-info/WHEEL': 'Tag: cp312-cp312-macosx_11_0_arm64',
+    'agents/db/support/lib/psycopg_binary-3.3.6.dist-info/WHEEL': 'Tag: cp312-cp312-macosx_11_0_{cpu}',
 }
 
 
@@ -47,7 +48,17 @@ def rewrite(root, drop=lambda name: False, add=None):
     for line in (root / 'MANIFEST.sha256').read_text().splitlines():
         name = line.split('  ', 1)[1]
         if drop(name):
-            (root / name).unlink()
+            path = root / name
+            path.unlink()
+            for parent in path.parents:
+                if parent == root:
+                    break
+                try:
+                    parent.rmdir()
+                except OSError as exc:
+                    if exc.errno != errno.ENOTEMPTY:
+                        raise
+                    break
         else:
             lines.append(line)
     for name, text in (add or {}).items():
@@ -57,7 +68,7 @@ def rewrite(root, drop=lambda name: False, add=None):
     (root / 'MANIFEST.sha256').write_text(''.join(line + '\n' for line in lines))
 
 
-def darwin_archive(client_archive, version, mac_cpu, out, wheel=DARWIN_WHEEL, change=None):
+def darwin_archive(client_archive, version, mac_cpu, out, wheel=None, change=None):
     """The Linux client's release directory under a darwin name, archived. Its Linux psycopg_binary
     wheel tree is replaced by wheel (none when empty); change edits the tree before archiving."""
     work = out / ('src-' + mac_cpu)
@@ -67,6 +78,9 @@ def darwin_archive(client_archive, version, mac_cpu, out, wheel=DARWIN_WHEEL, ch
     old = next(work.iterdir())
     name = f'agent-bus-client-{version}-darwin-{MAC[mac_cpu]}'
     old.rename(work / name)
+    if wheel is None:
+        cpu = {'x64': 'x86_64', 'arm64': 'arm64'}[mac_cpu]
+        wheel = {path: text.format(cpu=cpu) for path, text in DARWIN_WHEEL.items()}
     rewrite(work / name, drop=pack.platform_wheel, add=wheel)
     if change:
         change(work / name)

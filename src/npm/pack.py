@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Wrap the release's full/client archives as split npm packages; never publish."""
 import argparse
+from email.parser import HeaderParser
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
@@ -87,12 +88,56 @@ DARWIN_CPU = {'x86_64': 'x64', 'aarch64': 'arm64'}  # package.sh's names for the
 # against .dylib, other names). Those trees, and only those, may differ between a
 # macOS client archive and the Linux client; each macOS archive must carry its own
 # platform's tree, and every other file must match exactly.
-PLATFORM_WHEEL = re.compile(r'agents/db/support/lib/psycopg_binary(?:-[^/]+\.dist-info|\.libs)?/')
-DARWIN_WHEEL = re.compile(r'agents/db/support/lib/psycopg_binary/[^/]+-darwin\.so')
+DB_LIB = 'agents/db/support/lib'
+PLATFORM_WHEEL = re.compile(rf'{DB_LIB}/psycopg_binary(?:-[^/]+\.dist-info|\.libs)?/')
+DARWIN_WHEEL = re.compile(rf'{DB_LIB}/psycopg_binary/[^/]+-darwin\.so')
+DARWIN_WHEEL_CPU = {'x64': 'x86_64', 'arm64': 'arm64'}
 
 
 def platform_wheel(name):
     return PLATFORM_WHEEL.match(name) is not None
+
+
+def unpack_release(archive, target):
+    target.mkdir()
+    with tarfile.open(archive) as tar:
+        for entry in tar.getmembers():
+            if not (entry.isfile() or entry.isdir() or entry.issym()):
+                raise ValueError('release archive contains unsupported special files')
+            # The data filter can normalize an in-tree parent component. Check
+            # the raw name before the wheel exemption sees the extracted path.
+            if '..' in PurePosixPath(entry.name).parts:
+                raise ValueError('release archive contains a parent component: ' + entry.name)
+        tar.extractall(target, filter='data')
+    children = list(target.iterdir())
+    if len(children) != 1 or not children[0].is_dir():
+        raise ValueError('archive must contain one release directory')
+    return children[0]
+
+
+def verify_darwin_wheel(root, files, cpu):
+    lib = root / DB_LIB
+    linux_libraries = lib / 'psycopg_binary.libs'
+    if linux_libraries.exists() or linux_libraries.is_symlink():
+        raise ValueError(f'the macOS {cpu} archive carries Linux psycopg_binary.libs')
+    if not any(DARWIN_WHEEL.fullmatch(name) for name in files):
+        raise ValueError(f'the macOS {cpu} client archive carries no macOS psycopg_binary wheel tree')
+    info = sorted(lib.glob('psycopg_binary-*.dist-info'))
+    if not info:
+        raise ValueError(f'the macOS {cpu} archive has no psycopg_binary WHEEL metadata')
+    platform = re.compile(rf'macosx_[0-9]+_[0-9]+_(?:{DARWIN_WHEEL_CPU[cpu]}|universal2)')
+    for directory in info:
+        wheel = directory / 'WHEEL'
+        name = wheel.relative_to(root).as_posix()
+        if name not in files:
+            raise ValueError(f'the macOS {cpu} archive is missing {name}')
+        tags = HeaderParser().parsestr(wheel.read_text(encoding='utf-8')).get_all('Tag', [])
+        if not tags:
+            raise ValueError(f'{name} has no wheel tags')
+        for tag in tags:
+            fields = tag.split('-')
+            if len(fields) != 3 or not all(fields) or any(not platform.fullmatch(p) for p in fields[2].split('.')):
+                raise ValueError(f'{name} tag {tag!r} does not match the macOS {cpu} archive')
 
 
 def build(full, client, checksums, output, darwin=()):
@@ -127,19 +172,11 @@ def build(full, client, checksums, output, darwin=()):
         work = Path(temporary)
         roots = []
         for index, archive in enumerate((full, client)):
-            target = work / str(index)
-            target.mkdir()
-            with tarfile.open(archive) as tar:
-                if any(not (entry.isfile() or entry.isdir() or entry.issym()) for entry in tar.getmembers()):
-                    raise ValueError('release archive contains unsupported special files')
-                tar.extractall(target, filter='data')
-            children = list(target.iterdir())
-            if len(children) != 1 or not children[0].is_dir():
-                raise ValueError('archive must contain one release directory')
-            verify(children[0])
-            if (children[0] / 'internal/version/VERSION').read_text().strip() != version:
+            root = unpack_release(archive, work / str(index))
+            verify(root)
+            if (root / 'internal/version/VERSION').read_text().strip() != version:
                 raise ValueError('archive contents have a different release version')
-            roots.append(children[0])
+            roots.append(root)
         full_root, client_root = roots
         full_files, client_files = verify(full_root), verify(client_root)
         for name, checksum in client_files.items():
@@ -147,24 +184,15 @@ def build(full, client, checksums, output, darwin=()):
                 raise ValueError('client file differs from full release: ' + name)
         darwin_roots = {}
         for number, (mac_cpu, archive) in enumerate(sorted(darwin_cpus.items())):
-            target = work / f'darwin-{number}'
-            target.mkdir()
-            with tarfile.open(archive) as tar:
-                if any(not (entry.isfile() or entry.isdir() or entry.issym()) for entry in tar.getmembers()):
-                    raise ValueError('release archive contains unsupported special files')
-                tar.extractall(target, filter='data')
-            children = list(target.iterdir())
-            if len(children) != 1 or not children[0].is_dir():
-                raise ValueError('archive must contain one release directory')
-            mac_files = verify(children[0])
-            if (children[0] / 'internal/version/VERSION').read_text().strip() != version:
+            mac_root = unpack_release(archive, work / f'darwin-{number}')
+            mac_files = verify(mac_root)
+            if (mac_root / 'internal/version/VERSION').read_text().strip() != version:
                 raise ValueError('archive contents have a different release version')
-            if not any(DARWIN_WHEEL.fullmatch(name) for name in mac_files):
-                raise ValueError(f'the macOS {mac_cpu} client archive carries no macOS psycopg_binary wheel tree')
+            verify_darwin_wheel(mac_root, mac_files, mac_cpu)
             shared, linux_shared = ({name for name in files if not platform_wheel(name)} for files in (mac_files, client_files))
             if shared != linux_shared:
                 raise ValueError('the macOS client archive differs from the Linux client in files: ' + ', '.join(sorted(shared ^ linux_shared)[:5]))
-            darwin_roots[mac_cpu] = (children[0], mac_files)
+            darwin_roots[mac_cpu] = (mac_root, mac_files)
         platform_sets = {key: {arch: name + '-' + arch for arch in ('linux-x64', 'linux-arm64')}
                          for key, name in package_names.items()}
         for mac_cpu in darwin_roots:
