@@ -60,6 +60,7 @@ Migrated 2026-09-13 and split from the old R1 on 2026-09-30; the R1 rows are in 
 | RD249 Anyone `#ai`'s ACL admits may start a batch job, under a per-job cap on items and estimated cost checked before submit (Q430) | [Cost and limits](batch.md#cost-and-limits), [Q430](resolved.md#Q430) | Owner, 2026-12-09 |
 | RD250 Batch is on for whoever may start a job; `#ai`'s user doc names the provider's 30-day retention (Q431) | [Cost and limits](batch.md#cost-and-limits), [Q431](resolved.md#Q431) | Owner, 2026-12-09 |
 | RD251 `ab-agy`'s glyph is 🪐 (`-1`) / 🚀 (`-2`) with an amber/gold palette (Q474) | [Terminal appearance](../../docs/06-launchers.md#terminal-appearance), [Q474](resolved.md#Q474) | Owner, 2026-12-09 |
+| RD252 Batch results are private to the job's caller: result pages in the agent's own KV, served only through `batch-get`, never a bigfile the allowed list can read | [Reporting back](batch.md#reporting-back) | Owner, 2026-12-09 (BAT1 slice 3) |
 
 ## Open
 

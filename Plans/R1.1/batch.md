@@ -77,7 +77,7 @@ The job follows [Ask AI jobs](streaming.md#ask-ai-jobs) in how it names, orders 
 | An update carries the job's state and no partial answer | Each update carries the whole state so far: items done, failed and waiting, and the provider's status |
 | The final answer arrives whole | The final state names every item's outcome and the number of result pages |
 | On reconnect, the latest state comes without a resubmit | Same: the caller asks for the job by name |
-| A second user cannot read or subscribe to the job | Only the caller who started the job can read it |
+| A second user cannot read or subscribe to the job | Only the caller who started the job can read it, results included ([RD252](DECISIONS.md#recorded-decisions)) |
 | An unfinished job with no surviving worker after a restart is interrupted | The work runs at the provider, so a restart resumes polling. A job is interrupted only when its provider batch can no longer be found |
 
 An update goes out only when the state changes, at most once per poll. The poll interval is configuration.
