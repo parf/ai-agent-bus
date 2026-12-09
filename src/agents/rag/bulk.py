@@ -128,6 +128,7 @@ class Bulk:
                 if record['id'] in gone:continue
                 if repo is None or matches(record):
                     hit.add(record['id']);continue
+                if 'id' in v:continue   # an exact-ID delete removes that ID only: no other record is read
                 point=repo.qdrant('GET','/points/'+repo.point_id(record))   # None when absent, as delete reads it
                 payload=(point or {}).get('payload') or {}
                 if payload.get('_rag_kind')=='head' and matches(payload):hit.add(record['id'])

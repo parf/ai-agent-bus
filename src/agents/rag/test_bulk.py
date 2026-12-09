@@ -12,6 +12,7 @@ from rules import *
 from core import Core
 from bulk import JOBS_KEY,CHANGED,DELETED,job_key
 from chunks import extract
+from rules import point_id
 import rag
 from test_rag import CFG,PROMPT,KV
 from test_large import LargeStore
@@ -162,6 +163,27 @@ class Bulk(unittest.TestCase):
         self.store.state='done';self.app.bulk.tick()
         self.assertEqual(self.job(state['job'])['outcomes'],{'tea':DELETED,'coffee':DELETED})
         self.assertEqual(self.heads(),{},'nothing deleted came back')
+
+    def test_the_bigfile_is_checked_for_the_caller_who_starts_the_job(self):
+        self.bulk(self.record('tea'))
+        self.assertEqual(self.store.callers,[CALLER])
+
+    def test_an_exact_id_delete_reads_no_other_pending_record(self):
+        state=self.bulk(self.record('tea'),self.record('coffee'),self.record('milk'))
+        self.call(method='upsert',**self.record('tea','Tea written meanwhile.'))
+        others={point_id({'namespace':'team','tableName':'notes','id':i}) for i in ('coffee','milk')}
+        read=[]
+        def refuse(verb,path,body):
+            wanted={i for m in (body or {}).get('filter',{}).get('must',[]) if 'has_id' in m for i in m['has_id']}
+            if wanted&others:read.append(wanted&others);return RagError('qdrant refused the request')
+            return False
+        self.store.fail=refuse
+        try:self.call(method='delete',id='tea')
+        except RagError as error:self.fail(f'an unrelated pending record aborted the delete: {error}')
+        finally:self.store.fail=None
+        self.assertEqual(read,[],'no other pending record was read, so none can abort the delete')
+        self.store.state='done';self.app.bulk.tick()
+        self.assertEqual(self.job(state['job'])['outcomes'],{'tea':DELETED,'coffee':'stored','milk':'stored'})
 
     def test_a_filtered_delete_marks_only_the_records_it_removes(self):
         keep,remove={**self.record('keep'),'key1':'keep'},{**self.record('gone'),'key1':'remove'}
