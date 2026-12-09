@@ -60,27 +60,26 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bare-names: name the names to move with --only or --only-file, or --all; --dry-run alone lists the candidates")
 		return 2
 	}
-	if *sock != "" {
+	readOnly := *dry || listing
+	// A run that writes needs the daemon stopped: one answering on its socket
+	// refuses it, and the database's own lock refuses a daemon on another one.
+	// A dry run opens read-only, so it may read a copy while the daemon runs.
+	if !readOnly && *sock != "" {
 		if c, err := net.DialTimeout("unix", *sock, time.Second); err == nil {
 			c.Close()
 			fmt.Fprintf(stderr, "bare-names: a daemon answers on %s; stop it first\n", *sock)
 			return 1
 		}
 	}
-	st, err := sqlite.Open(*db, false)
+	st, err := sqlite.OpenCurrent(*db, readOnly)
 	if err != nil {
 		fmt.Fprintf(stderr, "bare-names: %v\n", err)
 		return 1
 	}
 	defer st.Close()
-	rep, err := st.BareNames(sqlite.BarePlan{Daemon: core.DaemonAgent, Only: names, All: *all, DryRun: *dry || listing})
-	fmt.Fprintf(stdout, "realm %s\n", rep.Realm)
-	if listing {
-		for _, n := range rep.Candidates {
-			fmt.Fprintln(stdout, n)
-		}
-		fmt.Fprintf(stdout, "%d records could move; nothing was written\n", len(rep.Candidates))
-		return 0
+	rep, err := st.BareNames(sqlite.BarePlan{Daemon: core.DaemonAgent, Only: names, All: *all, DryRun: readOnly})
+	if rep.Realm != "" {
+		fmt.Fprintf(stdout, "realm %s\n", rep.Realm)
 	}
 	for _, c := range rep.Collisions {
 		fmt.Fprintf(stdout, "taken: %s\n", c)
@@ -89,12 +88,26 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bare-names: %v\n", err)
 		return 1
 	}
+	if listing {
+		for _, n := range rep.Candidates {
+			fmt.Fprintln(stdout, n)
+		}
+		fmt.Fprintf(stdout, "%d records could move; nothing was written\n", len(rep.Candidates))
+		return 0
+	}
 	sort.SliceStable(rep.Changes, func(i, j int) bool { return rep.Changes[i].Where < rep.Changes[j].Where })
 	for _, c := range rep.Changes {
-		fmt.Fprintf(stdout, "%s: %s -> %s\n", c.Where, c.From, c.To)
+		if c.Rows != 0 {
+			fmt.Fprintf(stdout, "%s: %s -> %s (%d rows)\n", c.Where, c.From, c.To, c.Rows)
+		} else {
+			fmt.Fprintf(stdout, "%s: %s -> %s\n", c.Where, c.From, c.To)
+		}
 	}
 	for _, n := range rep.Unused {
 		fmt.Fprintf(stdout, "not found, nothing moved: %s\n", n)
+	}
+	for _, n := range rep.Dangling {
+		fmt.Fprintf(stdout, "dangling, unchanged: %s names no record\n", n)
 	}
 	if *dry {
 		fmt.Fprintf(stdout, "%d changes; dry run, nothing was written\n", len(rep.Changes))
