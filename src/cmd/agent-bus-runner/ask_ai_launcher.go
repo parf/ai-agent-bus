@@ -27,7 +27,8 @@ import (
 )
 
 // T-78: the person's own runner starts the bundled launcher (ab-claude,
-// ab-codex or ab-opencode) in tmux, as the person, on their own profile.
+// ab-codex or ab-opencode; never ab-agy, which has no Ask AI mode) in tmux,
+// as the person, on their own profile.
 // It is Ask AI's only start; a test replaces it.
 var askAIStartLauncher = startLauncherAskAI
 

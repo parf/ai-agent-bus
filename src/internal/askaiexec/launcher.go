@@ -17,9 +17,9 @@ import (
 )
 
 // An Ask AI session started through the bundled launcher (T-78): the person's
-// own ab-claude, ab-codex or ab-opencode in a detached tmux session, as the
-// person, on their own profile, with their own access. The launcher serves the
-// runner's bridge itself. This file builds on every OS so Linux tests run it.
+// own ab-claude, ab-codex or ab-opencode (never ab-agy, which has no Ask AI
+// mode) in a detached tmux session, as the person, on their own profile, with
+// their own access. The launcher serves the runner's bridge itself. This file builds on every OS so Linux tests run it.
 
 // LauncherOptions names everything a launcher session runs with.
 type LauncherOptions struct {
