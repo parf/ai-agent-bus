@@ -53,9 +53,9 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 
 ## Talking to a live session
 
-- Replace `#claude/api@node.example` below with a name from your listing; the target must admit your caller.
-- 💬 **Drop a request in:** `agent-bus send '#claude/api@node.example' 'run the tests and fix what breaks'` lands it in that open window.
-- ⏳ **Ask and wait:** `agent-bus call '#claude/api@node.example' --wait=5m 'what is still failing?'` waits up to five minutes for the session's answer.
+- Replace `#claude/api` below with a name from your listing; the target must admit your caller.
+- 💬 **Drop a request in:** `agent-bus send '#claude/api' 'run the tests and fix what breaks'` lands it in that open window.
+- ⏳ **Ask and wait:** `agent-bus call '#claude/api' --wait=5m 'what is still failing?'` waits up to five minutes for the session's answer.
 - 🌍 **From anywhere:** the same command works over ssh, from a CI job, a cron line or a webhook script.
 - ⚠️ **Sent is not read:** `send` means the bus took it; only a reply means the session answered.
 

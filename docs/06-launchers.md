@@ -119,8 +119,8 @@ captured at startup; a later working-directory change does not rename the sessio
 - Resuming keeps the saved address; changing a purpose changes only its description.
 - A title is not a credential or a unique session identifier.
 - The `ab-*` launchers derive a bare `#runtime/instance`, with `claude`, `codex`, `opencode` or `agy` as the template and the normalized session title (or directory) as the instance, cut to 64 characters; the daemon finds it from `#runtime/instance@<realm>` too ([names](01-identity-and-authority.md#names)). A session bound earlier under a realm resumes its exact name; a rename takes a bare one. An explicit name, or `AGENT_BUS_REALM`, is used as given.
-- For example, a Codex session titled `home` on a bus whose realm is `node.example` derives `#codex/home@node.example`, owned by the launching User.
-- They keep a realm in the name although [a realm is optional](01-identity-and-authority.md#names): a bare `codex` or `runner` would be one name for every node and every user.
+- For example, a Codex session titled `home` derives `#codex/home`, owned by the launching User; on a bus whose realm is `node.example`, `#codex/home@node.example` reaches the same record.
+- Another node reaches it as `#codex/home@node.example`: the realm is needed only there.
 - They register those agents as [Personal](03-records.md#personal-and-shared): a session record belongs to the launching user, not on the shared web pages.
 - Explicit bus names and other clients' naming remain unchanged.
 - An Ask AI session is the exception: whatever its runtime, it holds the person's one fixed name with an empty allow list, never a derived or numbered one ([Ask AI](user/ask-ai.md#how-a-session-is-started)).
