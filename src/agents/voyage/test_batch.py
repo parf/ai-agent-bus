@@ -693,6 +693,17 @@ class Batch(unittest.TestCase):
         self.assertEqual(len(cut), 2, 'one byte more starts a second page')
         self.assertTrue(all(batch_runner.page_bytes(page) <= limit for page in cut))
 
+    def test_a_page_of_line_separators_is_sized_as_the_daemon_stores_it(self):
+        import batch_runner
+        # core/kv.go escapes U+2028 and U+2029 as six bytes each, where UTF-8 takes three.
+        answers = [{'item': n, 'outcome': 'done', 'answer': '\u2028\u2029' * 20000} for n in range(12)]
+        def stored(page):
+            return len(json.dumps({'items': page}, ensure_ascii=True, separators=(',', ':')).encode())
+        cut = batch_runner.pages(answers)
+        self.assertGreater(len(cut), 1)
+        self.assertTrue(all(stored(page) <= batch_runner.PAGE_BYTES for page in cut), [stored(p) for p in cut])
+        self.assertEqual([i['item'] for page in cut for i in page], list(range(12)))
+
     def test_the_size_cap_holds_a_realistic_full_result(self):
         import batch
         import random as rnd

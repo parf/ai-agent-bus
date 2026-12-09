@@ -41,9 +41,16 @@ def job_request(word, request, error):
     return request["job"], page
 
 
+def stored_bytes(value):
+    """An upper bound of value's bytes as the daemon stores it (core/kv.go kvEncode): compact JSON, but with U+2028 and
+    U+2029 escaped as six bytes each, where UTF-8 takes three."""
+    text = json.dumps(value, ensure_ascii=False)
+    return len(text.encode()) + 3 * (text.count("\u2028") + text.count("\u2029"))
+
+
 def page_bytes(page):
     """The bytes of one stored page, {"items": [...]}, as it is written: the envelope and separators counted."""
-    return len(json.dumps({"items": page}, ensure_ascii=False).encode())
+    return stored_bytes({"items": page})
 
 
 # {"items": []} and the ", " between two items.
@@ -54,10 +61,10 @@ def pages(items):
     """The items cut into pages of at most PAGE_BYTES each as stored; an item too large for any page fails instead."""
     cut, page, size = [], [], PAGE_ENVELOPE
     for item in items:
-        encoded = len(json.dumps(item, ensure_ascii=False).encode())
+        encoded = stored_bytes(item)
         if PAGE_ENVELOPE + encoded > PAGE_BYTES:
             item = {"item": item["item"], "outcome": "failed", "error": f"its answer exceeds {PAGE_BYTES} bytes"}
-            encoded = len(json.dumps(item, ensure_ascii=False).encode())
+            encoded = stored_bytes(item)
         if page and size + ITEM_SEPARATOR + encoded > PAGE_BYTES:
             cut.append(page)
             page, size = [], PAGE_ENVELOPE
