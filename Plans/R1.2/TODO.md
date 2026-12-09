@@ -307,6 +307,7 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
 
 - ⏳ SN1 Bare names everywhere on one node ([plan](short-names.md#shape))
   - ✅ Fresh install, landed 2026-12-09: launchers, CLI, pairing, the runner, setup, Ask AI, the web, acceptance and `check-deploy` write and take bare names; an existing record keeps its spelling ([DONE](DONE.md#short-names))
+  - ✅ Client libraries, landed 2026-12-09: each accepts its expected name in the daemon's other spelling only when the daemon's lookup finds the caller's own record ([DONE](DONE.md#short-names))
   - ☐ LOW Migration: one store migration renames local records and every list entry naming them; token files follow on start
     - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>`; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
     - Mutant: store a local name with its realm and the "no own realm in output" check fails

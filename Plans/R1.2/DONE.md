@@ -77,4 +77,5 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
   - Setup and Ask AI `c642f42b`: a new runner is registered bare; an existing one keeps its spelling; a person with two user-runner records is left out of the refresh by name. Read by W1C, W1B.
   - Acceptance `f11733a4`, read by W2C, W2A: fresh-install checks call bare names, and `check-deploy` defaults to the bare `#debug`; its test `0d48dbda`, read by W1B.
   - Asks-only reader `f8ba8628`: a kept token is checked off the runner's lock, with the reader's context, again at each reload and after a transient failure; the pairing probe needs a valid record name. Read by W1C, W1B.
+  - Client libraries: an expected name matches another spelling only when the daemon's lookup, with the same credential, finds the caller's own record; a lookup answering malformed, forbidden or not found is a mismatch, any other failure is itself. TypeScript and Python `a7d78a82`, read by W1B, W2B, after W1C's NO on a realm-string rule; Go, Rust, Java and PHP `635cbc3d`, read by W1B, W2B.
 
