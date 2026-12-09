@@ -4,6 +4,11 @@
 
 - ✅ T-110 published R1.1 as 1.1.2 on 2026-12-07: GitHub release, eight npm packages and Docker `1.1.2`/`latest`, each checked after publishing. [Publication](done/release-1.1-publication.md#release-112-publication).
 
+## ab-agy follow-ups
+
+- ✅ `agy`'s bootstrap hold: `deliver()` reads the binding again after the hold, and a rebind during it is a retryable error. Only `RUN_STATE_IDLE` opens it; a missing or unknown state counts as running, with one warning. Tests pin that `abortableSleep` clears its timer and that a stop after the poll loop is retryable. [Architecture](ab-agy.md#architecture).
+- ✅ A launcher that quits with a message kept after a failed delivery, or one still in hand after a 2 s settle, names each one once as "may not have been delivered", with control characters stripped. Persisting them, and `ab_reply` for launcher-pushed messages, stay in [FUTURE](FUTURE.md#post-11). [Launchers](../../docs/06-launchers.md).
+
 ## Post-1.1 gate hardening
 
 - ✅ The `agent_db` tests' MariaDB datadir is on tmpfs (`$XDG_RUNTIME_DIR/agent-bus-db`), with a fallback to `tmp/` when the runtime dir is short. The fast run logs `MariaDB datadir: … (tmpfs)`. [Fixture](../../src/agents/db/README.md).
