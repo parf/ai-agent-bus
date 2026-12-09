@@ -181,8 +181,8 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 - ⏳ RW16 Add agents from installed packages/templates, then install/update/remove
   - Details: packages when the runner supports remote management. Keep removal and interruption behind consequence confirmations.
 
-- ⏳ RW17 Recheck status after an action and show the resulting agent state; refresh
-  - Details: without changing a separate agent editor or overwriting a newer action result.
+- ✅ RW17 Recheck status after an action and show the resulting agent state; refresh
+  - Details: without changing a separate agent editor or overwriting a newer action result. [Landed](DONE.md#runner-web-additions).
 
 - ⏳ RW4 Keep the runner's last observation and show it as stale when status fails (low priority)
   - Owner, 2026-11-02 (Q311): "ideally just ignore; our values are ~ good enough for most cases". Moved from R1; today a failed status shows the runner with its agents "not known".
@@ -196,7 +196,7 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 
 Owner, 2026-12-09 (T-117).
 
-- ⏳ LOGW1 Web face "Logs" page for browsing `#eventlog`
+- ✅ LOGW1 Web face "Logs" page for browsing `#eventlog`. [Landed](DONE.md#logs-page).
   - Builds: a "Logs" entry in the left menu; the right pane lists entries newest first (time, level, log, text, id, repeat count); a top filter bar shaped like the agents page: each log name is a tag shown as "name count", toggled on and off, plus text search; level buttons are inclusive: `alert`, `warning+`, `notice+`
   - Read-only: no write, pull or clean, and no subscription controls on this page
   - Instances: supports `#eventlog` and every `#eventlog/<instance>` the viewer can see; the instance is a tag group above the log tags, each "instance count"; the page opens on the main `#eventlog` alone, other instances are off until selected; an entry shows its instance

@@ -45,6 +45,12 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 
 - ✅ [RW13 Runner settings precedence](runner-web.md#useful-additions) landed 2026-12-09 (`09f92aba`), read by W1B. An agent's settings page lists its env and option layers in the runner's documented order (host layers only for an agent that serves itself) and says when a change applies: a Save at once, a hand edit or a Secret change at Reload or Restart.
 
+- ✅ [RW17 Recheck after an action](runner-web.md#useful-additions) landed 2026-12-09 (`57bf0928`, `b4f43e69`), read by W2C. After an action leaves an agent unsettled, its Manage page rechecks only that agent's state, as the visitor, within one 30 s deadline; it never starts in a hidden tab and stops when the page is left or another form is sent.
+
+## Logs page
+
+- ✅ LOGW1 Logs page landed 2026-12-09 (`d1084080`, read by W1C; instances `baca4b77`, `7624369e`, read by W1B). A read-only page lists the entries the visitor may read on `#eventlog` and each visible `#eventlog/<instance>`, newest first, with instance and log tags, inclusive level buttons and search; the `#eventlog` requests share one 5 s bound. Spec: [/logs](../../src/web/web-face/node.md#logs).
+
 ## Subscriptions
 
 - ✅ [SUBW1 agent-page subscriptions](TODO.md#subscriptions-section) landed 2026-12-09 (`0a6a170d`), read by W1B. The visitor sees their permitted subscriptions, and the agent authorizes adds and deletes.
