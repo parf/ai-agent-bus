@@ -86,7 +86,9 @@ func run() error {
 	}
 	// The daemon's own #bus agent and its reader, as the real daemon starts
 	// them, so event calls reach the landed event verbs and never a fake.
-	if err := bus.EstablishDaemonAgent("fixture.example"); err != nil {
+	// Its realm is the fixture's, so @fixture names pair with their bare
+	// spelling as on a node (internal/core/spelling.go).
+	if err := bus.EstablishDaemonAgent("fixture"); err != nil {
 		return err
 	}
 	stopBus := s.ServeDaemonAgent(context.Background())
