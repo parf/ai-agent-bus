@@ -60,11 +60,12 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 ## Short names
 
 - ✅ SN1 fresh install, landed 2026-12-09 ([plan](short-names.md#shape)). On a node whose daemon pairs a name with its own-realm spelling, new records are bare and either spelling reaches them; the store migration stays open in [TODO](TODO.md#short-names).
-  - Launchers `4d40051a`, CLI `2a1d53a9`; pairing `0c93e1f7`, `ea622984`: an instance ending in `@something` never pairs.
-  - Runner tokens `5c0697cb`, `610a9972`: a kept token serves only the record the daemon finds for the name; files are bare, the old `@realm` file still read. Read by W2A, W1C.
-  - Runner `0d940e14`: it asks the daemon whether spellings pair, names new agents bare, keeps an unmigrated agent's spelling, and keeps the exact OriginalTo guard. Read by W1C, W1B, QA2.
-  - Web `588f1ec4`: a bare runner is listed and opened. Read by W1C.
+  - Launchers `4d40051a`, read by W1B; CLI `2a1d53a9`, read by W1C.
+  - Pairing `0c93e1f7`, read by W1C, W2A, and its send test `ea622984`, read by W1B: an instance ending in `@something` never pairs.
+  - Runner tokens `5c0697cb`, read by W2A, and `610a9972`, read by W1C, W2A: a kept token serves only the record the daemon finds for the name; files are bare, the old `@realm` file still read.
+  - Runner `0d940e14`: it asks the daemon whether spellings pair, names new agents bare, keeps an unmigrated agent's spelling, and keeps the exact OriginalTo guard. Read by W1C, W1B.
+  - Web `588f1ec4`: a bare runner is listed and opened. Read by W2C, W1B.
   - Setup and Ask AI `c642f42b`: a new runner is registered bare; an existing one keeps its spelling; a person with two user-runner records is left out of the refresh by name. Read by W1C, W1B.
-  - Acceptance and `check-deploy` `f11733a4`, `0d48dbda`: fresh-install checks call bare names; `check-deploy` defaults to the bare `#debug`. Read by W2C, W2A.
+  - Acceptance `f11733a4`, read by W2C, W2A: fresh-install checks call bare names, and `check-deploy` defaults to the bare `#debug`; its test `0d48dbda`, read by W1B.
   - Asks-only reader `f8ba8628`: a kept token is checked off the runner's lock, with the reader's context, again at each reload and after a transient failure; the pairing probe needs a valid record name. Read by W1C, W1B.
 
