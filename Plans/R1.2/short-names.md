@@ -39,7 +39,7 @@ This node, owner's decision 2026-12-09: only the bus's own and runner agents and
 | Names | `#ab-ceo` and the owner write the `--only-file`; apps stay out: `#mdhouse`, `#memex` and their agents, and the senders memex compares by name (`#imap/f1f`, `#slack`, `#telegram/parf`) |
 | Review | `--dry-run --only-file=<file>` on the copy; `#ab-ceo` reads every change, `dangling` and `not found` line |
 | Stop and back up | `systemctl stop agent-busd`, then the [stopped-daemon backup](../../docs/administration.md#stopped-daemon-backup) |
-| Run | `sudo -u agent-busd agent-busd bare-names --db=/var/lib/agent-bus/daemon/agent-bus.db --only-file=<file>` |
+| Run | `sudo -u agent-busd agent-busd bare-names --db=/var/lib/agent-bus/daemon/agent-bus.db --socket=/run/agent-bus/bus.sock --only-file=<file>`, the paths the unit passes |
 | Start | `systemctl start agent-busd`, restart the runners, then `src/check-deploy.sh` |
 | Back out | restore the backup taken at "Stop and back up" |
 
