@@ -239,6 +239,18 @@ class Bulk(unittest.TestCase):
         self.app.bulk.tick()
         self.assertNotIn(job_key(name),self.kv.values)
 
+    def test_a_terminal_job_with_no_end_time_is_stamped_on_the_job_itself(self):
+        clock=[1_000_000]
+        self.app.bulk.now=lambda:clock[0]
+        name=self.bulk(self.record('tea'))['job']
+        job=self.kv.values[job_key(name)]
+        self.kv.values[job_key(name)]={**job,'state':'failed'}   # terminal, no end time, still listed as running
+        self.app.bulk.tick()
+        self.assertEqual(self.kv.values[job_key(name)].get('finished'),clock[0])
+        clock[0]+=7*86400+1
+        with self.assertRaises(NamedRefusal):self.job(name)   # refused before any prune
+        self.assertIn(job_key(name),self.kv.values)
+
     def test_only_the_caller_who_started_a_job_reads_it(self):
         state=self.bulk(self.record('tea'))
         with self.assertRaises(NamedRefusal):

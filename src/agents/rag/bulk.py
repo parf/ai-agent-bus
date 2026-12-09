@@ -148,8 +148,11 @@ class Bulk:
             if job is None:
                 self.index(remove=name);continue
             if job['state']!=RUNNING:
-                # Finished, then stopped before the index said so.
-                self.index(remove=name,finished=job.get('finished') or int(self.now()));continue
+                # Finished, then stopped before the index said so: its week is stamped on the job too, as finish() does,
+                # so bulk_get refuses it once the week ends even before the prune.
+                if type(job.get('finished')) is not int:
+                    job['finished']=int(self.now());self.save(job)
+                self.index(remove=name,finished=job['finished']);continue
             if job['voyage'] is None:
                 # Kept, then the process stopped before #voyage answered: the batch may run, but it is not ours to read.
                 job.update(state=FAILED,error='stopped before #voyage named its batch; nothing was stored')
