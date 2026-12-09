@@ -560,6 +560,7 @@ test("automatic runtime cwd descriptions refresh on resume and preserve a custom
 
 // RD129: one live session per bus name, takeover, and a name of its own for a fork.
 import { automaticBase, claimFork, forkBase } from "./identity.ts";
+import { defaultNameIn } from "../mcp/bus.ts";
 import { numberedName } from "./sessions.ts";
 import { serveControl } from "./control.ts";
 
@@ -568,56 +569,45 @@ test("numbering a name keeps a realm-less name whole", () => {
   expect(numberedName("#claude/ab@parf.us", 2)).toBe("#claude/ab.2@parf.us");
 });
 
-const realmBus = (realm?: string) => ({ status: async () => ({ you: "#me@x", realm }) }) as any;
+// The bus is never asked for its realm: an automatic name is bare (Plans/R1.2/short-names.md#shape).
+const silentBus = { status: async () => { throw new Error("the bus was asked for its realm"); } } as any;
 
-test("an automatic name takes the realm the bus reports, never the host's", async () => {
+test("each launcher's automatic name is bare; only an explicit realm or name adds one", async () => {
   const env = { AGENT_BUS_RUNTIME: "ignored" } as NodeJS.ProcessEnv;
-  expect(await automaticBase(realmBus("parf.us"), env, "claude", "/work/Billing")).toBe("#claude/work-billing@parf.us");
-  expect(await automaticBase(realmBus("other.test"), env, "codex", "Billing")).toBe("#codex/billing@other.test");
-  // an explicit AGENT_BUS_REALM is still the caller's own choice
-  expect(await automaticBase(realmBus("parf.us"), { AGENT_BUS_REALM: "mine" }, "claude", "Billing")).toBe("#claude/billing@mine");
-  // a bus that names no realm is refused, not answered with the host name
-  await expect(automaticBase(realmBus(undefined), env, "claude", "Billing")).rejects.toThrow("reports no realm");
-  await expect(automaticBase(realmBus(""), env, "claude", "Billing")).rejects.toThrow("reports no realm");
+  for (const runtime of ["claude", "codex", "opencode", "agy"])
+    expect(await automaticBase(silentBus, env, runtime, "/work/Billing")).toBe(`#${runtime}/work-billing`);
+  // the whole 64 characters go to the session, none to a realm
+  const long = await automaticBase(silentBus, env, "claude", "x".repeat(80));
+  expect(long).toBe(`#claude/${"x".repeat(64 - "#claude/".length)}`);
+  // an explicit AGENT_BUS_REALM is still the caller's own choice, normalized as before
+  expect(await automaticBase(silentBus, { AGENT_BUS_REALM: "mine" }, "claude", "Billing")).toBe("#claude/billing@mine");
+  expect(await automaticBase(silentBus, { AGENT_BUS_REALM: "Team_" }, "claude", "Billing")).toBe("#claude/billing@team");
+  // a session the plugin started without a name derives the same bare one; a given name stays as given
+  expect(new Bus({ AGENT_BUS_TOKEN: "t", AGENT_BUS_RUNTIME: "claude", AGENT_BUS_CWD: "/work/Billing" }).name).toBe("#claude/work-billing");
+  expect(new Bus({ AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#claude/Mine@Parf.us" }).name).toBe("#claude/mine@parf.us");
 });
 
-test("the bus's realm is used exactly as the daemon holds it", async () => {
-  // slug() would trim these edges and register the session in a different realm
-  for (const realm of ["tenant.", "team_", "team-", "a..b"])
-    expect(await automaticBase(realmBus(realm), {}, "claude", "Billing")).toBe(`#claude/billing@${realm}`);
-  // an explicit AGENT_BUS_REALM keeps its normalization
-  expect(await automaticBase(realmBus("x"), { AGENT_BUS_REALM: "Team_" }, "claude", "Billing")).toBe("#claude/billing@team");
-});
-
-test("a realm that leaves no room for a session in the 64 characters refuses automatic naming", async () => {
-  const widest = "r".repeat(62);
-  await expect(automaticBase(realmBus(widest), {}, "claude", "Billing")).rejects.toThrow("leaves no room");
-  // the longest realm that still fits #claude/x@<realm> is named, within the limit
-  const fits = "r".repeat(64 - "#claude/x@".length);
-  const name = await automaticBase(realmBus(fits), {}, "claude", "Billing");
-  expect(name.length).toBe(64);
-  expect(name).toBe(`#claude/g@${fits}`);
-});
-
-test("a changed bus realm moves only names not yet bound", async () => {
+test("a session bound under a realm resumes its exact name; a rename takes a bare one", async () => {
   const env = {} as NodeJS.ProcessEnv;
   const bound = (name: string, base?: string) => ({ name, base: base ?? name });
-  // bound with the old realm: the same session resumes its exact name
-  expect(await automaticBase(realmBus("new.test"), env, "claude", "Billing", bound("#claude/billing@old.test"))).toBe("#claude/billing@old.test");
-  expect(await automaticBase(realmBus("new.test"), env, "claude", "Billing", bound("#claude/billing.2@old.test", "#claude/billing@old.test"))).toBe("#claude/billing@old.test");
-  // a long title is cut by the realm's length: the bound realm's cut is the one that matches
+  expect(await automaticBase(silentBus, env, "claude", "Billing", bound("#claude/billing@old.test"))).toBe("#claude/billing@old.test");
+  expect(await automaticBase(silentBus, env, "claude", "Billing", bound("#claude/billing.2@old.test", "#claude/billing@old.test"))).toBe("#claude/billing@old.test");
+  // a long title was cut by the bound realm's length: that cut is the one that matches
   const long = "x".repeat(70);
-  const old = await automaticBase(realmBus("a.test"), env, "claude", long);
-  const grown = await automaticBase(realmBus("a-much-longer-realm.example.test"), env, "claude", long);
-  expect(grown).not.toBe(old.replace("a.test", "a-much-longer-realm.example.test"));
-  expect(await automaticBase(realmBus("a-much-longer-realm.example.test"), env, "claude", long, bound(old))).toBe(old);
-  // a bound session resumes even when the bus now names no realm
-  expect(await automaticBase(realmBus(undefined), env, "claude", "Billing", bound("#claude/billing@old.test"))).toBe("#claude/billing@old.test");
-  // a real rename (different title) and a first start take the bus's realm, or are refused without one
-  expect(await automaticBase(realmBus("new.test"), env, "claude", "Invoices", bound("#claude/billing@old.test"))).toBe("#claude/invoices@new.test");
-  await expect(automaticBase(realmBus(undefined), env, "claude", "Invoices", bound("#claude/billing@old.test"))).rejects.toThrow("reports no realm");
-  // an unchanged realm changes nothing
-  expect(await automaticBase(realmBus("r"), env, "claude", "Billing", bound("#claude/billing@r"))).toBe("#claude/billing@r");
+  const old = defaultNameIn("a-much-longer-realm.example.test", { AGENT_BUS_RUNTIME: "claude", AGENT_BUS_CWD: long });
+  expect(await automaticBase(silentBus, env, "claude", long, bound(old))).toBe(old);
+  // a real rename (a different title) is a new name, and bare
+  expect(await automaticBase(silentBus, env, "claude", "Invoices", bound("#claude/billing@old.test"))).toBe("#claude/invoices");
+  expect(await automaticBase(silentBus, env, "claude", "Billing", bound("#claude/billing"))).toBe("#claude/billing");
+});
+
+test("a name rebuilt in a bound realm keeps that realm exactly, or refuses when it leaves no room", () => {
+  const env = { AGENT_BUS_RUNTIME: "claude", AGENT_BUS_CWD: "Billing" };
+  // slug() would trim these edges and name a different realm
+  for (const realm of ["tenant.", "team_", "team-", "a..b"]) expect(defaultNameIn(realm, env)).toBe(`#claude/billing@${realm}`);
+  expect(() => defaultNameIn("r".repeat(62), env)).toThrow("leaves no room");
+  const fits = "r".repeat(64 - "#claude/x@".length);
+  expect(defaultNameIn(fits, env)).toBe(`#claude/g@${fits}`);
 });
 
 test("a fork's base is its parent's with .job before the realm", () => {

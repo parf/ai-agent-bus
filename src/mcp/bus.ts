@@ -277,8 +277,11 @@ export class Bus {
 // human refers to a session anyway. The NATS version names channels the same way.
 // The rule is docs/01-identity-and-authority.md#names — a-z0-9._- either side, 64 total,
 // and an Agent's name begins with "#", which counts toward the 64.
+// It is bare: on one node the realm is only a hint (Plans/R1.2/short-names.md#shape),
+// and the daemon finds the record from either spelling. Only an explicit
+// AGENT_BUS_REALM still adds one.
 export function defaultName(env: NodeJS.ProcessEnv = process.env): string {
-  return build(slug(env.AGENT_BUS_REALM || hostname()), env);
+  return build(env.AGENT_BUS_REALM ? slug(env.AGENT_BUS_REALM) : "", env);
 }
 
 // The same name in a realm kept exactly as given (a realm the daemon has
@@ -293,10 +296,11 @@ function build(realm: string, env: NodeJS.ProcessEnv, strict = false): string {
   const runtime = slug(env.AGENT_BUS_RUNTIME || "agent");
   const where = slug(env.AGENT_BUS_CWD || process.cwd());
   // Trim from the front: the tail of a path is the part that identifies it.
-  const room = MAX_NAME - AGENT_PREFIX.length - realm.length - 1 - runtime.length - 1;
+  const ending = realm ? `@${realm}` : "";
+  const room = MAX_NAME - AGENT_PREFIX.length - ending.length - runtime.length - 1;
   if (strict && room < 1) throw new Error(`the realm ${realm} leaves no room in a ${MAX_NAME}-character name for ${AGENT_PREFIX}${runtime}/<session>@${realm}; automatic naming is refused`);
   const tail = where.length > room ? where.slice(where.length - room) : where;
-  return `${AGENT_PREFIX}${runtime}/${trimEdges(tail)}@${realm}`;
+  return `${AGENT_PREFIX}${runtime}/${trimEdges(tail)}${ending}`;
 }
 
 // AGENT_PREFIX begins every Agent's name (docs/constitution.md#actors-and-ascii-textarea-syntax).

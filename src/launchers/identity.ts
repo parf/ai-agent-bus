@@ -3,35 +3,23 @@ import { normalizeTags } from "../mcp/tags.ts";
 import { sleep } from "../mcp/push.ts";
 import { Bindings, numberedName, sameBase, type Session } from "./sessions.ts";
 
-// A new automatic name takes the realm the bus itself reports (the #bus
-// setup, docs/agents/bus.md#configuration), read at each use. An explicit
-// AGENT_BUS_REALM stays the caller's choice. A session already bound resumes
-// its exact name whatever the bus now reports: its base is rebuilt in the
-// bound realm (so truncation matches the original) and, when that is still
-// the same session name, used without asking the bus. Anything else is a new
-// name, and a bus that names no realm is not answered with the host's: it is
-// refused.
-export async function automaticBase(owner: Bus, env: NodeJS.ProcessEnv, runtime: string, where: string, bound?: { name: string; base: string }): Promise<string> {
+// A new automatic name is bare (Plans/R1.2/short-names.md#shape): the daemon
+// finds a local record from either spelling, so no realm is asked of the bus.
+// An explicit AGENT_BUS_REALM stays the caller's choice. A session already
+// bound under a realm resumes its exact name: its base is rebuilt in the bound
+// realm (so truncation matches the original) and, when that is still the same
+// session name, used as it was. Anything else, a rename too, is a new bare name.
+export async function automaticBase(_owner: Bus, env: NodeJS.ProcessEnv, runtime: string, where: string, bound?: { name: string; base: string }): Promise<string> {
   const given = { ...env, AGENT_BUS_RUNTIME: runtime, AGENT_BUS_CWD: where };
-  // An explicit AGENT_BUS_REALM keeps its long-standing normalization; the
-  // bus's own realm is used exactly as the daemon holds it.
-  const make = (realm: string) => env.AGENT_BUS_REALM ? defaultName({ ...given, AGENT_BUS_REALM: realm }) : defaultNameIn(realm, given);
-  let realm = env.AGENT_BUS_REALM;
-  if (!realm && bound) {
-    const old = bound.base;
-    const at = old.lastIndexOf("@");
-    if (at >= 0) {
-      try {
-        const same = make(old.slice(at + 1));
-        if (sameBase(bound, same)) return same;
-      } catch { /* a bound name always fits; anything else is a new name below */ }
-    }
+  if (env.AGENT_BUS_REALM) return defaultName(given);
+  const at = bound ? bound.base.lastIndexOf("@") : -1;
+  if (bound && at >= 0) {
+    try {
+      const same = defaultNameIn(bound.base.slice(at + 1), given);
+      if (sameBase(bound, same)) return same;
+    } catch { /* a bound name always fits; anything else is a new name below */ }
   }
-  if (!realm) {
-    realm = (await owner.status()).realm;
-    if (!realm) throw new Error("the bus reports no realm, so an automatic session name is refused; pass AGENT_BUS_NAME, or ask the bus Owner to save the #bus setup");
-  }
-  return make(realm);
+  return defaultName(given);
 }
 
 // Conditional registration arbitrates new names across launchers. Existing

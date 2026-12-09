@@ -40,7 +40,7 @@ agent-bus ls --tag ai-cli --table
 ```
 
 - `READERS` counts waiting reads. A zero may mean the session is busy, between reads or disconnected; it does not prove it exited.
-- Names use `#<runtime>/<title or folder>@<realm>`; a realm is a namespace, not necessarily a host name. Use the name shown in your listing.
+- Names use `#<runtime>/<title or folder>`; on another node add `@<realm>`, a namespace, not necessarily a host name. Use the name shown in your listing.
 
 - With a configured local account socket, the launcher discovers the bus, registers the name and loads the tools without copying a token. For a remote bus, set the [connection variables](#launcher-environment).
 - Choose the name yourself:

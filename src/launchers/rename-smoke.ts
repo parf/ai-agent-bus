@@ -13,8 +13,9 @@ const dir = mkdtempSync(join(root, "run-"));
 const owner = new Bus();
 const first = await owner.status();
 const me = first.you;
-// The launchers take the realm the bus reports, so give this daemon one that
-// is not the host's, and move it once more before the resume.
+// The launchers name sessions bare whatever realm the bus reports: give this
+// daemon one that is not the host's, and move it once more before the resume,
+// so a realm that crept into a name would show.
 const setRealm = (realm: string) => owner.post("/configure", { name: "#bus", config: { realm } });
 const realm = `rename-${process.pid}.test`, later = `later-${process.pid}.test`;
 await setRealm(realm);
@@ -182,8 +183,8 @@ try {
     const after = afterEvent.data.name;
     const renamed = renamedEvent.data;
     if (code || renamed.isError) console.log(diagnostic, JSON.stringify(renamed));
-    const expected = defaultName({ ...env, AGENT_BUS_REALM: realm, AGENT_BUS_RUNTIME: runtime, AGENT_BUS_CWD: title });
-    check(`${runtime} names its session in the bus realm`, before.endsWith(`@${realm}`) && after.endsWith(`@${realm}`));
+    const expected = defaultName({ ...env, AGENT_BUS_REALM: "", AGENT_BUS_RUNTIME: runtime, AGENT_BUS_CWD: title });
+    check(`${runtime} names its session bare, never in the bus realm`, !before.includes("@") && !after.includes("@"));
     check(`${runtime} concurrent rename claims one address`, rows.filter(r => r.kind === "renamed").length === 2 && rows.filter(r => r.kind === "renamed").every(r => !r.data.isError) && after === expected);
     check(`${runtime} reads the runtime title immediately on a no-argument repeat`, rows.some(r => r.kind === "rename-repeat" && !r.data.isError && JSON.stringify(r.data).includes(after)));
     check(`${runtime} refuses unauthenticated launcher control`, rows.some(r => r.kind === "control-denied" && r.data === 401));
@@ -208,7 +209,7 @@ try {
     const [diagnostic2] = await Promise.all([resumedErr.bounded(), resumedOutput.bounded()]);
     const resumedRows = readEvents(events);
     if (resumedCode) console.log(diagnostic2);
-    check(`${runtime} keeps its bound name when the bus realm changes`, resumedRows.some(r => r.kind === "identity" && r.data.name.endsWith(`@${realm}`)));
+    check(`${runtime} keeps its bound name when the bus realm changes`, resumedRows.some(r => r.kind === "identity" && r.data.name === after));
     await setRealm(realm);
     check(`${runtime} resumes the renamed address without creating a duplicate`, resumedCode === 0 && resumedRows.some(r => r.kind === "identity" && r.data.name === after && r.data.label === `${runtime} ${cwd}`));
   }
