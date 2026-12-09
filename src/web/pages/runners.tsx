@@ -57,9 +57,12 @@ function protection(a: AgentRow) {
   if (a.sandbox === "off") return <Pill tone="warn">sandbox off</Pill>;
   if (a.sandbox !== "on") return <Muted>—</Muted>;
   const l = a.limits ?? {};
-  const parts = [l.memory_bytes != null ? `${bytes(l.memory_bytes)} memory` : "", l.processes != null ? `${number(l.processes)} processes` : "", l.disk_bytes != null ? `${bytes(l.disk_bytes)} disk` : ""].filter(Boolean);
-  // The limits on hover, one per line, so the cell stays one word wide.
-  return parts.length ? <span title={parts.map(p => `• ${p}`).join("\n")} data-limits><Pill tone="ok">sandbox</Pill></span> : <Pill tone="ok">sandbox</Pill>;
+  // Memory and processes are the cgroup's, held while the agent runs. Disk is
+  // soft: measured when the runner starts or reloads the agent and after each
+  // run, so a run can pass it; it is never shown as one of them.
+  const held = [l.memory_bytes != null ? `${bytes(l.memory_bytes)} memory` : "", l.processes != null ? `${number(l.processes)} processes` : ""].filter(Boolean);
+  const disk = l.disk_bytes != null ? `${bytes(l.disk_bytes)} disk, soft: checked at start and after each run` : "";
+  return <><Pill tone="ok">sandbox</Pill>{held.length ? <> <Muted><span data-limits>{held.join(" · ")}</span></Muted></> : null}{disk ? <> <Muted><span data-disk>{disk}</span></Muted></> : null}</>;
 }
 
 /** Display only the process counts that the runner actually supplied. */
