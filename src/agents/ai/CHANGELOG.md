@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.7
+
+Batch results are kept per job in the agent's own storage, served only to the job's caller through batch-get, and removed a week after the job ends.
+
 ## 1.0.6
 
 Adds batch and batch-get: prompt batches over the OpenRouter batch API with item and cost caps; unfinished items are logged and dropped.

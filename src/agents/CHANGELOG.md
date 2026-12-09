@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.21 — 2026-12-09
+
+Batch results in #ai and #voyage are private to the job owner; #bedrock joins the pack as a minimal Bedrock proxy.
+
 ## 1.0.20 — 2026-12-09
 
 Adds batch jobs: prompt batches in #ai over OpenRouter and embedding batches in #voyage, on one shared job runner. Slack filters maintainer MCP tools per caller; agents ship the reader-count client update.

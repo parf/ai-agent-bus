@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.4 — 2026-12-09
+
+The runner treats a bare agent name and its own-realm spelling as one name and writes bare token files; launchers name new sessions bare.
+
 ## 1.1.3 — 2026-12-09
 
 Records can be declared down (409) or retired (410); a send says when nobody is reading and stops after 30 s; agents list their MCP tools to the caller. Runner web page gains search, work and failure display, limits and configuration precedence.

@@ -1,5 +1,9 @@
 # voyage changelog
 
+## 1.0.6
+
+Batch results are kept per job in the agent's own storage, served only to the job's caller through batch-get, and removed a week after the job ends.
+
 ## 1.0.5
 
 Adds batch-embed, batch-get and batch-cancel over the Voyage batch API; runs as two kept processes so live embeds never wait.
