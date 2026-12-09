@@ -17,6 +17,8 @@
 .ai-team/start-agents.sh --switch W2B claude-5  # new account in the config, applied, W2B restarted
 ```
 
+`--switch` counts the window up once its bus name has a reader and a newer record time. The check trusts that time, so a concurrent change to the record can fake "up".
+
 Run from a graphical session with Kitty, or select its remote-control socket with `--to`. The team uses the configured `#tmux-sessions/ab-dvp@parf.us` instance.
 
 ## Files
