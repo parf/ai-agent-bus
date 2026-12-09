@@ -225,6 +225,15 @@ test("no runner: the empty state, and a runner tag or a look-alike name does not
   expect(rows(t, "runner")).toEqual([]);
 });
 
+test("a limit the runner does not report is not shown, never as zero", async () => {
+  responseAgents = [{ name: "#hello@test", key: "hello", enabled: true, state: "idle", serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64 } }];
+  try {
+    const t = await (await req(`/runner?name=${encodeURIComponent(A)}`, await signIn(owner))).text();
+    expect(t).toContain("<span data-limits>512 MiB memory · 64 processes</span>");
+    expect(t).not.toContain("open files");
+  } finally { responseAgents = undefined; }
+});
+
 test("a runner's page lists its agents as it answered, linked back to it, a hidden one unlinked", async () => {
   const before = asked.filter(a => a.runner === A).length;
   const t = await (await req(`/runner?name=${encodeURIComponent(A)}`, await signIn(bob))).text();
