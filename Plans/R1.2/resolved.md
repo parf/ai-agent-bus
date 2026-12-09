@@ -4,6 +4,20 @@
 
 📌 **TL;DR:** answered R1.2 questions with their threads verbatim. Their rules are in [decisions](DECISIONS.md#recorded-decisions).
 
+## Reader notices
+
+- ✅ U1 How long does a call wait through a gap between reads?
+  - (x) End the wait early only after the count has stayed zero for more than 30 seconds.
+  > Owner, 2026-12-09. [Call wait](records.md#coming-back-in-a-moment-is-not-one-of-them).
+
+- ✅ U2 How is the reader count exposed?
+  - (x) Include it in the send result across the API, CLI, MCP and clients.
+  > Owner, 2026-12-09. [Send result](records.md#coming-back-in-a-moment-is-not-one-of-them).
+
+- ✅ U3 What does a zero-reader notice say?
+  - (x) “no read is waiting on `<name>` now”. Make no claim for mounted names.
+  > Owner, 2026-12-09. [Reader notice](records.md#coming-back-in-a-moment-is-not-one-of-them).
+
 <a id="Q268"></a>
 
 - ✅ Q268 The Go MCP face's protocol: hand-write the stdio JSON-RPC, or take a Go MCP SDK

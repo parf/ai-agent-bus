@@ -19,6 +19,9 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 | For the agents themselves | [definition](services.md#for-the-agents-themselves) | D148, D149, D150 |
 | Agent runtimes | [definition](services.md#agent-runtimes) | |
 | The first tools built are Declared record state, then Nobody is reading | [Declared record state](records.md#down-and-retired), [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them), [next step](TODO.md#next-step) | Owner, 2026-12-09: "decide yourself"; chosen 2026-12-09 |
+| Reader-less calls have a grace period (U1) | [call wait](records.md#coming-back-in-a-moment-is-not-one-of-them) | Owner, 2026-12-09 |
+| Send results include the reader count (U2) | [send result](records.md#coming-back-in-a-moment-is-not-one-of-them) | Owner, 2026-12-09 |
+| Reader notices describe the instant and exclude mounts (U3) | [reader notice](records.md#coming-back-in-a-moment-is-not-one-of-them) | Owner, 2026-12-09 |
 | One contract for the set | [definition](services.md#one-contract-for-the-set) | D151, D152, D153 |
 | The bus watching itself | [definition](services.md#the-bus-watching-itself) | D155, D156 |
 | People and the world outside | [definition](services.md#people-and-the-world-outside) | D157, D158, D167 |

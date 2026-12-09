@@ -127,38 +127,24 @@ service, where [`protocol`](../../docs/03-records-service.md#how-to-call-it)
 says the caller speaks to it directly. Different endpoints, and usually a
 caller that knows which one it asked.
 
-**For an agent that `503` never arrives, so the daemon answers
-instead.** An agent has no `protocol` and is reached through its inbox, and an
-agent that is restarting is not reading its inbox — so the one thing that
-knows it is warming up has no way to say so. The service's own `503` still
-works where `protocol` is set, because there the caller is talking to the
-service. Everywhere else, what the caller gets is not the agent's answer but
-the daemon's observation, and it is two things:
+**For a bus inbox, the daemon reports what it can observe.** An agent has no
+`protocol` and receives work through its inbox. The send result carries
+`readers`, the number of outstanding reads when the daemon accepts the send,
+including reads restricted to a topic or tag. Zero is reported as “no read is
+waiting on `<name>` now”. Mounted names carry no such claim: their queues are
+on the remote bus.
 
-| | |
-|---|---|
-| **The daemon says whether anybody is reading** | `reading` is not a heartbeat that can go stale: it is the readers actually blocked on that inbox, so at the instant of a send the daemon knows whether this will be picked up. The answer to the send carries it |
-| **A missing `ack` says nobody took it** | A service acks the moment it picks a message up, so silence where an ack belongs already says nobody did. Nothing new is needed for this one; it wants writing down |
+**A send still accepts and queues work.** A call may end its wait early only
+after the recipient has had zero waiting reads continuously for more than
+30 seconds. An intervening reader resets the interval. The caller's deadline
+still applies, and ending the wait leaves the message queued. A missing
+`ack` is separate evidence: the caller has not heard that the recipient took it.
 
-**Neither refuses the send.** The name owns a queue whether or not anything is
-reading it, which is what a queue is *for*: the message is accepted and waits,
-exactly as before. What changes is that a caller is told, instead of spending
-its whole wait on silence and learning nothing at the end of it.
-
-**It says *not now*, and does not pretend to say why.** The daemon cannot tell
-restarting from crashed from between two reads, and claims none of them. All
-three mean nobody will answer this moment, which is the only thing the caller
-was going to act on. Which one it is is observed state, and belongs to the
-[health checker](discovery.md#health-checker).
-
-Something reading the inbox on the agent's behalf — a runner or gateway
-([adapters](../../docs/06-launchers.md#adapters)) — can still answer a real
-`503` for it, and nothing here stops it. It is no longer the only thing that
-can.
-
-**Declaring `down` is unaffected**, and that is the point of the split: a
-declared state is the registry's answer, given when the send arrives, needing
-no cooperation from a process that is not running.
+A busy worker, a restart and a stopped process can all leave no read waiting.
+The [health checker](discovery.md#health-checker) owns observed health. A runner
+or gateway ([adapters](../../docs/06-launchers.md#adapters)) can still answer
+with a service-level `503`. A declaration of `down` is the registry's answer
+at send time.
 
 ### Retired is not the reservation that was removed
 
@@ -175,12 +161,6 @@ entry** has no representation for a record that is gone
 ([registry sync](registry.md#registry-sync)), so a deleted name returns
 from whichever peer still holds it. A retired one is a record, and syncs like
 any other.
-
-Nothing here is open. Scheduling the `429` change to a built behaviour, and
-telling a caller that no read is waiting for its message, are
-[TODO](TODO.md#objective) work. Not *nobody is reading*: `reading` excludes a
-read restricted to a topic or tag, which is attached and takes what matches it,
-so MVP withdrew that phrase from every face.
 
 ## How long a record lives
 
