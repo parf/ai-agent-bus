@@ -230,6 +230,30 @@ func TestAnExistingPairKeepsItsOwnRecords(t *testing.T) {
 // A node with no realm pairs nothing.
 // An instance that itself ends in "@comfi.com" never pairs: bare, it would be
 // a name in realm comfi.com, another realm's record.
+// End to end: with only the other realm's record registered, a send to this
+// node's name whose instance ends in "@comfi.com" reaches nobody, and the
+// other record's inbox stays empty; the reverse holds too.
+func TestASendToAnInstanceEndingInARealmNeverReachesTheOtherRealmsRecord(t *testing.T) {
+	for _, c := range []struct{ held, asked string }{
+		{"#imap/parf@comfi.com", "#imap/parf@comfi.com@node.example"},
+		{"#imap/parf@comfi.com@node.example", "#imap/parf@comfi.com"},
+	} {
+		b := spellingFixture(t)
+		if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: c.held, Owner: "alice@h", Allow: []string{"alice@h"}}); err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := b.Send(protocol.Envelope{From: "alice@h", To: c.asked, Body: "x"}); !errors.Is(err, ErrUnknown) {
+			t.Fatalf("a send to %s, with only %s registered, was taken as %s: %v", c.asked, c.held, sent.To, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		got, err := b.ConsumeAs(ctx, "alice@h", c.held, "", "", false, false)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s received %q sent to %s", c.held, got.Body, c.asked)
+		}
+	}
+}
+
 func TestAnInstanceEndingInARealmNeverPairsWithAnotherRealmsName(t *testing.T) {
 	b := spellingFixture(t)
 	local, foreign := "#imap/parf@comfi.com@node.example", "#imap/parf@comfi.com"
