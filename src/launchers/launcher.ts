@@ -265,9 +265,7 @@ ${COPYRIGHT}`);
   const quiet = runtime === "claude" && !askAI;
   if (quiet) {
     answerClaudeQuestions(cwd);
-    const settings = withLaunchSettings(args);
-    args = settings.args;
-    if (settings.warning) warn(settings.warning);
+    args = withLaunchSettings(args);
   }
   // An Ask AI Codex or OpenCode session acts as the person: it holds the person's fixed Ask AI name,
   // reachable only by the person, but takes no token and speaks only as the person (J178, T-96).

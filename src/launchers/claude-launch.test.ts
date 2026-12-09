@@ -33,20 +33,19 @@ test("a --chrome or --no-chrome the user passed decides Chrome", () => {
 const settingsOf = (args: string[]) => JSON.parse(args[args.lastIndexOf("--settings") + 1]!);
 
 test("a launch approves the project's MCP servers in one inline --settings", () => {
-  const r = withLaunchSettings(["-n", "x"]);
-  expect(r.args.slice(0, 2)).toEqual(["-n", "x"]);
-  expect(r.args.filter(a => a === "--settings")).toHaveLength(1);
-  expect(settingsOf(r.args)).toEqual({ enableAllProjectMcpServers: true });
-  expect(r.warning).toBeUndefined();
+  const args = withLaunchSettings(["-n", "x"]);
+  expect(args.slice(0, 2)).toEqual(["-n", "x"]);
+  expect(args.filter(a => a === "--settings")).toHaveLength(1);
+  expect(settingsOf(args)).toEqual({ enableAllProjectMcpServers: true });
 });
 
 test("the user's own --settings keys win, inline or as --settings=", () => {
   for (const args of [["--settings", '{"enableAllProjectMcpServers":false,"theme":"dark"}', "-c"],
     ['--settings={"enableAllProjectMcpServers":false,"theme":"dark"}', "-c"]]) {
-    const r = withLaunchSettings(args);
-    expect(r.args.filter(a => a.startsWith("--settings"))).toEqual(["--settings"]);
-    expect(r.args).toContain("-c");
-    expect(settingsOf(r.args)).toEqual({ enableAllProjectMcpServers: false, theme: "dark" });
+    const out = withLaunchSettings(args);
+    expect(out.filter(a => a.startsWith("--settings"))).toEqual(["--settings"]);
+    expect(out).toContain("-c");
+    expect(settingsOf(out)).toEqual({ enableAllProjectMcpServers: false, theme: "dark" });
   }
 });
 
@@ -60,20 +59,21 @@ test("a user's settings file is read, never written, and goes on top", () => {
   dirs.push(dir);
   const file = join(dir, "mine.json");
   writeFileSync(file, '{"model":"opus"}');
-  const r = withLaunchSettings(["--settings", file]);
-  expect(settingsOf(r.args)).toEqual({ enableAllProjectMcpServers: true, model: "opus" });
+  expect(settingsOf(withLaunchSettings(["--settings", file]))).toEqual({ enableAllProjectMcpServers: true, model: "opus" });
 });
 
-test("Claude's last --settings is the user's one", () => {
-  const r = withLaunchSettings(["--settings", '{"a":1}', "--settings", '{"b":2}']);
-  expect(settingsOf(r.args)).toEqual({ enableAllProjectMcpServers: true, b: 2 });
+test("every --settings the user gave is kept, a file's and an inline one's, later keys winning", () => {
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, "s-"));
+  dirs.push(dir);
+  const file = join(dir, "a.json");
+  writeFileSync(file, '{"model":"x","theme":"light"}');
+  expect(settingsOf(withLaunchSettings(["--settings", file, "--settings", '{"theme":"dark"}'])))
+    .toEqual({ enableAllProjectMcpServers: true, model: "x", theme: "dark" });
 });
 
-test("a user's --settings that is not a JSON object passes as given, without the launch's", () => {
-  for (const value of ["{ broken", "/no/such/settings.json", "[1]"]) {
-    const args = ["--settings", value, "-c"];
-    const r = withLaunchSettings(args);
-    expect(r.args).toEqual(args);
-    expect(r.warning).toContain("not a JSON object");
-  }
+test("a --settings with no value, or one that is not a JSON object, fails the start", () => {
+  expect(() => withLaunchSettings(["-c", "--settings"])).toThrow("--settings needs a JSON object or a file");
+  for (const value of ["{ broken", "/no/such/settings.json"]) expect(() => withLaunchSettings(["--settings", value])).toThrow("--settings is not a JSON object");
+  expect(() => withLaunchSettings(["--settings", "/x/s.json"], () => "[1]")).toThrow("--settings must be a JSON object");
 });

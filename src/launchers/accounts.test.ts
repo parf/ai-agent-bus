@@ -35,7 +35,8 @@ if (args[0] === "plugin") {
   else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
   process.exit(0);
 }
-appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE_CONFIG_DIR, args, cfc: process.env.CLAUDE_CODE_ENABLE_CFC }) + "\\n");
+appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE_CONFIG_DIR, args, cfc: process.env.CLAUDE_CODE_ENABLE_CFC,
+  quiet: ["CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "DISABLE_COST_WARNINGS", "CLAUDE_CODE_AUTO_CONNECT_IDE", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "CLAUDE_CODE_ENABLE_CFC"].filter(k => process.env[k] !== undefined) }) + "\\n");
 `, { mode: 0o700 });
   writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const env: Record<string, string> = { ...process.env as Record<string, string>, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "",
@@ -49,7 +50,7 @@ appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE
     const code = await proc.exited;
     clearTimeout(timer);
     const stderr = await new Response(proc.stderr).text();
-    const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; args: string[]; cfc?: string }) : [];
+    const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; args: string[]; cfc?: string; quiet: string[] }) : [];
     // Which configs trust the launch folder.
     const folder = realpathSync(cwd);
     const trusted = [...configs, join(dir, ".claude.json")].filter(c => JSON.parse(readFileSync(c, "utf8")).projects?.[folder]?.hasTrustDialogAccepted === true)
@@ -97,8 +98,13 @@ test("ab-claude trusts the launch folder in the set CLAUDE_CONFIG_DIR, else in ~
   expect((await launch("claude", undefined, false)).trusted).toEqual([".claude.json"]);
 });
 
-test("ab-codex trusts no Claude folder", async () => {
-  expect((await launch("codex")).trusted).toEqual([]);
+test("ab-codex trusts no Claude folder and gets none of Claude's quiet defaults", async () => {
+  const r = await launch("codex");
+  expect(r.trusted).toEqual([]);
+  expect(r.skipped).toEqual([]);
+  expect(r.runs).toHaveLength(1);
+  expect(r.runs[0]!.quiet).toEqual([]);
+  expect(r.runs[0]!.args).not.toContain("--settings");
 });
 
 // Every failure to mark the folder trusted is a warning: Claude still starts.
