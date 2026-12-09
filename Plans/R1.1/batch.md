@@ -85,7 +85,7 @@ An update goes out only when the state changes, at most once per poll. The poll 
 ## Cost and limits
 
 - **Price:** about half the sync price at OpenRouter and OpenAI, a third off at Voyage. For bulk RAG the saving covers only the embeddings, because Jev runs sync.
-- **Spend:** the money is committed at submit, and a cancel cannot be relied on to stop it (see the cancel row above). So the guard runs before the submit: a per-job cap on items and estimated cost, set in Configuration ([RD249](DECISIONS.md#recorded-decisions)).
+- **Spend:** the money is committed at submit, and a cancel cannot be relied on to stop it (see the cancel row above). So the guard runs before the submit: a per-job cap on items and estimated cost, set in Configuration ([RD249](DECISIONS.md#recorded-decisions)). The estimate uses the full price, with no batch discount, so it errs high.
 - **Size:** each provider caps one batch (the table above). A job over one batch is split into several batches under the same job.
 - **Time:** results can take the whole window: 24 h, 96 h on Google Vertex, 12 h at Voyage.
 - **Privacy:** at OpenRouter and OpenAI the texts stay at the provider for up to 30 days, and an OpenRouter batch cannot run under Zero Data Retention. Batch is on for whoever may start a job; `#ai`'s user doc names the 30-day retention, the US infrastructure and the lack of Zero Data Retention ([RD250](DECISIONS.md#recorded-decisions)).
