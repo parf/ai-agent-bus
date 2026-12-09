@@ -223,6 +223,21 @@ run_sa --unhold w2b; check 'unhold: removed' "$(cat "$holds")" LEAD1
 run_sa --unhold w2b; has 'unhold twice: not held' "$out" 'W2B is not held'
 run_sa --hold W9; check 'hold an unknown window: refused' "$rc" 64
 rm -f "$holds"
+echo '# concurrent hold edits lose nothing'
+hsa() { HOME=$home AB_DVP_CONFIG=$config AB_DVP_HOLDS=$holds bash "$script" "$@" >/dev/null 2>&1; }
+exec 8<"$base"; flock 8
+hsa --hold W2B & hp=$!; sleep 1
+check 'hold waits while another writer has the lock' "$([[ -e $holds ]] && echo written || echo waiting)" waiting
+echo LEAD1 >"$holds"; flock -u 8; exec 8<&-; wait $hp
+check 'hold after the lock: the other edit survives' "$(sort "$holds" | paste -sd' ')" 'LEAD1 W2B'
+rm -f "$holds"
+for i in 1 2 3; do
+    for x in W2B LEAD1 W2C QA2; do hsa --hold $x & done; wait
+    check "parallel holds, round $i: all four kept" "$(sort "$holds" | paste -sd' ')" 'LEAD1 QA2 W2B W2C'
+    for x in W2B LEAD1 W2C QA2; do hsa --unhold $x & done; wait
+    check "parallel unholds, round $i: list empty" "$([[ -s $holds ]] && cat "$holds" || echo empty)" empty
+done
+rm -f "$holds"
 
 echo '# --run --hold-full'
 printf '%s\n' '#!/bin/bash' "echo '{\"claude\":{\"weekly\":[94,1757],\"week-P\":\"X\"},\"claude-4\":{\"weekly\":[47,8837],\"week-P\":6},\"codex\":{\"weekly\":[99,100],\"P\":\"X\"},\"glm\":{\"weekly\":[1,10]}}'" >"$home/bin/ai-usage"

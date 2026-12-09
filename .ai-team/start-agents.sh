@@ -269,6 +269,8 @@ if (( roster_only )); then show_roster; exit 0; fi
 # --hold and --unhold: the hold list, rewritten whole beside itself and renamed in.
 if [[ -n $hold_win || -n $unhold_win ]]; then
     w=$(resolve_window "$hold_win$unhold_win") || die 64 "unknown window '$hold_win$unhold_win'; windows: ${windows[*]}"
+    # Writers take an exclusive lock on the list's directory, so two edits never lose one another.
+    exec 9<"$(dirname "$holds_file")" && flock --wait 30 9 || die 75 "--hold: could not lock $(dirname "$holds_file") within 30 s; nothing changed"
     if [[ -n $hold_win ]] && is_held "$w"; then echo "$w is already held."; exit 0; fi
     if [[ -n $unhold_win ]] && ! is_held "$w"; then echo "$w is not held."; exit 0; fi
     if (( dry_run )); then
