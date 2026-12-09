@@ -35,6 +35,9 @@ const LOOPBACK = /^(?:localhost|127\.0\.0\.1):(\d{1,5})$/;
 // The longest a push waits for the bootstrap turn, and the polls between.
 export const AGY_BOOTSTRAP_HOLD_MS = 60_000;
 export const AGY_BOOTSTRAP_POLL_MS = [500, 1000, 2000];
+// Only this state opens the hold. Any other, a missing one included, counts as busy: delivering into a first turn
+// that is still running would leave the message without bus tools.
+const IDLE = "RUN_STATE_IDLE";
 const BUSY = new Set(["RUN_STATE_RUNNING", "RUN_STATE_CANCELLING"]);
 
 export type AgyHoldOptions = {
@@ -223,6 +226,7 @@ export class Agy {
     const polls = o.pollMs ?? AGY_BOOTSTRAP_POLL_MS;
     const signal = this.#abort.signal;
     const deadline = now() + holdMs;
+    let odd = false;
     for (let i = 0; ; i++) {
       if (signal.aborted) throw new AgyError(0, "agy: the session is stopping", true);
       let run: string | undefined;
@@ -232,7 +236,11 @@ export class Agy {
         warn(`agy: cannot read whether the first turn is still running (${err instanceof Error ? err.message : err}); delivering bus messages now`);
         break;
       }
-      if (!run || !BUSY.has(run)) break;
+      if (run === IDLE) break;
+      if (!BUSY.has(run ?? "") && !odd) {
+        odd = true;
+        warn(`agy: the first turn reports ${run ? `an unknown run state ${run}` : "no run state"}; holding bus messages as if it were running, for at most ${Math.round(holdMs / 1000)}s`);
+      }
       const left = deadline - now();
       if (left <= 0) {
         warn(`agy: the first turn is still running after ${Math.round(holdMs / 1000)}s; delivering bus messages now, and the session may have no bus tools until its next turn`);

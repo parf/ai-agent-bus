@@ -660,3 +660,25 @@ describe("agy hold follow-ups (T-114 FUTURE)", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("agy hold: an unknown run state counts as busy (T-114 FUTURE)", () => {
+  test("a missing or unknown state holds, warning once, until the turn is idle", async () => {
+    const r = holdRig(["", "RUN_STATE_SOMETHING_NEW", "RUN_STATE_SOMETHING_NEW", "RUN_STATE_IDLE"]);
+    await r.agy.deliver("m1", "1");
+    expect(r.sent).toEqual(["m1"]);
+    expect(r.polls()).toBe(4);
+    expect(r.sleeps).toEqual([500, 1000, 2000]);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain("no run state");
+  });
+
+  test("an unknown state that never ends is held only to the cap", async () => {
+    const r = holdRig(["RUN_STATE_SOMETHING_NEW"]);
+    await r.agy.deliver("m1", "1");
+    expect(r.sent).toEqual(["m1"]);
+    expect(r.sleeps.reduce((a, b) => a + b, 0)).toBe(AGY_BOOTSTRAP_HOLD_MS);
+    expect(r.warnings).toHaveLength(2);
+    expect(r.warnings[0]).toContain("unknown run state RUN_STATE_SOMETHING_NEW");
+    expect(r.warnings[1]).toContain("still running after 60s");
+  });
+});
