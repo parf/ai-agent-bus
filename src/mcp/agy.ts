@@ -264,9 +264,15 @@ export class Agy {
   }
 
   async deliver(text: string, id: string, title = "agent-bus message", timeoutMs = 15_000): Promise<void> {
+    const held = this.#bound;
+    if (!held) throw new AgyError(0, "agy: no session bound yet", true);
+    await this.#ready(held.conversationId);
+    // The binding is read again after the hold: a rebind during it would send this into a conversation it was
+    // not held for, so the push gets it back to deliver again (a stop leaves no binding, the same way).
     const b = this.#bound;
-    if (!b) throw new AgyError(0, "agy: no session bound yet", true);
-    await this.#ready(b.conversationId);
+    if (b?.conversationId !== held.conversationId) {
+      throw new AgyError(0, `agy: the session was ${b ? "bound to another conversation" : "unbound"} while this message waited`, true);
+    }
     const payload = this.#preparePayload(text, id);
     const env: NodeJS.ProcessEnv = {
       ...this.#baseEnv,

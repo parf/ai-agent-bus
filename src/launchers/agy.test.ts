@@ -637,3 +637,26 @@ describe("control /bind and pushBinders bindAgy", () => {
     expect(launcher).toMatch(/const chosenHome = agyAccountHome\("2", process\.env\);[\s\S]{0,200}if \(chosenHome\.warning\) warn\(chosenHome\.warning\);/);
   });
 });
+
+describe("agy hold follow-ups (T-114 FUTURE)", () => {
+  test("a rebind during the hold sends nothing and gives the push a retryable error", async () => {
+    const sent: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let first = true;
+    const agy = new Agy(["agy"], () => {}, {}, async (_b, args) => { sent.push(args[args.length - 1]!); return { status: 0, stderr: "" }; },
+      undefined, {
+        runState: async () => { if (first) { first = false; await gate; return "RUN_STATE_RUNNING"; } return "RUN_STATE_IDLE"; },
+        warn: () => {}, sleep: async () => {},
+      });
+    agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    const held = agy.deliver("m1", "1").then(() => "delivered", (e) => e);
+    agy.bind({ conversationId: OTHER_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    release();
+    const err = await held;
+    expect(err).toBeInstanceOf(AgyError);
+    expect(agyTransientDelivery(err)).toBe(true);
+    expect(String((err as Error).message)).toContain("bound to another conversation");
+    expect(sent).toEqual([]);
+  });
+});
