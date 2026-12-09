@@ -56,7 +56,7 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, caller protocol.
 			rec, err = s.bus.Manage(caller.String(), change)
 			return err
 		}, func(record string) bool {
-			if change.Status == nil || *change.Status != "inactive" {
+			if change.Status == nil || *change.Status != protocol.StatusDown && *change.Status != protocol.StatusRetired {
 				return false
 			}
 			live, _ := s.bus.LockAccess("", record)

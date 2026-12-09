@@ -3723,12 +3723,13 @@ has "a route is stored and allowed" "$(ab owner@srv1 ls cli-jobs@srv1)" '"subs":
 ab owner@srv1 send cli-jobs@srv1 "routed" >/dev/null
 has "and a message sent to the queue moves to the agent" \
   "$(ab '#cli-box@srv1' consume --wait 2s)" '"original_to":"cli-jobs@srv1"'
-ab owner@srv1 manage cli-jobs@srv1 --status inactive >/dev/null
-is_empty "an inactive record is in no listing" "$(ab owner@srv1 ls --all 2>/dev/null | grep -o '"name":"cli-jobs@srv1"')"
-has "and only in the inactive view" \
-  "$(curl -s --unix-socket "$D/bus.sock" -H "X-Agent-Bus-Token: $TOKEN" http://unix/inactive)" '"name":"cli-jobs@srv1"'
+ab owner@srv1 manage cli-jobs@srv1 --status down >/dev/null
+has "a down record is listed with its state" "$(ab owner@srv1 ls --all 2>/dev/null)" '"name":"cli-jobs@srv1"[^}]*"status":"down"'
+has "and refuses a send in its own words" "$(ab owner@srv1 send cli-jobs@srv1 x 2>&1)" 'down: out of service'
+ab owner@srv1 manage cli-jobs@srv1 --status retired >/dev/null
+has "a retired one says gone, not no such name" "$(ab owner@srv1 send cli-jobs@srv1 x 2>&1)" 'retired: gone for good'
 ab owner@srv1 manage cli-jobs@srv1 --status active >/dev/null
-has "and reactivation brings it back" "$(ab owner@srv1 ls cli-jobs@srv1)" '"status":"active"'
+has "and its owner brings it back" "$(ab owner@srv1 ls cli-jobs@srv1)" '"status":"active"'
 ab owner@srv1 group @cli-crew cli-bob@srv1 '#cli-box@srv1' >/dev/null
 has "a group is set and read back" "$(ab owner@srv1 group @cli-crew | LC_ALL=C sort | tr '\n' ' ')" '^#cli-box@srv1 cli-bob@srv1 $'
 has "and is a record owned by its creator" "$(ab owner@srv1 ls @cli-crew)" '"kind":"group".*"owner":"owner@srv1"'

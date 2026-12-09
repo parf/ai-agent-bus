@@ -45,7 +45,7 @@ func TestEnumOptionsShowEveryAllowedValue(t *testing.T) {
 		values       []string
 	}{
 		{"ls", "kind", kinds}, {"register", "kind", kinds}, {"register", "overflow", []string{protocol.OverflowRing, protocol.OverflowStrict}},
-		{"run", "algo", []string{algoArgs, algoJSON}}, {"run", "sandbox", []string{"on", "off"}}, {"manage", "status", []string{protocol.StatusActive, protocol.StatusInactive}},
+		{"run", "algo", []string{algoArgs, algoJSON}}, {"run", "sandbox", []string{"on", "off"}}, {"manage", "status", []string{protocol.StatusActive, protocol.StatusDown, protocol.StatusRetired}},
 	} {
 		page := verbUsage(c.page)
 		r := regexp.MustCompile(`(?m)^  --` + c.option + `=<([^>]+)>`)

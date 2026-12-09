@@ -6,13 +6,14 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
-// Every User and record is active or inactive, and an inactive one is no such
-// entity: it is in no listing, every operation naming it answers unknown, it
-// grants nothing and it keeps its name reserved. An inactive User makes every
-// record it owns inactive too. The one exception is the web face's read-only
-// view of inactive records (Inactive), and the way back is a status edit by
-// the record's Owner or a Maintainer, never re-creation.
-// See docs/constitution.md#common-record-fields.
+// Every User is active or inactive, and every record active, down or retired.
+// A record that is not live grants nothing, receives nothing new and keeps
+// its name reserved. One declared down or retired is listed with its state
+// and refuses a send in its own words, 409 or 410; one live but for its
+// suspended User is no such entity, and comes back with its User. The way
+// back from a declared state is a status edit by whoever manages the record,
+// never re-creation. See docs/constitution.md#common-record-fields and
+// Plans/R1.2/records.md#down-and-retired.
 
 // userActive is a User's own status. A name that is no User is not active.
 // Caller holds b.mu.
@@ -29,7 +30,42 @@ func (b *Bus) userActive(name string) bool {
 // Owner an active User. A User's own record lives exactly as its User does.
 // Caller holds b.mu.
 func (b *Bus) live(r protocol.Record) bool {
-	return r.Status != protocol.StatusInactive && b.userActive(r.Owner)
+	return ownActive(r) && b.userActive(r.Owner)
+}
+
+// ownActive says the record itself is declared nothing: neither down nor
+// retired. An empty status is a record written before it had one.
+func ownActive(r protocol.Record) bool {
+	return r.Status == "" || r.Status == protocol.StatusActive
+}
+
+// declared is the record under name when it holds a declared state, down or
+// retired, and its User is active: a record that answers for itself rather
+// than as no such name. Caller holds b.mu.
+func (b *Bus) declared(name string) (protocol.Record, bool) {
+	r, ok := b.records[b.resolve(name)]
+	if !ok || ownActive(r) || !b.userActive(r.Owner) {
+		return protocol.Record{}, false
+	}
+	return r, true
+}
+
+// stateErr is a declared record's refusal: down and retired are each their
+// own answer (Plans/R1.2/records.md#down-and-retired).
+func stateErr(r protocol.Record) error {
+	if r.Status == protocol.StatusRetired {
+		return fmt.Errorf("%s: %w", r.Name, ErrRetired)
+	}
+	return fmt.Errorf("%s: %w", r.Name, ErrDown)
+}
+
+// mayTarget is the ACL half of a send: asked before a declared state is told,
+// so a caller who may not send never learns it. Caller holds b.mu.
+func (b *Bus) mayTarget(from string, r protocol.Record) error {
+	if !b.may(from, r) {
+		return fmt.Errorf("%s may not send to %s: %w", from, r.Name, ErrNotAllow)
+	}
+	return nil
 }
 
 // entity is the record under name when it is live. Every path that serves a
@@ -57,8 +93,8 @@ func (b *Bus) callerActive(name string) error {
 	if _, ok := b.records[name]; !ok {
 		return nil
 	}
-	if b.records[name].Status == protocol.StatusInactive {
-		return fmt.Errorf("%w: %s is inactive", ErrInactive, name)
+	if r := b.records[name]; !ownActive(r) {
+		return fmt.Errorf("%w: %s is %s", ErrInactive, name, r.Status)
 	}
 	if owner := b.records[name].Owner; !b.userActive(owner) {
 		return fmt.Errorf("%w: %s is owned by %s, who is inactive", ErrInactive, name, owner)
@@ -66,10 +102,10 @@ func (b *Bus) callerActive(name string) error {
 	return nil
 }
 
-// validStatus normalizes a status write: empty keeps what there is.
+// validStatus checks a record's status write: empty keeps what there is.
 func validStatus(s string) error {
-	if s != "" && s != protocol.StatusActive && s != protocol.StatusInactive {
-		return fmt.Errorf("%w: status is active or inactive, not %q", ErrBadName, s)
+	if s != "" && s != protocol.StatusActive && s != protocol.StatusDown && s != protocol.StatusRetired {
+		return fmt.Errorf("%w: a record's status is active, down or retired, not %q", ErrBadName, s)
 	}
 	return nil
 }

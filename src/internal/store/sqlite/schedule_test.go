@@ -138,7 +138,7 @@ func TestASchema11DatabaseGainsSchedules(t *testing.T) {
 	s = reopen(t, s, path)
 	defer s.Close()
 	var version int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 12 {
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != schema {
 		t.Fatalf("version %d %v", version, err)
 	}
 	putSchedule(t, s, "a", ports.Schedule{Record: 3, Target: "q@h", Body: "x"}, nil)
@@ -154,4 +154,36 @@ func TestASchema11DatabaseGainsSchedules(t *testing.T) {
 		t.Fatal("an older schema than 11 opened")
 	}
 	_ = sql.ErrNoRows
+}
+
+// Format 12 stored a record taken out of service as `inactive`; opening it
+// renames that to `down` in one step with the format number, and leaves a
+// User's own `inactive` as it was (Plans/R1.2/records.md#down-and-retired).
+func TestASchema12DatabaseRenamesInactiveRecordsToDown(t *testing.T) {
+	s, path := scheduleStore(t)
+	for _, q := range []string{
+		`UPDATE records SET body = json_set(body, '$.status', 'inactive') WHERE name = 'jobs@h'`,
+		`INSERT INTO users (name, id, body) VALUES ('ann', 90, '{"name":"ann","status":"inactive"}')`,
+		`PRAGMA user_version = 12`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s = reopen(t, s, path)
+	defer s.Close()
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 13 {
+		t.Fatalf("version %d %v", version, err)
+	}
+	for name, want := range map[string]string{"jobs@h": "down", "other@h": ""} {
+		var got sql.NullString
+		if err := s.db.QueryRow(`SELECT json_extract(body, '$.status') FROM records WHERE name = ?`, name).Scan(&got); err != nil || got.String != want {
+			t.Fatalf("%s status %q %v, want %q", name, got.String, err, want)
+		}
+	}
+	var user string
+	if err := s.db.QueryRow(`SELECT json_extract(body, '$.status') FROM users WHERE name = 'ann'`).Scan(&user); err != nil || user != "inactive" {
+		t.Fatalf("the rename touched a user: %q %v", user, err)
+	}
 }

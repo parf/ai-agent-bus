@@ -16,7 +16,7 @@
     {"id": "record.secret", "route": "POST /secret", "allow": ["name", "secret"], "cli": "secret"},
     {"id": "record.unsubscribe", "route": "POST /subscribe", "allow": ["channel"], "cli": "unsubscribe", "marks": {"off": true}},
     {"id": "record.reactivate", "route": "POST /manage", "allow": ["name"], "cli": "manage", "marks": {"status": "active"}},
-    {"id": "record.deactivate", "route": "POST /manage", "allow": ["name"], "cli": "manage", "destructive": true, "marks": {"status": "inactive"}},
+    {"id": "record.deactivate", "route": "POST /manage", "allow": ["name"], "cli": "manage", "destructive": true, "marks": {"status": "down"}},
     {"id": "record.transfer", "route": "POST /manage", "allow": ["name"], "cli": "manage", "destructive": true, "marks": {"owner": null}},
     {"id": "record.remove", "route": "POST /unregister", "allow": ["name"], "cli": "unregister", "destructive": true},
 

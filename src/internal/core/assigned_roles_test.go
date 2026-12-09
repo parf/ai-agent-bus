@@ -269,7 +269,7 @@ func TestInactiveGroupContributesNoAssignedRoles(t *testing.T) {
 	if got := sendRoles(t, b, "carol@h", "#svc@h", "#svc@h"); !slices.Equal(got, []string{"maintainer", "review", "guest"}) {
 		t.Fatal(got)
 	}
-	if _, e := b.Manage("admin@h", Management{Name: "@crew", Status: ptr("inactive")}); e != nil {
+	if _, e := b.Manage("admin@h", Management{Name: "@crew", Status: ptr(protocol.StatusDown)}); e != nil {
 		t.Fatal(e)
 	}
 	if got := sendRoles(t, b, "carol@h", "#svc@h", "#svc@h"); !slices.Equal(got, []string{"guest"}) {

@@ -238,7 +238,7 @@ describe("pages as the daemon owner", () => {
   test("record filters count matching choices and disable empty ones without a Status column", async () => {
     const names = ["#facet-reading@test", "#facet-queued@test", "#facet-inactive@test"];
     for (const name of names) await api("/register", { name, kind: "agent", allow: ["*"] });
-    await api("/manage", { name: names[2], status: "inactive" });
+    await api("/manage", { name: names[2], status: "down" });
     await api("/send", { to: names[1], body: "waiting" });
     const token = (await api("/token", { name: names[0] })).token;
     const stop = new AbortController();

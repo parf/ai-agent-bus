@@ -71,7 +71,7 @@ func TestWireRefusalsCarryTheirReasonButInternalErrorsDoNot(t *testing.T) {
 	if w.Code != 500 || body["error"] != "internal" || len(body) != 1 {
 		t.Fatalf("internal error: %d %s", w.Code, w.Body.String())
 	}
-	want := []string{"acl", "authority", "busy", "credential", "enrolment", "full", "malformed", "name-taken", "not_found", "second-reader", "suspended", "unavailable", "upstream"}
+	want := []string{"acl", "authority", "busy", "credential", "down", "enrolment", "full", "malformed", "name-taken", "not_found", "retired", "second-reader", "suspended", "unavailable", "upstream"}
 	if !slices.Equal(Reasons(), want) {
 		t.Fatalf("Reasons=%v", Reasons())
 	}

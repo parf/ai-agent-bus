@@ -1091,6 +1091,10 @@ var codes = []struct {
 	{core.ErrNotOwner, http.StatusForbidden, "acl"},
 	{core.ErrExists, http.StatusPreconditionFailed, "name-taken"},
 	{core.ErrBusy, http.StatusConflict, "busy"},
+	// A declared state is the owner's decision, not a fault and not an
+	// absence: back off, or stop (Plans/R1.2/records.md#down-and-retired).
+	{core.ErrDown, http.StatusConflict, "down"},
+	{core.ErrRetired, http.StatusGone, "retired"},
 	{core.ErrPrivate, http.StatusForbidden, "acl"},
 	{core.ErrNotAllow, http.StatusForbidden, "acl"},
 	{held, http.StatusConflict, "busy"},

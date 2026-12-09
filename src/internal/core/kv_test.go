@@ -72,7 +72,7 @@ func TestKVStoreIsNoSuchEntityWhileItsRecordIsInactive(t *testing.T) {
 	if err := b.KVSet("alice@h", "#svc@h", ports.KVInt, "n", ports.KVValue{Int: 7}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr("inactive")}); err != nil {
+	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.KVGet("alice@h", "#svc@h", ports.KVInt, "n"); !errors.Is(err, ErrUnknown) {
@@ -555,7 +555,7 @@ func TestKVListsAStoreToItsManagersAlone(t *testing.T) {
 	if rows, _ := b.KVStores("bob@h"); len(rows) != 0 {
 		t.Fatalf("a caller on the allow list sees stores: %+v", rows)
 	}
-	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr("inactive")}); err != nil {
+	if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := b.KVStores("alice@h"); len(rows) != 0 {

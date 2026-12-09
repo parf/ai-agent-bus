@@ -263,8 +263,12 @@ func isASCII(s string) bool {
 // See docs/01-identity-and-authority.md#registration.
 const SigNamespace = "agent-bus"
 
-// The two values of a User's and a record's status.
+// A User is active or inactive. A record is active, or declared down (out of
+// service, back eventually) or retired (gone for good)
+// (Plans/R1.2/records.md#down-and-retired).
 const (
 	StatusActive   = "active"
 	StatusInactive = "inactive"
+	StatusDown     = "down"
+	StatusRetired  = "retired"
 )

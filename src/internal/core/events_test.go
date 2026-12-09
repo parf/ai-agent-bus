@@ -560,7 +560,7 @@ func TestAnInactiveAgentsLogAnswersAsAMissingNameDoesForEveryCaller(t *testing.T
 				t.Fatal(err)
 			}
 			if how == "record inactive" {
-				if _, err := b.Manage("alice@h", Management{Name: "#a@h", Status: ptr("inactive")}); err != nil {
+				if _, err := b.Manage("alice@h", Management{Name: "#a@h", Status: ptr(protocol.StatusDown)}); err != nil {
 					t.Fatal(err)
 				}
 			} else if _, err := b.SetUserState("owner@h", "alice@h", "inactive"); err != nil {

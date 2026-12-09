@@ -8,9 +8,14 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
-// An inactive record is no such entity to everything but its reactivation and
-// the read-only view (docs/constitution.md#common-record-fields).
+// A record declared down holds its backlog, refuses new sends with its own
+// answer and is listed with its state (Plans/R1.2/records.md#down-and-retired).
 func statusFixture(t *testing.T) *Bus {
+	t.Helper()
+	return declaredFixture(t, protocol.StatusDown)
+}
+
+func declaredFixture(t *testing.T, state string) *Bus {
 	t.Helper()
 	b := New()
 	b.SetDaemonOwner("admin@h")
@@ -20,72 +25,102 @@ func statusFixture(t *testing.T) *Bus {
 	if _, err := b.Send(protocol.Envelope{From: "#caller@h", To: "jobs@h", Body: "kept"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Manage("alice@h", Management{Name: "jobs@h", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("alice@h", Management{Name: "jobs@h", Status: ptr(state)}); err != nil {
 		t.Fatal(err)
 	}
 	return b
 }
 
-func TestAnInactiveRecordIsNoSuchEntity(t *testing.T) {
-	b := statusFixture(t)
-	for _, who := range []string{"alice@h", "reader@h", "admin@h"} {
-		if _, ok := b.Lookup(who, "jobs@h"); ok {
-			t.Errorf("%s looked up an inactive record", who)
-		}
-		for _, r := range b.List(who, "") {
-			if r.Name == "jobs@h" {
-				t.Errorf("%s listed an inactive record", who)
+// Down and retired are each their own answer, never no such name; a caller
+// the ACL refuses is told that and not the state; and the name stays held.
+func TestADeclaredRecordAnswersWithItsOwnState(t *testing.T) {
+	for state, want := range map[string]error{protocol.StatusDown: ErrDown, protocol.StatusRetired: ErrRetired} {
+		t.Run(state, func(t *testing.T) {
+			b := declaredFixture(t, state)
+			for _, who := range []string{"alice@h", "reader@h", "admin@h"} {
+				if r, ok := b.Lookup(who, "jobs@h"); !ok || r.Status != state {
+					t.Errorf("%s looked up %+v, %v; want it listed as %s", who, r.Status, ok, state)
+				}
+				listed := false
+				for _, r := range b.List(who, "") {
+					listed = listed || r.Name == "jobs@h" && r.Status == state
+				}
+				if !listed {
+					t.Errorf("%s did not list the %s record", who, state)
+				}
+			}
+			_, err := b.Send(protocol.Envelope{From: "#caller@h", To: "jobs@h", Body: "x"})
+			if !errors.Is(err, want) || errors.Is(err, ErrUnknown) {
+				t.Errorf("a send to a %s record: %v, want %v", state, err, want)
+			}
+			if _, err := b.Send(protocol.Envelope{From: "stranger@h", To: "jobs@h", Body: "x"}); !errors.Is(err, ErrNotAllow) {
+				t.Errorf("a stranger sending to a %s record: %v, want the ACL's refusal", state, err)
+			}
+			if _, err := b.Manage("alice@h", Management{Name: "jobs@h", Descr: ptr("x")}); !errors.Is(err, want) {
+				t.Errorf("a %s record took an edit other than its status: %v", state, err)
+			}
+			if _, err := b.Manage("alice@h", Management{Name: "jobs@h", Status: ptr(protocol.StatusActive), Descr: ptr("x")}); !errors.Is(err, want) {
+				t.Errorf("a status edit carried another field: %v", err)
+			}
+			// Its name stays held, against its owner re-registering as against a stranger.
+			if _, err := b.Register(protocol.Record{Name: "jobs@h", Kind: protocol.KindQueue, Owner: "alice@h"}); !errors.Is(err, ErrExists) {
+				t.Errorf("a registration took a %s record's name: %v", state, err)
+			}
+			if _, err := b.Register(protocol.Record{Name: "jobs@h", Kind: protocol.KindQueue, Owner: "stranger@h"}); !errors.Is(err, ErrExists) {
+				t.Errorf("a stranger registered over a %s record's name: %v", state, err)
+			}
+		})
+	}
+}
+
+// Whoever manages the record brings it back, by a status edit, and what was
+// queued when the state was declared is still there.
+func TestWhoeverManagesARecordBringsItBack(t *testing.T) {
+	for _, state := range []string{protocol.StatusDown, protocol.StatusRetired} {
+		for _, back := range []string{"alice@h", "maint@h", "admin@h"} {
+			b := declaredFixture(t, state)
+			if _, err := b.Manage("reader@h", Management{Name: "jobs@h", Status: ptr(protocol.StatusActive)}); !errors.Is(err, ErrNotOwner) {
+				t.Errorf("%s: a reader brought it back: %v", state, err)
+			}
+			if _, err := b.Manage("stranger@h", Management{Name: "jobs@h", Status: ptr(protocol.StatusActive)}); !errors.Is(err, ErrUnknown) {
+				t.Errorf("%s: a stranger was told of it: %v", state, err)
+			}
+			if _, err := b.Manage(back, Management{Name: "jobs@h", Status: ptr(protocol.StatusActive)}); err != nil {
+				t.Fatalf("%s: %s could not bring it back: %v", state, back, err)
+			}
+			r, ok := b.Lookup("reader@h", "jobs@h")
+			if !ok || r.Queued != 1 || r.Status != protocol.StatusActive {
+				t.Fatalf("%s: back by %s as %+v, %v; want it back with its work", state, back, r, ok)
 			}
 		}
 	}
-	if _, err := b.Send(protocol.Envelope{From: "#caller@h", To: "jobs@h", Body: "x"}); !errors.Is(err, ErrUnknown) {
-		t.Errorf("a send to an inactive record: %v", err)
-	}
-	if err := b.Unregister("jobs@h", "alice@h"); !errors.Is(err, ErrUnknown) {
-		t.Errorf("an inactive record was removed: %v", err)
-	}
-	if _, err := b.Manage("alice@h", Management{Name: "jobs@h", Descr: ptr("x")}); !errors.Is(err, ErrUnknown) {
-		t.Errorf("an inactive record took an edit other than its reactivation: %v", err)
-	}
-	if _, err := b.Manage("alice@h", Management{Name: "jobs@h", Status: ptr(protocol.StatusActive), Descr: ptr("x")}); !errors.Is(err, ErrUnknown) {
-		t.Errorf("a reactivation carried another field: %v", err)
-	}
-	// Its name stays reserved.
-	if _, err := b.Register(protocol.Record{Name: "jobs@h", Kind: protocol.KindQueue, Owner: "alice@h"}); !errors.Is(err, ErrExists) {
-		t.Errorf("a registration took an inactive record's name: %v", err)
-	}
-	if _, err := b.Register(protocol.Record{Name: "jobs@h", Kind: protocol.KindQueue, Owner: "stranger@h"}); !errors.Is(err, ErrExists) {
-		t.Errorf("a stranger registered over an inactive record's name: %v", err)
-	}
 }
 
-// Only the Owner or a Maintainer reactivates, by a status edit, and what was
-// queued is still there.
-func TestOnlyTheOwnerOrAMaintainerReactivates(t *testing.T) {
-	b := statusFixture(t)
-	for _, who := range []string{"reader@h", "stranger@h"} {
-		// No such record to anyone who could not reactivate it: not even its
-		// status is disclosed.
-		if _, err := b.Manage(who, Management{Name: "jobs@h", Status: ptr(protocol.StatusActive)}); !errors.Is(err, ErrUnknown) {
-			t.Errorf("%s reactivating a record it does not manage: %v, want unknown", who, err)
+// Retiring drops the name's credential in its own commit; going down keeps it.
+func TestARetiredNameKeepsNoCredential(t *testing.T) {
+	for state, kept := range map[string]bool{protocol.StatusDown: true, protocol.StatusRetired: false} {
+		b := New()
+		b.SetDaemonOwner("admin@h")
+		known(t, b, "alice@h", "#svc@h")
+		idx := newIndex()
+		idx.held["#svc@h"] = mustPair(t, b, "#svc@h")
+		b.BindCredentials(idx)
+		if _, err := b.Manage(fixtureOwner, Management{Name: "#svc@h", Status: ptr(state)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := idx.held["#svc@h"]; has != kept {
+			t.Errorf("%s: credential kept %v, want %v", state, has, kept)
 		}
 	}
-	if _, err := b.Manage("maint@h", Management{Name: "jobs@h", Status: ptr(protocol.StatusActive)}); err != nil {
-		t.Fatalf("a Maintainer could not reactivate: %v", err)
-	}
-	r, ok := b.Lookup("reader@h", "jobs@h")
-	if !ok || r.Queued != 1 || r.Status != protocol.StatusActive {
-		t.Fatalf("the reactivated record is %+v, %v; want it back with its work", r, ok)
-	}
 }
 
-// The read-only view shows an inactive record to the actors its ACL admits
-// and to the daemon Owner, and to nobody else.
+// The read-only view shows a record that is not live to the actors its ACL
+// admits and to the daemon Owner, and to nobody else.
 func TestTheInactiveViewShowsWhomTheACLAdmitsAndTheOwner(t *testing.T) {
 	b := statusFixture(t)
 	has := func(who string) bool {
 		for _, r := range b.Inactive(who) {
-			if r.Name == "jobs@h" && r.Status == protocol.StatusInactive {
+			if r.Name == "jobs@h" && r.Status == protocol.StatusDown {
 				return true
 			}
 		}
@@ -93,7 +128,7 @@ func TestTheInactiveViewShowsWhomTheACLAdmitsAndTheOwner(t *testing.T) {
 	}
 	for who, want := range map[string]bool{"alice@h": true, "maint@h": true, "reader@h": true, "admin@h": true, "stranger@h": false} {
 		if got := has(who); got != want {
-			t.Errorf("%s sees the inactive record: %v, want %v", who, got, want)
+			t.Errorf("%s sees the down record: %v, want %v", who, got, want)
 		}
 	}
 	// And an active record is not in it.
@@ -123,7 +158,7 @@ func TestAnInactiveCallerIsSuspendedAndAnInactiveTargetUnknown(t *testing.T) {
 		t.Errorf("a send to an inactive user's agent: %v", err)
 	}
 	// A User's own record takes its status from the User.
-	if _, err := b.Manage("admin@h", Management{Name: "bob@h", Status: ptr(protocol.StatusInactive)}); !errors.Is(err, ErrBadName) {
+	if _, err := b.Manage("admin@h", Management{Name: "bob@h", Status: ptr(protocol.StatusDown)}); !errors.Is(err, ErrBadName) {
 		t.Errorf("a user record took a status edit of its own: %v", err)
 	}
 	// The daemon Owner stays active.
@@ -158,17 +193,17 @@ func TestWhoChangesAUsersStatus(t *testing.T) {
 	}
 }
 
-// A restored inactive record stays inactive: hidden, reserved, and in the view.
-func TestARestoredInactiveRecordStaysInactive(t *testing.T) {
+// A restored down record stays down: listed with its state, and in the view.
+func TestARestoredDownRecordStaysDown(t *testing.T) {
 	b := New()
 	b.Restore(withUsers(ports.Snapshot{Clean: true, Records: []protocol.Record{
-		{Name: "jobs@h", Kind: protocol.KindQueue, Owner: "owner@h", Status: protocol.StatusInactive, Full: protocol.OverflowStrict},
+		{Name: "jobs@h", Kind: protocol.KindQueue, Owner: "owner@h", Status: protocol.StatusDown, Full: protocol.OverflowStrict},
 	}}, "owner@h"))
 	if err := b.EstablishDaemonOwner("owner@h"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := b.Lookup("owner@h", "jobs@h"); ok {
-		t.Error("a restored inactive record is visible")
+	if r, ok := b.Lookup("owner@h", "jobs@h"); !ok || r.Status != protocol.StatusDown {
+		t.Errorf("a restored down record reads %+v, %v", r.Status, ok)
 	}
 	if got := b.Inactive("owner@h"); len(got) != 1 || got[0].Name != "jobs@h" {
 		t.Errorf("the restored inactive record is not in the view: %+v", got)

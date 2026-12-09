@@ -333,7 +333,7 @@ func addSamples() error {
 	// One inactive record, to show what an inactive one looks like.
 	for _, r := range sampleRecords {
 		if r.inactive && fresh[r.name] {
-			if err := c.must("deactivate "+r.name, "POST", "/manage", map[string]any{"name": r.name, "status": "inactive"}); err != nil {
+			if err := c.must("deactivate "+r.name, "POST", "/manage", map[string]any{"name": r.name, "status": "down"}); err != nil {
 				return err
 			}
 		}
@@ -373,7 +373,7 @@ func removeSamples() error {
 		}
 		if rec["descr"] != r.descr {
 			if woke { // not a sample: put it back as it was
-				_ = c.must("deactivate "+r.name, "POST", "/manage", map[string]any{"name": r.name, "status": "inactive"})
+				_ = c.must("deactivate "+r.name, "POST", "/manage", map[string]any{"name": r.name, "status": "down"})
 			}
 			kept = append(kept, r.name)
 			continue

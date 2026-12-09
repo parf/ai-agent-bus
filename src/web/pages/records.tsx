@@ -840,7 +840,7 @@ async function postRecordSettings(ctx: Ctx): Promise<Response> {
     case "deactivate": {
       const rec = await activeRecord(ctx, name);
       if (rec.kind === "user") throw notYours("a user's inbox follows its user; deactivate the user instead");
-      await perform(ctx, "record.deactivate", { body: { name, status: "inactive" } });
+      await perform(ctx, "record.deactivate", { body: { name, status: "down" } });
       return flashRedirect(ctx, recordHref(rec), "deactivated");
     }
     case "reactivate": {

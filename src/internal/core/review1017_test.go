@@ -48,7 +48,7 @@ func TestAnAdministratorEditsOnlyAGroupsMembership(t *testing.T) {
 	if err := b.SetGroup("alice@h", "@team", []string{"alice@h"}); err != nil {
 		t.Fatal(err)
 	}
-	inactive, descr := "inactive", "rewritten"
+	inactive, descr := protocol.StatusDown, "rewritten"
 	if _, err := b.Manage("ops@h", Management{Name: "@team", Status: &inactive}); err == nil {
 		t.Error("an Administrator deactivated another user's group")
 	}

@@ -21,7 +21,7 @@ func TestRestoreKeepsAssignedACLsAfterAnotherPrincipalsLegalEdit(t *testing.T) {
 				t.Fatal(err)
 			}
 			if edit == "inactive-group" {
-				if _, err := b.Manage("admin@h", Management{Name: "@crew", Status: ptr("inactive")}); err != nil {
+				if _, err := b.Manage("admin@h", Management{Name: "@crew", Status: ptr(protocol.StatusDown)}); err != nil {
 					t.Fatal(err)
 				}
 			} else {

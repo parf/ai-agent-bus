@@ -190,9 +190,9 @@ type Record struct {
 
 	Owner       string         `json:"owner"`
 	Maintainers MaintainerList `json:"maintainers,omitempty"`
-	// Status is active or inactive; empty reads as active. An inactive
-	// record is no such entity to everything but its reactivation and the
-	// web face's read-only view (docs/constitution.md#common-record-fields).
+	// Status is active, down or retired; empty reads as active. A declared
+	// state is listed and refuses a send in its own words
+	// (Plans/R1.2/records.md#down-and-retired).
 	Status string    `json:"status,omitempty"`
 	At     time.Time `json:"at"`
 	// Created is when the record was first stored; At is when it last was.

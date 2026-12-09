@@ -25,7 +25,7 @@ func TestALastingWarningIsWrittenOnceAMinute(t *testing.T) {
 		mustRegister(t, b, protocol.Record{Name: s, Allow: []string{"*"}, Kind: "agent", Owner: "a@srv"})
 	}
 	delivers(t, b, "a@srv", "news@srv", "#live@srv", "#off@srv")
-	if _, err := b.Manage("a@srv", Management{Name: "#off@srv", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("a@srv", Management{Name: "#off@srv", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	about := func() (n int, last string) {

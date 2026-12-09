@@ -204,7 +204,7 @@ func TestOwnInboxReadDoesNotNeedAnACLEntry(t *testing.T) {
 			var want error
 			switch state {
 			case "inactive":
-				if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(protocol.StatusInactive)}); err != nil {
+				if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Status: ptr(protocol.StatusDown)}); err != nil {
 					t.Fatal(err)
 				}
 				want = ErrInactive

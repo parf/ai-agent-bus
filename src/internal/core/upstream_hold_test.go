@@ -188,7 +188,7 @@ func TestTheUpstreamHoldsEachUsableMountAndDropsAGoneOne(t *testing.T) {
 	if got := up.held(t); !reflect.DeepEqual(got, []ports.Mount{g, h}) {
 		t.Fatalf("held %+v, want %+v", got, []ports.Mount{g, h})
 	}
-	inactive := protocol.StatusInactive
+	inactive := protocol.StatusDown
 	if _, err := b.Manage("boss", Management{Name: "mount/h", Status: &inactive}); err != nil {
 		t.Fatal(err)
 	}

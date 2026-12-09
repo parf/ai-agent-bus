@@ -53,7 +53,7 @@ func TestActivityIsFilteredAndSummed(t *testing.T) {
 	b.RecordRefusal("#VISIBLE@h")
 	b.Refuse("acl")
 	b.Refuse("auth")
-	inactive := protocol.StatusInactive
+	inactive := protocol.StatusDown
 	if _, err := b.Manage("alice@h", Management{Name: "#asleep@h", Status: &inactive}); err != nil {
 		t.Fatal(err)
 	}

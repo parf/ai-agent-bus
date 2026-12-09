@@ -48,7 +48,7 @@ func TestOwnerInactiveCountsOnlyRecordsInactiveThroughTheirOwner(t *testing.T) {
 	send("#off@h", 4) // inactive in its own right: stays inactive on reactivation
 	send("#b1@h", 8)  // an active owner's backlog is ordinary work
 	send("alice@h", 16)
-	if _, err := b.Manage("alice@h", Management{Name: "#off@h", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("alice@h", Management{Name: "#off@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 

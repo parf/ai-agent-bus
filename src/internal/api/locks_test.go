@@ -260,7 +260,7 @@ func TestManageDeactivationEndsLocks(t *testing.T) {
 		t.Fatal("the member could not take the lock first")
 	}
 	// ops@h is alice's; deactivating the record itself through /manage.
-	if code, body := send(s, alice, "POST", "/manage", `{"name":"ops@h","status":"inactive"}`, ""); code != http.StatusOK {
+	if code, body := send(s, alice, "POST", "/manage", `{"name":"ops@h","status":"down"}`, ""); code != http.StatusOK {
 		t.Fatalf("manage deactivation: %d %s", code, body)
 	}
 	// The group is back; the lock it held is gone.
@@ -287,7 +287,7 @@ func TestDeactivatingOneRecordLeavesOtherLocks(t *testing.T) {
 			t.Fatalf("could not take %s's lock", rec)
 		}
 	}
-	if code, body := send(s, alice, "POST", "/manage", `{"name":"old@h","status":"inactive"}`, ""); code != http.StatusOK {
+	if code, body := send(s, alice, "POST", "/manage", `{"name":"old@h","status":"down"}`, ""); code != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", code, body)
 	}
 	if got := s.locks.Holders("ops@h"); got["deploy"].Holder != "alice@h" {
@@ -385,7 +385,7 @@ func TestUnregisterDeletesEveryRecordLock(t *testing.T) {
 // refuse it rather than grant it when cleanup wakes it.
 func TestRecordLifecycleRefusesWaitingLocks(t *testing.T) {
 	for _, end := range []struct{ name, path, body, actor string }{
-		{"manage", "/manage", `{"name":"ops@h","status":"inactive"}`, "alice@h"},
+		{"manage", "/manage", `{"name":"ops@h","status":"down"}`, "alice@h"},
 		{"owner", "/user/state", `{"name":"alice@h","status":"inactive"}`, "admin@h"},
 		{"unregister", "/unregister", `{"name":"ops@h"}`, "alice@h"},
 	} {

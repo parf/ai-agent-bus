@@ -58,9 +58,12 @@ func TestOwnerControlThroughAPI(t *testing.T) {
 	// group was in use: there is nothing to be in use for.
 	call("admin@h", "/group", `{"name":"@ops","remove":true}`, 400)
 	call("alice@h", "/send", `{"to":"#svc@h","body":"preserved"}`, 200)
-	call("alice@h", "/manage", `{"name":"#svc@h","status":"inactive"}`, 200)
-	// Inactive is no such record: it is only in the one read-only view.
-	call("alice@h", "/lookup?name=%23svc@h", "", 404)
+	call("alice@h", "/manage", `{"name":"#svc@h","status":"down"}`, 200)
+	// A record declared down is listed with its state
+	// (Plans/R1.2/records.md#down-and-retired).
+	if got := call("alice@h", "/lookup?name=%23svc@h", "", 200); !strings.Contains(got, `"status":"down"`) {
+		t.Fatalf("the down record looked up as %s", got)
+	}
 	inactiveOne := func() protocol.Record {
 		t.Helper()
 		var list []protocol.Record
@@ -75,10 +78,10 @@ func TestOwnerControlThroughAPI(t *testing.T) {
 		t.Fatalf("the inactive record is not in its owner's inactive view: %+v", list)
 		return protocol.Record{}
 	}
-	if omitted := inactiveOne(); !reflect.DeepEqual(omitted.Maintainers, protocol.MaintainerList{"@ops"}) || omitted.Status != protocol.StatusInactive {
+	if omitted := inactiveOne(); !reflect.DeepEqual(omitted.Maintainers, protocol.MaintainerList{"@ops"}) || omitted.Status != protocol.StatusDown {
 		t.Fatalf("a status edit changed more than the status: %+v", omitted)
 	}
-	call("alice@h", "/send", `{"to":"#svc@h","body":"refused"}`, 404)
+	call("alice@h", "/send", `{"to":"#svc@h","body":"refused"}`, 409)
 	// The agent itself is inactive, so it is refused as a caller.
 	call("#svc@h", "/consume?wait=0s", "", 403)
 	// Its name stays reserved: nobody registers over it, its owner included.
@@ -86,9 +89,9 @@ func TestOwnerControlThroughAPI(t *testing.T) {
 	if rec := inactiveOne(); !reflect.DeepEqual(rec.Maintainers, protocol.MaintainerList{"@ops"}) || rec.Queued != 1 || !rec.CanManage || !rec.CanTransfer {
 		t.Fatalf("a refused registration changed the inactive record: %+v", rec)
 	}
-	// Every operation naming it but its reactivation is refused, removal too.
-	call("alice@h", "/unregister", `{"name":"#svc@h"}`, 404)
-	call("alice@h", "/manage", `{"name":"#svc@h","descr":"while inactive"}`, 404)
+	// Removal still needs its queue drained; an edit but its status answers its state.
+	call("alice@h", "/unregister", `{"name":"#svc@h"}`, 409)
+	call("alice@h", "/manage", `{"name":"#svc@h","descr":"while down"}`, 409)
 	// Restoration includes policy, flat membership, configuration and backlog.
 	snapshot, err := json.Marshal(bus.Snapshot())
 	if err != nil {
@@ -120,7 +123,7 @@ func TestOwnerControlThroughAPI(t *testing.T) {
 	afterTransfer := core.New()
 	afterTransfer.Restore(restored.Snapshot())
 	s = New(afterTransfer, s.tokens, "admin@h")
-	call("alice@h", "/manage", `{"name":"#svc@h","status":"inactive"}`, 404)
+	call("alice@h", "/manage", `{"name":"#svc@h","status":"down"}`, 404)
 	call("alice@h", "/token", `{"name":"#svc@h"}`, 403)
 	call("bob@h", "/token", `{"name":"#svc@h"}`, 200)
 	call("bob@h", "/configure", `{"name":"#svc@h","config":{"new":true}}`, 200)

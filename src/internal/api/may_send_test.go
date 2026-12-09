@@ -21,7 +21,7 @@ func TestMaySendMatchesSendWithoutMessagesOrCounters(t *testing.T) {
 		{"allowed", "alice@h", "#private@h", 200},
 		{"invisible ACL", "bob@h", "#private@h", 403},
 		{"visible to admin but refused by ACL", "admin@h", "#private@h", 403},
-		{"inactive", "alice@h", "#inactive@h", 404},
+		{"down", "alice@h", "#inactive@h", 409},
 		{"missing", "alice@h", "#missing@h", 404},
 		{"external", "alice@h", "web@h", 400},
 		{"personal allowed agent", "#peer@h", "#personal@h", 200},
@@ -52,7 +52,7 @@ func TestMaySendMatchesSendWithoutMessagesOrCounters(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			inactive := protocol.StatusInactive
+			inactive := protocol.StatusDown
 			if _, err := b.Manage("alice@h", core.Management{Name: "#inactive@h", Status: &inactive}); err != nil {
 				t.Fatal(err)
 			}
@@ -149,7 +149,7 @@ func TestMaySendForAnotherNameFollowsSendAndLimitsDisclosure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	inactive := protocol.StatusInactive
+	inactive := protocol.StatusDown
 	if _, err := b.Manage("alice@h", core.Management{Name: "#gone@h", Status: &inactive}); err != nil {
 		t.Fatal(err)
 	}

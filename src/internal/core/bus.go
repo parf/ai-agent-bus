@@ -54,6 +54,11 @@ var (
 	ErrNotOwner        = errors.New("that record belongs to someone else")
 	ErrExists          = errors.New("that name is already registered")
 	ErrBusy            = errors.New("that conflicts with the current state")
+	// A record declared down or retired: its owner's decision, answered in its
+	// own words, never as no such name and never as a fault
+	// (Plans/R1.2/records.md#down-and-retired).
+	ErrDown    = errors.New("that record is down: out of service, back eventually; back off, roughly one retry an hour")
+	ErrRetired = errors.New("that record is retired: gone for good; stop sending to it")
 	ErrPrivate         = errors.New("a configuration is private to the record it belongs to")
 	ErrSecret          = errors.New("a secret is stored on an agent, a service or a group and on no other kind")
 	ErrNoSecret        = errors.New("that record holds no secret")
@@ -1171,6 +1176,11 @@ func (b *Bus) Lookup(caller, name string) (protocol.Record, bool) {
 	defer b.unlock()
 	n = b.resolve(n)
 	r, ok := b.entity(n)
+	if !ok {
+		// A record declared down or retired is listed with its state
+		// (Plans/R1.2/records.md#down-and-retired).
+		r, ok = b.declared(n)
+	}
 	// A name you may not see does not exist as far as you are concerned:
 	// hiding it and refusing it are different answers, and discovery is the
 	// half that hides. See docs/02-access.md#acl.
@@ -1325,9 +1335,11 @@ func (b *Bus) List(caller, kind string) []protocol.Record {
 		// Two things are held back: what the caller may not see at all,
 		// and the configuration, which is nobody's but the record's — a
 		// digest of it is what a query gets instead.
-		// An inactive record is in no listing; the web face's read-only
-		// view below is the one place it shows.
-		if !b.live(r) || !b.canSee(caller, r) {
+		// A record of a suspended User is in no listing; the web face's
+		// read-only view below is the one place it shows. One declared
+		// down or retired is listed with its state
+		// (Plans/R1.2/records.md#down-and-retired).
+		if !b.live(r) && (ownActive(r) || !b.userActive(r.Owner)) || !b.canSee(caller, r) {
 			continue
 		}
 		out = append(out, b.visible(caller, r))
@@ -1335,9 +1347,10 @@ func (b *Bus) List(caller, kind string) []protocol.Record {
 	return out
 }
 
-// Inactive is the one read-only view of inactive records, for the web face:
-// each shown to the actors its ACL admits, and always to the daemon Owner. It
-// reads; nothing else names an inactive record except its reactivation
+// Inactive is the read-only view of records that are not live, for the web
+// face: each shown to the actors its ACL admits, and always to the daemon
+// Owner. A record declared down or retired reads as its state; one whose User
+// is suspended reads `inactive`, and nothing else names it
 // (docs/constitution.md#common-record-fields).
 func (b *Bus) Inactive(caller string) []protocol.Record {
 	b.mu.Lock()
@@ -1347,7 +1360,12 @@ func (b *Bus) Inactive(caller string) []protocol.Record {
 		if b.live(r) || caller != b.admin && !b.may(caller, r) {
 			continue
 		}
-		out = append(out, b.visible(caller, r))
+		v := b.visible(caller, r)
+		// Not live but declared nothing: inactive through its User.
+		if ownActive(r) {
+			v.Status = protocol.StatusInactive
+		}
+		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -1395,11 +1413,19 @@ func (b *Bus) ensure(name string) *inbox {
 // sendTarget checks target admission with b.mu held. Both the dry run and Send
 // use this path; it neither creates an inbox nor changes message counters.
 func (b *Bus) sendTarget(from, to string) (protocol.Record, error) {
-	// An inactive receiver is no such receiver, whoever asks: the daemon
-	// owner is refused as readily as a stranger (docs/constitution.md#common-record-fields).
+	// A receiver whose User is suspended is no such receiver, whoever asks:
+	// the daemon owner is refused as readily as a stranger
+	// (docs/constitution.md#common-record-fields). One declared down or
+	// retired says so, but only to a caller its ACL admits.
 	to = b.resolve(to)
 	rec, known := b.entity(to)
 	if !known {
+		if held, ok := b.declared(to); ok {
+			if err := b.mayTarget(from, held); err != nil {
+				return protocol.Record{}, err
+			}
+			return protocol.Record{}, stateErr(held)
+		}
 		return protocol.Record{}, fmt.Errorf("no such receiver: %s (%w)", to, ErrUnknown)
 	}
 	// Sending checks the destination ACL directly, not listing visibility:
@@ -1414,8 +1440,8 @@ func (b *Bus) sendTarget(from, to string) (protocol.Record, error) {
 		if err := b.mayDeliverToUser(from, rec); err != nil {
 			return protocol.Record{}, err
 		}
-	} else if !b.may(from, rec) {
-		return protocol.Record{}, fmt.Errorf("%s may not send to %s: %w", from, to, ErrNotAllow)
+	} else if err := b.mayTarget(from, rec); err != nil {
+		return protocol.Record{}, err
 	}
 	// Asked after the ACL, so a caller who may not see the name is told that
 	// and not which kind it is. See docs/03-records.md#record-kinds.
@@ -1431,6 +1457,9 @@ func (b *Bus) answerTarget(to string) (protocol.Record, error) {
 	to = b.resolve(to)
 	rec, known := b.entity(to)
 	if !known {
+		if held, ok := b.declared(to); ok {
+			return protocol.Record{}, stateErr(held)
+		}
 		return protocol.Record{}, fmt.Errorf("no such receiver: %s (%w)", to, ErrUnknown)
 	}
 	if rec.Kind == protocol.KindUser {
@@ -2456,7 +2485,7 @@ func (b *Bus) ownerInactive() *OwnerInactive {
 	out := &OwnerInactive{}
 	for name, r := range b.records {
 		// A record owned by no User is a leftover, not a suspension.
-		if _, isUser := b.users[r.Owner]; !isUser || b.userActive(r.Owner) || r.Status == protocol.StatusInactive || name == r.Owner {
+		if _, isUser := b.users[r.Owner]; !isUser || b.userActive(r.Owner) || !ownActive(r) || name == r.Owner {
 			continue
 		}
 		out.Records++

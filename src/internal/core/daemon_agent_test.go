@@ -84,7 +84,7 @@ func TestDaemonAgentRestoreKeepsQueueButRejectsStoredTakeover(t *testing.T) {
 			r.Allow = []string{"alice@h"}
 			r.Subs = []string{"news@h"}
 			r.Secret = "TOKEN=stolen"
-			r.Status = protocol.StatusInactive
+			r.Status = protocol.StatusDown
 			snap.Records[i] = r
 		}
 	}

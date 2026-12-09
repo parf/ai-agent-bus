@@ -309,7 +309,7 @@ func (b *Bus) ImportRecords(caller string, data RecordBackup, choices ImportChoi
 		if _, ok := records[n]; ok {
 			return report, fmt.Errorf("duplicate record in backup")
 		}
-		if r.Status != "" && r.Status != protocol.StatusActive && r.Status != protocol.StatusInactive {
+		if validStatus(r.Status) != nil {
 			return report, fmt.Errorf("invalid record status: %s", n)
 		}
 		if _, err := protocol.CompileACL(r.Allow); err != nil {

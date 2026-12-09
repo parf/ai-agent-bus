@@ -154,7 +154,7 @@ func TestAMountedRecordIsOfflineWhenItsMountCannotVouchForIt(t *testing.T) {
 		t.Errorf("gone from the listing, #g:mail@a shows %d readers (listed %v), want kept with 0", n, ok)
 	}
 	b.MountListed(m, remoteListing)
-	inactive := protocol.StatusInactive
+	inactive := protocol.StatusDown
 	if _, err := b.Manage("boss", Management{Name: "mount/g", Status: &inactive}); err != nil {
 		t.Fatal(err)
 	}

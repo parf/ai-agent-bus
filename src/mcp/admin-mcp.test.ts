@@ -428,7 +428,7 @@ test("a plain change cannot carry a destructive sibling's mark, and a state chan
   }
   const from = seen.length;
   await result(await call("record_deactivate", { name: "q@test", confirm: "q@test" }, "alice-token"));
-  expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "inactive" }]);
+  expect(posts(from).map(p => p.body)).toEqual([{ name: "q@test", status: "down" }]);
 });
 
 test("no plain change deactivates, transfers or rotates by a field its route's handler would act on", async () => {

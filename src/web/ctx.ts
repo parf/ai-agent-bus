@@ -127,8 +127,11 @@ export class Ctx {
   status(signal?: AbortSignal) {
     return signal ? this.bus<Status>("GET", pathOf("node.status"), { signal }) : this.get<Status>(pathOf("node.status"));
   }
+  /** A record declared down or retired is listed with its state; the pages
+   * here show every record that is not live as inactive
+   * (Plans/R1.2/records.md#down-and-retired). */
   ls(signal?: AbortSignal) {
-    return (signal ? this.bus<Rec[]>("GET", pathOf("record.list"), { signal }) : this.get<Rec[]>(pathOf("record.list"))).then(r => r ?? []);
+    return (signal ? this.bus<Rec[]>("GET", pathOf("record.list"), { signal }) : this.get<Rec[]>(pathOf("record.list"))).then(r => (r ?? []).map(notLive));
   }
   inactive() { return this.get<Rec[]>(pathOf("record.inactive")).then(r => (r ?? []).map(x => ({ ...x, status: "inactive" }))); }
   users() { return this.get<UserRow[]>(pathOf("user.list")).then(r => r ?? []); }
@@ -176,3 +179,8 @@ export class Ctx {
 }
 
 export { Refusal, Unreachable };
+
+/** A record declared down or retired reads as inactive on these pages. */
+function notLive<T extends { status?: string }>(r: T): T {
+  return r.status === "down" || r.status === "retired" ? { ...r, status: "inactive" } : r;
+}

@@ -35,7 +35,7 @@ import (
 
 // schema is the state format: the only database layout this daemon reads and
 // writes, kept in SQLite's user_version.
-const schema = 12
+const schema = 13
 
 var tables = []string{
 	`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -182,6 +182,24 @@ func refuseNewer(uri, path string) error {
 	return nil
 }
 
+// renameInactive is format 12 to 13: a record's `inactive` status becomes
+// `down`, in one transaction with the format number. A User's status is
+// another field and keeps `inactive`.
+func (s *Store) renameInactive() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE records SET body = json_set(body, '$.status', 'down') WHERE json_extract(body, '$.status') = 'inactive'`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`PRAGMA user_version = 13`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // claim takes the exclusive lock with a write, which in EXCLUSIVE locking
 // mode is held until Close.
 func (s *Store) claim() error {
@@ -223,6 +241,15 @@ func (s *Store) prepare(fresh bool) error {
 	if found == 11 {
 		if err := s.addSchedules(); err != nil {
 			return fmt.Errorf("database %s: add schedules: %w", s.path, err)
+		}
+		found = 12
+	}
+	// Schema 12 stores a record taken out of service as `inactive`; 13 calls
+	// it `down`, beside `retired`, and refuses the old word
+	// (Plans/R1.2/records.md#down-and-retired).
+	if found == 12 {
+		if err := s.renameInactive(); err != nil {
+			return fmt.Errorf("database %s: rename inactive records to down: %w", s.path, err)
 		}
 		found = schema
 	}

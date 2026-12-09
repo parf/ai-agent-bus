@@ -770,7 +770,7 @@ func TestAPublicationAnInactiveRecipientCannotTakeCountsAsItsDrop(t *testing.T) 
 	mustRegister(t, b, protocol.Record{Name: "#pauseds@srv", Allow: []string{"*"}, Kind: "agent", Owner: "paused@srv"})
 	maintainedBy(t, b, "a@srv", "#live@srv", "#off@srv", "#pauseds@srv", "#outsider@srv")
 	delivers(t, b, "a@srv", "news@srv", "#live@srv", "#off@srv", "#pauseds@srv", "#outsider@srv")
-	if _, err := b.Manage("a@srv", Management{Name: "#off@srv", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("a@srv", Management{Name: "#off@srv", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}
 	if _, err := b.SetUserState("admin@srv", "paused@srv", protocol.StatusInactive); err != nil {
@@ -806,9 +806,10 @@ func TestAPublicationAnInactiveRecipientCannotTakeCountsAsItsDrop(t *testing.T) 
 	if rep.has("#live@srv") || rep.has("#outsider@srv") {
 		t.Errorf("a delivered copy was logged as a failure: %v", rep.lines)
 	}
-	// Inactive records are no such records to a listing, whoever asks.
-	if _, ok := b.Lookup("admin@srv", "#off@srv"); ok {
-		t.Error("an inactive record is visible to a lookup")
+	// A record declared down is listed with its state
+	// (Plans/R1.2/records.md#down-and-retired).
+	if r, ok := b.Lookup("admin@srv", "#off@srv"); !ok || r.Status != protocol.StatusDown {
+		t.Errorf("a down record looked up as %q, %v", r.Status, ok)
 	}
 }
 
@@ -827,7 +828,7 @@ func TestAPublicationNoRecipientTakesIsRefused(t *testing.T) {
 	if _, err := b.Send(protocol.Envelope{From: "a@srv", To: "#full@srv", Body: "fills it"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Manage("a@srv", Management{Name: "#off@srv", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("a@srv", Management{Name: "#off@srv", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	topicIn := b.inboxes["news@srv"].in

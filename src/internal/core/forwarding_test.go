@@ -137,7 +137,7 @@ func TestTheDestinationsRulesDecideAForward(t *testing.T) {
 	if _, _, _, d := counts(b, "#a@h"); d != 0 {
 		t.Fatal("the forwarding record counted an overflow")
 	}
-	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "4"}); !errors.Is(err, ErrUnknown) {
@@ -240,7 +240,7 @@ func TestPubSubRoutingCounters(t *testing.T) {
 					n := fmt.Sprintf("#r%d@h", i)
 					r := protocol.Record{Name: n, Kind: protocol.KindAgent, Owner: "alice@h", Allow: []string{"*"}, Full: protocol.OverflowStrict}
 					if i < c.inactive {
-						r.Status = protocol.StatusInactive
+						r.Status = protocol.StatusDown
 					} else if i < c.inactive+c.full {
 						r.Bound = 1
 					}
@@ -345,7 +345,7 @@ func TestABrokenRouteIsLoggedAndAnUnknownNameIsNot(t *testing.T) {
 	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Allow: &[]string{"#a@h"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("bob@h", Management{Name: "#b@h", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.Send(protocol.Envelope{From: "sender@h", To: "#a@h", Body: "y"}); !errors.Is(err, ErrUnknown) {

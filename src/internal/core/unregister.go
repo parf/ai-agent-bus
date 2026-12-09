@@ -26,6 +26,11 @@ func (b *Bus) Unregister(name, caller string) error {
 	n = b.resolve(n)
 	r, known := b.entity(n)
 	if !known {
+		// Unregistering still frees a name declared down or retired: it is
+		// the way out that keeps nothing (Plans/R1.2/records.md#retired-is-not-the-reservation-that-was-removed).
+		r, known = b.declared(n)
+	}
+	if !known {
 		return fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
 	if !b.manages(who, r) {
@@ -52,6 +57,21 @@ func (b *Bus) Unregister(name, caller string) error {
 			return fmt.Errorf("%w: %s has %d queued messages and %d waiting readers; drain its queue and stop its readers first", ErrBusy, n, len(in.queue), len(in.waiters))
 		}
 	}
+	b.dropAuth(n)
+	b.forgetName(n)
+	if err := b.commit(); err != nil {
+		return err
+	}
+	// The record's bigfiles go with it; its ID is never reused, so nothing
+	// else could reach them, but their bytes are private mail.
+	b.dropBig(r.ID)
+	return nil
+}
+
+// dropAuth stages the end of everything that authenticates as n, for the
+// commit that removes or retires it.
+// Caller holds b.mu.
+func (b *Bus) dropAuth(n string) {
 	// The credential goes with the address, in the removal's own commit: a
 	// record deleted and a credential kept is a name answering for nobody, and
 	// the old bytes must not answer for whoever registers the name next.
@@ -69,14 +89,6 @@ func (b *Bus) Unregister(name, caller string) error {
 	if dropped {
 		b.setAccounts(next)
 	}
-	b.forgetName(n)
-	if err := b.commit(); err != nil {
-		return err
-	}
-	// The record's bigfiles go with it; its ID is never reused, so nothing
-	// else could reach them, but their bytes are private mail.
-	b.dropBig(r.ID)
-	return nil
 }
 
 // forgetName takes every trace of a name that is no longer a principal: the

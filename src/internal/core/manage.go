@@ -28,7 +28,8 @@ type Management struct {
 	Add      *ListDelta `json:"add,omitempty"`
 	AddToSet *ListDelta `json:"add_to_set,omitempty"`
 	Remove   *ListDelta `json:"remove,omitempty"`
-	// Status is active or inactive; the one edit an inactive record takes.
+	// Status is active, down or retired; the one edit a record declared down
+	// or retired takes (Plans/R1.2/records.md#down-and-retired).
 	Status      *string                  `json:"status,omitempty"`
 	Maintainers *protocol.MaintainerList `json:"maintainers,omitempty"`
 	Owner       *string                  `json:"owner,omitempty"`
@@ -598,14 +599,16 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 	if !ok {
 		return protocol.Record{}, ErrUnknown
 	}
-	// An inactive record takes one edit, its reactivation, and nothing else:
-	// to every other change it is no such record. A record inactive because
-	// its User is comes back with its User, not by this edit
-	// (docs/constitution.md#common-record-fields).
-	// Its existence is disclosed to nobody who could not reactivate it.
+	// A record declared down or retired takes one edit, its status, and
+	// answers every other change with its state; one that is not live
+	// because its User is suspended is no such record, and comes back with
+	// its User (docs/constitution.md#common-record-fields).
 	if !b.live(r) {
-		if change.Status == nil || !statusOnly(change) || !b.userActive(r.Owner) || !b.manages(who, r) {
+		if !b.userActive(r.Owner) || !b.canSee(who, r) {
 			return protocol.Record{}, ErrUnknown
+		}
+		if change.Status == nil || !statusOnly(change) {
+			return protocol.Record{}, stateErr(r)
 		}
 	}
 	// Authority first: a delta resolved before it would answer a refused
@@ -738,6 +741,12 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		if *change.Status != "" {
 			r.Status = *change.Status
 		}
+		// A retired name keeps no credential: it goes in this commit, as
+		// unregistering drops it, and coming back is a person's act
+		// (Plans/R1.2/records.md#down-and-retired).
+		if r.Status == protocol.StatusRetired {
+			b.dropAuth(name)
+		}
 	}
 	if change.TTL != nil {
 		if err := protocol.ValidateQueueTTL(*change.TTL); err != nil {
@@ -797,9 +806,9 @@ func (b *Bus) leaveCohort(name, owner string) {
 // visible adds daemon-derived control permissions, never caller claims.
 func (b *Bus) visible(caller string, r protocol.Record) protocol.Record {
 	r = b.withLiveness(r.Name, b.answer(caller, r))
-	if !b.live(r) {
-		r.Status = protocol.StatusInactive
-	} else {
+	// The record's own declared state; a record of a suspended User is
+	// shown only in the inactive view, which says why.
+	if ownActive(r) {
 		r.Status = protocol.StatusActive
 	}
 	if (r.Kind == protocol.KindAgent || r.Kind == protocol.KindQueue) && len(r.Subs) == 1 {

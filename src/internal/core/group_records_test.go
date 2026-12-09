@@ -158,7 +158,7 @@ func TestAnInactiveGroupGrantsNothing(t *testing.T) {
 	if _, ok := b.Lookup("bob@h", "jobs@h"); !ok {
 		t.Fatal("control: the group did not grant access")
 	}
-	if _, err := b.Manage("alice@h", Management{Name: "@crew", Status: ptr(protocol.StatusInactive)}); err != nil {
+	if _, err := b.Manage("alice@h", Management{Name: "@crew", Status: ptr(protocol.StatusDown)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := b.Lookup("bob@h", "jobs@h"); ok {
