@@ -13,7 +13,8 @@ import time
 from chunks import extract
 from rules import RagError,NamedRefusal,Unknown,CHUNK_MAX,LARGE_MAX,dumps,parse
 
-JOBS_KEY='bulk-jobs'          # {"jobs": [names]} of unfinished bulk jobs, so a restart resumes them; KV holds objects only
+JOBS_KEY='bulk-jobs'          # {"jobs": [unfinished names], "finished": {name: end time}}; KV holds objects only
+KEEP=7*86400                  # a finished job answers bulk_get this long, as batch results do, then the poll removes it
 JOB_MAX=448<<10               # one job, records included, in one KV value (512 KiB)
 LINE_FIELDS={'id','data','mime-type','key1','key2','source','content_hash'}
 RUNNING,DONE,FAILED='running','done','failed'
@@ -93,7 +94,7 @@ class Bulk:
 
     def get(self,name,caller):
         job=self.kv.get(job_key(name)) if isinstance(name,str) and name.startswith('bulk-') else None
-        if job is None or job.get('caller')!=caller:raise NamedRefusal('not_found',f'no bulk job {name} of yours')
+        if job is None or job.get('caller')!=caller or self.expired(job):raise NamedRefusal('not_found',f'no bulk job {name} of yours')
         return self.state(job)
 
     @staticmethod
@@ -108,6 +109,10 @@ class Bulk:
 
     def pending(self):
         return list((self.kv.get(JOBS_KEY) or {}).get('jobs') or [])
+
+    def expired(self,job):
+        """A finished job past its week: refused at once, before the poll removes it."""
+        return job['state']!=RUNNING and type(job.get('finished')) is int and self.now()-job['finished']>KEEP
 
     def forget(self,v,repo=None):
         """A delete v is about to run: every pending record it removes is marked, first and durably, so the job never
@@ -136,16 +141,30 @@ class Bulk:
                 job['deleted']=sorted(gone|hit);self.save(job)
 
     def tick(self):
-        """One pass over the unfinished jobs: store those whose batch ended. Called between messages, never during one."""
+        """One pass over the unfinished jobs: store those whose batch ended, then remove finished jobs past their week.
+        Called between messages, never during one."""
         for name in self.pending():
             job=self.kv.get(job_key(name))
-            if job is None or job['state']!=RUNNING:
+            if job is None:
                 self.index(remove=name);continue
+            if job['state']!=RUNNING:
+                # Finished, then stopped before the index said so.
+                self.index(remove=name,finished=job.get('finished') or int(self.now()));continue
             if job['voyage'] is None:
                 # Kept, then the process stopped before #voyage answered: the batch may run, but it is not ours to read.
                 job.update(state=FAILED,error='stopped before #voyage named its batch; nothing was stored')
                 self.finish(job);continue
             self.poll(job)
+        self.prune()
+
+    def prune(self):
+        """Each finished job past its week loses its key, records and outcomes, then its index entry. A job still
+        running is never in the finished list."""
+        finished=dict((self.kv.get(JOBS_KEY) or {}).get('finished') or {})
+        for name,at in sorted(finished.items()):
+            if self.now()-at<=KEEP:continue
+            self.kv.delete(job_key(name))
+            self.index(forget=name)
 
     def poll(self,job):
         backend=self.core.backend
@@ -191,11 +210,16 @@ class Bulk:
     def save(self,job):self.kv.set(job_key(job['job']),job)
 
     def finish(self,job):
-        # The records' text is dropped once the job ends: only the outcomes are kept.
+        # The records' text is dropped once the job ends: only the outcomes are kept, for a week.
         job['records']=[{'record':{'id':e['record']['id']},'first':e['first'],'chunks':e['chunks'],'head':None} for e in job['records']]
-        self.save(job);self.index(remove=job['job'])
+        job['finished']=int(self.now())
+        self.save(job);self.index(remove=job['job'],finished=job['finished'])
 
-    def index(self,add=None,remove=None):
-        names=[n for n in self.pending() if n!=remove]
+    def index(self,add=None,remove=None,finished=None,forget=None):
+        """The one index: add or remove an unfinished job, note one finished at a time, or forget a pruned one."""
+        held=self.kv.get(JOBS_KEY) or {}
+        names=[n for n in held.get('jobs') or [] if n!=remove]
         if add and add not in names:names.append(add)
-        self.kv.set(JOBS_KEY,{'jobs':names})
+        done={n:t for n,t in (held.get('finished') or {}).items() if n!=forget}
+        if remove and finished is not None:done[remove]=finished
+        self.kv.set(JOBS_KEY,{'jobs':names,'finished':done})

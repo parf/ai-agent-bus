@@ -73,7 +73,7 @@ class Bulk(unittest.TestCase):
         self.assertEqual(len(embed),1)
         self.assertEqual({k:v for k,v in embed[0].items() if k!='texts'},
                          {'method':'batch-embed','model':'voyage-3.5','input_type':'document','output_dimension':2})
-        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[state['job']]})
+        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[state['job']],'finished':{}})
         self.assertEqual(self.heads(),{},'nothing is stored at accept')
         self.app.bulk.tick()
         self.assertEqual(self.heads(),{},'a running batch stores nothing')
@@ -83,7 +83,8 @@ class Bulk(unittest.TestCase):
         self.assertEqual(set(self.heads()),{'tea','coffee'})
         self.assertEqual(self.call(method='get',id='tea')['embeddings'],[[.75,.25]])
         self.assertEqual([t for t,_ in self.store.paid].count('voyage'),0,'no live embed: the vectors came from the batch')
-        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[]})
+        self.assertEqual(self.kv.values[JOBS_KEY]['jobs'],[])
+        self.assertEqual(list(self.kv.values[JOBS_KEY]['finished']),[state['job']])
         self.assertNotIn('data',json.dumps(self.kv.values[job_key(state['job'])]),'record text is dropped when the job ends')
         self.app.bulk.tick()
         self.assertEqual(len([r for t,r in self.store.paid if t=='batch' and r['method']=='batch-get']),3,'a finished job is never polled again')
@@ -206,6 +207,38 @@ class Bulk(unittest.TestCase):
         self.assertEqual(self.job(state['job'])['outcomes'],{'tea':'stored'})
         self.assertTrue(all(isinstance(v,dict) for v in self.kv.values.values()))
 
+    def test_a_finished_job_answers_for_a_week_then_the_poll_removes_it(self):
+        clock=[1_000_000]
+        self.app.bulk.now=lambda:clock[0]
+        done=self.bulk(self.record('tea'))['job']
+        self.store.state='done';self.app.bulk.tick()
+        running=self.bulk(self.record('coffee'))['job']
+        self.store.state='running'
+        clock[0]+=7*86400
+        self.app.bulk.tick()
+        try:self.assertEqual(self.job(done)['state'],'done')
+        except NamedRefusal:self.fail('a finished job was removed before its week ended')
+        clock[0]+=1
+        with self.assertRaises(NamedRefusal):self.job(done)   # refused at once, before the poll removes it
+        self.assertIn(job_key(done),self.kv.values)
+        self.app.bulk.tick()
+        self.assertNotIn(job_key(done),self.kv.values)
+        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[running],'finished':{}})
+        self.assertEqual(self.job(running)['state'],'running','a job still running is never removed, however old')
+        self.assertIn(job_key(running),self.kv.values)
+
+    def test_a_job_that_stopped_before_its_index_said_finished_is_still_pruned(self):
+        clock=[1_000_000]
+        self.app.bulk.now=lambda:clock[0]
+        name=self.bulk(self.record('tea'))['job']
+        job=self.kv.values[job_key(name)]
+        self.kv.values[job_key(name)]={**job,'state':'failed','finished':clock[0]}   # saved; the index write never came
+        self.app.bulk.tick()
+        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[],'finished':{name:clock[0]}})
+        clock[0]+=7*86400+1
+        self.app.bulk.tick()
+        self.assertNotIn(job_key(name),self.kv.values)
+
     def test_only_the_caller_who_started_a_job_reads_it(self):
         state=self.bulk(self.record('tea'))
         with self.assertRaises(NamedRefusal):
@@ -217,7 +250,8 @@ class Bulk(unittest.TestCase):
         with self.assertRaises(RagError):self.bulk(self.record('tea'))
         jobs=[v for k,v in self.kv.values.items() if k.startswith('bulk-job-')]
         self.assertEqual([j['state'] for j in jobs],['failed'])
-        self.assertEqual(self.kv.values[JOBS_KEY],{'jobs':[]})
+        self.assertEqual(self.kv.values[JOBS_KEY]['jobs'],[])
+        self.assertEqual(list(self.kv.values[JOBS_KEY]['finished']),[jobs[0]['job']],'a failed job is kept its week too')
 
     def test_voyage_updates_on_rags_inbox_get_no_answer(self):
         self.assertTrue(rag.update('{"job":"batch-00000000000000aa","seq":2,"state":"done","items":1}'))

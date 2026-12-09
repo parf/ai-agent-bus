@@ -234,6 +234,7 @@ Many small records at the `#voyage` batch price: put them in one JSONL bigfile, 
 - **Outcome per record:** `stored`; `skipped: changed since accepted` when its head changed after the call; or `not stored: …`, and its prior version stays, when a vector is missing.
 - **A failed batch** stores nothing; `bulk_get` names why.
 - **Progress:** `bulk_get` with the job name answers the state and each stored record's outcome, to the caller who started it only.
+- **Kept 7 days:** a finished job, done or failed, answers `bulk_get` for 7 days, as batch results do; then RAG removes it and `bulk_get` answers `not_found`. A running job is never removed.
 - **Limits:** one record of at most eight chunks a line (a longer one uses `upsert`); one job's records within 448 KiB; `#voyage`'s batch caps apply. `#rag` must be on `#voyage`'s allowed list.
 - **Restart:** a stop between records resumes at the next record. A record stored just before the stop is reported `skipped: changed since accepted`.
 

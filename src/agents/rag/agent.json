@@ -219,7 +219,7 @@
       "example": "agent-bus call '#rag@node.example' '{\"method\":\"bulk_upsert\",\"namespace\":\"team\",\"tableName\":\"notes\",\"bigfile\":{\"record\":\"#me@node.example\",\"name\":\"notes.jsonl\",\"size\":4096,\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}'"
     },
     "bulk_get": {
-      "help": "See a bulk job you started: its state and each stored record's outcome.",
+      "help": "See a bulk job you started: its state and each stored record's outcome. A finished job is kept 7 days.",
       "text": "bulk_get (JSON only)",
       "args": [
         {
