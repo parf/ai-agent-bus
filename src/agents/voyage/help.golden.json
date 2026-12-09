@@ -58,7 +58,7 @@
     "secrets": [
       {
         "name": "VOYAGE_API_KEY",
-        "help": "",
+        "help": "Provider API key, required. Set only in runner/voyage/env on the host, never bus Secret or Configuration.",
         "required": true,
         "has_default": false
       }

@@ -112,7 +112,7 @@ An **agent** is a small helper with a name, such as `#systemd@node.example`. The
 | [Fetch](fetch.md) | Runner, stateless HTTP(S) reader and caller | Owner-only by default; private access requires a matching exact entry |
 | [Webhook](webhook.md) | Runner, kept HTTP listener and outbound calls | Owner-only by default; every grantee can use configured outbound routes |
 | [SMTP](smtp.md) | Runner, one process per call | Owner grants send-as-mailbox; optional recipient allowlist |
-| [Voyage](voyage.md) | Runner, one process per call | Owner grants callers |
+| [Voyage](voyage.md) | Runner, serves itself with two kept processes | Owner grants callers |
 | [Linear](linear.md) | Runner, one process per call | Owner grants reads and a separate write role |
 | [TTS](tts.md) | Runner, one process per call | Owner grants callers |
 | [Say](say.md) | User-account runner, sandbox off, one call at a time | Owner grants callers |

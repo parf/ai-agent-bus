@@ -18,7 +18,7 @@
 ## You'll need
 
 - A Voyage API key.
-- The [host runner](../runner/setup.md#the-host-runner) with Python 3.
+- The [host runner](../runner/setup.md#the-host-runner) with Python 3. `#voyage` runs as two kept processes that read its own inbox, so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
 - The agent's owner to let you call it.
 
 ## Try this first
@@ -42,7 +42,7 @@ agent-bus help '#voyage@node.example'
 ## Installing it
 
 - Put `VOYAGE_API_KEY` in this instance's [private host env file](../runner/configuration.md#environment-files), owned by the runner account with mode 0600.
-- Enable `voyage` (or a named instance) in the [runner inventory](../runner/configuration.md#inventory), preserving other entries, then reload the runner.
+- Enable `voyage` (or a named instance) in the [runner inventory](../runner/configuration.md#inventory), preserving other entries, hand the runner its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)), then reload the runner.
 - Ask for help to check the instance; an embedding request uses the provider account and its balance.
 
 ## Configuration
@@ -82,7 +82,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <details>
 <summary>Requests and limits</summary>
 
-- One POST per call to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
+- Two kept processes read `#voyage`'s inbox; each message is one POST to the fixed origin `https://api.voyageai.com`, with verified TLS, returning the provider's JSON (embeddings and usage for `embed`).
 - A JSON `embed` may set `model` and `input_type` (`query`, `document` or null); model IDs contain at most 128 letters, digits, `.`, `_`, `/` or `-`.
 - `request <path> <JSON>` sends the JSON bytes unchanged; the JSON form is `{"method":"request","path":"/v1/rerank","body":"<raw JSON>"}`, where `body` is a string so its bytes survive.
 - Paths start `/v1/` and contain only slash-separated API names (letters, digits, `_`, `-`); URLs, queries, encoded paths and traversal are refused.

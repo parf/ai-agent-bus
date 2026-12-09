@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One bounded Voyage POST per runner call, without provider credentials on the bus."""
+"""One bounded Voyage POST per message, without provider credentials on the bus; kept processes read #voyage's inbox."""
 import http.client
 import json
 import os
@@ -9,9 +9,15 @@ import signal
 import sys
 import urllib.parse
 
+from collections.abc import Mapping
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / 'support/agents/shared' if (HERE / 'support').exists() else HERE.parent / 'shared'))
+SUPPORT = HERE / 'support' if (HERE / 'support').exists() else HERE.parents[1]
+sys.path.insert(0, str(SUPPORT / 'clients/python'))
+sys.path.insert(0, str(SUPPORT / 'agents/shared'))
 from metadata import dispatch
+from agent_bus import Bus
+from agent_bus.errors import BusError
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
 
 ORIGIN = 'https://api.voyageai.com'
@@ -113,6 +119,54 @@ def answer(envelope, config, key):
                           'answer_bytes':received, 'status':status}), file=sys.stderr)
 
 
+def thaw(value):
+    """A received envelope as the plain dicts and lists answer() reads."""
+    if isinstance(value, Mapping):
+        return {k: thaw(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return [thaw(v) for v in value]
+    return value
+
+
+def handle(message, config, key, store):
+    """One message's answer text: a help ask, or the same answer a per-call run gave."""
+    asked = dispatch(HERE, message.ask)
+    if asked is not None:
+        return asked
+    try:
+        return answer(thaw(message.envelope), config, key)[0]
+    except (ValueError, TypeError, RecursionError):
+        return 'error: invalid message or Configuration'
+
+
+def serve(bus, config, key):
+    """Read #voyage's inbox in the main thread, so SIGALRM deadlines keep working, until SIGTERM or SIGHUP."""
+    stopping = []
+    # SIGHUP means the Configuration changed: finish, exit, and the runner starts a process with the new one.
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda *_: stopping.append(True))
+    store = bus.record(bus.name)
+    while not stopping:
+        message = bus.consume(wait=5, share=True)
+        if message is None or message.receipt or message.re:
+            continue
+        try:
+            reply = handle(message, config, key, store).rstrip('\n')
+        except Exception:
+            # A malformed response or MemoryError must not kill the kept reader.
+            # Never log the exception: it may include the payload.
+            print('voyage: message handling failed', file=sys.stderr)
+            reply = 'error: message handling failed'
+        try:
+            if reply:
+                message.reply(reply)
+            else:
+                message.done()
+        except BusError:
+            print('voyage: answer delivery failed', file=sys.stderr)
+    return 0
+
+
 def main():
     result = dispatch(HERE, os.environ.get('AGENT_BUS_ASK'))
     if result is not None:
@@ -124,14 +178,16 @@ def main():
         print('error: VOYAGE_API_KEY is not set')
         return 78
     try:
-        raw = sys.stdin.buffer.read(8 * MAX_BYTES + 1)
-        if len(raw) > 8 * MAX_BYTES:
-            raise ValueError()
-        output, code = answer(json.loads(raw), json.loads(os.environ.get('AGENT_BUS_CONFIG','{}')), key)
-    except (ValueError, TypeError):
-        output, code = 'error: invalid message or Configuration', 0
-    print(output)
-    return code
+        config = json.loads(os.environ.get('AGENT_BUS_CONFIG', '{}'))
+    except ValueError:
+        print('voyage: Configuration is not JSON', file=sys.stderr)
+        return 78
+    try:
+        with Bus(timeout=5) as bus:
+            return serve(bus, config, key)
+    except BusError:
+        print('voyage: bus unavailable', file=sys.stderr)
+        return 1
 
 
 if __name__ == '__main__':

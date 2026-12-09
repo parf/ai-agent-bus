@@ -13,12 +13,14 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+import signal
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('voyage', HERE / 'voyage.py')
 proxy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proxy)
 KEY = 'fixture-private-voyage-key'
+from agent_bus.message import Message
 
 
 class Fake(http.server.BaseHTTPRequestHandler):
@@ -181,3 +183,49 @@ class Voyage(unittest.TestCase):
             self.assertEqual(result.returncode,78)
             self.assertEqual(result.stdout.strip(),'error: VOYAGE_API_KEY is not set')
             self.assertEqual(self.server.requests, [])
+
+    def test_kept_process_answers_each_message_and_skips_receipts(self):
+        replies = []
+
+        class Bus:
+            name = '#voyage@t'
+            queue = [{'message_id': 'r', 'receipt': 'ack', 'body': ''}, {'message_id': 'a', 'from': '#c@t', 'body': 'embed hello'}]
+
+            def record(self, name):
+                return object()
+
+            def consume(self, *, wait, share):
+                assert share
+                if not self.queue:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return None
+                return Message.received(self.queue.pop(0), self)
+
+            def reply(self, message, body):
+                replies.append((message.id, body))
+
+            def done(self, message):
+                replies.append((message.id, None))
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(proxy.serve(Bus(), {}, KEY), 0)
+        self.assertEqual(replies, [('a', json.dumps({'data': [{'embedding': [0.1, 0.2]}]}))])
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_package_serves_itself_through_its_bundled_client(self):
+        scratch = HERE.parents[2] / 'tmp'
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            package = Path(directory) / 'voyage'
+            subprocess.run([str(HERE / 'package.sh'), str(package)], check=True, capture_output=True)
+            env = {'PATH': os.environ['PATH'], 'VOYAGE_API_KEY': KEY, 'AGENT_BUS_ADDR': 'http://127.0.0.1:1',
+                   'AGENT_BUS_NAME': '#voyage@t', 'AGENT_BUS_TOKEN': 'fixture-only'}
+            # The packaged program finds its client library: it gets as far as the bus, which is not there.
+            result = subprocess.run([str(package / 'voyage.py')], text=True, capture_output=True, timeout=10, cwd=directory, env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('voyage: bus unavailable', result.stderr)
+            self.assertNotIn(KEY, result.stderr)
+            self.assertTrue((package / 'support/clients/python/agent_bus/client.py').is_file())
+            self.assertTrue((package / 'support/clients/LICENSE.md').is_file())
+            self.assertEqual(json.loads((package / 'agent.json').read_text())['serves'], 'itself')
