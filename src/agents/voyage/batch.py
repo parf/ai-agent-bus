@@ -22,14 +22,15 @@ CONFIG_KEYS = {"batch_max_items", "batch_max_usd", "batch_poll", "batch_usd_per_
 METHODS = ("batch-embed", "batch-get", "batch-cancel")
 DIMENSIONS = (256, 512, 1024, 2048)
 DEFAULT_DIMENSION = 1024
-# A vector's float as Voyage's JSON spells it, with its separator: the result's bigfile must hold every vector.
-FLOAT_BYTES = 20
+# A vector's float in the result's JSON, with its separator: about 22 bytes for a 17-digit float, with room.
+FLOAT_BYTES = 24
 RESULT_MAX = 32 * 1024 * 1024
 # One finished batch's output or error file, read whole by a kept process.
 DOWNLOAD_MAX = 64 * 1024 * 1024
 WAITING = {"validating", "in_progress", "finalizing", "cancelling"}
-# Error codes Voyage gives a request it never ran: the item is dropped (RD248), never failed or resent.
-UNRUN = {"batch_expired", "batch_cancelled"}
+# Voyage's status is a free string (its Batch object reference lists no values); the guide names these final ones.
+# A batch past its window "prepares the results it has completed": any other status that names a result file is final.
+FINAL = {"completed", "cancelled", "failed"}
 
 
 def batch_call(body):
@@ -185,11 +186,13 @@ class Voyage:
             if isinstance(batch, str):
                 return "retry", f"poll refused: {status}"
             state = batch.get("status")
-            if state in WAITING or state not in ("completed", "cancelled", "failed"):
+            files = batch.get("output_file_id") or batch.get("error_file_id")
+            if state in WAITING:
                 return "running", state, batch.get("request_counts") or {}
+            if state not in FINAL and not files:
+                return "retry", f"Voyage batch status {str(state)[:40]!r} is not one this agent knows"
             if state == "failed":
-                errors = batch.get("errors")
-                return "final", state, [], json.dumps(errors, ensure_ascii=False) if errors else "Voyage failed the batch"
+                return "final", state, [], self._failure(batch.get("errors"))
             results = []
             for field, read in (("output_file_id", self._output), ("error_file_id", self._error)):
                 if batch.get(field):
@@ -215,11 +218,17 @@ class Voyage:
         return {"id": row.get("custom_id"), "answer": vector}
 
     @staticmethod
+    def _failure(errors):
+        rows = errors.get("data") if isinstance(errors, dict) else None
+        messages = [str(row.get("message")) for row in rows or [] if isinstance(row, dict) and row.get("message")]
+        return "; ".join(messages) or "Voyage failed the batch"
+
+    @staticmethod
     def _error(row):
+        response = row.get("response")
+        if not isinstance(response, dict):
+            return None  # no response: Voyage never ran it (expired or cancelled); dropped and logged, never resent
         error = row.get("error") if isinstance(row.get("error"), dict) else {}
-        if error.get("code") in UNRUN:
-            return None  # never ran: dropped and logged by the runner, never resent
-        response = row.get("response") if isinstance(row.get("response"), dict) else {}
         message = error.get("message") or response.get("message") or "failed"
         return {"id": row.get("custom_id"), "error": str(message)}
 

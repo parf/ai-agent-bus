@@ -136,6 +136,11 @@ class Jobs:
                           counts={"completed": sum(i["outcome"] == "done" for i in items), "failed": len(failed)},
                           result=result_file), items
 
+    def unstored(self, job, why):
+        """The finished results cannot be stored at all (too large): the job ends failed, naming why."""
+        self.log(f"batch {job['job']}: results not stored: {reason(why)}")
+        return self._bump(job, state=FAILED, error=reason(why))
+
     def interrupted(self, job, why):
         """The provider batch can no longer be found (404 or 410): the job ends without results."""
         self.log(f"batch {job['job']}: interrupted: {reason(why)}")

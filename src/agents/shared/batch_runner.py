@@ -104,23 +104,35 @@ class Runner:
             job = self.jobs.read(name, caller)
         except Refused as refused:
             return "error: " + str(refused)
-        if job["state"] != RUNNING or not job.get("acked"):
-            return f"error: batch job {name} is {job['state'] if job['state'] != RUNNING else 'starting'}; nothing to cancel"
+        refused = self._not_cancellable(job)
+        if refused:
+            return refused
         lease = self._lock(name)
         if lease is None:
             return f"error: batch job {name} is busy; ask again in a minute"
         try:
+            # Read again under the lease: a poll may have finished the job since.
             job = self.jobs.load(name)
+            refused = self._not_cancellable(job)
+            if refused:
+                return refused
             try:
                 status = self.provider.cancel(job)
             except Exception as error:
                 return f"error: the provider did not take the cancel ({type(error).__name__}); the job runs on"
             self.log(f"batch {name}: cancel asked by its caller; the provider says {status}")
-            update = self.jobs.observe(job, status, job.get("counts") or {})
-            self._tell(job, update)
+            # The answer carries the new state; no update goes out before it.
+            self.jobs.observe(job, status, job.get("counts") or {})
             return self._answer(self.jobs.update(job))
         finally:
             self._release(lease)
+
+    def _not_cancellable(self, job):
+        if job is None or job["state"] != RUNNING:
+            return f"error: batch job {job['job'] if job else ''} is {job['state'] if job else 'gone'}; nothing to cancel"
+        if not job.get("acked") and self.now() - job["created"] <= LOCK_TTL:
+            return f"error: batch job {job['job']} is starting; ask again in a minute"
+        return None
 
     def due(self, config, error):
         return self.now() - self.last_poll >= poll_interval(config, error)
@@ -175,10 +187,14 @@ class Runner:
             # A refused store leaves the job running; the next poll reads the results again and retries.
             name = job["job"] + ".json"
             items = ordered(job["count"], results)
+            data = json.dumps({"job": job["job"], "model": job["model"], "items": items}, ensure_ascii=False).encode()
             try:
-                self.store.bigfile.put(name, json.dumps({"job": job["job"], "model": job["model"], "items": items},
-                                                        ensure_ascii=False).encode(), ttl=RESULT_TTL)
+                self.store.bigfile.put(name, data, ttl=RESULT_TTL)
             except Exception as failure:
+                if getattr(failure, "status", None) == 413:
+                    # Too large for any bigfile: no later poll can store it, so the job ends with the reason.
+                    self._tell(job, self.jobs.unstored(job, f"the results ({len(data)} bytes) exceed the bigfile limit"))
+                    return
                 self.log(f"batch {job['job']}: results not stored, trying again next poll: {type(failure).__name__}")
                 return
         update, _ = self.jobs.finish(job, state, results, error, result_file=name)

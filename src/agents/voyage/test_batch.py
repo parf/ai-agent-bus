@@ -93,18 +93,20 @@ class Provider(http.server.BaseHTTPRequestHandler):
         name, requests = match.group(1), server.batches[match.group(1)]
         step = server.script.pop(0) if server.script else 'completed'
         total = len(requests)
+        if step == 'mystery':
+            return self.answer(200, {'id': name, 'status': 'mystery', 'output_file_id': None, 'error_file_id': None})
         if step in ('in_progress', 'cancelling'):
             return self.answer(200, {'id': name, 'status': step, 'output_file_id': None, 'error_file_id': None,
                                      'request_counts': {'total': total, 'completed': total // 2, 'failed': 0}})
         if step == 'failed':
-            return self.answer(200, {'id': name, 'status': 'failed', 'errors': {'message': 'input line 2 is not JSON'},
+            return self.answer(200, {'id': name, 'status': 'failed', 'errors': {'object': 'list', 'data': [{'code': 'invalid_json', 'line': 2, 'message': 'input line 2 is not JSON', 'param': None}]},
                                      'request_counts': {'total': total, 'completed': 0, 'failed': 0}})
         ran = requests if step == 'completed' else requests[:total // 2]
         output = [{'batch_id': name, 'custom_id': r['custom_id'], 'error': None, 'response': {'status_code': 200, 'body': {
             'object': 'list', 'data': [{'object': 'embedding', 'index': 0, 'embedding': vector(r['body']['input'][0])}]}}}
             for r in ran]
         errors = [{'batch_id': name, 'custom_id': r['custom_id'], 'response': None,
-                   'error': {'code': 'batch_expired' if step == 'expired' else 'batch_cancelled', 'message': 'not run'}}
+                   'error': {'code': 'batch_expired' if step in ('expired', 'partial') else 'batch_cancelled', 'message': 'not run'}}
                   for r in requests[len(ran):]]
         if server.failing and output:
             failed = output.pop(0)
@@ -112,7 +114,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
                            'response': {'status_code': 400, 'message': 'input too long'}})
         server.files[f'file-out-{name[6:]}'] = output
         server.files[f'file-err-{name[6:]}'] = errors
-        self.answer(200, {'id': name, 'status': 'cancelled' if step == 'cancelled' else 'completed',
+        status = {'cancelled': 'cancelled', 'partial': 'partially_completed'}.get(step, 'completed')
+        self.answer(200, {'id': name, 'status': status,
                           'output_file_id': f'file-out-{name[6:]}' if output else None,
                           'error_file_id': f'file-err-{name[6:]}' if errors else None,
                           'request_counts': {'total': total, 'completed': len(output), 'failed': len(errors)}})
@@ -159,9 +162,11 @@ class Locks:
 
 class Bigfile:
     def __init__(self):
-        self.files = {}
+        self.files, self.too_large = {}, False
 
     def put(self, name, data, *, ttl):
+        if self.too_large:
+            raise Refusal(413, 'bigfile exceeds 33554432 bytes')
         self.files[name] = (bytes(data), ttl)
 
 
@@ -419,6 +424,59 @@ class Batch(unittest.TestCase):
     def test_the_package_ships_the_batch_code(self):
         self.assertIn('install -m 0644 "$here/batch.py"', (HERE / 'package.sh').read_text())
         self.assertIn('batch_runner.py', (HERE / 'package.sh').read_text())
+
+    def test_a_status_this_agent_does_not_know_is_logged_until_it_names_a_result_file(self):
+        self.start(['a', 'b'])
+        self.server.script = ['mystery', 'partial']
+        self.poll()
+        self.assertEqual(len(self.updates()), 1)
+        self.assertIn("Voyage batch status 'mystery' is not one this agent knows, asking again next time", self.log.getvalue())
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual((final['state'], final['provider_status'], final['done'], final.get('dropped')),
+                         ('done', 'partially_completed', 1, ['item-1']))
+
+    def test_a_lost_answer_can_still_be_cancelled_after_the_lease_time(self):
+        job = json.loads(self.start(['a', 'b'], replied=False))['job']
+        proxy.AFTER_REPLY.clear()
+        self.assertEqual(self.call('batch-cancel ' + json.dumps({'job': job})), f'error: batch job {job} is starting; ask again in a minute')
+        self.store.kv.values[job]['created'] -= 121
+        answer = self.call('batch-cancel ' + json.dumps({'job': job}))
+        self.assertTrue(answer.startswith('{'), answer)
+        self.assertEqual(json.loads(answer)['provider_status'], 'cancelling')
+        self.assertEqual((self.server.cancels, self.store.bus.sent), (['batch-1'], []), 'the answer carries the cancel; no update before it')
+
+    def test_a_job_finished_while_its_cancel_waits_for_the_lock_is_not_cancelled(self):
+        job = json.loads(self.start(['a']))['job']
+        take = self.store.locks.try_acquire
+
+        def finish_first(name, *, ttl):
+            self.store.locks.try_acquire = take
+            self.poll()  # a poll in the other process finishes the job just before the cancel gets the lease
+            return take(name, ttl=ttl)
+        self.store.locks.try_acquire = finish_first
+        self.assertEqual(self.call('batch-cancel ' + json.dumps({'job': job})), f'error: batch job {job} is done; nothing to cancel')
+        self.assertEqual(self.server.cancels, [])
+
+    def test_results_too_large_for_any_bigfile_end_the_job_with_the_reason(self):
+        self.start(['a'])
+        self.store.bigfile.too_large = True
+        self.poll()
+        final = self.updates()[-1]
+        self.assertEqual(final['state'], 'failed')
+        self.assertIn('exceed the bigfile limit', final['error'])
+        self.poll()
+        self.assertEqual(len([g for g in self.server.gets if g.endswith('/content')]), 1, 'not downloaded again')
+
+    def test_the_size_cap_holds_a_realistic_full_result(self):
+        import batch
+        import random as rnd
+        r = rnd.Random(7)
+        texts = batch.RESULT_MAX // (1024 * batch.FLOAT_BYTES)
+        row = {'item': 0, 'outcome': 'done', 'answer': [r.gauss(0, 0.03) for _ in range(1024)]}
+        size = len(json.dumps({'job': 'batch-0123456789abcdef', 'model': 'voyage-3.5', 'items': [row] * texts}).encode())
+        self.assertLess(size, batch.RESULT_MAX, 'the largest job the cap admits still fits one bigfile')
+
 
 
 if __name__ == '__main__':

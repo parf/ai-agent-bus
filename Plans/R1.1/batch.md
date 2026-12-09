@@ -39,7 +39,7 @@ All three:
 
 ## How it fits today
 
-No agent can run a batch today. Each one pairs one bus call with one provider request. A batch needs a submit, polling for hours, and then a read of the results.
+History, as checked on 2026-12-02: `#ai` (slice 1) and `#voyage` (slice 2) now keep batch jobs ([DONE](DONE.md#batch-ai-operations)), and `#voyage` serves itself. Before that, no agent could run a batch. Each one paired one bus call with one provider request. A batch needs a submit, polling for hours, and then a read of the results.
 
 | Piece | Today | What a batch needs |
 |---|---|---|

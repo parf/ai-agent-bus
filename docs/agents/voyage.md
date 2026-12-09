@@ -24,7 +24,7 @@
 - **Result:** when the job ends, every text's vector, in your order, goes into `#voyage`'s bigfile record as `batch-….json`, kept 7 days, and the final state names it.
 - **Cancel:** `batch-cancel {"job":"batch-…"}` asks Voyage to stop. Texts already embedded are kept and billed; the rest are dropped.
 - **Unfinished texts:** texts Voyage never ran, at expiry or after a cancel, are dropped and the log names each. Nothing is sent again: start a new job for them.
-- **Limits:** `batch_max_items`, `batch_max_usd` and `batch_usd_per_mtok` must be set, and a job over a cap is refused before anything is sent. The cost is estimated at four characters a token at `batch_usd_per_mtok`, with no batch discount. One job's vectors must fit one 32 MiB result: about 1,600 texts at 1024 numbers each, more with a smaller `output_dimension`.
+- **Limits:** `batch_max_items`, `batch_max_usd` and `batch_usd_per_mtok` must be set, and a job over a cap is refused before anything is sent. The cost is estimated at four characters a token at `batch_usd_per_mtok`, with no batch discount. One job's vectors must fit one 32 MiB result: about 1,300 texts at 1024 numbers each, more with a smaller `output_dimension`.
 - **Privacy:** the input file and results stay at Voyage under the key's project.
 - **Who:** anyone on the allowed list may start a job; only that caller can read or cancel it. The result bigfile is readable by every allowed caller.
 
