@@ -432,7 +432,7 @@ test("a plain change cannot carry a destructive sibling's mark, and a state chan
 });
 
 test("record_retire sends status retired only with the name repeated, and record_reactivate brings it back as active", async () => {
-  for (const args of [{ name: "q@test" }, { name: "q@test", confirm: "#other@test" }, { name: "q@test", confirm: "q@test", status: "down" }]) {
+  for (const args of [{ name: "q@test" }, { name: "q@test", confirm: "#other@test" }, { name: "q@test", confirm: "q@test", status: "down" }] as Record<string, string>[]) {
     const from = seen.length;
     const r = await result(await call("record_retire", args, "alice-token"));
     expect(r.isError, JSON.stringify(args)).toBe(true);
