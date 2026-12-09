@@ -808,3 +808,42 @@ describe("a quit with a message not yet delivered (T-114 FUTURE)", () => {
     expect(steps).toEqual(["stop", "push done", "teardown", "restore", "notices", "warn n1"]);
   });
 });
+
+describe("a quit while a kept message is being retried (T-114 FUTURE, N7)", () => {
+  test("the message kept and in hand at once is named once", async () => {
+    let calls = 0;
+    const agy = new Agy(["agy"], () => {}, {}, async () => {
+      if (calls++ === 0) return { status: 1, stderr: "Error while dialing: connection refused" };   // kept, try 1
+      await Bun.sleep(5000);                                                                        // the retry hangs
+      return { status: 0, stderr: "" };
+    }, undefined, { runState: async () => "RUN_STATE_IDLE", warn: () => {} });
+    let consumed = 0;
+    let push: { stop(): void; done: Promise<void> } | undefined;
+    const bus = {
+      name: "#agy/test@node",
+      async consume() {
+        if (consumed++ === 0) return { message_id: "m-7", from: "#alice@node", to: "#agy/test@node", topic: "T-9", at: "2026-12-09T00:00:00Z", body: "b" };
+        await Bun.sleep(10_000);
+        return null;
+      },
+    } as any;
+    const { bindAgy, held } = pushBinders({
+      runtime: "agy", session: { id: VALID_ID }, bindings: { lock: () => true, save: () => {} },
+      bus: () => bus, env: () => ({}), name: () => "#agy/test@node", base: () => "#agy/test@node",
+      log: () => {}, warn: () => {}, agy, setPush: (p) => { push = p; },
+    });
+    const bind = () => bindAgy({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "tok" });
+    bind();
+    await push!.done;   // the failed delivery kept the message and ended this push
+    expect([...held.kept!.values()].map(k => k.message.message_id)).toEqual(["m-7"]);
+    bind();             // the supervisor's restart: the kept message goes in first
+    await Bun.sleep(50);
+    expect(held.inHand?.message_id).toBe("m-7");
+    const warned: string[] = [];
+    await quitInOrder({
+      stop: () => { push!.stop(); agy.stop(); }, pushDone: () => push!.done, settleMs: 100,
+      teardown: async () => {}, restore: () => {}, notices: () => unsentNotices(held), warn: (l) => warned.push(l),
+    });
+    expect(warned).toEqual([NOTICE_M7]);
+  });
+});
