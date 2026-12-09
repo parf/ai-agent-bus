@@ -47,6 +47,7 @@ def supplied_vectors(request,count,dimensions):
 
 class Core:
     def __init__(self,cfg,backend,kv,keyword=None):
+        self.caller=None   # the authenticated sender of the request being run
         self.cfg=config(cfg);self.backend=backend;self.cache=Cache(kv);self.keyword=keyword;self.catalogue=Catalogue(kv,backend,self.cfg);self.index_state={}
         self.budget=Budget();self.cursors=OrderedDict();self.health='unknown: collection not verified';self.bm25=False;self.prefix=False;self.keyword_state=NO_VECTOR;self.indexed=False;self.checked=0.0
     def verify(self):
@@ -82,6 +83,7 @@ class Core:
         if method=='classify' and not self.cfg['classify']:raise NamedRefusal('classify_unavailable','classify is off: set classify to true in the configuration')
         if method=='drop_namespace' and request.get('confirm')!=request['namespace']:
             raise NamedRefusal('confirmation_required','confirm must equal the requested namespace')
+        self.caller=(envelope or {}).get('from')
         self.budget=Budget(envelope,LARGE_DEADLINE if method=='upsert' and 'bigfile' in request else 120);self.backend.begin(self.budget)
         self.verify()
         # This count is a provisioning check, not an unscoped record read.
@@ -343,7 +345,7 @@ class Core:
         ref=v['bigfile']
         # A message taken late must not spend part of its wait and publish nothing.
         if self.budget.end-time.monotonic()<LARGE_FLOOR:raise NamedRefusal('deadline_too_short',f'less than {LARGE_FLOOR} s of the deadline remain; not started')
-        raw=self.backend.bigfile(ref['record'],ref['name'],LARGE_MAX)
+        raw=self.backend.bigfile(ref['record'],ref['name'],LARGE_MAX,self.caller)
         if len(raw)!=ref['size'] or hashlib.sha256(raw).hexdigest()!=ref['sha256']:
             raise NamedRefusal('bigfile_mismatch','the bigfile is not the referenced version; send it again')
         try:source=raw.decode('utf-8')

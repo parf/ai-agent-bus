@@ -199,6 +199,12 @@ agent-bus manage '#ai@node.example' --add-to-set-allow '#rag@node.example'
 
 A Markdown file over 32 KiB, up to 1 MiB, comes by reference: put it in a bigfile, then `upsert` with `bigfile` in place of `data`. [agent.json](../../src/agents/rag/agent.json) owns the fields.
 
+RAG downloads the file as itself, so it checks the caller first:
+
+- **Accepted:** a bigfile on the caller's own record, or on a record the caller [manages](../01-identity-and-authority.md#record-authority).
+- **Refused** `bigfile_forbidden`, before any download: anyone else, including a caller the record's allow list admits but who does not manage it.
+- The record's allow list must also admit RAG.
+
 An inline `upsert` uses the same batched storage when its text needs more than eight chunks. It uses the text already in the request and keeps the inline deadline.
 
 | Step | What RAG does |

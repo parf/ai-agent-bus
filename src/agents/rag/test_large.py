@@ -16,7 +16,7 @@ from chunks import chunks as heading_chunks,LARGE_FORMAT,LARGE_CHUNKS
 from blocks import Blocks,Budget
 from core import Core
 from rag import Agent
-from agent_bus.errors import Refusal
+from agent_bus.errors import BusError,Refusal
 from test_rag import CFG,PROMPT,KV,Store
 from test_extras import Extras
 
@@ -41,13 +41,13 @@ def inline_markdown():
 
 class LargeStore(Store):
     def __init__(self,dimensions=2):
-        super().__init__(dimensions);self.sparse=True;self.files={};self.downloads=[]
+        super().__init__(dimensions);self.sparse=True;self.files={};self.downloads=[];self.callers=[]
     def put_file(self,text,record='#filescan/vault@node',name=None):
         raw=text.encode();digest=hashlib.sha256(raw).hexdigest();name=name or digest
         self.files[(record,name)]=raw
         return {'record':record,'name':name,'size':len(raw),'sha256':digest}
-    def bigfile(self,record,name,max_size):
-        self.downloads.append((record,name))
+    def bigfile(self,record,name,max_size,caller):
+        self.downloads.append((record,name));self.callers.append(caller)
         if (record,name) not in self.files:raise NamedRefusal('bigfile_unavailable','the referenced bigfile is absent or expired; send it again')
         return self.files[(record,name)]
 
@@ -370,6 +370,11 @@ class Large(unittest.TestCase):
         text=document();self.put(text)
         state=next(r['state'] for t,r in self.store.paid if t=='ai')
         self.assertEqual(state,text.encode()[:32<<10].decode('utf-8','ignore'))
+    def test_the_download_is_checked_for_the_authenticated_sender(self):
+        ref=self.store.put_file(document())
+        self.app.run(parse(dumps({'namespace':'team','tableName':'docs','method':'upsert','id':'a','source':'a',
+                                  'content_hash':ref['sha256'],'bigfile':ref})),{'from':'alice@node'})
+        self.assertEqual(self.store.callers,['alice@node'])
     def test_a_large_upsert_gets_thirty_minutes_unless_its_sender_waits_less(self):
         seen=[]
         self.store.begin=lambda budget:seen.append(budget.end-time.monotonic())
@@ -386,12 +391,44 @@ class Download(unittest.TestCase):
         b=Blocks(bus,CFG);b.begin(Budget());return b
     def test_refusals_are_named(self):
         for status,word in ((404,'bigfile_unavailable'),(403,'bigfile_forbidden')):
-            with self.assertRaisesRegex(RagError,word):self.blocks(Refusal(status,'no')).bigfile('#filescan/v@n','k',1<<20)
+            with self.assertRaisesRegex(RagError,word):self.blocks(Refusal(status,'no')).bigfile('#filescan/v@n','k',1<<20,'#filescan/v@n')
     def test_the_download_reads_the_named_record(self):
         bus=Mock();bus.record.return_value.bigfile.get.return_value=(b'abc',{})
         b=Blocks(bus,CFG);b.begin(Budget())
-        self.assertEqual(b.bigfile('#filescan/v@n','k',1<<20),b'abc')
+        self.assertEqual(b.bigfile('#filescan/v@n','k',1<<20,'#filescan/v@n'),b'abc')
         bus.record.assert_called_with('#filescan/v@n');bus.record.return_value.bigfile.get.assert_called_with('k',max_size=1<<20)
+
+
+class Authority(unittest.TestCase):
+    """J226: this agent downloads as itself, so a bigfile comes only from the caller's own record or one it manages."""
+    def read(self,caller,manages=None):
+        bus=Mock();bus.record.return_value.bigfile.get.return_value=(b'abc',{})
+        if isinstance(manages,Exception):bus.manages.side_effect=manages
+        else:bus.manages.return_value=manages
+        b=Blocks(bus,CFG);b.begin(Budget())
+        return bus,b.bigfile('#filescan/v@n','k',1<<20,caller)
+    def refused(self,caller,manages=None):
+        with self.assertRaisesRegex(RagError,'bigfile_forbidden') as refusal:self.read(caller,manages)
+        return str(refusal.exception)
+    def test_the_callers_own_record_is_read(self):
+        try:bus,data=self.read('#FileScan/v@n',manages=False)
+        except RagError as error:self.fail(f'the caller\'s own record was refused: {error}')
+        self.assertEqual(data,b'abc');bus.manages.assert_not_called()
+    def test_a_record_the_caller_manages_is_read(self):
+        bus,data=self.read('alice@n',manages=True)
+        self.assertEqual(data,b'abc');bus.manages.assert_called_once_with('alice@n','#filescan/v@n')
+    def test_a_reader_the_allow_list_admits_but_who_does_not_manage_is_refused_before_the_download(self):
+        bus=Mock();bus.manages.return_value=False;bus.record.return_value.bigfile.get.return_value=(b'abc',{})
+        b=Blocks(bus,CFG);b.begin(Budget())
+        with self.assertRaisesRegex(RagError,'bigfile_forbidden.*put the bigfile on your own record'):b.bigfile('#filescan/v@n','k',1<<20,'bob@n')
+        bus.record.return_value.bigfile.get.assert_not_called()
+    def test_a_stranger_who_cannot_see_the_record_is_refused(self):
+        self.refused('mallory@n',manages=Refusal(404,'no such name'))
+    def test_no_authenticated_caller_is_refused(self):
+        for caller in (None,''):self.refused(caller)
+    def test_an_unclear_answer_never_reads_as_yes(self):
+        self.refused('bob@n',manages=Mock())
+        with self.assertRaisesRegex(RagError,'authority check failed'):self.read('bob@n',manages=BusError('down'))
 
 
 if __name__=='__main__':

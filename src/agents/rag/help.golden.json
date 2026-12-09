@@ -45,7 +45,7 @@
             "type": "json",
             "optional": true,
             "json_only": true,
-            "help": "A Markdown file of up to 1 MiB in a bigfile this agent may download: record, name, size and sha256 (the SHA-256 of the file's bytes, equal to content_hash, which is then required). Replaces data and embeddings; mime-type is text/markdown. Downloaded and checked before any paid call; less than 120 s of deadline left is refused deadline_too_short.",
+            "help": "A Markdown file of up to 1 MiB in a bigfile on the caller's own record or one the caller manages, which this agent may also download (else bigfile_forbidden): record, name, size and sha256 (the SHA-256 of the file's bytes, equal to content_hash, which is then required). Replaces data and embeddings; mime-type is text/markdown. Downloaded and checked before any paid call; less than 120 s of deadline left is refused deadline_too_short.",
             "name": "bigfile"
           },
           {
