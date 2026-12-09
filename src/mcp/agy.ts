@@ -51,7 +51,7 @@ export type AgyHoldOptions = {
   now?: () => number;
 };
 
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((r) => {
     if (signal.aborted) return r();
     const t = setTimeout(r, ms);

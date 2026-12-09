@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { Agy, AGY_BOOTSTRAP_HOLD_MS, AGY_MAX_ARG_BYTES, AgyError, agyTransientDelivery, validateAgyBinding } from "../mcp/agy.ts";
+import { abortableSleep, Agy, AGY_BOOTSTRAP_HOLD_MS, AGY_MAX_ARG_BYTES, AgyError, agyTransientDelivery, validateAgyBinding } from "../mcp/agy.ts";
 import {
   AGY_MCP_ALLOW,
   agyBootstrapPrompt,
@@ -680,5 +680,43 @@ describe("agy hold: an unknown run state counts as busy (T-114 FUTURE)", () => {
     expect(r.warnings).toHaveLength(2);
     expect(r.warnings[0]).toContain("unknown run state RUN_STATE_SOMETHING_NEW");
     expect(r.warnings[1]).toContain("still running after 60s");
+  });
+});
+
+describe("agy hold: stopping (T-114 FUTURE)", () => {
+  test("abortableSleep clears its timer when aborted, and resolves at once", async () => {
+    const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+    const made: unknown[] = [], cleared: unknown[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms: number) => { const t = real.set(fn, ms); made.push(t); return t; }) as typeof setTimeout;
+    globalThis.clearTimeout = ((t: unknown) => { cleared.push(t); real.clear(t as ReturnType<typeof setTimeout>); }) as typeof clearTimeout;
+    try {
+      const abort = new AbortController();
+      const started = Date.now();
+      const slept = abortableSleep(60_000, abort.signal);
+      abort.abort();
+      await slept;
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(made).toHaveLength(1);
+      expect(cleared).toEqual(made);
+      // Already aborted: no timer at all.
+      await abortableSleep(60_000, abort.signal);
+      expect(made).toHaveLength(1);
+    } finally {
+      globalThis.setTimeout = real.set;
+      globalThis.clearTimeout = real.clear;
+    }
+  });
+
+  test("a stop after the poll loop has seen idle throws a retryable error and sends nothing", async () => {
+    const sent: string[] = [];
+    let agy!: Agy;
+    agy = new Agy(["agy"], () => {}, {}, async (_b, args) => { sent.push(args[args.length - 1]!); return { status: 0, stderr: "" }; },
+      undefined, { runState: async () => { agy.stop(); return "RUN_STATE_IDLE"; }, warn: () => {}, sleep: async () => {} });
+    agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
+    const err = await agy.deliver("m1", "1").then(() => "delivered", (e) => e);
+    expect(err).toBeInstanceOf(AgyError);
+    expect(agyTransientDelivery(err)).toBe(true);
+    expect(String((err as Error).message)).toContain("stopping");
+    expect(sent).toEqual([]);
   });
 });
