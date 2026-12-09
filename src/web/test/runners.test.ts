@@ -67,7 +67,8 @@ async function fakeRunner(name: string, token: string, delay = 0) {
           { name: "#plain@test", key: "plain", enabled: true, state: "idle" },
         ], started_at: new Date(Date.now() - 7200_000).toISOString(), agent_dir: "/var/lib/agent-bus/agent.d", runner_dir: "/var/lib/agent-bus/runner/runner" }) + (verb === "remove" ? "\nkept work data, tokens and bus records" : "")
       : `unknown command ${e.body}; use status or reload`;
-    await api("/send", { to: e.from, topic: e.topic, tag: e.tag, body: answer, re: e.id }, token);
+    // A late answer may come after the fixture is torn down: it goes nowhere.
+    try { await api("/send", { to: e.from, topic: e.topic, tag: e.tag, body: answer, re: e.id }, token); } catch { if (serving) throw new Error("the fake runner could not answer"); }
   }
 }
 
