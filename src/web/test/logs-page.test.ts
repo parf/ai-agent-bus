@@ -84,6 +84,8 @@ test("LOGW1 the Logs page lists the main #eventlog newest first, as the visitor,
   calls.length = 0;
   const html = await page();
   expect(html).toContain('href="/logs" class="side-link " aria-current="page"');
+  // The top bar names the visitor from the frame's own status read.
+  expect(html).toMatch(/<a class="account-link" href="\/account">[^]*?<code>owner@fixture<\/code><\/a>/);
   expect(shown(html)).toEqual(["ci:3", "ci:2", "ci:1", "deploys:3", "deploys:2", "deploys:1"]);
   expect(html).toContain("&lt;b&gt;notice 3&lt;/b&gt;"); expect(html).not.toContain("<b>notice");
   expect(html).toMatch(/data-label="Repeats" class="num">4</);
