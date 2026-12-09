@@ -6,6 +6,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { startTime } from "./face-mark.ts";
 
+// Scratch lives in the repository's untracked tmp/, which a fresh checkout
+// lacks: make it once, before any test, not in whichever test runs first.
+mkdirSync(resolve(import.meta.dir, "../../tmp"), { recursive: true });
+
 // The face's tools against a fake daemon: what it asks the daemon is the
 // claim, so every check reads the request the daemon saw, not the face's word.
 type Handler = (req: Request, url: URL) => Response | Promise<Response>;
