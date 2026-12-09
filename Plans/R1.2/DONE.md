@@ -18,3 +18,7 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
     - two calls in flight whose answers arrive in reverse order each get their own
     - a timeout names the topic and tag, and a later `ab_consume` with them returns the answer
     - a wait over `5m` or not a duration is refused before anything is sent
+
+## Nobody is reading
+
+- ✅ [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them) landed 2026-12-09 (`23d3759a4`), read by W2A and W1C. Sends report the final inbox’s reader count, and CLI and MCP calls end their wait after a sustained gap while the request remains queued.
