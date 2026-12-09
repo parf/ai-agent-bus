@@ -1624,7 +1624,8 @@ has "an agent the runner created is its person's" \
 # what it created; its running identity comes from its status answer.
 # Asked afresh, not through tok: an earlier #hello@srv1 in this run left its
 # own credential in tok's cache.
-has "it keeps the token the creating register answered" "$(cat "$RH/runner/tokens/%23hello@srv1" 2>/dev/null)" \
+# Kept under the bare name: the daemon holds #hello and #hello@srv1 as one record.
+has "it keeps the token the creating register answered" "$(cat "$RH/runner/tokens/%23hello" 2>/dev/null)" \
   "^$(AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN AGENT_BUS_NAME=$OWNER "$D/agent-bus" token '#hello@srv1')\$"
 has "and answers as its own agent" "$st" '\\"runner\\":\\"#runner/launcher@srv1\\"'
 has "an existing agent it was never handed is refused by name" "$st" '\\"name\\":\\"#held@srv1\\",\\"enabled\\":true,\\"state\\":\\"refused\\",\\"reason\\":\\"#held@srv1 exists and its token is not kept here'
@@ -1766,7 +1767,7 @@ has "an agent transferred away is dropped at the next reload" "$(ab launcher@srv
 # not served on; handed over again, it is.
 for _ in 1 2; do curl -s --unix-socket "$D/bus.sock" -H "X-Agent-Bus-Token: $TOKEN" -d '{"name":"#hello@srv1","rotate":true}' http://unix/token >/dev/null; done
 has "a served agent whose kept token is dead is refused at the next reload" "$(ab launcher@srv1 call '#runner/launcher@srv1' --wait 15s reload)" '\\"name\\":\\"#hello@srv1\\",\\"enabled\\":true,\\"state\\":\\"refused\\",\\"reason\\":\\"the token kept for #hello@srv1 is not its any more'
-AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN AGENT_BUS_NAME=$OWNER "$D/agent-bus" token '#hello@srv1' >"$RH/runner/tokens/%23hello@srv1"
+AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN AGENT_BUS_NAME=$OWNER "$D/agent-bus" token '#hello@srv1' >"$RH/runner/tokens/%23hello"
 ab launcher@srv1 call '#runner/launcher@srv1' --wait 15s reload >/dev/null
 has "and served again once handed over" "$(ab greeter@srv1 call '#hello@srv1' --wait 15s back)" '"body":"hello, back"'
 # Restarted, the runner serves what it created with the tokens it kept.
