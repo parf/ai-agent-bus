@@ -36,3 +36,5 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 - ✅ [RW10 Runner agent search and filters](runner-web.md#useful-additions) landed 2026-12-09 (`552fc7fe`), read by W1C. The filters and counts use the visitor’s visible agent records, and the match count covers every page.
 
 - ✅ [RW11 Runner status observations](runner-web.md#useful-additions) landed 2026-12-09 (`1488e928`), read by W1C. The runner page shows observed process capacity, queued work, nonzero exits and the last successful refresh. Agent observations and totals use the visitor’s visible records.
+
+- ✅ [RW12 Runner sandbox and limits](runner-web.md#useful-additions) landed 2026-12-09 (`6aa711f0`), read by W1B. The runner page shows a sandboxed agent's memory and process limits as text, its disk limit apart as soft (checked at start and after each run), and a warning when the sandbox is off.

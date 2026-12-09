@@ -167,7 +167,7 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
 
 - ✅ RW11 Show observed running processes, capacity, queued work, failures and successful status refresh for visible agents. [Landed](DONE.md#runner-web-additions).
 
-- ⏳ RW12 Show effective sandbox/resource limits and warnings when protection is
+- ✅ RW12 Show effective sandbox/resource limits and warnings when protection is
   - Details: disabled, without implying settings the running version does not enforce.
 
 - ⏳ RW13 Explain configuration precedence and whether changes need reload or a
