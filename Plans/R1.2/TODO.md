@@ -59,11 +59,9 @@ Owner, 2026-10-30; plan in [Windows CLI client](windows-cli.md#steps-and-estimat
 
 ## MCP agents
 
-Owner request, 2026-10-17; proposed, [Q178](QUESTIONS.md#mcp-agents).
-
 | ID | Deliverable | Depends on | Acceptance and mutation |
 |---|---|---|---|
-| ☐ K.46 | An agent answers the body `--mcp` with an MCP `tools/list` result, and is tagged `mcp`; `agent-bus call <to> --mcp` sends it ([MCP agents](mcp-agents.md#mcp-agents)). `#slack` answers it, limited to what the caller may do | Q178; [K.42](../done/R0.8-MVP/TODO.md#agent-self-description) | a valid answer adds the tag, an invalid or missing one does not; `GET /ls?tag=mcp` lists the agent; Slack's tools validate against the MCP schema. A tag added without a valid answer, or Slack's admin tools shown to a plain caller, fails the check |
+| ☐ K.46 | The [MCP ask](mcp-agents.md#mcp-agents) lists the tools the caller may use. Slack applies that same authority to direct calls. The runner maintains the `mcp` tag at start and reload. | [Q178](resolved.md#Q178) settled; [K.42](../done/R0.8-MVP/TODO.md#agent-self-description) delivered | A valid, nonempty list adds the tag and `GET /ls?tag=mcp` finds it. Invalid or empty answers remove it. A plain Slack caller can neither list nor call maintainer methods. Mutants accept an invalid list, keep a stale tag, or bypass either Slack permission check. |
 
 ## Storage acceptance
 

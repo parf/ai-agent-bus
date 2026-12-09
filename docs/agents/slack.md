@@ -38,6 +38,8 @@ Use the complete name of your [enabled instance](#installing-it) in the commands
 agent-bus help '#slack@node.example'
 ```
 
+- List the MCP tools you may call with `agent-bus call '#slack@node.example' --mcp`. Slack applies the same permissions when you call a method.
+
 ## Use examples
 
 | I want to… | Command |

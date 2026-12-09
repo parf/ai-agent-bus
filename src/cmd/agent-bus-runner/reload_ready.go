@@ -69,8 +69,9 @@ func (r *runner) waitForReaders(ctx context.Context, pending map[string]bool) {
 				continue
 			}
 			var as *client
-			// Never count the old reader while its process is still retiring.
-			if s != nil && r.retiring[s.in.Key] == nil && s.kept != nil {
+			// Neither the retiring process nor the runner’s fallback
+			// asks-only reader proves that the kept agent has attached.
+			if s != nil && r.retiring[s.in.Key] == nil && s.kept != nil && r.askers[name] == nil {
 				if count, _ := s.kept.snapshot(); count > 0 {
 					as = s.bus
 				}

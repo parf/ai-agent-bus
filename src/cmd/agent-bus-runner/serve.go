@@ -50,6 +50,7 @@ type served struct {
 	settingsMu sync.RWMutex
 
 	readDone chan struct{} // reader has stopped consuming before a mode replacement
+	mcpProbe *mcpProbe     // only the current reload may publish its result, under r.mu
 
 	in        installed
 	name      string
@@ -457,6 +458,9 @@ func (r *runner) serve(ctx context.Context) {
 		}
 	}
 	r.syncAskers(ctx)
+	for _, s := range r.served {
+		r.refreshMCP(ctx, s)
+	}
 }
 
 // notReadyWhy names, in plain words, why a served agent did not come through this reload's
@@ -485,6 +489,9 @@ func (r *runner) notReadyWhy(s *served, conflicts map[string]string) string {
 // cause, in plain words, written to the agent's log: the runner never stops one
 // only because somebody asked.
 func (r *runner) stop(name string, s *served, why string) {
+	if s.mcpProbe != nil {
+		s.mcpProbe.cancel()
+	}
 	s.cancel()
 	if s.readDone != nil {
 		<-s.readDone
@@ -700,7 +707,7 @@ func (r *runner) claim(in installed, name string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	tags, err := protocol.NormalizeTags(append(append(append([]string(nil), in.Agent.Tags...), in.Host.Tags...), "runner"))
+	tags, err := managedTags(in)
 	if err != nil {
 		return "", err
 	}
@@ -1317,7 +1324,11 @@ func (r *runner) receipt(ctx context.Context, as *client, e protocol.Envelope, k
 
 func (r *runner) answerAs(as *client, e protocol.Envelope, body string) {
 	back, topic, tag := route(e)
-	if err := as.post("/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: body}, nil); err != nil {
+	answer := protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: body}
+	if e.Ask == protocol.AskMCP && e.From == e.To {
+		answer.Re = e.ID
+	}
+	if err := as.post("/send", answer, nil); err != nil {
 		fmt.Fprintf(r.say, "%s: could not answer %s: %v\n", r.name, e.ID, err)
 	}
 }

@@ -4,19 +4,28 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/parf/ai-agent-bus/internal/core"
-	"github.com/parf/ai-agent-bus/internal/protocol"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/core"
+	"github.com/parf/ai-agent-bus/internal/protocol"
 )
+
+const mcpTag = "mcp"
+
+func managedTags(in installed) ([]string, error) {
+	tags, err := protocol.NormalizeTags(append(append(append([]string(nil), in.Agent.Tags...), in.Host.Tags...), "runner"))
+	return slices.DeleteFunc(tags, func(tag string) bool { return tag == mcpTag }), err
+}
 
 // Existing agents are refreshed with their own retained credential. An atomic
 // set-add preserves operator tags and never uses registration to take a name.
 func refreshManagedTags(as *client, in installed, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	tags, err := protocol.NormalizeTags(append(append(append([]string(nil), in.Agent.Tags...), in.Host.Tags...), "runner"))
+	tags, err := managedTags(in)
 	if err != nil {
 		return err
 	}

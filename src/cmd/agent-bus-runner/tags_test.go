@@ -41,7 +41,7 @@ func TestManagedTagsCoverCreationAndKeptTokenRefresh(t *testing.T) {
 	}))
 	defer srv.Close()
 	r := &runner{host: t.TempDir(), say: io.Discard, person: "launcher", bus: &client{http: srv.Client(), base: srv.URL, token: "launcher"}}
-	in := installed{Agent: agentFile{Tags: []string{"Author-Notes"}}, Host: hostEntry{Tags: []string{"Host-Notes"}}}
+	in := installed{Agent: agentFile{Tags: []string{"Author-Notes", "MCP"}}, Host: hostEntry{Tags: []string{"Host-Notes"}}}
 	if _, err := r.claim(in, "#tagged@h"); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestManagedTagsCoverCreationAndKeptTokenRefresh(t *testing.T) {
 	if !slices.Equal(created.Tags, want) {
 		t.Fatalf("creation %v", created.Tags)
 	}
-	in.Host.Tags = []string{"New-Host-Notes"}
+	in.Host.Tags = []string{"New-Host-Notes", "mCp"}
 	if _, err := r.claim(in, "#tagged@h"); err != nil {
 		t.Fatal(err)
 	}

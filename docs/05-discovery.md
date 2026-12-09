@@ -88,6 +88,7 @@ Record [tags](03-records.md#tags) narrow the CLI listing, and the readers rule s
 
 - `ls --tag t` keeps the records carrying that tag, and still only the agents being read now: a bus record does not mean it is running. Add `--all`, or `--kind`, to see the rest.
 - `ls --tag a,b`, or `ls --tag a --tag b`, keeps the records carrying both.
+- Use `ls --tag mcp` to find agents that offer MCP tools. At startup and reload, the runner asks as each agent it serves that declares native help and keeps the tag only for a valid, nonempty tool list. Ask an agent with `agent-bus call <name> --mcp` to see the tools available to you.
 - Empty tag values and list segments are refused. See the [tag filter grammar](03-records.md#tags).
 - [Calling many agents](user/cli.md#calling-many-agents-at-once) uses the same caller-visible filter to select agents for one question.
 
