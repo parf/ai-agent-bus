@@ -1111,6 +1111,7 @@
           "agents.db.test_db.MySQL",
           "agents.db.test_fixtures.StartUp",
           "agents.db.test_fixtures.Leaks",
+          "agents.db.test_fixtures.DataDir",
           "agents.db.test_fixtures.Identity",
           "agents.db.test_fixtures.SignalExit",
           "agents.db.test_fixtures.Wire",

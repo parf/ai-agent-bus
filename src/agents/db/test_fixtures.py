@@ -300,6 +300,52 @@ class Leaks(Patched):
         self.assertEqual([p.exists() for p in made], [False, False, True])
 
 
+class DataDir(unittest.TestCase):
+    """The MariaDB datadir lives on tmpfs when there is room (a disk's fsync once made --fast time out), else in tmp/."""
+
+    def setUp(self):
+        self.real = fixtures.fstype, fixtures.free
+        self.addCleanup(lambda: setattr(fixtures, 'fstype', self.real[0]) or setattr(fixtures, 'free', self.real[1]))
+        self.run_dir = Path(fixtures.SCRATCH) / f'datadir-test-{os.getpid()}'
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.run_dir, ignore_errors=True))
+        self.env = {'XDG_RUNTIME_DIR': str(self.run_dir)}
+
+    def test_a_tmpfs_runtime_dir_with_room_holds_it(self):
+        fixtures.fstype, fixtures.free = (lambda p: 'tmpfs'), (lambda p: 8 << 30)
+        self.assertEqual(fixtures.data_base(self.env), (self.run_dir / 'agent-bus-db', 'tmpfs'))
+
+    def test_a_short_tmpfs_falls_back_to_tmp_and_says_so(self):
+        fixtures.fstype, fixtures.free = (lambda p: 'tmpfs'), (lambda p: 64 << 20)
+        base, why = fixtures.data_base(self.env)
+        self.assertEqual(base, fixtures.SCRATCH)
+        self.assertIn('64 MB free, under 512 MB', why)
+
+    def test_a_disk_runtime_dir_or_none_falls_back_to_tmp(self):
+        fixtures.fstype, fixtures.free = (lambda p: 'xfs'), (lambda p: 8 << 30)
+        self.assertEqual(fixtures.data_base(self.env), (fixtures.SCRATCH, f'tmp/: {self.run_dir} is xfs, not tmpfs'))
+        self.assertEqual(fixtures.data_base({}), (fixtures.SCRATCH, 'tmp/: no XDG_RUNTIME_DIR'))
+
+    def test_this_host_puts_it_on_tmpfs(self):
+        # The gate host's runtime dir is a tmpfs with gigabytes free: the fast run must not touch the disk.
+        if fixtures.runtime_base() is None:
+            self.skipTest('no XDG_RUNTIME_DIR')
+        self.assertEqual(fixtures.data_base()[1], 'tmpfs')
+
+    def test_a_dead_runs_datadir_on_tmpfs_is_swept(self):
+        base = self.run_dir / 'agent-bus-db'
+        made = [base / 'ab-db-maria-999999999-5-a', base / f'ab-db-maria-{fixtures.RUN}-b']
+        for path in made:
+            path.mkdir(parents=True)
+        saved = os.environ.get('XDG_RUNTIME_DIR')
+        os.environ['XDG_RUNTIME_DIR'] = str(self.run_dir)
+        try:
+            fixtures.sweep()
+        finally:
+            os.environ.pop('XDG_RUNTIME_DIR') if saved is None else os.environ.__setitem__('XDG_RUNTIME_DIR', saved)
+        self.assertEqual([p.exists() for p in made], [False, True])
+
+
 class Lock(Patched):
     """No container starts unless someone holds the smoke-gate lock (J32): a stub agent-bus answers holders."""
     HELD = 'smoke-gate@parf.us slow #ab-gate 14m left'

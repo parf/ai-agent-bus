@@ -72,21 +72,52 @@ def dead(run):
 
 
 SCRATCH = Path(__file__).resolve().parents[3] / 'tmp'   # never /tmp
+DATA_ROOM = 512 << 20   # free space a MariaDB datadir wants: its redo log alone is about 100 MB
+
+
+def runtime_base(env=None):
+    """This run's tmpfs home for database files, $XDG_RUNTIME_DIR/agent-bus-db, or None without one."""
+    run = (os.environ if env is None else env).get('XDG_RUNTIME_DIR', '')
+    return Path(run) / 'agent-bus-db' if run and os.path.isdir(run) else None
+
+
+def fstype(path):
+    return subprocess.run(['stat', '-f', '-c', '%T', str(path)], capture_output=True, text=True).stdout.strip()
+
+
+def free(path):
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize
+
+
+def data_base(env=None):
+    """(where a datadir goes, why): tmpfs when there is room, so a test never waits on a disk's fsync; else tmp/."""
+    base = runtime_base(env)
+    if base is None:
+        return SCRATCH, 'tmp/: no XDG_RUNTIME_DIR'
+    kind = fstype(base.parent)
+    if kind != 'tmpfs':
+        return SCRATCH, f'tmp/: {base.parent} is {kind or "of an unknown type"}, not tmpfs'
+    room = free(base.parent)
+    if room < DATA_ROOM:
+        return SCRATCH, f'tmp/: {base.parent} has {room >> 20} MB free, under {DATA_ROOM >> 20} MB'
+    return base, 'tmpfs'
 
 
 def sweep():
     """Remove the private dirs of runs that are over: a SIGKILL leaves them, and so does a watcher killed with it."""
-    for path in SCRATCH.glob('ab-db-*-*-*-*'):
+    bases = [SCRATCH] + [b for b in [runtime_base()] if b is not None]
+    for path in (p for base in bases for p in base.glob('ab-db-*-*-*-*')):
         parts = path.name.split('-')   # ab-db-<kind>-<pid>-<start>-<random>
         if len(parts) >= 6 and parts[2] in ('fixture', 'maria') and dead(f'{parts[3]}-{parts[4]}'):
             shutil.rmtree(path, ignore_errors=True)
 
 
-def scratch(kind):
-    """A fresh private dir of this run under the repository's tmp/, removed with the run however it ends."""
-    SCRATCH.mkdir(exist_ok=True)
+def scratch(kind, base=SCRATCH):
+    """A fresh private dir of this run under the repository's tmp/ (or BASE), removed with the run however it ends."""
+    Path(base).mkdir(parents=True, exist_ok=True)
     sweep()
-    path = tempfile.mkdtemp(prefix=f'ab-db-{kind}-{RUN}-', dir=SCRATCH)
+    path = tempfile.mkdtemp(prefix=f'ab-db-{kind}-{RUN}-', dir=base)
     watch(f'^podman .* run .*--name ab-db-fixture-{RUN}-', 'rm', '-rf', path)   # a start in flight writes its log here
     return path
 
@@ -136,8 +167,10 @@ def wait(probe, what, seconds=60):
 
 def mariadb():
     """Config for a fresh MariaDB on a unix socket, with accounts app (all), ro, rw and adm."""
-    root = scratch('maria')
+    base, why = data_base()
+    root = scratch('maria', base)
     data, sock = os.path.join(root, 'data'), os.path.join(root, 'sock')
+    print(f'MariaDB datadir: {data} ({why})', file=sys.stderr, flush=True)
     subprocess.run(['mariadb-install-db', '--no-defaults', f'--datadir={data}', '--auth-root-authentication-method=normal',
                     '--skip-test-db'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     server = subprocess.Popen(['mariadbd', '--no-defaults', f'--datadir={data}', f'--socket={sock}', '--skip-networking',
