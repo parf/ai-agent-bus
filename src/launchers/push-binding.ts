@@ -28,11 +28,40 @@ export type PushBinding = {
   inbox?: boolean;
 };
 
-/** One line per message a push consumed and still holds undelivered: what the session is told when it quits with
- *  them, since the bus has already handed them over and nothing will deliver them again (T-114). Never the body. */
+// No C0/C1 control or bidi override from a sender's name or topic reaches the terminal (as cleanLabel strips them).
+const plain = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+
+/** One line per message a push consumed and may not have delivered: each one kept after a failed delivery, and the
+ *  one in hand when the push stopped (a slow send cut off by the quit, or one the runtime accepted just before).
+ *  The bus has already handed them over and nothing will deliver them again, so the session is told (T-114).
+ *  Never the body. */
 export function unsentNotices(held: Held): string[] {
-  return [...(held.kept?.values() ?? [])].map(({ message: e }) =>
-    `message ${e.message_id} from ${e.from}${e.topic ? ` (topic ${e.topic})` : ""} was consumed but not delivered before this session quit; ask ${e.from} to send it again`);
+  const all = [...(held.kept?.values() ?? [])].map(k => k.message);
+  if (held.inHand && !all.some(e => e.message_id === held.inHand!.message_id)) all.push(held.inHand);
+  return all.map(e => {
+    const from = plain(e.from), topic = e.topic ? plain(e.topic) : "";
+    return `message ${plain(e.message_id)} from ${from}${topic ? ` (topic ${topic})` : ""} was consumed and may not have been delivered before this session quit; ask ${from} to send it again if it was`;
+  });
+}
+
+/** How a launcher quits, in this order: stop the pushes and adapters; give a stopping push up to `settleMs` to
+ *  finish the delivery in hand, so one that completes is not reported; tear down the children and files; restore
+ *  the terminal; then tell what may not have been delivered, where the person sees it once the runtime is gone. */
+export async function quitInOrder(q: {
+  stop: () => void;
+  pushDone: () => Promise<unknown> | undefined;
+  settleMs: number;
+  teardown: () => Promise<void>;
+  restore: () => void;
+  notices: () => string[];
+  warn: (s: string) => void;
+}): Promise<void> {
+  q.stop();
+  const done = q.pushDone();
+  if (done) await Promise.race([done.catch(() => {}), Bun.sleep(q.settleMs)]);
+  await q.teardown();
+  q.restore();
+  for (const line of q.notices()) q.warn(line);
 }
 
 export function pushBinders(b: PushBinding) {

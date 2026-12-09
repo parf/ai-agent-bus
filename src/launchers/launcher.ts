@@ -25,7 +25,7 @@ import {
   stripOuterAntigravityEnv,
 } from "./agy-plugin.ts";
 import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS, type Push } from "../mcp/push.ts";
-import { pushBinders, unsentNotices } from "./push-binding.ts";
+import { pushBinders, quitInOrder, unsentNotices } from "./push-binding.ts";
 import type { Held } from "../mcp/push.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
@@ -161,22 +161,28 @@ const PUSH_SETTLE_MS = 2000;
 let stopping = false;
 let cleanupPromise: Promise<void> | undefined;
 function cleanup(): Promise<void> {
-  return cleanupPromise ??= (async () => {
-  stopping = true;
-  clearInterval(poll);
-  control?.stop();
-  askBridge?.stop.abort();
-  push?.stop();
-  codex?.stop();
-  opencode?.stop();
-  agy?.stop();
-  if (push) await Promise.race([push.done.catch(() => {}), Bun.sleep(PUSH_SETTLE_MS)]);
-  for (const child of children.splice(0).reverse()) await stop(child);
-  bindings?.close();
-  if (runDir) rmSync(runDir, { recursive: true, force: true });
-  terminal?.restore();
-  for (const line of held ? unsentNotices(held) : []) warn(line);
-  })();
+  return cleanupPromise ??= quitInOrder({
+    stop: () => {
+      stopping = true;
+      clearInterval(poll);
+      control?.stop();
+      askBridge?.stop.abort();
+      push?.stop();
+      codex?.stop();
+      opencode?.stop();
+      agy?.stop();
+    },
+    pushDone: () => push?.done,
+    settleMs: PUSH_SETTLE_MS,
+    teardown: async () => {
+      for (const child of children.splice(0).reverse()) await stop(child);
+      bindings?.close();
+      if (runDir) rmSync(runDir, { recursive: true, force: true });
+    },
+    restore: () => terminal?.restore(),
+    notices: () => held ? unsentNotices(held) : [],
+    warn,
+  });
 }
 process.on("SIGHUP", () => { void cleanup().then(() => process.exit(129)); });
 process.on("SIGTERM", () => { void cleanup().then(() => process.exit(143)); });

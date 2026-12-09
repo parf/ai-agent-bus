@@ -411,7 +411,7 @@ The launcher reports recovery or the action needed to reconnect:
 
 - This adds no replay or exactly-once guarantee: [consumption](04-messaging.md#one-reader-per-inbox) and [queue checkpoints](04-messaging.md#durability) retain their loss boundaries.
 - A message consumed at the moment of a failure may be lost, and after a crash one consumed since the last flush may arrive again under its own `message_id`.
-- `ab-codex`, `ab-opencode` and `ab-agy` hold a consumed message they could not deliver yet only in memory. When the session quits with one, the launcher prints its id, sender and topic, never its body, so the sender can be asked to resend it.
+- `ab-codex`, `ab-opencode` and `ab-agy` hold a consumed message only in memory until it is delivered. When the session quits with one kept after a failed delivery, or one still being handed over after a 2 s grace, the launcher prints its id, sender and topic, never its body, as "may not have been delivered", so the sender can be asked to resend it.
 
 ### Read-only review
 

@@ -226,7 +226,7 @@ export class Agy {
     const polls = o.pollMs ?? AGY_BOOTSTRAP_POLL_MS;
     const signal = this.#abort.signal;
     const deadline = now() + holdMs;
-    let odd = false;
+    let odd = false, last: string | undefined;
     for (let i = 0; ; i++) {
       if (signal.aborted) throw new AgyError(0, "agy: the session is stopping", true);
       let run: string | undefined;
@@ -236,6 +236,7 @@ export class Agy {
         warn(`agy: cannot read whether the first turn is still running (${err instanceof Error ? err.message : err}); delivering bus messages now`);
         break;
       }
+      last = run;
       if (run === IDLE) break;
       if (!BUSY.has(run ?? "") && !odd) {
         odd = true;
@@ -243,7 +244,8 @@ export class Agy {
       }
       const left = deadline - now();
       if (left <= 0) {
-        warn(`agy: the first turn is still running after ${Math.round(holdMs / 1000)}s; delivering bus messages now, and the session may have no bus tools until its next turn`);
+        const where = BUSY.has(last ?? "") ? "is still running" : "has not reported idle";
+        warn(`agy: the first turn ${where} after ${Math.round(holdMs / 1000)}s; delivering bus messages now, and the session may have no bus tools until its next turn`);
         break;
       }
       await sleep(Math.min(polls[Math.min(i, polls.length - 1)]!, left), signal);

@@ -20,7 +20,7 @@ import {
   AGY_SHARED_LOGIN_WARNING,
 } from "./agy-plugin.ts";
 import { serveControl } from "./control.ts";
-import { pushBinders, unsentNotices } from "./push-binding.ts";
+import { pushBinders, quitInOrder, unsentNotices } from "./push-binding.ts";
 import { accountOf, terminalTitle } from "./terminal.ts";
 import { runtimeTags } from "../mcp/bus.ts";
 
@@ -679,7 +679,8 @@ describe("agy hold: an unknown run state counts as busy (T-114 FUTURE)", () => {
     expect(r.sleeps.reduce((a, b) => a + b, 0)).toBe(AGY_BOOTSTRAP_HOLD_MS);
     expect(r.warnings).toHaveLength(2);
     expect(r.warnings[0]).toContain("unknown run state RUN_STATE_SOMETHING_NEW");
-    expect(r.warnings[1]).toContain("still running after 60s");
+    expect(r.warnings[1]).toContain("has not reported idle after 60s");
+    expect(r.warnings[1]).not.toContain("still running");
   });
 });
 
@@ -721,37 +722,89 @@ describe("agy hold: stopping (T-114 FUTURE)", () => {
   });
 });
 
-describe("a quit during the bootstrap hold (T-114 FUTURE)", () => {
-  test("the held message is kept, not sent, and the exit notice names it without its body", async () => {
-    const sent: string[] = [];
-    const agy = new Agy(["agy"], () => {}, {}, async (_b, args) => { sent.push(args[args.length - 1]!); return { status: 0, stderr: "" }; },
-      undefined, { runState: async () => "RUN_STATE_RUNNING", warn: () => {} });
-    let consumed = 0;
-    let currentPush: { stop(): void; done: Promise<void> } | undefined;
-    const fakeBus = {
-      name: "#agy/test@node",
-      async consume() {
-        if (consumed++ === 0) return { message_id: "m-7", from: "#alice@node", to: "#agy/test@node", topic: "T-9", at: "2026-12-09T00:00:00Z", body: "secret body" };
-        await Bun.sleep(10_000);
-        return null;
-      },
-    } as any;
-    const { bindAgy, held } = pushBinders({
-      runtime: "agy", session: { id: VALID_ID },
-      bindings: { lock: () => true, save: () => {} },
-      bus: () => fakeBus, env: () => ({}), name: () => "#agy/test@node", base: () => "#agy/test@node",
-      log: () => {}, warn: () => {}, agy, setPush: (p) => { currentPush = p; },
+// A push bound to an agy adapter whose send takes `sendMs`, with one message waiting: what a launcher holds at quit.
+function quitRig(sendMs: number, runState = "RUN_STATE_IDLE", message: Record<string, string> = {}) {
+  const sent: string[] = [];
+  const agy = new Agy(["agy"], () => {}, {}, async (_b, args) => {
+    await Bun.sleep(sendMs);
+    sent.push(args[args.length - 1]!);
+    return { status: 0, stderr: "" };
+  }, undefined, { runState: async () => runState, warn: () => {} });
+  let consumed = 0;
+  let push: { stop(): void; done: Promise<void> } | undefined;
+  const bus = {
+    name: "#agy/test@node",
+    async consume() {
+      if (consumed++ === 0) return { message_id: "m-7", from: "#alice@node", to: "#agy/test@node", topic: "T-9", at: "2026-12-09T00:00:00Z", body: "secret body", ...message };
+      await Bun.sleep(10_000);
+      return null;
+    },
+  } as any;
+  const { bindAgy, held } = pushBinders({
+    runtime: "agy", session: { id: VALID_ID }, bindings: { lock: () => true, save: () => {} },
+    bus: () => bus, env: () => ({}), name: () => "#agy/test@node", base: () => "#agy/test@node",
+    log: () => {}, warn: () => {}, agy, setPush: (p) => { push = p; },
+  });
+  bindAgy({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "tok" });
+  const warned: string[] = [];
+  const quit = (settleMs: number) => quitInOrder({
+    stop: () => { push!.stop(); agy.stop(); }, pushDone: () => push!.done, settleMs,
+    teardown: async () => {}, restore: () => {}, notices: () => unsentNotices(held), warn: (l) => warned.push(l),
+  });
+  return { sent, held, warned, quit };
+}
+
+const NOTICE_M7 = "message m-7 from #alice@node (topic T-9) was consumed and may not have been delivered before this session quit; ask #alice@node to send it again if it was";
+
+describe("a quit with a message not yet delivered (T-114 FUTURE)", () => {
+  test("held in the bootstrap hold: kept, not sent, and named on exit without its body", async () => {
+    const r = quitRig(0, "RUN_STATE_RUNNING");
+    await Bun.sleep(50);   // in hand, waiting on the first turn
+    await r.quit(2000);
+    expect(r.sent).toEqual([]);
+    expect(r.warned).toEqual([NOTICE_M7]);
+    expect(r.warned.join()).not.toContain("secret body");
+  });
+
+  test("in the middle of a slow send past the settle: named, as it may or may not have gone in", async () => {
+    const r = quitRig(5000);
+    await Bun.sleep(50);   // send-message is running
+    expect(r.held.inHand?.message_id).toBe("m-7");
+    await r.quit(100);
+    expect(r.warned).toEqual([NOTICE_M7]);
+  });
+
+  test("a send that finishes within the settle is delivered and not reported", async () => {
+    const r = quitRig(150);
+    await Bun.sleep(50);
+    await r.quit(2000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.warned).toEqual([]);
+    expect(r.held.inHand).toBeUndefined();
+  });
+
+  test("a sender's name and topic reach the terminal without control characters", async () => {
+    const r = quitRig(0, "RUN_STATE_RUNNING", { from: "#al\x1bice@node", topic: "\x1b]0;x\x07T-9‮" });
+    await Bun.sleep(50);
+    await r.quit(2000);
+    expect(r.warned).toHaveLength(1);
+    expect(r.warned[0]).toContain("from #alice@node (topic ]0;xT-9)");
+    expect(r.warned[0]).not.toMatch(/[\x00-\x1f\x7f-\x9f‮]/);
+  });
+
+  test("the launcher quits in order: stop, settle, teardown, restore, then the notices", async () => {
+    const steps: string[] = [];
+    let finish!: () => void;
+    const done = new Promise<void>((r) => { finish = r; });
+    const quitting = quitInOrder({
+      stop: () => { steps.push("stop"); setTimeout(() => { steps.push("push done"); finish(); }, 30); },
+      pushDone: () => done, settleMs: 2000,
+      teardown: async () => { steps.push("teardown"); },
+      restore: () => steps.push("restore"),
+      notices: () => { steps.push("notices"); return ["n1"]; },
+      warn: (l) => steps.push(`warn ${l}`),
     });
-    bindAgy({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "tok" });
-    await Bun.sleep(50);   // the message is in hand, waiting on the first turn
-    expect(unsentNotices(held)).toEqual([]);
-    // The launcher's cleanup: stop the push and the adapter, then let the push finish the delivery in hand.
-    currentPush!.stop();
-    agy.stop();
-    await currentPush!.done;
-    expect(sent).toEqual([]);
-    const notices = unsentNotices(held);
-    expect(notices).toEqual(["message m-7 from #alice@node (topic T-9) was consumed but not delivered before this session quit; ask #alice@node to send it again"]);
-    expect(notices.join()).not.toContain("secret body");
+    await quitting;
+    expect(steps).toEqual(["stop", "push done", "teardown", "restore", "notices", "warn n1"]);
   });
 });

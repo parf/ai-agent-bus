@@ -51,6 +51,9 @@ export type Held = {
   transient?: (err: unknown) => boolean;
   /** One line to the session when a message is dropped, with its id, sender and error, never its body. */
   notice?: (s: string) => void;
+  /** The message a push is handing to the session right now: consumed, in no inbox and not yet in `kept`. A quit
+   *  in the middle of a slow delivery has only this to name it by (T-114). */
+  inHand?: Envelope;
 };
 /** Attempts before a message that keeps failing for a transient reason is dropped (J60b). */
 export const DELIVERY_TRIES = 3;
@@ -76,6 +79,14 @@ export function startPush(bus: Bus, deliver: Deliver, log: (s: string) => void, 
   const slots = () => (held.kept ??= new Map());
   const release = (e: Envelope) => { if (slots().get(bus.name)?.message.message_id === e.message_id) slots().delete(bus.name); };
   const hand = async (e: Envelope): Promise<"delivered" | "dropped" | "kept"> => {
+    held.inHand = e;
+    try {
+      return await handOver(e);
+    } finally {
+      if (held.inHand === e) held.inHand = undefined;
+    }
+  };
+  const handOver = async (e: Envelope): Promise<"delivered" | "dropped" | "kept"> => {
     // The answer to a session ask is a send on the bus: if its reply is lost it may have gone, so it is never
     // replayed, and an ask held from before is let go with it. Only the delivery into the session is held and
     // tried again.
