@@ -6,13 +6,13 @@ import { TagBadges } from "../ui/tags.tsx";
 // runner and nothing more: every observation is the runner's answer, every
 // action a call the runner's ACL decides — its controls and the host's files
 // (docs/runner/operations.md#controlling-one-agent) — and no record is edited here.
-import { h, Fragment } from "../jsx.ts";
+import { h, Fragment, type Child } from "../jsx.ts";
 import { Ctx, LocalProblem, NotFound, Refusal, Unreachable, type CallResult, type Rec } from "../ctx.ts";
 import { DANGER_FIELD, verbCall } from "../capabilities.ts";
 import { respond } from "../ui/frame.tsx";
 import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, KindIcon, DocumentationLink, Pager, recordHref } from "../ui/kit.tsx";
 import { redirect } from "../http.ts";
-import { number, relative } from "../format.ts";
+import { number, relative, stamp } from "../format.ts";
 import { PAGE_SIZE } from "../pagination.ts";
 import { recordTags } from "../tags.ts";
 
@@ -62,6 +62,18 @@ function protection(a: AgentRow) {
   return parts.length ? <span title={parts.map(p => `• ${p}`).join("\n")} data-limits><Pill tone="ok">sandbox</Pill></span> : <Pill tone="ok">sandbox</Pill>;
 }
 
+/** Display only the process counts that the runner actually supplied. */
+function observedProcesses(a: AgentRow): AgentRow["processes"] {
+  const p = a.processes;
+  return p && Number.isSafeInteger(p.running) && p.running >= 0 && Number.isSafeInteger(p.max) && p.max >= 0 ? p : undefined;
+}
+
+/** A local inbox with observed readers omits queued when the count is zero. */
+function observedQueue(r: Rec | undefined): number | undefined {
+  if (!r || r.name.includes(":")) return undefined; // A mount reports remote readers but no queue depth.
+  return r.queued ?? (r.readers == null ? undefined : 0);
+}
+
 /** The most recent exit, as the runner saw it. */
 const exitText = (e: Exit) => `${e.code < 0 ? "killed by a signal" : `exit ${e.code}`}${e.at ? `, ${relative(e.at)}` : ""}`;
 
@@ -92,16 +104,18 @@ async function observe(ctx: Ctx, name: string, verb: string, waitMs: number): Pr
 const href = (name: string) => `/runner?name=${encodeURIComponent(name)}`;
 
 /** What on a runner needs a look, worst first; nothing when all is well. */
-function alertsCard(answer: Answer, skew: number, nodeVersion?: string) {
-  const agents = answer.agents ?? [];
+function alertsCard(agents: readonly AgentRow[], loadError: string | undefined, skew: number, nodeVersion?: string) {
   const items: { tone: string; text: any }[] = [];
-  if (answer.error) items.push({ tone: "bad", text: <>Nothing is loaded: <span data-load-error-alert>{answer.error}</span></> });
+  if (loadError) items.push({ tone: "bad", text: <>Nothing is loaded: <span data-load-error-alert>{loadError}</span></> });
   for (const a of agents.filter(a => a.state === "refused" || a.state === "unconfigured"))
     items.push({ tone: a.state === "refused" ? "bad" : "warn", text: <><code>{a.name}</code> is {a.state}{a.reason ? <>: {a.reason}</> : null}</> });
   for (const a of agents.filter(a => a.state === "stopped")) items.push({ tone: "warn", text: <><code>{a.name}</code> is stopped{a.reason ? <>: {a.reason}</> : null}</> });
   for (const a of agents.filter(a => a.sandbox === "off")) items.push({ tone: "warn", text: <><code>{a.name}</code> has its sandbox off: when it runs, it has the runner account's whole reach</> });
-  for (const a of agents.filter(a => a.last_exit && a.last_exit.code !== 0 && a.state !== "refused" && a.state !== "unconfigured"))
-    items.push({ tone: "warn", text: <><code>{a.name}</code> last exited {exitText(a.last_exit!)}{a.last_exit!.reason ? <>: <code>{a.last_exit!.reason}</code></> : null}</> });
+  for (const a of agents) {
+    const failure = a.last_exit;
+    if (!failure || !Number.isInteger(failure.code) || failure.code === 0) continue;
+    items.push({ tone: "warn", text: <>Last nonzero exit for <code>{a.name}</code>: {exitText(failure)}{failure.reason ? <>: <code>{failure.reason}</code></> : null}</> });
+  }
   if (skew < 0) items.push({ tone: "warn", text: <>The runner is older than this node's {nodeVersion}: restart it to update it</> });
   if (!items.length) return null;
   return <Card title="Alerts" icon="triangle-alert" id="alerts">
@@ -172,10 +186,15 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
   const visible = new Map(all.filter(r => r.kind === "agent").map(r => [r.name, r]));
   const back = href(rec.name);
   const answer = "answer" in o ? o.answer : undefined;
+  const refreshed = "answer" in o ? o.at.toISOString() : undefined;
   const agents = answer?.agents ?? [];
   // The runner may name records that the visitor's own listing does not
   // expose. Keep those diagnostics apart from search, options and counts.
   const visibleAgents = agents.filter(a => visible.has(a.name));
+  const processObservations = visibleAgents.map(observedProcesses).filter(p => p !== undefined);
+  const processTotals = processObservations.reduce((sum, p) => ({ running: sum.running + p.running, max: sum.max + p.max }), { running: 0, max: 0 });
+  const queueObservations = visibleAgents.map(a => observedQueue(visible.get(a.name))).filter(n => n !== undefined);
+  const queuedTotal = queueObservations.reduce((sum, n) => sum + n, 0);
   const tagsByName = new Map(visibleAgents.map(a => [a.name, recordTags(visible.get(a.name)!)]));
   const tags = [...new Set([...tagsByName.values()].flat())].sort();
   const states = [...new Set(visibleAgents.map(a => a.state))].sort();
@@ -213,7 +232,7 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
       <a class="btn" href={settingsHref(rec.name)} data-host-settings><Icon name="settings" />Host settings</a>
     </PageHead>
     {note?.warning ? <p class="warn" role="alert" data-runner-warning>{note.warning}</p> : null}
-    {answer ? alertsCard(answer, skew, id?.version) : null}
+    {answer ? alertsCard(visibleAgents, answer.error, skew, id?.version) : null}
     <Card title="Runner" icon="server">
       {answer ? <>
         <Facts rows={[
@@ -221,6 +240,9 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
           ["Version", <>{answer.version ? <code>{answer.version}</code> : <Muted>—</Muted>}{skew ? <> <span data-skew><Pill tone="warn">{skew < 0 ? `older than this node's ${id!.version}: restart the runner to update it` : `newer than this node's ${id!.version}`}</Pill></span></> : null}</>],
           ["Host", <code>{rec.name.slice(rec.name.indexOf("@") + 1)}</code>],
           ["Visible agents", visibleAgents.length === 0 ? <Muted>none</Muted> : <span data-counts>{[...counts.map(([s, n]) => `${number(n)} ${s}`), ...(other ? [`${number(other)} other`] : [])].join(" · ")}</span>],
+          ...(processObservations.length ? [["Observed processes", <span data-runner-processes>{number(processTotals.running)} of {number(processTotals.max)}</span>] as [string, Child]] : []),
+          ...(queueObservations.length ? [["Observed queued work", <span data-runner-queued>{number(queuedTotal)}</span>] as [string, Child]] : []),
+          ...(refreshed ? [["Last status refresh", <time data-status-refreshed datetime={refreshed}>{stamp(refreshed)} UTC</time>] as [string, Child]] : []),
           ...(answer.started_at ? [["Up since", <span title={answer.started_at}>{relative(answer.started_at)}</span>] as [string, any]] : []),
         ]} />
         {answer.agent_dir || answer.runner_dir ? <div class="runner-paths" data-paths>
@@ -266,17 +288,23 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
           <thead><tr><th>Agent</th><th>State</th><th>Processes</th><th>Protection</th><th>Inbox</th><th>Last used</th><th>Manage</th></tr></thead>
           <tbody>{shown.map(a => {
             const r = visible.get(a.name);
+            const processes = r ? observedProcesses(a) : undefined;
+            const queued = observedQueue(r);
+            const readers = r?.readers;
             return <tr data-agent={a.name}>
               {/* As the agents list draws a record: description over name, then its tags. */}
               <td data-label="Agent"><div class="rec-cell"><KindIcon kind="agent" template={r?.resource?.template} />
                 <div class="rec-title">{r ? <a href={recordHref(r, { return: view })}>{r.descr ? <><strong>{r.descr}</strong><code>{a.name}</code></> : <strong><code>{a.name}</code></strong>}</a>
                   : <><strong><code>{a.name}</code></strong><span class="muted small">its record is not visible to you</span></>}{r ? <TagBadges rec={r} /> : null}</div></div></td>
-              <td data-label="State"><Pill tone={STATE_TONE[a.state] ?? ""}>{a.state}</Pill>{!a.enabled && a.state !== "disabled" ? <div class="muted small">not enabled</div> : null}
-                {a.serves ? <div class="muted small">{a.serves === "itself" ? "serves itself" : "a script per message"}</div> : null}</td>
-              <td data-label="Processes">{a.processes ? <span title={`min ${a.processes.min}, max ${a.processes.max}`}>{number(a.processes.running)} of {number(a.processes.max)}</span> : <Muted>—</Muted>}
-                {a.started_at ? <div class="muted small" title={a.started_at}>since {relative(a.started_at)}</div> : null}</td>
-              <td data-label="Protection" data-protection>{protection(a)}</td>
-              <td data-label="Inbox" data-inbox>{r ? <>{(r.queued ?? 0) > 0 ? <>{number(r.queued)} queued{r.at_bound ? <> <Pill tone="warn">full</Pill></> : null}<br /></> : null}{number(r.readers)} reading</> : <Muted>—</Muted>}</td>
+              <td data-label="State">{r ? <><Pill tone={STATE_TONE[a.state] ?? ""}>{a.state}</Pill>{!a.enabled && a.state !== "disabled" ? <div class="muted small">not enabled</div> : null}
+                {a.serves ? <div class="muted small">{a.serves === "itself" ? "serves itself" : "a script per message"}</div> : null}</> : <Muted>—</Muted>}</td>
+              <td data-label="Processes">{processes ? <span title={`min ${processes.min}, max ${processes.max}`}>{number(processes.running)} of {number(processes.max)}</span> : <Muted>—</Muted>}
+                {r && a.started_at ? <div class="muted small" title={a.started_at}>since {relative(a.started_at)}</div> : null}</td>
+              <td data-label="Protection" data-protection>{r ? protection(a) : <Muted>—</Muted>}</td>
+              <td data-label="Inbox" data-inbox>{queued !== undefined || readers != null ? <>
+                {queued !== undefined && (queued > 0 || readers == null) ? <>{number(queued)} queued{r?.at_bound ? <> <Pill tone="warn">full</Pill></> : null}{readers != null ? <br /> : null}</> : null}
+                {readers != null ? <>{number(readers)} reading</> : null}
+              </> : <Muted>—</Muted>}</td>
               <td data-label="Last used">{r?.last_used ? <span title={r.last_used}>{relative(r.last_used)}</span> : <Muted>—</Muted>}</td>
               <td data-label="Manage"><a href={settingsHref(rec.name, a.key)} data-manage>Manage</a></td>
             </tr>;

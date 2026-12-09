@@ -18,6 +18,7 @@ let handle: (r: Request) => Promise<Response>;
 let owner = "", bob = "", carol = "", newerVersion = "";
 let serving = true;
 let refuseStop = false;
+let statusRefusal = "";
 let responseAgents: unknown[] | undefined;
 const asked: { runner: string; body: string }[] = [];
 /** The verbs the fake actually carried out: only a managing verb from the runner's Owner. */
@@ -47,7 +48,8 @@ async function fakeRunner(name: string, token: string, delay = 0) {
     // As the runner does: what reaches the host's files is for its Owner and Maintainers.
     const managing = MANAGING.includes(verb);
     if (managing && e.from === "owner@test") ran.push(verb);
-    const answer = managing && e.from !== "owner@test" ? `error: ${verb} is for the runner's Owner and Maintainers: it reaches the host's files and their secrets`
+    const answer = statusRefusal && e.body === "status" ? statusRefusal
+      : managing && e.from !== "owner@test" ? `error: ${verb} is for the runner's Owner and Maintainers: it reaches the host's files and their secrets`
       : refuseStop && verb === "stop" ? "error: fixture refuses stop"
       : delay ? JSON.stringify({ runner: name, version: newerVersion, agents: responseAgents ?? [{ name: "#late@test", key: "late", enabled: true, state: "idle" }] })
       : verb === "read" ? JSON.stringify(file in files ? { file, exists: true, content: files[file], ...(file.endsWith("/env") ? {sha256:createHash("sha256").update(files[file]!).digest("hex"), size:files[file]!.length, names:["NAME","BUS"]} : {}) } : { file, exists: false, content: "" })
@@ -222,7 +224,7 @@ test("a runner's page lists its agents as it answered, linked back to it, a hidd
   const t = await (await req(`/runner?name=${encodeURIComponent(A)}`, await signIn(bob))).text();
   expect(asked.filter(a => a.runner === A && a.body === "status").length).toBe(before + 1);
   expect(rows(t, "agent")).toEqual(["#hello@test", "#secretive@test", "#plain@test"]);
-  expect(t).toContain("exited 78: SLACK_BOT_TOKEN is not set");
+  expect(t).not.toContain("exited 78: SLACK_BOT_TOKEN is not set");
   // bob sees neither record: both rows say so, and neither is a link.
   expect(t).not.toContain(`href="/agent?name=${encodeURIComponent("#hello@test")}`);
   expect(t.match(/its record is not visible to you/g)?.length).toBe(3);
@@ -368,9 +370,94 @@ test("RW10 counts matching agents before pagination", async () => {
   }
 });
 
+test("RW11 runner telemetry uses only the visitor's visible agents", async () => {
+  const working = "#rw11-working@test", hidden = "#rw11-hidden@test", missing = "#rw11-missing@test";
+  const registered: { name: string; queued: number }[] = [];
+  try {
+    for (const [name, queued] of [[working, 2], [hidden, 7], [missing, 0]] as const) {
+      await api("/register", { name, kind: "agent", allow: name === hidden ? [] : ["bob"] });
+      registered.push({ name, queued });
+      for (let i = 0; i < queued; i++) await api("/send", { to: name, body: "fixture work" });
+    }
+    responseAgents = [
+      { name: working, key: "rw11-working", enabled: true, state: "running", processes: { running: 2, min: 1, max: 4 },
+        last_exit: { code: 17, at: new Date().toISOString(), reason: "visible failure marker" } },
+      { name: hidden, key: "rw11-hidden", enabled: true, state: "refused", reason: "hidden refusal marker",
+        processes: { running: 8, min: 1, max: 37 }, sandbox: "off",
+        last_exit: { code: 86, at: new Date().toISOString(), reason: "hidden failure marker" } },
+      { name: missing, key: "rw11-missing", enabled: true, state: "idle", last_exit: { code: 0 } },
+    ];
+    const path = `/runner?name=${encodeURIComponent(A)}`;
+    const cookie = await signIn(bob);
+    const before = Date.now();
+    const response = await req(path, cookie);
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    const refreshed = Date.parse(page.match(/<time data-status-refreshed datetime="([^"]+)"/)?.[1] ?? "");
+    expect(refreshed).toBeGreaterThanOrEqual(before);
+    expect(refreshed).toBeLessThanOrEqual(Date.now());
+    expect(page).toContain("<span data-runner-processes>2 of 4</span>");
+    expect(page).toContain("<span data-runner-queued>2</span>");
+    expect(page).toContain("visible failure marker");
+    expect(page).not.toContain("hidden refusal marker");
+    expect(page).not.toContain("hidden failure marker");
+    expect(page).not.toContain("exit 0");
+    const row = (html: string, name: string) => html.split(`<tr data-agent="${name}">`)[1]?.split("</tr>")[0] ?? "";
+    expect(row(page, working)).toContain('>2 of 4</span>');
+    expect(row(page, working)).toContain("2 queued");
+    expect(row(page, missing)).toContain('<td data-label="Processes"><span class="muted">—</span></td>');
+    const hiddenRow = row(page, hidden);
+    expect(hiddenRow).toContain("its record is not visible to you");
+    for (const detail of ["refused", "8 of 37", "7 queued", "sandbox off"]) expect(hiddenRow).not.toContain(detail);
+
+    const ownerPage = await (await req(path, await signIn(owner))).text();
+    expect(ownerPage).toContain("<span data-runner-processes>10 of 41</span>");
+    expect(ownerPage).toContain("<span data-runner-queued>9</span>");
+    expect(ownerPage).toContain("hidden refusal marker");
+    expect(ownerPage).toContain("hidden failure marker");
+    expect(row(ownerPage, hidden)).toContain("7 queued");
+
+    // A visible record outside the runner's reported set contributes nothing.
+    responseAgents = [responseAgents[2]];
+    const unobserved = await (await req(path, cookie)).text();
+    expect(unobserved).toContain("<span data-runner-queued>0</span>");
+    expect(unobserved).not.toContain("data-runner-processes");
+    expect(unobserved).not.toContain("visible failure marker");
+  } finally {
+    responseAgents = undefined;
+    for (const { name, queued } of registered) {
+      if (queued) {
+        const token = (await api("/token", { name })).token;
+        for (let i = 0; i < queued; i++) await api("/consume?wait=1ms", undefined, token, "GET");
+      }
+      await api("/unregister", { name });
+    }
+  }
+});
+
+test("RW11 a refusal supplies no refresh timestamp or telemetry", async () => {
+  const cookie = await signIn(owner);
+  const path = `/runner?name=${encodeURIComponent(A)}`;
+  const first = await (await req(path, cookie)).text();
+  expect(first).toContain("data-status-refreshed");
+  try {
+    statusRefusal = "error: fixture declines status";
+    const refused = await (await req(path, cookie)).text();
+    expect(refused).not.toContain("data-status-refreshed");
+    expect(refused).not.toContain("data-runner-processes");
+    expect(refused).not.toContain("data-runner-queued");
+    expect(refused).toContain("The runner answered: error: fixture declines status");
+  } finally {
+    statusRefusal = "";
+  }
+});
+
 test("a runner that does not answer is identified, not shown with no agents", async () => {
   const t = await (await req(`/runner?name=${encodeURIComponent(B)}`, await signIn(owner))).text();
   expect(t).toContain('data-runner-problem>No answer within 2 s');
+  expect(t).not.toContain("data-status-refreshed");
+  expect(t).not.toContain("data-runner-processes");
+  expect(t).not.toContain("data-runner-queued");
   expect(t).not.toContain("No visible agents.");
   expect(rows(t, "agent")).toEqual([]);
 });
