@@ -292,6 +292,11 @@ func addSamples() error {
 				continue // already made and deactivated
 			}
 		}
+		if exists && r.inactive && rec["status"] == "down" && rec["descr"] == r.descr {
+			// Already made and declared down. A down record refuses every edit
+			// but its status, so a rerun leaves it as it is.
+			continue
+		}
 		if exists && rec["descr"] != r.descr {
 			kept = append(kept, r.name) // a real record under a sample's name
 			continue
