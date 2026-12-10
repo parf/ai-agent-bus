@@ -135,7 +135,7 @@ test("labels: the session's choice, then AB_TAB_TITLE, then the bus name, then t
     expect(plain.label()).toBe("home");
     process.env.AB_TAB_TITLE = "CEO\x1b]0;x\x07";
     const t = new Terminal("codex", "/x");
-    t.setBus("#ab-w1b@parf.us");
+    t.setBus("#ab-w1b");
     expect(t.setLabel()).toEqual({ current: "CEO]0;x", recommended: "CEO]0;x" });
     expect(t.setLabel("W1B T-35")).toEqual({ current: "W1B T-35", recommended: "CEO]0;x" });
     expect(() => t.setLabel("\x1b\x07")).toThrow("printable");
