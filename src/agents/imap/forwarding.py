@@ -82,7 +82,7 @@ class Forwarder:
         self.period, self.arrivals = self.clock(), 0
         self.error, self.state_errors = None, 0
         self.sent = self.dropped = 0
-        self.sender = None
+        self.sender = self.uid = None
         self.warnings = {}
         self.fetch_tries = {}
         self.view_at = None
@@ -250,12 +250,15 @@ class Forwarder:
         result = {}
         for row in rows:
             try:
-                body = forwarded(raw, row['created_by'], row['id'], self.source.masks)
+                body = forwarded(raw, row['created_by'], row['id'], self.source.masks, self.forward_folder(), self.uid)
             except PublicationError:
                 result[row['id']] = ('dropped', 'invalid_text')
                 continue
             result[row['id']] = self.send_one(row, body, deadline)
         return result
+
+    def forward_folder(self):
+        return self.source.mailbox_name()
 
     def send_shared(self, row, body, deadline):
         # The engine's private send helper: author checks to target and to this agent, then one send.
@@ -308,6 +311,7 @@ class Forwarder:
                 return fetched[0]
             # The one From addr-spec match_text put on the first line; from= is matched against it.
             self.sender = text.partition('\n')[0]
+            self.uid = number
             outcome = self.subs.deliver(event, text, body, topic='imap', tag='', deadline=time.monotonic() + 15)
             self.sent += outcome['sent']
             self.dropped += outcome['dropped']

@@ -79,6 +79,8 @@ class Source:
         self.messages = {99: raw('backlog')}
         self.masks, self.bodies, self.header_reads = [], [], []
         self.snapshots, self.closed, self.refused, self.refused_headers = 0, 0, set(), set()
+    def mailbox_name(self):
+        return 'INBOX'
     def snapshot(self):
         self.snapshots += 1
         return self.identity, self.validity, self.uidnext
@@ -176,6 +178,21 @@ class ForwardingTests(unittest.TestCase):
         self.assertEqual(len(self.bus.sent), 1)
         self.assertEqual(self.source.bodies, [100])
         self.assertEqual((self.row(sub)['sent'], self.row(sub)['dropped']), (1, 0))
+
+    def test_the_first_line_names_folder_uid_and_message_id_escaped(self):
+        sub = self.add(pattern='/invoice/i')
+        self.source.messages[100] = b'Message-ID: <a"b\x01c\xe2\x80\xa8@x>\r\nFrom: sender@example.test\r\nSubject: invoice\r\n\r\nbody'
+        self.source.messages[102] = b'Message-ID: <fixture-secret@x>\r\nFrom: sender@example.test\r\nSubject: invoice\r\n\r\nbody'
+        self.source.uidnext, self.source.masks = 103, ['fixture-secret']
+        self.source.messages[101] = b'Message-ID: <fold\r\n ed@x>\r\nMessage-ID: <second@x>\r\nFrom: sender@example.test\r\nSubject: invoice\r\n\r\nbody'
+        self.tick()
+        first = [body.split('\n', 1)[0] for _, body, _ in self.bus.sent]
+        self.assertEqual(len(first), 3)
+        self.assertTrue(first[0].endswith(f"Subscription {sub['id']} created by #author@t. Folder \"INBOX\", UID 100, "
+                                          'Message-ID "<a\\"b\\u0001c\\ufffd\\ufffd\\ufffd@x>".'), first[0])
+        self.assertTrue(first[1].endswith('Folder "INBOX", UID 101, Message-ID "<fold ed@x>".'), first[1])
+        self.assertTrue(first[2].endswith('Folder "INBOX", UID 102, Message-ID "<***@x>".'), first[2])
+        self.assertEqual([len(body.split('\n', 1)[0].splitlines()) for _, body, _ in self.bus.sent], [1, 1, 1])
 
     def test_every_matching_subscription_gets_its_own_copy_and_the_body_is_fetched_once(self):
         first, second = self.add(pattern='invoice'), self.add(pattern='/sender@example.test/')

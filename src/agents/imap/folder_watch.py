@@ -48,6 +48,9 @@ class FolderForwarder(Forwarder):
         self.watching = set()
         self.subs.selector_matches = self.matches
 
+    def forward_folder(self):
+        return self.active
+
     def saved(self):
         return {key: getattr(self, key) for key in FIELDS}
 

@@ -64,6 +64,10 @@ class Calls(unittest.TestCase):
         self.watch.tick()
         self.assertEqual([(to,'inbox only' in body,'other only' in body) for to,body,_ in self.bus.sent],
                          [('#default@t',True,False),('#other@t',False,True)])
+        # Each copy names the folder its subscription watches and the mail's UID there.
+        firsts=[body.split('\n',1)[0] for _,body,_ in self.bus.sent]
+        self.assertTrue(firsts[0].endswith(f'created by #author@t. Folder "INBOX", UID 100, Message-ID none.'),firsts[0])
+        self.assertTrue(firsts[1].endswith(f'created by #author@t. Folder "Other Box", UID 100, Message-ID none.'),firsts[1])
         self.assertIn(PROGRESS,self.bus.kv.data)
         keys=[key for key in self.bus.kv.data if key.startswith(PROGRESS+'.')]
         self.assertEqual(len(keys),1)
@@ -76,6 +80,23 @@ class Calls(unittest.TestCase):
         self.watch.tick()
         self.assertEqual(len(self.bus.sent),2)
         self.assertEqual(self.bus.kv.data['sub.'+default]['selector'],oldrow['selector'])
+
+    def test_the_forwarded_folder_and_uid_move_exactly_that_mail(self):
+        self.add('Other Box','#other@t')
+        self.arrive(subject='inbox only')
+        self.arrive(folder='Other Box',subject='other only')
+        self.watch.tick()
+        [(_,body,_)]=self.bus.sent
+        first=body.split('\n',1)[0]
+        named=json.loads(first.split('Folder ',1)[1].split(', UID',1)[0])
+        uid=first.split('UID ',1)[1].split(',',1)[0]
+        self.assertEqual((named,uid),('Other Box','100'))
+        self.cfg['allow_destructive']=True
+        self.server.extra_capabilities=['MOVE']
+        self.folder('Destination','')
+        self.assertIn(f'UID {uid} moved',self.call(f'move {uid} Destination --folder "{named}"'))
+        self.assertNotIn(100,self.other['messages'])
+        self.assertIn(100,self.server.messages)
 
     def test_first_subscription_on_other_folder_does_not_reset_default_progress(self):
         self.add()
