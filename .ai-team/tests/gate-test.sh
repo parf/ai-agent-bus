@@ -30,7 +30,7 @@ case_repo() { # label, then path=content pairs; SELECTOR replaces the selector; 
   echo a >"$R/docs/a.md"; echo 'package x' >"$R/src/x.go"; mkdir -p "$R/Plans" "$R/src/agents"
   echo 'value = 1' >"$R/src/x.py"
   local s
-  for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-quarantine.py src/check-links.py; do
+  for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-quarantine.py src/check-links.py src/check-markers.py; do
     cp "$tree/$s" "$R/$s"
   done
   cat >"$R/src/smoke.sh" <<'STUB'
@@ -88,6 +88,14 @@ gate
 grep -rqs '1 broken link(s)' "$R/tmp/gate-logs" || bad "docs-link-red: check-links did not report the broken link"
 landed && bad "docs-link-red: a broken link landed"
 [[ ! -s $CALLS ]] || bad "docs-link-red: smoke or the lock ran"
+
+# J29: a conflict marker renders as prose, so the docs route also runs check-markers.
+case_repo marker CLAUDE.md=c 'Plans/p.md=||||||| parent of 1234567 (x)'
+gate
+[[ $receipt == "gate red:"*"docs-only check rc=1"* ]] || bad "marker: $receipt"
+landed && bad "marker: a conflict marker landed"
+grep -rqs 'Plans/p.md' "$R/tmp/gate-logs" || bad "marker: check-markers did not name the file"
+[[ ! -s $CALLS ]] || bad "marker: smoke or the lock ran"
 
 move_code_into_docs() {
   git -C "$R" config diff.renames true

@@ -17,6 +17,12 @@ COMPLETE = 'gate cases complete'
 AGENT_ANSWER = "grep -qx '  agent pack only: checks that own no changed path are skipped'"
 MUTANTS = (
     (
+        'J29 docs route skips the marker check',
+        ' && python3 -B src/check-markers.py)',
+        ')',
+        'marker',
+    ),
+    (
         'T-88 rename hides the source path',
         'g diff --name-only -z --no-renames "$base" HEAD --',
         'g diff --name-only -z "$base" HEAD --',

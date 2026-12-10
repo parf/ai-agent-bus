@@ -17,7 +17,7 @@
 # A landing never bumps (TD6, Plans/Team.v2/DECISIONS.md): #ab-ceo raises PATCH
 # once per deploy with .ai-team/deploy-bump.sh, so a body with "bump" is refused,
 # and so is "-- line" without stable.
-# A Markdown-only diff checks links. An empty diff needs no checks.
+# A Markdown-only diff checks links and conflict markers (J29). An empty diff needs no checks.
 # Both skip the smoke gate and its lock.
 # "stable" is the release landing (Plans/R1.0-Release: the 1.0.0 commit): the
 # branch itself carries VERSION X.Y.0 above main's and its changelog; the gate
@@ -169,8 +169,9 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     echo "== empty diff: no checks" >>"$log"
   elif ((docs_only)); then
     check="docs check"
-    echo "== docs only: check-links" >>"$log"
-    (cd "$WT" && python3 -B src/check-links.py --base="$base") >>"$log" 2>&1; rc=$?
+    echo "== docs only: check-links, check-markers" >>"$log"
+    # A conflict marker renders as prose, so only check-markers catches it (J29).
+    (cd "$WT" && python3 -B src/check-links.py --base="$base" && python3 -B src/check-markers.py) >>"$log" 2>&1; rc=$?
     local secs=$((SECONDS - t0))
     ((rc == 0)) || receipt red "docs-only check rc=$rc (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
   else
