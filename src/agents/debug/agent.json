@@ -41,12 +41,12 @@
     "roles": {
       "help": "See the roles delivered with your call. Use agent-bus may-send <name> to check your own permission.",
       "args": [],
-      "example": "agent-bus call '#debug@parf.us' 'roles'"
+      "example": "agent-bus call '#debug' 'roles'"
     },
     "ping": {
       "help": "Check that the agent answers. The reply includes receive and answer times as Unix timestamps, plus its version.",
       "args": [],
-      "example": "agent-bus call '#debug@parf.us' 'ping'"
+      "example": "agent-bus call '#debug' 'ping'"
     },
     "hello": {
       "help": "Check a simple text reply by greeting a name.",
@@ -59,7 +59,7 @@
           "rest": true
         }
       ],
-      "example": "agent-bus call '#debug@parf.us' 'hello smoke'"
+      "example": "agent-bus call '#debug' 'hello smoke'"
     },
     "env": {
       "help": "Inspect environment names with private values masked. AGENT_BUS_TOKEN is always masked.",
@@ -78,7 +78,7 @@
           "help": "Seconds, finite 0..30"
         }
       ],
-      "example": "agent-bus call '#debug@parf.us' 'sleep 0.1'"
+      "example": "agent-bus call '#debug' 'sleep 0.1'"
     },
     "fail": {
       "help": "Check how a deliberate error is reported. Return error: debug failure <code> and write a fixed diagnostic to standard error.",
@@ -99,7 +99,7 @@
     "sandbox": {
       "help": "Inspect the agent's user and group IDs, restrictions, limits and path writability. This call makes no host or network probes.",
       "args": [],
-      "example": "agent-bus call '#debug@parf.us' 'sandbox'"
+      "example": "agent-bus call '#debug' 'sandbox'"
     },
     "big": {
       "help": "Check large replies. Return exactly KB times 1024 ASCII bytes.",
@@ -110,12 +110,12 @@
           "help": "Integer 1..64"
         }
       ],
-      "example": "agent-bus call '#debug@parf.us' 'big 1'"
+      "example": "agent-bus call '#debug' 'big 1'"
     },
     "unicode": {
       "help": "Check text escaping. Return fixed Cyrillic letters, emoji, newlines, tabs and control bytes.",
       "args": [],
-      "example": "agent-bus call '#debug@parf.us' 'unicode'"
+      "example": "agent-bus call '#debug' 'unicode'"
     }
   },
   "config": {},

@@ -28,7 +28,7 @@
     "help": {
       "help": "Find available methods and their limits.",
       "args": [],
-      "example": "agent-bus call '#dbsync/orders@parf.us' help"
+      "example": "agent-bus call '#dbsync/orders' help"
     },
     "status": {
       "help": "The DB agent and table, the page size, the scan position, rows held against the window cap, a stuck row, the last poll and its error, and each subscriber's position, counts and any park.",

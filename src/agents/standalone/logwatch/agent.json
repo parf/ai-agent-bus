@@ -22,7 +22,7 @@
           "optional": true
         }
       ],
-      "example": "agent-bus call '#logwatch@parf.us' 'tail 5'"
+      "example": "agent-bus call '#logwatch' 'tail 5'"
     },
     "grep": {
       "help": "Find matching lines in retained history. Searching happens only when requested.",
@@ -39,7 +39,7 @@
           "optional": true
         }
       ],
-      "example": "agent-bus call '#logwatch@parf.us' 'grep error 5'"
+      "example": "agent-bus call '#logwatch' 'grep error 5'"
     },
     "since": {
       "help": "Review lines received during a recent interval. Age is based on receipt time, not dates inside the log text.",
@@ -56,7 +56,7 @@
           "optional": true
         }
       ],
-      "example": "agent-bus call '#logwatch@parf.us' 'since 5m 5'"
+      "example": "agent-bus call '#logwatch' 'since 5m 5'"
     },
     "mark": {
       "help": "Save the current place in history for a later after call. Marks and history do not survive restart.",
@@ -83,12 +83,12 @@
     "sources": {
       "help": "Find watched files and journal units, exclusions, counts, last lines and errors.",
       "args": [],
-      "example": "agent-bus call '#logwatch@parf.us' 'sources'"
+      "example": "agent-bus call '#logwatch' 'sources'"
     },
     "stats": {
       "help": "Check how much history is retained and how many lines were seen or dropped. The reply also includes uptime and version.",
       "args": [],
-      "example": "agent-bus call '#logwatch@parf.us' 'stats'"
+      "example": "agent-bus call '#logwatch' 'stats'"
     },
     "sub.add": {
       "help": "Receive each matching new line once, including repeated lines. The author must be allowed to send to this helper and the destination.",
@@ -113,7 +113,7 @@
       "help": "Review your subscriptions, creation times, sent and dropped counts. Direct Owners and Maintainers see all, including inert damaged rows.",
       "args": [],
       "text": "sub list",
-      "example": "agent-bus call '#logwatch@parf.us' 'sub list'"
+      "example": "agent-bus call '#logwatch' 'sub list'"
     },
     "sub.delete": {
       "help": "Stop your subscription. To change it, delete it and add it again. Direct Owners and Maintainers may delete any subscription, including damaged rows.",

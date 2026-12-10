@@ -79,7 +79,7 @@
       ],
       "args": [],
       "returns": "{logs:[{log,counts:{alert:n,warning:n,notice:n},latest_alert_at}],now}",
-      "example": "agent-bus call '#eventlog@parf.us' list"
+      "example": "agent-bus call '#eventlog' list"
     },
     "pull": {
       "help": "Take the oldest events out of a log and return them. Copies already sent to subscription destinations are unchanged.",
@@ -177,7 +177,7 @@
       "text": "sub list",
       "args": [],
       "returns": "{subscriptions:[]}",
-      "example": "agent-bus call '#eventlog@parf.us' 'sub list'"
+      "example": "agent-bus call '#eventlog' 'sub list'"
     },
     "sub.delete": {
       "help": "Stop your subscription. Direct Owners and Maintainers may delete any subscription, including damaged rows.",
@@ -199,7 +199,7 @@
     "help": {
       "help": "Find available methods and their limits.",
       "args": [],
-      "example": "agent-bus call '#eventlog@parf.us' help"
+      "example": "agent-bus call '#eventlog' help"
     },
     "status": {
       "help": "Check health and the number of active logs in one line. Only direct readers, writers, Owners and Maintainers may use it.",

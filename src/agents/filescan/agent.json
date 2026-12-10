@@ -31,7 +31,7 @@
     "help": {
       "help": "Find available methods and their limits.",
       "args": [],
-      "example": "agent-bus call '#filescan/vault@parf.us' help"
+      "example": "agent-bus call '#filescan/vault' help"
     },
     "status": {
       "help": "Mode and any fallback, files tracked and their digest for drift checks, each subscriber's progress, the last scan, the state size against its cap, files skipped for RAG, and a paused guard.",

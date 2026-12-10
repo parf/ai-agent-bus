@@ -15,7 +15,7 @@
         "type": "string",
         "help": "Find available methods and their limits.",
         "args": [],
-        "example": "agent-bus call '#dbsync/orders@parf.us' help"
+        "example": "agent-bus call '#dbsync/orders' help"
       },
       "status": {
         "type": "string",

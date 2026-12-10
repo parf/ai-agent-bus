@@ -48,12 +48,12 @@
     "list": {
       "help": "See which configured windows exist and have live panes, with process ID, uptime and working directory. Extra windows are marked unmanaged.",
       "args": [],
-      "example": "agent-bus call '#tmux-sessions@parf.us' 'list'"
+      "example": "agent-bus call '#tmux-sessions' 'list'"
     },
     "status": {
       "help": "Check whether configured windows are alive. Report ok when all are alive, degraded when some are alive, and failed when none are alive or the session is absent.",
       "args": [],
-      "example": "agent-bus call '#tmux-sessions@parf.us' '--status'"
+      "example": "agent-bus call '#tmux-sessions' '--status'"
     },
     "help": {
       "help": "Find available calls and configuration. Every caller admitted by the record may use every method; there are no additional role or Owner checks.",

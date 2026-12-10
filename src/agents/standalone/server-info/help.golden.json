@@ -1,5 +1,5 @@
 {
-  "text": "Find host resource and service problems before choosing a fix. Read system, network, storage and certificate facts without changing the host. Start with load or disks; available sections depend on the Linux account running this agent.\nAsks: help-config, help-secret, help-json, image, mcp\nall: Review every section available to the agent's Linux account. Disk health and hardware sensor sections require root.\nsystem: Identify the host and its running kernel.\nnetwork: Inspect network interfaces and routes.\nmemory: Check memory and swap usage.\ndisks: Inspect disks and check free filesystem space.\nload: Check system load and process counts.\ntls: Check the public TLS certificate's fingerprint, names and expiry, including days left. Compare its fingerprint with the token helper's pin.\nuptime: Check how long the host has run and its load averages.\nos: Identify the operating system distribution.\ncpu: Inspect processor architecture and topology.\ninodes: Check filesystem inode usage, which can prevent new files even when bytes remain free.\npressure: Check how much CPU, memory and input/output contention delays work.\nunits: Find failed services and other systemd units.\ntime: Check the clock and whether it is synchronized.\ndns: Inspect the host's name-resolution configuration.\nports: Find listening TCP sockets.\nusers: See which users are logged in.\nvirt: Identify the virtualization type. A bare-metal host reports none.\nhealth: Inspect disk health. This section requires the agent to run as root.\nsensors: Read hardware temperatures and other sensor values. This section requires the agent to run as root.\n\nExamples\nagent-bus call '#server-info@parf.us' 'system'\nagent-bus call '#server-info@parf.us' 'memory'\nagent-bus call '#server-info@parf.us' 'disks'\nagent-bus call '#server-info@parf.us' 'load'\nagent-bus call '#server-info@parf.us' 'tls'\nagent-bus call '#server-info@parf.us' 'uptime'\nagent-bus call '#server-info@parf.us' 'os'\nagent-bus call '#server-info@parf.us' 'cpu'\nagent-bus call '#server-info@parf.us' 'inodes'\nagent-bus call '#server-info@parf.us' 'pressure'\nagent-bus call '#server-info@parf.us' 'units'\nagent-bus call '#server-info@parf.us' 'time'\nagent-bus call '#server-info@parf.us' 'dns'\nagent-bus call '#server-info@parf.us' 'ports'\nagent-bus call '#server-info@parf.us' 'users'\nagent-bus call '#server-info@parf.us' 'virt'\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/server-info.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Find host resource and service problems before choosing a fix. Read system, network, storage and certificate facts without changing the host. Start with load or disks; available sections depend on the Linux account running this agent.\nAsks: help-config, help-secret, help-json, image, mcp\nall: Review every section available to the agent's Linux account. Disk health and hardware sensor sections require root.\nsystem: Identify the host and its running kernel.\nnetwork: Inspect network interfaces and routes.\nmemory: Check memory and swap usage.\ndisks: Inspect disks and check free filesystem space.\nload: Check system load and process counts.\ntls: Check the public TLS certificate's fingerprint, names and expiry, including days left. Compare its fingerprint with the token helper's pin.\nuptime: Check how long the host has run and its load averages.\nos: Identify the operating system distribution.\ncpu: Inspect processor architecture and topology.\ninodes: Check filesystem inode usage, which can prevent new files even when bytes remain free.\npressure: Check how much CPU, memory and input/output contention delays work.\nunits: Find failed services and other systemd units.\ntime: Check the clock and whether it is synchronized.\ndns: Inspect the host's name-resolution configuration.\nports: Find listening TCP sockets.\nusers: See which users are logged in.\nvirt: Identify the virtualization type. A bare-metal host reports none.\nhealth: Inspect disk health. This section requires the agent to run as root.\nsensors: Read hardware temperatures and other sensor values. This section requires the agent to run as root.\n\nExamples\nagent-bus call '#server-info' 'system'\nagent-bus call '#server-info' 'memory'\nagent-bus call '#server-info' 'disks'\nagent-bus call '#server-info' 'load'\nagent-bus call '#server-info' 'tls'\nagent-bus call '#server-info' 'uptime'\nagent-bus call '#server-info' 'os'\nagent-bus call '#server-info' 'cpu'\nagent-bus call '#server-info' 'inodes'\nagent-bus call '#server-info' 'pressure'\nagent-bus call '#server-info' 'units'\nagent-bus call '#server-info' 'time'\nagent-bus call '#server-info' 'dns'\nagent-bus call '#server-info' 'ports'\nagent-bus call '#server-info' 'users'\nagent-bus call '#server-info' 'virt'\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/server-info.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
     "description": "Find host resource and service problems before choosing a fix. Read system, network, storage and certificate facts without changing the host. Start with load or disks; available sections depend on the Linux account running this agent.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
@@ -20,7 +20,7 @@
         "type": "string",
         "help": "Identify the host and its running kernel.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'system'"
+        "example": "agent-bus call '#server-info' 'system'"
       },
       "network": {
         "type": "string",
@@ -31,91 +31,91 @@
         "type": "string",
         "help": "Check memory and swap usage.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'memory'"
+        "example": "agent-bus call '#server-info' 'memory'"
       },
       "disks": {
         "type": "string",
         "help": "Inspect disks and check free filesystem space.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'disks'"
+        "example": "agent-bus call '#server-info' 'disks'"
       },
       "load": {
         "type": "string",
         "help": "Check system load and process counts.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'load'"
+        "example": "agent-bus call '#server-info' 'load'"
       },
       "tls": {
         "type": "string",
         "help": "Check the public TLS certificate's fingerprint, names and expiry, including days left. Compare its fingerprint with the token helper's pin.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'tls'"
+        "example": "agent-bus call '#server-info' 'tls'"
       },
       "uptime": {
         "type": "string",
         "help": "Check how long the host has run and its load averages.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'uptime'"
+        "example": "agent-bus call '#server-info' 'uptime'"
       },
       "os": {
         "type": "string",
         "help": "Identify the operating system distribution.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'os'"
+        "example": "agent-bus call '#server-info' 'os'"
       },
       "cpu": {
         "type": "string",
         "help": "Inspect processor architecture and topology.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'cpu'"
+        "example": "agent-bus call '#server-info' 'cpu'"
       },
       "inodes": {
         "type": "string",
         "help": "Check filesystem inode usage, which can prevent new files even when bytes remain free.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'inodes'"
+        "example": "agent-bus call '#server-info' 'inodes'"
       },
       "pressure": {
         "type": "string",
         "help": "Check how much CPU, memory and input/output contention delays work.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'pressure'"
+        "example": "agent-bus call '#server-info' 'pressure'"
       },
       "units": {
         "type": "string",
         "help": "Find failed services and other systemd units.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'units'"
+        "example": "agent-bus call '#server-info' 'units'"
       },
       "time": {
         "type": "string",
         "help": "Check the clock and whether it is synchronized.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'time'"
+        "example": "agent-bus call '#server-info' 'time'"
       },
       "dns": {
         "type": "string",
         "help": "Inspect the host's name-resolution configuration.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'dns'"
+        "example": "agent-bus call '#server-info' 'dns'"
       },
       "ports": {
         "type": "string",
         "help": "Find listening TCP sockets.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'ports'"
+        "example": "agent-bus call '#server-info' 'ports'"
       },
       "users": {
         "type": "string",
         "help": "See which users are logged in.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'users'"
+        "example": "agent-bus call '#server-info' 'users'"
       },
       "virt": {
         "type": "string",
         "help": "Identify the virtualization type. A bare-metal host reports none.",
         "args": [],
-        "example": "agent-bus call '#server-info@parf.us' 'virt'"
+        "example": "agent-bus call '#server-info' 'virt'"
       },
       "health": {
         "type": "string",

@@ -39,17 +39,17 @@
           "optional": true
         }
       ],
-      "example": "agent-bus call '#systemd@parf.us' 'list service'"
+      "example": "agent-bus call '#systemd' 'list service'"
     },
     "timers": {
       "help": "Check timers' last and next scheduled runs.",
       "args": [],
-      "example": "agent-bus call '#systemd@parf.us' 'timers'"
+      "example": "agent-bus call '#systemd' 'timers'"
     },
     "failed": {
       "help": "Find failed units.",
       "args": [],
-      "example": "agent-bus call '#systemd@parf.us' 'failed'"
+      "example": "agent-bus call '#systemd' 'failed'"
     },
     "status": {
       "help": "Inspect the status of one unit.",
@@ -58,7 +58,7 @@
           "name": "unit"
         }
       ],
-      "example": "agent-bus call '#systemd@parf.us' 'status agent-bus-web.service'"
+      "example": "agent-bus call '#systemd' 'status agent-bus-web.service'"
     },
     "logs": {
       "help": "Read recent journal output, capped at 256 KiB. Without a unit, the call still respects this instance's configured unit scope.",
@@ -85,7 +85,7 @@
         "admin"
       ],
       "text": "logs [unit] [lines] [since <age>]",
-      "example": "agent-bus call '#systemd@parf.us' 'logs agent-bus-web.service 5 since 1h'"
+      "example": "agent-bus call '#systemd' 'logs agent-bus-web.service 5 since 1h'"
     },
     "start": {
       "help": "Start a unit allowed by this instance's configured scope.",

@@ -104,7 +104,7 @@
           "json_only": true
         }
       ],
-      "example": "agent-bus call '#slack@parf.us' 'channels alerts'"
+      "example": "agent-bus call '#slack' 'channels alerts'"
     },
     "channel": {
       "help": "See one channel's details.",
@@ -192,7 +192,7 @@
     "whoami": {
       "help": "See which bot you are talking to and its workspace.",
       "args": [],
-      "example": "agent-bus call '#slack@parf.us' whoami"
+      "example": "agent-bus call '#slack' whoami"
     },
     "refused": {
       "help": "See the last 20 senders turned away by routing and not on the list; direct Owner and Maintainers only.",
@@ -233,7 +233,7 @@
       "help": "See your subscriptions and their sent and dropped counts; this agent’s direct Owner and Maintainers see all.",
       "args": [],
       "text": "sub list",
-      "example": "agent-bus call '#slack@parf.us' 'sub list'"
+      "example": "agent-bus call '#slack' 'sub list'"
     },
     "sub.delete": {
       "help": "Delete your subscription, or any subscription as this agent’s direct Owner or Maintainer.",
@@ -262,20 +262,20 @@
       "type": "json",
       "help": "Pinned short tag → session agent; generated tags are permanent",
       "example": {
-        "b": "#claude/main@parf.us"
+        "b": "#claude/main"
       }
     },
     "route": {
       "type": "string",
       "help": "Fallback bus destination for admitted, addressed messages",
-      "example": "#claude/main@parf.us"
+      "example": "#claude/main"
     },
     "channels": {
       "type": "json",
       "help": "Channel ID or #name → route, tags:false and/or anyone:true; or handler:drop alone to discard incoming messages and subscriptions (post still works)",
       "example": {
         "#ops": {
-          "route": "#claude/main@parf.us",
+          "route": "#claude/main",
           "tags": false,
           "anyone": true
         }

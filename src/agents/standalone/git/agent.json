@@ -17,7 +17,7 @@
     "list": {
       "help": "Find the repository names this instance is configured to use.",
       "args": [],
-      "example": "agent-bus call '#git@parf.us' 'list'"
+      "example": "agent-bus call '#git' 'list'"
     },
     "autopull": {
       "help": "Review the last automatic update result. Add now to request one update in the configured mode; running it requires the deploy role.",
@@ -32,7 +32,7 @@
           "help": "true to run one update; text form: autopull <repo> now"
         }
       ],
-      "example": "agent-bus call '#git@parf.us' 'autopull ab'"
+      "example": "agent-bus call '#git' 'autopull ab'"
     },
     "status": {
       "help": "See the current branch, changed paths and untracked files in a repository.",
@@ -41,7 +41,7 @@
           "name": "repo"
         }
       ],
-      "example": "agent-bus call '#git@parf.us' 'status ab'"
+      "example": "agent-bus call '#git' 'status ab'"
     },
     "log": {
       "help": "Review recent commits in a repository.",
@@ -56,7 +56,7 @@
           "optional": true
         }
       ],
-      "example": "agent-bus call '#git@parf.us' 'log ab 5'"
+      "example": "agent-bus call '#git' 'log ab 5'"
     },
     "rev": {
       "help": "Identify the checked-out commit and branch. A checkout without a branch is reported as detached.",
@@ -65,7 +65,7 @@
           "name": "repo"
         }
       ],
-      "example": "agent-bus call '#git@parf.us' 'rev ab'"
+      "example": "agent-bus call '#git' 'rev ab'"
     },
     "fetch": {
       "help": "Refresh upstream history and see how many commits are ahead or behind.",
@@ -82,7 +82,7 @@
           "name": "repo"
         }
       ],
-      "example": "agent-bus call '#git@parf.us' 'diff ab'"
+      "example": "agent-bus call '#git' 'diff ab'"
     },
     "pull": {
       "help": "Update a checkout by fast-forward only. A revision selects a detached checkout; a revision and file restore only that file.",
