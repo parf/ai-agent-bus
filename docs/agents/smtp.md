@@ -8,7 +8,8 @@
 ## What it does
 
 - ✅ **Send one message:** a subject, plain text, optional HTML, to up to 20 recipients across to, cc and bcc (`send`).
-- ✅ **From is always the configured account;** callers cannot change it or add other headers.
+- ✅ **Reply in a thread:** add headers such as In-Reply-To, References, Reply-To or Auto-Submitted; the answer names the Message-ID the mail carries ([headers](#headers)).
+- ✅ **From is the configured account** unless Configuration lets callers set it.
 - ⚠️ **Each call submits once and never retries;** HTML is never rendered and nothing is fetched.
 - 🚫 **Not for:** reading mail (use [IMAP](imap.md#what-it-does)), attachments (not supported), or bulk mailing lists.
 
@@ -31,6 +32,7 @@ agent-bus help '#smtp/work@node.example'
 
 - **Mail the team a build report:** send `{"method":"send","to":["team@example.com"],"subject":"Build report","text":"Build passed."}`.
 - **Send HTML with an archive copy:** add `"bcc":["archive@example.com"]` and an `html` string to the same JSON.
+- **Answer in the requester's thread:** add `"headers":{"In-Reply-To":"<req@example.org>","References":"<req@example.org>","Auto-Submitted":"auto-replied"}`; keep the answer's `message_id` to match their reply.
 - **Each send is real mail:** do it only when you mean to.
 
 ## Installing it
@@ -79,6 +81,7 @@ For another SMTP provider, set the [Configuration](#configuration) and [private 
 | `recipients` | Optional array of exact addresses or domains; omitted or empty admits any recipient |
 | `cafile` | Optional public CA trust file readable inside the sandbox; omitted uses system trust |
 | `allow_plaintext` | Default false; true permits plain mode only to a loopback address and allows port 25 |
+| `allow_from` | Default false; true lets callers set the From and Sender headers. The envelope sender stays `sender` |
 
 </details>
 
@@ -108,16 +111,17 @@ For another SMTP provider, set the [Configuration](#configuration) and [private 
 - **Only the owner at first** (`@owner`).
 - **A grant means "send as this mailbox",** with no volume limit beyond the provider's quotas.
 - **Set `recipients` before granting it broadly.**
+- **A caller's Reply-To sends answers wherever the caller likes,** and with `allow_from` its From names anyone; grant such an instance only to callers you would let write as this mailbox.
 
 ## Troubleshooting
 
 | Answer | Meaning and what to do |
 |---|---|
-| accepted | Server accepted the message (queue id if given); not a promise of inbox delivery. |
+| accepted | Server accepted the message (queue id if given), with the `message_id` it carries; not a promise of inbox delivery. |
 | partial | Accepted for the named recipients; refused ones carry codes. Do not resend to everyone. |
 | refused | Definite SMTP refusal (auth, MAIL FROM or final DATA 4xx/5xx); code and reason, credentials masked. |
 | not_sent | Bad request, missing credentials or a failure before sending; nothing was sent. |
-| unknown | Connection lost while sending; the mail may have gone out. Check before retrying (the answer says so too). |
+| unknown | Connection lost while sending; the mail may have gone out. Check for its `message_id` before retrying (the answer says so too). |
 | `invalid_grant` | Renew the account's consent and refresh token. |
 
 ## Warnings and alerts
@@ -132,12 +136,19 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 | warning | A send's outcome is `unknown`: the connection was lost while sending | Check before anyone retries |
 | warning | Some recipients were refused (`partial`), or the server refused a send for a reason other than sign-in | Read the codes; check the recipients and the quota |
 
+## Headers
+
+- **What:** `headers` is an object of header names and values, added to the mail exactly as given, after the agent's own headers.
+- **Taken:** at most 20, each one line of printable ASCII (tabs allowed) of at most 998 bytes with its name; a name is a token such as `In-Reply-To`, given once in any case.
+- **Never:** Date and Message-ID are always the agent's; To, Cc, Bcc and Subject are fields; Return-Path, Received, DKIM-*, ARC-*, Authentication-Results, MIME-Version and Content-* belong to the servers and the body. From and Sender need `allow_from`.
+- **Refused:** a CR, LF or NUL, a longer line (no folding), a non-ASCII value, a name not a token, a repeated name or a 21st header; the error names the header and nothing is sent.
+
 ## Technical details
 
 <details>
 <summary>Message rules and limits</summary>
 
-- Fields: subject, text, optional html, to, cc, bcc; no From, Reply-To, Sender, Message-ID or other headers; duplicate recipients submit once; Bcc stays in the SMTP envelope only.
+- Fields: subject, text, optional html, to, cc, bcc and [headers](#headers); duplicate recipients submit once; Bcc stays in the SMTP envelope only.
 - Addresses: one bare ASCII address each, no display name or quoted local part; local parts use letters, digits, `.`, `_`, `+`, `'` or `-`; punycode domains.
 - The sender supplies From and MAIL FROM; EHLO uses its domain; Date is set at build; MIME keeps outgoing bytes 7-bit, including Russian text.
 - Auth: AUTH PLAIN (app passwords) or Google OAuth2 XOAUTH2.
