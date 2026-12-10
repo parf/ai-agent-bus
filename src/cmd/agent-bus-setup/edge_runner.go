@@ -193,7 +193,8 @@ func readEdgeToken(in io.Reader) (string, error) {
 // edgeWho asks the bus at addr who token is, and checks that it is an edge
 // runner for this box: #runner@<host>, host not the bus's own realm.
 func edgeWho(addr, token, pin string, hostnames []string) (string, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	// A redirect never takes the token header elsewhere, https to http included.
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if strings.HasPrefix(addr, "https://") {
 		client.Transport = &http.Transport{TLSClientConfig: tlsdir.ClientConfig(pin, nil, "--fingerprint")}
 	}

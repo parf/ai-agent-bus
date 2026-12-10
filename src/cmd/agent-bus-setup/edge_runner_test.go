@@ -524,3 +524,20 @@ func TestEdgeBoxHoldsNoBusState(t *testing.T) {
 		t.Fatalf("a local bus: %v", err)
 	}
 }
+
+func TestEdgeWhoFollowsNoRedirect(t *testing.T) {
+	var leaked string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("X-Agent-Bus-Token")
+		json.NewEncoder(w).Encode(map[string]string{"you": "#runner@edge1", "realm": "node"})
+	}))
+	defer elsewhere.Close()
+	bus := httptest.NewServer(http.RedirectHandler(elsewhere.URL+"/status", http.StatusFound))
+	defer bus.Close()
+	if _, err := edgeWho(bus.URL, "c0ffee", "", []string{"edge1"}); err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("a redirect was followed: %v", err)
+	}
+	if leaked != "" {
+		t.Fatalf("the token reached the redirect's target")
+	}
+}
