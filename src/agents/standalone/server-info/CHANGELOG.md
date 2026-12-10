@@ -1,5 +1,9 @@
 # server-info changelog
 
+## 1.0.7
+
+The standalone starter writes one spelling of the name everywhere: unit, registration, token and markers.
+
 ## 1.0.6
 
 The standalone starter pairs a bare name with the bus realm spelling, so removal unregisters and the reinstall guard holds; help names the agent bare.

@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.14 — 2026-12-10
+
+Folder refusals in Ask AI and setup name the mode and the chmod cure; check-deploy fails on an enabled agent with no reader; the standalone starter writes one name spelling.
+
 ## 1.1.13 — 2026-12-10
 
 Bare names everywhere: agent help names agents bare; the standalone starter pairs names as the daemon does.
