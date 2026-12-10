@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.10
+
+Status carries tracked_digest: the file count and a sha256 over each tracked path and fingerprint, for subscriber drift checks.
+
 ## 1.0.9
 
 Ships the client that checks its own-realm name through the daemon.

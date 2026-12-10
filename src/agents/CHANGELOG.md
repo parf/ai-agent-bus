@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.24 — 2026-12-09
+
+FileScan status carries tracked_digest.
+
 ## 1.0.23 — 2026-12-09
 
 #rag prunes finished bulk jobs after seven days.
