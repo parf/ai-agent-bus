@@ -264,7 +264,8 @@ The agent's reply is a send to this instance, so the instance's access list must
 `tracked_digest` lets a subscriber see whether its copy of the folder still matches FileScan's, without listing it. FileScan computes it from the hashes it already stores and reads no file.
 
 - `files` is the number of tracked files.
-- `sha256` is the SHA-256, in hex, of one line per tracked file, sorted by path in code-point order (the same as UTF-8 byte order): the path in UTF-8, a NUL byte, the file's SHA-256 in hex, and a newline.
+- `sha256` is the SHA-256, in hex, of one line per tracked file, sorted by the path's bytes: the path's bytes as on disk (UTF-8 for an ordinary name), a NUL byte, the file's SHA-256 in hex, and a newline.
+- `files` can be lower than `tracked`: `tracked` also counts a removed file whose delete is still owed to a subscriber.
 - An empty folder gives `files` 0 and the SHA-256 of nothing.
 - Every tracked file has its hash; a state file with a tracked entry lacking one is refused as `state_corrupt`.
 

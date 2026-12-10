@@ -199,13 +199,14 @@ def rag_check(bus,target,namespace,table,path,content_hash,*,timeout):
 
 def tracked_digest(items):
     """status's drift check over the tracked files, from their stored hashes alone (no file is read): files is
-    their count, sha256 the hash of each `path NUL fp LF`, sorted by path (code point order, the same as
-    UTF-8 byte order). A path holds no
-    NUL and fp is the file's sha256 hex, so the input is unambiguous. A tombstone (`gone`) is not a tracked
+    their count, sha256 the hash of each `path NUL fp LF`, the path as its bytes on disk (a name that is not
+    UTF-8 is held with surrogate escapes and goes back to its own bytes), sorted by those bytes. A path holds
+    no NUL and fp is the file's sha256 hex, so the input is unambiguous. A tombstone (`gone`) is not a tracked
     file; every other item has its fp, or the state is refused when it is read."""
     h=hashlib.sha256();files=0
-    for path in sorted(k for k,r in items.items() if not r.get('gone')):
-        h.update(path.encode()+b'\0'+items[path]['fp'].encode()+b'\n');files+=1
+    disk=lambda path:path.encode('utf-8','surrogateescape')
+    for path in sorted((k for k,r in items.items() if not r.get('gone')),key=disk):
+        h.update(disk(path)+b'\0'+items[path]['fp'].encode()+b'\n');files+=1
     return {'files':files,'sha256':h.hexdigest()}
 
 

@@ -155,6 +155,20 @@ class CallTests(Base):
         self.assertEqual(fs.tracked_digest(dict(reversed(list(items.items())))),{'files':4,'sha256':want},'insertion order does not count')
         self.assertEqual(fs.tracked_digest({}),{'files':0,'sha256':hashlib.sha256(b'').hexdigest()})
 
+    def test_status_tracked_digest_takes_a_name_that_is_not_utf8_as_its_bytes_on_disk(self):
+        A,B,C='a'*64,'b'*64,'c'*64
+        # Python holds the byte \xff of a name that is not UTF-8 as the surrogate \udcff. By bytes, \xff sorts
+        # after \ue000 (ee 80 80); by code point it would sort before it.
+        items={'\udcff.md':{'fp':A},'\ue000.md':{'fp':B},'bad\udcff.md':{'fp':C}}
+        want=hashlib.sha256(b'bad\xff.md\0'+C.encode()+b'\n'+'\ue000.md'.encode()+b'\0'+B.encode()+b'\n'+b'\xff.md\0'+A.encode()+b'\n').hexdigest()
+        self.assertEqual(fs.tracked_digest(items),{'files':3,'sha256':want})
+
+    def test_status_answers_with_a_file_whose_name_is_not_utf8(self):
+        with open(os.path.join(os.fsencode(self.root),b'bad\xff.md'),'wb') as f:f.write(b'1')
+        self.agent.tick()
+        want=hashlib.sha256(b'bad\xff.md\0'+hashlib.sha256(b'1').hexdigest().encode()+b'\n').hexdigest()
+        self.assertEqual(self.agent.status()['tracked_digest'],{'files':1,'sha256':want})
+
     def test_status_refuses_a_state_whose_tracked_file_has_no_hash(self):
         self.put('one.md','1');self.agent.tick()
         path=self.agent.state.path;state=json.loads(path.read_text());del state['items']['one.md']['fp'];path.write_text(json.dumps(state))
