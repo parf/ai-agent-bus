@@ -82,7 +82,8 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
   - The run moved 37 records in 1108 changes and ended `the daemon loads the result`; the daemon started on it and `check-deploy` was green. Backup before it: `daemon-1.1.10-pre-sn1-20261210T174059Z.tar`.
   - The inventory names of `discord`, `rag/main`, `telegram` and `tmux-sessions/main` were renamed to bare and the runners reloaded.
   - Run 2, the same day: `#rag/memex`, `#rag/mdhouse`, `#filescan/memex` and `#filescan/mdhouse` in 40 changes; backup before it: `daemon-1.1.10-pre-sn1b-20261210T174337Z.tar`. Their user-runner inventory entries set no `name`, so none needed renaming.
-  - Not moved: `#memex` (waits for the owner), `#mdhouse`, sessions and `smoke-gate` ([FUTURE](FUTURE.md#unmoved-names)).
+  - Run 3, the same day: `#mdhouse` in 7 changes; backup before it: `daemon-1.1.10-pre-sn1c-20261210T175124Z.tar`; `check-deploy` green.
+  - Not moved: `#memex` (waits for the owner), sessions and `smoke-gate` ([FUTURE](FUTURE.md#unmoved-names)).
 
 ## FileScan drift check
 
