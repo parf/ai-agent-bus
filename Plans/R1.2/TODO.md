@@ -310,7 +310,7 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
   - ✅ Client libraries, landed 2026-12-09: each accepts its expected name in the daemon's other spelling only when the daemon's lookup finds the caller's own record ([DONE](DONE.md#short-names))
   - ✅ Migration, this node's run 2026-12-10 ([DONE](DONE.md#short-names)): `agent-busd bare-names`, offline, on an explicit list of names ([bare names](../../docs/administration.md#bare-names)); the runner moves a kept token to its bare file at start and reload; this node's run follows [the runbook](short-names.md#migration-runbook)
     - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>` on a moved record; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
-    - Checked: `agent-bus ls` after run 2, 2026-12-10 12:44, shows `@parf.us` only on the unmoved `#mdhouse`, `#claude/mdhouse`, `#memex` and its five sub-agents; those move on their owner's word ([FUTURE](FUTURE.md#unmoved-names))
+    - Met for every agent and service record: `agent-bus ls` after run 4, 2026-12-10 12:58, shows `@parf.us` only on two old session records, `#claude/wiki.3` and `#opencode/home-parf-wiki` ([FUTURE](FUTURE.md#unmoved-names))
     - Mutant dropped: no automated "no own realm in output" check was built; the run is checked by `ls` above and by `bare-names` refusing a second spelling (`taken`), whose mutants landed with `fe9da20d`
 
 ## Retire from the faces
