@@ -127,6 +127,9 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	runnerName := fs.String("name", "", "with --runner: a further system runner's `role`; none is the host runner")
 	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; with --name or --user-runner, the installer by default")
 	purge := fs.Bool("purge", false, "remove private data with --runner uninstall or --user-install uninstall")
+	edgeHost := fs.String("host", "", "with --runner edge: the edge box's `host`, the realm of its #runner@<host>")
+	edgeBus := fs.String("bus", "", "on an edge box, with --runner: the remote bus's http:// or https:// `address`; install reads the runner's token from standard input")
+	printToken := fs.Bool("print-token", false, "with --runner edge: write the new token even when standard output is a terminal")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
 	userInstall := fs.Bool("user-install", false, "install for this login only, inside its home folder, with no sudo (macOS)")
 	layout := setupLayoutFlag(fs, runtime.GOOS)
@@ -190,6 +193,9 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	if runtime.GOOS == "darwin" {
 		return darwinSetupWithRunner(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
 	}
+	if *runnerV != "" && (*runnerV == "edge" || *edgeBus != "") {
+		return edgeCommand(fs, *runnerV, *edgeHost, *edgeBus, *runnerFor, *printToken, *purge, *dry)
+	}
 	if *runnerV != "" {
 		var contrary []string
 		fs.Visit(func(f *flag.Flag) {
@@ -209,6 +215,9 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 		forSet := false
 		fs.Visit(func(f *flag.Flag) { forSet = forSet || f.Name == "for" })
 		return runnerVerb(*runnerV, *runnerName, *runnerFor, forSet, *purge, *dry)
+	}
+	if *edgeHost != "" || *edgeBus != "" || *printToken {
+		return fmt.Errorf("--host, --bus and --print-token go with --runner")
 	}
 	if *purge {
 		return fmt.Errorf("--purge goes with --runner uninstall")

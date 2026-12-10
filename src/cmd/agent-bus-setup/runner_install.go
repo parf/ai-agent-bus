@@ -66,6 +66,7 @@ type systemRunner struct {
 	name     string // #runner@<realm>, or #runner/<role>@<realm>
 	unit     string // agent-bus-runner.service or agent-bus-runner@<role>.service
 	unitPath string // the file that unit comes from
+	edge     bool   // an edge box's host runner: its record is the bus node's (edge_runner.go)
 }
 
 func (p systemRunner) host() bool { return p.role == hostRunnerRole }
@@ -216,7 +217,7 @@ func runnerPlan(verb string, p systemRunner, st runnerState, want string, purge 
 	installed := st.account && st.unit != "" && st.record && st.envValid
 	switch verb {
 	case "install":
-		if !st.user {
+		if !st.user && !p.edge {
 			return nil, fmt.Errorf("%s is not an active bus User; a runner belongs to one", p.person)
 		}
 		if !st.account {
@@ -258,7 +259,7 @@ func runnerPlan(verb string, p systemRunner, st runnerState, want string, purge 
 		if st.enabled || st.active {
 			add("stop and disable "+p.unit, func() error { return ops.systemctl("disable", "--now", p.unit) })
 		}
-		if st.record {
+		if st.record && !p.edge {
 			add("remove "+p.name+" from the bus; the agents it created stay "+p.person+"'s", func() error { return ops.removeRecord(p) })
 		}
 		// Shared code is never a person's uninstall target, even with --purge.
@@ -335,6 +336,9 @@ func (p systemRunner) what() string {
 
 // installLine is the command that installs p.
 func (p systemRunner) installLine() string {
+	if p.edge {
+		return "--runner install --bus <address>, with the runner's token on standard input"
+	}
 	if p.host() {
 		return "--runner install"
 	}
@@ -416,7 +420,10 @@ func runnerVerb(verb, role, person string, forSet, purge, dry bool) error {
 }
 
 // runnerOps is what the verbs do to the host and the bus.
-type runnerOps struct{ bus *ownerClient }
+type runnerOps struct {
+	bus   *ownerClient
+	token string // an edge's runner token, read from standard input; never minted here
+}
 
 func (o runnerOps) run(name string, args ...string) error { return run(name, args...) }
 
@@ -488,10 +495,17 @@ func nodeOwner(bus realmBus) (string, error) {
 // writeEnv puts the runner's agent's token where only its account reads it,
 // whole or not at all.
 func (o runnerOps) writeEnv(p systemRunner) error {
-	code, out, err := o.bus.call("POST", "/token", map[string]any{"name": p.name})
-	var t struct{ Token string }
-	if err != nil || code != 200 || json.Unmarshal(out, &t) != nil || t.Token == "" {
-		return fmt.Errorf("no token for %s: %d %s", p.name, code, strings.TrimSpace(string(out)))
+	token := o.token
+	if !p.edge {
+		code, out, err := o.bus.call("POST", "/token", map[string]any{"name": p.name})
+		var t struct{ Token string }
+		if err != nil || code != 200 || json.Unmarshal(out, &t) != nil || t.Token == "" {
+			return fmt.Errorf("no token for %s: %d %s", p.name, code, strings.TrimSpace(string(out)))
+		}
+		token = t.Token
+	}
+	if token == "" {
+		return fmt.Errorf("no token for %s", p.name)
 	}
 	account, err := user.Lookup(p.account)
 	if err != nil {
@@ -516,7 +530,7 @@ func (o runnerOps) writeEnv(p systemRunner) error {
 	if err := f.Chown(uid, gid); err != nil {
 		return err
 	}
-	if _, err := f.WriteString("AGENT_BUS_TOKEN=" + t.Token + "\n"); err != nil {
+	if _, err := f.WriteString("AGENT_BUS_TOKEN=" + token + "\n"); err != nil {
 		return err
 	}
 	if err := f.Close(); err != nil {
