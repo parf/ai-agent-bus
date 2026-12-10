@@ -203,6 +203,7 @@ type runner struct {
 	say       io.Writer
 	bus       *client // as the runner's agent
 	addr      string  // where the bus is: a socket path, or an address
+	relay     string  // the relay's socket an agent is given when addr is TCP (relay.go); "" otherwise
 
 	reloadWaitMu sync.Mutex               // serialize reload answers without holding other controls
 	reloadMu     sync.Mutex               // a reload may drop mu while the same key retires
@@ -253,6 +254,12 @@ func (r *runner) run(ctx context.Context) error {
 	if err := r.become(); err != nil {
 		return err
 	}
+	stopRelay, err := r.startRelay()
+	if err != nil {
+		return err
+	}
+	// Deferred first, so it runs last: the agents have stopped by then.
+	defer stopRelay()
 	r.configureAskAI()
 	if r.askAIJobsLease != nil {
 		defer r.askAIJobsLease.Close()

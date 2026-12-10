@@ -224,7 +224,7 @@ func (k *keeper) command() (*exec.Cmd, *jail, error) {
 		Argv: []string{"/bin/sh", "-c", "exec " + launch.cmd},
 		Work: s.work, Read: append(launch.read, dirRead...), Over: launch.over, Net: launch.net, TmpSize: j.tmp, Seccomp: len(j.seccomp) > 0,
 	}
-	addr := k.r.addr
+	addr := k.r.childAddr()
 	if strings.HasPrefix(addr, "/") {
 		job.Bind = []string{addr}
 	}
@@ -337,7 +337,7 @@ func socketIdentity(path string) (socketID, bool) {
 // retries with backoff: one that appeared before the mount would otherwise run
 // unwatched for good.
 func (k *keeper) socketToWatch() (*boundSocket, error) {
-	addr := k.r.addr
+	addr := k.r.childAddr()
 	if !strings.HasPrefix(addr, "/") || k.r.launchSettings(k.s).box.Name() == "off" {
 		return nil, nil
 	}
