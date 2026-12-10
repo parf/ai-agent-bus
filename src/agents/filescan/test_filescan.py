@@ -147,6 +147,28 @@ class FlowTests(Base):
 
 
 class CallTests(Base):
+    def test_status_tracked_digest_is_the_count_and_a_hash_over_sorted_path_and_fp(self):
+        A,B,C='a'*64,'b'*64,'c'*64
+        items={'b.md':{'fp':B},'\u00e9.md':{'fp':C},'a/z.md':{'fp':A},'old.md':{'fp':A,'gone':True},'new\nline.md':{'fp':B}}
+        want=hashlib.sha256(b'a/z.md\0'+A.encode()+b'\n'+b'b.md\0'+B.encode()+b'\n'+b'new\nline.md\0'+B.encode()+b'\n'+'\u00e9.md'.encode()+b'\0'+C.encode()+b'\n').hexdigest()
+        self.assertEqual(fs.tracked_digest(items),{'files':4,'sha256':want})
+        self.assertEqual(fs.tracked_digest(dict(reversed(list(items.items())))),{'files':4,'sha256':want},'insertion order does not count')
+        self.assertEqual(fs.tracked_digest({}),{'files':0,'sha256':hashlib.sha256(b'').hexdigest()})
+
+    def test_status_refuses_a_state_whose_tracked_file_has_no_hash(self):
+        self.put('one.md','1');self.agent.tick()
+        path=self.agent.state.path;state=json.loads(path.read_text());del state['items']['one.md']['fp'];path.write_text(json.dumps(state))
+        with self.assertRaises(fs.core.SyncError) as caught:self.agent.status()
+        self.assertEqual(caught.exception.code,'state_corrupt')
+
+    def test_status_tracked_digest_follows_the_files_from_their_stored_hashes(self):
+        self.put('one.md','1');self.put('sub/two.md','22');self.agent.tick()
+        sha=lambda text:hashlib.sha256(text.encode()).hexdigest()
+        want={'files':2,'sha256':hashlib.sha256(b'one.md\0'+sha('1').encode()+b'\n'+b'sub/two.md\0'+sha('22').encode()+b'\n').hexdigest()}
+        self.assertEqual(self.agent.status()['tracked_digest'],want)
+        self.put('one.md','changed');self.agent.tick()
+        self.assertNotEqual(self.agent.status()['tracked_digest'],want,'a changed file changes the digest')
+
     def test_status_warns_with_a_count_when_an_include_names_a_directory_and_selects_no_file(self):
         # J124: a bare `sub` names the folder, not the files below it; `sub/*` takes them. A wildcard pattern gets no advice.
         self.put('sub/f.md');self.put('top.md')

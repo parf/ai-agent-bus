@@ -19,7 +19,7 @@
 
 | Call | Result |
 |---|---|
-| `status` | Mode and any fallback, files tracked, each subscriber's progress, last scan, state size against its cap, files skipped for RAG, a paused guard |
+| `status` | Mode and any fallback, files tracked and their [digest](#drift-check), each subscriber's progress, last scan, state size against its cap, files skipped for RAG, a paused guard |
 | `scan [confirm:true]` | Walks the folder now; `confirm:true` (Owners and Maintainers) releases a held mass delete |
 | `reset confirm:true` | Forgets every tracked file and mark, keeps the subscriptions and replays everything. **Pending deletes are lost.** Owners and Maintainers only; a damaged state file is replaced and its subscriptions go with it |
 | `sub add <target> [/regex/] [bigfile] [confirms] [replay:false]` | Sends each change to a queue until the bus accepts it, or with `confirms` to an agent until it [answers ok](#an-agent-that-confirms); a bare agent is refused as `agent_contract_missing`; existing files first unless `replay:false` |
@@ -252,12 +252,21 @@ The agent's reply is a send to this instance, so the instance's access list must
 | Call | Answer fields |
 |---|---|
 | `scan` | `seen` integer, `created_or_changed` integer, `deleted` integer, `held` string or null (why deletes were held), `skipped` integer, `capped` boolean |
-| `status` | `mode`, `effective_mode`, `fallback` (string or null), `tracked` integer, `last_scan` (epoch seconds or null), `skipped` (a list of `[path, reason]`), `state_bytes`, `state_max`, `subscribers` (a list of `{id, target, sent, confirmed, dropped, pending}`), `paused` (`{kind, reason, at}` or null), `skipped_for_rag` (a map from subscription id to a map from path to reason) |
+| `status` | `mode`, `effective_mode`, `fallback` (string or null), `tracked` integer, `tracked_digest` (`{files, sha256}`, the [drift check](#drift-check)), `last_scan` (epoch seconds or null), `skipped` (a list of `[path, reason]`), `state_bytes`, `state_max`, `subscribers` (a list of `{id, target, sent, confirmed, dropped, pending}`), `paused` (`{kind, reason, at}` or null), `skipped_for_rag` (a map from subscription id to a map from path to reason) |
 | `sub add` | `id`, `target`, `selector`, `created_by`, `created_at`, `sent`, `confirmed`, `dropped` |
 | `sub list` | `subscriptions`: those fields and `pending` for each |
 | `sync` | `result` (`confirmed`, `incomplete`, `unknown` or `failed`), `confirmed` integer (files stored as their current version), `remaining` integer (files and removals still owed), `capped` boolean, `sent` integer, `files` (up to 200 `{path, state, reason}`, `state` one of `failed`, `unknown`, `in_flight`) |
 
 **Progress** is the `status` snapshot: files tracked, and for each subscriber its `sent`, `confirmed`, `dropped` and `pending` counts. `pending` 0 with `paused` null means delivery is caught up for the state FileScan has scanned, not that the folder is fully read: files not yet scanned are not in `pending`, and held deletes are not counted. To know the folder is read, `last_scan` is not null and the latest `scan` answer shows `capped` false; a capped scan stopped early, so scan again until it does not.
+
+#### Drift check
+
+`tracked_digest` lets a subscriber see whether its copy of the folder still matches FileScan's, without listing it. FileScan computes it from the hashes it already stores and reads no file.
+
+- `files` is the number of tracked files.
+- `sha256` is the SHA-256, in hex, of one line per tracked file, sorted by path in code-point order (the same as UTF-8 byte order): the path in UTF-8, a NUL byte, the file's SHA-256 in hex, and a newline.
+- An empty folder gives `files` 0 and the SHA-256 of nothing.
+- Every tracked file has its hash; a state file with a tracked entry lacking one is refused as `state_corrupt`.
 
 **What does not exist:**
 

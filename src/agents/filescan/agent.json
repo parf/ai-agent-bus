@@ -34,13 +34,13 @@
       "example": "agent-bus call '#filescan/vault@parf.us' help"
     },
     "status": {
-      "help": "Mode and any fallback, files tracked, each subscriber's progress, the last scan, the state size against its cap, files skipped for RAG, and a paused guard.",
+      "help": "Mode and any fallback, files tracked and their digest for drift checks, each subscriber's progress, the last scan, the state size against its cap, files skipped for RAG, and a paused guard.",
       "role": [
         "read",
         "write"
       ],
       "args": [],
-      "returns": "{mode,effective_mode,fallback,tracked,last_scan,skipped,state_bytes,state_max,subscribers,paused,skipped_for_rag}"
+      "returns": "{mode,effective_mode,fallback,tracked,tracked_digest,last_scan,skipped,state_bytes,state_max,subscribers,paused,skipped_for_rag}"
     },
     "scan": {
       "help": "Walk the folder now and send what changed. confirm:true (Owners and Maintainers) releases a held mass delete after you have checked the folder.",

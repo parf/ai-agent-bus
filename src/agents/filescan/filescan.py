@@ -197,6 +197,18 @@ def rag_check(bus,target,namespace,table,path,content_hash,*,timeout):
     return 'unknown'
 
 
+def tracked_digest(items):
+    """status's drift check over the tracked files, from their stored hashes alone (no file is read): files is
+    their count, sha256 the hash of each `path NUL fp LF`, sorted by path (code point order, the same as
+    UTF-8 byte order). A path holds no
+    NUL and fp is the file's sha256 hex, so the input is unambiguous. A tombstone (`gone`) is not a tracked
+    file; every other item has its fp, or the state is refused when it is read."""
+    h=hashlib.sha256();files=0
+    for path in sorted(k for k,r in items.items() if not r.get('gone')):
+        h.update(path.encode()+b'\0'+items[path]['fp'].encode()+b'\n');files+=1
+    return {'files':files,'sha256':h.hexdigest()}
+
+
 def rag_id(path):
     """(id, key1): the path itself as the id when RAG takes it, else a hash with the path kept in key1."""
     # RAG counts UTF-8 bytes, not characters: 128 bytes for an id.
@@ -1079,7 +1091,7 @@ class FileScan:
         subs=[{'id':i,'target':r['target'],'sent':r['sent'],'confirmed':r['confirmed'],'dropped':r['dropped'],
                'pending':len(core.pending(state,i,lambda k,row=r:self._wanted(row,k) if row['selector'].get('pattern') and (row['id'],row['selector']['pattern']) in self.matched else True))} for i,r in sorted(state['subs'].items())]
         size=len(json.dumps(state,separators=(',',':')))
-        return {'mode':self.settings['mode'],'effective_mode':self.effective_mode(),'fallback':self.fallback,'tracked':len(state['items']),'last_scan':meta.get('last_scan'),
+        return {'mode':self.settings['mode'],'effective_mode':self.effective_mode(),'fallback':self.fallback,'tracked':len(state['items']),'tracked_digest':tracked_digest(state['items']),'last_scan':meta.get('last_scan'),
                 'skipped':meta.get('skipped',[]),'warnings':[include_warning(p,n,d) for p,n,d in meta.get('include_dirs',[])],'state_bytes':size,'state_max':self.settings['state_max'],'subscribers':subs,'paused':meta.get('paused'),'skipped_for_rag':{i:v for i,v in self.skipped.items() if v}}
 
     def effective_mode(self):
