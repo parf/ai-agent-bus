@@ -122,6 +122,11 @@ func TestTheSocketIsTheRunnersAlone(t *testing.T) {
 	if _, err := Listen(filepath.Join(open, "bus.sock"), bus.dial, Options{}); err == nil || !strings.Contains(err.Error(), "mode 0700") {
 		t.Fatalf("a 0755 directory: %v", err)
 	}
+	notDir := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(notDir, nil, 0o600)
+	if _, err := Listen(filepath.Join(notDir, "bus.sock"), bus.dial, Options{}); err == nil || !strings.Contains(err.Error(), "mode 0700") {
+		t.Fatalf("a file for a directory: %v", err)
+	}
 	link := filepath.Join(t.TempDir(), "link")
 	os.Symlink(relayDir(t), link)
 	if _, err := Listen(filepath.Join(link, "bus.sock"), bus.dial, Options{}); err == nil || !strings.Contains(err.Error(), "mode 0700") {
