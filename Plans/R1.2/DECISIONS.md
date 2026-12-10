@@ -6,6 +6,7 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 
 | Decision topic | Substance | Earlier rows |
 |---|---|---|
+| M.6b a runner is an agent: the same registration, ACL and ownership; any person can run runners, the Owner may register one for another person, and a runner serves only its Owner's agents | [edge runners](runner.md#edge-runners) | Owner, 2026-12-09, through #ab-ceo: "any person can run runners", "runner is just an agent" |
 | M.6b an edge runner is `#runner@<host>`, the `@` part naming its box; `/` is for instances; its sandboxed agents reach the remote bus through a runner-owned relay socket, never their own network | [edge runners](runner.md#edge-runners), [task](TODO.md#runner-extensions) | Owner, 2026-12-09, through #ab-dir; replaces RD34 |
 | RW15 runner logs: a managing `logs <agent>` runner call answers the agent's last 200 lines or 64 KiB of stderr, whichever is smaller, masked by the runner's existing secret filter; the Web Face shows it on the agent page | [task](TODO.md#runner-web-additions), [runner call](../../docs/runner/operations.md#one-agents-recent-stderr-over-the-bus) | Owner, 2026-12-09, through #ab-dir |
 | Runner hardening (M.14) and Q276–Q280 move from R1.1 to R1.2, keeping their IDs | [Runner hardening proposal](runner-hardening.md#runner-hardening-proposal), [task](TODO.md#runner-hardening), [questions](runner-hardening.md#questions) | Owner, in chat to #ab-ceo, 2026-11-06 ~10:45: "Runner hardening => postpone to R.1.2" ([quoted](QUESTIONS.md#runner-hardening)) |

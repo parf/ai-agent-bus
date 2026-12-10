@@ -10,8 +10,8 @@ An edge box hosts agents and holds no bus state; its daemon is elsewhere. Owner,
 |---|---|
 | Name | `#runner@<host>`: the `@` part names the box it runs on; `/` stays for instances (`#runner/<role>`, `#runner/<login>-user`) |
 | Its agents | `#<agent>@<host>`, as the runner already names agents outside the bus's own realm; never paired with the main node's bare names |
-| Host | A realm name other than the bus's own. A realm a directory backs admits names only by enrolment, so the daemon refuses the registration. An existing `#runner@<host>` must be the Owner's own Agent, not retired: setup reuses it and issues no second token; `agent-bus token --rotate` replaces one |
-| Registration | The remote bus's Owner registers `#runner@<host>` and issues its token; setup on the edge takes the bus address and that token, the token through standard input only |
+| Host | A realm name other than the bus's own. A realm a directory backs admits names only by enrolment, so the daemon refuses the registration. An existing `#runner@<host>` must be the registering person's own Agent, not retired: setup reuses it and issues no second token; `agent-bus token --rotate` replaces one |
+| Registration | A runner is an agent: the same registration, ACL and ownership. Any person registers `#runner@<host>` for their own machine, and the Owner may register one for another person; the runner serves only its Owner's agents. Setup on the bus node writes the token once; setup on the edge takes the bus address and that token, the token through standard input only |
 | Sandboxed agents | A runner-owned relay socket, mode 0600, bound into each sandboxed child, carries bytes to the remote daemon; each child calls with its own token and the relay adds no identity, so the child's network stays off |
 
 Landings: this decision; setup's remote mode and token handover; the relay; user docs.
