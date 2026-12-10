@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.11 — 2026-12-10
+
+Ask AI starts again under a bare runner: its session name is bare, with a realm only under a realm-named runner.
+
 ## 1.1.10 — 2026-12-09
 
 FileScan reports a tracked-files digest in status for drift checks.
