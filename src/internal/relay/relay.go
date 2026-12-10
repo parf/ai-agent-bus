@@ -39,6 +39,9 @@ func Target(addr string) (Dialer, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("the relay reaches a bus at an http:// or https:// address, not %q", addr)
 	}
+	if h := u.Hostname(); u.Scheme == "http" && h != "localhost" && (net.ParseIP(h) == nil || !net.ParseIP(h).IsLoopback()) {
+		return nil, fmt.Errorf("the relay reaches a plain http:// bus on loopback only, not %q: the token would cross the network in the clear", addr)
+	}
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("the relay reaches a bus at its host and port only, not %q", addr)
 	}
@@ -137,11 +140,13 @@ func (r *Relay) Serve() error {
 			c.Close()
 			continue
 		}
-		if !r.track(c) {
+		if !r.track(c, true) {
 			<-r.slots
 			continue
 		}
-		r.wg.Add(1)
+		if afterTrack != nil {
+			afterTrack()
+		}
 		go r.pipe(c)
 	}
 }
@@ -161,8 +166,14 @@ func (r *Relay) Close() error {
 	return err
 }
 
+// afterTrack runs in Serve between tracking a connection and starting its
+// pipe; nil but in a test.
+var afterTrack func()
+
 // track records c for Close; false, and c closed, once the relay is closed.
-func (r *Relay) track(c net.Conn) bool {
+// An agent's connection counts in the wait group under the same lock, so a
+// Close that sees it tracked also waits for its pipe.
+func (r *Relay) track(c net.Conn, agent bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -170,6 +181,9 @@ func (r *Relay) track(c net.Conn) bool {
 		return false
 	}
 	r.conns[c] = struct{}{}
+	if agent {
+		r.wg.Add(1)
+	}
 	return true
 }
 
@@ -195,7 +209,7 @@ func (r *Relay) pipe(c net.Conn) {
 		r.untrack(c)
 		return
 	}
-	if !r.track(up) {
+	if !r.track(up, false) {
 		r.untrack(c)
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,12 +242,12 @@ func TestCloseEndsEveryCarriedConnection(t *testing.T) {
 }
 
 func TestTargetIsAHostAndPortOnly(t *testing.T) {
-	for _, ok := range []string{"https://bus.example.com:6767", "http://127.0.0.1:6767", "https://bus.example.com/"} {
+	for _, ok := range []string{"https://bus.example.com:6767", "http://127.0.0.1:6767", "http://[::1]:6767", "http://localhost:6767", "https://bus.example.com/"} {
 		if _, err := Target(ok); err != nil {
 			t.Fatalf("%s: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "/run/agent-bus/bus.sock", "ftp://bus", "https://", "https://bus/ab", "https://bus?x=1", "https://bus#x", "https://u:p@bus"} {
+	for _, bad := range []string{"", "/run/agent-bus/bus.sock", "ftp://bus", "https://", "https://bus/ab", "https://bus?x=1", "https://bus#x", "https://u:p@bus", "http://10.0.0.1:6767", "http://bus.example.com", "http://localhost.example.com"} {
 		if _, err := Target(bad); err == nil {
 			t.Fatalf("%q accepted", bad)
 		}
@@ -311,5 +312,39 @@ func TestCloseCancelsADialInFlight(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close waited on a dial in flight")
+	}
+}
+
+// A Close that begins once a connection is tracked waits for its pipe.
+func TestCloseWaitsForAConnectionItSawTracked(t *testing.T) {
+	var ended atomic.Bool
+	r, err := Listen(filepath.Join(relayDir(t), "bus.sock"), func(ctx context.Context) (net.Conn, error) {
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		ended.Store(true)
+		return nil, ctx.Err()
+	}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	afterTrack = func() {
+		go func() { r.Close(); close(closed) }()
+		time.Sleep(100 * time.Millisecond)
+	}
+	defer func() { afterTrack = nil }()
+	go r.Serve()
+	c, err := net.Dial("unix", r.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	if !ended.Load() {
+		t.Fatal("Close returned before the connection's pipe ended")
 	}
 }
