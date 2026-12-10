@@ -111,7 +111,7 @@ For another SMTP provider, set the [Configuration](#configuration) and [private 
 - **Only the owner at first** (`@owner`).
 - **A grant means "send as this mailbox",** with no volume limit beyond the provider's quotas.
 - **Set `recipients` before granting it broadly.**
-- **A caller's Reply-To sends answers wherever the caller likes,** and with `allow_from` its From names anyone; grant such an instance only to callers you would let write as this mailbox.
+- **A caller's headers that route replies (Reply-To, Disposition-Notification-To, Return-Receipt-To, Errors-To) send answers wherever the caller likes,** and with `allow_from` its From names anyone; grant such an instance only to callers you would let write as this mailbox.
 
 ## Troubleshooting
 
@@ -150,7 +150,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 - Fields: subject, text, optional html, to, cc, bcc and [headers](#headers); duplicate recipients submit once; Bcc stays in the SMTP envelope only.
 - Addresses: one bare ASCII address each, no display name or quoted local part; local parts use letters, digits, `.`, `_`, `+`, `'` or `-`; punycode domains.
-- The sender supplies From and MAIL FROM; EHLO uses its domain; Date is set at build; MIME keeps outgoing bytes 7-bit, including Russian text.
+- The sender supplies MAIL FROM, and From unless `allow_from`; EHLO uses its domain; Date is set at build; MIME keeps outgoing bytes 7-bit, including Russian text.
 - Auth: AUTH PLAIN (app passwords) or Google OAuth2 XOAUTH2.
 - Message-ID is stable per delivered bus message id, on the sender's domain; servers need not deduplicate by it.
 - Mail up to 1 MiB, subject 998 UTF-8 bytes, reply line 4 KiB, whole reply 64 KiB; the whole operation, including DNS, TLS and auth, is bounded by the delivered deadline and 60 seconds.

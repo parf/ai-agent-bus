@@ -306,7 +306,7 @@ class SMTPTests(unittest.TestCase):
                    {'From': 'other@example.com'}, {'sender': 'other@example.com'},
                    {'X-A': 'a\r\nBcc: other@example.com'}, {'X-A': 'a\nb'}, {'X-A': 'a\rb'}, {'X-A': 'a\x00b'},
                    {'X-A': 'é'}, {'X A': 'x'}, {'X:A': 'x'}, {'': 'x'}, {'X-A': 1},
-                   {'X-A': 'x' * 995}, {f'X-{i}': 'x' for i in range(21)},
+                   {'X-A': 'x' * 994}, {f'X-{i}': 'x' for i in range(21)},
                    {'X-Dup': 'a', 'x-dup': 'b'}]
         for headers in refused:
             result = self.call(body={**self.body, 'headers': headers})
