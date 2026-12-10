@@ -323,6 +323,7 @@
       "tags": "L",
       "paths": [
         "src/agents/bedrock/",
+        "src/agents/shared/bigfile_input.py",
         "src/agents/shared/envfile.py",
         "src/agents/shared/metadata.py",
         "src/agents/shared/provider_http.py",

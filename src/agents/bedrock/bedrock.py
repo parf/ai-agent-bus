@@ -6,6 +6,7 @@ usage; `models` lists the region's text models. Kept processes read #bedrock's i
 and each reads the credentials from the record's own Secret at start. Every answer, error and log line is
 scrubbed of them: the runner never reads that Secret, so it cannot mask it.
 """
+import base64
 import http.client
 import json
 import os
@@ -26,6 +27,7 @@ from agent_bus import Bus
 from agent_bus.errors import BusError, Refusal
 from envfile import parse as parse_env
 from provider_http import MAX_BYTES, ProxyError, provider_error, arm_deadline
+from bigfile_input import FILE_MAX, Files
 import sigv4
 
 # The hosts: bedrock-runtime for Converse, bedrock for the model catalogue. Both sign as service "bedrock".
@@ -40,6 +42,12 @@ DEFAULT_REGION = 'us-east-2'
 CONFIG_KEYS = ('model', 'region')
 SECRET_NAMES = ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN')
 NOW = time.gmtime
+# Where a Converse message carries a file's bytes, and what each place takes, at Bedrock's own per-file limits in its
+# decimal megabytes: a 4,539,212-byte document is refused as over "4.5 MB". Audio has no published limit, so the
+# shared 25 MiB cap holds.
+FILE_BLOCKS = {'document': (('pdf',), 4_500_000, 'a document block'),
+               'image': (('png', 'jpeg'), 3_750_000, 'an image block'),
+               'audio': (('wav',), FILE_MAX, 'an audio block')}
 
 
 class Credentials:
@@ -166,6 +174,75 @@ def ask_request(body, model):
     return chosen, request, True
 
 
+def document_name(name):
+    """Whether Bedrock takes this document name: letters, digits, single whitespace, hyphens, parentheses and brackets."""
+    return (isinstance(name, str) and 1 <= len(name) <= 200 and not re.search(r'\s\s', name)
+            and all(c.isalnum() or c.isspace() or c in '-()[]' for c in name))
+
+
+def file_blocks(request):
+    """Each (block body, block type) of a message's content whose source names a bigfile. What Bedrock would refuse
+    after the download is refused before it: a document or image outside a user message, a document without a text
+    block beside it, or with a name Bedrock does not take."""
+    found = []
+    messages = request.get('messages')
+    for message in messages if isinstance(messages, list) else []:
+        content = message.get('content') if isinstance(message, dict) else None
+        named = []
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            for kind, body in block.items():
+                source = body.get('source') if isinstance(body, dict) else None
+                names = isinstance(source, dict) and 'bigfile' in source
+                # Only message content is read: a tool schema's own field named bigfile goes to Bedrock unchanged.
+                if kind == 'bigfile' or (isinstance(body, dict) and 'bigfile' in body) or (names and kind not in FILE_BLOCKS):
+                    raise ProxyError('a bigfile is named only as the source of a document, image or audio block of a message')
+                if names:
+                    if len(source) != 1:
+                        raise ProxyError(f'{FILE_BLOCKS[kind][2]} names a bigfile as its whole source, with nothing beside it')
+                    named.append((body, kind))
+        for body, kind in named:
+            if kind != 'audio' and message.get('role') != 'user':
+                raise ProxyError(f'{FILE_BLOCKS[kind][2]} goes only in a user message')
+            if kind == 'document' and not any(isinstance(b, dict) and 'text' in b for b in content):
+                raise ProxyError('a document block needs a text block in the same message')
+            if kind == 'document' and 'name' in body and not document_name(body['name']):
+                raise ProxyError('a document name is 1 to 200 letters, digits, single spaces, hyphens, parentheses or square brackets')
+        found += named
+    return found
+
+
+def attach_files(request, envelope, bus):
+    """Read each file the request names by bigfile reference and put its bytes in place, as Converse takes them.
+
+    Answers the bytes added, which the 1 MiB request cap does not count."""
+    blocks = file_blocks(request)
+    if not blocks:
+        return 0
+    # The daemon set from; nothing in the body names the caller.
+    files = Files(bus, envelope.get('from'))
+    for body, kind in blocks:
+        kinds, cap, where = FILE_BLOCKS[kind]
+        files.add(body['source']['bigfile'], cap, kinds, where)
+    files.check(envelope)
+    timer, _ = arm_deadline(envelope)
+    try:
+        read = files.read()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, timer)
+    added = 0
+    for number, ((body, kind), (file_kind, _, data)) in enumerate(zip(blocks, read), 1):
+        text = base64.b64encode(data).decode('ascii')
+        # The format is the file's, never the caller's word.
+        body['source'], body['format'] = {'bytes': text}, file_kind
+        if kind == 'document':
+            body.setdefault('name', f'file-{number}')
+        added += len(text)
+    return added
+
+
 def exchange(envelope, credentials, region, host, verb, path, query='', payload=b''):
     """One signed request under the caller's deadline: (status, raw body). No redirect, no retry."""
     origin = urllib.parse.urlsplit(ENDPOINT.format(host=host, region=region))
@@ -235,7 +312,7 @@ def models_answer(rows, options, default):
     return '\n'.join(lines)
 
 
-def answer(envelope, config, credentials):
+def answer(envelope, config, credentials, bus):
     """(output, exit code) for one message. Never logs a prompt, an answer, a URL, provider text or a credential."""
     status, model, sent, received = 'invalid', '', 0, 0
     try:
@@ -258,9 +335,12 @@ def answer(envelope, config, credentials):
                 raise ProxyError('provider answer exceeds 1048576 bytes')
             return output, 0
         model, request, is_json = ask_request(body, model)
+        attached = attach_files(request, envelope, bus)
         payload = json.dumps(request, ensure_ascii=False).encode()
+        request = None
         sent = len(payload)
-        if sent > MAX_BYTES:
+        # The cap is the message's own: the files' bytes came from the caller's bigfiles, past it.
+        if sent - attached > MAX_BYTES:
             raise ProxyError('request exceeds 1048576 bytes')
         code, raw = exchange(envelope, credentials, region, 'bedrock-runtime', 'POST',
                              '/model/' + urllib.parse.quote(model, safe='') + '/converse', '', payload)
@@ -323,12 +403,12 @@ def own_credentials(bus):
     return credentials, ''
 
 
-def handle(message, config, credentials):
+def handle(message, config, credentials, bus):
     """One message's answer text: a help ask, or the provider's answer."""
     asked = dispatch(HERE, message.ask)
     if asked is not None:
         return asked
-    return answer(dict(message.envelope), config, credentials)[0]
+    return answer(dict(message.envelope), config, credentials, bus)[0]
 
 
 def serve(bus, config, credentials):
@@ -342,7 +422,7 @@ def serve(bus, config, credentials):
         if message is None or message.receipt or message.re:
             continue
         try:
-            reply = handle(message, config, credentials).rstrip('\n')
+            reply = handle(message, config, credentials, bus).rstrip('\n')
         except Exception:
             # A MemoryError or a malformed envelope must not kill the kept reader. Never log the exception:
             # it may hold the payload or a key, and nothing masks this agent's stderr.

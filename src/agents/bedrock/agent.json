@@ -31,7 +31,7 @@
           "name": "prompt",
           "type": "json",
           "rest": true,
-          "help": "Prompt text, or a Converse request object in JSON with an optional model; text returns assistant text, an object returns provider JSON"
+          "help": "Prompt text, or a Converse request object in JSON with an optional model; text returns assistant text, an object returns provider JSON. In an object, a document (PDF), image (PNG, JPEG) or audio (WAV) block's source may name a bigfile on your own record or one you manage in place of its bytes: {\"bigfile\":{\"record\",\"name\",\"size\",\"sha256\"}}, up to 5 files, 32 MiB together; a document at most 4.5 MB, an image 3.75 MB"
         }
       ]
     },

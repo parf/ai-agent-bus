@@ -71,7 +71,7 @@ var bundleFiles = []string{
 	"agents/bedrock/bedrock.py", "agents/bedrock/sigv4.py",
 	"agents/bedrock/LICENSE.md", "agents/bedrock/licenses/NOTICE.md",
 	"agents/bedrock/support/agents/shared/metadata.py", "agents/bedrock/support/agents/shared/provider_http.py",
-	"agents/bedrock/support/agents/shared/envfile.py",
+	"agents/bedrock/support/agents/shared/envfile.py", "agents/bedrock/support/agents/shared/bigfile_input.py",
 	"agents/bedrock/support/agents/VERSION", "agents/bedrock/support/agents/protocol.json",
 	"agents/bedrock/support/internal/version/VERSION", "agents/bedrock/support/clients/LICENSE.md",
 	"agents/bedrock/support/clients/python/agent_bus/__init__.py",

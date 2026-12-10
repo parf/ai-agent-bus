@@ -1,5 +1,8 @@
 """#bedrock against a loopback fixture of the Bedrock APIs: no test calls AWS."""
+import base64
 import contextlib
+import datetime
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -14,15 +17,18 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest.mock import patch
+import wave
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('bedrock', HERE / 'bedrock.py')
 proxy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proxy)
 import sigv4
-from agent_bus.errors import Refusal
+from agent_bus.errors import InvalidArgument, Refusal
+from bigfile_input import FILE_MAX
 from agent_bus.message import Message, Secret
 
 # Canaries: any of them in an answer or a log line is a leak.
@@ -36,6 +42,39 @@ MODEL = 'openai.gpt-oss-120b-1:0'
 SUITE = dict(access_key='AKIDEXAMPLE', secret_key='wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY', region='us-east-1',
              service='service', amz_date='20150830T123600Z')
 EMPTY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+PNG = b'\x89PNG\r\n\x1a\n' + b'fixture-png-bytes'
+JPEG = b'\xff\xd8\xff' + b'fixture-jpeg'
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def pdf_scan():
+    """A one-page PDF whose page is only an image, with no text layer: a scanned court order in miniature."""
+    image, draw = bytes(range(0, 256, 16)), b'q 72 0 0 72 0 0 cm /Im1 Do Q'
+    bodies = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+              b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>',
+              b'<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 16 >>\nstream\n' + image + b'\nendstream',
+              b'<< /Length %d >>\nstream\n' % len(draw) + draw + b'\nendstream']
+    out, offsets = bytearray(b'%PDF-1.4\n'), []
+    for number, body in enumerate(bodies, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(bodies) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
+    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(bodies) + 1, xref)
+    return bytes(out)
+
+
+def wav_voicemail():
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(8000)
+        sound.writeframes(b'\x01\x00' * 800)
+    return out.getvalue()
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -82,14 +121,43 @@ class Provider(http.server.BaseHTTPRequestHandler):
             {'reasoningContent': {'reasoningText': {'text': 'thinking it over'}}},
             {'text': 'Hello from ' + self.path.split('/')[2]}]}},
             'stopReason': 'end_turn', 'usage': {'inputTokens': 1000, 'outputTokens': 2000, 'totalTokens': 3000},
-            'metrics': {'latencyMs': 10}, 'echo': sent})
+            'metrics': {'latencyMs': 10}, **({'echo': sent} if len(request['body']) < 512 * 1024 else {})})
 
 
-class OwnBus:
+class CallerFiles:
+    """The callers' side of the bus as the client answers #bedrock: bigfiles by record and name, and the daemon's /manages."""
+    def __init__(self, files=(), manages=None):
+        self.files, self.managed = dict(files), dict(manages or {})
+        self.gets, self.asked = [], []
+
+    def manages(self, who, name):
+        self.asked.append((who, name))
+        answer = self.managed.get((who, name), False)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def record(self, name):
+        bus = self
+
+        class Bigfile:
+            def get(self, key, *, max_size):
+                bus.gets.append((name, key, max_size))
+                data = bus.files.get((name, key), Refusal(404, 'no such bigfile'))
+                if isinstance(data, Exception):
+                    raise data
+                if len(data) > max_size:
+                    raise InvalidArgument('bigfile download exceeds max_size or has invalid Content-Length')
+                return data, {'record': name, 'name': key, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        return types.SimpleNamespace(bigfile=Bigfile())
+
+
+class OwnBus(CallerFiles):
     """#bedrock's own side of the bus, as the client answers it: its Secret, its inbox, and what it sent back."""
     name = '#bedrock@t'
 
-    def __init__(self, secret=None, queue=()):
+    def __init__(self, secret=None, queue=(), files=()):
+        super().__init__(files)
         self.stored, self.queue, self.sent = secret, list(queue), []
 
     def __enter__(self):
@@ -121,7 +189,8 @@ class OwnBus:
         self.sent.append((message.id, None))
 
 
-class Bedrock(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """The loopback provider, and the callers' side of the bus."""
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
         self.server.requests, self.server.status, self.server.error = [], 200, ''
@@ -143,11 +212,12 @@ class Bedrock(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.log = io.StringIO()
         self.config = {}
+        self.bus = CallerFiles()
 
-    def call(self, body, env=ENV, config=None):
+    def call(self, body, env=ENV, config=None, **envelope):
         with contextlib.redirect_stderr(self.log):
-            output, code = proxy.answer({'from': '#alice@t', 'body': body}, self.config if config is None else config,
-                                        proxy.Credentials(env))
+            output, code = proxy.answer({'from': '#alice@t', 'body': body, **envelope}, self.config if config is None else config,
+                                        proxy.Credentials(env), self.bus)
         self.assertNoLeak(output)
         return output, code
 
@@ -166,6 +236,9 @@ class Bedrock(unittest.TestCase):
             self.assertNotIn(canary, text)
             self.assertNotIn(canary, self.log.getvalue())
 
+
+
+class Bedrock(Fixture):
     # --- signing -----------------------------------------------------------------------------------------------
 
     def test_the_signer_matches_awss_published_vector(self):
@@ -341,6 +414,150 @@ class Bedrock(unittest.TestCase):
             self.assertTrue((dest / 'support/clients/python/agent_bus/client.py').is_file())
             self.assertTrue((dest / 'support/agents/shared/envfile.py').is_file())
             self.assertEqual(json.loads((dest / 'agent.json').read_text())['serves'], 'itself')
+
+
+class Files(Fixture):
+    """ask with files named by bigfile reference: read under the caller's rights (J226 B), typed by their bytes."""
+
+    def ref(self, record, name, data, size=None):
+        return {'record': record, 'name': name, 'size': len(data) if size is None else size,
+                'sha256': hashlib.sha256(data).hexdigest()}
+
+    def ask_files(self, blocks, text='What does this order require?', role='user', **envelope):
+        content = ([{'text': text}] if text else []) + blocks
+        return self.call(json.dumps({'messages': [{'role': role, 'content': content}]}), **envelope)[0]
+
+    def posts(self):
+        return [json.loads(request['body']) for request in self.server.requests if request['verb'] == 'POST']
+
+    def said(self, answer):
+        """The model's last text in Bedrock's JSON answer; an error answer fails the test, by its text."""
+        self.assertTrue(answer.startswith('{'), answer)
+        return json.loads(answer)['output']['message']['content'][-1]['text']
+
+    def test_files_reach_bedrock_as_their_own_bytes_and_formats(self):
+        scan, voice = pdf_scan(), wav_voicemail()
+        self.assertNotIn(b'BT', scan)  # no text object: only a scanned page
+        self.bus = CallerFiles({('#alice@t', 'order.pdf'): scan, ('#alice@t', 'shot'): PNG, ('#alice@t', 'vm'): voice})
+        answer = self.ask_files([
+            {'document': {'name': 'Court order (scan)', 'citations': {'enabled': True}, 'context': 'from the app',
+                          'source': {'bigfile': self.ref('#alice@t', 'order.pdf', scan)}}},
+            # The caller's format is not believed: the bytes say what the file is.
+            {'image': {'format': 'jpeg', 'source': {'bigfile': self.ref('#alice@t', 'shot', PNG)}}},
+            {'audio': {'format': 'mp3', 'source': {'bigfile': self.ref('#alice@t', 'vm', voice)}}}])
+        self.assertTrue(self.said(answer).startswith('Hello from '))
+        self.assertEqual(self.posts()[0]['messages'][0]['content'][1:], [
+            {'document': {'name': 'Court order (scan)', 'citations': {'enabled': True}, 'context': 'from the app',
+                          'format': 'pdf', 'source': {'bytes': b64(scan)}}},
+            {'image': {'format': 'png', 'source': {'bytes': b64(PNG)}}},
+            {'audio': {'format': 'wav', 'source': {'bytes': b64(voice)}}}])
+        self.assertEqual(self.bus.asked, [], 'an own record needs no authority check')
+        self.assertEqual(self.bus.gets, [('#alice@t', 'order.pdf', len(scan)), ('#alice@t', 'shot', len(PNG)), ('#alice@t', 'vm', len(voice))])
+
+    def test_a_record_the_caller_manages_is_read_and_a_document_gets_a_neutral_name(self):
+        scan = pdf_scan()
+        self.bus = CallerFiles({('#app@h', 'order.pdf'): scan}, {('#alice@t', '#app@h'): True})
+        self.ask_files([{'document': {'source': {'bigfile': self.ref('#app@h', 'order.pdf', scan)}}}])
+        self.assertEqual(self.bus.asked, [('#alice@t', '#app@h')])
+        self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['document'],
+                         {'name': 'file-1', 'format': 'pdf', 'source': {'bytes': b64(scan)}})
+
+    def test_a_caller_named_in_the_body_is_never_believed(self):
+        scan = pdf_scan()
+        self.bus = CallerFiles({('#other@h', 'order.pdf'): scan})
+        body = {'from': '#other@h', 'caller': '#other@h', 'messages': [{'role': 'user', 'content': [
+            {'text': 'Read it'}, {'document': {'source': {'bigfile': self.ref('#other@h', 'order.pdf', scan)}}}]}]}
+        self.assertEqual(self.call(json.dumps(body))[0], 'error: bigfile_forbidden: #other@h is neither the caller nor a '
+                         'record the caller manages; put the file on your own record')
+        self.assertEqual((self.bus.asked, self.bus.gets, self.posts()), ([('#alice@t', '#other@h')], [], []))
+
+    def test_what_bedrock_would_refuse_is_refused_before_any_download(self):
+        scan = pdf_scan()
+        self.bus = CallerFiles({('#alice@t', 'order.pdf'): scan})
+        ref = self.ref('#alice@t', 'order.pdf', scan)
+        doc = {'document': {'source': {'bigfile': ref}}}
+
+        def sized(kind, size):
+            return {kind: {'source': {'bigfile': self.ref('#alice@t', 'f', b'x', size=size)}}}
+        soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=10)).isoformat()
+        elsewhere = 'a bigfile is named only as the source of a document, image or audio block of a message'
+        for answer, error in (
+                (self.ask_files([doc], role='assistant'), 'a document block goes only in a user message'),
+                (self.ask_files([sized('image', 9)], role='assistant'), 'an image block goes only in a user message'),
+                (self.ask_files([doc], text=''), 'a document block needs a text block in the same message'),
+                (self.ask_files([{'document': {'name': 'order.pdf', 'source': {'bigfile': ref}}}]),
+                 'a document name is 1 to 200 letters, digits, single spaces, hyphens, parentheses or square brackets'),
+                (self.ask_files([sized('document', 4_500_001)]), 'file_too_large: #alice@t/f is 4500001 bytes; a document block takes at most 4500000'),
+                (self.ask_files([sized('image', 3_750_001)]), 'file_too_large: #alice@t/f is 3750001 bytes; an image block takes at most 3750000'),
+                (self.ask_files([sized('audio', FILE_MAX + 1)]),
+                 f'file_too_large: #alice@t/f is {FILE_MAX + 1} bytes; an audio block takes at most {FILE_MAX}'),
+                (self.ask_files([doc] * 6), 'too_many_files: 6 files; at most 5 per request'),
+                (self.ask_files([sized('audio', 20 << 20), sized('audio', 20 << 20)]),
+                 f'files_too_large: {40 << 20} bytes together; at most {32 << 20} per request'),
+                (self.ask_files([doc], deadline=soon), 'deadline_too_short: a request with files needs 30 s of deadline; less remains'),
+                (self.ask_files([{'document': {'source': {'bigfile': ref, 'bytes': 'JVBERi0='}}}]),
+                 'a document block names a bigfile as its whole source, with nothing beside it'),
+                (self.ask_files([{'video': {'format': 'mp4', 'source': {'bigfile': ref}}}]), elsewhere),
+                (self.ask_files([{'bigfile': ref}]), elsewhere),
+                (self.ask_files([{'document': {'bigfile': ref, 'source': {'bytes': 'JVBERi0='}}}]), elsewhere)):
+            self.assertEqual(answer, 'error: ' + error)
+        self.assertEqual((self.bus.asked, self.bus.gets, self.posts()), ([], [], []))
+
+    def test_the_type_comes_from_the_bytes(self):
+        self.bus = CallerFiles({('#alice@t', 'shot'): PNG, ('#alice@t', 'note'): b'plain text', ('#alice@t', 'photo'): JPEG})
+        self.assertEqual(self.ask_files([{'document': {'source': {'bigfile': self.ref('#alice@t', 'shot', PNG)}}}]),
+                         'error: file_type: #alice@t/shot is PNG; a document block takes PDF')
+        self.assertEqual(self.ask_files([{'image': {'source': {'bigfile': self.ref('#alice@t', 'note', b'plain text')}}}]),
+                         'error: file_type: #alice@t/note is not PDF, PNG, JPEG or WAV; an image block takes PNG or JPEG')
+        self.assertEqual(self.ask_files([{'audio': {'source': {'bigfile': self.ref('#alice@t', 'photo', JPEG)}}}]),
+                         'error: file_type: #alice@t/photo is JPEG; an audio block takes WAV')
+        self.assertEqual(self.posts(), [])
+
+    def test_a_missing_unadmitted_or_changed_file_is_named(self):
+        scan = pdf_scan()
+        self.bus = CallerFiles({('#alice@t', 'order.pdf'): scan, ('#alice@t', 'locked'): Refusal(403, 'forbidden')})
+
+        def doc(name, data):
+            return {'document': {'source': {'bigfile': self.ref('#alice@t', name, data)}}}
+        self.assertEqual(self.ask_files([doc('gone', scan)]), 'error: bigfile_unavailable: #alice@t/gone is absent or expired; put it again')
+        self.assertEqual(self.ask_files([doc('locked', scan)]),
+                         "error: bigfile_forbidden: #alice@t's allow list must admit this agent to read #alice@t/locked")
+        self.assertEqual(self.ask_files([doc('order.pdf', scan + b'x')]), 'error: bigfile_mismatch: #alice@t/order.pdf is not '
+                         'the referenced version; send the size and sha256 its put answered')
+        self.assertEqual(self.posts(), [])
+
+    def test_files_at_bedrocks_limits_go_out_past_the_1_mib_request_cap(self):
+        document, image = b'%PDF-1.7\n' + bytes(4_500_000 - 9), PNG[:8] + bytes(3_750_000 - 8)
+        self.bus = CallerFiles({('#alice@t', 'big.pdf'): document, ('#alice@t', 'big.png'): image})
+        answer = self.ask_files([{'document': {'source': {'bigfile': self.ref('#alice@t', 'big.pdf', document)}}},
+                                 {'image': {'source': {'bigfile': self.ref('#alice@t', 'big.png', image)}}}])
+        self.assertTrue(self.said(answer).startswith('Hello from '))
+        sent = self.server.requests[-1]['body']
+        self.assertGreater(len(sent), 10 << 20)
+        content = json.loads(sent)['messages'][0]['content']
+        self.assertEqual((base64.b64decode(content[1]['document']['source']['bytes']),
+                          base64.b64decode(content[2]['image']['source']['bytes'])), (document, image))
+        self.assertEqual(json.loads(self.log.getvalue().splitlines()[-1])['request_bytes'], len(sent))
+
+    def test_a_request_without_files_keeps_its_own_bigfile_fields(self):
+        tool = {'toolSpec': {'name': 'store', 'inputSchema': {'json': {'type': 'object', 'properties': {'bigfile': {'type': 'string'}}}}}}
+        body = {'messages': [{'role': 'user', 'content': [{'text': 'Store it'}]},
+                             {'role': 'assistant', 'content': [{'toolUse': {'toolUseId': 't1', 'name': 'store', 'input': {'bigfile': 'x'}}}]},
+                             {'role': 'user', 'content': [{'toolResult': {'toolUseId': 't1', 'content': [{'json': {'bigfile': 'kept'}}]}}]}],
+                'toolConfig': {'tools': [tool]}}
+        self.call(json.dumps(body))
+        self.assertEqual(self.posts(), [body])
+        self.assertEqual(self.bus.gets, [])
+
+    def test_a_kept_process_reads_files_through_its_own_bus(self):
+        scan = pdf_scan()
+        request = {'messages': [{'role': 'user', 'content': [
+            {'text': 'Read it'}, {'document': {'source': {'bigfile': self.ref('#alice@t', 'order.pdf', scan)}}}]}]}
+        bus = OwnBus(f'AWS_ACCESS_KEY_ID={ACCESS}\nAWS_SECRET_ACCESS_KEY={SECRET}\n'.encode(),
+                     [{'message_id': 'a', 'from': '#alice@t', 'body': json.dumps(request)}], {('#alice@t', 'order.pdf'): scan})
+        self.assertEqual(self.kept(bus)[0], 0)
+        self.assertTrue(self.said(bus.sent[0][1]).startswith('Hello from '))
+        self.assertEqual(bus.gets, [('#alice@t', 'order.pdf', len(scan))])
 
 
 if __name__ == '__main__':
