@@ -35,11 +35,20 @@ by unit name, including on removal; nothing is overwritten or renamed around it.
 
 `--name` is the agent's bare name. Its spelling in the bus's own realm,
 `#agent@<realm>`, is the same installation and the same record, paired as the
-daemon pairs them; a name in another realm is another installation. When a
-spelling differs by the realm alone, the starter reads the realm once from
-`agent-bus status`. A bus that saves no realm pairs no spelling, as its daemon
-does; a status that fails or cannot be read refuses the run before anything
-changes. Each run writes the spelling it was given.
+daemon pairs them; a name in another realm is another installation. The
+starter reads the realm from `agent-bus status`, once per run and only when a
+name it compares or writes carries a realm. A bus that saves no realm pairs no
+spelling, as its daemon does; a status that fails or cannot be read refuses
+the run before anything changes.
+
+The daemon keeps the spelling a record was registered under, and refuses
+`agent-bus run` or `register` under the other. So every name an install writes
+or passes to the bus is one spelling: the spelling the bus lists for an
+existing record, else the bare name for a new record in the bus's own realm,
+else the name as given. That covers the unit, its environment file, a
+self-serving agent's `AGENT_BUS_NAME`, and the record's registration and
+token. A run rewrites a unit whose record has since changed spelling.
+
 The service uses its own systemd state directory;
 it has no private network, sandbox or additional privilege restrictions.
 

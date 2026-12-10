@@ -123,7 +123,6 @@ def install(args):
     with (config / (key + ".lock")).open("a") as lock:
         os.chmod(lock.name, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        marker = MARK + args.name + "\n"
         for path in (unit_file, token_file):
             first = path.read_text().partition("\n")[0] if path.exists() and not path.is_symlink() else ""
             if path.is_symlink() or (path.exists() and not (first.startswith(MARK) and same_record(first[len(MARK):], args.name, own_realm))):
@@ -179,7 +178,15 @@ def install(args):
             raise ValueError("name already exists outside this installation; choose a free name")
         if existing and existing["kind"] != "agent":
             raise ValueError("installed name is no longer an agent")
-        argv = [bus, "run", args.name, "--descr", description, "--stay-registered", "--package-dir", str(script.parent), "--sandbox", "off", "--algo", "args", "exec " + shlex.join([str(script), *args.script_arg])]
+        # One spelling for every name written below. The daemon keeps the spelling a record was registered
+        # under, and run and register take that one alone: the bus's listing, else bare for a new record in
+        # the bus's own realm, else as given. Decided before anything changes, since the realm read can refuse.
+        name = existing["name"] if existing else args.name
+        base, _, host = name.partition("@")
+        if not existing and host and host == own_realm():
+            name = base
+        marker = MARK + name + "\n"
+        argv = [bus, "run", name, "--descr", description, "--stay-registered", "--package-dir", str(script.parent), "--sandbox", "off", "--algo", "args", "exec " + shlex.join([str(script), *args.script_arg])]
         if getattr(args, "serves_itself", False):
             argv = [str(script), *args.script_arg]
         if tags and not getattr(args, "serves_itself", False):
@@ -193,19 +200,19 @@ def install(args):
                    + "\nUMask=0077\nRestart=on-failure\nRestartSec=2\nTimeoutStopSec=45\n\n[Install]\nWantedBy=multi-user.target\n")
         # Only the installation request uses the person's credential. The
         # supervised process and its on-disk environment hold the agent's own.
-        register = [bus, "register", args.name, "--kind", "agent", "--descr", description]
+        register = [bus, "register", name, "--kind", "agent", "--descr", description]
         if tags:
             register += ["--tags", ",".join(tags)]
         if args.allow:
             register += ["--allow", args.allow]
         command(register, env)
         if roles:
-            command([bus, "manage", args.name, "--roles", ",".join(roles)], env)
-        agent_token = command([bus, "token", args.name], env).stdout.strip()
+            command([bus, "manage", name, "--roles", ",".join(roles)], env)
+        agent_token = command([bus, "token", name], env).stdout.strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]+", agent_token):
             raise ValueError("agent-bus token did not return a credential")
         values["AGENT_BUS_TOKEN"] = agent_token
-        if getattr(args, "serves_itself", False): values["AGENT_BUS_NAME"] = args.name
+        if getattr(args, "serves_itself", False): values["AGENT_BUS_NAME"] = name
         env_text = marker + "".join(k + "=" + v + "\n" for k, v in sorted(values.items()))
         changed = not unit_file.exists() or unit_file.read_text() != content or not token_file.exists() or token_file.read_text() != env_text
         atomic(token_file, env_text, 0o600)

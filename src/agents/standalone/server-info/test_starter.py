@@ -71,7 +71,7 @@ class StarterPolicy(unittest.TestCase):
         return {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
 
     def test_remove_unregisters_the_bare_listed_record_of_a_realm_spelled_install(self):
-        starter.install(self.args)
+        self.installed_as('#server-info@parf.us')
         self.listing = '[{"name":"#server-info","kind":"agent"}]'
         self.args.action = 'remove'
         starter.install(self.args)
@@ -90,8 +90,32 @@ class StarterPolicy(unittest.TestCase):
         except ValueError as refused:
             self.fail(f'{self.args.name} was refused: {refused}')
 
+    def installed_as(self, name):
+        # The unit and env file as the starter wrote them before SN1, under this spelling, whatever it writes now.
+        self.args.action, self.args.name = 'install', name
+        unit = self.installs()
+        for path in (Path(self.args.unit_dir) / unit, Path(self.args.config_dir) / unit.replace('.service', '.env')):
+            written = path.read_text().partition('\n')[0][len(starter.MARK):]
+            path.write_text(path.read_text().replace(written, name))
+        return unit
+
+    def assert_named(self, unit, name):
+        # Every name the starter writes or passes to the bus is this one spelling.
+        text = (Path(self.args.unit_dir) / unit).read_text()
+        env = (Path(self.args.config_dir) / unit.replace('.service', '.env')).read_text()
+        self.assertEqual(text.partition('\n')[0], starter.MARK + name)
+        self.assertEqual(env.partition('\n')[0], starter.MARK + name)
+        if getattr(self.args, 'serves_itself', False):
+            self.assertIn(f'\nAGENT_BUS_NAME={name}\n', env)
+        else:
+            self.assertIn(f'"run" "{name}"', text)
+        for verb in ('register', 'manage', 'token'):
+            used = [a[2] for a in self.calls if a[1] == verb]
+            if used:
+                self.assertEqual(used[-1], name, verb)
+
     def test_a_bare_name_installs_and_continues_a_realm_spelled_install(self):
-        starter.install(self.args)
+        self.installed_as('#server-info@parf.us')
         self.listing = '[{"name":"#server-info","kind":"agent"}]'
         self.args.name = '#server-info'
         unit = self.installs()
@@ -121,8 +145,7 @@ class StarterPolicy(unittest.TestCase):
                                                 ('#server-info@other.example', '#server-info@parf.us'))):
             with self.subTest(installed=installed, given=given):
                 self.args.unit_dir, self.args.config_dir = str(self.root / f'case{i}/units'), str(self.root / f'case{i}/config')
-                self.args.action, self.args.name = 'install', installed
-                starter.install(self.args)
+                self.installed_as(installed)
                 before, done = self.files(), len(self.calls)
                 self.args.name = given
                 for action in ('install', 'remove'):
@@ -136,7 +159,7 @@ class StarterPolicy(unittest.TestCase):
         # Its status omits the realm, and its daemon keeps #x and #x@host apart: so does the starter.
         self.status = '{"up":"1s","you":"parf@localhost"}'
         self.args.name = '#server-info@localhost'
-        self.installs()
+        self.assert_named(self.installs(), '#server-info@localhost')
         before = self.files()
         self.args.name = '#server-info'
         for action in ('install', 'remove'):
@@ -147,12 +170,13 @@ class StarterPolicy(unittest.TestCase):
                 self.assertEqual(self.files(), before)
 
     def test_a_status_that_fails_or_cannot_be_read_refuses_and_changes_nothing(self):
-        starter.install(self.args)
+        self.installed_as('#server-info@parf.us')
         self.listing = '[{"name":"#server-info","kind":"agent"}]'
         before = self.files()
-        # The marker needs the realm for a bare name; removal under the same spelling needs it for the listing.
+        # The marker needs the realm for a bare name; under the same spelling, the listing needs it.
         unreadable = {'fails': '', 'not json': 'up 1s', 'not an object': '["parf.us"]', 'not a realm': '{"realm":"Parf.US/x"}'}
-        for name, action in (('#server-info', 'install'), ('#server-info', 'remove'), ('#server-info@parf.us', 'remove')):
+        for name, action in (('#server-info', 'install'), ('#server-info', 'remove'), ('#server-info@parf.us', 'install'),
+                             ('#server-info@parf.us', 'remove')):
             for failure, status in unreadable.items():
                 with self.subTest(name=name, action=action, failure=failure):
                     self.status_fails, self.status = failure == 'fails', status
@@ -162,6 +186,49 @@ class StarterPolicy(unittest.TestCase):
                         starter.install(self.args)
                     self.assertEqual(self.files(), before)
                     self.assertFalse([a for a in self.calls[done:] if a[1] in ('disable', 'unregister', 'register', 'token')])
+
+    # The daemon keeps the spelling a record was registered under, and `agent-bus run` and register under the
+    # other spelling are refused as name-taken: every name written is the record's own spelling.
+    def test_a_unit_written_before_sn1_is_rewritten_as_the_bus_lists_its_record(self):
+        # The outage: the bus lists the record bare and the unit still ran the realm spelling.
+        self.metadata.write_text('{"description":"fixture description","roles":["reader"]}')
+        self.installed_as('#server-info@parf.us')
+        self.listing = '[{"name":"#server-info","kind":"agent"}]'
+        self.assert_named(self.installs(), '#server-info')
+
+    def test_a_record_the_bus_still_lists_in_its_realm_keeps_that_spelling(self):
+        # An app record SN1 did not move, or a back-out: written bare, it would be the outage in reverse.
+        self.metadata.write_text('{"description":"fixture description","roles":["reader"]}')
+        for serves in (False, True):
+            with self.subTest(serves_itself=serves):
+                self.args.unit_dir, self.args.config_dir = str(self.root / f'case{serves:d}/units'), str(self.root / f'case{serves:d}/config')
+                self.args.serves_itself, self.listing = serves, '[]'
+                self.installed_as('#server-info')
+                self.listing = '[{"name":"#server-info@parf.us","kind":"agent"}]'
+                self.assert_named(self.installs(), '#server-info@parf.us')
+
+    def test_a_new_record_is_bare_in_the_buss_own_realm_and_as_given_elsewhere(self):
+        for serves in (False, True):
+            for i, (given, named) in enumerate((('#server-info@parf.us', '#server-info'), ('#server-info', '#server-info'),
+                                                ('#server-info@other.example', '#server-info@other.example'))):
+                with self.subTest(serves_itself=serves, given=given):
+                    self.args.unit_dir, self.args.config_dir = str(self.root / f'new{serves:d}{i}/units'), str(self.root / f'new{serves:d}{i}/config')
+                    self.args.serves_itself, self.args.name = serves, given
+                    self.assert_named(self.installs(), named)
+
+    def test_a_bare_name_never_asks_for_the_realm(self):
+        self.args.name = '#server-info'
+        self.installs()
+        self.listing = '[{"name":"#server-info","kind":"agent"}]'
+        self.installs()
+        self.assertFalse([a for a in self.calls if a[1] == 'status'])
+
+    def test_a_new_record_is_named_before_anything_changes(self):
+        self.status_fails = True
+        with self.assertRaisesRegex(RuntimeError, 'status'):
+            starter.install(self.args)
+        self.assertFalse([a for a in self.calls if a[1] in ('register', 'manage', 'token', 'daemon-reload', 'enable', 'start')])
+        self.assertFalse([p for p in self.files() if p.suffix in ('.service', '.env')])
 
     def test_stable_current_path_is_kept(self):
         current = self.root / 'current'
@@ -380,7 +447,7 @@ class StarterPolicy(unittest.TestCase):
         self.assertIn('ExecStart=' + starter.quote(str(self.script)), text)
         self.assertNotIn('"run"', text)
         env = (self.root / 'config' / unit.replace('.service', '.env')).read_text()
-        self.assertIn('AGENT_BUS_NAME=#server-info@parf.us', env)
+        self.assertIn('\nAGENT_BUS_NAME=#server-info\n', env)
         self.assertIn('AGENT_BUS_TOKEN=agent-credential', env)
         self.assertNotIn('AGENT_BUS_TOKEN=fixture', env)
 
