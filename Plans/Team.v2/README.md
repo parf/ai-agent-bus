@@ -8,7 +8,7 @@ Team v2 began operating with two teams on 2026-10-30. The owner confirmed on 202
 
 The role prompts live in [roles/](roles/common.md#team-v2--shared-rules): one file per role, plus [shared rules](roles/common.md#team-v2--shared-rules) every role follows: the task lifecycle, a review bound to one commit, the hand-off checklist, usage and workload control, simple tasks done directly, area affinity and change-type review triggers (adopted from the mdhouse team, owner, 2026-11-05).
 
-The tracked `.ai-team/` directory holds the launchers, launcher configuration, per-window working directories and handoff notes. Run `.ai-team/start-agents.sh` to start the whole team and CEO; live windows are kept. `--status` inspects without starting, `--roles` asks live windows to re-read their roles, and `--stop` stops the team while leaving CEO running. The managed tmux session is `AB-DVP`, reached through `#tmux-sessions/ab-dvp@parf.us`; Kitty shows separate CEO and team tabs. Credentials and generated test output stay out of Git.
+The tracked `.ai-team/` directory holds the launchers, launcher configuration, per-window working directories and handoff notes. Run `.ai-team/start-agents.sh` to start the whole team and CEO; live windows are kept. `--status` inspects without starting, `--roles` asks live windows to re-read their roles, and `--stop` stops the team while leaving CEO running. The managed tmux session is `AB-DVP`, reached through `#tmux-sessions/ab-dvp`; Kitty shows separate CEO and team tabs. Credentials and generated test output stay out of Git.
 
 ## Shape
 
@@ -120,7 +120,7 @@ Historical predecessor, reported by `#claude/ab2` on 2026-10-29, before Team v2 
 | `#claude/ab2-review` | main reviewer, usually after landing |
 | `#opencode/oab` | occasional reviewer |
 
-Tmux session `AB-DVP` held the windows, kept by `#tmux-sessions/ab-dvp@parf.us`.
+Tmux session `AB-DVP` held the windows, kept by `#tmux-sessions/ab-dvp`.
 There was no task queue: an assignment was a bus message plus the TODO line.
 
 | Pain point | Answer in this design |

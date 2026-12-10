@@ -19,14 +19,14 @@
 
 `--switch` counts the window up once its bus name has a reader and a newer record time. The check trusts that time, so a concurrent change to the record can fake "up".
 
-Run from a graphical session with Kitty, or select its remote-control socket with `--to`. The team uses the configured `#tmux-sessions/ab-dvp@parf.us` instance.
+Run from a graphical session with Kitty, or select its remote-control socket with `--to`. The team uses the configured `#tmux-sessions/ab-dvp` instance.
 
 ## Files
 
 - [Launcher configuration](ab-dvp-v2-config.json) names windows, commands and their working directories.
   Each window's account is its `env.AB_ACCOUNT` (`claude-1`..`claude-5`, `codex`, `glm`, or `none`), the only place it is named;
   [launch.sh](launch.sh) turns it into the launcher and adds it to the description. The file is the
-  `#tmux-sessions/ab-dvp` Configuration: `agent-bus config '#tmux-sessions/ab-dvp@parf.us' - < .ai-team/ab-dvp-v2-config.json`;
+  `#tmux-sessions/ab-dvp` Configuration: `agent-bus config '#tmux-sessions/ab-dvp' - < .ai-team/ab-dvp-v2-config.json`;
   a changed command takes effect at that window's next start.
 - The roster's usage comes from `~/bin/ai-usage -c` when it is installed; without it the usage columns stay blank.
 - Tests: `bash .ai-team/tests/start-agents-test.sh` (fakes only; nothing real is started or stopped).

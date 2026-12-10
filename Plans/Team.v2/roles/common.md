@@ -21,9 +21,9 @@ Owner, 2026-11-05: "do not run heavy tests unless really needed". Run focused te
 
 Owner, 2026-11-06: "do not run tests for minor changes, do not build release bundles - we are not close to release". A minor change (docs, plans, comments, wording, metadata) gets no test runs and no gate of its own: a link check at most, or it rides the next real landing. Whether a small code fix counts as minor is the lead's call; when in doubt, ask #ab-dir. No release bundles, container images, release.sh or podman matrix builds until the owner opens the release.
 
-Owner, 2026-11-06: the live `#ai@parf.us` runs on a paid production key shared with the realmo.com site. Never call it, or any live paid provider (`#voyage`, SMS, mail), for a test, a check or a demo; tests use their fixture servers. A live call needs the owner's OK each time. `models` is free and allowed.
+Owner, 2026-11-06: the live `#ai` runs on a paid production key shared with the realmo.com site. Never call it, or any live paid provider (`#voyage`, SMS, mail), for a test, a check or a demo; tests use their fixture servers. A live call needs the owner's OK each time. `models` is free and allowed.
 
-Owner, 2026-12-02: a runaway paid job (repeated classify, embed or provider calls that fail or repeat) is stopped first and reported after. Any team session runs `stop <agent>` on the agent's runner, as the owner when needed: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus call '#runner/<name>@parf.us' --wait 60s --body 'stop <agent>'`. Stop only; delete, unregister and `drop_namespace` still need their own go.
+Owner, 2026-12-02: a runaway paid job (repeated classify, embed or provider calls that fail or repeat) is stopped first and reported after. Any team session runs `stop <agent>` on the agent's runner, as the owner when needed: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus call '#runner/<name>' --wait 60s --body 'stop <agent>'`. Stop only; delete, unregister and `drop_namespace` still need their own go.
 
 Owner, 2026-11-06: a change to one agent (`src/agents/<name>/`) is tested by that agent's own tests only; it runs no daemon, runner or other subsystem checks. Its deploy replaces `agent.d/<name>` and restarts that one agent (`agent-bus call '#runner/<person>@<node>' restart <name>`), never the runner.
 

@@ -1,6 +1,6 @@
 # AB-DVP dev setup (local, never released)
 
-The team's AI sessions on this node are windows (tabs) of ONE tmux session `AB-DVP` (`tmux attach -t AB-DVP`), started by the instance `#tmux-sessions/ab-dvp@parf.us` (owner, 2026-10-27); the main `#tmux-sessions@parf.us` stays unconfigured.
+The team's AI sessions on this node are windows (tabs) of ONE tmux session `AB-DVP` (`tmux attach -t AB-DVP`), started by the instance `#tmux-sessions/ab-dvp` (owner, 2026-10-27); the main `#tmux-sessions` stays unconfigured.
 
 | window | bus name | command | cwd |
 |---|---|---|---|
@@ -34,9 +34,9 @@ Validate it against the RT28 parser before saving it.
    - CLAUDE.md `smoke-gate` Maintainers;
    - the `lock://smoke-gate` record's Maintainers;
    - the Claude memory files `team-agents` and `contact-only-ab-dvp`.
-2. The owner saves the Configuration: `agent-bus config '#tmux-sessions/ab-dvp@parf.us' -` < the JSON above, or on the web.
+2. The owner saves the Configuration: `agent-bus config '#tmux-sessions/ab-dvp' -` < the JSON above, or on the web.
 3. The owner ends the old sessions.
-4. `agent-bus call '#tmux-sessions/ab-dvp@parf.us' start`, then `agent-bus ls --tag=ab-dvp` lists five live agents.
+4. `agent-bus call '#tmux-sessions/ab-dvp' start`, then `agent-bus ls --tag=ab-dvp` lists five live agents.
 5. Remove the old session records.
 
 ## Daemon rebuild (after RT29 lands)
@@ -288,7 +288,7 @@ or written. For a future redeploy use the reviewed committed checkout's package
 script, preserving the same destination and private host env.
 
 As Userparf on the login socket: runner calls `reload`, `enable qdrant`, `reload`;
-then `/configure` set `#qdrant@parf.us` to exactly
+then `/configure` set `#qdrant` to exactly
 `{"url":"http://127.0.0.1:6333"}`. The newly created record had management-only
 empty ACL; it was set explicitly to `@owner` before any API data call. Supported
 roles read/write/admin were registered. No runner/daemon service restart was

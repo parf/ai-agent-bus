@@ -37,12 +37,12 @@
   - Home: [shared rules § Less overhead](roles/common.md#less-overhead)
 - ✅ TD8 <a id="TD8"></a>The team is started by hand; no boot relaunch, and the old team's tmux instance is disabled
   - Date: 2026-11-06
-  - Why: owner on Q343: "we have a new team now; we need to disable old one; new one started manually". The old instance is `#tmux-sessions@parf.us` (`tmux-sessions/main`: windows C1, C2, X1) on the user runner
+  - Why: owner on Q343: "we have a new team now; we need to disable old one; new one started manually". The old instance is `#tmux-sessions` (`tmux-sessions/main`: windows C1, C2, X1) on the user runner
   - Home: [roles](README.md#roles); J107 closes with this decision
 - ✅ TD9 <a id="TD9"></a>#ab-dir and both leads may restart a stuck worker window themselves
   - Date: 2026-11-06
   - Why: owner on Q216: "do this"
-  - Rule: `#ab-dir`, `#ab-lead1` and `#ab-lead2` are on the allow list of `#tmux-sessions/ab-dvp@parf.us`, between tasks only, telling #ab-dir; config and commands stay the owner's
+  - Rule: `#ab-dir`, `#ab-lead1` and `#ab-lead2` are on the allow list of `#tmux-sessions/ab-dvp`, between tasks only, telling #ab-dir; config and commands stay the owner's
   - Home: [roles](README.md#roles)
 - ✅ TD10 <a id="TD10"></a>Another project's sessions are restarted only to debug a critical bus issue, and only after asking the owner
   - Date: 2026-11-06
