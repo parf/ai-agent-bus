@@ -351,6 +351,7 @@ class SMTPTests(unittest.TestCase):
         self.assertEqual(set(result['refused']), {'blocked@example.com'})
         self.assertNotIn(PASSWORD, json.dumps(result))
         self.assertEqual(len(self.server.messages), 1)
+        self.assertEqual(result['message_id'], str(BytesParser(policy=policy.default).parsebytes(self.server.messages[0])['Message-ID']))
         self.assertEqual(self.call(body={**self.body, 'to': ['blocked@example.com']})['outcome'], 'refused')
         self.assertEqual(len(self.server.messages), 1)
 
