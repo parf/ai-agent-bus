@@ -305,10 +305,10 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
 
 ## Short names
 
-- ⏳ SN1 Bare names everywhere on one node ([plan](short-names.md#shape))
+- ✅ SN1 Bare names everywhere on one node ([plan](short-names.md#shape)); each app moves later on its owner's word
   - ✅ Fresh install, landed 2026-12-09: launchers, CLI, pairing, the runner, setup, Ask AI, the web, acceptance and `check-deploy` write and take bare names; an existing record keeps its spelling ([DONE](DONE.md#short-names))
   - ✅ Client libraries, landed 2026-12-09: each accepts its expected name in the daemon's other spelling only when the daemon's lookup finds the caller's own record ([DONE](DONE.md#short-names))
-  - ⏳ Migration: `agent-busd bare-names`, offline, on an explicit list of names ([bare names](../../docs/administration.md#bare-names)); the runner moves a kept token to its bare file at start and reload; this node's run follows [the runbook](short-names.md#migration-runbook)
+  - ✅ Migration, this node's run 2026-12-10 ([DONE](DONE.md#short-names)): `agent-busd bare-names`, offline, on an explicit list of names ([bare names](../../docs/administration.md#bare-names)); the runner moves a kept token to its bare file at start and reload; this node's run follows [the runbook](short-names.md#migration-runbook)
     - Acceptance: after the migration, `ls`, the web and runner status show no `@<own realm>`; `#x` and `#x@<realm>` reach the same record from CLI, MCP and each client; a grant written bare admits the caller; a mounted remote name keeps its ending
     - Mutant: store a local name with its realm and the "no own realm in output" check fails
 

@@ -68,7 +68,7 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 
 ## Short names
 
-- ✅ SN1 fresh install, landed 2026-12-09 ([plan](short-names.md#shape)). On a node whose daemon pairs a name with its own-realm spelling, new records are bare and either spelling reaches them; the store migration stays open in [TODO](TODO.md#short-names).
+- ✅ SN1 fresh install, landed 2026-12-09 ([plan](short-names.md#shape)). On a node whose daemon pairs a name with its own-realm spelling, new records are bare and either spelling reaches them; the store migration followed on 2026-12-10, below.
   - Launchers `4d40051a`, read by W1B; CLI `2a1d53a9`, read by W1C.
   - Pairing `0c93e1f7`, read by W1C, W2A, and its send test `ea622984`, read by W1B: an instance ending in `@something` never pairs.
   - Runner tokens `5c0697cb`, read by W2A, and `610a9972`, read by W1C, W2A: a kept token serves only the record the daemon finds for the name; files are bare, the old `@realm` file still read.
@@ -78,6 +78,10 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
   - Acceptance `f11733a4`, read by W2C, W2A: fresh-install checks call bare names, and `check-deploy` defaults to the bare `#debug`; its test `0d48dbda`, read by W1B.
   - Asks-only reader `f8ba8628`: a kept token is checked off the runner's lock, with the reader's context, again at each reload and after a transient failure; the pairing probe needs a valid record name. Read by W1C, W1B.
   - Client libraries: an expected name matches another spelling only when the daemon's lookup, with the same credential, finds the caller's own record; a lookup answering malformed, forbidden or not found is a mismatch, any other failure is itself. TypeScript and Python `a7d78a82`, read by W1B, W2B, after W1C's NO on a realm-string rule; Go, Rust, Java and PHP `635cbc3d`, read by W1B, W2B.
+- ✅ SN1 migration, this node's run 2026-12-10 by `#ab-ceo` ([runbook](short-names.md#migration-runbook)). `agent-busd bare-names` `fe9da20d`, read by W2A after its NO on stale bare references; the runbook's agent-state check `09bd2e31`.
+  - The run moved 37 records in 1108 changes and ended `the daemon loads the result`; the daemon started on it and `check-deploy` was green. Backup before it: `daemon-1.1.10-pre-sn1-20261210T174059Z.tar`.
+  - The inventory names of `discord`, `rag/main`, `telegram` and `tmux-sessions/main` were renamed to bare and the runners reloaded.
+  - Not moved: `#memex` (waits for the owner), `#mdhouse`, sessions and `smoke-gate`.
 
 ## FileScan drift check
 
