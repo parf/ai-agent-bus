@@ -34,15 +34,16 @@ success. A collision with another name or an existing foreign unit is refused
 by unit name, including on removal; nothing is overwritten or renamed around it.
 
 `--name` is the agent's bare name. Its spelling in the bus's own realm,
-`#agent@<realm>`, is the same installation and the same record, paired as the
-daemon pairs them; a name in another realm is another installation. The
+`#agent@<realm>`, is the same installation and the same record, paired as
+[the daemon pairs them](../../../docs/01-identity-and-authority.md#names); a name in another realm is another installation. The
 starter reads the realm from `agent-bus status`, once per run and only when a
 name it compares or writes carries a realm. A bus that saves no realm pairs no
 spelling, as its daemon does; a status that fails or cannot be read refuses
 the run before anything changes.
 
-The daemon keeps the spelling a record was registered under, and refuses
-`agent-bus run` or `register` under the other. So every name an install writes
+The daemon keeps the spelling a record was registered under, and
+[refuses](../../../docs/01-identity-and-authority.md#names) `agent-bus run` or
+`register` under the other. So every name an install writes
 or passes to the bus is one spelling: the spelling the bus lists for an
 existing record, else the bare name for a new record in the bus's own realm,
 else the name as given. That covers the unit, its environment file, a
