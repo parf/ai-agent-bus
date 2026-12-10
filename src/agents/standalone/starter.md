@@ -35,11 +35,14 @@ by unit name, including on removal; nothing is overwritten or renamed around it.
 
 `--name` is the agent's bare name. Its spelling in the bus's own realm,
 `#agent@<realm>`, is the same installation and the same record, paired as
-[the daemon pairs them](../../../docs/01-identity-and-authority.md#names); a name in another realm is another installation. The
-starter reads the realm from `agent-bus status`, once per run and only when a
-name it compares or writes carries a realm. A bus that saves no realm pairs no
-spelling, as its daemon does; a status that fails or cannot be read refuses
-the run before anything changes.
+[the daemon pairs them](../../../docs/01-identity-and-authority.md#names); a
+name in another realm is another installation. The starter reads the realm
+from `agent-bus status`, once per run and only when a name it compares or
+writes carries a realm. A bus that saves no realm pairs no spelling, as its
+daemon does; a status that fails or cannot be read refuses the run before
+anything changes. On a node whose own realm a directory backs, the daemon
+pairs no spelling either, and its status cannot say so: do not use the starter
+there with a bare name or a name in that realm.
 
 The daemon keeps the spelling a record was registered under, and
 [refuses](../../../docs/01-identity-and-authority.md#names) `agent-bus run` or
