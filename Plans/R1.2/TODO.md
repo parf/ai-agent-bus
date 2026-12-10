@@ -144,8 +144,8 @@ The question answers must state observable allowed/denied operations, bounds, tr
 
 Moved by [Q299](../R1.0-Release/DECISIONS.md#recorded-decisions), owner, 2026-11-01.
 
-- ⏳ M.6b Edge runners as `#runner@<host>` ([decision](DECISIONS.md#recorded-decisions), [plan](runner.md#edge-runners)); landings: setup remote mode and token handover, the relay, user docs.
-  - Acceptance: setup on a box without a daemon installs `#runner@<host>` against a remote bus, with the token read from standard input; it refuses the own realm, a directory-backed realm and a name it did not create; a sandboxed agent with its network off reaches the bus through the relay with its own token, and cannot act as another child through it.
+- ✅ M.6b Edge runners as `#runner@<host>` ([decision](DECISIONS.md#recorded-decisions), [plan](runner.md#edge-runners)). [Landed](DONE.md#edge-runners).
+  - ⏳ Live check, pending a second box: setup on that box installs `#runner@<host>` against this bus with the token piped over ssh, and a sandboxed agent there calls the bus through the relay.
   - M.6a sharing and hostname reporting stay in [R1](../R1.0-Release/TODO.md#runner-waves).
 
 - ⏳ M.7 Named hosts (audit 2026-10-30: the network is on or off, nothing filters hosts)

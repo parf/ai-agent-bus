@@ -89,3 +89,12 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
 ## FileScan drift check
 
 - ✅ T-122 landed 2026-12-09 (`21edd495`, `e82cfd4e`), read by W2B. FileScan's `status` carries `tracked_digest`, the tracked files' count and one hash over their paths and stored hashes, so a subscriber such as memex can see drift without a listing ([drift check](../../docs/agents/filescan.md#drift-check)). A name that is not UTF-8 hashes as its bytes on disk. Mutants: the sort and its byte key, the separators, the tombstone filter, the count and the `status` wiring.
+
+## Edge runners
+
+- ✅ M.6b landed 2026-12-10: setup `a606b0e6`…`157932b0`, the relay `00fee546`…`56020274`, its wiring `15489adc`, `e6d5431a`, and the guide `90fe4831`, `e82a09cb`. Code read by W2B and W1B, the guide by W2B.
+  - `agent-bus-setup --runner edge --host <host>` registers `#runner@<host>` as any agent is registered: by the caller, or with `--for` by the Owner for a person. The token goes over standard input to the box's `--runner install --bus <address>`; `--fingerprint` pins the bus certificate, and plain http reaches only a loopback bus.
+  - Setup refuses the bus's own realm, a retired runner and a box that holds bus state. The daemon refuses a taken name and a realm a directory backs.
+  - On a TCP bus the runner opens a 0600 relay socket that carries an agent's bytes unchanged. A sandboxed agent with its network off reaches the bus through it with its own token, and the relay adds no identity of its own.
+  - Mutants: setup 48, the relay 22 and one by hand, the wiring 7. Guide: [a runner on another machine](../../docs/runner/setup.md#a-runner-on-another-machine).
+  - The live edge test is pending a second box ([TODO](TODO.md#runner-extensions)).
