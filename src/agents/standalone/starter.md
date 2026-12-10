@@ -37,8 +37,9 @@ by unit name, including on removal; nothing is overwritten or renamed around it.
 `#agent@<realm>`, is the same installation and the same record, paired as the
 daemon pairs them; a name in another realm is another installation. When a
 spelling differs by the realm alone, the starter reads the realm once from
-`agent-bus status`, and a status that fails or names no realm refuses the run
-before anything changes. Each run writes the spelling it was given.
+`agent-bus status`. A bus that saves no realm pairs no spelling, as its daemon
+does; a status that fails or cannot be read refuses the run before anything
+changes. Each run writes the spelling it was given.
 The service uses its own systemd state directory;
 it has no private network, sandbox or additional privilege restrictions.
 

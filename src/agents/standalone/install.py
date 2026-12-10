@@ -75,14 +75,15 @@ MARK = "# agent-bus standalone: "
 
 
 def bus_realm(bus, env):
-    """The bus's own realm, from its status. A status that fails or names no realm refuses the run: the
-    starter never guesses which spelling is the bus's own."""
+    """The bus's own realm, from its status, or "" for a bus that saves none: status then omits it, and, as
+    for its daemon, no spelling pairs. A status that fails or cannot be read refuses the run: the starter never
+    guesses which spelling is the bus's own."""
     try:
-        realm = json.loads(command([bus, "status"], env).stdout).get("realm")
+        realm = json.loads(command([bus, "status"], env).stdout).get("realm", "")
     except (ValueError, AttributeError):
         realm = None
     if not isinstance(realm, str) or not re.fullmatch(r"[a-z0-9.-]*", realm):
-        raise ValueError("agent-bus status names no realm; nothing was changed")
+        raise ValueError("agent-bus status gave no readable realm; nothing was changed")
     return realm
 
 

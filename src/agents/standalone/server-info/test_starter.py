@@ -132,15 +132,30 @@ class StarterPolicy(unittest.TestCase):
                     self.assertEqual(self.files(), before)
                 self.assertFalse([a for a in self.calls[done:] if a[1] == 'status'])
 
-    def test_a_status_that_cannot_name_the_realm_refuses_and_changes_nothing(self):
+    def test_a_bus_that_saves_no_realm_pairs_no_spelling(self):
+        # Its status omits the realm, and its daemon keeps #x and #x@host apart: so does the starter.
+        self.status = '{"up":"1s","you":"parf@localhost"}'
+        self.args.name = '#server-info@localhost'
+        self.installs()
+        before = self.files()
+        self.args.name = '#server-info'
+        for action in ('install', 'remove'):
+            with self.subTest(action=action):
+                self.args.action = action
+                with self.assertRaisesRegex(ValueError, 'agent-bus-server-info.service already belongs to another installation'):
+                    starter.install(self.args)
+                self.assertEqual(self.files(), before)
+
+    def test_a_status_that_fails_or_cannot_be_read_refuses_and_changes_nothing(self):
         starter.install(self.args)
         self.listing = '[{"name":"#server-info","kind":"agent"}]'
         before = self.files()
         # The marker needs the realm for a bare name; removal under the same spelling needs it for the listing.
+        unreadable = {'fails': '', 'not json': 'up 1s', 'not an object': '["parf.us"]', 'not a realm': '{"realm":"Parf.US/x"}'}
         for name, action in (('#server-info', 'install'), ('#server-info', 'remove'), ('#server-info@parf.us', 'remove')):
-            for failure in ('fails', 'no realm'):
+            for failure, status in unreadable.items():
                 with self.subTest(name=name, action=action, failure=failure):
-                    self.status_fails, self.status = failure == 'fails', '{"up":"1s"}'
+                    self.status_fails, self.status = failure == 'fails', status
                     self.args.name, self.args.action = name, action
                     done = len(self.calls)
                     with self.assertRaisesRegex((RuntimeError, ValueError), 'status'):
