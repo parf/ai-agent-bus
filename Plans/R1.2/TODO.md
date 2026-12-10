@@ -345,3 +345,4 @@ Owner, 2026-12-10 (T-126): three features for the centerex-removal app, `#claude
     - Bedrock's Converse takes documents and images with per-file size and count limits below 25 MB, and audio only on some models. A WAV for a Claude model would go through `#transcribe` first.
     - A scanned PDF with no text layer may give the model nothing in a document block; the tests need such a scan as a fixture.
     - A large file grows the request: a 25 MB file nearly fills the 85-second deadline.
+  - Status: `#ai` `ask` takes them ([files](../../docs/agents/ai.md#files)), read by the shared `src/agents/shared/bigfile_input.py`; `#bedrock` follows as a kept process (#ab-dir, 2026-12-10), since a per-message script holds no bus token.

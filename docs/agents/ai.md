@@ -13,6 +13,7 @@
 - ✅ **Models:** list the provider's models as a table of context length, price per million tokens and input kinds, with your default marked (`models`; `models --images` gives image models and their input kinds, and `model <id>` their price per image-output token), or see one model's context length, prices and input kinds for each provider that serves it (`model <id>`; for an image model, its parameters and prices).
 - ✅ **Account:** see the remaining credit (`balance`) or the key's spend limit, remaining credit and rate limit, never the key itself (`key`). Only the Owner and Maintainers may ask.
 - ✅ **Same as the provider:** every method goes to the configured provider and answers what it says. A provider without one of these methods gets `provider has no <method>`.
+- ✅ **Files:** ask about a PDF, a PNG or JPEG picture or a WAV recording past the 1 MiB message limit: put it in a bigfile on your own record and name it in the request (see [files](#files)).
 - ✅ **Images:** make pictures from a prompt (`image`, see [images](#images)). Each picture goes into `#ai`'s own bigfile record for 24 hours, and the answer names it. Only the Owner and Maintainers may ask.
 - ✅ **Batches:** run one prompt over many items at about half price, answers usually within 24 hours (`batch`, see [batch jobs](#batch-jobs)).
 - 🚫 **Not for:** long conversations with memory (each call stands alone: send the context again), live word-by-word output (no streaming), or text that must never reach an outside AI provider (the provider sees every prompt).
@@ -36,6 +37,19 @@ agent-bus call '#ai@node.example' 'decide {"model":"typesafe/jev-1.14","state":"
 
 ```sh
 agent-bus call '#ai@node.example' 'embed ["first text","second text"]'
+```
+
+## Files
+
+- **What:** in a chat request, a part may name a [bigfile](../03-records-kv.md#bigfiles) where it would carry a file's bytes. `#ai` reads the file and sends its bytes in the provider's own form; your message stays under 1 MiB.
+- **Where:** an `image_url` part takes PNG or JPEG, a `file` part PDF, an `input_audio` part WAV. The type is what the file's bytes show, never what the request says.
+- **Whose:** a bigfile on your own record or one you [manage](../01-identity-and-authority.md#record-authority), whose allow list also admits `#ai`. Anyone else's is refused `bigfile_forbidden` before any download, even if its allow list admits you.
+- **Reference:** exactly `record`, `name`, `size` and `sha256`, as `bigfile put` printed them; a file that is no longer that version is refused.
+- **Model:** an image or audio part needs a model whose catalogue entry lists that input; the provider reads a PDF for any model.
+
+```sh
+agent-bus bigfile put '#me@node.example' order.pdf ./order.pdf --ttl=1h
+agent-bus call --wait=90s '#ai@node.example' '{"messages":[{"role":"user","content":[{"type":"text","text":"What does this order require?"},{"type":"file","file":{"filename":"order.pdf","bigfile":{"record":"#me@node.example","name":"order.pdf","size":48213,"sha256":"<sha256 the put printed>"}}}]}]}'
 ```
 
 ## Images
@@ -179,6 +193,12 @@ agent-bus manage '#ai@node.example' --remove-allow '*'
 | A job ends `unknown` | `#ai` restarted while sending it, or the provider answered the submit with a server error, so the batch may run and bill; it is not sent again |
 | A job ends `interrupted` | The provider no longer has the batch; start a new job |
 | `cannot store images (<status>: ...)` | The bigfile store refused or is unavailable; see the daemon's bigfile status |
+| `bigfile_forbidden: … neither the caller nor a record the caller manages` | Put the file on your own record, or on one you manage |
+| `bigfile_forbidden: …'s allow list must admit this agent` | Add `#ai` to that record's allow list |
+| `bigfile_unavailable` or `bigfile_mismatch` | Put the file again and send the `size` and `sha256` that put printed |
+| `too_many_files`, `file_too_large` or `files_too_large` | Send at most 5 files, each at most 25 MiB, 32 MiB together |
+| `file_type` | PNG or JPEG in `image_url`, PDF in `file`, WAV in `input_audio`, to a model that takes that input |
+| `deadline_too_short` | Wait longer, such as `--wait=90s` |
 
 ## Warnings and alerts
 
@@ -215,6 +235,18 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 - `key` answers only the limit fields; the provider's key label is dropped, since it repeats part of the key.
 - `embed` allows at most floor((1048576 − O) / (25·D + 2)) texts for a D-dimension model. 1048576 bytes is the most the daemon reads of the reply request `#ai` sends back, sized here as the larger runner answer envelope. O is that envelope around an empty answer: the reply route, its topic and tag, and the body's escaping. Each number takes at most 24 characters plus a comma. A batch over the cap gets only the refusal, never a cut answer. Known vector sizes are kept in the agent's work directory, at most 256 models.
 - `model <id>` takes `author/slug` or `author/slug:variant`; an empty, `.` or `..` part is refused before any call.
+
+</details>
+
+<details>
+<summary>Files</summary>
+
+- A request with files takes at most 5, each at most 25 MiB (26214400 bytes), checked from the references before any download.
+- Its files together take at most 32 MiB (33554432 bytes): raw, base64 and the encoded request are about 3.7 copies of them, in one of the two processes sharing the runner's 512M memory limit.
+- Before any download: the deadline must leave 30 seconds, and the caller must own or manage each record, by the daemon's `/manages` for the envelope's sender, never a name in the body.
+- An image or audio part asks `GET /models/<id>/endpoints` first; a model it does not list that input for, or cannot look up, is refused before any paid call.
+- Each part's bytes become a `data:` URL (`image_url.url`, `file.file_data`) or base64 with `format` `wav` (`input_audio.data`); a `file` part without a `filename` gets `file-<n>.pdf`, never the bigfile's name.
+- The 1 MiB request bound counts everything but the files' bytes. The answer is read up to 16 MiB; a JSON answer over 1 MiB drops the provider's parsed-file annotations.
 
 </details>
 

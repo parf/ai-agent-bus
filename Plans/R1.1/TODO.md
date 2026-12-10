@@ -73,7 +73,7 @@ Postponed to post-1.1, after the R1.1 release ([RD208](DECISIONS.md#recorded-dec
     2. The caller must still see the record: a hidden one stays `404`, as for `/may-send?who=`. Pass only the authenticated sender (an envelope's `from`), never a name from a body.
     3. Daemon tests: an admitted, an unadmitted and an unknown `who`; `who` equal to the caller; each mutant dropping a check fails. Docs: the [bigfile API](../../docs/09-daemon-api.md#bigfiles) row and the [bigfile rules](../../docs/03-records-kv.md#bigfiles).
     4. Clients: the bigfile get of each client that has bigfiles (Python, TypeScript, Go) gains the optional `who`, with a shared case in `src/testdata/client-conformance/bigfile.json`.
-    5. `#rag`: `Blocks.bigfile` passes its sender as `who` and drops `may_read`; a `403` stays `bigfile_forbidden`. `upsert` and `bulk_upsert` change together. Its tests: the allow-list-only reader is now admitted, a stranger is refused with no download, and a mutant dropping `who` fails.
+    5. `#rag`: `Blocks.bigfile` passes its sender as `who` and drops `may_read`; a `403` stays `bigfile_forbidden`. The shared `src/agents/shared/bigfile_input.py`, which `#ai` and `#bedrock` use for files, changes the same way. `upsert` and `bulk_upsert` change together. Its tests: the allow-list-only reader is now admitted, a stranger is refused with no download, and a mutant dropping `who` fails.
     6. Docs: the [RAG guide](../../docs/agents/rag.md#large-markdown-files) rule becomes "the caller must be able to read the bigfile"; the `bigfile` help and golden file follow. J226 then closes in full in its [closed issue](../issues/done/2026-12/2026-12-09.md#rag-bigfile-authority).
     7. `Bus.manages` stays, as the TypeScript client has it.
 
