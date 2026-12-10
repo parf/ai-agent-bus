@@ -14,6 +14,10 @@
 
 - The SN1 runs of 2026-12-10 left these with `@parf.us`; each moves on its owner's word, by a [bare-names run](short-names.md#migration-runbook) with its names added: `#memex` and its sub-agents, sessions and `smoke-gate`.
 
+## Ask AI name binding
+
+- Nothing binds `#bus/ask-ai-<login>` to `<login>`: another person could register the name first, and the login's own Ask AI start then fails on the owner refusal. It blocks that start but never hands over the session; the same held for the `@<realm>` form (W2A, review of the bare Ask AI session name).
+
 ## FileScan tracked-file listing
 
 - Requested by memex, 2026-12-09: a subscriber with confirms cannot catch up on deletes it never received (a watch-only gap, a `reset`, or a subscription added later). Proposal: a read-only, paged `files [path:<prefix>]` call returning the tracked files (path, sha256, size, mtime) to an allowed subscriber. Its cheaper variant, `tracked_digest` in `status`, is done ([T-122](DONE.md#filescan-drift-check)); the listing stays here. Context: the mass-delete guard paused `#filescan/memex` (56 of 194) and memex could not see it.
