@@ -64,12 +64,15 @@ def problems():
         return n[:-len(realm)-1] if realm and n.endswith('@'+realm) else n
     records=json.loads(bus('ls','--all','--json'))
     readers={key(r['name']):r.get('readers') or 0 for r in records}
+    # A record declared down or retired is meant to be unread.
+    inactive={key(r['name']) for r in records if r.get('status') in ('down','retired')}
     found=[]
     def read(n,where):
         k=key(n)
+        if k in inactive: return
         if k not in readers: found.append(f'{n} ({where}): no record')
         elif readers[k]<1: found.append(f'{n} ({where}): no reader')
-    runners=[r['name'] for r in records if r.get('kind')=='agent' and re.fullmatch(r'#runner(/[^@]+)?(@.+)?',r['name'])]
+    runners=[r['name'] for r in records if r.get('kind')=='agent' and key(r['name']) not in inactive and re.fullmatch(r'#runner(/[^@]+)?(@.+)?',r['name'])]
     for rn in runners:
         if readers[key(rn)]<1:
             found.append(f'{rn}: runner has no reader'); continue

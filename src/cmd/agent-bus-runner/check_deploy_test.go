@@ -131,6 +131,8 @@ esac
 		{"running unread", ls(1, 0), status("running"), "enabled", nil, "#a (on #runner): no reader", false},
 		{"no record", `[{"name":"#runner","kind":"agent","readers":1},{"name":"#a","kind":"agent","readers":1},{"name":"#git","kind":"agent","readers":1}]`, status("running"), "enabled", nil, "#b (on #runner): no record", false},
 		{"explicit target", ls(0, 0), status("restarting"), "enabled", []string{"#debug@other"}, "Checks: 1", true},
+		// Declared down or retired: meant to be unread, never a failure.
+		{"retired runner, down standalone", `[{"name":"#runner","kind":"agent","readers":1},{"name":"#runner@edge1","kind":"agent","status":"retired","readers":0},{"name":"#a","kind":"agent","readers":1},{"name":"#b","kind":"agent","readers":1},{"name":"#git","kind":"agent","status":"down","readers":0}]`, status("running"), "enabled", nil, "✅ every enabled agent is read", true},
 	} {
 		cmd := exec.Command(script, tc.args...)
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "LS="+tc.ls, "RUNNER="+tc.runner, "UNIT_STATE="+tc.unit,
