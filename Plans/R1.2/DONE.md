@@ -98,3 +98,8 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
   - On a TCP bus the runner opens a 0600 relay socket that carries an agent's bytes unchanged. A sandboxed agent with its network off reaches the bus through it with its own token, and the relay adds no identity of its own.
   - Mutants: setup 48, the relay 22 and one by hand, the wiring 7. Guide: [a runner on another machine](../../docs/runner/setup.md#a-runner-on-another-machine).
   - The live edge test is pending a second box ([TODO](TODO.md#runner-extensions)).
+
+## App mail and files
+
+- ✅ T-126 smtp landed 2026-12-10 (`ea646d75`…`316067c4`), read by W2B and W2A, 11 mutants. `send` takes up to 20 caller headers, each one exact ASCII line of at most 998 bytes, given once in any case. Date and Message-ID stay the agent's own, and To, Cc, Bcc and Subject stay fields. Resent-*, server and body headers are refused, and From and Sender need `allow_from`. Each answer that may have sent names the Message-ID. Guide: [headers](../../docs/agents/smtp.md#headers).
+- ✅ T-126 imap landed 2026-12-10 (`3bc2b291`, `288ca08d`), read by QA1, 6 mutants. A subscription forward's first line names its folder, UID and Message-ID, escaped so neither can start a line; the folder and UID move exactly that mail. Guide: [imap](../../docs/agents/imap.md#what-it-does).
