@@ -40,15 +40,17 @@ release-set verification is described in the [maintainer deployment guide](../..
 | Role | Account | Volume | Needs |
 |---|---|---|---|
 | `daemon` | `agent-busd` (990) | `/var/lib/agent-bus/daemon`: the database, logs, TLS | `AGENT_BUS_OWNER=<user>@<realm>`; the hostname is the realm, saved at the first start |
-| `runner` | `agent-bus-runner` (991) | `/var/lib/agent-bus/runner`: inventory, settings, agent tokens, work | `AGENT_BUS_ADDR`, `AGENT_BUS_TOKEN` of `#runner@<realm>` |
+| `runner` | `agent-bus-runner` (991) | `/var/lib/agent-bus/runner`: inventory, settings, agent tokens, work | `AGENT_BUS_ADDR` (`http://127.0.0.1:6767` in the daemon's pod), `AGENT_BUS_TOKEN` of `#runner@<realm>` |
 
 Each role starts as root only to give a fresh volume to its account, then runs
 as that account with no capabilities and no way to gain privilege (no new privileges, empty bounding set), so the image's setuid binaries stay inert. A directory the account owns is set to mode 0700, whatever it was; an empty volume is also given to the account first. A bind mount owned by anyone else must already be usable by the account and not writable by its group or others, or the start is refused by name and the directory is left as it was; one that is usable keeps its owner and mode. A container started as the account itself (`--user 990`) follows the same rules and cannot change an owner, so it refuses a directory it cannot use. Under rootless podman a bind mount with data needs `podman unshare chown 990:990 <dir>` (991 for the runner) first, or use a named volume. The daemon's and the runner's secrets
-stay in separate containers.
+stay in separate containers. The two share one pod's network and nothing else, so the runner reaches the
+daemon on loopback: it takes a plain `http://` daemon address only there, since anywhere else its token
+would cross the network in the clear.
 
 ```sh
-podman network create agent-bus
-podman run -d --name agent-busd --network agent-bus --hostname node -p 6767:6767 \
+podman pod create --name agent-bus --share net -p 6767:6767
+podman run -d --name agent-busd --pod agent-bus --hostname node \
   -e AGENT_BUS_OWNER=owner@node -v agent-bus-daemon:/var/lib/agent-bus/daemon agent-bus daemon
 
 # Inside the daemon container its own account is the Owner, on the local socket.
@@ -56,8 +58,8 @@ podman exec -u agent-busd agent-busd agent-bus register '#runner/owner' --allow 
 RUNNER_TOKEN=$(podman exec -u agent-busd agent-busd agent-bus token '#runner/owner')
 OWNER_TOKEN=$(podman exec -u agent-busd agent-busd agent-bus token)
 
-podman run -d --name agent-bus-runner --network agent-bus \
-  -e AGENT_BUS_ADDR=http://agent-busd:6767 -e AGENT_BUS_TOKEN="$RUNNER_TOKEN" \
+podman run -d --name agent-bus-runner --pod agent-bus \
+  -e AGENT_BUS_ADDR=http://127.0.0.1:6767 -e AGENT_BUS_TOKEN="$RUNNER_TOKEN" \
   -v agent-bus-runner:/var/lib/agent-bus/runner agent-bus runner
 
 AGENT_BUS_ADDR=http://localhost:6767 AGENT_BUS_TOKEN="$OWNER_TOKEN" agent-bus call '#echo' hello
@@ -96,10 +98,11 @@ the runner's identity.
 ## Acceptance
 
 `src/container/acceptance.sh <archive directory>` builds the image, runs both
-roles on a private network and checks: a request/reply from a third container;
+roles in one pod that shares only its network and checks: a request/reply from a third container
+on the pod's private network;
 a recreated daemon on its volume keeps a registered service and the issued
 tokens; an agent that asks for a sandbox is refused and gets no answer. It
-removes the fixture containers, network and volumes; build caches remain. `MUTANT=daemon-entry|runner-entry|storage-outside|sandbox-downgrade`
+removes the fixture containers, pod, network and volumes; build caches remain. `MUTANT=daemon-entry|runner-entry|storage-outside|sandbox-downgrade`
 breaks the entry point, and each must fail a check.
 
 `src/container/acceptance.sh --image=<reference> <version>` runs the same

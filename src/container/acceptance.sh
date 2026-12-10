@@ -4,7 +4,8 @@
 #        acceptance.sh --image=<published image reference> <its version>
 # Builds the image from the archive, or takes a published one already pulled
 # into the local store, runs the daemon and a runner in separate
-# containers on a private network and completes a request/reply from a third.
+# containers of one pod that shares only its network, and completes a
+# request/reply from a third container on the pod's private network.
 # Then: the daemon recreated on its volume keeps the registered service and
 # the issued credential, and an agent that asks for a sandbox is refused.
 # Everything it creates is removed on exit, a built image included; a published
@@ -38,6 +39,7 @@ podman() {
 built="localhost/$id"
 image=$built
 net="$id-net"
+pod="$id-pod"
 dvol="$id-daemon"
 rvol="$id-runner"
 owner=owner@node
@@ -46,6 +48,7 @@ work=$(mktemp -d "$here/../../tmp/container-acceptance.XXXXXX")
 
 cleanup() {
   podman rm -f -v -t 0 "$id-d" "$id-r" >/dev/null 2>&1
+  podman pod rm -f -t 0 "$pod" >/dev/null 2>&1
   podman volume rm -f "$dvol" "$rvol" >/dev/null 2>&1
   podman network rm -f "$net" >/dev/null 2>&1
   podman image rm -f "$built" >/dev/null 2>&1
@@ -106,11 +109,14 @@ else
 fi
 
 podman network create "$net" >/dev/null
+# The daemon and the runner share this pod's network and nothing else: the runner reaches the daemon on
+# loopback, the only place it takes a plain http:// bus. On the private network the pod is agent-busd.
+podman pod create --name "$pod" --share net --network "$net" --network-alias agent-busd >/dev/null
 podman volume create --label "agent-bus-test=$id" "$dvol" >/dev/null
 podman volume create --label "agent-bus-test=$id" "$rvol" >/dev/null
 
 daemon() {
-  podman run -d --name "$id-d" --network "$net" --network-alias agent-busd --hostname node \
+  podman run -d --name "$id-d" --pod "$pod" --hostname node \
     -e AGENT_BUS_OWNER="$owner" -v "$dvol:/var/lib/agent-bus/daemon" "$image" daemon >/dev/null
   for _ in $(seq 1 100); do
     podman exec -u agent-busd "$id-d" agent-bus status >/dev/null 2>&1 && return 0
@@ -119,7 +125,7 @@ daemon() {
   return 1
 }
 runner() {
-  podman run -d --name "$id-r" --network "$net" -e AGENT_BUS_ADDR=http://agent-busd:6767 \
+  podman run -d --name "$id-r" --pod "$pod" -e AGENT_BUS_ADDR=http://127.0.0.1:6767 \
     -e AGENT_BUS_TOKEN="$rtoken" -v "$rvol:/var/lib/agent-bus/runner" "$image" runner >/dev/null
 }
 # A person on another container, with only the port and a token.
