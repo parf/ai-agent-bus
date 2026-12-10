@@ -91,7 +91,7 @@ The root [license](LICENSE.md#polyform-strict-license-100) owns the project's te
 | PATCH | Rises once per deploy, never per landing: `#ab-ceo` raises it ([Team v2 roles](Plans/Team.v2/README.md#roles)); nobody else edits the version |
 | Deploy | The development node runs from the checkout through `sudo src/git-install.sh`, which links every program and launcher into `/usr/local/bin` and restarts the daemon and every active system runner (`agent-bus-runner`, `agent-bus-runner@*`). Commit first, then deploy only the changed component using [minimal deployment](.claude/docs/deployment.md#deploy-only-the-changed-component). `release.sh` is only for a node running a fixed release; on this one it would replace the links ([setup § install](docs/07-setup.md#install)) |
 
-After deployment, run `src/check-deploy.sh` as an allowed caller. Its optional target (for example `'#debug@<node>'`) overrides the default, the local bus's bare `#debug`. Any failed or missing selftest fails the post-deploy check. See [debug](docs/agents/debug.md#check-the-bus-in-a-minute).
+After deployment, run `src/check-deploy.sh` as the daemon Owner (`env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN`): its readers check refuses anyone else. Its optional target (for example `'#debug@<node>'`) overrides the default, the local bus's bare `#debug`. Any failed or missing selftest fails the post-deploy check. See [debug](docs/agents/debug.md#check-the-bus-in-a-minute).
 
 Lines, the R1 release step, app subprojects, changelog and push forms, and build evidence: [versioning detail](.claude/docs/versioning.md#versioning-detail).
 

@@ -62,7 +62,7 @@ makes maintenance skip that run. They never delete session records.
 
 ### Post-deploy check
 
-- Run `src/check-deploy.sh` after each deploy; its optional target overrides the default, the local bus's bare `#debug`.
+- Run `src/check-deploy.sh` after each deploy, as the daemon Owner (`env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh`); a session identity is refused by its readers check. Its optional target overrides the default, the local bus's bare `#debug`.
 - For a specific instance, use `src/check-deploy.sh '#debug@<node>'`, as a caller allowed by debug’s `@owner` ACL.
 - A failed or missing selftest fails the check, and so, with no target, does an enabled agent with no reader; see [the bus doctor](../../docs/agents/debug.md#check-the-bus-in-a-minute).
 
