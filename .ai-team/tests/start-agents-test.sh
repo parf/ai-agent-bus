@@ -142,14 +142,14 @@ echo '# --run WINDOW and --dry-run'
 good_cfg
 FAKE_KITTY_READY=1 run_sa --run w2b '#ab-w2c' --dry-run --to unix:/x
 check 'run two windows: exit 0' "$rc" 0
-has 'run two windows: one start call naming them' "$out" "dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 60s start W2B W2C"
+has 'run two windows: one start call naming them' "$out" "dry-run: owner call #tmux-sessions/ab-dvp --wait 60s start W2B W2C"
 lacks 'run two windows: no CEO tab' "$out" 'CEO'
 lacks 'dry-run: no start reaches the bus' "$calls" ' start'
 lacks 'dry-run: no tab is opened' "$calls" 'launch'
 FAKE_KITTY_READY=1 run_sa --run W2B CEO --dry-run --to unix:/x
 has 'CEO named: its tab opens' "$out" 'dry-run: kitty @ --to unix:/x launch --type=tab --tab-title CEO'
 FAKE_KITTY_READY=1 run_sa --run w2b '#ab-w2b' W2B --dry-run --to unix:/x
-check 'aliases are one window' "$(grep 'start W2B' <<< "$out")" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 60s start W2B'
+check 'aliases are one window' "$(grep 'start W2B' <<< "$out")" 'dry-run: owner call #tmux-sessions/ab-dvp --wait 60s start W2B'
 : >"$log.env"; AGENT_BUS_ADDR=unix:/other.sock AGENT_BUS_TOKEN=tok AGENT_BUS_NAME='#ab-w2b' run_sa -r
 check 'owner(): the daemon address is kept, the identity dropped' "$(sort -u "$log.env")" 'ADDR=unix:/other.sock TOKEN= NAME='
 run_sa --run W9 --dry-run
@@ -182,17 +182,17 @@ good_cfg
 run_sa --stop --dry-run
 check 'bare stop: exit 0' "$rc" 0
 has 'bare stop: DIR is left running' "$out" 'Leaving DIR running: name it to stop it.'
-has 'bare stop: every other window' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B LEAD1 W2C QA2 GATE'
+has 'bare stop: every other window' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp --wait 120s stop W2B LEAD1 W2C QA2 GATE'
 lacks 'stop dry-run: nothing reaches the bus' "$calls" ' stop'
 AGENT_BUS_NAME='#ab-w2b' run_sa --stop w2b DIR qa2 --dry-run
 has 'named stop: the others first' "$out" 'stop DIR QA2'
-check "named stop: the caller's own window in a last call" "$(grep 'dry-run:' <<< "$out" | tail -1)" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B'
+check "named stop: the caller's own window in a last call" "$(grep 'dry-run:' <<< "$out" | tail -1)" 'dry-run: owner call #tmux-sessions/ab-dvp --wait 120s stop W2B'
 AGENT_BUS_NAME='#ab-w2b@parf.us' run_sa --stop --dry-run
-check 'a bare stop from a window: its own last' "$(grep 'dry-run:' <<< "$out" | tail -1)" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B'
+check 'a bare stop from a window: its own last' "$(grep 'dry-run:' <<< "$out" | tail -1)" 'dry-run: owner call #tmux-sessions/ab-dvp --wait 120s stop W2B'
 run_sa --stop CEO
 check 'stop CEO is refused' "$rc" 64
 FAKE_KITTY_READY=1 run_sa --stop W2B --to unix:/x
-has 'a real stop calls #tmux-sessions with the window' "$calls" "agent-bus call #tmux-sessions/ab-dvp@parf.us --wait 120s stop W2B"
+has 'a real stop calls #tmux-sessions with the window' "$calls" "agent-bus call #tmux-sessions/ab-dvp --wait 120s stop W2B"
 
 echo '# --roles --dry-run'
 run_sa --roles --dry-run
@@ -211,7 +211,7 @@ check 'hold: two windows' "$(sort "$holds" | paste -sd' ')" 'LEAD1 W2B'
 run_sa -r; check 'roster: a held window says so' "$(row W2B)" 'W2B #ab-w2b claude-4 - - - - stopped, held'
 FAKE_KITTY_READY=1 run_sa --run --dry-run --to unix:/x
 has 'run: a held window is skipped, saying so' "$out" 'Skipping W2B: held (--unhold W2B).'
-has 'run: the others start by name' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 60s start DIR W2C QA2 GATE'
+has 'run: the others start by name' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp --wait 60s start DIR W2C QA2 GATE'
 FAKE_KITTY_READY=1 run_sa --run W2B LEAD1 --dry-run --to unix:/x
 has 'run only held windows: nothing to start' "$out" 'Nothing to start: every selected window is held.'
 lacks 'run only held windows: no start' "$out" 'wait 60s start'
@@ -262,8 +262,8 @@ good_cfg
 run_sa --switch w2b claude-5 --dry-run
 check 'switch dry-run: exit 0' "$rc" 0
 check 'switch dry-run: config unchanged' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-4
-has 'switch dry-run: would apply' "$out" 'dry-run: owner config #tmux-sessions/ab-dvp@parf.us -'
-has 'switch dry-run: would restart' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
+has 'switch dry-run: would apply' "$out" 'dry-run: owner config #tmux-sessions/ab-dvp -'
+has 'switch dry-run: would restart' "$out" 'dry-run: owner call #tmux-sessions/ab-dvp --wait 120s restart W2B'
 lacks 'switch dry-run: nothing reaches the bus' "$calls" 'config'
 rm -f "$log.config"
 OLD='[{"name":"#ab-w2b@parf.us","readers":1,"at":"2026-12-09T10:00:00-05:00"}]'
@@ -273,7 +273,7 @@ check 'switch: exit 0' "$rc" 0
 check 'switch: the config names the new account' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$config")" claude-5
 check 'switch: the other windows keep theirs' "$(jq -r '.windows[] | select(.name == "DIR") | .env.AB_ACCOUNT' "$config")" claude-4
 check 'switch: the applied config is the new file' "$(jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$log.config")" claude-5
-has 'switch: the window restarts' "$calls" 'agent-bus call #tmux-sessions/ab-dvp@parf.us --wait 120s restart W2B'
+has 'switch: the window restarts' "$calls" 'agent-bus call #tmux-sessions/ab-dvp --wait 120s restart W2B'
 has 'switch: asks for the commit' "$out" 'commit .ai-team/ab-dvp-v2-config.json'
 acct() { jq -r '.windows[] | select(.name == "W2B") | .env.AB_ACCOUNT' "$1"; }
 good_cfg; mv "$bin/ab-claude" "$bin/ab-claude.off"
@@ -291,7 +291,7 @@ FAKE_LIST='"W2B": present; pane alive=yes' FAKE_LS=$OLD AB_SWITCH_VERIFY=2 run_s
 check 'switch, live before and never re-registered: fails' "$rc $(acct "$config")" '70 claude-4'
 FAKE_RESTART_FAIL=1 run_sa --switch W2B claude-5
 check 'switch restart fails: restored' "$rc $(acct "$config") $(acct "$log.config")" '70 claude-4 claude-4'
-has 'switch restart fails: says the window may be down, with the fix' "$out" "it may be down or still on claude-5. Fix: agent-bus call '#tmux-sessions/ab-dvp@parf.us' 'restart W2B'"
+has 'switch restart fails: says the window may be down, with the fix' "$out" "it may be down or still on claude-5. Fix: agent-bus call '#tmux-sessions/ab-dvp' 'restart W2B'"
 touch "$base/cfgfail"; FAKE_CONFIG_FAIL=$base/cfgfail run_sa --switch W2B claude-5
 check 'switch apply fails: restored and re-applied' "$rc $(acct "$config") $(acct "$log.config")" '70 claude-4 claude-4'
 check 'switch apply fails: the window is not restarted' "$([[ -e $log.restarts ]] && echo restarted || echo untouched)" untouched

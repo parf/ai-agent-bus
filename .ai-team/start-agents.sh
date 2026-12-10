@@ -8,7 +8,7 @@ config=${AB_DVP_CONFIG:-$team_dir/ab-dvp-v2-config.json}
 # The path the configured commands name; tests point it at the copy under test.
 launch=${AB_DVP_LAUNCH:-/usr/local/src/ai-agent-bus/.ai-team/launch.sh}
 session=AB-DVP
-sessions_agent='#tmux-sessions/ab-dvp@parf.us'
+sessions_agent='#tmux-sessions/ab-dvp'
 run=0
 roles=0
 stop=0
