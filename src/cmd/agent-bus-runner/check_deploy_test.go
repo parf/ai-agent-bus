@@ -93,6 +93,8 @@ ls) printf '%s' "$LS" ;;
 call)
   case "$2" in
   '#runner') printf '{"body":%s}' "$RUNNER" ;;
+  '#runner/broken') echo 'no answer from #runner/broken' >&2; exit 1 ;;
+  '#runner/garbled') printf 'not json' ;;
   *) printf '{"body":"✅ one\\nChecks: 1"}' ;;
   esac ;;
 esac
@@ -131,6 +133,10 @@ esac
 		{"running unread", ls(1, 0), status("running"), "enabled", nil, "#a (on #runner): no reader", false},
 		{"no record", `[{"name":"#runner","kind":"agent","readers":1},{"name":"#a","kind":"agent","readers":1},{"name":"#git","kind":"agent","readers":1}]`, status("running"), "enabled", nil, "#b (on #runner): no record", false},
 		{"explicit target", ls(0, 0), status("restarting"), "enabled", []string{"#debug@other"}, "Checks: 1", true},
+		// A runner that is down, or whose status cannot be had, fails: its agents are unknown.
+		{"unread runner", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/u","kind":"agent","readers":0},`, 1), status("running"), "enabled", nil, "#runner/u: runner has no reader", false},
+		{"status call fails", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/broken","kind":"agent","readers":1},`, 1), status("running"), "enabled", nil, "#runner/broken: status failed: no answer from #runner/broken", false},
+		{"status not JSON", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/garbled","kind":"agent","readers":1},`, 1), status("running"), "enabled", nil, "#runner/garbled: status failed", false},
 		// Declared down or retired: meant to be unread, never a failure.
 		{"retired runner, down standalone", `[{"name":"#runner","kind":"agent","readers":1},{"name":"#runner@edge1","kind":"agent","status":"retired","readers":0},{"name":"#a","kind":"agent","readers":1},{"name":"#b","kind":"agent","readers":1},{"name":"#git","kind":"agent","status":"down","readers":0}]`, status("running"), "enabled", nil, "✅ every enabled agent is read", true},
 	} {
