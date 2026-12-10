@@ -1,5 +1,9 @@
 # smtp changelog
 
+## 1.0.5
+
+send takes caller headers (In-Reply-To, References, Reply-To…) outside a denylist and answers the Message-ID it sent.
+
 ## 1.0.4
 
 Declares its extra asks in agent.json; callers send it only those.

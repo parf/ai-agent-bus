@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.9
+
+A subscription forward names its folder, UID and Message-ID on its first line.
+
 ## 1.0.8
 
 Ships the client that checks its own-realm name through the daemon.

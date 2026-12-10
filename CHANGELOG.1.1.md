@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.16 — 2026-12-10
+
+smtp sends caller headers outside a denylist and answers the Message-ID; imap forwards name their folder, UID and Message-ID.
+
 ## 1.1.15 — 2026-12-10
 
 Release 1.1.15: gate and post-deploy checks tightened (named-sha landing, conflict markers on docs, Owner-only readers check).
