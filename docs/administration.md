@@ -229,7 +229,7 @@ The database carries a format number. A release reads its own format, converts f
 - A User's name, a group, a mounted or foreign name and a name whose instance ends in `@something` never move. A bare name already held by a record, a User, a credential, a queue or an activity day, or named exactly as an owner, a maintainer or a group member, refuses the whole run as `taken`; an entry that names no record is listed as dangling and kept.
 - It is one transaction, and a second run moves nothing. A run that writes then checks the result as the daemon's start does, local accounts included, and ends `the daemon loads the result`, or names what the daemon would refuse. The way back is the [stopped-daemon backup](#stopped-daemon-backup) taken before it.
 - At its next start or reload, a runner moves each token it keeps under the old spelling to the bare file, once the daemon names that record bare.
-- It does not touch files outside the database: a runner's `agents.json` names, a session file's name, and `--ssh-keys` lines name what they named before and still reach the record through the paired spelling.
+- It does not touch files outside the database: a runner's `agents.json` names, a session file's name, and `--ssh-keys` lines name what they named before and still reach the record through the paired spelling. Rename a moved record's `name` in each runner's `agents.json` to the bare spelling and reload that runner, so its status shows the bare name.
 
 ### Backup and restore
 
