@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Turn the rows of one database table that are new or changed into messages. Reads through a read-only DB agent under its own name, holds no database credential, tells each subscribed agent about each row, and marks a row done only after that agent confirms it. Start with help, then status.",
-  "version": "1.0.9",
-  "released": "2026-12-09",
+  "version": "1.0.10",
+  "released": "2026-12-10",
   "command": "./dbsync.py",
   "form": "args",
   "serves": "itself",

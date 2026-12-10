@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Put your AI in your Telegram chats. Post and read messages, and route replies to the right session. Start with whoami, then post.",
-  "version": "1.0.7",
-  "released": "2026-12-09",
+  "version": "1.0.8",
+  "released": "2026-12-10",
   "command": "./telegram.ts",
   "form": "args",
   "serves": "itself",

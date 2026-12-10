@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Find useful events without reading every host log. Review retained lines, search them or forward new matches. Start with sources and tail; marks and retained history are lost on restart.",
-  "version": "1.0.4",
-  "released": "2026-12-09",
+  "version": "1.0.5",
+  "released": "2026-12-10",
   "tags": [
     "ops"
   ],

@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.8
+
+Help and examples name the agent bare, as the bus does since SN1.
+
 ## 1.0.7
 
 Declares its extra asks in agent.json; callers send it only those.

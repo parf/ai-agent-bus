@@ -1,5 +1,9 @@
 # tmux-sessions changelog
 
+## 1.0.6
+
+Help and examples name the agent bare, as the bus does since SN1.
+
 ## 1.0.5
 
 Declares its extra asks in agent.json; callers send it only those.

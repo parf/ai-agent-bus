@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.25 — 2026-12-10
+
+Eleven agents name themselves bare in help and examples; the standalone starter pairs names as the daemon does.
+
 ## 1.0.24 — 2026-12-09
 
 FileScan status carries tracked_digest.

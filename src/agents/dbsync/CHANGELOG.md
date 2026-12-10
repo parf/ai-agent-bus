@@ -1,5 +1,9 @@
 # dbsync changelog
 
+## 1.0.10
+
+Help and examples name the agent bare, as the bus does since SN1.
+
 ## 1.0.9
 
 Ships the client that checks its own-realm name through the daemon.

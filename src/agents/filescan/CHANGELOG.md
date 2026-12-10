@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.11
+
+Help and examples name the agent bare, as the bus does since SN1.
+
 ## 1.0.10
 
 Status carries tracked_digest: the file count and a sha256 over each tracked path and fingerprint, for subscriber drift checks.

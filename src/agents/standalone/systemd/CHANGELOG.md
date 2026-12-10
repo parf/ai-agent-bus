@@ -1,5 +1,9 @@
 # systemd changelog
 
+## 1.0.6
+
+The standalone starter pairs a bare name with the bus realm spelling, so removal unregisters and the reinstall guard holds; help names the agent bare.
+
 ## 1.0.5
 
 Declares its extra asks in agent.json; callers send it only those.

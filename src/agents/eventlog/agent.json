@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp", "status"],
   "description": "Review operational events without searching unrelated output. Keep named notice, warning and alert logs, and forward matching new entries. Start with list or read; each severity has its own bounded history.",
-  "version": "1.0.8",
-  "released": "2026-12-09",
+  "version": "1.0.9",
+  "released": "2026-12-10",
   "command": "./eventlog.py",
   "form": "args",
   "serves": "itself",
