@@ -65,7 +65,7 @@ func openRunnerHomeDir(home, relative string, create bool) (int, error) {
 		}
 		stickyAncestor := i < len(homeParts)-1 && owner == 0 && st.Mode&unix.S_ISVTX != 0
 		if st.Mode&0o022 != 0 && !stickyAncestor {
-			return -1, fmt.Errorf("unsafe runner directory %s: group- or other-writable", path)
+			return -1, fmt.Errorf("unsafe runner directory %s: group- or other-writable (mode %#o); run: chmod go-w %s", path, st.Mode&0o777, path)
 		}
 	}
 	result := dir

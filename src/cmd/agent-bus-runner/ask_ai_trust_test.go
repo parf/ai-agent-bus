@@ -148,3 +148,67 @@ func TestAskAIStartThatDoesNotConnectNamesTheAttachCommandAndStays(t *testing.T)
 	}
 	proc.Close()
 }
+
+// A home made under umask 0002 leaves ~/.local/state/agent-bus group-writable.
+// Ask AI still refuses it, and the refusal names the folder, its mode and the
+// chmod that fixes it; it never changes the mode itself.
+func TestAskAIRefusesAnOpenFolderNamingItsModeAndCure(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := filepath.Join(home, ".local/state/agent-bus")
+	if err := os.MkdirAll(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	_, err = askAIWorkDir(home, os.Geteuid())
+	want := open + " has mode 0775; run: chmod go-w " + open
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("got %v; want %q", err, want)
+	}
+	if info, err := os.Stat(open); err != nil || info.Mode().Perm() != 0o775 {
+		t.Fatalf("the refusal changed the folder: %v, %v", info.Mode(), err)
+	}
+	if _, err := os.Lstat(filepath.Join(open, "ask-ai")); !os.IsNotExist(err) {
+		t.Fatalf("a folder was made under the open one: %v", err)
+	}
+	// The private last folder says go-rwx: it must be closed to reading too.
+	if err := os.Chmod(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(open, "ask-ai/work")
+	if err := os.MkdirAll(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(private, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	_, err = askAIWorkDir(home, os.Geteuid())
+	want = private + " has mode 0750; run: chmod go-rwx " + private
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("got %v; want %q", err, want)
+	}
+}
+
+// The panel's answer for a refused state folder keeps the refusal's words.
+func TestAskAIStateRefusalReachesThePanel(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := filepath.Join(home, ".local")
+	if err := os.Mkdir(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	_, err = askAIStateDir(home, os.Geteuid())
+	var p *askai.Prerequisite
+	if !errors.As(askAIStateUnavailable(err), &p) || !strings.Contains(p.Hint, askAIRuntimeReadError) || !strings.Contains(p.Hint, "run: chmod go-w "+open) {
+		t.Fatalf("panel hint for %v: %+v", err, p)
+	}
+}

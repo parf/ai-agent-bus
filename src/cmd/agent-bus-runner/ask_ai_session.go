@@ -48,7 +48,7 @@ func (r *runner) configureAskAI() {
 		}
 		state, err := askAIStateDir(account.HomeDir, uid)
 		if err != nil {
-			return "", 0, &askai.Prerequisite{Hint: askAIRuntimeReadError}
+			return "", 0, askAIStateUnavailable(err)
 		}
 		return state, uid, nil
 	}
@@ -58,6 +58,13 @@ func (r *runner) configureAskAI() {
 	}, jobs, func(requested askai.RuntimeChoice) (askai.RuntimeChoice, error) {
 		return prepareAskAIRuntime(requested, stateDir, askai.CheckRuntimeChoice)
 	})
+}
+
+// askAIStateUnavailable is the panel's answer when the state folder is refused:
+// the folder's own refusal names it and its cure, which the generic hint
+// alone would hide.
+func askAIStateUnavailable(err error) error {
+	return &askai.Prerequisite{Hint: askAIRuntimeReadError + " " + err.Error()}
 }
 
 func askAILoginUID(person string, account *user.User, realUID, effectiveUID int) (int, error) {

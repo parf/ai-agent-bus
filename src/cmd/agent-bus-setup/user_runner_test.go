@@ -444,8 +444,8 @@ func TestUserRunnerRefusesUnsafeExistingHomeDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := mkdirPrivateRunnerDirs(root, "state", "agents")
-	if err == nil || !strings.Contains(err.Error(), "unsafe runner directory "+agents) {
-		t.Fatalf("got %v; want the unsafe directory named", err)
+	if err == nil || !strings.Contains(err.Error(), "unsafe runner directory "+agents+": group- or other-writable (mode 0770); run: chmod go-w "+agents) {
+		t.Fatalf("got %v; want the unsafe directory named, with its mode and cure", err)
 	}
 	if _, err := os.Lstat(state); !os.IsNotExist(err) {
 		t.Fatalf("sibling was created after an unsafe directory: %v", err)

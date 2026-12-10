@@ -20,10 +20,27 @@ func mustOwnAskAIDir(path string, uid int, forbid fs.FileMode) error {
 		return err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != uid || !info.IsDir() || info.Mode().Perm()&forbid != 0 {
-		return fmt.Errorf("Ask AI needs a private directory owned by the runner user: %s", path)
+	switch {
+	case !ok || !info.IsDir():
+		return fmt.Errorf("Ask AI needs a private directory owned by the runner user: %s is not a directory", path)
+	case int(st.Uid) != uid:
+		return fmt.Errorf("Ask AI needs a private directory owned by the runner user: %s is owned by uid %d, not %d", path, st.Uid, uid)
+	case info.Mode().Perm()&forbid != 0:
+		// Say the mode and the cure: a home made under umask 0002 leaves
+		// these group-writable, and the refusal is otherwise a riddle.
+		return fmt.Errorf("Ask AI needs a private directory owned by the runner user: %s has mode %#o; run: chmod %s %s",
+			path, info.Mode().Perm(), cure(forbid), path)
 	}
 	return nil
+}
+
+// cure is the chmod that clears forbid: go-w for a folder only others must
+// not write, go-rwx for one that is private.
+func cure(forbid fs.FileMode) string {
+	if forbid&0o044 != 0 {
+		return "go-rwx"
+	}
+	return "go-w"
 }
 
 func makeAskAIDir(path string, uid int, forbid fs.FileMode) error {
