@@ -185,7 +185,7 @@ echo "== red twice: stays red, nothing lands or is filed"
 repo c "$FIRST" "$FIRST"
 out=$(gate "feat T-3"); echo "$out" | sed 's/^/     | /'
 ok "the smoke ran twice" '[ "$(calls)" = 2 ]'
-ok "the receipt is red, twice" '[[ $out == "gate red: T-3 feat — normal gate rc=1 twice"* ]] && ! grep -q RERUN-GREEN <<<"$out"'
+ok "the receipt is red, twice" '[[ $out == "gate red: T-3 feat — smoke (bash ../../stub-smoke.sh) rc=1 twice"* ]] && ! grep -q RERUN-GREEN <<<"$out"'
 ok "main did not move" '[ "$(git -C "$R" log -1 --format=%s main)" = base ]'
 
 echo "== only a ⚠️ test: lands, files the J, skips nothing, says NEEDS LEAD"

@@ -17,46 +17,28 @@ COMPLETE = 'gate cases complete'
 AGENT_ANSWER = "grep -qx '  agent pack only: checks that own no changed path are skipped'"
 MUTANTS = (
     (
-        'J130 .claude Markdown excluded',
-        r'^(Plans|\.claude)/.+\.md$',
-        r'^Plans/.+\.md$',
-        'claude-docs',
-    ),
-    (
-        'J121 source treated as docs pages',
-        r'^docs/.+\.md$',
-        r'^(docs/.+\.md|src/.+)$',
-        'code-only',
-    ),
-    (
-        'J121 rename hides the source path',
-        'g diff --name-only --no-renames main HEAD --',
-        'g diff --name-only main HEAD --',
+        'T-88 rename hides the source path',
+        'g diff --name-only -z --no-renames "$base" HEAD --',
+        'g diff --name-only -z "$base" HEAD --',
         'docs-rename',
     ),
     (
-        'J121 skip selector for mixed docs',
-        'if ((docs_only && (!doc_pages || ${#non_docs[@]}))); then',
-        'if ((docs_only && !doc_pages)); then',
-        'mixed-docs-selected',
+        'T-88 a symlink counts as prose',
+        "''|100644|100755) ;;",
+        "''|100644|100755|120000) ;;",
+        'docs-symlink',
     ),
     (
-        'J121 allow a missing Go test',
-        'if ! grep -q "^--- PASS: $name (" <<<"$output"; then',
+        'T-88 non-Markdown counts as prose',
+        'if [[ $f != *.md ]] || ! regular_docs_path',
+        'if false && ! regular_docs_path',
+        'code-only',
+    ),
+    (
+        'T-88 an empty diff runs a check',
+        'if ((${#paths[@]} == 0)); then',
         'if false; then',
-        'docs-go-renamed',
-    ),
-    (
-        'J121 allow an empty agent guide run',
-        "if ! grep -Eq '^passed [1-9][0-9]*, failed 0, skipped [0-9]+$' <<<\"$output\"; then",
-        'if false; then',
-        'docs-guide-empty',
-    ),
-    (
-        'LICENSE treated as docs only',
-        '$f != LICENSE.md',
-        '$f != NOTLICENSE.md',
-        'selyes LICENSE.md=l',
+        'empty',
     ),
     (
         'T-44 retired bump accepted',
@@ -86,12 +68,6 @@ MUTANTS = (
         'J117 Go warm-up never skipped',
         '((agents_only)) || (cd',
         '((0)) || (cd',
-        'agents-one',
-    ),
-    (
-        'J117 skipped checks named',
-        '$2 != "skip" { print $1 }',
-        '{ print $1 }',
         'agents-one',
     ),
 )
