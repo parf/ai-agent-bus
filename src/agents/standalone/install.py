@@ -82,7 +82,7 @@ def bus_realm(bus, env):
         realm = json.loads(command([bus, "status"], env).stdout).get("realm", "")
     except (ValueError, AttributeError):
         realm = None
-    if not isinstance(realm, str) or not re.fullmatch(r"[a-z0-9.-]*", realm):
+    if not isinstance(realm, str) or not re.fullmatch(r"(?:[a-z0-9][a-z0-9._-]*)?", realm):
         raise ValueError("agent-bus status gave no readable realm; nothing was changed")
     return realm
 
@@ -99,7 +99,7 @@ def same_record(a, b, own_realm):
 
 
 def install(args):
-    if not re.fullmatch(r"#[a-z0-9][a-z0-9/._-]*(@[a-z0-9.-]+)?", args.name) or len(args.name) > 64:
+    if not re.fullmatch(r"#[a-z0-9][a-z0-9/._-]*(@[a-z0-9][a-z0-9._-]*)?", args.name) or len(args.name) > 64:
         raise ValueError("name must be an #agent name, bare or in the bus's realm, at most 64 characters")
     key = "agent-bus-" + re.sub(r"[^a-z0-9-]+", "-", args.name[1:].split("@", 1)[0])
     unit = key + ".service"

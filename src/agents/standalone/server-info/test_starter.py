@@ -174,7 +174,8 @@ class StarterPolicy(unittest.TestCase):
         self.listing = '[{"name":"#server-info","kind":"agent"}]'
         before = self.files()
         # The marker needs the realm for a bare name; under the same spelling, the listing needs it.
-        unreadable = {'fails': '', 'not json': 'up 1s', 'not an object': '["parf.us"]', 'not a realm': '{"realm":"Parf.US/x"}'}
+        unreadable = {'fails': '', 'not json': 'up 1s', 'not an object': '["parf.us"]', 'not a realm': '{"realm":"Parf.US/x"}',
+                      'not a realm start': '{"realm":"-parf.us"}'}
         for name, action in (('#server-info', 'install'), ('#server-info', 'remove'), ('#server-info@parf.us', 'install'),
                              ('#server-info@parf.us', 'remove')):
             for failure, status in unreadable.items():
@@ -215,6 +216,11 @@ class StarterPolicy(unittest.TestCase):
                     self.args.unit_dir, self.args.config_dir = str(self.root / f'new{serves:d}{i}/units'), str(self.root / f'new{serves:d}{i}/config')
                     self.args.serves_itself, self.args.name = serves, given
                     self.assert_named(self.installs(), named)
+
+    def test_a_realm_is_any_the_daemon_accepts_underscore_included(self):
+        self.status = '{"realm":"edge_1.example","you":"parf"}'
+        self.args.name = '#server-info@edge_1.example'
+        self.assert_named(self.installs(), '#server-info')
 
     def test_a_bare_name_never_asks_for_the_realm(self):
         self.args.name = '#server-info'
