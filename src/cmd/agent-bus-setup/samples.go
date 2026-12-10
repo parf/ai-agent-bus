@@ -185,7 +185,12 @@ func (c *ownerClient) must(what, method, path string, body any, ok ...int) error
 }
 
 func (c *ownerClient) lookup(name string) (map[string]any, bool, error) {
-	code, out, err := c.call("GET", "/lookup?name="+urlEscape(name), nil)
+	return lookupWith(c.call, name)
+}
+
+// lookupWith is lookup over any caller of the daemon.
+func lookupWith(call func(method, path string, body any) (int, []byte, error), name string) (map[string]any, bool, error) {
+	code, out, err := call("GET", "/lookup?name="+urlEscape(name), nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("look up %s: %w", name, err)
 	}
@@ -207,7 +212,12 @@ func (c *ownerClient) lookup(name string) (map[string]any, bool, error) {
 
 // inactiveRecord finds name among the inactive records the Owner may see.
 func (c *ownerClient) inactiveRecord(name string) (map[string]any, bool) {
-	code, out, err := c.call("GET", "/inactive", nil)
+	return inactiveWith(c.call, name)
+}
+
+// inactiveWith is inactiveRecord over any caller of the daemon.
+func inactiveWith(call func(method, path string, body any) (int, []byte, error), name string) (map[string]any, bool) {
+	code, out, err := call("GET", "/inactive", nil)
 	if err != nil || code != 200 {
 		return nil, false
 	}

@@ -24,8 +24,9 @@ import (
 // agents and holds no bus state; its runner is #runner@<host>, the @ part
 // naming the box. Setup has two halves:
 //
-//   - on the bus node, `--runner edge --host <host>` creates the record as
-//     the node Owner and writes its token to stdout once;
+//   - on the bus node, `--runner edge --host <host> [--for <person>]`
+//     registers the record as any agent is registered, by the caller or, with
+//     --for, by the node Owner for that person, and writes its token once;
 //   - on the edge, `--runner install --bus <addr> [--fingerprint <pin>]`
 //     reads that token from standard input and installs the host-runner
 //     layout pointed at the bus, pinned to its certificate.
@@ -34,20 +35,20 @@ import (
 
 // edgeCommand is --runner with --host or --bus: the bus node's issue, or
 // one verb on an edge box. Each takes only its own flags.
-func edgeCommand(fs *flag.FlagSet, verb, host, addr, pin string, printToken, purge, dry bool) error {
+func edgeCommand(fs *flag.FlagSet, verb, host, addr, pin, person string, printToken, purge, dry bool) error {
 	takes := map[string]bool{"runner": true, "dry-run": true}
-	which := "--runner edge takes --host, --print-token and --dry-run"
+	which := "--runner edge takes --host, --for, --print-token and --dry-run"
 	if verb == "edge" {
-		takes["host"], takes["print-token"] = true, true
+		takes["host"], takes["for"], takes["print-token"] = true, true, true
 	} else {
 		takes["bus"], takes["fingerprint"], takes["purge"] = true, true, true
 		which = "--runner with --bus takes --fingerprint, --purge and --dry-run"
 	}
 	var contrary []string
+	forSet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "for" && verb == "edge" {
-			contrary = append(contrary, "--for (an edge runner is the node Owner's)")
-		} else if !takes[f.Name] {
+		forSet = forSet || f.Name == "for"
+		if !takes[f.Name] {
 			contrary = append(contrary, "--"+f.Name)
 		}
 	})
@@ -68,7 +69,16 @@ func edgeCommand(fs *flag.FlagSet, verb, host, addr, pin string, printToken, pur
 	}
 	info, err := os.Stdout.Stat()
 	terminal := err == nil && info.Mode()&os.ModeCharDevice != 0
-	return edgeIssue(newOwnerClient(), host, dry, os.Stdout, terminal, printToken)
+	if !forSet {
+		return edgeIssue(newCallerClient(), host, "", dry, os.Stdout, terminal, printToken)
+	}
+	if !personName.MatchString(person) {
+		return fmt.Errorf("--for %q: a person is a plain name, a lowercase letter, then letters, digits, _ and -, at most 22 characters", person)
+	}
+	if !dry && os.Geteuid() != 0 {
+		return fmt.Errorf("--for registers for another person through the node Owner's socket; run %s", sudoLine())
+	}
+	return edgeIssue(newOwnerClient(), host, person, dry, os.Stdout, terminal, printToken)
 }
 
 // edgeTokenMax bounds what standard input may carry: a token is short hex.
@@ -106,11 +116,52 @@ func readStatus(code int, out []byte, err error) (busStatus, error) {
 
 // ---------------------------------------------------------------- bus node
 
-// edgeIssue creates #runner@<host> on this node's bus, as the node Owner
-// (the owner socket's caller), and writes its token to out once. A second run
-// finds the Owner's record and mints nothing: a token is replaced only by
-// rotating it.
-func edgeIssue(bus *ownerClient, host string, dry bool, out io.Writer, outIsTerminal, printToken bool) error {
+// edgeCaller is a caller of this node's daemon: the person's own credential,
+// or with --for the node Owner's socket.
+type edgeCaller interface {
+	call(method, path string, body any) (int, []byte, error)
+}
+
+// callerClient is the person running setup, by their own credential: their
+// token if AGENT_BUS_TOKEN holds one, else their account socket.
+type callerClient struct {
+	client      *http.Client
+	base, token string
+}
+
+func newCallerClient() *callerClient {
+	client, base := api.DialClient(os.Getenv("AGENT_BUS_ADDR"))
+	return &callerClient{client: client, base: base, token: os.Getenv("AGENT_BUS_TOKEN")}
+}
+
+func (c *callerClient) call(method, path string, body any) (int, []byte, error) {
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequest(method, c.base+path, r)
+	if err != nil {
+		return 0, nil, err
+	}
+	if c.token != "" {
+		req.Header.Set(api.HeaderToken, c.token)
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	return res.StatusCode, out, nil
+}
+
+// edgeIssue registers #runner@<host> as an agent, as any agent is
+// registered: by the caller, or with forPerson by the node Owner for that
+// person. The daemon's registration, ACL and ownership decide; setup adds
+// no rule of its own beyond the name. It writes the token to out once; a
+// second run finds the person's record and mints nothing.
+func edgeIssue(bus edgeCaller, host, forPerson string, dry bool, out io.Writer, outIsTerminal, printToken bool) error {
 	if err := checkEdgeHost(host); err != nil {
 		return err
 	}
@@ -122,25 +173,20 @@ func edgeIssue(bus *ownerClient, host string, dry bool, out io.Writer, outIsTerm
 		return fmt.Errorf("--host %s is this bus's own realm; an edge runner names another box", host)
 	}
 	person := s.You
-	name := "#runner@" + host
-	if p, ok, err := bus.lookup(person); err != nil {
-		return err
-	} else if !ok || p["kind"] != "user" {
-		return fmt.Errorf("%s is not an active bus User; an edge runner belongs to one", person)
+	if forPerson != "" {
+		person = forPerson
 	}
-	rec, exists, err := bus.lookup(name)
+	name := "#runner@" + host
+	rec, exists, err := lookupWith(bus.call, name)
 	if err != nil {
 		return err
 	}
 	if !exists {
-		rec, exists = bus.inactiveRecord(name)
+		rec, exists = inactiveWith(bus.call, name)
 	}
-	if exists && rec["status"] == "retired" {
-		return fmt.Errorf("%s is retired; reactivate it first, then rotate its token: agent-bus token --rotate '%s'", name, name)
-	}
-	if exists {
-		if rec["kind"] != "agent" || rec["owner"] != person {
-			return fmt.Errorf("%s is taken: it is not %s's agent; refusing to use it as an edge runner", name, person)
+	if exists && rec["owner"] == person && rec["kind"] == "agent" {
+		if rec["status"] == "retired" {
+			return fmt.Errorf("%s is retired; reactivate it first, then rotate its token: agent-bus token --rotate '%s'", name, name)
 		}
 		fmt.Fprintf(os.Stderr, "%s exists and is %s's; no token is issued again. To replace it: agent-bus token --rotate '%s'\n", name, person, name)
 		return nil
@@ -149,14 +195,22 @@ func edgeIssue(bus *ownerClient, host string, dry bool, out io.Writer, outIsTerm
 		return fmt.Errorf("the token goes to standard output, which is a terminal: pipe it to the edge's setup, or add --print-token")
 	}
 	if dry {
-		fmt.Fprintf(os.Stderr, "would create %s, %s's agent, allowing @owner, and write its token to standard output\n", name, person)
+		fmt.Fprintf(os.Stderr, "would register %s as %s's agent, allowing @owner, and write its token to standard output\n", name, person)
 		return nil
 	}
-	fmt.Fprintf(os.Stderr, "create %s, %s's agent, allowing @owner\n", name, person)
-	if err := bus.mustAs(person, "create "+name, "POST", "/register", map[string]any{
+	fmt.Fprintf(os.Stderr, "register %s as %s's agent, allowing @owner\n", name, person)
+	record := map[string]any{
 		"name": name, "kind": "agent", "allow": []string{"@owner"},
 		"descr": "edge runner on " + host + ": " + runnerCalls,
-	}); err != nil {
+	}
+	if owner, ok := bus.(*ownerClient); ok && forPerson != "" {
+		err = owner.mustAs(person, "register "+name, "POST", "/register", record)
+	} else if code, body, cerr := bus.call("POST", "/register", record); cerr != nil {
+		err = fmt.Errorf("register %s: %w", name, cerr)
+	} else if code != http.StatusOK {
+		err = fmt.Errorf("register %s: %d %s", name, code, strings.TrimSpace(string(body)))
+	}
+	if err != nil {
 		return err
 	}
 	code, body, err := bus.call("POST", "/token", map[string]any{"name": name})

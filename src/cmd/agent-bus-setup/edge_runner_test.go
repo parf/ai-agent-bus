@@ -30,12 +30,13 @@ type edgeBus struct {
 	register []map[string]any
 	asWho    []string
 	noToken  string // a name /token fails for
+	caller   string // who a call without a token is
 	inactive []map[string]any
 }
 
 func newEdgeBus(t *testing.T) (*edgeBus, *ownerClient) {
 	t.Helper()
-	b := &edgeBus{realm: "node", tokens: map[string]string{}, records: map[string]map[string]any{
+	b := &edgeBus{realm: "node", caller: "parf", tokens: map[string]string{}, records: map[string]map[string]any{
 		"parf":  {"name": "parf", "kind": "user"},
 		"alice": {"name": "alice", "kind": "user"},
 		"#tool": {"name": "#tool", "kind": "agent", "owner": "parf"},
@@ -56,7 +57,7 @@ func newEdgeBus(t *testing.T) (*edgeBus, *ownerClient) {
 func (b *edgeBus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	who := "parf"
+	who := b.caller
 	if tok := r.Header.Get("X-Agent-Bus-Token"); tok != "" {
 		if who = b.tokens[tok]; who == "" {
 			http.Error(w, "bad token", http.StatusUnauthorized)
@@ -91,6 +92,14 @@ func (b *edgeBus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"token": tok})
 	case "POST /register":
 		name, _ := body["name"].(string)
+		taken := b.records[name] != nil
+		for _, rec := range b.inactive {
+			taken = taken || rec["name"] == name
+		}
+		if taken {
+			http.Error(w, "name taken", http.StatusConflict)
+			return
+		}
 		b.register = append(b.register, body)
 		b.asWho = append(b.asWho, who)
 		body["owner"] = who
@@ -124,7 +133,7 @@ func TestEdgeIssueCreatesTheRunnerAsTheNodeOwnerAndWritesItsTokenOnce(t *testing
 	fake, bus := newEdgeBus(t)
 	var out bytes.Buffer
 	var err error
-	stderr := captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, false, false) })
+	stderr := captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", false, &out, false, false) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +155,7 @@ func TestEdgeIssueCreatesTheRunnerAsTheNodeOwnerAndWritesItsTokenOnce(t *testing
 	// A second run mints nothing and writes nothing to stdout.
 	out.Reset()
 	minted := fake.minted
-	stderr = captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, false, false) })
+	stderr = captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", false, &out, false, false) })
 	if err != nil || out.Len() != 0 || fake.minted != minted || len(fake.register) != 1 {
 		t.Fatalf("second run: err %v, stdout %q, minted %d->%d, registers %d", err, out.String(), minted, fake.minted, len(fake.register))
 	}
@@ -160,7 +169,7 @@ func TestEdgeIssueSaysHowToHandOverWhenNoTokenComes(t *testing.T) {
 	fake.noToken = "#runner@edge1"
 	var out bytes.Buffer
 	var err error
-	captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, false, false) })
+	captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", false, &out, false, false) })
 	if err == nil || len(fake.register) != 1 || out.Len() != 0 {
 		t.Fatalf("err %v, registers %d, stdout %q", err, len(fake.register), out.String())
 	}
@@ -173,7 +182,6 @@ func TestEdgeIssueRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name, host string
 		terminal   bool
-		owner      map[string]any
 		taken      map[string]any
 		inactive   map[string]any
 		want       string
@@ -183,13 +191,11 @@ func TestEdgeIssueRefusals(t *testing.T) {
 		{name: "not a realm", host: "edge/1", want: "is a realm"},
 		{name: "template", host: "edge1/x", want: "is a realm"},
 		{name: "terminal", host: "edge1", terminal: true, want: "is a terminal"},
-		{name: "owner not a user", host: "edge1", owner: map[string]any{"name": "parf", "kind": "agent"}, want: "not an active bus User"},
-		{name: "owner absent", host: "edge1", owner: map[string]any{}, want: "not an active bus User"},
-		{name: "someone else's", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice"}, want: "is taken"},
+		{name: "someone else's", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice"}, want: "409 name taken"},
 		{name: "retired", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "parf", "status": "retired"}, want: "reactivate it first"},
 		{name: "retired, listed inactive", host: "edge1", inactive: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "parf", "status": "retired"}, want: "reactivate it first"},
-		{name: "inactive, someone else's", host: "edge1", inactive: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice", "status": "down"}, want: "is taken"},
-		{name: "not an agent", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "service", "owner": "parf"}, want: "is taken"},
+		{name: "inactive, someone else's", host: "edge1", inactive: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice", "status": "down"}, want: "409 name taken"},
+		{name: "not an agent", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "service", "owner": "parf"}, want: "409 name taken"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fake, bus := newEdgeBus(t)
@@ -199,15 +205,9 @@ func TestEdgeIssueRefusals(t *testing.T) {
 			if c.inactive != nil {
 				fake.inactive = []map[string]any{c.inactive}
 			}
-			if c.owner != nil {
-				fake.records["parf"] = c.owner
-				if len(c.owner) == 0 {
-					delete(fake.records, "parf")
-				}
-			}
 			var out bytes.Buffer
 			var err error
-			captureStderr(t, func() { err = edgeIssue(bus, c.host, false, &out, c.terminal, false) })
+			captureStderr(t, func() { err = edgeIssue(bus, c.host, "", false, &out, c.terminal, false) })
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err %v, want %q", err, c.want)
 			}
@@ -222,11 +222,11 @@ func TestEdgeIssueToATerminalWithPrintTokenAndDryRun(t *testing.T) {
 	fake, bus := newEdgeBus(t)
 	var out bytes.Buffer
 	var err error
-	captureStderr(t, func() { err = edgeIssue(bus, "edge1", true, &out, true, false) })
+	captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", true, &out, true, false) })
 	if err != nil || len(fake.register) != 0 || out.Len() != 0 {
 		t.Fatalf("dry run: err %v, registers %v, stdout %q", err, fake.register, out.String())
 	}
-	captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, true, true) })
+	captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", false, &out, true, true) })
 	if err != nil || len(fake.register) != 1 || out.Len() == 0 {
 		t.Fatalf("--print-token: err %v, registers %v, stdout %q", err, fake.register, out.String())
 	}
@@ -373,7 +373,8 @@ func TestEdgeCommandTakesOnlyItsOwnFlags(t *testing.T) {
 		{[]string{"--runner", "edge", "--host", "edge1", "--bus", "http://x"}, "not --bus"},
 		{[]string{"--runner", "edge", "--host", "edge1", "--purge"}, "not --purge"},
 		{[]string{"--runner", "edge"}, "needs --host"},
-		{[]string{"--runner", "edge", "--host", "edge1", "--for", "alice"}, "the node Owner's"},
+		{[]string{"--runner", "edge", "--host", "edge1", "--for", "Bad Name"}, "plain name"},
+		{[]string{"--runner", "edge", "--host", "edge1", "--for", "alice"}, "the node Owner's socket"},
 		{[]string{"--runner", "edge", "--host", "edge1", "--fingerprint", "ab"}, "not --fingerprint"},
 		{[]string{"--runner", "install", "--bus", "http://x", "--host", "edge1"}, "not --host"},
 		{[]string{"--runner", "install", "--bus", "http://x", "--for", "alice"}, "not --for"},
@@ -388,7 +389,7 @@ func TestEdgeCommandTakesOnlyItsOwnFlags(t *testing.T) {
 		verb := fs.String("runner", "", "")
 		host := fs.String("host", "", "")
 		addr := fs.String("bus", "", "")
-		fs.String("for", "", "")
+		person := fs.String("for", "", "")
 		pin := fs.String("fingerprint", "", "")
 		print := fs.Bool("print-token", false, "")
 		purge := fs.Bool("purge", false, "")
@@ -396,7 +397,7 @@ func TestEdgeCommandTakesOnlyItsOwnFlags(t *testing.T) {
 		if err := fs.Parse(c.args); err != nil {
 			t.Fatal(err)
 		}
-		err := edgeCommand(fs, *verb, *host, *addr, *pin, *print, *purge, *dry)
+		err := edgeCommand(fs, *verb, *host, *addr, *pin, *person, *print, *purge, *dry)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v: err %v, want %q", c.args, err, c.want)
 		}
@@ -492,7 +493,7 @@ func TestEdgeCommandTakesThePinFromTheEnvironment(t *testing.T) {
 	t.Setenv("AGENT_BUS_TLS_FINGERPRINT", "sha256:00")
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.Parse(nil)
-	err := edgeCommand(fs, "install", "", "https://bus", "", false, false, true)
+	err := edgeCommand(fs, "install", "", "https://bus", "", "", false, false, true)
 	if err == nil || !strings.Contains(err.Error(), `--fingerprint "sha256:00"`) {
 		t.Fatalf("err %v", err)
 	}
@@ -539,5 +540,47 @@ func TestEdgeWhoFollowsNoRedirect(t *testing.T) {
 	}
 	if leaked != "" {
 		t.Fatalf("the token reached the redirect's target")
+	}
+}
+
+func TestEdgeIssueByAPersonOrForOne(t *testing.T) {
+	for _, c := range []struct{ name, caller, forPerson, want string }{
+		{"a person who is not the Owner", "alice", "", "alice"},
+		{"the Owner for a person", "parf", "alice", "alice"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake, bus := newEdgeBus(t)
+			fake.caller = c.caller
+			var out bytes.Buffer
+			var err error
+			captureStderr(t, func() { err = edgeIssue(bus, "edge1", c.forPerson, false, &out, false, false) })
+			if err != nil || len(fake.register) != 1 || fake.asWho[0] != c.want {
+				t.Fatalf("err %v, registered %v as %v, want as %s", err, fake.register, fake.asWho, c.want)
+			}
+			if fake.tokens[strings.TrimSpace(out.String())] != "#runner@edge1" {
+				t.Fatalf("stdout %q", out.String())
+			}
+			// A second run by the same person reuses it.
+			out.Reset()
+			captureStderr(t, func() { err = edgeIssue(bus, "edge1", c.forPerson, false, &out, false, false) })
+			if err != nil || out.Len() != 0 || len(fake.register) != 1 {
+				t.Fatalf("second run: %v, %q", err, out.String())
+			}
+		})
+	}
+}
+
+func TestTheCallerClientCarriesThePersonsToken(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Agent-Bus-Token")
+		w.Write([]byte(`{"you":"alice","realm":"node"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("AGENT_BUS_ADDR", srv.URL)
+	t.Setenv("AGENT_BUS_TOKEN", "c0ffee")
+	s, err := readStatus(newCallerClient().call("GET", "/status", nil))
+	if err != nil || s.You != "alice" || got != "c0ffee" {
+		t.Fatalf("%+v %v, token %q", s, err, got)
 	}
 }
