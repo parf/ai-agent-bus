@@ -77,7 +77,7 @@ The token travels only through standard input, so `sudo` on the box must not pro
 | `/var/lib/agent-bus/runner/relay/bus.sock` | the runner's relay, 0600: bound into each agent's sandbox, it carries the agent's own calls, with the agent's own token, to the bus and nowhere else |
 
 - 🔐 **`--bus`** is an `https://` address. Plain `http://` is accepted only for a loopback address, such as an SSH tunnel, because the token would otherwise cross the network in the clear.
-- 📌 **`--fingerprint`** pins the bus's certificate, so a self-signed bus works; without it, `AGENT_BUS_TLS_FINGERPRINT`, else the system's trust store.
+- 📌 **`--fingerprint`** pins the bus's certificate, so a self-signed bus works. Pass it on the command line: `AGENT_BUS_TLS_FINGERPRINT` is read too, but `ssh` and `sudo` usually drop it. With neither, the system's trust store decides.
 - 🖨️ **The token prints once.** Setup refuses to write it to a terminal unless you add `--print-token`. Running it again reuses your runner and issues no new token; to replace one, pipe `agent-bus token --rotate '#runner@gpu1'` into the box's setup the same way. A retired runner must be reactivated first.
 - 🏷️ **First come, first served.** A box's `#runner@<host>` belongs to whoever registers it first. If someone else holds yours, the Owner removes theirs with `agent-bus unregister`, then you register it.
 - 🧱 **A box holds no bus state.** Setup on the box refuses one that runs a bus or a host runner of its own, and checks the token is `#runner@` this box's name.
