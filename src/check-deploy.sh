@@ -87,6 +87,17 @@ def problems():
     for n,unit in standalone().items(): read(n,unit)
     return found
 
+# Only the daemon Owner sees every record: any other caller would read the
+# ones hidden from it as missing. The daemon's own #bus record is the Owner's
+# and readable by everyone, so its owner names who must run this.
+try:
+    you=json.loads(bus('status')).get('you')
+    owner=json.loads(bus('ls','#bus','--json')).get('owner')
+except (RuntimeError,ValueError,AttributeError) as e:
+    print(f'❌ cannot tell who the Owner is: {e}'); sys.exit(1)
+if not owner or you!=owner:
+    print(f'❌ the readers check needs the Owner: run as {owner or "the daemon Owner"} (env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh)')
+    sys.exit(1)
 deadline=time.monotonic()+settle
 while True:
     try: found=problems()

@@ -22,6 +22,7 @@ func TestDeployCheckPrintsOnlyBodyAndDefaultsToTheBareDebug(t *testing.T) {
 		"hostname": "#!/bin/sh\nprintf fixture.example",
 		"agent-bus": `#!/bin/sh
 if [ "$1" = status ]; then printf '%s' "$STATUS"; exit 0; fi
+if [ "$1" = ls ] && [ "$2" = '#bus' ]; then printf '{"name":"#bus","owner":"tester@bus.example"}'; exit 0; fi
 if [ "$1" = ls ]; then printf '[]'; exit 0; fi
 printf '%s' "$2" > "$TARGET_FILE"
 printf 'ack chatter\n' >&2
@@ -87,9 +88,10 @@ func TestDeployCheckFailsAnEnabledAgentNobodyReads(t *testing.T) {
 	dir := t.TempDir()
 	stubs := map[string]string{
 		"agent-bus": `#!/bin/sh
+echo "$*" >> "$CALLS"
 case "$1" in
-status) printf '{"realm":"node.example"}' ;;
-ls) printf '%s' "$LS" ;;
+status) printf '{"realm":"node.example","you":"%s"}' "${YOU:-owner}" ;;
+ls) if [ "$2" = '#bus' ]; then printf '{"name":"#bus","owner":"owner"}'; else printf '%s' "$LS"; fi ;;
 call)
   case "$2" in
   '#runner') printf '{"body":%s}' "$RUNNER" ;;
@@ -142,13 +144,46 @@ esac
 	} {
 		cmd := exec.Command(script, tc.args...)
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "LS="+tc.ls, "RUNNER="+tc.runner, "UNIT_STATE="+tc.unit,
-			"CHECK_DEPLOY_UNIT_DIR="+units, "CHECK_DEPLOY_SETTLE=0")
+			"CHECK_DEPLOY_UNIT_DIR="+units, "CHECK_DEPLOY_SETTLE=0", "CALLS="+filepath.Join(dir, "calls"))
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != tc.ok || !strings.Contains(string(out), tc.want) {
 			t.Fatalf("%s: exit %v, want %q in:\n%s", tc.label, err, tc.want, out)
 		}
 		if tc.args != nil && strings.Contains(string(out), "every enabled agent") {
 			t.Fatalf("%s: an explicit target ran the reader check:\n%s", tc.label, out)
+		}
+	}
+}
+
+// Only the daemon Owner sees every record. Any other caller is refused before
+// the listing and the runner calls, naming the Owner and how to run as them;
+// the selftest still runs for it.
+func TestDeployCheckReadersNeedTheOwner(t *testing.T) {
+	script, _ := filepath.Abs("../../check-deploy.sh")
+	dir := t.TempDir()
+	stub := `#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$1" in
+status) printf '{"realm":"node.example","you":"#ab-ceo"}' ;;
+ls) printf '{"name":"#bus","owner":"parf"}' ;;
+call) printf '{"body":"✅ one\\nChecks: 1"}' ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "agent-bus"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(dir, "calls")
+	cmd := exec.Command(script)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "CHECK_DEPLOY_UNIT_DIR="+t.TempDir(), "CHECK_DEPLOY_SETTLE=0")
+	out, err := cmd.CombinedOutput()
+	want := "the readers check needs the Owner: run as parf (env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh)"
+	if err == nil || !strings.Contains(string(out), want) || !strings.Contains(string(out), "Checks: 1") {
+		t.Fatalf("exit %v, want the selftest and %q in:\n%s", err, want, out)
+	}
+	log, _ := os.ReadFile(calls)
+	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if strings.HasPrefix(line, "ls --all") || (strings.HasPrefix(line, "call ") && !strings.HasPrefix(line, "call #debug ")) {
+			t.Fatalf("listed or polled before refusing: %q in\n%s", line, log)
 		}
 	}
 }
