@@ -115,6 +115,23 @@ class StarterPolicy(unittest.TestCase):
                     starter.install(self.args)
                 self.assertEqual(self.files(), before)
 
+    def test_two_realms_never_pair_even_when_one_is_the_buss_own(self):
+        # Only a bare name pairs with the bus's own realm; two realms are told apart without asking the bus.
+        for i, (installed, given) in enumerate((('#server-info@parf.us', '#server-info@other.example'),
+                                                ('#server-info@other.example', '#server-info@parf.us'))):
+            with self.subTest(installed=installed, given=given):
+                self.args.unit_dir, self.args.config_dir = str(self.root / f'case{i}/units'), str(self.root / f'case{i}/config')
+                self.args.action, self.args.name = 'install', installed
+                starter.install(self.args)
+                before, done = self.files(), len(self.calls)
+                self.args.name = given
+                for action in ('install', 'remove'):
+                    self.args.action = action
+                    with self.assertRaisesRegex(ValueError, 'agent-bus-server-info.service already belongs to another installation'):
+                        starter.install(self.args)
+                    self.assertEqual(self.files(), before)
+                self.assertFalse([a for a in self.calls[done:] if a[1] == 'status'])
+
     def test_a_status_that_cannot_name_the_realm_refuses_and_changes_nothing(self):
         starter.install(self.args)
         self.listing = '[{"name":"#server-info","kind":"agent"}]'
