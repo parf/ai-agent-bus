@@ -25,7 +25,7 @@
         {"name": "cc", "type": "json", "optional": true, "help": "Additional visible recipients"},
         {"name": "bcc", "type": "json", "optional": true, "help": "Envelope recipients, omitted from headers"},
         {"name": "html", "type": "string", "optional": true, "help": "HTML alternative; never fetched or rendered here"},
-        {"name": "headers", "type": "json", "optional": true, "help": "Object of extra header names and one-line ASCII values, at most 20, each line at most 998 bytes; never Date, Message-ID, To, Cc, Bcc, Subject, Return-Path, Received, DKIM-*, ARC-*, Authentication-Results, MIME-Version, Content-*; From and Sender only with allow_from"}
+        {"name": "headers", "type": "json", "optional": true, "help": "Object of extra header names and one-line ASCII values, at most 20, each line at most 998 bytes; never Date, Message-ID, To, Cc, Bcc, Subject, Return-Path, Received, DKIM-*, ARC-*, Resent-*, Authentication-Results, MIME-Version, Content-*; From and Sender only with allow_from"}
       ]
     },
     "help": {"help": "Show the calls and their limits.", "args": []}

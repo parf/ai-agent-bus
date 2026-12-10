@@ -140,7 +140,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 - **What:** `headers` is an object of header names and values, added to the mail exactly as given, after the agent's own headers.
 - **Taken:** at most 20, each one line of printable ASCII (tabs allowed) of at most 998 bytes with its name; a name is a token such as `In-Reply-To`, given once in any case.
-- **Never:** Date and Message-ID are always the agent's; To, Cc, Bcc and Subject are fields; Return-Path, Received, DKIM-*, ARC-*, Authentication-Results, MIME-Version and Content-* belong to the servers and the body. From and Sender need `allow_from`.
+- **Never:** Date and Message-ID are always the agent's; To, Cc, Bcc and Subject are fields; Return-Path, Received, DKIM-*, ARC-*, Authentication-Results, MIME-Version and Content-* belong to the servers and the body; Resent-* describe a resend, which this agent never does. From and Sender need `allow_from`.
 - **Refused:** a CR, LF or NUL, a longer line (no folding), a non-ASCII value, a name not a token, a repeated name or a 21st header; the error names the header and nothing is sent.
 
 ## Technical details

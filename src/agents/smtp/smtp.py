@@ -80,9 +80,10 @@ MAX_HEADERS = 20
 # RFC 7230 token characters: no colon, space or control can enter a field name.
 HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,76}\Z")
 # Always the agent's own, or carried by a parameter: a caller never sets them.
+# Resent-* describe a resend, which this agent never does; Resent-Bcc would leak.
 OWN_HEADERS = {'date', 'message-id', 'to', 'cc', 'bcc', 'subject', 'return-path', 'received',
                'authentication-results', 'mime-version'}
-OWN_PREFIXES = ('dkim-', 'arc-', 'content-')
+OWN_PREFIXES = ('dkim-', 'arc-', 'content-', 'resent-')
 SENDER_HEADERS = {'from', 'sender'}
 
 

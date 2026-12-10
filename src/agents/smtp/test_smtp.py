@@ -301,6 +301,7 @@ class SMTPTests(unittest.TestCase):
         refused = [{'bcc': 'x@example.com'}, {'BCC': 'x@example.com'}, {'To': 'x@example.com'}, {'cc': 'x'},
                    {'Subject': 'x'}, {'date': 'x'}, {'Message-Id': '<x@y>'}, {'Return-Path': '<x@y>'},
                    {'received': 'x'}, {'DKIM-Signature': 'x'}, {'Arc-Seal': 'x'}, {'Authentication-Results': 'x'},
+                   {'Resent-From': 'other@example.com'}, {'resent-sender': 'x@example.com'}, {'Resent-Bcc': 'x@example.com'},
                    {'MIME-Version': '1.0'}, {'Content-Type': 'text/html'}, {'content-transfer-encoding': 'x'},
                    {'From': 'other@example.com'}, {'sender': 'other@example.com'},
                    {'X-A': 'a\r\nBcc: other@example.com'}, {'X-A': 'a\nb'}, {'X-A': 'a\rb'}, {'X-A': 'a\x00b'},
@@ -325,6 +326,8 @@ class SMTPTests(unittest.TestCase):
         head = raw.split(b'\r\n\r\n', 1)[0].split(b'\r\n')
         self.assertEqual([line for line in head if line.lower().startswith(b'from:')], [b'From: Site <site@example.com>'])
         self.assertEqual(self.server.senders, [b'mail from:<sender@example.com>\r\n'])
+        # A resend's originator fields stay refused even with allow_from.
+        self.assertEqual(self.call(body={**self.body, 'headers': {'Resent-From': 'site@example.com'}})['outcome'], 'not_sent')
         self.config['allow_from'] = 'yes'
         self.assertEqual(self.call()['outcome'], 'not_sent')
 
