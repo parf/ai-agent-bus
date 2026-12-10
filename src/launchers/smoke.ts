@@ -167,6 +167,10 @@ try {
       check("Codex asks the App Server to bind port zero", allArgs.some(a => a[0] === "app-server" && a[a.indexOf("--listen") + 1] === "ws://127.0.0.1:0"));
       check("Codex rejects an unauthenticated runtime client", rows.some(r => r.kind === "runtime-denied" && r.data === 401));
       check("Codex TUI authenticates to its private server", rows.some(r => r.kind === "tui-authenticated"));
+      check("Codex resumes quietly in the launch directory", allArgs.some(a => a.includes("resume") &&
+        a.includes("notice.hide_rate_limit_model_nudge=true") && a.includes('tui.resume_cwd="current"') &&
+        a.includes("tui.show_tooltips=false") && a.includes("tui.show_server_version_notice=false") &&
+        a.includes("check_for_update_on_startup=false")));
     }
     if (runtime === "opencode") {
       check(`${runtime} asks the server to choose its port`, allArgs.some(a => a[0] === "serve" && a[a.indexOf("--port") + 1] === "0"));
@@ -191,7 +195,7 @@ try {
     // The claim is about the address. A label suffix here only means an
     // earlier runtime in this run still holds the same label, which the
     // collision checks below own.
-    check(`${runtime} resumes its saved template/instance address`, !!registered && registered.name.startsWith(`#${runtime}/named-session@`) && registered.descr === `${runtime} ${cwd}` && registered.name === savedName);
+    check(`${runtime} resumes its saved template/instance address`, !!registered && registered.descr === `${runtime} ${cwd}` && registered.name === savedName);
     check(`${runtime} releases its session locks`, !readdirSync(state).some(f => f.endsWith(".lock")));
     const serverPID = rows.find(r => r.kind === "server-ready")?.pid;
     let alive = false;
@@ -236,7 +240,8 @@ try {
     check(`${runtime} resumes after renaming`, resumedCode === 17);
     const again = readFileSync(events, "utf8").trim().split("\n").map(s => JSON.parse(s));
     const renamed = again.find(r => r.kind === "identity")?.data.name;
-    check(`${runtime} changes its address after a rename on restart`, !!renamed && renamed !== previous && renamed.startsWith(`#${runtime}/renamed-session@`) && again.some(r => r.kind === "identity" && r.data.label === `${runtime} ${cwd}`));
+    const renamedName = defaultName({ ...env, AGENT_BUS_RUNTIME: runtime, AGENT_BUS_CWD: "Renamed session" });
+    check(`${runtime} changes its address after a rename on restart`, renamed === renamedName && renamed !== previous && again.some(r => r.kind === "identity" && r.data.label === `${runtime} ${cwd}`));
     const renameDiagnostic = await resumedErr;
     const old = (await owner.ls()).find(r => r.name === previous);
     if (runtime !== "claude") {
@@ -291,6 +296,8 @@ try {
     if (runtime === "claude") check("Claude installs the local channel plugin once per home", freshRows.filter(r => r.kind === "plugin-installed").length === 0 && readFileSync(join(home,"plugins/installed_plugins.json"),"utf8").includes("agent-bus@agent-bus-local"));
     if (runtime === "codex") check("Codex lets the fresh TUI create its own thread", !freshRows.some(r => r.kind === "thread/start") && freshRows.some(r => r.kind === "argv" && r.data.includes("--remote") && !r.data.includes("resume")));
     if (runtime === "codex") check("Codex fresh TUI keeps automatic execution", freshRows.some(r => r.kind === "argv" && r.data.includes("--remote") && r.data.includes('approval_policy="never"') && r.data.includes('sandbox_mode="danger-full-access"')));
+    if (runtime === "codex") check("Codex fresh TUI hides startup tips and the model-switch reminder", freshRows.some(r => r.kind === "argv" &&
+      r.data.includes("--remote") && r.data.includes("tui.show_tooltips=false") && r.data.includes("notice.hide_rate_limit_model_nudge=true")));
     if (runtime === "opencode") check("opencode attaches its fresh TUI and pusher to the created session without a selection event", freshRows.some(r => r.kind === "http" && r.data.method === "POST" && r.data.path === "/api/session") && freshRows.some(r => r.kind === "argv" && r.data.includes("--server") && r.data[r.data.indexOf("--session") + 1] === "fresh-codex") && freshRows.some(r => r.kind === "delivered" && r.data.includes("launcher-answer")));
 
     if (runtime === "claude") {

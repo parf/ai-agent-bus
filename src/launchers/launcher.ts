@@ -311,7 +311,15 @@ ${COPYRIGHT}`);
     cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
     cleanEnv.OPENCODE_DISABLE_TERMINAL_TITLE = "1";
   }
-  const titleArgs = runtime === "codex" && terminal.active ? ["-c", "tui.terminal_title=[]"] : [];
+  // These settings belong to the local Codex TUI, including when it resumes a remote thread.
+  const codexTuiArgs = runtime === "codex" ? [
+    "-c", "notice.hide_rate_limit_model_nudge=true",
+    "-c", 'tui.resume_cwd="current"',
+    "-c", "tui.show_tooltips=false",
+    "-c", "tui.show_server_version_notice=false",
+    "-c", "check_for_update_on_startup=false",
+    ...(terminal.active ? ["-c", "tui.terminal_title=[]"] : []),
+  ] : [];
   const configured = !!process.env.AGENT_BUS_TOKEN || !!process.env.AGENT_BUS_ADDR;
   if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : runtime === "agy" ? ["-r", "--resume", "--conversation", "-c", "--continue"] : ["-c", "--continue", "-s", "--session"]))))
     throw new Error(configured ? "--fresh starts a new session; it cannot be combined with a resume selector" : "--fresh starts a named session, and the bus is not configured");
@@ -345,7 +353,7 @@ ${COPYRIGHT}`);
       const modelArgs = agyModel ? ["--model", agyModel] : [];
       return await foreground([...binary, "--dangerously-skip-permissions", ...modelArgs, ...args], cleanEnv, () => runtime);
     }
-    return await foreground([...binary, "resume", "--last", ...args, ...titleArgs, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
+    return await foreground([...binary, ...codexTuiArgs, "resume", "--last", ...args, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
@@ -903,18 +911,18 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...runtimeArgs, ...titleArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }, () => name, async () => {
+  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }, () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {
       const thread = await codex.loadedThread();
       if (thread) bindThread(thread);
     }
-    if (asPerson) return [...binary, ...resumedArgs(), ...titleArgs];
+    if (asPerson) return [...binary, ...codexTuiArgs, ...resumedArgs()];
     const record = (await owner.ls()).find(r => r.name === name);
     if (!record || (record.readers || 0) > (push?.running() ? 1 : 0)) throw new Error(`${name} is already live or no longer reserved`);
     if ((await bus.status()).you !== name) throw new Error(`${name} no longer authenticates as this session`);
-    return [...binary, ...resumedArgs(), ...titleArgs];
+    return [...binary, ...codexTuiArgs, ...resumedArgs()];
   }, serverExit);
 }
 

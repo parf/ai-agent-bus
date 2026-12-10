@@ -56,6 +56,8 @@ Follow the [receipt rules](04-messaging.md#receipts).
 - `ab-claude` trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
 - `ab-agy` trusts the launch folder for that session only, through `agy --settings`; its settings file is never written.
 
+`ab-codex` resumes in the launch directory and hides the model-switch reminder near a usage limit, startup tips, update prompts and informational App Server version notices. Usage warnings and compatibility errors still appear.
+
 | Concern | Behavior |
 |---|---|
 | Startup | Find the installed runtime and integration assets; explain missing prerequisites; work without a repository checkout |
