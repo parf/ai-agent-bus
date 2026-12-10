@@ -269,6 +269,20 @@ FAIL_FIRST=$d/stable-rerun.failed BODY='b T-1 stable -- reviewed tree and eviden
 [[ $(grep -cx 'smoke --normal' "$CALLS") == 2 ]] || bad "stable-rerun: not run twice: $(tr '\n' ' ' <"$CALLS")"
 grep -q '^release ' "$CALLS" || bad "stable-rerun: the lock was kept"
 [[ $(git -C "$R" log -1 --format=%s main) == base ]] || bad "stable-rerun: main moved"
+case_repo stable-noline src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
+BODY='b T-1 stable' gate
+[[ $receipt == "gate refused: T-1 b — stable needs '-- <reviewed tree and evidence>': the line becomes the commit body" ]] || bad "stable-noline: $receipt"
+held stable-noline
+
+# An ff-merge the main checkout refuses over a dirty overlap fails once; it is not main moving.
+case_repo dirty src/x.go='package y'
+echo 'package dirty' >"$R/src/x.go"
+gate
+[[ $receipt == "gate failed: T-1 b — ff-merge refused in the main checkout (dirty overlap?) (log "* ]] || bad "dirty: $receipt"
+[[ $(grep -cx 'smoke --normal' "$CALLS") == 1 ]] || bad "dirty: not one cycle: $(tr '\n' ' ' <"$CALLS")"
+grep -q '^release ' "$CALLS" || bad "dirty: the lock was kept"
+[[ $(git -C "$R" log -1 --format=%s main) == base ]] || bad "dirty: main moved"
+[[ $(<"$R/src/x.go") == 'package dirty' ]] || bad "dirty: the main checkout's edit was lost"
 
 echo "gate cases complete"
 exit "$fail"

@@ -137,6 +137,18 @@ MUTANTS = (
         'stable-rerun',
     ),
     (
+        'J231 stable takes no line',
+        '((stable)) && [[ -z $note ]] && receipt refused "stable needs',
+        'false && receipt refused "stable needs',
+        'stable-noline',
+    ),
+    (
+        'ff-merge refusal read as main moving',
+        '[[ $(git -C "$REPO" rev-parse main) == "$base" ]] && receipt failed "ff-merge refused',
+        'false && receipt failed "ff-merge refused',
+        'dirty',
+    ),
+    (
         'J117 Go warm-up never skipped',
         '((agents_only)) || (cd',
         '((0)) || (cd',
