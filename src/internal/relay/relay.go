@@ -61,6 +61,8 @@ type Relay struct {
 	opt   Options
 	slots chan struct{}
 	wg    sync.WaitGroup
+	ctx   context.Context // cancelled by Close, so a dial in flight ends with it
+	stop  context.CancelFunc
 
 	mu     sync.Mutex
 	closed bool
@@ -108,7 +110,8 @@ func Listen(path string, dial Dialer, opt Options) (*Relay, error) {
 		ln.Close()
 		return nil, err
 	}
-	return &Relay{ln: ln, path: path, dial: dial, opt: opt, slots: make(chan struct{}, opt.Max), conns: map[net.Conn]struct{}{}}, nil
+	ctx, stop := context.WithCancel(context.Background())
+	return &Relay{ln: ln, path: path, dial: dial, opt: opt, slots: make(chan struct{}, opt.Max), conns: map[net.Conn]struct{}{}, ctx: ctx, stop: stop}, nil
 }
 
 // Path is the socket an agent is given.
@@ -146,6 +149,7 @@ func (r *Relay) Serve() error {
 // Close stops accepting, closes every carried connection and waits for
 // their copies to end; the listener removes the socket.
 func (r *Relay) Close() error {
+	r.stop()
 	r.mu.Lock()
 	r.closed = true
 	for c := range r.conns {
@@ -183,7 +187,7 @@ func (r *Relay) untrack(cs ...net.Conn) {
 func (r *Relay) pipe(c net.Conn) {
 	defer r.wg.Done()
 	defer func() { <-r.slots }()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
 	up, err := r.dial(ctx)
 	cancel()
 	if err != nil {

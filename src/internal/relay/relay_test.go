@@ -291,3 +291,25 @@ func TestTheRelayPinsTheBusAsTheRunnerDoes(t *testing.T) {
 		t.Fatalf("an unpinned self-signed bus was carried: %q", got)
 	}
 }
+
+func TestCloseCancelsADialInFlight(t *testing.T) {
+	dialing := make(chan struct{})
+	r := start(t, func(ctx context.Context) (net.Conn, error) {
+		close(dialing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}, Options{})
+	c, err := net.Dial("unix", r.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	<-dialing
+	done := make(chan struct{})
+	go func() { r.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close waited on a dial in flight")
+	}
+}
