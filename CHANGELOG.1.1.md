@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.12 — 2026-12-10
+
+Edge runners: setup --runner edge registers #runner@<host> for any person, and a remote runner reaches the bus through a relay; local runners are unchanged.
+
 ## 1.1.11 — 2026-12-10
 
 Ask AI starts again under a bare runner: its session name is bare, with a realm only under a realm-named runner.
