@@ -185,6 +185,7 @@ A refusal names the program and the first unsafe path:
 | `The saved Ask AI runtime is invalid.` | Choose an available runtime explicitly, then select **Start** or **Start again** to replace the saved choice |
 | `Unknown Ask AI runtime.` or `That Ask AI runtime is unavailable.` | Re-pick an enabled runtime in the panel and start again |
 | `The Ask AI runtime choice could not be saved.` | Check the runner's Ask AI state directory and retry. An open session stays ready |
+| `Ask AI needs a private directory owned by the runner user: <path> has mode <mode>; run: chmod go-w <path>` | Run the `chmod` it names, as the person, then start again. A folder made under `umask 0002` is group-writable; Ask AI refuses it and never changes it. The same form names a folder that is not a directory or belongs to another uid |
 | `Install Claude Code (claude) on your user-account runner to use Ask AI.` | Install Claude Code as the person |
 | `Install bun to run the Ask AI launcher from this checkout.` | A runner run from a source checkout needs `bun` for the launcher; install it as the person |
 | `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run, for the launcher, Claude Code, tmux, the `agent-bus` CLI and the runner's own installation |
