@@ -1,8 +1,12 @@
 package api
 
 import (
+	"context"
 	"crypto/tls"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -62,4 +66,27 @@ func (s splitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func dialTLS(addr string) (*http.Client, string) {
 	return &http.Client{Timeout: 2 * time.Minute, Transport: splitTransport{poll: tlsClient(os.Getenv(PinEnv), false), rest: tlsClient(os.Getenv(PinEnv), true)}}, strings.TrimSuffix(addr, "/")
+}
+
+// DialConn opens one connection to the daemon at a TCP address the way
+// Dial's client reaches it: plain for http://, and for https:// TLS checked
+// by the same configuration, the pin in PinEnv if set, else the system's
+// roots, offering HTTP/1.1 only. The runner's relay carries a sandboxed
+// agent's bytes over it (Plans/R1.2/runner.md#edge-runners).
+func DialConn(ctx context.Context, addr string) (net.Conn, error) {
+	u, err := url.Parse(addr)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%q is not a daemon's http:// or https:// address", addr)
+	}
+	host := u.Host
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
+	}
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	if u.Scheme == "http" {
+		return d.DialContext(ctx, "tcp", host)
+	}
+	cfg := tlsClient(os.Getenv(PinEnv), false).TLSClientConfig.Clone()
+	cfg.ServerName, cfg.NextProtos = u.Hostname(), []string{"http/1.1"}
+	return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", host)
 }
