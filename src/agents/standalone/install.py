@@ -98,6 +98,13 @@ def same_record(a, b, own_realm):
     return (host_a or host_b) == own_realm()
 
 
+def listed_record(records, name, own_realm):
+    """The listed record name stands for, as the daemon resolves it: its exact spelling wins over a paired one,
+    since two records that already hold both spellings each keep their own."""
+    return (next((r for r in records if r["name"] == name), None)
+            or next((r for r in records if same_record(r["name"], name, own_realm)), None))
+
+
 def install(args):
     if not re.fullmatch(r"#[a-z0-9][a-z0-9/._-]*(@[a-z0-9][a-z0-9._-]*)?", args.name) or len(args.name) > 64:
         raise ValueError("name must be an #agent name, bare or in the bus's realm, at most 64 characters")
@@ -139,7 +146,7 @@ def install(args):
             env = environment(values)
             # Matched before anything changes, so a refused realm read leaves the installation as it was.
             records = json.loads(command([bus, "ls", "--all"], env).stdout)
-            listed = next((r["name"] for r in records if same_record(r["name"], args.name, own_realm)), None)
+            listed = (listed_record(records, args.name, own_realm) or {}).get("name")
             if unit_file.exists():
                 command([ctl, "disable", "--now", unit])
             if listed:
@@ -173,7 +180,7 @@ def install(args):
         values = connection_values()
         env = environment(values)
         records = json.loads(command([bus, "ls", "--all"], env).stdout)
-        existing = next((r for r in records if same_record(r["name"], args.name, own_realm)), None)
+        existing = listed_record(records, args.name, own_realm)
         if existing and not token_file.exists():
             raise ValueError("name already exists outside this installation; choose a free name")
         if existing and existing["kind"] != "agent":

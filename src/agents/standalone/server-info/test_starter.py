@@ -217,6 +217,20 @@ class StarterPolicy(unittest.TestCase):
                     self.args.serves_itself, self.args.name = serves, given
                     self.assert_named(self.installs(), named)
 
+    def test_an_exact_spelling_wins_when_the_bus_holds_both_as_two_records(self):
+        # Two records registered before pairing each keep their own spelling, as the daemon resolves them.
+        for i, (given, listing) in enumerate((('#server-info@parf.us', ['#server-info', '#server-info@parf.us']),
+                                              ('#server-info', ['#server-info@parf.us', '#server-info']))):
+            with self.subTest(given=given):
+                self.args.unit_dir, self.args.config_dir = str(self.root / f'both{i}/units'), str(self.root / f'both{i}/config')
+                self.listing = '[]'
+                self.installed_as(given)
+                self.listing = json.dumps([{'name': n, 'kind': 'agent'} for n in listing])
+                self.assert_named(self.installs(), given)
+                self.args.action = 'remove'
+                starter.install(self.args)
+                self.assertEqual([a[2] for a in self.calls if a[1] == 'unregister'][-1], given)
+
     def test_a_realm_is_any_the_daemon_accepts_underscore_included(self):
         self.status = '{"realm":"edge_1.example","you":"parf"}'
         self.args.name = '#server-info@edge_1.example'
