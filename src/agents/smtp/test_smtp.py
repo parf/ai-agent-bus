@@ -282,6 +282,52 @@ class SMTPTests(unittest.TestCase):
         self.assertNotEqual(parse(a), parse(smtp.build(self.envelope, cfg)[1]))
         self.assertEqual(self.call(body={**self.body, 'message_id': 'forged'})['outcome'], 'not_sent')
 
+    def test_caller_headers_go_out_byte_for_byte_and_the_answer_names_the_message_id(self):
+        references = ' '.join(f'<id{i}@example.org>' for i in range(30))
+        headers = {'In-Reply-To': '<req@example.org>', 'References': references,
+                   'Reply-To': 'Removals <removals@example.com>', 'Auto-Submitted': 'auto-replied'}
+        result = self.call(body={**self.body, 'headers': headers})
+        self.assertEqual(result['outcome'], 'accepted')
+        raw = self.server.messages[0]
+        head = raw.split(b'\r\n\r\n', 1)[0].split(b'\r\n')
+        for name, value in headers.items():
+            self.assertIn(f'{name}: {value}'.encode(), head)
+        parsed = BytesParser(policy=policy.default).parsebytes(raw)
+        self.assertEqual(result['message_id'], str(parsed['Message-ID']))
+        self.assertEqual(str(parsed['From']), 'sender@example.com')
+        self.assertEqual(parsed.get_content(), 'first\r\n.\r\nlast\r\n')
+
+    def test_refused_caller_headers_never_connect(self):
+        refused = [{'bcc': 'x@example.com'}, {'BCC': 'x@example.com'}, {'To': 'x@example.com'}, {'cc': 'x'},
+                   {'Subject': 'x'}, {'date': 'x'}, {'Message-Id': '<x@y>'}, {'Return-Path': '<x@y>'},
+                   {'received': 'x'}, {'DKIM-Signature': 'x'}, {'Arc-Seal': 'x'}, {'Authentication-Results': 'x'},
+                   {'MIME-Version': '1.0'}, {'Content-Type': 'text/html'}, {'content-transfer-encoding': 'x'},
+                   {'From': 'other@example.com'}, {'sender': 'other@example.com'},
+                   {'X-A': 'a\r\nBcc: other@example.com'}, {'X-A': 'a\nb'}, {'X-A': 'a\rb'}, {'X-A': 'a\x00b'},
+                   {'X-A': 'é'}, {'X A': 'x'}, {'X:A': 'x'}, {'': 'x'}, {'X-A': 1},
+                   {'X-A': 'x' * 995}, {f'X-{i}': 'x' for i in range(21)},
+                   {'X-Dup': 'a', 'x-dup': 'b'}]
+        for headers in refused:
+            result = self.call(body={**self.body, 'headers': headers})
+            self.assertEqual(result['outcome'], 'not_sent', headers)
+            self.assertIn('header', result['error'], headers)
+        self.assertEqual(self.call(body={**self.body, 'headers': ['X-A: x']})['outcome'], 'not_sent')
+        self.assertEqual(self.server.commands, [])
+        # The longest line taken is 998 bytes; twenty headers are taken.
+        self.assertEqual(self.call(body={**self.body, 'headers': {'X-A': 'x' * 993}})['outcome'], 'accepted')
+        self.assertEqual(self.call(body={**self.body, 'headers': {f'X-{i}': 'x' for i in range(20)}})['outcome'], 'accepted')
+
+    def test_from_and_sender_need_allow_from(self):
+        self.config['allow_from'] = True
+        result = self.call(body={**self.body, 'headers': {'From': 'Site <site@example.com>', 'Sender': 'sender@example.com'}})
+        self.assertEqual(result['outcome'], 'accepted')
+        raw = self.server.messages[0]
+        head = raw.split(b'\r\n\r\n', 1)[0].split(b'\r\n')
+        self.assertEqual([line for line in head if line.lower().startswith(b'from:')], [b'From: Site <site@example.com>'])
+        self.assertEqual(self.server.senders, [b'mail from:<sender@example.com>\r\n'])
+        self.config['allow_from'] = 'yes'
+        self.assertEqual(self.call()['outcome'], 'not_sent')
+
     def test_refusals_and_secret_redaction(self):
         self.server.password_ok = False
         stream = io.StringIO()
@@ -307,8 +353,11 @@ class SMTPTests(unittest.TestCase):
 
     def test_unknown_disconnect_no_retry_and_overall_deadline(self):
         self.server.cut = True
-        self.assertEqual(self.call()['outcome'], 'unknown')
+        result = self.call()
+        self.assertEqual(result['outcome'], 'unknown')
         self.assertEqual(len(self.server.messages), 1)
+        # The mail may have gone: its Message-ID lets the caller find it.
+        self.assertEqual(result['message_id'], str(BytesParser(policy=policy.default).parsebytes(self.server.messages[0])['Message-ID']))
         self.server.cut = False
         data_received, release_reply = threading.Event(), threading.Event()
         self.addCleanup(release_reply.set)

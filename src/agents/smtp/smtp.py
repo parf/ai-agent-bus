@@ -37,7 +37,7 @@ def address(value):
 
 
 def configuration(value):
-    allowed = {'host', 'port', 'mode', 'auth', 'sender', 'recipients', 'cafile', 'allow_plaintext'}
+    allowed = {'host', 'port', 'mode', 'auth', 'sender', 'recipients', 'cafile', 'allow_plaintext', 'allow_from'}
     if not isinstance(value, dict) or set(value) - allowed:
         raise MailError('unknown SMTP Configuration key')
     result = {'host': 'smtp.gmail.com', 'port': 587, 'mode': 'starttls', 'auth': 'password', **value}
@@ -53,6 +53,8 @@ def configuration(value):
         raise MailError('auth must be password or xoauth2')
     if 'allow_plaintext' in result and type(result['allow_plaintext']) is not bool:
         raise MailError('allow_plaintext must be boolean')
+    if 'allow_from' in result and type(result['allow_from']) is not bool:
+        raise MailError('allow_from must be boolean')
     if mode == 'plain' and not result.get('allow_plaintext', False):
         raise MailError('plain mode requires allow_plaintext')
     if port == 25 and not result.get('allow_plaintext', False):
@@ -74,6 +76,47 @@ def configuration(value):
     return result
 
 
+MAX_HEADERS = 20
+# RFC 7230 token characters: no colon, space or control can enter a field name.
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,76}\Z")
+# Always the agent's own, or carried by a parameter: a caller never sets them.
+OWN_HEADERS = {'date', 'message-id', 'to', 'cc', 'bcc', 'subject', 'return-path', 'received',
+               'authentication-results', 'mime-version'}
+OWN_PREFIXES = ('dkim-', 'arc-', 'content-')
+SENDER_HEADERS = {'from', 'sender'}
+
+
+def caller_headers(value, config):
+    """Caller headers as exact lines: checked whole before any mail is built."""
+    if not isinstance(value, dict):
+        raise MailError('headers must be an object of header names and string values')
+    if len(value) > MAX_HEADERS:
+        raise MailError(f'at most {MAX_HEADERS} headers')
+    lines, seen = [], set()
+    for name, text in value.items():
+        if not isinstance(name, str) or not HEADER_NAME.fullmatch(name):
+            raise MailError(f'header name {json.dumps(name)} is not a token')
+        lower = name.lower()
+        if lower in seen:
+            raise MailError(f'header {name} is given twice')
+        seen.add(lower)
+        if lower in OWN_HEADERS or lower.startswith(OWN_PREFIXES):
+            raise MailError(f'header {name} is not set by the caller')
+        if lower in SENDER_HEADERS and not config.get('allow_from', False):
+            raise MailError(f'header {name} needs allow_from in Configuration')
+        if not isinstance(text, str) or not text.isascii() or any(ord(c) < 32 and c != '\t' or ord(c) == 127 for c in text):
+            raise MailError(f'header {name} must be one line of printable ASCII, no CR, LF or NUL')
+        line = f'{name}: {text}'
+        if len(line) > 998:
+            raise MailError(f'header {name} exceeds 998 bytes on its line; folding is not taken')
+        lines.append(line.encode())
+    return lines
+
+
+def message_id(envelope, config):
+    return '<' + hashlib.sha256(envelope['message_id'].encode()).hexdigest() + '@' + config['sender'].rsplit('@', 1)[1] + '>'
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -88,8 +131,8 @@ def build(envelope, config):
     if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
         raise MailError('send body exceeds 1048576 bytes or is not JSON text')
     value = json.loads(body, object_pairs_hook=unique_object)
-    if not isinstance(value, dict) or set(value) - {'method', 'to', 'cc', 'bcc', 'subject', 'text', 'html'} or value.get('method') != 'send':
-        raise MailError('expected send with to, subject, text and optional cc, bcc, html')
+    if not isinstance(value, dict) or set(value) - {'method', 'to', 'cc', 'bcc', 'subject', 'text', 'html', 'headers'} or value.get('method') != 'send':
+        raise MailError('expected send with to, subject, text and optional cc, bcc, html, headers')
     recipients, groups = [], {}
     for name in ('to', 'cc', 'bcc'):
         entries = value.get(name, [])
@@ -111,21 +154,27 @@ def build(envelope, config):
         raise MailError('text and optional html must be strings')
     if any(ord(c) < 32 and c not in '\t\r\n' or ord(c) == 127 for c in text + (html or '')):
         raise MailError('mail bodies cannot contain NUL or other control characters')
+    extra = caller_headers(value.get('headers', {}), config)
     delivered_id = envelope.get('message_id')
     if not isinstance(delivered_id, str) or not delivered_id:
         raise MailError('delivered message id is missing')
     message = EmailMessage(policy=SMTP_POLICY.clone(cte_type='7bit'))
-    message['From'] = config['sender']
+    if not any(line.lower().startswith(b'from:') for line in extra):
+        message['From'] = config['sender']
     message['To'] = ', '.join(groups['to'])
     if groups['cc']:
         message['Cc'] = ', '.join(groups['cc'])
     message['Subject'] = subject
     message['Date'] = formatdate(usegmt=True)
-    message['Message-ID'] = '<' + hashlib.sha256(delivered_id.encode()).hexdigest() + '@' + config['sender'].rsplit('@', 1)[1] + '>'
+    message['Message-ID'] = message_id(envelope, config)
     message.set_content(text)
     if html is not None:
         message.add_alternative(html, subtype='html')
     raw = message.as_bytes()
+    if extra:
+        # Appended as exact lines after the agent's own: never parsed, folded or rewritten.
+        head, separator, rest = raw.partition(b'\r\n\r\n')
+        raw = head + b''.join(b'\r\n' + line for line in extra) + separator + rest
     if len(raw) > MAX_BYTES:
         raise MailError('encoded message exceeds 1048576 bytes')
     if re.search(rb'(?<!\r)\n|\r(?!\n)', raw):
@@ -145,7 +194,7 @@ def answer(envelope, config, env):
     user = env.get('SMTP_USERNAME', '')
     if secrets[0] and user:
         secrets.append(base64.b64encode(('\x00' + user + '\x00' + secrets[0]).encode()).decode())
-    outcome, count, size = 'not_sent', 0, 0
+    outcome, count, size, sent_id = 'not_sent', 0, 0, None
 
     def safe(value):
         result = str(value)
@@ -161,11 +210,12 @@ def answer(envelope, config, env):
 
     def failure(detail):
         state = 'unknown' if transport and transport.data_started else 'not_sent'
-        return reply({'outcome': state, 'error': detail, **({'note': 'Delivery outcome unknown; do not automatically retry'} if state == 'unknown' else {})})
+        return reply({'outcome': state, 'error': detail, **({'note': 'Delivery outcome unknown; do not automatically retry', 'message_id': sent_id} if state == 'unknown' else {})})
 
     try:
         config = configuration(config)
         recipients, raw = build(envelope, config)
+        sent_id = message_id(envelope, config)
         count, size = len(recipients), len(raw)
         user, password = env.get('SMTP_USERNAME', ''), env.get('SMTP_PASSWORD', '')
         if not user:
@@ -216,7 +266,7 @@ def answer(envelope, config, env):
         result = {'outcome': 'partial' if refused else 'accepted', 'accepted': accepted,
                   'refused': {recipient: {'code': code, 'message': safe(message.decode('utf-8', 'replace'))[:1024]}
                               for recipient, (code, message) in refused.items()},
-                  'server': safe(transport.acceptance.decode('utf-8', 'replace'))[:1024]}
+                  'server': safe(transport.acceptance.decode('utf-8', 'replace'))[:1024], 'message_id': sent_id}
         return reply(result)
     except (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException) as error:
         if isinstance(error, smtplib.SMTPRecipientsRefused):

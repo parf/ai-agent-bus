@@ -16,7 +16,7 @@
   "body_formats": ["json"],
   "methods": {
     "send": {
-      "help": "Send one email once and get the outcome: accepted, partial, refused or unknown.",
+      "help": "Send one email once and get the outcome: accepted, partial, refused or unknown, with the Message-ID it carries.",
       "destructive": true,
       "args": [
         {"name": "to", "type": "json", "help": "Nonempty array of bare ASCII addresses; at most 20 unique across to/cc/bcc"},
@@ -24,7 +24,8 @@
         {"name": "text", "type": "string", "help": "Plain text; total encoded mail at most 1 MiB"},
         {"name": "cc", "type": "json", "optional": true, "help": "Additional visible recipients"},
         {"name": "bcc", "type": "json", "optional": true, "help": "Envelope recipients, omitted from headers"},
-        {"name": "html", "type": "string", "optional": true, "help": "HTML alternative; never fetched or rendered here"}
+        {"name": "html", "type": "string", "optional": true, "help": "HTML alternative; never fetched or rendered here"},
+        {"name": "headers", "type": "json", "optional": true, "help": "Object of extra header names and one-line ASCII values, at most 20, each line at most 998 bytes; never Date, Message-ID, To, Cc, Bcc, Subject, Return-Path, Received, DKIM-*, ARC-*, Authentication-Results, MIME-Version, Content-*; From and Sender only with allow_from"}
       ]
     },
     "help": {"help": "Show the calls and their limits.", "args": []}
@@ -37,6 +38,7 @@
     "auth": {"type": ["password", "xoauth2"], "help": "password (AUTH PLAIN, default) or Google XOAUTH2; no fallback", "example": "password"},
     "recipients": {"type": "json", "help": "Optional exact addresses/domains; [] means all for admitted callers", "example": ["example.com"]},
     "cafile": {"type": "string", "help": "Optional public CA trust file visible in sandbox; default system trust", "example": "/etc/ssl/certs/ca-certificates.crt"},
-    "allow_plaintext": {"type": "bool", "help": "Explicit loopback-only plain/port-25 opt-out; default false", "example": false}
+    "allow_plaintext": {"type": "bool", "help": "Explicit loopback-only plain/port-25 opt-out; default false", "example": false},
+    "allow_from": {"type": "bool", "help": "Callers may set the From and Sender headers; the envelope sender stays sender; default false", "example": false}
   }
 }
