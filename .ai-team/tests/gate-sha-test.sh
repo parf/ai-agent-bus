@@ -21,7 +21,7 @@ if [[ ${1:-} == --mutants ]]; then
   done <<'MUTANTS'
 moved branch not compared@[[ -z $sha || $head == "$sha"* ]] ||@[[ 1 ]] ||@moved
 branch name checked out, not the verified head@g checkout -q --detach "${pin:-$branch}"@g checkout -q --detach "$branch"@race
-sha read from any word, not the second@read -r second _ <<<"${rest:-}"@second=${rest##* }@third-word
+misplaced sha ignored@((++n > 1)) && [[@((++n > 99)) && [[@third-word
 MUTANTS
   exit "$rc"
 fi
@@ -90,9 +90,13 @@ echo "== no sha: today's behaviour, the branch as it is"
 repo nosha; git -C "$R" branch -f b later; gate "b T-1"
 ok nosha '[[ $receipt == "gate landed: T-1 b"* ]] && on_main later.txt'
 
-echo "== a hex word that is not the second word is no sha"
-repo third-word; gate "b T-1 deadbeef"
-ok third-word '[[ $receipt == "gate landed: T-1 b"* ]] && on_main feature.txt'
+echo "== a sha after the second word is refused, never ignored"
+repo third-word; gate "b T-1 $(git -C "$R" rev-parse --short b)"
+ok third-word '[[ $receipt == "gate refused: T-1 b — a sha goes second: <branch> <sha> <topic>" ]] && ! on_main feature.txt && [[ ! -d $R/tmp/gate && ! -s $CALLS ]]'
+
+echo "== a sha second and another hex word later: refused too"
+repo two-shas; gate "b $(git -C "$R" rev-parse --short b) T-1 deadbeef"
+ok two-shas '[[ $receipt == *"a sha goes second"* ]] && ! on_main feature.txt'
 
 echo "== the branch moves during the run: the second cycle lands the named head, not the push"
 repo race; RACE=1 gate "b $(git -C "$R" rev-parse --short b) T-1"

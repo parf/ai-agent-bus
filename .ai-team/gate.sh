@@ -2,7 +2,8 @@
 # #ab-gate: the only lander on main (Plans/Team.v2/README.md#roles).
 # Run by `agent-bus run '#ab-gate' --algo=json ...`, one message at a time.
 # Body: <branch> [<sha>] [T-n] [stable -- line]
-# A sha, 7 to 40 hex digits as the second word, pins the landing (T-123): the
+# A sha, 7 to 40 hex digits as the second word, pins the landing (T-123), and
+# such a word anywhere after it is refused rather than ignored. The
 # branch head must start with it, else "branch moved", and every cycle checks
 # out that head, never the branch name, so a later push cannot land unread.
 # Steps: rebase the branch on main in tmp/gate, take the smoke-gate lock, run
@@ -50,8 +51,9 @@ read -r branch rest <<<"$body"
 read -r second _ <<<"${rest:-}"
 sha=""
 [[ ${second:-} =~ ^[0-9a-fA-F]{7,40}$ ]] && sha=${second,,}
-ticket="" bump=0 stable=0
+ticket="" bump=0 stable=0 misplaced=0 n=0
 for w in ${rest:-}; do
+  ((++n > 1)) && [[ $w =~ ^[0-9a-fA-F]{7,40}$ ]] && misplaced=1
   [[ $w =~ ^T-[0-9]+$ ]] && ticket=$w
   [[ $w == bump ]] && bump=1
   [[ $w == stable ]] && stable=1
@@ -94,6 +96,7 @@ next_quarantine_j() {
 }
 
 [[ -n ${branch:-} ]] || { echo "gate refused: empty body; send '<branch> [<sha>] [T-n] [stable -- line]'"; exit 0; }
+((misplaced)) && receipt refused "a sha goes second: <branch> <sha> <topic>"
 ((bump)) && receipt refused "bump is retired: #ab-ceo bumps at deploy"
 ((!stable)) && [[ -n $note ]] && receipt refused "'-- line' goes only with stable: the changelog is written at deploy"
 head=$(git -C "$REPO" rev-parse --verify -q "refs/heads/$branch") || receipt refused "no local branch '$branch'"
