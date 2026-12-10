@@ -6,43 +6,48 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/user"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/tlsdir"
 )
 
 // Edge runners (M.6b, Plans/R1.2/runner.md#edge-runners). An edge box hosts
 // agents and holds no bus state; its runner is #runner@<host>, the @ part
 // naming the box. Setup has two halves:
 //
-//   - on the bus node, `--runner edge --host <host> [--for <person>]` creates
-//     the record as its person and writes its token to stdout once;
-//   - on the edge, `--runner install --bus <addr>` reads that token from
-//     standard input and installs the host-runner layout pointed at the bus.
+//   - on the bus node, `--runner edge --host <host>` creates the record as
+//     the node Owner and writes its token to stdout once;
+//   - on the edge, `--runner install --bus <addr> [--fingerprint <pin>]`
+//     reads that token from standard input and installs the host-runner
+//     layout pointed at the bus, pinned to its certificate.
 //
 // The edge never registers or mints: it holds only the runner's own token.
 
 // edgeCommand is --runner with --host or --bus: the bus node's issue, or
 // one verb on an edge box. Each takes only its own flags.
-func edgeCommand(fs *flag.FlagSet, verb, host, addr, person string, printToken, purge, dry bool) error {
+func edgeCommand(fs *flag.FlagSet, verb, host, addr, pin string, printToken, purge, dry bool) error {
 	takes := map[string]bool{"runner": true, "dry-run": true}
-	which := "--runner edge takes --host, --for, --print-token and --dry-run"
+	which := "--runner edge takes --host, --print-token and --dry-run"
 	if verb == "edge" {
-		takes["host"], takes["for"], takes["print-token"] = true, true, true
+		takes["host"], takes["print-token"] = true, true
 	} else {
-		takes["bus"], takes["purge"] = true, true
-		which = "--runner with --bus takes --purge and --dry-run"
+		takes["bus"], takes["fingerprint"], takes["purge"] = true, true, true
+		which = "--runner with --bus takes --fingerprint, --purge and --dry-run"
 	}
 	var contrary []string
-	forSet := false
 	fs.Visit(func(f *flag.Flag) {
-		forSet = forSet || f.Name == "for"
-		if !takes[f.Name] {
+		if f.Name == "for" && verb == "edge" {
+			contrary = append(contrary, "--for (an edge runner is the node Owner's)")
+		} else if !takes[f.Name] {
 			contrary = append(contrary, "--"+f.Name)
 		}
 	})
@@ -53,17 +58,17 @@ func edgeCommand(fs *flag.FlagSet, verb, host, addr, person string, printToken, 
 		if purge && verb != "uninstall" {
 			return fmt.Errorf("--purge goes with --runner uninstall")
 		}
-		return edgeVerb(verb, addr, purge, dry, os.Stdin)
+		if pin == "" {
+			pin = os.Getenv(api.PinEnv)
+		}
+		return edgeVerb(verb, addr, pin, purge, dry, os.Stdin)
 	}
 	if host == "" {
 		return fmt.Errorf("--runner edge needs --host <host>, the edge box's name")
 	}
-	if forSet && !personName.MatchString(person) {
-		return fmt.Errorf("--for %q: a person is a plain name, a lowercase letter, then letters, digits, _ and -, at most 22 characters", person)
-	}
 	info, err := os.Stdout.Stat()
 	terminal := err == nil && info.Mode()&os.ModeCharDevice != 0
-	return edgeIssue(newOwnerClient(), host, person, forSet, dry, os.Stdout, terminal, printToken)
+	return edgeIssue(newOwnerClient(), host, dry, os.Stdout, terminal, printToken)
 }
 
 // edgeTokenMax bounds what standard input may carry: a token is short hex.
@@ -101,10 +106,11 @@ func readStatus(code int, out []byte, err error) (busStatus, error) {
 
 // ---------------------------------------------------------------- bus node
 
-// edgeIssue creates #runner@<host> on this node's bus, as its person, and
-// writes its token to out once. A second run finds the person's record and
-// mints nothing: a token is replaced only by rotating it.
-func edgeIssue(bus *ownerClient, host, person string, forSet, dry bool, out io.Writer, outIsTerminal, printToken bool) error {
+// edgeIssue creates #runner@<host> on this node's bus, as the node Owner
+// (the owner socket's caller), and writes its token to out once. A second run
+// finds the Owner's record and mints nothing: a token is replaced only by
+// rotating it.
+func edgeIssue(bus *ownerClient, host string, dry bool, out io.Writer, outIsTerminal, printToken bool) error {
 	if err := checkEdgeHost(host); err != nil {
 		return err
 	}
@@ -115,9 +121,7 @@ func edgeIssue(bus *ownerClient, host, person string, forSet, dry bool, out io.W
 	if strings.EqualFold(host, s.Realm) {
 		return fmt.Errorf("--host %s is this bus's own realm; an edge runner names another box", host)
 	}
-	if !forSet {
-		person = s.You
-	}
+	person := s.You
 	name := "#runner@" + host
 	if p, ok, err := bus.lookup(person); err != nil {
 		return err
@@ -152,7 +156,7 @@ func edgeIssue(bus *ownerClient, host, person string, forSet, dry bool, out io.W
 	code, body, err := bus.call("POST", "/token", map[string]any{"name": name})
 	var t struct{ Token string }
 	if err != nil || code != http.StatusOK || json.Unmarshal(body, &t) != nil || t.Token == "" {
-		return fmt.Errorf("no token for %s: %d", name, code)
+		return fmt.Errorf("%s exists now, but no token came for it (%d); hand one over with: agent-bus token --rotate '%s' | ssh <edge> sudo agent-bus-setup --runner install --bus <address>", name, code, name)
 	}
 	_, err = fmt.Fprintln(out, t.Token)
 	return err
@@ -182,9 +186,12 @@ func readEdgeToken(in io.Reader) (string, error) {
 
 // edgeWho asks the bus at addr who token is, and checks that it is an edge
 // runner for this box: #runner@<host>, host not the bus's own realm.
-func edgeWho(addr, token string, hostnames []string) (string, error) {
-	client, base := api.Dial(addr)
-	req, err := http.NewRequest("GET", base+"/status", nil)
+func edgeWho(addr, token, pin string, hostnames []string) (string, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	if strings.HasPrefix(addr, "https://") {
+		client.Transport = &http.Transport{TLSClientConfig: tlsdir.ClientConfig(pin, nil, "--fingerprint")}
+	}
+	req, err := http.NewRequest("GET", strings.TrimSuffix(addr, "/")+"/status", nil)
 	if err != nil {
 		return "", err
 	}
@@ -229,21 +236,64 @@ func localHostnames() []string {
 }
 
 // edgeUnit is the host-runner unit pointed at a remote bus: no local daemon
-// to want, the network instead, and the bus address in the unit, so the
-// runner.env stays one token.
-func edgeUnit(exe, addr string) string {
+// to want, the network instead, and the bus address and its certificate's
+// pin in the unit, so the runner.env stays one token.
+func edgeUnit(exe, addr, pin string) string {
 	unit := hostUnit(exe)
 	unit = strings.Replace(unit, "Wants=agent-busd.service\nAfter=agent-busd.service\n", "Wants=network-online.target\nAfter=network-online.target\n", 1)
-	return strings.Replace(unit, "EnvironmentFile=", "Environment=AGENT_BUS_ADDR="+addr+"\nEnvironmentFile=", 1)
+	env := "Environment=AGENT_BUS_ADDR=" + addr + "\n"
+	if pin != "" {
+		env += "Environment=" + api.PinEnv + "=" + pin + "\n"
+	}
+	return strings.Replace(unit, "EnvironmentFile=", env+"EnvironmentFile=", 1)
+}
+
+// edgePin is the fingerprint as the unit carries it, sha256:<64 hex>, from
+// what a person may type: with or without the prefix, colons, any case.
+func edgePin(pin string) (string, error) {
+	hexed := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(strings.TrimSpace(pin), "sha256:"), ":", ""))
+	if b, err := hex.DecodeString(hexed); err != nil || len(b) != 32 {
+		return "", fmt.Errorf("--fingerprint %q: a certificate's sha256:<hex>, as agent-bus token --fingerprint prints it", pin)
+	}
+	return "sha256:" + hexed, nil
+}
+
+// checkEdgeBus refuses an address the edge cannot use safely: plain http
+// carries the token in the clear, so it is for loopback only (an SSH
+// tunnel); a pin goes with https.
+func checkEdgeBus(addr, pin string) error {
+	if !edgeBusAddr.MatchString(addr) {
+		return fmt.Errorf("--bus %q: an edge reaches its bus at an https:// address", addr)
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		return fmt.Errorf("--bus %q: %w", addr, err)
+	}
+	if u.Scheme == "http" {
+		h := u.Hostname()
+		if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return fmt.Errorf("--bus %q: plain http carries the token in the clear; use https:// (with --fingerprint for a self-signed bus), or an SSH tunnel to a loopback http:// address", addr)
+		}
+		if pin != "" {
+			return fmt.Errorf("--fingerprint pins an https:// bus; %s is plain http", addr)
+		}
+	}
+	return nil
 }
 
 // edgeVerb runs one verb on an edge box. Only install reads a token.
-func edgeVerb(verb, addr string, purge, dry bool, in io.Reader) error {
+func edgeVerb(verb, addr, pin string, purge, dry bool, in io.Reader) error {
 	if !runnerVerbs[verb] {
 		return fmt.Errorf("--runner %q: the verbs are install, uninstall, enable and disable", verb)
 	}
-	if !edgeBusAddr.MatchString(addr) {
-		return fmt.Errorf("--bus %q: an edge reaches its bus at an http:// or https:// address", addr)
+	if pin != "" {
+		var err error
+		if pin, err = edgePin(pin); err != nil {
+			return err
+		}
+	}
+	if err := checkEdgeBus(addr, pin); err != nil {
+		return err
 	}
 	if !dry && os.Geteuid() != 0 {
 		return fmt.Errorf("a system runner is root's to install; run %s", sudoLine())
@@ -259,7 +309,7 @@ func edgeVerb(verb, addr string, purge, dry bool, in io.Reader) error {
 		if ops.token, err = readEdgeToken(in); err != nil {
 			return err
 		}
-		host, err := edgeWho(addr, ops.token, localHostnames())
+		host, err := edgeWho(addr, ops.token, pin, localHostnames())
 		if err != nil {
 			return err
 		}
@@ -274,7 +324,7 @@ func edgeVerb(verb, addr string, purge, dry bool, in io.Reader) error {
 		return err
 	}
 	st = observeEdge(p, ops.token)
-	plan, err := runnerPlan(verb, p, st, edgeUnit(exe, addr), purge, ops)
+	plan, err := runnerPlan(verb, p, st, edgeUnit(exe, addr, pin), purge, ops)
 	if err != nil {
 		return err
 	}

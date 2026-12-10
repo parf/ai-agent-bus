@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/tlsdir"
 )
 
 // edgeBus is a fake daemon for the bus node's half: the owner's socket
@@ -27,6 +29,7 @@ type edgeBus struct {
 	minted   int
 	register []map[string]any
 	asWho    []string
+	noToken  string // a name /token fails for
 }
 
 func newEdgeBus(t *testing.T) (*edgeBus, *ownerClient) {
@@ -76,6 +79,10 @@ func (b *edgeBus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /token":
 		b.minted++
 		name, _ := body["name"].(string)
+		if name == b.noToken {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
 		tok := hex.EncodeToString([]byte(fmt.Sprintf("tok-%d-%s", b.minted, name)))
 		b.tokens[tok] = name
 		json.NewEncoder(w).Encode(map[string]string{"token": tok})
@@ -110,65 +117,70 @@ func captureStderr(t *testing.T, f func()) string {
 	return string(b)
 }
 
-func TestEdgeIssueCreatesTheRunnerAsItsPersonAndWritesItsTokenOnce(t *testing.T) {
-	for _, c := range []struct {
-		name, person string
-		forSet       bool
-	}{{"installer", "", false}, {"for", "alice", true}} {
-		t.Run(c.name, func(t *testing.T) {
-			fake, bus := newEdgeBus(t)
-			var out bytes.Buffer
-			var err error
-			stderr := captureStderr(t, func() { err = edgeIssue(bus, "edge1", c.person, c.forSet, false, &out, false, false) })
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := "parf"
-			if c.forSet {
-				want = c.person
-			}
-			if len(fake.register) != 1 || fake.register[0]["name"] != "#runner@edge1" || fake.asWho[0] != want {
-				t.Fatalf("register %v as %v, want #runner@edge1 as %s", fake.register, fake.asWho, want)
-			}
-			if allow, _ := json.Marshal(fake.register[0]["allow"]); string(allow) != `["@owner"]` {
-				t.Fatalf("allow %s", allow)
-			}
-			token := strings.TrimSpace(out.String())
-			if fake.tokens[token] != "#runner@edge1" || strings.Count(out.String(), "\n") != 1 {
-				t.Fatalf("stdout %q is not the runner's one token", out.String())
-			}
-			if strings.Contains(stderr, token) {
-				t.Fatalf("the token reached stderr: %q", stderr)
-			}
+func TestEdgeIssueCreatesTheRunnerAsTheNodeOwnerAndWritesItsTokenOnce(t *testing.T) {
+	fake, bus := newEdgeBus(t)
+	var out bytes.Buffer
+	var err error
+	stderr := captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, false, false) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "parf"
+	if len(fake.register) != 1 || fake.register[0]["name"] != "#runner@edge1" || fake.asWho[0] != want {
+		t.Fatalf("register %v as %v, want #runner@edge1 as %s", fake.register, fake.asWho, want)
+	}
+	if allow, _ := json.Marshal(fake.register[0]["allow"]); string(allow) != `["@owner"]` {
+		t.Fatalf("allow %s", allow)
+	}
+	token := strings.TrimSpace(out.String())
+	if fake.tokens[token] != "#runner@edge1" || strings.Count(out.String(), "\n") != 1 {
+		t.Fatalf("stdout %q is not the runner's one token", out.String())
+	}
+	if strings.Contains(stderr, token) {
+		t.Fatalf("the token reached stderr: %q", stderr)
+	}
 
-			// A second run mints nothing and writes nothing to stdout.
-			out.Reset()
-			minted := fake.minted
-			stderr = captureStderr(t, func() { err = edgeIssue(bus, "edge1", c.person, c.forSet, false, &out, false, false) })
-			if err != nil || out.Len() != 0 || fake.minted != minted || len(fake.register) != 1 {
-				t.Fatalf("second run: err %v, stdout %q, minted %d->%d, registers %d", err, out.String(), minted, fake.minted, len(fake.register))
-			}
-			if !strings.Contains(stderr, "token --rotate") {
-				t.Fatalf("second run does not say how to replace the token: %q", stderr)
-			}
-		})
+	// A second run mints nothing and writes nothing to stdout.
+	out.Reset()
+	minted := fake.minted
+	stderr = captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, false, false) })
+	if err != nil || out.Len() != 0 || fake.minted != minted || len(fake.register) != 1 {
+		t.Fatalf("second run: err %v, stdout %q, minted %d->%d, registers %d", err, out.String(), minted, fake.minted, len(fake.register))
+	}
+	if !strings.Contains(stderr, "token --rotate") {
+		t.Fatalf("second run does not say how to replace the token: %q", stderr)
+	}
+}
+
+func TestEdgeIssueSaysHowToHandOverWhenNoTokenComes(t *testing.T) {
+	fake, bus := newEdgeBus(t)
+	fake.noToken = "#runner@edge1"
+	var out bytes.Buffer
+	var err error
+	captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, false, false) })
+	if err == nil || len(fake.register) != 1 || out.Len() != 0 {
+		t.Fatalf("err %v, registers %d, stdout %q", err, len(fake.register), out.String())
+	}
+	if !strings.Contains(err.Error(), "exists now") || !strings.Contains(err.Error(), "agent-bus token --rotate '#runner@edge1' |") {
+		t.Fatalf("the refusal does not say how to hand the token over: %v", err)
 	}
 }
 
 func TestEdgeIssueRefusals(t *testing.T) {
 	for _, c := range []struct {
-		name, host, person string
-		forSet, terminal   bool
-		taken              map[string]any
-		want               string
+		name, host string
+		terminal   bool
+		owner      map[string]any
+		taken      map[string]any
+		want       string
 	}{
 		{name: "bus realm", host: "node", want: "this bus's own realm"},
 		{name: "not lowercase", host: "Edge1", want: "is a realm"},
 		{name: "not a realm", host: "edge/1", want: "is a realm"},
 		{name: "template", host: "edge1/x", want: "is a realm"},
 		{name: "terminal", host: "edge1", terminal: true, want: "is a terminal"},
-		{name: "not a user", host: "edge1", person: "#tool", forSet: true, want: "not an active bus User"},
-		{name: "absent person", host: "edge1", person: "bob", forSet: true, want: "not an active bus User"},
+		{name: "owner not a user", host: "edge1", owner: map[string]any{"name": "parf", "kind": "agent"}, want: "not an active bus User"},
+		{name: "owner absent", host: "edge1", owner: map[string]any{}, want: "not an active bus User"},
 		{name: "someone else's", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice"}, want: "is taken"},
 		{name: "not an agent", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "service", "owner": "parf"}, want: "is taken"},
 	} {
@@ -177,9 +189,15 @@ func TestEdgeIssueRefusals(t *testing.T) {
 			if c.taken != nil {
 				fake.records["#runner@edge1"] = c.taken
 			}
+			if c.owner != nil {
+				fake.records["parf"] = c.owner
+				if len(c.owner) == 0 {
+					delete(fake.records, "parf")
+				}
+			}
 			var out bytes.Buffer
 			var err error
-			captureStderr(t, func() { err = edgeIssue(bus, c.host, c.person, c.forSet, false, &out, c.terminal, false) })
+			captureStderr(t, func() { err = edgeIssue(bus, c.host, false, &out, c.terminal, false) })
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err %v, want %q", err, c.want)
 			}
@@ -194,11 +212,11 @@ func TestEdgeIssueToATerminalWithPrintTokenAndDryRun(t *testing.T) {
 	fake, bus := newEdgeBus(t)
 	var out bytes.Buffer
 	var err error
-	captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", false, true, &out, true, false) })
+	captureStderr(t, func() { err = edgeIssue(bus, "edge1", true, &out, true, false) })
 	if err != nil || len(fake.register) != 0 || out.Len() != 0 {
 		t.Fatalf("dry run: err %v, registers %v, stdout %q", err, fake.register, out.String())
 	}
-	captureStderr(t, func() { err = edgeIssue(bus, "edge1", "", false, false, &out, true, true) })
+	captureStderr(t, func() { err = edgeIssue(bus, "edge1", false, &out, true, true) })
 	if err != nil || len(fake.register) != 1 || out.Len() == 0 {
 		t.Fatalf("--print-token: err %v, registers %v, stdout %q", err, fake.register, out.String())
 	}
@@ -245,7 +263,7 @@ func TestEdgeWhoAcceptsOnlyThisBoxsEdgeRunner(t *testing.T) {
 		{"#runner/runner@edge1", token, "not an edge runner"},
 	} {
 		you = c.you
-		host, err := edgeWho(srv.URL, c.token, hosts)
+		host, err := edgeWho(srv.URL, c.token, "", hosts)
 		if c.want == "" {
 			if err != nil || !strings.EqualFold(host, strings.TrimPrefix(c.you, "#runner@")) {
 				t.Fatalf("%s: host %q, err %v", c.you, host, err)
@@ -262,8 +280,12 @@ func TestEdgeWhoAcceptsOnlyThisBoxsEdgeRunner(t *testing.T) {
 }
 
 func TestEdgeUnitPointsAtTheRemoteBus(t *testing.T) {
-	unit := edgeUnit("/usr/bin/agent-bus-runner", "https://bus.example.com:6767")
-	for _, want := range []string{"Wants=network-online.target\n", "After=network-online.target\n", "Environment=AGENT_BUS_ADDR=https://bus.example.com:6767\nEnvironmentFile="} {
+	pin := "sha256:" + strings.Repeat("ab", 32)
+	if unit := edgeUnit("/usr/bin/agent-bus-runner", "https://bus.example.com:6767", ""); strings.Contains(unit, "FINGERPRINT") {
+		t.Fatalf("an unpinned unit carries a pin:\n%s", unit)
+	}
+	unit := edgeUnit("/usr/bin/agent-bus-runner", "https://bus.example.com:6767", pin)
+	for _, want := range []string{"Wants=network-online.target\n", "After=network-online.target\n", "Environment=AGENT_BUS_ADDR=https://bus.example.com:6767\nEnvironment=AGENT_BUS_TLS_FINGERPRINT=" + pin + "\nEnvironmentFile="} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit lacks %q:\n%s", want, unit)
 		}
@@ -341,12 +363,14 @@ func TestEdgeCommandTakesOnlyItsOwnFlags(t *testing.T) {
 		{[]string{"--runner", "edge", "--host", "edge1", "--bus", "http://x"}, "not --bus"},
 		{[]string{"--runner", "edge", "--host", "edge1", "--purge"}, "not --purge"},
 		{[]string{"--runner", "edge"}, "needs --host"},
-		{[]string{"--runner", "edge", "--host", "edge1", "--for", "Bad Name"}, "plain name"},
+		{[]string{"--runner", "edge", "--host", "edge1", "--for", "alice"}, "the node Owner's"},
+		{[]string{"--runner", "edge", "--host", "edge1", "--fingerprint", "ab"}, "not --fingerprint"},
 		{[]string{"--runner", "install", "--bus", "http://x", "--host", "edge1"}, "not --host"},
 		{[]string{"--runner", "install", "--bus", "http://x", "--for", "alice"}, "not --for"},
 		{[]string{"--runner", "install", "--bus", "http://x", "--print-token"}, "not --print-token"},
 		{[]string{"--runner", "enable", "--bus", "http://x", "--purge"}, "--purge goes with --runner uninstall"},
-		{[]string{"--runner", "install", "--bus", "unix:/x", "--dry-run"}, "http:// or https://"},
+		{[]string{"--runner", "install", "--bus", "unix:/x", "--dry-run"}, "an https:// address"},
+		{[]string{"--runner", "install", "--bus", "https://bus", "--fingerprint", "sha256:00", "--dry-run"}, "--fingerprint \"sha256:00\""},
 		{[]string{"--runner", "edge-it", "--bus", "http://x", "--dry-run"}, "the verbs are"},
 	} {
 		fs := flag.NewFlagSet("t", flag.ContinueOnError)
@@ -354,14 +378,15 @@ func TestEdgeCommandTakesOnlyItsOwnFlags(t *testing.T) {
 		verb := fs.String("runner", "", "")
 		host := fs.String("host", "", "")
 		addr := fs.String("bus", "", "")
-		person := fs.String("for", "", "")
+		fs.String("for", "", "")
+		pin := fs.String("fingerprint", "", "")
 		print := fs.Bool("print-token", false, "")
 		purge := fs.Bool("purge", false, "")
 		dry := fs.Bool("dry-run", false, "")
 		if err := fs.Parse(c.args); err != nil {
 			t.Fatal(err)
 		}
-		err := edgeCommand(fs, *verb, *host, *addr, *person, *print, *purge, *dry)
+		err := edgeCommand(fs, *verb, *host, *addr, *pin, *print, *purge, *dry)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v: err %v, want %q", c.args, err, c.want)
 		}
@@ -397,5 +422,68 @@ func TestSetupDispatchesTheEdgeFlags(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v: err %v, want %q", c.args, err, c.want)
 		}
+	}
+}
+
+func TestEdgeBusIsHTTPSOrLoopback(t *testing.T) {
+	pin := "sha256:" + strings.Repeat("ab", 32)
+	for _, c := range []struct{ addr, pin, want string }{
+		{"https://bus.example.com:6767", "", ""},
+		{"https://10.0.0.1:6767", pin, ""},
+		{"http://127.0.0.1:6767", "", ""},
+		{"http://[::1]:6767", "", ""},
+		{"http://localhost:6767", "", ""},
+		{"http://10.0.0.1:6767", "", "in the clear"},
+		{"http://bus.example.com", "", "in the clear"},
+		{"http://localhost.example.com", "", "in the clear"},
+		{"http://127.0.0.1:6767", pin, "pins an https:// bus"},
+		{"ftp://bus", "", "an https:// address"},
+	} {
+		err := checkEdgeBus(c.addr, c.pin)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Fatalf("%s pin %q: err %v, want %q", c.addr, c.pin, err, c.want)
+		}
+	}
+}
+
+func TestEdgePinTakesWhatTokenFingerprintPrints(t *testing.T) {
+	want := "sha256:" + strings.Repeat("ab", 32)
+	for _, in := range []string{want, strings.Repeat("AB", 32), "sha256:" + strings.TrimSuffix(strings.Repeat("ab:", 32), ":"), " " + want + "\n"} {
+		if got, err := edgePin(in); err != nil || got != want {
+			t.Fatalf("%q: %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "sha256:", "sha256:" + strings.Repeat("ab", 31), "sha256:" + strings.Repeat("ab", 33), "sha256:" + strings.Repeat("zz", 32), "sha256:" + strings.Repeat("ab", 32) + "a", want + "\nExecStart=/bin/sh"} {
+		if got, err := edgePin(bad); err == nil {
+			t.Fatalf("%q accepted as %q", bad, got)
+		}
+	}
+}
+
+func TestEdgeWhoPinsTheBusCertificate(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"you": "#runner@edge1", "realm": "node"})
+	}))
+	defer srv.Close()
+	pin := tlsdir.FingerprintDER(srv.Certificate().Raw)
+	if host, err := edgeWho(srv.URL, "ab", pin, []string{"edge1"}); err != nil || host != "edge1" {
+		t.Fatalf("pinned: %q, %v", host, err)
+	}
+	other := "sha256:" + strings.Repeat("00", 32)
+	if _, err := edgeWho(srv.URL, "ab", other, []string{"edge1"}); err == nil || !strings.Contains(err.Error(), "not the pinned") {
+		t.Fatalf("a wrong pin: %v", err)
+	}
+	if _, err := edgeWho(srv.URL, "ab", "", []string{"edge1"}); err == nil {
+		t.Fatal("an unpinned self-signed bus was trusted")
+	}
+}
+
+func TestEdgeCommandTakesThePinFromTheEnvironment(t *testing.T) {
+	t.Setenv("AGENT_BUS_TLS_FINGERPRINT", "sha256:00")
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	fs.Parse(nil)
+	err := edgeCommand(fs, "install", "", "https://bus", "", false, false, true)
+	if err == nil || !strings.Contains(err.Error(), `--fingerprint "sha256:00"`) {
+		t.Fatalf("err %v", err)
 	}
 }

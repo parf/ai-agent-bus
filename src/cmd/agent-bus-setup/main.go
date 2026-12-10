@@ -123,12 +123,13 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	recover := fs.Bool("recover", false, "roll back an interrupted packaged upgrade")
 	samples := fs.Bool("samples", false, "add sample users, agents, services, queues, pubsub channels and groups (Star Wars and Spaceballs) to the running node")
 	removeSamplesF := fs.Bool("remove-samples", false, "take the sample data away again: unregister its records, empty its groups, deactivate its users")
-	runnerV := fs.String("runner", "", "a system runner: `install`, uninstall, enable or disable; the host runner unless --name; with --bus, an edge box's; edge, with --host, issues an edge runner's token on the bus node (docs/runner/setup.md#the-host-runner)")
+	runnerV := fs.String("runner", "", "a system runner: `install`, uninstall, enable or disable; the host runner unless --name; with --bus, an edge box's; edge, with --host, issues an edge runner's token on the bus node, as the node Owner (docs/runner/setup.md#the-host-runner)")
 	runnerName := fs.String("name", "", "with --runner: a further system runner's `role`; none is the host runner")
 	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; with --name or --user-runner, the installer by default")
 	purge := fs.Bool("purge", false, "remove private data with --runner uninstall or --user-install uninstall")
 	edgeHost := fs.String("host", "", "with --runner edge: the edge box's `host`, the realm of its #runner@<host>")
 	edgeBus := fs.String("bus", "", "on an edge box, with --runner: the remote bus's http:// or https:// `address`; install reads the runner's token from standard input")
+	edgePinF := fs.String("fingerprint", "", "on an edge box, with --runner and an https:// --bus: the bus certificate's sha256 `pin`; else "+api.PinEnv+" from the environment")
 	printToken := fs.Bool("print-token", false, "with --runner edge: write the new token even when standard output is a terminal")
 	userRunnerF := fs.Bool("user-runner", false, "with --runner: the person's user-account runner under their own user manager (docs/07-setup.md#a-persons-user-account-runner); also verb refresh")
 	userInstall := fs.Bool("user-install", false, "install for this login only, inside its home folder, with no sudo (macOS)")
@@ -194,7 +195,7 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 		return darwinSetupWithRunner(fs, darwinInstall, *owner, *addr, *exe, *keyF, *printUnit, *dry, tlsC)
 	}
 	if *runnerV != "" && (*runnerV == "edge" || *edgeBus != "") {
-		return edgeCommand(fs, *runnerV, *edgeHost, *edgeBus, *runnerFor, *printToken, *purge, *dry)
+		return edgeCommand(fs, *runnerV, *edgeHost, *edgeBus, *edgePinF, *printToken, *purge, *dry)
 	}
 	if *runnerV != "" {
 		var contrary []string
@@ -216,8 +217,8 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 		fs.Visit(func(f *flag.Flag) { forSet = forSet || f.Name == "for" })
 		return runnerVerb(*runnerV, *runnerName, *runnerFor, forSet, *purge, *dry)
 	}
-	if *edgeHost != "" || *edgeBus != "" || *printToken {
-		return fmt.Errorf("--host, --bus and --print-token go with --runner")
+	if *edgeHost != "" || *edgeBus != "" || *edgePinF != "" || *printToken {
+		return fmt.Errorf("--host, --bus, --fingerprint and --print-token go with --runner")
 	}
 	if *purge {
 		return fmt.Errorf("--purge goes with --runner uninstall")
