@@ -12,4 +12,4 @@
 
 ## FileScan tracked-file listing
 
-- Requested by memex, 2026-12-09: a subscriber with confirms cannot catch up on deletes it never received (a watch-only gap, a `reset`, or a subscription added later). Proposal: a read-only, paged `files [path:<prefix>]` call returning the tracked files (path, sha256, size, mtime) to an allowed subscriber; a cheaper variant is a `tracked_digest` in `status` (count plus a hash over path:sha256) for drift detection. Context: the mass-delete guard paused `#filescan/memex` (56 of 194) and memex could not see it.
+- Requested by memex, 2026-12-09: a subscriber with confirms cannot catch up on deletes it never received (a watch-only gap, a `reset`, or a subscription added later). Proposal: a read-only, paged `files [path:<prefix>]` call returning the tracked files (path, sha256, size, mtime) to an allowed subscriber. Its cheaper variant, `tracked_digest` in `status`, is done ([T-122](DONE.md#filescan-drift-check)); the listing stays here. Context: the mass-delete guard paused `#filescan/memex` (56 of 194) and memex could not see it.

@@ -79,3 +79,6 @@ Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend 
   - Asks-only reader `f8ba8628`: a kept token is checked off the runner's lock, with the reader's context, again at each reload and after a transient failure; the pairing probe needs a valid record name. Read by W1C, W1B.
   - Client libraries: an expected name matches another spelling only when the daemon's lookup, with the same credential, finds the caller's own record; a lookup answering malformed, forbidden or not found is a mismatch, any other failure is itself. TypeScript and Python `a7d78a82`, read by W1B, W2B, after W1C's NO on a realm-string rule; Go, Rust, Java and PHP `635cbc3d`, read by W1B, W2B.
 
+## FileScan drift check
+
+- ✅ T-122 landed 2026-12-09 (`21edd495`, `e82cfd4e`), read by W2B. FileScan's `status` carries `tracked_digest`, the tracked files' count and one hash over their paths and stored hashes, so a subscriber such as memex can see drift without a listing ([drift check](../../docs/agents/filescan.md#drift-check)). A name that is not UTF-8 hashes as its bytes on disk. Mutants: the sort and its byte key, the separators, the tombstone filter, the count and the `status` wiring.
