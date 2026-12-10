@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # #ab-gate: the only lander on main (Plans/Team.v2/README.md#roles).
 # Run by `agent-bus run '#ab-gate' --algo=json ...`, one message at a time.
-# Body: <branch> [T-n] [stable -- line]
+# Body: <branch> [<sha>] [T-n] [stable -- line]
+# A sha, 7 to 40 hex digits as the second word, pins the landing (T-123): the
+# branch head must start with it, else "branch moved", and every cycle checks
+# out that head, never the branch name, so a later push cannot land unread.
 # Steps: rebase the branch on main in tmp/gate, take the smoke-gate lock, run
 # src/smoke.sh --fast (one rerun on red), fast-forward main. Main moving
 # underneath restarts the cycle once. Always exits 0: stdout is the receipt.
@@ -44,6 +47,9 @@ body=$(jq -r '.body // ""' <<<"$env_json")
 note=""
 [[ $body == *" -- "* ]] && { note=${body#* -- }; body=${body%% -- *}; }
 read -r branch rest <<<"$body"
+read -r second _ <<<"${rest:-}"
+sha=""
+[[ ${second:-} =~ ^[0-9a-fA-F]{7,40}$ ]] && sha=${second,,}
 ticket="" bump=0 stable=0
 for w in ${rest:-}; do
   [[ $w =~ ^T-[0-9]+$ ]] && ticket=$w
@@ -87,10 +93,13 @@ next_quarantine_j() {
   printf '%s' "$matches" | python3 -c 'import sys; print(max((int(line[1:]) for line in sys.stdin), default=0) + 1)'
 }
 
-[[ -n ${branch:-} ]] || { echo "gate refused: empty body; send '<branch> [T-n] [stable -- line]'"; exit 0; }
+[[ -n ${branch:-} ]] || { echo "gate refused: empty body; send '<branch> [<sha>] [T-n] [stable -- line]'"; exit 0; }
 ((bump)) && receipt refused "bump is retired: #ab-ceo bumps at deploy"
 ((!stable)) && [[ -n $note ]] && receipt refused "'-- line' goes only with stable: the changelog is written at deploy"
-git -C "$REPO" rev-parse --verify -q "refs/heads/$branch" >/dev/null || receipt refused "no local branch '$branch'"
+head=$(git -C "$REPO" rev-parse --verify -q "refs/heads/$branch") || receipt refused "no local branch '$branch'"
+# Compared before any rebase: the head is the branch ref itself, read once.
+[[ -z $sha || $head == "$sha"* ]] || receipt refused "branch moved: head ${head:0:12}, named $sha"
+pin=${sha:+$head} # the verified head, checked out in every cycle
 ((stable)) && [[ -z $note ]] && receipt refused "stable needs '-- <reviewed tree and evidence>': the line becomes the commit body"
 
 if [[ ! -d $WT ]]; then
@@ -103,7 +112,7 @@ trap release EXIT
 
 cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
   g reset -q --hard >>"$log" 2>&1; g clean -qfd >>"$log" 2>&1
-  g checkout -q --detach "$branch" >>"$log" 2>&1 || receipt failed "cannot check out $branch (log $log)"
+  g checkout -q --detach "${pin:-$branch}" >>"$log" 2>&1 || receipt failed "cannot check out $branch (log $log)"
   local m # dependencies come from the main checkout, as in every worktree
   for m in src/mcp src/web src/clients/typescript; do
     [[ -e $WT/$m/node_modules || ! -d $REPO/$m/node_modules ]] || ln -s "$REPO/$m/node_modules" "$WT/$m/node_modules"
