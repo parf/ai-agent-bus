@@ -1,10 +1,14 @@
 #!/bin/sh
 # The local bus's #debug, by its bare name, which finds it however it was
 # registered; an explicit target overrides it.
+# With no target it also checks that every enabled agent on this bus is read:
+# each runner's enabled agents (its own status) and each enabled standalone
+# unit (its first-line marker). A crash-looping agent shows no reader.
 set -eu
 name=${1:-#debug}
+rc=0
 # Capture errors separately so successful delayed-ack chatter stays hidden.
-python3 - "$name" <<'PYTHON'
+python3 - "$name" <<'PYTHON' || rc=1
 import json,re,subprocess,sys
 answer=subprocess.run(['agent-bus','call',sys.argv[1],'--wait','20s','selftest'],capture_output=True,text=True)
 if answer.returncode:
@@ -22,3 +26,74 @@ total=re.search(r'^Checks: ([1-9][0-9]*)$',s,re.MULTILINE)
 passed=sum(line.startswith('✅ ') for line in s.splitlines())
 sys.exit(0 if total and '❌' not in s and passed==int(total[1]) else 1)
 PYTHON
+[ $# -gt 0 ] && exit "$rc"
+python3 - "${CHECK_DEPLOY_UNIT_DIR:-/etc/systemd/system}" "${CHECK_DEPLOY_SETTLE:-30}" <<'PYTHON' || rc=1
+import glob,json,os,re,subprocess,sys,time
+unit_dir,settle=sys.argv[1],int(sys.argv[2])
+MARK='# agent-bus standalone: '
+
+def bus(*args):
+    p=subprocess.run(['agent-bus',*args],capture_output=True,text=True)
+    if p.returncode:
+        lines=p.stderr.splitlines()
+        raise RuntimeError(lines[0] if lines else 'agent-bus '+args[0]+' failed')
+    return p.stdout
+
+def body(out):
+    v=json.loads(out)
+    if isinstance(v,dict) and isinstance(v.get('body'),str):
+        v=json.loads(v['body'])
+    return v
+
+def standalone():
+    # name -> unit, for each standalone unit systemd has enabled
+    units={}
+    for path in sorted(glob.glob(os.path.join(unit_dir,'agent-bus-*.service'))):
+        try:
+            with open(path) as f: first=f.readline().rstrip('\n')
+        except OSError: continue
+        if not first.startswith(MARK): continue
+        unit=os.path.basename(path)
+        on=subprocess.run(['systemctl','is-enabled',unit],capture_output=True,text=True).stdout.strip()
+        if on=='enabled': units[first[len(MARK):]]=unit
+    return units
+
+def problems():
+    realm=json.loads(bus('status')).get('realm') or ''
+    def key(n):  # one record, either spelling
+        return n[:-len(realm)-1] if realm and n.endswith('@'+realm) else n
+    records=json.loads(bus('ls','--all','--json'))
+    readers={key(r['name']):r.get('readers') or 0 for r in records}
+    found=[]
+    def read(n,where):
+        k=key(n)
+        if k not in readers: found.append(f'{n} ({where}): no record')
+        elif readers[k]<1: found.append(f'{n} ({where}): no reader')
+    runners=[r['name'] for r in records if r.get('kind')=='agent' and re.fullmatch(r'#runner(/[^@]+)?(@.+)?',r['name'])]
+    for rn in runners:
+        if readers[key(rn)]<1:
+            found.append(f'{rn}: runner has no reader'); continue
+        try: st=body(bus('call',rn,'--wait','20s','status'))
+        except (RuntimeError,ValueError) as e:
+            found.append(f'{rn}: status failed: {e}'); continue
+        for a in st.get('agents',[]):
+            if not a.get('enabled'): continue
+            if a.get('state') not in ('running','idle'):
+                found.append(f"{a['name']} (on {rn}): {a.get('state')}"+(f": {a['reason']}" if a.get('reason') else ''))
+            else: read(a['name'],'on '+rn)
+    for n,unit in standalone().items(): read(n,unit)
+    return found
+
+deadline=time.monotonic()+settle
+while True:
+    try: found=problems()
+    except (RuntimeError,ValueError) as e: found=[f'cannot list the bus: {e}']
+    if not found or time.monotonic()>=deadline: break
+    time.sleep(3)
+if found:
+    print('❌ enabled but not read:')
+    for line in found: print('  '+line)
+    sys.exit(1)
+print('✅ every enabled agent is read')
+PYTHON
+exit "$rc"

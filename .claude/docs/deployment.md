@@ -64,7 +64,7 @@ makes maintenance skip that run. They never delete session records.
 
 - Run `src/check-deploy.sh` after each deploy; its optional target overrides the default, the local bus's bare `#debug`.
 - For a specific instance, use `src/check-deploy.sh '#debug@<node>'`, as a caller allowed by debug’s `@owner` ACL.
-- A failed or missing selftest fails the check; see [the bus doctor](../../docs/agents/debug.md#check-the-bus-in-a-minute).
+- A failed or missing selftest fails the check, and so, with no target, does an enabled agent with no reader; see [the bus doctor](../../docs/agents/debug.md#check-the-bus-in-a-minute).
 
 ### Deploy only the changed component
 

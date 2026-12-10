@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,7 @@ func TestDeployCheckPrintsOnlyBodyAndDefaultsToTheBareDebug(t *testing.T) {
 		"hostname": "#!/bin/sh\nprintf fixture.example",
 		"agent-bus": `#!/bin/sh
 if [ "$1" = status ]; then printf '%s' "$STATUS"; exit 0; fi
+if [ "$1" = ls ]; then printf '[]'; exit 0; fi
 printf '%s' "$2" > "$TARGET_FILE"
 printf 'ack chatter\n' >&2
 printf '%s' "$ANSWER"
@@ -42,7 +45,8 @@ printf '%s' "$ANSWER"
 		{`{"body":12}`, "invalid status", nil, "#debug", false},
 	} {
 		cmd := exec.Command(script, tc.args...)
-		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STATUS="+tc.status, "ANSWER="+tc.answer, "TARGET_FILE="+filepath.Join(dir, "target"))
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STATUS="+tc.status, "ANSWER="+tc.answer, "TARGET_FILE="+filepath.Join(dir, "target"),
+			"CHECK_DEPLOY_UNIT_DIR="+t.TempDir(), "CHECK_DEPLOY_SETTLE=0")
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != tc.ok {
 			t.Fatalf("exit %v output %s", err, out)
@@ -71,5 +75,72 @@ func TestDeployCheckReportsFirstCallError(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "permission denied") || strings.Contains(string(out), "second detail") {
 		t.Fatalf("missing or excessive error: %v %q", err, out)
+	}
+}
+
+// With no target, every enabled agent must have a reader: a runner's enabled
+// agents by its own status, and each standalone unit systemd has enabled by
+// its first-line marker, matched in either spelling. A crash-looping agent has
+// none, and the check fails naming it.
+func TestDeployCheckFailsAnEnabledAgentNobodyReads(t *testing.T) {
+	script, _ := filepath.Abs("../../check-deploy.sh")
+	dir := t.TempDir()
+	stubs := map[string]string{
+		"agent-bus": `#!/bin/sh
+case "$1" in
+status) printf '{"realm":"node.example"}' ;;
+ls) printf '%s' "$LS" ;;
+call)
+  case "$2" in
+  '#runner') printf '{"body":%s}' "$RUNNER" ;;
+  *) printf '{"body":"✅ one\\nChecks: 1"}' ;;
+  esac ;;
+esac
+`,
+		"systemctl": "#!/bin/sh\nprintf '%s\\n' \"$UNIT_STATE\"\n",
+	}
+	for name, body := range stubs {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	units := t.TempDir()
+	if err := os.WriteFile(filepath.Join(units, "agent-bus-git.service"), []byte("# agent-bus standalone: #git@node.example\n[Unit]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(units, "agent-bus-other.service"), []byte("[Unit]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ls := func(git, a int) string {
+		return fmt.Sprintf(`[{"name":"#runner","kind":"agent","readers":1},{"name":"#a","kind":"agent","readers":%d},{"name":"#b@node.example","kind":"agent","readers":1},{"name":"#git","kind":"agent","readers":%d}]`, a, git)
+	}
+	status := func(aState string) string {
+		b, _ := json.Marshal(fmt.Sprintf(`{"agents":[{"name":"#a","enabled":true,"state":%q},{"name":"#b","enabled":true,"state":"idle"},{"name":"#c","enabled":false,"state":"disabled"}]}`, aState))
+		return string(b)
+	}
+	for _, tc := range []struct {
+		label, ls, runner, unit string
+		args                    []string
+		want                    string
+		ok                      bool
+	}{
+		{"all read", ls(1, 1), status("running"), "enabled", nil, "✅ every enabled agent is read", true},
+		{"dead standalone", ls(0, 1), status("running"), "enabled", nil, "#git@node.example (agent-bus-git.service): no reader", false},
+		{"disabled unit", ls(0, 1), status("running"), "disabled", nil, "✅ every enabled agent is read", true},
+		{"restarting", ls(1, 1), status("restarting"), "enabled", nil, "#a (on #runner): restarting", false},
+		{"running unread", ls(1, 0), status("running"), "enabled", nil, "#a (on #runner): no reader", false},
+		{"no record", `[{"name":"#runner","kind":"agent","readers":1},{"name":"#a","kind":"agent","readers":1},{"name":"#git","kind":"agent","readers":1}]`, status("running"), "enabled", nil, "#b (on #runner): no record", false},
+		{"explicit target", ls(0, 0), status("restarting"), "enabled", []string{"#debug@other"}, "Checks: 1", true},
+	} {
+		cmd := exec.Command(script, tc.args...)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "LS="+tc.ls, "RUNNER="+tc.runner, "UNIT_STATE="+tc.unit,
+			"CHECK_DEPLOY_UNIT_DIR="+units, "CHECK_DEPLOY_SETTLE=0")
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != tc.ok || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%s: exit %v, want %q in:\n%s", tc.label, err, tc.want, out)
+		}
+		if tc.args != nil && strings.Contains(string(out), "every enabled agent") {
+			t.Fatalf("%s: an explicit target ran the reader check:\n%s", tc.label, out)
+		}
 	}
 }

@@ -50,6 +50,7 @@ agent-bus call '#debug@node.example' doctor
 - `selftest` exercises ping, echo, a short wait and an error locally, then debug's own KV and lock through the bus; your request and its reply are the external round trip.
 - It does not test self-addressed bus calls.
 - After a deploy, `src/check-deploy.sh` runs `selftest` on the local `#debug`, by its bare name, or on the target it is given; a ❌ or a missing check fails it.
+- With no target it also fails when an enabled agent has no reader: each runner's enabled agents, by that runner's `status`, must be running or idle and read, and so must each standalone agent whose unit systemd has enabled. It waits up to 30 s for agents still starting, and lists each one it finds. Run it as the Owner: an agent you cannot see counts as missing.
 
 ## Use examples
 
