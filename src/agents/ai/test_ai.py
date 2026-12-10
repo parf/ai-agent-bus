@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import datetime
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -14,7 +15,9 @@ from unittest.mock import Mock, patch
 import tempfile
 import threading
 import time
+import types
 import unittest
+import wave
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('proxy', HERE / 'ai.py')
@@ -22,7 +25,8 @@ proxy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proxy)
 KEY = 'private-credential-for-fixtures'
 from agent_bus.message import Message
-from agent_bus.errors import Refusal, TransportError
+from agent_bus.errors import InvalidArgument, Refusal, TransportError
+from bigfile_input import FILE_MAX
 PNG = b'\x89PNG\r\n\x1a\n' + b'fixture-png-bytes'
 JPEG = b'\xff\xd8\xff' + b'fixture-jpeg'
 
@@ -116,7 +120,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
             pass
 
 
-class Proxy(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """A recorded fake provider on loopback, and one message through the kept process's entry."""
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
         self.server.url = f'http://127.0.0.1:{self.server.server_port}/v1'
@@ -161,6 +166,8 @@ class Proxy(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         return directory.name
 
+
+class Proxy(Fixture):
     def test_declared_ask_method_and_bare_forms_share_provider_handler(self):
         env = dict(os.environ, AGENT_BUS_ASK='help-json')
         help_result = subprocess.run([str(HERE / 'ai.py')], env=env, text=True, capture_output=True, check=True)
@@ -1025,3 +1032,237 @@ class AskDispatch(unittest.TestCase):
                 self.assertTrue(process.stdout.strip())
                 self.assertNotIn('invalid normal input',process.stdout)
                 if ask=='help-json': self.assertIn('methods',json.loads(process.stdout))
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def pdf_scan():
+    """A one-page PDF whose page is only an image, with no text layer: a scanned court order in miniature."""
+    image, draw = bytes(range(0, 256, 16)), b'q 72 0 0 72 0 0 cm /Im1 Do Q'
+    bodies = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+              b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>',
+              b'<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 16 >>\nstream\n' + image + b'\nendstream',
+              b'<< /Length %d >>\nstream\n' % len(draw) + draw + b'\nendstream']
+    out, offsets = bytearray(b'%PDF-1.4\n'), []
+    for number, body in enumerate(bodies, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(bodies) + 1) + b''.join(b'%010d 00000 n \n' % o for o in offsets)
+    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(bodies) + 1, xref)
+    return bytes(out)
+
+
+def wav_voicemail():
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(8000)
+        sound.writeframes(b'\x01\x00' * 800)
+    return out.getvalue()
+
+
+class CallerFiles:
+    """The caller's side of the bus as the client answers #ai: bigfiles by record and name, and the daemon's /manages."""
+    def __init__(self, files=(), manages=None):
+        self.files, self.managed = dict(files), dict(manages or {})
+        self.gets, self.asked = [], []
+
+    def manages(self, who, name):
+        self.asked.append((who, name))
+        answer = self.managed.get((who, name), False)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def record(self, name):
+        bus = self
+
+        class Bigfile:
+            def get(self, key, *, max_size):
+                bus.gets.append((name, key, max_size))
+                data = bus.files.get((name, key), Refusal(404, 'no such bigfile'))
+                if isinstance(data, Exception):
+                    raise data
+                if len(data) > max_size:
+                    raise InvalidArgument('bigfile download exceeds max_size or has invalid Content-Length')
+                return data, {'record': name, 'name': key, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+        return types.SimpleNamespace(bigfile=Bigfile())
+
+
+class Files(Fixture):
+    """ask with files named by bigfile reference: read under the caller's rights (J226 B), typed by their bytes."""
+    def setUp(self):
+        super().setUp()
+        self.store.bus = CallerFiles()
+
+    def ref(self, record, name, data):
+        return {'record': record, 'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+    def ask_files(self, parts, **options):
+        content = [{'type': 'text', 'text': 'What does this say?'}] + parts
+        return self.call(json.dumps({'messages': [{'role': 'user', 'content': content}]}), **options)[0]
+
+    def models(self, kinds):
+        self.route('/models/fixture/default/endpoints', {'data': {'id': 'fixture/default', 'architecture': {'input_modalities': kinds}, 'endpoints': []}})
+
+    def posts(self):
+        return [request for path, _, request in self.server.requests if path == '/v1/chat/completions']
+
+    def test_files_reach_the_provider_as_their_own_bytes_and_types(self):
+        scan, voice = pdf_scan(), wav_voicemail()
+        self.assertNotIn(b'BT', scan)  # no text object: only a scanned page
+        self.store.bus = CallerFiles({('#fixture@h', 'order.pdf'): scan, ('#fixture@h', 'shot'): PNG, ('#fixture@h', 'vm'): voice})
+        self.models(['text', 'image', 'file', 'audio'])
+        answer = self.ask_files([
+            {'type': 'file', 'file': {'filename': 'order.pdf', 'bigfile': self.ref('#fixture@h', 'order.pdf', scan)}},
+            {'type': 'image_url', 'image_url': {'detail': 'high', 'bigfile': self.ref('#fixture@h', 'shot', PNG)}},
+            {'type': 'input_audio', 'input_audio': {'format': 'mp3', 'bigfile': self.ref('#fixture@h', 'vm', voice)}}])
+        self.assertEqual(json.loads(answer)['choices'][0]['message']['content'], 'Hello from the model')
+        parts = self.posts()[0]['messages'][0]['content']
+        self.assertEqual(parts[1], {'type': 'file', 'file': {'filename': 'order.pdf', 'file_data': 'data:application/pdf;base64,' + b64(scan)}})
+        self.assertEqual(parts[2], {'type': 'image_url', 'image_url': {'detail': 'high', 'url': 'data:image/png;base64,' + b64(PNG)}})
+        # The format is the file's, not the caller's word.
+        self.assertEqual(parts[3], {'type': 'input_audio', 'input_audio': {'format': 'wav', 'data': b64(voice)}})
+        self.assertEqual(self.store.bus.asked, [])
+        self.assertEqual([(record, max_size) for record, _, max_size in self.store.bus.gets],
+                         [('#fixture@h', len(scan)), ('#fixture@h', len(PNG)), ('#fixture@h', len(voice))])
+
+    def test_a_record_the_caller_manages_is_read(self):
+        self.store.bus = CallerFiles({('#team@h', 'f'): JPEG}, manages={('#fixture@h', '#team@h'): True})
+        self.models(['text', 'image'])
+        answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#team@h', 'f', JPEG)}}])
+        self.assertNotIn('error', answer)
+        self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['image_url'], {'url': 'data:image/jpeg;base64,' + b64(JPEG)})
+        self.assertEqual(self.store.bus.asked, [('#fixture@h', '#team@h')])
+
+    def test_a_bigfile_the_caller_neither_owns_nor_manages_is_refused_before_any_download(self):
+        self.store.bus = CallerFiles({('#other@h', 'f'): PNG}, manages={('#fixture@h', '#other@h'): False})
+        self.models(['text', 'image'])
+        part = {'type': 'image_url', 'image_url': {'bigfile': self.ref('#other@h', 'f', PNG)}}
+        # A body that claims to come from #other@h changes nothing: the caller is the envelope's from.
+        forged = json.dumps({'from': '#other@h', 'caller': '#other@h', 'messages': [{'role': 'user', 'content': [part]}]})
+        for answer in (self.ask_files([dict(part)]), self.call(forged)[0]):
+            self.assertTrue(answer.startswith('error: bigfile_forbidden: #other@h is neither the caller nor a record the caller manages'), answer)
+        self.assertEqual(self.store.bus.asked, [('#fixture@h', '#other@h')] * 2)
+        self.assertEqual(self.store.bus.gets, [])
+        self.assertEqual(self.posts(), [])
+
+    def test_a_failed_authority_check_never_reads(self):
+        self.models(['text', 'image'])
+        for failure, named in ((Refusal(404, 'unknown record'), 'bigfile_forbidden: #team@h is neither'),
+                               (Refusal(403, 'not visible'), 'bigfile authority check refused'),
+                               (TransportError('down'), 'bigfile authority check failed')):
+            self.store.bus = CallerFiles({('#team@h', 'f'): PNG}, manages={('#fixture@h', '#team@h'): failure})
+            answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#team@h', 'f', PNG)}}])
+            self.assertTrue(answer.startswith('error: ' + named), answer)
+            self.assertEqual(self.store.bus.gets, [])
+        self.assertEqual(self.posts(), [])
+
+    def test_missing_unadmitted_and_changed_files_are_refused_by_name_before_any_paid_call(self):
+        self.models(['text', 'image'])
+        for stored, named in ((None, 'bigfile_unavailable: #fixture@h/f is absent or expired'),
+                              (Refusal(403, 'acl'), "bigfile_forbidden: #fixture@h's allow list must admit this agent"),
+                              (PNG + b'x', 'bigfile_mismatch: #fixture@h/f'),
+                              (PNG[:-1] + b'y', 'bigfile_mismatch: #fixture@h/f')):
+            self.store.bus = CallerFiles({} if stored is None else {('#fixture@h', 'f'): stored})
+            answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#fixture@h', 'f', PNG)}}])
+            self.assertTrue(answer.startswith('error: ' + named), answer)
+        self.assertEqual(self.posts(), [])
+
+    def test_too_many_too_large_and_too_much_together_are_refused_before_any_download(self):
+        self.store.bus = CallerFiles({('#fixture@h', 'f'): PNG})
+        self.models(['text', 'image'])
+
+        def part(**change):
+            return {'type': 'image_url', 'image_url': {'bigfile': {**self.ref('#fixture@h', 'f', PNG), **change}}}
+        half = 17 * 1024 * 1024
+        for parts, named in (([part() for _ in range(6)], 'too_many_files: 6 files; at most 5'),
+                             ([part(size=FILE_MAX + 1)], 'file_too_large: #fixture@h/f is 26214401 bytes; an image_url part takes at most 26214400'),
+                             ([part(size=half), part(size=half)], 'files_too_large: 35651584 bytes together; at most 33554432')):
+            answer = self.ask_files(parts)
+            self.assertTrue(answer.startswith('error: ' + named), answer)
+        self.assertEqual(self.store.bus.gets, [])
+        self.assertEqual(self.posts(), [])
+        # Five files are taken.
+        self.assertNotIn('error', self.ask_files([part() for _ in range(5)]))
+
+    def test_the_type_comes_from_the_bytes_not_the_callers_word(self):
+        scan, gif = pdf_scan(), b'GIF89a-fixture'
+        self.store.bus = CallerFiles({('#fixture@h', 'x.pdf'): PNG, ('#fixture@h', 'gif'): gif, ('#fixture@h', 'scan'): scan})
+        self.models(['text', 'image', 'audio'])
+        for part, named in (({'type': 'file', 'file': {'filename': 'x.pdf', 'bigfile': self.ref('#fixture@h', 'x.pdf', PNG)}}, 'file_type: #fixture@h/x.pdf is PNG; a file part takes PDF'),
+                            ({'type': 'image_url', 'image_url': {'bigfile': self.ref('#fixture@h', 'gif', gif)}}, 'file_type: #fixture@h/gif is not PDF, PNG, JPEG or WAV; an image_url part takes PNG or JPEG'),
+                            ({'type': 'input_audio', 'input_audio': {'format': 'wav', 'bigfile': self.ref('#fixture@h', 'scan', scan)}}, 'file_type: #fixture@h/scan is PDF; an input_audio part takes WAV')):
+            answer = self.ask_files([part])
+            self.assertEqual(answer, 'error: ' + named)
+        self.assertEqual(self.posts(), [])
+
+    def test_a_kind_the_model_does_not_take_is_refused_before_any_download_or_paid_call(self):
+        voice = wav_voicemail()
+        self.store.bus = CallerFiles({('#fixture@h', 'vm'): voice})
+        part = {'type': 'input_audio', 'input_audio': {'bigfile': self.ref('#fixture@h', 'vm', voice)}}
+        self.models(['text', 'image'])
+        self.assertEqual(self.ask_files([dict(part)]), 'error: file_type: fixture/default does not take audio input')
+        self.route('/models/fixture/default/endpoints', {'error': {'message': 'unknown model'}}, 404)
+        self.assertEqual(self.ask_files([dict(part)]), 'error: file_type: the input kinds of fixture/default cannot be looked up (404)')
+        self.assertEqual(self.store.bus.gets, [])
+        self.assertEqual(self.posts(), [])
+
+    def test_a_bigfile_only_where_bytes_go_and_only_with_time_left(self):
+        self.store.bus = CallerFiles({('#fixture@h', 'f'): PNG})
+        self.models(['text', 'image'])
+        ref = self.ref('#fixture@h', 'f', PNG)
+        for parts, named in (([{'type': 'text', 'text': 'x', 'bigfile': ref}], 'a bigfile is named only in an image_url, file or input_audio part of a message'),
+                             ([{'type': 'image_url', 'image_url': {'url': 'https://example.com/x.png', 'bigfile': ref}}], 'an image_url part carries its bytes or names a bigfile, not both'),
+                             ([{'type': 'image_url', 'image_url': {'bigfile': dict(ref, sha256=ref['sha256'].upper())}}], "bigfile sha256 is the file's lower-case SHA-256")):
+            self.assertEqual(self.ask_files(parts), 'error: ' + named)
+        soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=20)).isoformat().replace('+00:00', 'Z')
+        answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': ref}}], deadline=soon)
+        self.assertTrue(answer.startswith('error: deadline_too_short'), answer)
+        self.assertEqual(self.store.bus.gets, [])
+        self.assertEqual(self.posts(), [])
+
+    def test_an_answer_over_1_mib_drops_the_parsed_file_annotations(self):
+        scan = pdf_scan()
+        self.store.bus = CallerFiles({('#fixture@h', 's'): scan})
+        parsed = {'type': 'file', 'file': {'hash': 'h', 'content': [{'type': 'text', 'text': 'x' * (2 * 1024 * 1024)}]}}
+        cited = {'type': 'url_citation', 'url_citation': {'url': 'https://example.com'}}
+        self.server.payload = json.dumps({'choices': [{'message': {'content': 'It orders removal.', 'annotations': [parsed, cited]}}]}).encode()
+        answer = self.ask_files([{'type': 'file', 'file': {'bigfile': self.ref('#fixture@h', 's', scan)}}])
+        message = json.loads(answer)['choices'][0]['message']
+        self.assertEqual((message['content'], message['annotations']), ('It orders removal.', [cited]))
+        # No filename given: a neutral one, never the bigfile key.
+        self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['file']['filename'], 'file-1.pdf')
+
+    def test_a_file_past_the_1_mib_request_bound_reaches_the_provider_whole(self):
+        shot = PNG + bytes(range(256)) * 6400
+        self.store.bus = CallerFiles({('#fixture@h', 'shot'): shot})
+        self.models(['text', 'image'])
+        answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#fixture@h', 'shot', shot)}}])
+        self.assertNotIn('error', answer)
+        self.assertGreater(len(self.server.raw_requests[-1]), 2 * 1024 * 1024)
+        self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['image_url']['url'], 'data:image/png;base64,' + b64(shot))
+
+    def test_the_caps_take_one_file_of_25_mib_and_32_mib_together(self):
+        self.store.bus = CallerFiles({('#fixture@h', 'f'): PNG})
+        self.models(['text', 'image'])
+
+        def part(size):
+            return {'type': 'image_url', 'image_url': {'bigfile': {**self.ref('#fixture@h', 'f', PNG), 'size': size}}}
+        # Declared at the caps, they pass every check before the download, which then finds the smaller file.
+        for parts in ([part(FILE_MAX)], [part(16 * 1024 * 1024), part(16 * 1024 * 1024)]):
+            answer = self.ask_files(parts)
+            self.assertTrue(answer.startswith('error: bigfile_mismatch: #fixture@h/f'), answer)
+        self.assertEqual([size for _, _, size in self.store.bus.gets], [FILE_MAX, 16 * 1024 * 1024])
+        self.assertEqual(self.posts(), [])
+
+    def test_a_request_without_files_keeps_its_own_bigfile_fields(self):
+        tools = [{'type': 'function', 'function': {'name': 'keep', 'parameters': {'type': 'object', 'properties': {'bigfile': {'type': 'string'}}}}}]
+        answer = self.call(json.dumps({'messages': [{'role': 'user', 'content': 'Keep this.'}], 'tools': tools}))[0]
+        self.assertNotIn('error', answer)
+        self.assertEqual(self.posts()[0]['tools'], tools)
+        self.assertEqual(self.store.bus.gets, [])

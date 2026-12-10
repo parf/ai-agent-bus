@@ -36,7 +36,7 @@ else
 fi
 files=(
   package-tree.sh
-  shared/metadata.py shared/envfile.py shared/provider_http.py shared/mail.py shared/mail_oauth.py shared/change_sync.py shared/subscriptions.py shared/subscription_filters.py shared/event_rings.py shared/batch_job.py shared/batch_runner.py
+  shared/metadata.py shared/envfile.py shared/provider_http.py shared/bigfile_input.py shared/mail.py shared/mail_oauth.py shared/change_sync.py shared/subscriptions.py shared/subscription_filters.py shared/event_rings.py shared/batch_job.py shared/batch_runner.py
   standalone/tmux-sessions/config.json.dist standalone/tmux-sessions/agent.json standalone/tmux-sessions/agent.webp standalone/tmux-sessions/sessions.py standalone/tmux-sessions/install.py standalone/tmux-sessions/package.sh
   standalone/install.py
   standalone/systemd/agent.json standalone/systemd/agent.webp standalone/systemd/env.dist standalone/systemd/systemd.py standalone/systemd/install.py

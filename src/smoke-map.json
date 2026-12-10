@@ -296,6 +296,7 @@
         "src/agents/ai/",
         "src/agents/shared/metadata.py",
         "src/agents/shared/provider_http.py",
+        "src/agents/shared/bigfile_input.py",
         "src/agents/shared/batch_job.py",
         "src/agents/shared/batch_runner.py",
         "src/agents/shared/test_batch_job.py"

@@ -25,6 +25,7 @@ from agent_bus import Bus
 from agent_bus.errors import BusError, Refusal
 
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
+from bigfile_input import FILE_MAX, Files
 from batch import CONFIG_KEYS as BATCH_KEYS, Batches, batch_call
 
 MODEL_ID = r"[A-Za-z0-9._/~:@+-]{1,128}"
@@ -58,6 +59,13 @@ IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpeg", "image/webp": "webp", "
 IMAGE_READ = 48 * 1024 * 1024
 # Leave storage puts and the reply time inside the runner's stop deadline.
 IMAGE_REPLY_RESERVE = 15
+# Where a chat request carries a file's bytes, which field holds them there, the types that place takes, and its name.
+FILE_PARTS = {"image_url": ("url", ("png", "jpeg"), "an image_url part"), "file": ("file_data", ("pdf",), "a file part"),
+              "input_audio": ("data", ("wav",), "an input_audio part")}
+# The input kind the model's catalogue entry must list for a part; the provider parses a PDF for any model.
+MODALITY = {"image_url": "image", "input_audio": "audio"}
+# A request with files may be answered with the parsed files as annotations: read more, answer at most 1 MiB.
+FILE_ANSWER_READ = 16 * 1024 * 1024
 
 
 def refusal(status, message):
@@ -567,6 +575,86 @@ def trusted_base(config):
     return base
 
 
+def file_parts(request):
+    """Each (part body, part type) of a message's content that names a bigfile where its bytes would be."""
+    found = []
+    for message in request.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type") if isinstance(part.get("type"), str) else None
+            body = part.get(kind) if kind else None
+            # Only message parts are read: a tool schema's own field named bigfile goes to the provider unchanged.
+            if "bigfile" in part or (isinstance(body, dict) and "bigfile" in body and kind not in FILE_PARTS):
+                raise ProxyError("a bigfile is named only in an image_url, file or input_audio part of a message")
+            if kind in FILE_PARTS and isinstance(body, dict) and "bigfile" in body:
+                if FILE_PARTS[kind][0] in body:
+                    raise ProxyError(f"{FILE_PARTS[kind][2]} carries its bytes or names a bigfile, not both")
+                found.append((body, kind))
+    return found
+
+
+def model_takes(model, needs, envelope, base, key):
+    """Refuse, before any paid call, an input kind the model's catalogue entry does not list."""
+    if not model_path(model):
+        raise ProxyError(f"file_type: the input kinds of {model} cannot be looked up; name an author/slug model")
+    path = base.path.rstrip("/") + "/models/" + urllib.parse.quote(model, safe="/:@+~._-") + "/endpoints"
+    status, result = provider_call("model", envelope, base, "GET", path, None, key)
+    if isinstance(result, str):
+        raise ProxyError(f"file_type: the input kinds of {model} cannot be looked up ({status})")
+    listed = ((result.get("data") or {}).get("architecture") or {}).get("input_modalities") or []
+    missing = sorted(needs - set(listed))
+    if missing:
+        raise ProxyError(f"file_type: {model} does not take {' or '.join(missing)} input")
+
+
+def attach_files(request, envelope, base, key, store):
+    """Read each file the request names by bigfile reference and put its bytes in place, in the provider's own form.
+
+    Answers the bytes added, which the 1 MiB request cap does not count."""
+    parts = file_parts(request)
+    if not parts:
+        return 0
+    if store is None or not hasattr(store, "bus"):
+        raise ProxyError("files need the kept #ai process, which reads the caller's bigfiles")
+    # The daemon set from; nothing in the body names the caller.
+    files = Files(store.bus, envelope.get("from"))
+    for body, kind in parts:
+        files.add(body["bigfile"], FILE_MAX, FILE_PARTS[kind][1], FILE_PARTS[kind][2])
+    files.check(envelope)
+    needs = {MODALITY[kind] for _, kind in parts if kind in MODALITY}
+    if needs:
+        model_takes(request["model"], needs, envelope, base, key)
+    timer, _ = arm_deadline(envelope)
+    try:
+        read = files.read()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, timer)
+    added = 0
+    for number, ((body, kind), (file_kind, media, data)) in enumerate(zip(parts, read), 1):
+        del body["bigfile"]
+        text = base64.b64encode(data).decode("ascii")
+        if kind == "input_audio":
+            body["data"], body["format"] = text, file_kind
+        else:
+            if kind == "file":
+                body.setdefault("filename", f"file-{number}.pdf")
+            body[FILE_PARTS[kind][0]] = text = f"data:{media};base64,{text}"
+        added += len(text)
+    return added
+
+
+def without_file_annotations(result):
+    """The provider's answer without the parsed files it may repeat as annotations, so the answer fits 1 MiB."""
+    for choice in result.get("choices") or [] if isinstance(result, dict) else []:
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if isinstance(message, dict) and isinstance(message.get("annotations"), list):
+            message["annotations"] = [a for a in message["annotations"] if not (isinstance(a, dict) and a.get("type") == "file")]
+    return result
+
+
 def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
     if not key:
         return "error: OPENROUTER_API_KEY is not set", 78
@@ -624,22 +712,29 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
             model = request["model"]
             if not isinstance(model, str) or not model:
                 raise ProxyError("set Configuration model or provide a request model")
-            payload = json.dumps(request, ensure_ascii=False).encode()
+            payload = None
         if request.get("stream"):
             raise ProxyError("streaming is not supported")
         base = trusted_base(config)
+        attached = 0
+        if payload is None:
+            attached = attach_files(request, envelope, base, key, store)
+            payload = json.dumps(request, ensure_ascii=False).encode()
+            request = None
         sent = len(payload)
-        if sent > MAX_BYTES:
+        if sent - attached > MAX_BYTES:
             raise ProxyError("request exceeds 1048576 bytes")
         timer, remaining = arm_deadline(envelope)
         connection = connect(base, remaining)
         path = "/api/alpha/decisions" if deciding else base.path.rstrip("/") + "/chat/completions"
         response = post(connection, path, payload, key)
+        payload = None
         status = response.status
-        raw = response.read(MAX_BYTES + 1)
+        limit = FILE_ANSWER_READ if attached else MAX_BYTES
+        raw = response.read(limit + 1)
         received = len(raw)
-        if received > MAX_BYTES:
-            raise ProxyError("provider answer exceeds 1048576 bytes")
+        if received > limit:
+            raise ProxyError(f"provider answer exceeds {limit} bytes")
         try:
             result = scrub(json.loads(raw, **({"parse_constant": reject_constant} if deciding else {})), key)
         except (ValueError, UnicodeError):
@@ -652,6 +747,8 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
             return refusal(status, redact(message if isinstance(message, str) else json.dumps(message, ensure_ascii=False), key)), 0
         if is_json:
             output = json.dumps(result, ensure_ascii=False, allow_nan=not deciding)
+            if attached and len(output.encode()) > MAX_BYTES:
+                output = json.dumps(without_file_annotations(result), ensure_ascii=False)
         else:
             try:
                 output = result["choices"][0]["message"]["content"]

@@ -29,7 +29,7 @@ call and again with the decoded sizes, then puts each picture under a random
 vector size, at most 256 models, in `$AGENT_BUS_WORK/embed-dims.json`, and sizes
 its cap from the runner's answer envelope (`answerAs`), an upper bound on the
 client's reply request, which the daemon reads up to 1 MiB. Request and response
-bodies are bounded at 1 MiB, except an image answer ([image limits](../../../docs/agents/ai.md#images)).
+bodies are bounded at 1 MiB, except an image answer ([image limits](../../../docs/agents/ai.md#images)) and a request with files, whose bytes that bound does not count and whose answer is read up to 16 MiB ([files](../../../docs/agents/ai.md#files)).
 The image cap budgets parsing and decoding for both kept processes sharing the
 memory limit. Each provider request has an alarm 100 ms before the delivered
 deadline, capped at 60 seconds (90 for images); image requests leave a further 15 seconds for
@@ -58,4 +58,4 @@ step. The `agent_ai` smoke shard runs these checks in fast and normal. The
 credential mutant disables `redact`; its owning secrecy test must fail on an
 assertion. Removing the role gate fails the balance/key role tests; reading
 roles without the `original_to` check fails the daemon-set-roles test; removing
-the room check before the paid call fails the full-record test.
+the room check before the paid call fails the full-record test. For files by bigfile reference (`shared/bigfile_input.py`), skipping the own-or-managed check, passing a failed `/manages`, taking the caller from the body, or dropping the type, per-file, count, total, version, deadline, model-input or request-bound exemption fails its test in the `Files` class.

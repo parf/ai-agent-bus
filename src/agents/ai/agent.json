@@ -31,7 +31,7 @@
           "name": "prompt",
           "type": "json",
           "rest": true,
-          "help": "Prompt text, or an OpenAI chat-completions object in JSON; text returns assistant text, an object returns provider JSON"
+          "help": "Prompt text, or an OpenAI chat-completions object in JSON; text returns assistant text, an object returns provider JSON. In an object, an image_url (PNG, JPEG), file (PDF) or input_audio (WAV) part may name a bigfile on your own record or one you manage in place of its bytes: {\"bigfile\":{\"record\",\"name\",\"size\",\"sha256\"}}, up to 5 files, 25 MiB each and 32 MiB together"
         }
       ]
     },
