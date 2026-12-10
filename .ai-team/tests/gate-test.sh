@@ -36,6 +36,9 @@ case_repo() { # label, then path=content pairs; SELECTOR replaces the selector; 
   cat >"$R/src/smoke.sh" <<'STUB'
 #!/usr/bin/env bash
 printf 'smoke %s\n' "$*" >>"$CALLS"
+# J231: FAIL_FIRST fails the first run only; MOVE_MAIN commits to main during every run.
+if [[ -n ${FAIL_FIRST:-} && ! -e $FAIL_FIRST ]]; then : >"$FAIL_FIRST"; exit 1; fi
+if [[ -n ${MOVE_MAIN:-} ]]; then git -C "$MOVE_MAIN" commit -q --allow-empty -m moved; fi
 case $1 in
   --normal|--fast) exit 0 ;;
   *) exit 3 ;;
@@ -210,6 +213,62 @@ for c in "aerr|print('  agent pack only: checks that own no changed path are ski
   [[ $receipt == "gate landed:"*", no bump, $smoke_route "* ]] || bad "${c%%|*}: $receipt"
   grep -q '^go test' "$CALLS" || bad "${c%%|*}: the Go warm-up was skipped without the selector's answer"
 done
+
+# J231: the gate's other refusals and receipts. Each leaves main alone.
+held() { # label: refused before the lock and the run
+  [[ -s $CALLS ]] && bad "$1: the gate ran something: $(tr '\n' ' ' <"$CALLS")"
+  [[ $(git -C "$R" log -1 --format=%s main) == base ]] || bad "$1: main moved"
+}
+case_repo empty-body src/x.go='package y'
+BODY=' ' gate
+[[ $receipt == "gate refused: empty body; send '<branch> [<sha>] [T-n] [stable -- line]'" ]] || bad "empty-body: $receipt"
+held empty-body
+case_repo no-branch src/x.go='package y'
+BODY='nosuch T-1' gate
+[[ $receipt == "gate refused: T-1 nosuch — no local branch 'nosuch'" ]] || bad "no-branch: $receipt"
+held no-branch
+case_repo conflict src/x.go='package y'
+echo 'package z' >"$R/src/x.go"; git -C "$R" commit -qam 'main edits x'
+gate
+[[ $receipt == "gate red: T-1 b — rebase on main conflicts: src/x.go  — rebase and resend (log "* ]] || bad "conflict: $receipt"
+[[ -s $CALLS ]] && bad "conflict: the gate ran something: $(tr '\n' ' ' <"$CALLS")"
+[[ $(git -C "$R" log -1 --format=%s main) == 'main edits x' ]] || bad "conflict: main moved"
+case_repo nothing src/x.go='package y'
+git -C "$R" merge -q --ff-only b
+gate
+[[ $receipt == "gate refused: T-1 b — nothing to land: b is already in main" ]] || bad "nothing: $receipt"
+[[ -s $CALLS ]] && bad "nothing: the gate ran something: $(tr '\n' ' ' <"$CALLS")"
+case_repo moving src/x.go='package y'
+MOVE_MAIN=$R gate
+[[ $receipt == "gate red: T-1 b — main kept moving during two cycles — resend (log "* ]] || bad "moving: $receipt"
+[[ $(grep -cx 'smoke --normal' "$CALLS") == 2 ]] || bad "moving: not two cycles: $(tr '\n' ' ' <"$CALLS")"
+[[ $(grep -c '^lock ' "$CALLS") == $(grep -c '^release ' "$CALLS") ]] || bad "moving: a lock was kept"
+[[ $(git -C "$R" log --format=%s main) == *change* ]] && bad "moving: the branch landed"
+
+# J231: a stable landing is refused before the lock and the run unless the branch is
+# one commit raising VERSION to a higher X.Y.0 with its changelog heading.
+stable_case() { # label, want, then path=content pairs
+  local label=$1 want=$2; shift 2
+  case_repo "$label" "$@"
+  if [[ -n ${SECOND:-} ]]; then
+    git -C "$R" checkout -q b; echo two >"$R/src/two.go"; git -C "$R" add src/two.go
+    git -C "$R" commit -qm two; git -C "$R" checkout -q main
+  fi
+  BODY='b T-1 stable -- reviewed tree and evidence' gate
+  [[ $receipt == "gate refused: T-1 b — stable: $want" ]] || bad "$label: $receipt"
+  held "$label"
+}
+stable_case stable-patch "the branch's VERSION is '1.1.1', not X.Y.0" src/internal/version/VERSION=1.1.1 'CHANGELOG.1.1.md=## 1.1.1 — x'
+stable_case stable-lower "the branch's VERSION 1.0.0 is not a higher X.Y.0 than main's 1.0.40" src/internal/version/VERSION=1.0.0 'CHANGELOG.1.0.md=## 1.0.0 — x'
+stable_case stable-major "the branch's VERSION 0.9.0 is not a higher X.Y.0 than main's 1.0.40" src/internal/version/VERSION=0.9.0 'CHANGELOG.0.9.md=## 0.9.0 — x'
+SECOND=1 stable_case stable-two "the branch must be exactly one commit above main" src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
+stable_case stable-heading "CHANGELOG.1.1.md has no '## 1.1.0' heading in the branch" src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.01 — x'
+case_repo stable-rerun src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
+FAIL_FIRST=$d/stable-rerun.failed BODY='b T-1 stable -- reviewed tree and evidence' gate
+[[ $receipt == "gate red: T-1 b — stable: green only on the rerun; a release needs a first-run green (log "* ]] || bad "stable-rerun: $receipt"
+[[ $(grep -cx 'smoke --normal' "$CALLS") == 2 ]] || bad "stable-rerun: not run twice: $(tr '\n' ' ' <"$CALLS")"
+grep -q '^release ' "$CALLS" || bad "stable-rerun: the lock was kept"
+[[ $(git -C "$R" log -1 --format=%s main) == base ]] || bad "stable-rerun: main moved"
 
 echo "gate cases complete"
 exit "$fail"
