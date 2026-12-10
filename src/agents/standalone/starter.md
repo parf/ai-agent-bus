@@ -12,10 +12,10 @@ Start a host-access package with the [create-agent prompt](../../../docs/agents/
 ```sh
 sudo --preserve-env=AGENT_BUS_ADDR,AGENT_BUS_TOKEN,AGENT_BUS_TLS_FINGERPRINT \
   ./src/agents/standalone/install.py install \
-  --name '#agent@host' --script /absolute/agent.py \
+  --name '#agent' --script /absolute/agent.py \
   --allow '@owner'
 sudo --preserve-env=AGENT_BUS_ADDR,AGENT_BUS_TOKEN,AGENT_BUS_TLS_FINGERPRINT \
-  ./src/agents/standalone/install.py remove --name '#agent@host'
+  ./src/agents/standalone/install.py remove --name '#agent'
 ```
 
 The script must be executable. Its absolute installation path retains a release
@@ -28,10 +28,17 @@ simple lowercase labels; the starter passes it to registration and `run` as `--t
 restricted default. It is sent only at installation, so a unit restart preserves
 subsequent ACL grants. `--bus-binary` chooses the installed CLI, including its `token` verb for credential issuance during installation. The systemd unit
 is derived from the agent name without its host, with punctuation replaced
-by hyphens: `#server-info@node.example` becomes `agent-bus-server-info.service`, and
-`#systemd/web@h` becomes `agent-bus-systemd-web.service`. It is printed on
+by hyphens: `#server-info` becomes `agent-bus-server-info.service`, and
+`#systemd/web` becomes `agent-bus-systemd-web.service`. It is printed on
 success. A collision with another name or an existing foreign unit is refused
 by unit name, including on removal; nothing is overwritten or renamed around it.
+
+`--name` is the agent's bare name. Its spelling in the bus's own realm,
+`#agent@<realm>`, is the same installation and the same record, paired as the
+daemon pairs them; a name in another realm is another installation. When a
+spelling differs by the realm alone, the starter reads the realm once from
+`agent-bus status`, and a status that fails or names no realm refuses the run
+before anything changes. Each run writes the spelling it was given.
 The service uses its own systemd state directory;
 it has no private network, sandbox or additional privilege restrictions.
 

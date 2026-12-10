@@ -71,9 +71,35 @@ def default_user(key, useradd):
     return name
 
 
+MARK = "# agent-bus standalone: "
+
+
+def bus_realm(bus, env):
+    """The bus's own realm, from its status. A status that fails or names no realm refuses the run: the
+    starter never guesses which spelling is the bus's own."""
+    try:
+        realm = json.loads(command([bus, "status"], env).stdout).get("realm")
+    except (ValueError, AttributeError):
+        realm = None
+    if not isinstance(realm, str) or not re.fullmatch(r"[a-z0-9.-]*", realm):
+        raise ValueError("agent-bus status names no realm; nothing was changed")
+    return realm
+
+
+def same_record(a, b, own_realm):
+    """Whether two spellings name one record, as the daemon pairs them: a name in the bus's own realm is its
+    bare name. Two realms that differ never pair, so the realm is asked for only when one side is bare."""
+    if a == b:
+        return True
+    (base_a, _, host_a), (base_b, _, host_b) = a.partition("@"), b.partition("@")
+    if base_a != base_b or (host_a and host_b):
+        return False
+    return (host_a or host_b) == own_realm()
+
+
 def install(args):
-    if not re.fullmatch(r"#[a-z0-9][a-z0-9/._-]*@[a-z0-9.-]+", args.name) or len(args.name) > 64:
-        raise ValueError("name must be a canonical #agent@host name, at most 64 characters")
+    if not re.fullmatch(r"#[a-z0-9][a-z0-9/._-]*(@[a-z0-9.-]+)?", args.name) or len(args.name) > 64:
+        raise ValueError("name must be an #agent name, bare or in the bus's realm, at most 64 characters")
     key = "agent-bus-" + re.sub(r"[^a-z0-9-]+", "-", args.name[1:].split("@", 1)[0])
     unit = key + ".service"
     if not re.fullmatch(r"/[A-Za-z0-9_./-]+", args.config_dir):
@@ -86,12 +112,20 @@ def install(args):
     units.mkdir(parents=True, exist_ok=True)
     config.mkdir(parents=True, exist_ok=True, mode=0o700)
     unit_file, token_file = units / unit, config / (key + ".env")
+    realm = []
+
+    def own_realm():
+        # Read once, and only when a spelling differs by the realm alone.
+        if not realm:
+            realm.append(bus_realm(bus, environment(connection_values())))
+        return realm[0]
     with (config / (key + ".lock")).open("a") as lock:
         os.chmod(lock.name, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        marker = "# agent-bus standalone: " + args.name + "\n"
+        marker = MARK + args.name + "\n"
         for path in (unit_file, token_file):
-            if path.is_symlink() or (path.exists() and not path.read_text().startswith(marker)):
+            first = path.read_text().partition("\n")[0] if path.exists() and not path.is_symlink() else ""
+            if path.is_symlink() or (path.exists() and not (first.startswith(MARK) and same_record(first[len(MARK):], args.name, own_realm))):
                 raise ValueError(f"{unit} already belongs to another installation")
         fragment = command([ctl, "show", "--property=FragmentPath", "--value", unit], optional=True).stdout.strip()
         if fragment and Path(fragment) != unit_file:
@@ -103,11 +137,13 @@ def install(args):
             # by a credential retained from installation.
             values = connection_values()
             env = environment(values)
+            # Matched before anything changes, so a refused realm read leaves the installation as it was.
+            records = json.loads(command([bus, "ls", "--all"], env).stdout)
+            listed = next((r["name"] for r in records if same_record(r["name"], args.name, own_realm)), None)
             if unit_file.exists():
                 command([ctl, "disable", "--now", unit])
-            records = json.loads(command([bus, "ls", "--all"], env).stdout)
-            if any(r["name"] == args.name for r in records):
-                command([bus, "unregister", args.name], env)
+            if listed:
+                command([bus, "unregister", listed], env)
             # Keep the token and unit if removal was refused, so it is retryable.
             unit_file.unlink(missing_ok=True)
             token_file.unlink(missing_ok=True)
@@ -137,7 +173,7 @@ def install(args):
         values = connection_values()
         env = environment(values)
         records = json.loads(command([bus, "ls", "--all"], env).stdout)
-        existing = next((r for r in records if r["name"] == args.name), None)
+        existing = next((r for r in records if same_record(r["name"], args.name, own_realm)), None)
         if existing and not token_file.exists():
             raise ValueError("name already exists outside this installation; choose a free name")
         if existing and existing["kind"] != "agent":

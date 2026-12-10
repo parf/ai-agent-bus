@@ -52,13 +52,84 @@ class StarterPolicy(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.calls = []
         self.fragment = ''
+        self.listing = '[]'
+        self.status = '{"realm":"parf.us","you":"parf"}'
+        self.status_fails = False
         def command(argv, env=None, optional=False):
             self.calls.append(argv)
-            out = '[]' if argv[1] == 'ls' else self.fragment if argv[1] == 'show' else 'agent-credential' if argv[1] == 'token' else ''
+            if argv[1] == 'status' and self.status_fails:
+                raise RuntimeError('agent-bus status failed (exit 1)')
+            out = self.listing if argv[1] == 'ls' else self.status if argv[1] == 'status' else self.fragment if argv[1] == 'show' else 'agent-credential' if argv[1] == 'token' else ''
             return subprocess.CompletedProcess(argv, 3 if argv[1] == 'is-active' else 0, out, '')
         self.command = patch.object(starter, 'command', side_effect=command)
         self.command.start()
         self.addCleanup(self.command.stop)
+
+    # SN1: the bus lists a local record bare. A name in the bus's own realm is that record, as the daemon pairs
+    # them; the realm comes from agent-bus status, and a status that cannot say refuses before anything changes.
+    def files(self):
+        return {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+
+    def test_remove_unregisters_the_bare_listed_record_of_a_realm_spelled_install(self):
+        starter.install(self.args)
+        self.listing = '[{"name":"#server-info","kind":"agent"}]'
+        self.args.action = 'remove'
+        starter.install(self.args)
+        self.assertEqual([a[1:] for a in self.calls if a[1] == 'unregister'], [['unregister', '#server-info']])
+        self.assertFalse((self.root / 'units/agent-bus-server-info.service').exists())
+
+    def test_an_install_without_its_token_file_meets_the_bare_listed_record(self):
+        self.listing = '[{"name":"#server-info","kind":"agent"}]'
+        with self.assertRaisesRegex(ValueError, 'already exists outside this installation'):
+            starter.install(self.args)
+        self.assertFalse(any(a[1] in ('register', 'token') for a in self.calls))
+
+    def installs(self):
+        try:
+            return starter.install(self.args)
+        except ValueError as refused:
+            self.fail(f'{self.args.name} was refused: {refused}')
+
+    def test_a_bare_name_installs_and_continues_a_realm_spelled_install(self):
+        starter.install(self.args)
+        self.listing = '[{"name":"#server-info","kind":"agent"}]'
+        self.args.name = '#server-info'
+        unit = self.installs()
+        text = (self.root / 'units' / unit).read_text()
+        self.assertTrue(text.startswith('# agent-bus standalone: #server-info\n'))
+        self.assertIn('"run" "#server-info"', text)
+        self.assertTrue((self.root / 'config/agent-bus-server-info.env').read_text().startswith('# agent-bus standalone: #server-info\n'))
+        self.args.name = '#systemd'
+        self.assertEqual(self.installs(), 'agent-bus-systemd.service')
+        self.assertEqual(next(a for a in reversed(self.calls) if a[1] == 'register')[2], '#systemd')
+
+    def test_a_name_in_another_realm_is_another_installation(self):
+        self.args.name = '#server-info@other.example'
+        starter.install(self.args)
+        before = self.files()
+        self.args.name = '#server-info'
+        for action in ('install', 'remove'):
+            with self.subTest(action=action):
+                self.args.action = action
+                with self.assertRaisesRegex(ValueError, 'agent-bus-server-info.service already belongs to another installation'):
+                    starter.install(self.args)
+                self.assertEqual(self.files(), before)
+
+    def test_a_status_that_cannot_name_the_realm_refuses_and_changes_nothing(self):
+        starter.install(self.args)
+        self.listing = '[{"name":"#server-info","kind":"agent"}]'
+        before = self.files()
+        # The marker needs the realm for a bare name; removal under the same spelling needs it for the listing.
+        for name, action in (('#server-info', 'install'), ('#server-info', 'remove'), ('#server-info@parf.us', 'remove')):
+            for failure in ('fails', 'no realm'):
+                with self.subTest(name=name, action=action, failure=failure):
+                    self.status_fails, self.status = failure == 'fails', '{"up":"1s"}'
+                    self.args.name, self.args.action = name, action
+                    done = len(self.calls)
+                    with self.assertRaisesRegex((RuntimeError, ValueError), 'status'):
+                        starter.install(self.args)
+                    self.assertEqual(self.files(), before)
+                    self.assertFalse([a for a in self.calls[done:] if a[1] in ('disable', 'unregister', 'register', 'token')])
 
     def test_stable_current_path_is_kept(self):
         current = self.root / 'current'
