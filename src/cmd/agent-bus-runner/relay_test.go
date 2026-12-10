@@ -128,3 +128,20 @@ func TestASandboxedAgentReachesARemoteBusOnlyThroughTheRelay(t *testing.T) {
 		}
 	}
 }
+
+func TestARunnerRepairsAnOpenRelayDirectory(t *testing.T) {
+	host := filepath.Join(shortSocketDir(t), "runner")
+	if err := os.MkdirAll(filepath.Join(host, "relay"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(filepath.Join(host, "relay"), 0o755)
+	r := &runner{name: "#runner@edge1", addr: "https://bus.example.com", host: host, say: io.Discard}
+	stop, err := r.startRelay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if dir, err := os.Stat(filepath.Join(host, "relay")); err != nil || dir.Mode().Perm() != 0o700 {
+		t.Fatalf("relay directory %v, %v", dir, err)
+	}
+}
