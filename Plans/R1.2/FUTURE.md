@@ -21,3 +21,9 @@
 ## FileScan tracked-file listing
 
 - Requested by memex, 2026-12-09: a subscriber with confirms cannot catch up on deletes it never received (a watch-only gap, a `reset`, or a subscription added later). Proposal: a read-only, paged `files [path:<prefix>]` call returning the tracked files (path, sha256, size, mtime) to an allowed subscriber. Its cheaper variant, `tracked_digest` in `status`, is done ([T-122](DONE.md#filescan-drift-check)); the listing stays here. Context: the mass-delete guard paused `#filescan/memex` (56 of 194) and memex could not see it.
+
+## Edge runners
+
+- Ask AI on an edge runner: its launcher expects the bus at `<dir>/bus.sock`, not the relay's socket (M.6b).
+- Named and user-account runners aimed at a remote bus: only the host runner opens the relay today (M.6b).
+- An agent run under another account, with the [root runner](root-runner.md#what-the-starter-is-today): the relay's socket is the runner account's, 0600, so such an agent needs its own socket or an explicit refusal at start (M.6b, RT19).

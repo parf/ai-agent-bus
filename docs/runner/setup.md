@@ -55,6 +55,35 @@ aborts the plan, including uninstall, before local recovery files are removed.
 - Setup manages `runner.env`, which contains the runner's `AGENT_BUS_TOKEN`; do not edit it by hand.
 - A node with no runner still serves every face.
 
+## A runner on another machine
+
+- 🖥️ Run agents on a box with no bus of its own, such as a GPU server or a machine beside a device, while they serve your main bus.
+- 🔒 The box holds only its runner's token. Sandboxed agents keep their network off and reach the bus through the runner.
+- 👤 Anyone who may register an agent may run one for their own machine; the runner serves only its owner's agents.
+
+On the bus node, register the box's runner and pipe its token straight into setup on the box:
+
+```sh
+agent-bus-setup --runner edge --host gpu1 | ssh gpu1 sudo /usr/local/bin/agent-bus-setup --runner install --bus https://bus.example.com:6767 --fingerprint sha256:<hex>
+```
+
+The token travels only through standard input, so `sudo` on the box must not prompt. Get the fingerprint as for any [client over HTTPS](../02-access-remote.md#over-https).
+
+| Edge runner | What it is |
+|---|---|
+| `#runner@gpu1` | its Agent, registered as any agent is: by you, or by the Owner for a person with `sudo … --for <person>`; `--host` is the box's host name or its first label |
+| `agent-bus-runner.service` on the box | the host runner's unit, aimed at the bus: the address and pin in the unit, waiting for the network rather than a local daemon |
+| `/var/lib/agent-bus/runner/` on the box | the runner's token in `runner.env`, its agents' tokens and work directories |
+| `/var/lib/agent-bus/runner/relay/bus.sock` | the runner's relay, 0600: bound into each agent's sandbox, it carries the agent's own calls, with the agent's own token, to the bus and nowhere else |
+
+- 🔐 **`--bus`** is an `https://` address. Plain `http://` is accepted only for a loopback address, such as an SSH tunnel, because the token would otherwise cross the network in the clear.
+- 📌 **`--fingerprint`** pins the bus's certificate, so a self-signed bus works; without it, `AGENT_BUS_TLS_FINGERPRINT`, else the system's trust store.
+- 🖨️ **The token prints once.** Setup refuses to write it to a terminal unless you add `--print-token`. Running it again reuses your runner and issues no new token; to replace one, pipe `agent-bus token --rotate '#runner@gpu1'` into the box's setup the same way. A retired runner must be reactivated first.
+- 🏷️ **First come, first served.** A box's `#runner@<host>` belongs to whoever registers it first. If someone else holds yours, the Owner removes theirs with `agent-bus unregister`, then you register it.
+- 🧱 **A box holds no bus state.** Setup on the box refuses one that runs a bus or a host runner of its own, and checks the token is `#runner@` this box's name.
+
+The box takes the same verbs as the host runner, each with `--bus`. `uninstall` leaves `#runner@gpu1` on the bus; remove it there with `agent-bus unregister '#runner@gpu1'`.
+
 ## A person's user-account runner
 
 Use a second runner for agents that need the person's tmux sessions, CLI logins or home. It runs as `#runner/<person>-user@<realm>` under that person's systemd user manager on Linux or [desktop launchd domain](#macos-desktop-runner) on macOS.
