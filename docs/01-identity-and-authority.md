@@ -44,7 +44,10 @@ Use a name to address someone or something on the bus:
 
 An optional ending such as `@team` distinguishes names: `#worker@team`. It names a namespace, not necessarily the computer running the agent. `alice` and `alice@team` are different names; the bus never adds an ending for you.
 
-An Agent's or a Service's name in the node's own realm is the exception: with the [bus setup](agents/bus.md#configuration) realm `team`, `#worker` and `#worker@team` find one record, whichever spelling registered it, so a send, a read, a secret, a lock or an allow entry reaches it either way.
+An Agent's or a Service's name in the node's own realm is the exception: with the [bus setup](agents/bus.md#configuration) realm `team`, `#worker` and `#worker@team` find one record, whichever spelling registered it. Either spelling reaches it in:
+
+- a send, a read, a secret, a lock or an allow entry;
+- a schedule: its holder, its target and its firing.
 
 | Case | Rule |
 |---|---|

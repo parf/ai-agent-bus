@@ -341,3 +341,38 @@ func TestMaintainersAndMembersFailClosedOnTheOtherSpelling(t *testing.T) {
 		t.Fatalf("the other spelling of a member was granted: %v", err)
 	}
 }
+
+func TestAScheduleIsHeldTargetedAndFiredUnderEitherSpelling(t *testing.T) {
+	b, _, _ := schedFixture(t) // realm node.example, with a schedule store
+	for _, name := range []string{"#tg", "#rt@node.example"} {
+		if _, err := b.Register(protocol.Record{Kind: protocol.KindAgent, Name: name, Owner: "alice@h", Allow: []string{"alice@h"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each holder and each target is named by the spelling its record was not registered under.
+	for _, c := range []struct{ holder, listed, target, held string }{
+		{"#tg@node.example", "#tg", "#rt", "#rt@node.example"},
+		{"#rt", "#rt@node.example", "#tg@node.example", "#tg"},
+	} {
+		v, _, err := b.ScheduleAdd("alice@h", c.holder, ScheduleRequest{In: "90s", Target: c.target, Body: c.target})
+		if err != nil {
+			t.Fatalf("schedule on %s to %s: %v", c.holder, c.target, err)
+		}
+		if v.Target != c.held {
+			t.Fatalf("target %s was stored as %q, want %s", c.target, v.Target, c.held)
+		}
+		list, err := b.ScheduleList("alice@h", c.listed)
+		if err != nil || len(list) != 1 || list[0].ID != v.ID {
+			t.Fatalf("schedule held on %s is not listed under %s: %+v %v", c.holder, c.listed, list, err)
+		}
+		if o, err := b.ScheduleRun("alice@h", v.ID); err != nil || o.Outcome != "sent" {
+			t.Fatalf("firing to %s: %+v %v", c.target, o, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		got, err := b.ConsumeAs(ctx, "alice@h", c.held, "", "", false, false)
+		cancel()
+		if err != nil || got.To != c.held || got.Body != c.target || got.Schedule == nil || got.Schedule.By != "alice@h" {
+			t.Fatalf("the firing to %s was not delivered to %s: %+v %v", c.target, c.held, got, err)
+		}
+	}
+}
