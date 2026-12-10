@@ -8,7 +8,7 @@ Written by the account-2 #ab-ceo session when the owner moved #ab-ceo to Claude 
 
 | Rule | Detail |
 |---|---|
-| Owner questions and reports | Direct TG bot chat: `agent-bus call '#telegram/parf@parf.us' 'post <text>'` (no chat id), run as owner (`env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN`). A post must not start with `#name` (parsed as an alias). "ask here" → AskUserQuestion. "post to TG"/GW = Groundworks `-1003953900464`. |
+| Owner questions and reports | Direct TG bot chat: `agent-bus call '#telegram/parf' 'post <text>'` (no chat id), run as owner (`env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN`). A post must not start with `#name` (parsed as an alias). "ask here" → AskUserQuestion. "post to TG"/GW = Groundworks `-1003953900464`. |
 | Send as self | Team messages that need a reply go via MCP ab_send/ab_call as #ab-ceo, never the parf CLI (replies land in parf's unread inbox). |
 | Light tests only | Landings: `src/smoke.sh --fast` touched-only + focused tests/mutants; `--normal`/`--slow` only for a release (`AB_RELEASE=1`). GATE runs `--fast`. |
 | Batch rebuilds | No rebuild per deploy-ready; one batch with the restart window, unless the owner is waiting to use it. |
@@ -19,7 +19,7 @@ Written by the account-2 #ab-ceo session when the owner moved #ab-ceo to Claude 
 
 ## Team state at handoff
 
-- Claude account 3 stopped by the owner, 12-05 03:50 ("да, кроме CEO"): LEAD1, W1A, LEAD2, W2A down, sessions saved. Resume only on the owner's word: `agent-bus call '#tmux-sessions/ab-dvp@parf.us' 'restart LEAD1 W1A LEAD2 W2A'`. #ab-dir routes straight to workers meanwhile.
+- Claude account 3 stopped by the owner, 12-05 03:50 ("да, кроме CEO"): LEAD1, W1A, LEAD2, W2A down, sessions saved. Resume only on the owner's word: `agent-bus call '#tmux-sessions/ab-dvp' 'restart LEAD1 W1A LEAD2 W2A'`. #ab-dir routes straight to workers meanwhile.
 - Up: DIR, W1B, W2B (account 4), W1C, W2C (Codex), QA1, QA2 (OpenCode), GATE.
 - Account 2 had only me; the owner may want it fully idle after this switch.
 
