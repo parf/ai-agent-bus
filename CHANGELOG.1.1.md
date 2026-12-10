@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.15 — 2026-12-10
+
+Release 1.1.15: gate and post-deploy checks tightened (named-sha landing, conflict markers on docs, Owner-only readers check).
+
 ## 1.1.14 — 2026-12-10
 
 Folder refusals in Ask AI and setup name the mode and the chmod cure; check-deploy fails on an enabled agent with no reader; the standalone starter writes one name spelling.
