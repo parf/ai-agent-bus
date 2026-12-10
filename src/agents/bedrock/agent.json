@@ -4,8 +4,9 @@
   "version": "1.0.2",
   "released": "2026-12-09",
   "command": "./bedrock.py",
+  "serves": "itself",
   "form": "json",
-  "processes": "0..3",
+  "processes": 2,
   "deadline": "90s",
   "needs": {
     "network": [

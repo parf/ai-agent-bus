@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""One Amazon Bedrock call per runner message, signed with the record's AWS credentials, which never reach callers.
+"""One Amazon Bedrock call per message, signed with the record's AWS credentials, which never reach callers.
 
 `ask` sends a prompt (or a Converse request) to the Converse API and answers the assistant text with its token
-usage; `models` lists the region's text models. Credentials come from the record's Secret
-through the runner's environment; every answer, error and log line is scrubbed of them.
+usage; `models` lists the region's text models. Kept processes read #bedrock's inbox through the bundled client,
+and each reads the credentials from the record's own Secret at start. Every answer, error and log line is
+scrubbed of them: the runner never reads that Secret, so it cannot mask it.
 """
 import http.client
 import json
@@ -16,9 +17,14 @@ import time
 import urllib.parse
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / 'support/agents/shared' if (HERE / 'support').exists() else HERE.parent / 'shared'))
+SUPPORT = HERE / 'support' if (HERE / 'support').exists() else HERE.parents[1]
+sys.path.insert(0, str(SUPPORT / 'clients/python'))
+sys.path.insert(0, str(SUPPORT / 'agents/shared'))
 sys.path.insert(0, str(HERE))
 from metadata import dispatch
+from agent_bus import Bus
+from agent_bus.errors import BusError, Refusal
+from envfile import parse as parse_env
 from provider_http import MAX_BYTES, ProxyError, provider_error, arm_deadline
 import sigv4
 
@@ -231,11 +237,6 @@ def models_answer(rows, options, default):
 
 def answer(envelope, config, credentials):
     """(output, exit code) for one message. Never logs a prompt, an answer, a URL, provider text or a credential."""
-    missing = credentials.missing()
-    if missing:
-        if len(missing) == 1:
-            return f"error: {missing[0]} is not set; put it in the record's Secret", 78
-        return "error: " + ' and '.join(missing) + " are not set; put them in the record's Secret", 78
     status, model, sent, received = 'invalid', '', 0, 0
     try:
         body = envelope['body']
@@ -299,23 +300,86 @@ def answer(envelope, config, credentials):
                           'request_bytes': sent, 'answer_bytes': received, 'status': status}), file=sys.stderr)
 
 
+def own_credentials(bus):
+    """(credentials, '') from the record's own Secret, read as itself and parsed as the runner parses an env file,
+    a repeated name's last entry winning; or (None, why) when it holds none to sign with. Never a host env file."""
+    try:
+        raw = bus.secret.reveal()
+    except Refusal as error:
+        if error.status != 404:
+            return None, f'its Secret cannot be read ({error.status})'
+        raw = b''
+    try:
+        entries = parse_env(raw.decode('utf-8'))
+    except (ValueError, UnicodeError):
+        # A fixed line: the parser's own text could quote the Secret.
+        return None, "the record's Secret is not an env file"
+    credentials = Credentials({entry['Key']: entry['Value'] for entry in entries})
+    missing = credentials.missing()
+    if len(missing) == 1:
+        return None, f"{missing[0]} is not set; put it in the record's Secret"
+    if missing:
+        return None, ' and '.join(missing) + " are not set; put them in the record's Secret"
+    return credentials, ''
+
+
+def handle(message, config, credentials):
+    """One message's answer text: a help ask, or the provider's answer."""
+    asked = dispatch(HERE, message.ask)
+    if asked is not None:
+        return asked
+    return answer(dict(message.envelope), config, credentials)[0]
+
+
+def serve(bus, config, credentials):
+    """Read #bedrock's inbox in the main thread, so SIGALRM deadlines keep working, until SIGTERM or SIGHUP."""
+    stopping = []
+    # SIGHUP means the Configuration changed: finish, exit, and the runner starts a process with the new one.
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda *_: stopping.append(True))
+    while not stopping:
+        message = bus.consume(wait=5, share=True)
+        if message is None or message.receipt or message.re:
+            continue
+        try:
+            reply = handle(message, config, credentials).rstrip('\n')
+        except Exception:
+            # A MemoryError or a malformed envelope must not kill the kept reader. Never log the exception:
+            # it may hold the payload or a key, and nothing masks this agent's stderr.
+            print('bedrock: message handling failed', file=sys.stderr)
+            reply = 'error: message handling failed'
+        try:
+            if reply:
+                message.reply(reply)
+            else:
+                message.done()
+        except BusError:
+            print('bedrock: answer delivery failed', file=sys.stderr)
+    return 0
+
+
 def main():
     result = dispatch(HERE, os.environ.get('AGENT_BUS_ASK'))
     if result is not None:
         print(result)
         return 0
-    credentials = Credentials(os.environ)
     try:
-        raw = sys.stdin.buffer.read(8 * MAX_BYTES + 1)
-        if len(raw) > 8 * MAX_BYTES:
-            raise ValueError()
-        output, code = answer(json.loads(raw), json.loads(os.environ.get('AGENT_BUS_CONFIG', '{}')), credentials)
-    except (ValueError, TypeError):
-        output, code = 'error: invalid message or Configuration', 0
-    if code == 78:
-        print(output.removeprefix('error: '), file=sys.stderr)
-    print(output)
-    return code
+        config = json.loads(os.environ.get('AGENT_BUS_CONFIG', '{}'))
+    except ValueError:
+        print('bedrock: Configuration is not JSON', file=sys.stderr)
+        return 78
+    try:
+        with Bus(timeout=5) as bus:
+            credentials, why = own_credentials(bus)
+            if why:
+                # The runner checks no keys for an agent that serves itself, so the process says what is missing,
+                # and it waits, unconfigured, for a reload.
+                print('bedrock: ' + why, file=sys.stderr)
+                return 78
+            return serve(bus, config, credentials)
+    except BusError:
+        print('bedrock: bus unavailable', file=sys.stderr)
+        return 1
 
 
 if __name__ == '__main__':

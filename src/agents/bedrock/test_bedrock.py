@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -21,6 +22,8 @@ spec = importlib.util.spec_from_file_location('bedrock', HERE / 'bedrock.py')
 proxy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proxy)
 import sigv4
+from agent_bus.errors import Refusal
+from agent_bus.message import Message, Secret
 
 # Canaries: any of them in an answer or a log line is a leak.
 ACCESS = 'AKIAFIXTURECANARY0001'
@@ -82,6 +85,42 @@ class Provider(http.server.BaseHTTPRequestHandler):
             'metrics': {'latencyMs': 10}, 'echo': sent})
 
 
+class OwnBus:
+    """#bedrock's own side of the bus, as the client answers it: its Secret, its inbox, and what it sent back."""
+    name = '#bedrock@t'
+
+    def __init__(self, secret=None, queue=()):
+        self.stored, self.queue, self.sent = secret, list(queue), []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    @property
+    def secret(self):
+        if isinstance(self.stored, Exception):
+            raise self.stored
+        if self.stored is None:
+            raise Refusal(404, 'no secret')
+        return Secret(self.stored)
+
+    def consume(self, *, wait, share):
+        assert share
+        if not self.queue:
+            # The inbox is drained: stop as the runner stops a kept process.
+            os.kill(os.getpid(), signal.SIGTERM)
+            return None
+        return Message.received(self.queue.pop(0), self)
+
+    def reply(self, message, body):
+        self.sent.append((message.id, body))
+
+    def done(self, message):
+        self.sent.append((message.id, None))
+
+
 class Bedrock(unittest.TestCase):
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
@@ -111,6 +150,16 @@ class Bedrock(unittest.TestCase):
                                         proxy.Credentials(env))
         self.assertNoLeak(output)
         return output, code
+
+    def kept(self, bus, env=None):
+        """main() as the runner starts a kept process, with only env in its environment: (exit code, stderr)."""
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        with patch.object(proxy, 'Bus', lambda timeout: bus), patch.dict(os.environ, env or {}, clear=True), \
+                contextlib.redirect_stderr(self.log):
+            code = proxy.main()
+        self.assertNoLeak('')
+        return code, self.log.getvalue()
 
     def assertNoLeak(self, text):
         for canary in (ACCESS, SECRET, TOKEN):
@@ -199,11 +248,54 @@ class Bedrock(unittest.TestCase):
             self.assertEqual(self.call('ask hi', config=config)[0], 'error: ' + error)
         self.assertEqual(self.server.requests, [])
 
-    def test_missing_credentials_exit_78_without_a_connection(self):
-        self.assertEqual(self.call('ask hi', env={})[0:2],
-                         ("error: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret", 78))
-        self.assertEqual(self.call('ask hi', env={'AWS_ACCESS_KEY_ID': ACCESS})[1], 78)
+    # --- the kept process ---------------------------------------------------------------------------------------
+
+    def test_kept_processes_sign_with_the_records_own_secret_and_answer_each_message(self):
+        bus = OwnBus(f'AWS_ACCESS_KEY_ID={ACCESS}\nAWS_SECRET_ACCESS_KEY={SECRET}\nAWS_SESSION_TOKEN={TOKEN}\n'.encode(), [
+            {'message_id': 'r', 'receipt': 'ack', 'body': ''},
+            {'message_id': 'a', 'from': '#alice@t', 'body': 'ask Say hi'},
+            {'message_id': 'h', 'from': '#alice@t', 'ask': 'help-json', 'body': ''}])
+        # Keys a host env file would put in the environment are never read.
+        code, log = self.kept(bus, {'AWS_ACCESS_KEY_ID': 'AKIAHOSTFILEONLY0001', 'AWS_SECRET_ACCESS_KEY': 'host-file-only'})
+        self.assertEqual(code, 0)
+        self.assertEqual(bus.sent[0], ('a', f'Hello from {MODEL.replace(":", "%3A")}\n\n[tokens 1000 in, 2000 out]'))
+        self.assertEqual((bus.sent[1][0], sorted(json.loads(bus.sent[1][1])['methods'])), ('h', ['ask', 'models']))
+        self.assertEqual(len(bus.sent), 2, 'a receipt is never answered')
+        headers = self.server.requests[-1]['headers']
+        self.assertIn('Credential=' + ACCESS + '/', headers['authorization'])
+        self.assertEqual(headers['x-amz-security-token'], TOKEN)
+        self.assertEqual(json.loads(log)['caller'], '#alice@t')
+
+    def test_a_secret_without_usable_keys_exits_78_before_reading_the_inbox(self):
+        for secret, why in ((None, "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret"),
+                            (b'', "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret"),
+                            (f'AWS_ACCESS_KEY_ID={ACCESS}\n'.encode(), "AWS_SECRET_ACCESS_KEY is not set; put it in the record's Secret"),
+                            (f'AWS_ACCESS_KEY_ID={ACCESS}\n{SECRET} {TOKEN}\n'.encode(), "the record's Secret is not an env file"),
+                            (f'AWS_ACCESS_KEY_ID={ACCESS}\xff\n'.encode('latin-1'), "the record's Secret is not an env file"),
+                            (Refusal(403, 'forbidden'), 'its Secret cannot be read (403)')):
+            with self.subTest(why=why):
+                self.log = io.StringIO()
+                bus = OwnBus(secret, [{'message_id': 'a', 'from': '#alice@t', 'body': 'ask hi'}])
+                self.assertEqual(self.kept(bus), (78, 'bedrock: ' + why + '\n'))
+                self.assertEqual(len(bus.queue), 1, 'the inbox is never read')
         self.assertEqual(self.server.requests, [])
+
+    def test_a_failing_message_is_answered_generically_and_never_logged(self):
+        bus = OwnBus(f'AWS_ACCESS_KEY_ID={ACCESS}\nAWS_SECRET_ACCESS_KEY={SECRET}\n'.encode(), [
+            {'message_id': 'a', 'from': '#alice@t', 'body': 'poison'},
+            {'message_id': 'b', 'from': '#alice@t', 'body': 'ask hi'}])
+        answer = proxy.answer
+
+        def failing(envelope, *rest):
+            if envelope['body'] == 'poison':
+                raise RuntimeError(f'leaked {SECRET} {ACCESS}')
+            return answer(envelope, *rest)
+        with patch.object(proxy, 'answer', failing):
+            code, log = self.kept(bus)
+        self.assertEqual(code, 0)
+        self.assertEqual(bus.sent[0], ('a', 'error: message handling failed'))
+        self.assertTrue(bus.sent[1][1].startswith('Hello from '), 'the next message is still answered')
+        self.assertIn('bedrock: message handling failed\n', log)
 
     def test_a_session_token_is_sent_and_signed(self):
         self.call('ask hi', env={**ENV, 'AWS_SESSION_TOKEN': TOKEN})
@@ -231,7 +323,7 @@ class Bedrock(unittest.TestCase):
         self.assertEqual(self.call('ask hi')[0], 'error: provider connection failed')
         self.assertEqual(self.call('x' * (1 << 20 + 1))[0], 'error: request exceeds 1048576 bytes or is not text')
 
-    def test_the_package_runs_without_the_checkout_and_answers_help(self):
+    def test_the_package_serves_itself_through_its_bundled_client(self):
         with tempfile.TemporaryDirectory(dir=HERE.parents[2] / 'tmp' if (HERE.parents[2] / 'tmp').is_dir() else None) as out:
             dest = Path(out) / 'bedrock'
             subprocess.run([str(HERE / 'package.sh'), str(dest)], check=True, capture_output=True)
@@ -240,10 +332,15 @@ class Bedrock(unittest.TestCase):
             ran = subprocess.run([sys.executable, '-I', str(dest / 'bedrock.py')], input=b'{}', capture_output=True,
                                  env={'AGENT_BUS_ASK': 'help-json', 'PATH': os.environ['PATH']})
             self.assertEqual(sorted(json.loads(ran.stdout)['methods']), ['ask', 'models'])
-            ran = subprocess.run([sys.executable, '-I', str(dest / 'bedrock.py')], input=b'{"body":"hi"}', capture_output=True,
-                                 env={'PATH': os.environ['PATH']})
-            self.assertEqual(ran.returncode, 78)
-            self.assertIn(b'not set', ran.stdout)
+            # The packaged program finds its client library: it gets as far as the bus, which is not there.
+            ran = subprocess.run([sys.executable, '-I', str(dest / 'bedrock.py')], capture_output=True, timeout=30,
+                                 env={'PATH': os.environ['PATH'], 'AGENT_BUS_ADDR': 'http://127.0.0.1:1',
+                                      'AGENT_BUS_NAME': '#bedrock@t', 'AGENT_BUS_TOKEN': 'fixture-only'})
+            self.assertEqual(ran.returncode, 1, ran.stderr)
+            self.assertEqual(ran.stderr, b'bedrock: bus unavailable\n')
+            self.assertTrue((dest / 'support/clients/python/agent_bus/client.py').is_file())
+            self.assertTrue((dest / 'support/agents/shared/envfile.py').is_file())
+            self.assertEqual(json.loads((dest / 'agent.json').read_text())['serves'], 'itself')
 
 
 if __name__ == '__main__':

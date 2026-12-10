@@ -16,7 +16,7 @@
 ## You'll need
 
 - An AWS access key with Bedrock access (`bedrock:InvokeModel` and `bedrock:ListFoundationModels`) in the region you pick, and the models enabled there.
-- The [host runner](../runner/setup.md#the-host-runner) with Python 3 and HTTPS access to `bedrock-runtime.<region>.amazonaws.com` and `bedrock.<region>.amazonaws.com`.
+- The [host runner](../runner/setup.md#the-host-runner) with Python 3 and HTTPS access to `bedrock-runtime.<region>.amazonaws.com` and `bedrock.<region>.amazonaws.com`. `#bedrock` runs as two kept processes that read its own inbox, so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
 - The agent's owner to let you call it.
 
 ## Try this first
@@ -38,8 +38,9 @@ agent-bus call '#bedrock@node.example' 'models gpt'
 ## Installing it
 
 1. Enable the packaged `bedrock` agent on the host runner ([runner inventory](../runner/configuration.md#inventory)).
-2. Store `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary keys, in the agent's [Secret](../03-records-service.md#secrets).
-3. Set `region` and `model` in Configuration if the defaults do not suit.
+2. Register `#bedrock` and hand the runner its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
+3. Store `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary keys, in the agent's [Secret](../03-records-service.md#secrets).
+4. Set `region` and `model` in Configuration if the defaults do not suit, then reload the runner.
 
 ## Configuration
 
@@ -54,6 +55,7 @@ Configuration refuses any other key, and any `AWS_…` name: keys belong in the 
 
 - **`AWS_ACCESS_KEY_ID`** and **`AWS_SECRET_ACCESS_KEY`,** required; **`AWS_SESSION_TOKEN`,** only for temporary keys.
 - Only in the record's Secret; never in Configuration, files or logs. Answers and logs mask all three.
+- Each kept process reads them when it starts. After changing them, send `restart #bedrock@node.example` to the runner ([controlling one agent](../runner/operations.md#controlling-one-agent)).
 
 ## Who may use it
 
@@ -64,7 +66,7 @@ Configuration refuses any other key, and any `AWS_…` name: keys belong in the 
 
 | If you see… | Do this |
 |---|---|
-| `AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret` | Store the keys in the agent's Secret |
+| `#bedrock` is `unconfigured` in the runner's `status`, and calls wait | The runner journal names what is missing, such as `bedrock: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set; put them in the record's Secret`. Store the keys in the agent's Secret, then reload the runner ([not configured](../runner/operations.md#not-configured)) |
 | `the provider refused the configured key (403: …)` | Check the keys, their Bedrock permissions, and that the model is enabled in the region |
 | `error: <status> <provider message>` (including 429) | Bedrock refused; check the model ID, quota or request |
 | `Configuration region must be an AWS region …` | Set `region` to a region name such as `us-east-2` |
@@ -75,7 +77,7 @@ Configuration refuses any other key, and any `AWS_…` name: keys belong in the 
 <details>
 <summary>Requests and limits</summary>
 
-- One process per message. `ask` is one POST to `https://bedrock-runtime.<region>.amazonaws.com/model/<model>/converse`; `models` is one GET of `https://bedrock.<region>.amazonaws.com/foundation-models?byOutputModality=TEXT`.
+- Two kept processes read the inbox through the bundled Python client. `ask` is one POST to `https://bedrock-runtime.<region>.amazonaws.com/model/<model>/converse`; `models` is one GET of `https://bedrock.<region>.amazonaws.com/foundation-models?byOutputModality=TEXT`.
 - Requests are signed with AWS Signature Version 4 in the standard library, no AWS SDK.
 - A Converse request may not set `modelId` or `stream`; model IDs contain at most 128 letters, digits, `.`, `_`, `:` or `-`.
 - No retries, redirects or streaming; request and answer limits are 1 MiB; the whole request expires before the message deadline, capped at 85 seconds.
