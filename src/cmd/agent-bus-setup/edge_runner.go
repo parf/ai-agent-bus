@@ -200,7 +200,7 @@ func edgeWho(addr, token string, hostnames []string) (string, error) {
 		return "", fmt.Errorf("the bus at %s does not accept the token: %w", addr, err)
 	}
 	n, perr := protocol.ParseName(s.You)
-	if perr != nil || !n.Agent || n.Local != "runner" || n.Template != "" || n.Mount != "" || n.Realm == "" {
+	if perr != nil || !n.Agent || n.Local != "runner" || n.Template != "" || n.Realm == "" {
 		return "", fmt.Errorf("the token is %s's, not an edge runner's #runner@<host>", s.You)
 	}
 	if strings.EqualFold(n.Realm, s.Realm) {

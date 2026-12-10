@@ -123,7 +123,7 @@ func setupFromUnit(unitFile, defaultTLSDir string, tlsMasks []daemonTLSMask) (er
 	recover := fs.Bool("recover", false, "roll back an interrupted packaged upgrade")
 	samples := fs.Bool("samples", false, "add sample users, agents, services, queues, pubsub channels and groups (Star Wars and Spaceballs) to the running node")
 	removeSamplesF := fs.Bool("remove-samples", false, "take the sample data away again: unregister its records, empty its groups, deactivate its users")
-	runnerV := fs.String("runner", "", "a system runner: `install`, uninstall, enable or disable; the host runner unless --name (docs/runner/setup.md#the-host-runner)")
+	runnerV := fs.String("runner", "", "a system runner: `install`, uninstall, enable or disable; the host runner unless --name; with --bus, an edge box's; edge, with --host, issues an edge runner's token on the bus node (docs/runner/setup.md#the-host-runner)")
 	runnerName := fs.String("name", "", "with --runner: a further system runner's `role`; none is the host runner")
 	runnerFor := fs.String("for", invoker(), "whose runner, a bus User's plain `name`; with --name or --user-runner, the installer by default")
 	purge := fs.Bool("purge", false, "remove private data with --runner uninstall or --user-install uninstall")

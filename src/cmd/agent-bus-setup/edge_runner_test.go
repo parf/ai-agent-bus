@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -208,7 +209,7 @@ func TestReadEdgeTokenNeverEchoesItsInput(t *testing.T) {
 	if got, err := readEdgeToken(strings.NewReader(good + "\n")); err != nil || got != good {
 		t.Fatalf("got %q, %v", got, err)
 	}
-	for _, in := range []string{"", " \n", "secret-not-hex", good + " " + good, "zz" + good, strings.Repeat("a", edgeTokenMax+1)} {
+	for _, in := range []string{"", " \n", "secret-not-hex", good + " " + good, "zz" + good, strings.Repeat("a", edgeTokenMax+1), strings.Repeat("a", edgeTokenMax) + "\n\n"} {
 		_, err := readEdgeToken(strings.NewReader(in))
 		if err == nil {
 			t.Fatalf("%.20q accepted", in)
@@ -240,6 +241,8 @@ func TestEdgeWhoAcceptsOnlyThisBoxsEdgeRunner(t *testing.T) {
 		{"#runner/ops@edge1", token, "not an edge runner"},
 		{"#slack@edge1", token, "not an edge runner"},
 		{"parf", token, "not an edge runner"},
+		{"runner@edge1", token, "not an edge runner"},
+		{"#runner/runner@edge1", token, "not an edge runner"},
 	} {
 		you = c.you
 		host, err := edgeWho(srv.URL, c.token, hosts)
@@ -289,20 +292,23 @@ func TestEdgePlanNeverTouchesTheRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.edge, p.name = true, "#runner@edge1"
-	st := runnerState{record: true, recordKind: "agent"}
-	plan, err := runnerPlan("install", p, st, "unit", false, runnerOps{token: "ab"})
-	if err != nil {
-		t.Fatal(err)
+	for _, record := range []bool{true, false} {
+		st := runnerState{record: record, recordKind: "agent"}
+		plan, err := runnerPlan("install", p, st, "unit", false, runnerOps{token: "ab"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var says []string
+		for _, a := range plan {
+			says = append(says, a.say)
+		}
+		all := strings.Join(says, "\n")
+		if !strings.Contains(all, "runner.env with #runner@edge1's token") || strings.Contains(all, "create #runner") {
+			t.Fatalf("install plan, record %v:\n%s", record, all)
+		}
 	}
-	var says []string
-	for _, a := range plan {
-		says = append(says, a.say)
-	}
-	all := strings.Join(says, "\n")
-	if !strings.Contains(all, "runner.env with #runner@edge1's token") || strings.Contains(all, "create #runner") {
-		t.Fatalf("install plan:\n%s", all)
-	}
-	st = runnerState{record: true, recordKind: "agent", account: true, enabled: true}
+	var plan []action
+	st := runnerState{record: true, recordKind: "agent", account: true, enabled: true}
 	if plan, err = runnerPlan("uninstall", p, st, "unit", false, runnerOps{}); err != nil {
 		t.Fatal(err)
 	}
@@ -356,6 +362,38 @@ func TestEdgeCommandTakesOnlyItsOwnFlags(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := edgeCommand(fs, *verb, *host, *addr, *person, *print, *purge, *dry)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%v: err %v, want %q", c.args, err, c.want)
+		}
+	}
+}
+
+// setupFromUnit sends --runner edge and --runner with --bus to the edge
+// command, and refuses the edge flags without --runner.
+func TestSetupDispatchesTheEdgeFlags(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("edge runners are Linux setup's")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("the purge case expects a non-root run")
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--host", "edge1"}, "go with --runner"},
+		{[]string{"--bus", "http://x"}, "go with --runner"},
+		{[]string{"--print-token"}, "go with --runner"},
+		{[]string{"--runner", "edge", "--host", "edge1", "--name", "ops"}, "--runner edge takes"},
+		{[]string{"--runner", "install", "--bus", "http://x", "--name", "ops"}, "--runner with --bus takes"},
+	} {
+		saved, savedFlags := os.Args, flag.CommandLine
+		os.Args = append([]string{"agent-bus-setup"}, c.args...)
+		flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+		flag.CommandLine.SetOutput(io.Discard)
+		dir := t.TempDir()
+		err := setupFromUnit(filepath.Join(dir, "none.service"), filepath.Join(dir, "tls"), nil)
+		os.Args, flag.CommandLine = saved, savedFlags
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v: err %v, want %q", c.args, err, c.want)
 		}

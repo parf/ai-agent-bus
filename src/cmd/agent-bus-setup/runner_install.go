@@ -242,7 +242,7 @@ func runnerPlan(verb string, p systemRunner, st runnerState, want string, purge 
 			changed = st.unit != ""
 			add("write "+p.unitPath+" and reload systemd", func() error { return ops.writeUnit(p.unitPath, want) })
 		}
-		if !st.record {
+		if !st.record && !p.edge {
 			add("create "+p.name+", "+p.person+"'s agent, allowing @owner", func() error { return ops.createRecord(p) })
 		}
 		if !st.envValid {
