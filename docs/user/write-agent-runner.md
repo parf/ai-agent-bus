@@ -60,6 +60,7 @@ agent-bus call "#time-advanced@$REALM" --help | jq -r .body
 
 <!-- output -->
 ```text
+Asks: status
 time [now|iso|epoch] - the current UTC time, now in the configured format; history - the last five reports
 ```
 

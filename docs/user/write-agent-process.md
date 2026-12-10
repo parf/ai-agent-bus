@@ -52,6 +52,7 @@ agent-bus secret '#time-process' "TIME_STAMP_KEY=$STAMP_KEY" >/dev/null
 <!-- output -->
 ```text
 time [now|iso|epoch] - the current UTC time, now in the configured format; history - the last five reports
+Asks: status
 ```
 
 - Ask for the time in the configured format; the full JSON answer contains the time and its demonstration stamp:
