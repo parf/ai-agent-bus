@@ -27,3 +27,7 @@
 - Ask AI on an edge runner: its launcher expects the bus at `<dir>/bus.sock`, not the relay's socket (M.6b).
 - Named and user-account runners aimed at a remote bus: only the host runner opens the relay today (M.6b).
 - An agent run under another account, with the [root runner](root-runner.md#what-the-starter-is-today): the relay's socket is the runner account's, 0600, so such an agent needs its own socket or an explicit refusal at start (M.6b, RT19).
+
+## Mail sent copy
+
+- `#smtp` would also put each sent mail into the account's Sent folder over IMAP, for providers that do not file it themselves. Raised with T-126's header item and kept out of it (T-126, 2026-12-10).
