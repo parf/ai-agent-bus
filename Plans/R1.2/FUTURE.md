@@ -9,3 +9,7 @@
 ## Client identity lookup
 
 - The identity check's `/lookup` would share each client's deadline and answer shape. Rust's lookup takes the client's per-request default rather than the connect budget its `/status` uses (W2B). TypeScript raises an unparsable 200 as `UnexpectedAnswer` where the others call it a mismatch (W1B). Both are reviews of SN1's client change.
+
+## FileScan tracked-file listing
+
+- Requested by memex, 2026-12-09: a subscriber with confirms cannot catch up on deletes it never received (a watch-only gap, a `reset`, or a subscription added later). Proposal: a read-only, paged `files [path:<prefix>]` call returning the tracked files (path, sha256, size, mtime) to an allowed subscriber; a cheaper variant is a `tracked_digest` in `status` (count plus a hash over path:sha256) for drift detection. Context: the mass-delete guard paused `#filescan/memex` (56 of 194) and memex could not see it.
