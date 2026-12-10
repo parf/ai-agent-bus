@@ -136,6 +136,8 @@ esac
 		{"no record", `[{"name":"#runner","kind":"agent","readers":1},{"name":"#a","kind":"agent","readers":1},{"name":"#git","kind":"agent","readers":1}]`, status("running"), "enabled", nil, "#b (on #runner): no record", false},
 		{"explicit target", ls(0, 0), status("restarting"), "enabled", []string{"#debug@other"}, "Checks: 1", true},
 		// A runner that is down, or whose status cannot be had, fails: its agents are unknown.
+		// A person's user runner runs only while their user manager does: a warning, not a failure.
+		{"unread user runner", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/alice-user","kind":"agent","readers":0},`, 1), status("running"), "enabled", nil, "⚠ #runner/alice-user: user runner not running; its agents unchecked\n✅ every enabled agent is read", true},
 		{"unread runner", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/u","kind":"agent","readers":0},`, 1), status("running"), "enabled", nil, "#runner/u: runner has no reader", false},
 		{"status call fails", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/broken","kind":"agent","readers":1},`, 1), status("running"), "enabled", nil, "#runner/broken: status failed: no answer from #runner/broken", false},
 		{"status not JSON", strings.Replace(ls(1, 1), `[`, `[{"name":"#runner/garbled","kind":"agent","readers":1},`, 1), status("running"), "enabled", nil, "#runner/garbled: status failed", false},

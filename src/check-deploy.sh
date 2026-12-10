@@ -66,7 +66,7 @@ def problems():
     readers={key(r['name']):r.get('readers') or 0 for r in records}
     # A record declared down or retired is meant to be unread.
     inactive={key(r['name']) for r in records if r.get('status') in ('down','retired')}
-    found=[]
+    found,warned=[],[]
     def read(n,where):
         k=key(n)
         if k in inactive: return
@@ -75,6 +75,10 @@ def problems():
     runners=[r['name'] for r in records if r.get('kind')=='agent' and key(r['name']) not in inactive and re.fullmatch(r'#runner(/[^@]+)?(@.+)?',r['name'])]
     for rn in runners:
         if readers[key(rn)]<1:
+            # A person's user runner runs only while that person's user manager
+            # does: unread, it is a warning, never a failed deploy.
+            if re.fullmatch(r'#runner/[^@]+-user(@.+)?',rn):
+                warned.append(f'⚠ {rn}: user runner not running; its agents unchecked'); continue
             found.append(f'{rn}: runner has no reader'); continue
         try: st=body(bus('call',rn,'--wait','20s','status'))
         except (RuntimeError,ValueError) as e:
@@ -85,7 +89,7 @@ def problems():
                 found.append(f"{a['name']} (on {rn}): {a.get('state')}"+(f": {a['reason']}" if a.get('reason') else ''))
             else: read(a['name'],'on '+rn)
     for n,unit in standalone().items(): read(n,unit)
-    return found
+    return found,warned
 
 # Only the daemon Owner sees every record: any other caller would read the
 # ones hidden from it as missing. The daemon's own #bus record is the Owner's
@@ -100,10 +104,11 @@ if not owner or you!=owner:
     sys.exit(1)
 deadline=time.monotonic()+settle
 while True:
-    try: found=problems()
-    except (RuntimeError,ValueError) as e: found=[f'cannot list the bus: {e}']
+    try: found,warned=problems()
+    except (RuntimeError,ValueError) as e: found,warned=[f'cannot list the bus: {e}'],[]
     if not found or time.monotonic()>=deadline: break
     time.sleep(3)
+for line in warned: print(line)
 if found:
     print('❌ enabled but not read:')
     for line in found: print('  '+line)
