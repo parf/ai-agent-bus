@@ -316,7 +316,7 @@ ${COPYRIGHT}`);
   if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : runtime === "agy" ? ["-r", "--resume", "--conversation", "-c", "--continue"] : ["-c", "--continue", "-s", "--session"]))))
     throw new Error(configured ? "--fresh starts a new session; it cannot be combined with a resume selector" : "--fresh starts a named session, and the bus is not configured");
   if (askAI && !configured) throw new Error("an Ask AI start needs the bus: set AGENT_BUS_ADDR or AGENT_BUS_TOKEN");
-  // Every Ask AI runtime runs under the person's one fixed name, #bus/ask-ai-<login>@<realm>,
+  // Every Ask AI runtime runs under the person's one fixed name, #bus/ask-ai-<login> (@<realm> only under a realm-named runner),
   // which the runner hands it (askai.SessionName); there is no derived or numbered one.
   if (askAI && !process.env.AGENT_BUS_NAME?.trim()) throw new Error("an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME");
   let agyModel: string | undefined;
