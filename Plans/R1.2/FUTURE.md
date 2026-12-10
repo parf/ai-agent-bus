@@ -31,3 +31,7 @@
 ## Mail sent copy
 
 - `#smtp` would also put each sent mail into the account's Sent folder over IMAP, for providers that do not file it themselves. Raised with T-126's header item and kept out of it (T-126, 2026-12-10).
+
+## Bedrock S3 source
+
+- Bedrock S3 source for documents over 4.5 MB, if the app asks: Converse also reads a document, image or audio block from `s3Location`, past its inline limits; `#bedrock` takes them only inline today (T-126, #ab-lead2, 2026-12-10).
