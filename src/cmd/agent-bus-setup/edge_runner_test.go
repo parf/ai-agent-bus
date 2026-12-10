@@ -30,6 +30,7 @@ type edgeBus struct {
 	register []map[string]any
 	asWho    []string
 	noToken  string // a name /token fails for
+	inactive []map[string]any
 }
 
 func newEdgeBus(t *testing.T) (*edgeBus, *ownerClient) {
@@ -69,6 +70,8 @@ func (b *edgeBus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /status":
 		json.NewEncoder(w).Encode(map[string]string{"you": who, "realm": b.realm})
+	case "GET /inactive":
+		json.NewEncoder(w).Encode(b.inactive)
 	case "GET /lookup":
 		rec, ok := b.records[r.URL.Query().Get("name")]
 		if !ok {
@@ -172,6 +175,7 @@ func TestEdgeIssueRefusals(t *testing.T) {
 		terminal   bool
 		owner      map[string]any
 		taken      map[string]any
+		inactive   map[string]any
 		want       string
 	}{
 		{name: "bus realm", host: "node", want: "this bus's own realm"},
@@ -182,12 +186,18 @@ func TestEdgeIssueRefusals(t *testing.T) {
 		{name: "owner not a user", host: "edge1", owner: map[string]any{"name": "parf", "kind": "agent"}, want: "not an active bus User"},
 		{name: "owner absent", host: "edge1", owner: map[string]any{}, want: "not an active bus User"},
 		{name: "someone else's", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice"}, want: "is taken"},
+		{name: "retired", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "parf", "status": "retired"}, want: "reactivate it first"},
+		{name: "retired, listed inactive", host: "edge1", inactive: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "parf", "status": "retired"}, want: "reactivate it first"},
+		{name: "inactive, someone else's", host: "edge1", inactive: map[string]any{"name": "#runner@edge1", "kind": "agent", "owner": "alice", "status": "down"}, want: "is taken"},
 		{name: "not an agent", host: "edge1", taken: map[string]any{"name": "#runner@edge1", "kind": "service", "owner": "parf"}, want: "is taken"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fake, bus := newEdgeBus(t)
 			if c.taken != nil {
 				fake.records["#runner@edge1"] = c.taken
+			}
+			if c.inactive != nil {
+				fake.inactive = []map[string]any{c.inactive}
 			}
 			if c.owner != nil {
 				fake.records["parf"] = c.owner
@@ -485,5 +495,32 @@ func TestEdgeCommandTakesThePinFromTheEnvironment(t *testing.T) {
 	err := edgeCommand(fs, "install", "", "https://bus", "", false, false, true)
 	if err == nil || !strings.Contains(err.Error(), `--fingerprint "sha256:00"`) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestEdgeBoxHoldsNoBusState(t *testing.T) {
+	dir := t.TempDir()
+	socket, unit := filepath.Join(dir, "bus.sock"), filepath.Join(dir, "agent-bus-runner.service")
+	if err := edgeBoxFree(socket, unit); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unit, []byte(edgeUnit("/usr/bin/agent-bus-runner", "https://bus", "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := edgeBoxFree(socket, unit); err != nil {
+		t.Fatalf("an edge's own unit: %v", err)
+	}
+	if err := os.WriteFile(unit, []byte(hostUnit("/usr/bin/agent-bus-runner")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := edgeBoxFree(socket, unit); err == nil || !strings.Contains(err.Error(), "own host runner") {
+		t.Fatalf("a bus node's host runner: %v", err)
+	}
+	os.Remove(unit)
+	if err := os.WriteFile(socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := edgeBoxFree(socket, unit); err == nil || !strings.Contains(err.Error(), "runs a bus") {
+		t.Fatalf("a local bus: %v", err)
 	}
 }

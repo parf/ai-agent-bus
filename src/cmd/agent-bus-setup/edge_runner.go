@@ -132,6 +132,12 @@ func edgeIssue(bus *ownerClient, host string, dry bool, out io.Writer, outIsTerm
 	if err != nil {
 		return err
 	}
+	if !exists {
+		rec, exists = bus.inactiveRecord(name)
+	}
+	if exists && rec["status"] == "retired" {
+		return fmt.Errorf("%s is retired; reactivate it first, then rotate its token: agent-bus token --rotate '%s'", name, name)
+	}
 	if exists {
 		if rec["kind"] != "agent" || rec["owner"] != person {
 			return fmt.Errorf("%s is taken: it is not %s's agent; refusing to use it as an edge runner", name, person)
@@ -302,6 +308,9 @@ func edgeVerb(verb, addr, pin string, purge, dry bool, in io.Reader) error {
 	if err != nil {
 		return err
 	}
+	if err := edgeBoxFree(api.SystemSocket(), p.unitPath); err != nil {
+		return err
+	}
 	p.edge = true
 	ops := runnerOps{}
 	var st runnerState
@@ -343,6 +352,19 @@ func edgeVerb(verb, addr, pin string, purge, dry bool, in io.Reader) error {
 	}
 	if verb == "uninstall" {
 		fmt.Println("its #runner@<host> record stays on the bus; the bus node removes it with agent-bus unregister")
+	}
+	return nil
+}
+
+// edgeBoxFree refuses a box that holds bus state of its own: a local bus's
+// socket, or a host runner unit that is not an edge's (one without the
+// remote address edgeUnit writes).
+func edgeBoxFree(socket, unitPath string) error {
+	if _, err := os.Stat(socket); err == nil {
+		return fmt.Errorf("this box runs a bus (%s); an edge runner is for a box without one", socket)
+	}
+	if b, err := os.ReadFile(unitPath); err == nil && !strings.Contains(string(b), "\nEnvironment=AGENT_BUS_ADDR=") {
+		return fmt.Errorf("%s is this box's own host runner; an edge runner is for a box without one", unitPath)
 	}
 	return nil
 }
