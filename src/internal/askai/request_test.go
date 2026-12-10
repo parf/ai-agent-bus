@@ -76,6 +76,10 @@ func TestSessionNameIsThePersonsBusAskAIName(t *testing.T) {
 	if got := SessionName("Alice.Smith", "parf.us"); got != "#bus/ask-ai-alice-smith@parf.us" {
 		t.Fatalf("SessionName = %q", got)
 	}
+	// A bare runner name has no realm: the session is bare too, never "...@".
+	if got := SessionName("Alice.Smith", RealmOf("#runner/alice-user")); got != "#bus/ask-ai-alice-smith" {
+		t.Fatalf("SessionName under a bare runner = %q", got)
+	}
 }
 
 // J216: tmux before 3.8 rewrites '.' and ':' in a session name, so every tmux

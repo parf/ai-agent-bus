@@ -35,3 +35,16 @@ func TestAskAISessionNameIsTheSameForEveryRuntime(t *testing.T) {
 		t.Fatalf("a 65-character name: %v, %q", err, opts.BusName)
 	}
 }
+
+// SN1: a runner registered bare has no realm to give, and its Ask AI session
+// is bare too; an empty realm once made "#bus/ask-ai-alice@", which the bus
+// refuses, so Ask AI could not start.
+func TestAskAISessionUnderABareRunnerIsBare(t *testing.T) {
+	var opts askaiexec.LauncherOptions
+	if err := nameAskAISession(&opts, "alice", askai.RealmOf("#runner/alice-user")); err != nil {
+		t.Fatal(err)
+	}
+	if opts.BusName != "#bus/ask-ai-alice" || opts.TmuxSession != opts.BusName {
+		t.Fatalf("bus %q, tmux %q", opts.BusName, opts.TmuxSession)
+	}
+}

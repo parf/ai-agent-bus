@@ -183,8 +183,10 @@ func RunnerNameOn(goos, person, realm string) string {
 	return runner
 }
 
-// SessionName is a login's Ask AI bus name, #bus/ask-ai-<login>@<realm>, the
-// same for Claude, Codex and OpenCode: one session per person at a time.
+// SessionName is a login's Ask AI bus name, #bus/ask-ai-<login>, the same for
+// Claude, Codex and OpenCode: one session per person at a time. A runner whose
+// own name still carries a realm gives it as realm, and the name keeps it:
+// #bus/ask-ai-<login>@<realm>.
 // The tmux session has the same name, so every tmux target is TmuxTarget's
 // exact form: a plain target would split the name at the realm's dots.
 func SessionName(login, realm string) string {
@@ -194,7 +196,11 @@ func SessionName(login, realm string) string {
 		}
 		return '-'
 	}, strings.ToLower(login))
-	return "#bus/ask-ai-" + strings.Trim(clean, "-") + "@" + realm
+	name := "#bus/ask-ai-" + strings.Trim(clean, "-")
+	if realm == "" {
+		return name
+	}
+	return name + "@" + realm
 }
 
 // SignInRequired is the login state of a Claude session waiting at its own
