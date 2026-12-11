@@ -22,7 +22,7 @@ pushes into the *running* session.
 | Runtime | Push path |
 |---|---|
 | Claude Code | Channels — `claude --channel`, `notifications/claude/channel`, reply tool |
-| Codex | App Server — `turn/steer` if busy, `turn/start` if idle, `thread/resume` after restart, reading only the newest turns, never the whole history, which a long session makes larger than one WebSocket message. **Two transports**: told where a shared app-server is, it attaches over a loopback WebSocket; told nothing, it spawns `codex app-server` and speaks newline-delimited JSON-RPC on stdio. What is ruled out is a WebSocket over a **unix socket**, which bun cannot open |
+| Codex | App Server — `turn/steer` if busy, `turn/start` if idle, and `thread/resume` after restart with a bounded page of recent turns. It connects over a WebSocket when given an App Server endpoint. Otherwise it spawns `codex app-server` and speaks newline-delimited JSON-RPC on stdio |
 | opencode | HTTP. The launcher starts `opencode serve`, selects an existing session or creates one, and starts the TUI and pusher on that explicit session ID. `POST /api/session/{id}/prompt` with `delivery: "queue"` delivers into that session, waiting for an idle turn rather than steering one. Initial TUI startup need not emit a selection event. |
 | Antigravity CLI (`agy`) | Its local Language Server. A one-line startup prompt (`-i`) runs the plugin's bind script, which posts the conversation ID and Language Server handle to the launcher's bearer-protected control endpoint; from then on each message goes in with `agy agentapi send-message --` as an agent message, a body too long for an argument through a private file. Only a connection error before acceptance is retried, never a timeout. `agy` gives plugin tools only from a conversation's second turn, so a message that arrives during the startup turn waits for it to go idle (at most 60 s) and then goes in once, in order |
 | ChatGPT | none — cannot be pushed; pull through the MCP inbox only |
@@ -375,19 +375,16 @@ organizations using official channel plugins must include those entries too.
 
 ## Runtime isolation and recovery
 
-Session control is private to its OS account: launcher-owned Codex and OpenCode servers require per-run credentials;
-launcher rename control requires its own capability. Loopback alone is not a
-boundary.
+Session control is private to its OS account. Launcher-owned Codex and OpenCode servers use per-run credentials over TCP. Codex inside Herdr on Linux uses a Unix socket in a directory private to the launching user. Launcher rename control requires its own capability.
 
 <details>
 <summary>Credentials and limits</summary>
 
-- Codex uses native capability-token authentication before WebSocket upgrade.
+- Codex uses native capability-token authentication before WebSocket upgrade on TCP.
 - Its token file is private inside the launcher's private run directory; the pusher supplies an Authorization header and the TUI reads its token from an environment variable.
 - It requires a runtime supporting `--ws-auth capability-token` and `--remote-auth-token-env`; unsupported versions fail startup, with no unauthenticated fallback.
 - OpenCode uses its native server password.
-- Before sending either credential, the launcher verifies that the listening socket belongs to its spawned runtime or a descendant, using Linux `/proc` or `lsof` and `ps` on other systems.
-- An unknown or foreign owner receives no authenticated probe; a collision gets one fresh-port restart, then a named startup error.
+- Before sending a TCP credential, the launcher verifies that the listening socket belongs to its spawned runtime or a descendant, using Linux `/proc` or `lsof` and `ps` on other systems. An unknown or foreign owner causes a startup error before any authenticated probe.
 - Malformed session listings are refused by name rather than treated as empty history.
 - Secrets never appear in launcher-supplied command-line arguments.
 - Root and processes already running as the same OS account are outside this account boundary.

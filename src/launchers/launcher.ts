@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
@@ -51,6 +51,7 @@ import { ownedListener, startRuntimeServer } from "./runtime-listener.ts";
 const CLAUDE_AUTO = ["--permission-mode", "auto"];
 
 const runtime = process.argv[2];
+const inHerdr = !!process.env.HC_TERMINAL_ID && !!process.env.HC_TERMINAL_SOCKET;
 let args = process.argv.slice(3);
 // A release binary (bun build --compile) runs from its embedded file system.
 const compiled = import.meta.dir.startsWith("/$bunfs");
@@ -164,6 +165,7 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv, name: () =>
 }
 
 let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | undefined, opencode: Opencode | undefined, agy: Agy | undefined, push: Push | undefined;
+let codexSocketDir: string | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 let terminal: Terminal | undefined;
 // Codex and OpenCode serve an Ask AI start's bridge here.
@@ -193,6 +195,7 @@ function cleanup(): Promise<void> {
       for (const child of children.splice(0).reverse()) await stop(child);
       bindings?.close();
       if (runDir) rmSync(runDir, { recursive: true, force: true });
+      if (codexSocketDir) rmSync(codexSocketDir, { recursive: true, force: true });
     },
     restore: () => terminal?.restore(),
     notices: () => held ? unsentNotices(held) : [],
@@ -324,7 +327,6 @@ ${COPYRIGHT}`);
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
     // Herdr's Agents list needs OSC 7501, which Claude disables along with its terminal title.
-    const inHerdr = process.env.HC_TERMINAL_ID && process.env.HC_TERMINAL_SOCKET;
     if (runtime !== "claude" || !inHerdr) cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
     cleanEnv.OPENCODE_DISABLE_TERMINAL_TITLE = "1";
   }
@@ -556,30 +558,47 @@ ${COPYRIGHT}`);
       else tuiArgs.push(a);
     }
     serverArgs.push("-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"');
+    const useUnix = inHerdr && process.platform === "linux";
     // Loopback is reachable by other local accounts. The native server checks
-    // this capability before upgrading any connection; never fall back to an
-    // unauthenticated listener when a runtime lacks these flags.
-    const authentication = codexAuth(runDir);
-    const password = authentication.token;
-    serverArgs.push(...authentication.args);
-    tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = password;
+    // the capability before upgrading TCP connections.
+    const authentication = useUnix ? undefined : codexAuth(runDir);
+    if (authentication) {
+      serverArgs.push(...authentication.args);
+      tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = authentication.token;
+    }
     serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken), ...codexTrustArgs(!!askAI, cwd));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const owned = await startRuntimeServer("codex", port => start([...binary, "app-server", ...serverArgs, "--listen", `ws://127.0.0.1:${port}`], { ...cleanEnv, ...askAIPath, ...adminEnv }, fd), stop,
-        () => readFileSync(startupLog, "utf8"));
-      serverChild = owned.child;
-      remote = owned.url;
+      const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv };
+      const startCodex = (listen: string) => start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd);
+      let socket: string | undefined;
+      let owned: Awaited<ReturnType<typeof startRuntimeServer<Child>>> | undefined;
+      if (useUnix) {
+        // A non-dumpable Codex process hides its TCP socket from /proc.
+        // Keep the Unix socket in a short, private directory owned by this launch.
+        codexSocketDir = mkdtempSync(join(tmpdir(), "ab-codex-"));
+        socket = join(codexSocketDir, "app.sock");
+        remote = `unix://${socket}`;
+        serverChild = startCodex(remote);
+      } else {
+        owned = await startRuntimeServer("codex", port => startCodex(`ws://127.0.0.1:${port}`), stop, () => readFileSync(startupLog, "utf8"));
+        serverChild = owned.child;
+        remote = owned.url;
+      }
       let ready = false;
       for (let i = 0; i < 100; i++) {
         if (serverChild.proc.exitCode !== null || serverChild.proc.signalCode) throw new Error("App Server exited during startup");
-        try { const response = await fetch(remote.replace("ws:", "http:"), { signal: AbortSignal.timeout(100) }); if (response) { ready = true; break; } } catch { /* not bound yet */ }
+        if (socket) {
+          if (statSync(socket, { throwIfNoEntry: false })?.isSocket()) { ready = true; break; }
+        } else {
+          try { const response = await fetch(remote.replace("ws:", "http:"), { signal: AbortSignal.timeout(100) }); if (response) { ready = true; break; } } catch { /* not bound yet */ }
+        }
         await sleep(50);
       }
       if (!ready) throw new Error("App Server did not become ready");
-      if (!serverChild.proc.pid || !ownedListener(owned, serverChild.proc.pid)) throw new Error("App Server no longer owns its listener");
-      codex = new Codex(cwd, adapterLog, remote, password);
+      if (owned && (!serverChild.proc.pid || !ownedListener(owned, serverChild.proc.pid))) throw new Error("App Server no longer owns its listener");
+      codex = new Codex(cwd, adapterLog, socket ? `ws+unix://${socket}` : remote, authentication?.token);
       const codexState = new CodexState();
       if (askBridge) codexTurns = new CodexTurns();
       codex.onEvent = (method, params) => {
@@ -691,8 +710,9 @@ ${COPYRIGHT}`);
     // rejects permission overrides and inherits the server's configuration.
     const enforced = ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'];
     const userArgs = [...runtimeArgs];
-    resumedArgs = () => ["--remote", remote!, "--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN", "-C", cwd, ...(codex!.thread ? ["resume", session.id] : enforced), ...userArgs];
-    runtimeArgs = ["--remote", remote!, "--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN", "-C", cwd, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(!!askAI, cwd)]), ...runtimeArgs];
+    const remoteArgs = ["--remote", remote!, ...(tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN ? ["--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN"] : []), "-C", cwd];
+    resumedArgs = () => [...remoteArgs, ...(codex!.thread ? ["resume", session.id] : enforced), ...userArgs];
+    runtimeArgs = [...remoteArgs, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(!!askAI, cwd)]), ...runtimeArgs];
   } else if (opencode) {
     bindSession(session.id);
     // `--server` connects the TUI where the launcher already is; the directory

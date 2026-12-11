@@ -512,7 +512,9 @@ if (args[0] === "app-server") {
   let rollout = !!process.env.TEST_EXISTING;
   let writerConflicts = 0;
   const activeWriter = process.env.TEST_ACTIVE_WRITER;
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+  const listen = args[args.indexOf("--listen") + 1];
+  const unix = listen.startsWith("unix://");
+  const server = Bun.serve({ ...(unix ? { unix: listen.slice("unix://".length) } : { hostname: "127.0.0.1", port: 0 }),
     fetch: (req, s) => s.upgrade(req) ? undefined : new Response("ready"),
     websocket: { open: ws => clients.add(ws), close: ws => { clients.delete(ws); subscribed.delete(ws); }, message(ws, data) {
       const m = JSON.parse(String(data));
@@ -541,7 +543,7 @@ if (args[0] === "app-server") {
         thread.turns.push({ id: turnId, status: "completed", items });
       }
     } } });
-  console.log("  listening on: ws://127.0.0.1:" + server.port);
+  if (!unix) console.log("  listening on: ws://127.0.0.1:" + server.port);
 } else {
   // The TUI: it opens the thread, and leaves when the test is done with it.
   // The bus environment each TUI run was given, and what a rename and a fork through the control endpoint answer.
@@ -631,7 +633,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   if (opts.bridge) { listener.listen(bridge); await once(listener, "listening"); }
   const socket = once(listener, "connection").then(([s]) => s as Socket);
   writeFileSync(join(dir, runtime), runtime === "codex" ? codexStandIn(dir) : opencodeStandIn(dir), { mode: 0o700 });
-  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && !/_proxy$/i.test(k))) as Record<string, string>;
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && !["AB_TAB_TITLE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"].includes(k) && !/_proxy$/i.test(k))) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
   if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
@@ -655,6 +657,24 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   const write = (packet: object) => { s!.write(JSON.stringify(packet) + "\n"); };
   return { next, write, finish, server };
 }
+
+test.if(process.platform === "linux")("ab-codex uses a private Unix socket inside Herdr", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "codex-herdr-"));
+  const bus = scratchBus();
+  try {
+    const launched = await runtimeRun("codex", dir, bus.addr, { bridge: false, env: {
+      HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: "/run/herdr-fixture.sock", TEST_EXISTING: "1",
+    } });
+    expect(await launched.finish()).toBe(0);
+    const args = await Bun.file(join(dir, "tui-args-1.json")).json() as string[];
+    const remote = args[args.indexOf("--remote") + 1]!;
+    expect(remote).toStartWith("unix://");
+    expect(args).not.toContain("--remote-auth-token-env");
+    expect(existsSync(remote.slice("unix://".length))).toBe(false);
+    expect(args).toContain("thread-from-codex");
+  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 test("ab-codex retries its directory's thread while Codex releases the writer", async () => {
   mkdirSync(scratch, { recursive: true });
@@ -983,7 +1003,8 @@ test("Codex's and OpenCode's admin MCP name the token's variable and never its v
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
   expect(launcher.match(/adminEnv\b/g)?.length).toBe(4);
   expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password,");
-  expect(launcher).toContain('`ws://127.0.0.1:${port}`], { ...cleanEnv, ...askAIPath, ...adminEnv }, fd)');
+  expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv };");
+  expect(launcher).toContain('start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd)');
   expect(launcher).toContain('...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }');
   expect(launcher).toContain("...opencodeAdminServers(!!adminToken)");
   expect(launcher).toContain("...codexAdminArgs(!!adminToken)");

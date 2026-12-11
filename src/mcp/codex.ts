@@ -13,12 +13,11 @@
 //
 // | Transport | What it is |
 // |---|---|
-// | `ws://127.0.0.1:PORT` | the shared server. **Loopback WebSocket**, spoken by bun's built-in `WebSocket` — no dependency, and none of Legacy-V1's `ws` + `permessage-deflate` |
+// | `ws://127.0.0.1:PORT` or `ws+unix:///path` | the shared server, connected through Bun's WebSocket client |
 // | stdio | our own `codex app-server`, NDJSON (B.0) |
 //
-// `--listen unix://` is a WebSocket too, and bun cannot open one over a unix
-// socket. The launcher uses loopback with a per-run bearer capability: loopback
-// alone does not isolate sessions from other local OS accounts.
+// The launcher uses a private Unix socket inside Herdr on Linux. On TCP it
+// uses a per-run bearer capability to isolate sessions from other local accounts.
 //
 // The call sequence is Legacy-V1's, minus the JetStream parts: initialize →
 // thread/list newest for this cwd → thread/resume, else thread/start → per
