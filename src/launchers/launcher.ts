@@ -308,7 +308,9 @@ ${COPYRIGHT}`);
   } : {};
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
-    cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
+    // Herdr's Agents list needs OSC 7501, which Claude disables along with its terminal title.
+    const inHerdr = process.env.HC_TERMINAL_ID && process.env.HC_TERMINAL_SOCKET;
+    if (runtime !== "claude" || !inHerdr) cleanEnv.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1";
     cleanEnv.OPENCODE_DISABLE_TERMINAL_TITLE = "1";
   }
   // These settings belong to the local Codex TUI, including when it resumes a remote thread.
