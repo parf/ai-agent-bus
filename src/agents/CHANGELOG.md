@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.28 — 2026-12-11
+
+ai, bedrock and imap: bigfile file input for ai and bedrock, bedrock self-serving, imap capability refresh.
+
 ## 1.0.27 — 2026-12-10
 
 imap 1.0.9 and smtp 1.0.5 for in-thread replies and direct mail lookup.

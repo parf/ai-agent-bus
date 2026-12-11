@@ -1,5 +1,9 @@
 # bedrock changelog
 
+## 1.0.3
+
+Converse takes files by bigfile reference within Bedrock's limits; the agent serves itself as two processes signing with the keys from its own Secret.
+
 ## 1.0.2
 
 Declares its extra asks in agent.json; callers send it only those.

@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.17 — 2026-12-11
+
+#ai and #bedrock take files by bigfile reference; #bedrock serves itself; #imap re-reads capabilities after login so MOVE works on Stalwart.
+
 ## 1.1.16 — 2026-12-10
 
 smtp sends caller headers outside a denylist and answers the Message-ID; imap forwards name their folder, UID and Message-ID.

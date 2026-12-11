@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.10
+
+ask takes files (PNG, JPEG, PDF, WAV) by bigfile reference, read under the caller's rights.
+
 ## 1.0.9
 
 Ships the client that checks its own-realm name through the daemon.

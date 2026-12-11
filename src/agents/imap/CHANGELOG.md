@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.10
+
+Capabilities are read again after login, so MOVE and UIDPLUS offered only after authentication are used.
+
 ## 1.0.9
 
 A subscription forward names its folder, UID and Message-ID on its first line.
