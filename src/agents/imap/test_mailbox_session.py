@@ -11,7 +11,7 @@ import wire
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.connection = Mock(capabilities=('AUTH=XOAUTH2',))
+        self.connection = Mock(capabilities=('AUTH=XOAUTH2',), **{'capability.return_value': ('OK', [b'IMAP4rev1 AUTH=XOAUTH2'])})
         self.session = Session(lambda: test_imap.proxy.config({}),
                                {'IMAP_USERNAME': 'fixture@example.test', 'IMAP_PASSWORD': 'fixture-private'},
                                '.', self.clock)

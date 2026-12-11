@@ -90,6 +90,7 @@ class Session:
                         self.connection.authenticate('XOAUTH2', authenticate)
                     else:
                         self.connection.login('"' + user.replace('\\', '\\\\').replace('"', '\\"') + '"', password)
+                    wire.authenticated(self.connection)
                     if self.folder is not None:
                         chosen = folders.choose(self.connection, self.folder)
                         self.cfg = dict(self.cfg, mailbox=self.default_mailbox if folders.same(chosen, self.default_mailbox)

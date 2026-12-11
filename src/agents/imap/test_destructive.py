@@ -80,6 +80,15 @@ class Calls(unittest.TestCase):
         self.assert_exact(b'MOVE', [7])
         self.assertEqual(self.server.stores, [])
 
+    def test_capabilities_are_read_again_after_login(self):
+        # The fake offers MOVE only after LOGIN and setUp keeps imaplib's pre-login list, as before 3.14.7.
+        self.enable('MOVE', 'UIDPLUS')
+        self.assertIn('UID 7 moved; source removed', self.call('move 7 Destination'))
+        verbs = [c.split()[1] for c in self.server.commands]
+        self.assertIn(b'CAPABILITY', verbs[verbs.index(b'LOGIN') + 1:])
+        self.assert_exact(b'MOVE', [7])
+        self.assertFalse(any(b'UID COPY' in c for c in self.server.commands))
+
     def test_fallback_move_has_exact_copy_store_expunge_and_keeps_other_deleted_mail(self):
         self.enable('UIDPLUS')
         self.call('read 7 --no-mark')

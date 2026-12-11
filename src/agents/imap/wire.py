@@ -109,6 +109,19 @@ class Plain(Bounded, imaplib.IMAP4):
     pass
 
 
+def authenticated(connection):
+    """Replace the pre-login CAPABILITY list after LOGIN or AUTHENTICATE.
+
+    imaplib before 3.14.7 keeps the greeting's list (CPython gh-63121), which
+    lacks MOVE, UIDPLUS and IDLE on servers that advertise them only after
+    authentication.
+    """
+    typ, data = connection.capability()
+    if typ != 'OK' or not data or not isinstance(data[-1], bytes):
+        raise imaplib.IMAP4.error('no CAPABILITY response after authentication')
+    connection.capabilities = tuple(data[-1].decode('ascii', 'replace').upper().split())
+
+
 def local_host(host, port):
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     if not addresses or any(not ipaddress.ip_address(item[4][0]).is_loopback for item in addresses):

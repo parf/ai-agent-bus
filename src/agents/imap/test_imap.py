@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import datetime
+import imaplib
 import importlib.util
 import io
 import json
@@ -52,6 +53,7 @@ class Handler(socketserver.BaseRequestHandler):
                 sock.sendall(raw + b'\r\n')
             writable = False
             selected = False
+            authed = False  # Like Stalwart: MOVE, UIDPLUS and IDLE only after authentication.
             selected_name = 'INBOX'
             messages, flags = self.server.messages, self.server.flags
             send(b'* OK fixture ready')
@@ -63,13 +65,14 @@ class Handler(socketserver.BaseRequestHandler):
                 tag, command, *args = line.strip().split(b' ', 2)
                 rest = args[0] if args else b''
                 if command == b'CAPABILITY':
-                    send(b'* CAPABILITY IMAP4rev1 AUTH=XOAUTH2' + (b' LIST-STATUS SPECIAL-USE' if self.server.list_status else b'') + (b' ENABLE UTF8=ACCEPT' if getattr(self.server, 'utf8', False) else b'') + b''.join(b' ' + cap.encode() for cap in getattr(self.server, 'extra_capabilities', [])))
+                    send(b'* CAPABILITY IMAP4rev1 AUTH=XOAUTH2' + (b' LIST-STATUS SPECIAL-USE' if self.server.list_status else b'') + (b' ENABLE UTF8=ACCEPT' if getattr(self.server, 'utf8', False) else b'') + b''.join(b' ' + cap.encode() for cap in getattr(self.server, 'extra_capabilities', []) if authed))
                 elif command == b'LOGIN':
                     self.server.logins.append(rest)
                     fields = shlex.split(rest.decode())
                     if not self.server.auth_ok or len(fields) != 2 or self.server.credentials.get(fields[0]) != fields[1]:
                         send(tag + b' NO ' + PASSWORD.encode())
                         continue
+                    authed = True
                 elif command == b'AUTHENTICATE':
                     send(b'+ ')
                     initial = reader.readline(32769).strip()
@@ -79,6 +82,7 @@ class Handler(socketserver.BaseRequestHandler):
                         self.server.oauth_empty = reader.readline(32769)
                         send(tag + b' NO ' + TOKEN.encode())
                         continue
+                    authed = True
                 elif command == b'ENABLE':
                     if selected or rest != b'UTF8=ACCEPT' or not getattr(self.server, 'utf8', False):
                         send(tag + b' BAD enable must precede selection')
@@ -394,6 +398,12 @@ class IMAPTests(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def setUp(self):
+        # Behave like imaplib before 3.14.7 (CPython gh-63121): keep the pre-login list after LOGIN or AUTHENTICATE.
+        refresh = imaplib.IMAP4._refresh_capabilities
+        patcher = patch.object(imaplib.IMAP4, '_refresh_capabilities',
+                               lambda imap, consume=False: None if imap.state in ('AUTH', 'SELECTED') else refresh(imap, consume))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.work = tempfile.TemporaryDirectory(prefix='imap-work-', dir=HERE.parents[2] / 'tmp')
         self.addCleanup(self.work.cleanup)
         self.server = Server(('127.0.0.1', 0), Handler)

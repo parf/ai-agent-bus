@@ -348,6 +348,7 @@ class Agent:
                     connection.authenticate('XOAUTH2', authenticate)
                 else:
                     connection.login('"' + user.replace('\\', '\\\\').replace('"', '\\"') + '"', password)
+                wire.authenticated(connection)
                 if method == 'search':
                     wire.prepare_search(connection, operations.search_args(call))
                 return connection
