@@ -87,10 +87,6 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(self.connection.login.call_count, 0)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class FixtureSessionTests(unittest.TestCase):
     """The session against the local fake, which offers IDLE only after login."""
     setUpClass = classmethod(test_imap.IMAPTests.setUpClass.__func__)
@@ -116,3 +112,7 @@ class FixtureSessionTests(unittest.TestCase):
         with self.assertRaises(SessionError):
             session.snapshot()
         self.assertIsNone(session.connection)
+
+
+if __name__ == '__main__':
+    unittest.main()
