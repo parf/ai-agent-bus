@@ -57,6 +57,7 @@ Follow each link for the full behavior and limits.
 ### Runner and execution
 
 - [Dedicated scripts](06-dedicated-runner.md#script-agents) use one foreground reader; [installed agents](runner/README.md) use the runner for supervision and configuration.
+- [A dedicated script holds its agent's token only when its launcher passes it](06-dedicated-runner.md#calls-the-script-makes) (owner, 2026-12-10).
 - [Agent metadata](constitution.md#agent-self-description) lives with the agent's package, where methods and settings can change together.
 - [An agent's picture](constitution.md#agent-self-description) is a file in its package, fetched by the `image` ask; the runner answers it for its agents like help (owner, 2026-11-11).
 - [A package may be a linked checkout](runner/operations.md#install-a-custom-package): an owner develops an agent in its own git checkout and links it in, without a copy step.
