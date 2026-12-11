@@ -55,7 +55,7 @@ agent-bus run -5 - < agent.json
 | Refusal | Any other refusal, such as a revoked token or a second reader, ends the dedicated runner with an error; the name stays. Restarting a dead script is the [runner](runner/README.md)'s |
 | Work directory | One per agent; the script starts there |
 | One run per name | A second `run` of a name already being started or run from this account is refused, even when both begin at once |
-| Credentials | The launcher must be allowed to obtain that agent's credential; it cannot become somebody else's agent. The script never holds it: `AGENT_BUS_TOKEN` is taken out of the script's environment. On an account socket the dedicated runner or a [launcher](06-launchers.md#smart-launchers) stays there as its agent; if that socket does not answer as the agent, it moves to the shared socket beside it ([local socket](02-access.md#local-socket)) |
+| Credentials | The launcher must be allowed to obtain that agent's credential; it cannot become somebody else's agent. The script holds it only with [`--pass-token`](#calls-the-script-makes); otherwise `AGENT_BUS_TOKEN` is taken out of the script's environment. On an account socket the dedicated runner or a [launcher](06-launchers.md#smart-launchers) stays there as its agent; if that socket does not answer as the agent, it moves to the shared socket beside it ([local socket](02-access.md#local-socket)) |
 | Sharing | State `--allow name,...`, `--allow '@owner'` or `--allow '*'`; JSON uses `allow`. `@owner` admits the direct Owner and that Owner's directly owned Agents. Fresh registrations use the [restricted default](02-access.md#acl); omitted settings on restart follow [registration rules](01-identity-and-authority.md#registration). Reply inboxes need their own grants |
 | Tags | `--tags "work notes,claude"`, or the `tags` array in JSON passed to `agent-bus run -`, supplies explicit [record labels](03-records.md#tags). The dedicated runner adds no automatic tag |
 
@@ -66,6 +66,15 @@ agent-bus run -5 - < agent.json
 - An external supervisor can therefore restart the agent with its own token, without retaining a person's credential.
 - The [standalone starter](../src/agents/standalone/starter.md#lifecycle) uses this mode and requires the remover's current credential for explicit unregistration.
 - This flag controls lifecycle only; normal registration and authorization checks still apply on start.
+
+### Calls the script makes
+
+- With `--pass-token`, the script holds the agent's own `AGENT_BUS_TOKEN`, pointed at the bus `run` reads, so a call it makes goes out there as the agent, never as you.
+- Without it the script holds no token: a call it makes on your account socket goes out as you ([local socket](02-access.md#local-socket)).
+- The flag takes no value, has no JSON field and works only with `--sandbox=off`.
+- The token is the one `run` obtained for the agent, masked in `agent-bus logs` like a Secret value; the answer is what the script prints, so never print it. The launcher's session file, roles and configuration from the runner's environment, and anything the Secret says of them, stay out.
+- The agent's allow list must admit each agent the script calls, or the answer is refused ([answers](02-access.md#answers)).
+- An answer to a `send` the script made, or one that arrives after its `call` stopped waiting, reaches the agent's inbox and runs the script like a request. Give such calls a topic or tag of the script's own, and print nothing for a message that arrives on it, so only `done` goes back.
 
 ### Stopping it and reading what it said
 
@@ -93,6 +102,7 @@ A forced kill or an error exit leaves the registration in place; remove an idle 
 ## What the child is told
 
 - The script receives message id, sender, receiver, topic, tag and its work path through environment variables.
+- With [`--pass-token`](#calls-the-script-makes) it also receives the agent's own `AGENT_BUS_TOKEN`.
 - Their exact names are owned by [its source](../src/cmd/agent-bus/run.go).
 - These labels describe the work; `AB_ROLE_<NAME>=1` separately carries each role the bus granted toward this agent.
 - Use those grants to guard methods, never a sender-name comparison ([roles](03-records-agent.md#roles)).

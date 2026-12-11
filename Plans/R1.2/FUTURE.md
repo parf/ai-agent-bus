@@ -35,3 +35,9 @@
 ## Bedrock S3 source
 
 - Bedrock S3 source for documents over 4.5 MB, if the app asks: Converse also reads a document, image or audio block from `s3Location`, past its inline limits; `#bedrock` takes them only inline today (T-126, #ab-lead2, 2026-12-10).
+
+## Dedicated runner token
+
+- `--pass-token` under a sandbox: the token passed by name like a Secret value and the bus socket mounted in, proven under a real sandbox; refused today (T-127, #ab-lead2, 2026-12-11).
+- `re` on every answer, the Go runner's, `run`'s and `agent-bus reply`'s as the Python client's already, so the dedicated runner can take an answer off the inbox without running the script, as it does a receipt (T-127).
+- The standalone starter passing `--pass-token` to the `run` line it builds (T-127).

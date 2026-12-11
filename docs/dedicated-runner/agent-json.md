@@ -2,7 +2,7 @@
 
 📌 **TL;DR:** `agent-bus run -` reads one JSON object from stdin that describes
 the agent to serve: its name and script, plus optional settings that match
-`run`'s per-agent flags. `--stay-registered` is a lifecycle flag only; it has no JSON field. Only `name` and `script` are required. An unknown
+`run`'s per-agent flags. `--stay-registered`, a lifecycle flag, and `--pass-token`, the launcher's grant, have no JSON field. Only `name` and `script` are required. An unknown
 field is refused by name, and a flag given on the command line wins over the
 same field. This is the [dedicated runner](../06-dedicated-runner.md#script-agents)'s
 form. The [runner](../runner/README.md)'s installed `agent.json` is a different file

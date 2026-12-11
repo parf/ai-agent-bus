@@ -172,6 +172,7 @@ See [AI CLI integration](ai-cli.md#try-this-first) for naming, messages, permiss
 | `--roles=<roles>` | roles the script understands |
 | `--stay-registered` | keep the record and credential at a clean stop |
 | `--no-asks` | answer unsupported asks without starting the script |
+| `--pass-token` | give the script the agent's own token, so its calls go out as the agent; needs `--sandbox=off` ([calls the script makes](../06-dedicated-runner.md#calls-the-script-makes)) |
 
 - **From a declaration:** `agent-bus run -4 - < agent.json` reads the agent as JSON from stdin; `-N` overrides its worker count.
 

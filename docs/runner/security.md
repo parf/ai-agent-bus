@@ -119,7 +119,7 @@ The child gets the message as its argument (`form: "args"`) or as the envelope o
 - **The roles are a decision; the rest are labels.** The daemon works `AB_ROLE_*` out from the record's own allow list and overwrites anything the sender claimed, and the runner clears inherited ones before each run.
 - **Branch on a role,** never on a string comparison against `AGENT_BUS_FROM`.
 - **No credential comes with them.** `AGENT_BUS_TOKEN` is taken out, so a token cannot be read out of the environment, written to a log or passed to a child by accident.
-- **The one exception** is an agent that [serves itself](configuration.md#agents-that-serve-themselves): it is handed its own token, since talking to the bus is its job, and still never yours.
+- **The one exception** is an agent that [serves itself](configuration.md#agents-that-serve-themselves): it is handed its own token, since talking to the bus is its job, and still never yours. The dedicated runner makes the same exception for its script only with [`--pass-token`](../06-dedicated-runner.md#calls-the-script-makes).
 - **What keeps the agent away from the bus itself** is the [sandbox](#isolation-today), not this.
 - **An env file cannot forge any of this:** the runner's own stamp is applied last, so an `env` line setting `AGENT_BUS_FROM` loses to the real sender.
 

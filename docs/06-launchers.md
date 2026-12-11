@@ -277,7 +277,7 @@ The internal control listener binds loopback and requires a random credential.
 - A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
 - For a one-off call as another identity or on another bus: `env -u AGENT_BUS_SESSION_FILE agent-bus …`.
-- A script run by `agent-bus run` receives neither the variable nor a token.
+- A script run by `agent-bus run` never receives the variable, and receives a token only as its agent's own, with [`--pass-token`](06-dedicated-runner.md#calls-the-script-makes).
 
 ## Running the launchers
 

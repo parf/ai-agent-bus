@@ -145,6 +145,6 @@ agent-bus call '#time-advanced' now
 ## Further reading
 
 - 📜 **Script rules:** how the CLI hands over the message, the ask and the work folder: [script agents](../06-dedicated-runner.md#script-agents).
-- 🔐 **A per-message script holds no bus credential;** only a [process that serves itself](write-agent-process.md) does ([what runs as what](../runner/security.md#what-runs-as-what)).
+- 🔐 **A per-message script holds no bus credential** unless you start it with [`--pass-token`](../06-dedicated-runner.md#calls-the-script-makes); a [process that serves itself](write-agent-process.md) always holds its own ([what runs as what](../runner/security.md#what-runs-as-what)).
 - 🧩 **Settings and Secret:** the split and where each lives: [Configuration](../03-records-agent.md#configuring-a-template).
 - 🧭 **Before using an agent in production:** [what a good agent does](../10-writing-an-agent.md).
