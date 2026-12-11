@@ -510,6 +510,8 @@ if (args[0] === "app-server") {
   const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
   const clients = new Set(), subscribed = new Set();
   let rollout = !!process.env.TEST_EXISTING;
+  let writerConflicts = 0;
+  const activeWriter = process.env.TEST_ACTIVE_WRITER;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
     fetch: (req, s) => s.upgrade(req) ? undefined : new Response("ready"),
     websocket: { open: ws => clients.add(ws), close: ws => { clients.delete(ws); subscribed.delete(ws); }, message(ws, data) {
@@ -521,6 +523,7 @@ if (args[0] === "app-server") {
       if (m.method === "thread/loaded/list") result = { data: existsSync(dir + "/tui-ready") ? [thread.id] : [] };
       if (m.method === "thread/read") result = { thread };
       if (m.method === "thread/start") { subscribed.add(ws); result = { thread }; }
+      else if (m.method === "thread/resume" && (activeWriter === "always" || writerConflicts++ < Number(activeWriter || 0))) error = { code: -32600, message: "thread " + thread.id + " already has an active writer" };
       else if (m.method === "thread/resume" && rollout) { subscribed.add(ws); result = { thread: { ...thread, turns: m.params.excludeTurns ? [] : thread.turns } }; }
       else if (m.method === "thread/resume") error = { code: -32600, message: "no rollout found for thread id " + thread.id };
       if (m.method === "thread/turns/list") result = { data: thread.turns.slice(-m.params.limit).reverse() };
@@ -652,6 +655,31 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   const write = (packet: object) => { s!.write(JSON.stringify(packet) + "\n"); };
   return { next, write, finish, server };
 }
+
+test("ab-codex retries its directory's thread while Codex releases the writer", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "codex-writer-"));
+  const bus = scratchBus();
+  const env = { TEST_EXISTING: "1" };
+  try {
+    const blocked = await runtimeRun("codex", join(dir, "blocked"), bus.addr, {
+      bridge: false, env: { ...env, TEST_ACTIVE_WRITER: "always" },
+    });
+    expect(await blocked.finish()).toBe(1);
+    expect(bus.records.size).toBe(0);
+    expect(existsSync(join(dir, "blocked", "tui-ready"))).toBe(false);
+
+    const plain = await runtimeRun("codex", join(dir, "plain"), bus.addr, {
+      bridge: false, env: { ...env, TEST_ACTIVE_WRITER: "1" },
+    });
+    expect(await plain.finish()).toBe(0);
+    const args = await Bun.file(join(dir, "plain", "tui-args-1.json")).json() as string[];
+    expect(args.slice(args.indexOf("resume"), args.indexOf("resume") + 2)).toEqual(["resume", "thread-from-codex"]);
+    const tui = await Bun.file(join(dir, "plain", "tui-env.json")).json();
+    expect(tui.AGENT_BUS_SESSION_ID).toBe("thread-from-codex");
+    expect(bus.seen).toContain("/register");
+  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
 
 for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_fromopencode"]] as const) {
   test(`ab-${runtime}'s Ask AI start answers a panel question from the person's own session, and an ordinary start is unchanged`, async () => {
@@ -1149,7 +1177,7 @@ test("an Ask AI Codex or OpenCode session gets the client face as the person ins
   expect(opencodeFaceServers(true, face, file, env)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: {} } });
   const [flag, table] = codexFaceArgs(false, face, file);
   expect(flag).toBe("-c");
-  expect(table).toStartWith('mcp_servers.agent-bus={command="/opt/ab/agent-bus",args=["mcp"],env={AGENT_BUS_SESSION_FILE="/run/user/1/ab/session.json"},enabled=true,');
+  expect(table).toStartWith('mcp_servers.agent-bus={command="/opt/ab/agent-bus",args=["mcp"],env={AGENT_BUS_SESSION_FILE="/run/user/1/ab/session.json",AGENT_BUS_WAIT_FOR_SESSION_FILE="1"},enabled=true,');
   expect(opencodeFaceServers(false, face, file)).toEqual({ "agent-bus": { type: "local", command: face, environment: { AGENT_BUS_SESSION_FILE: file } } });
   // The launcher hands both its own Ask AI switch, and builds no face entry any other way.
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");

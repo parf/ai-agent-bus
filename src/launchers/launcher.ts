@@ -11,7 +11,7 @@ import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace,
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Agy, validateAgyBinding } from "../mcp/agy.ts";
-import { Codex } from "../mcp/codex.ts";
+import { AppServerError, Codex, type Thread } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
 import {
   agyAccountHome,
@@ -31,7 +31,7 @@ import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
 import { localAddress, runtimeBinary } from "./local.ts";
-import { accountOf, Terminal } from "./terminal.ts";
+import { accountOf, cleanLabel, Terminal } from "./terminal.ts";
 import { skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
 import { quietClaudeEnv, withLaunchSettings } from "./claude-launch.ts";
 import { claudeHook, CodexState, opencodeEvent } from "./state-events.ts";
@@ -80,6 +80,21 @@ const log = (s: string) => say(process.stderr, "31", s);           // red: broke
 const adapterLog = (s: string, ok?: boolean) => ok ? note(s) : log(s);
 // Each Claude account keeps its own login, plugins and transcripts.
 const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+
+// Match the kernel lock by its full path, so another profile or an old lock file
+// cannot be mistaken for this thread's current writer.
+function codexWriter(id: string): string {
+  try {
+    const path = realpathSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "thread-writer-locks", `${id}.lock`));
+    const listing = spawnSync("lslocks", ["--json", "--notruncate", "--output", "PID,COMMAND,PATH"], { encoding: "utf8", timeout: 2_000 });
+    if (listing.status === 0) {
+      const { locks } = JSON.parse(listing.stdout) as { locks: { pid: number; command?: string | null; path: string }[] };
+      const writer = locks.find(lock => lock.path === path && Number.isSafeInteger(lock.pid) && lock.pid > 0);
+      if (writer) return `writer PID ${writer.pid} (${cleanLabel(writer.command ?? undefined) || "process"})`;
+    }
+  } catch { /* The lock may have been released or the host may not expose it. */ }
+  return "writer PID unavailable";
+}
 
 // Cleanup removes the run directory and its session files. Save only this
 // owner-only log and give the caller its path without relaying its contents.
@@ -381,6 +396,7 @@ ${COPYRIGHT}`);
     return theirs;
   };
   let codexTurns: CodexTurns | undefined;
+  let codexThread: Thread | undefined;
   const explicit = process.env.AGENT_BUS_NAME?.trim().toLowerCase();
   let remote: string | undefined;
   const tuiEnv: Record<string, string> = {};
@@ -581,6 +597,25 @@ ${COPYRIGHT}`);
     if (tuiArgs.includes("fork") || tuiArgs.includes("exec")) throw new Error("the launcher supports interactive start and resume");
     session = bindings.select(asPerson ? [] : requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
+    if (!fresh) {
+      // Let Codex acquire the writer before changing this conversation's bus identity.
+      const deadline = Date.now() + 2_000;
+      for (;;) {
+        try {
+          codexThread = await codex.openThread(session.id);
+          break;
+        } catch (error) {
+          if (!(error instanceof AppServerError) || error.code !== -32600 ||
+              error.message !== `thread ${session.id} already has an active writer`) throw error;
+          if (Date.now() >= deadline) {
+            const title = cleanLabel(session.name ?? undefined);
+            const details = title ? `${JSON.stringify(title)} in ${JSON.stringify(cwd)}` : JSON.stringify(cwd);
+            throw new Error(`${error.message} (${details}, ${codexWriter(session.id)}); retry after the writer exits`);
+          }
+        }
+        await sleep(Math.min(200, Math.max(0, deadline - Date.now())));
+      }
+    }
     runtimeArgs = tuiArgs.filter((a, i) => a !== "--last" && i !== resumeIndex && !(requested && i === resumeIndex + 1));
   }
   // A new OpenCode session is saved as Ask AI's now, a new Codex thread when the TUI opens it.
@@ -650,7 +685,7 @@ ${COPYRIGHT}`);
   const { bindThread, bindSession, bindAgy } = binders;
   held = binders.held;
   if (codex) {
-    const thread = fresh ? undefined : await codex.openThread(session.id);
+    const thread = codexThread;
     if (thread) bindThread(thread);
     // Fresh threads need the TUI's enforced settings too. Remote resume
     // rejects permission overrides and inherits the server's configuration.

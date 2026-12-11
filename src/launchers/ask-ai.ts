@@ -470,7 +470,7 @@ export function codexFaceArgs(askAI: boolean, faceCommand: string[], envFile: st
     const [command, ...args] = askAIClientCommand(faceCommand, env);
     return ["-c", `mcp_servers.${ASK_AI_CLIENT_SERVER}={command=${toml(command)},args=[${args.map(toml).join(",")}],enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`];
   }
-  return ["-c", `mcp_servers.agent-bus={command=${toml(faceCommand[0]!)},args=[${faceCommand.slice(1).map(toml).join(",")}],env={AGENT_BUS_SESSION_FILE=${toml(envFile)}},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`];
+  return ["-c", `mcp_servers.agent-bus={command=${toml(faceCommand[0]!)},args=[${faceCommand.slice(1).map(toml).join(",")}],env={AGENT_BUS_SESSION_FILE=${toml(envFile)},AGENT_BUS_WAIT_FOR_SESSION_FILE="1"},enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve",${codexPrompted()}}`];
 }
 
 /**

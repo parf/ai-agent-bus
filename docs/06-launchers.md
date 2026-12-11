@@ -58,6 +58,8 @@ Follow the [receipt rules](04-messaging.md#receipts).
 
 `ab-codex` resumes in the launch directory and hides the model-switch reminder near a usage limit, startup tips, update prompts and informational App Server version notices. Usage warnings and compatibility errors still appear.
 
+If Codex reports an active writer for the selected thread, `ab-codex` briefly retries that thread. If the writer stays active, it reports the thread, directory, and writer PID when the system exposes it. Use `--fresh` to start a new conversation.
+
 | Concern | Behavior |
 |---|---|
 | Startup | Find the installed runtime and integration assets; explain missing prerequisites; work without a repository checkout |

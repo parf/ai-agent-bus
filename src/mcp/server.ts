@@ -20,7 +20,7 @@ import { version, versionOutput } from "./version.ts";
 import { describe, sidecarMessage, codexMessage } from "./messages.ts";
 import { CALL_MAX_MS } from "./tool-access.ts";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { markFace, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
@@ -65,7 +65,15 @@ function loadSessionEnv(): void {
     if (typeof env[key] === "string") process.env[key] = env[key];
   }
 }
-if (!person) loadSessionEnv();
+if (!person) {
+  const file = process.env.AGENT_BUS_SESSION_FILE;
+  // Codex can start MCP during resume, before the launcher binds the bus identity.
+  if (file && process.env.AGENT_BUS_WAIT_FOR_SESSION_FILE === "1") {
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(file) && Date.now() < deadline) await Bun.sleep(25);
+  }
+  loadSessionEnv();
+}
 // No session file and no token: a plain `claude` started the local-scope
 // channel name an ab-claude session left in this directory
 // (docs/06-launchers.md#smart-launchers). There is nothing to serve, so the
