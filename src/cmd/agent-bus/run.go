@@ -68,9 +68,11 @@ type agent struct {
 	read           []string
 	stayRegistered bool // preserve the registration for an external supervisor
 	// passToken is the launcher's --pass-token, never JSON or package
-	// metadata; token is the agent's own credential, held only then.
+	// metadata; token is the agent's own credential, held only then, and
+	// addr the bus this runner reads, the one place it may go.
 	passToken bool
 	token     string
+	addr      string
 	say       io.Writer
 	stop      context.Context // ends on ctrl-c or `stop`; an answer retried while the daemon is away gives up then
 }
@@ -121,6 +123,16 @@ func serveScript(args []string) error {
 	// Both, because the person who started it is watching the terminal and
 	// whoever runs `logs` later is not.
 	ag.say = io.MultiWriter(os.Stderr, log)
+	// The bus this runner is about to read, resolved as its transport
+	// resolves it: the address given, or else the socket found with the
+	// launcher's credential. A script handed the agent's token goes there.
+	if ag.passToken {
+		if ag.addr = explicitAddress(); ag.addr == "" {
+			if ag.addr, err = api.DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != ""); err != nil {
+				return err
+			}
+		}
+	}
 
 	if err := postQuiet("/register", protocol.Record{
 		Name: ag.Name, Kind: protocol.KindAgent, Script: ag.Script, Descr: ag.Descr,
@@ -142,6 +154,10 @@ func serveScript(args []string) error {
 	useToken(tok)
 	if ag.passToken {
 		ag.token = tok
+		// useToken may have moved this runner to the shared socket.
+		if moved := explicitAddress(); moved != "" {
+			ag.addr = moved
+		}
 	}
 
 	fmt.Fprintf(ag.say, "%s is %s (%s, %d at a time, sandbox %s, work %s); ctrl-c to stop\n",
@@ -657,10 +673,17 @@ func handle(ag agent, e protocol.Envelope) {
 	}
 	// --pass-token: the agent's own token, the one this runner obtained and
 	// never an inherited one or the Secret's, kept like a Secret value: off
-	// any command line and masked in the log.
+	// any command line and masked in the log. The Secret cannot name its bus.
 	private := secret
 	if ag.token != "" {
-		private = append(append([]string{}, secret...), "AGENT_BUS_TOKEN="+ag.token)
+		kept := []string{}
+		for _, kv := range secret {
+			if !strings.HasPrefix(kv, "AGENT_BUS_ADDR=") {
+				kept = append(kept, kv)
+			}
+		}
+		secret = kept
+		private = append(append([]string{}, kept...), "AGENT_BUS_TOKEN="+ag.token)
 	}
 	line := ag.box.Wrap(ports.Job{
 		Argv: argv, Work: ag.work, Read: ag.read, Env: env, Secret: private, Net: ag.Network,
@@ -678,12 +701,9 @@ func handle(ag agent, e protocol.Envelope) {
 	// stamps win over it.
 	cmd.Env = append(append(childEnv(os.Environ()), secret...), env...)
 	if ag.token != "" {
-		cmd.Env = append(cmd.Env, "AGENT_BUS_TOKEN="+ag.token)
-		// The token goes to this runner's own bus alone: an --addr given
-		// before `run` is not in the environment the script inherits.
-		if addr := explicitAddress(); addr != "" {
-			cmd.Env = append(cmd.Env, "AGENT_BUS_ADDR="+addr)
-		}
+		// The token goes to this runner's own bus alone, whatever the
+		// environment or the Secret named.
+		cmd.Env = append(cmd.Env, "AGENT_BUS_TOKEN="+ag.token, "AGENT_BUS_ADDR="+ag.addr)
 	}
 	errs := redacting(ag.say, private)
 	cmd.Stderr = errs

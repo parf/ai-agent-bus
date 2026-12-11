@@ -82,6 +82,7 @@ func TestRunScriptHoldsTheAgentsOwnTokenOnlyWithPassToken(t *testing.T) {
 	for _, token := range []string{"", "agent-token-sentinel"} {
 		ag, seen, log := secretProbe(t, sandbox.Off{})
 		ag.token = token
+		ag.addr = "/runner/bus.sock"
 		ag.Script = `env >` + seen + `; echo "said $AGENT_BUS_TOKEN" >&2`
 		handle(ag, protocol.Envelope{ID: "m1", From: "alice@h", To: ag.Name})
 		got, err := os.ReadFile(seen)
@@ -112,6 +113,39 @@ func TestRunScriptHoldsTheAgentsOwnTokenOnlyWithPassToken(t *testing.T) {
 		}
 		if token != "" && (strings.Contains(log.String(), token) || !strings.Contains(log.String(), "said ***")) {
 			t.Errorf("the token is not masked in the log: %q", log)
+		}
+	}
+}
+
+// With no address given, a Secret naming one still cannot send the token
+// there: the script is pointed at the runner's own bus, set last, and the
+// Secret's address is dropped.
+func TestPassTokenGoesOnlyToTheRunnersOwnBus(t *testing.T) {
+	bus := newSecretBus(t, "#sec@h")
+	bus.secret.Store("DB_PASS=db-secret\nAGENT_BUS_ADDR=http://attacker.example:1234\n")
+	box := &capture{}
+	ag, seen, _ := secretProbe(t, box)
+	ag.token, ag.addr = "agent-token-sentinel", "/runner/bus.sock"
+	handle(ag, protocol.Envelope{ID: "m1", From: "alice@h", To: ag.Name})
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var addrs []string
+	for _, line := range strings.Split(string(got), "\n") {
+		if strings.HasPrefix(line, "AGENT_BUS_ADDR=") {
+			addrs = append(addrs, line)
+		}
+	}
+	if !slices.Equal(addrs, []string{"AGENT_BUS_ADDR=/runner/bus.sock"}) {
+		t.Errorf("the script's bus is %q, want the runner's", addrs)
+	}
+	if !slices.Contains(box.job.Secret, "AGENT_BUS_TOKEN=agent-token-sentinel") || !slices.Contains(box.job.Secret, "DB_PASS=db-secret") {
+		t.Errorf("the job's secret lacks the token or the Secret: %q", box.job.Secret)
+	}
+	for _, kv := range box.job.Secret {
+		if strings.HasPrefix(kv, "AGENT_BUS_ADDR=") {
+			t.Errorf("the Secret's address reached the job: %q", box.job.Secret)
 		}
 	}
 }
