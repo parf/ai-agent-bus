@@ -1,6 +1,6 @@
 // `agent-bus run`, the dedicated runner, publishes a shell script as an agent.
 //
-// The script never sees the bus: this process is the inbox's one reader, it
+// The script never reads the inbox: this process is its one reader, it
 // spawns the script per message, and the script's stdout is the reply. That
 // is the whole contract (docs/06-dedicated-runner.md#script-agents).
 //
@@ -67,8 +67,12 @@ type agent struct {
 	work           string
 	read           []string
 	stayRegistered bool // preserve the registration for an external supervisor
-	say            io.Writer
-	stop           context.Context // ends on ctrl-c or `stop`; an answer retried while the daemon is away gives up then
+	// passToken is the launcher's --pass-token, never JSON or package
+	// metadata; token is the agent's own credential, held only then.
+	passToken bool
+	token     string
+	say       io.Writer
+	stop      context.Context // ends on ctrl-c or `stop`; an answer retried while the daemon is away gives up then
 }
 
 const (
@@ -136,6 +140,9 @@ func serveScript(args []string) error {
 	}
 	os.Setenv("AGENT_BUS_NAME", ag.Name)
 	useToken(tok)
+	if ag.passToken {
+		ag.token = tok
+	}
 
 	fmt.Fprintf(ag.say, "%s is %s (%s, %d at a time, sandbox %s, work %s); ctrl-c to stop\n",
 		ag.Name, ag.Script, ag.Algo, ag.Instances, ag.box.Name(), ag.work)
@@ -242,8 +249,18 @@ var runUsage = verbUsage("run")
 func describe(args []string) (agent, error) {
 	var ag agent
 	pos, flags, err := split(args)
-	if err := only(flags, err, "algo", "descr", "sandbox", "allow", "network", "roles", "tags", "stay-registered", "package-dir", "no-asks"); err != nil {
+	if err := only(flags, err, "algo", "descr", "sandbox", "allow", "network", "roles", "tags", "stay-registered", "package-dir", "no-asks", "pass-token"); err != nil {
 		return ag, err
+	}
+	// The token is granted by the bare flag alone: a value, even =false, is
+	// refused rather than read as on.
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "--pass-token=") {
+			return ag, errors.New("--pass-token takes no value")
+		}
 	}
 
 	// -5 means five at a time. It is not a --flag, so it arrives as a
@@ -320,6 +337,12 @@ func describe(args []string) (agent, error) {
 	// Overridden by the flag the same way -N overrides the JSON form.
 	if v := flags["sandbox"]; v != "" {
 		ag.Sandbox = v
+	}
+	// Not under a sandbox: its job's environment goes on systemd-run's command
+	// line, and the bus socket is not mounted in.
+	ag.passToken = has(flags, "pass-token")
+	if ag.passToken && ag.Sandbox == "on" {
+		return ag, errors.New("--pass-token works only with --sandbox=off")
 	}
 	if has(flags, "allow") {
 		ag.Allow = allow(flags)
@@ -632,8 +655,15 @@ func handle(ag agent, e protocol.Envelope) {
 		}
 		return
 	}
+	// --pass-token: the agent's own token, the one this runner obtained and
+	// never an inherited one or the Secret's, kept like a Secret value: off
+	// any command line and masked in the log.
+	private := secret
+	if ag.token != "" {
+		private = append(append([]string{}, secret...), "AGENT_BUS_TOKEN="+ag.token)
+	}
 	line := ag.box.Wrap(ports.Job{
-		Argv: argv, Work: ag.work, Read: ag.read, Env: env, Secret: secret, Net: ag.Network,
+		Argv: argv, Work: ag.work, Read: ag.read, Env: env, Secret: private, Net: ag.Network,
 	})
 	cmd := exec.Command(line[0], line[1:]...)
 	if ag.Algo != algoArgs {
@@ -642,11 +672,20 @@ func handle(ag agent, e protocol.Envelope) {
 	cmd.Dir = ag.work
 	// The runner's environment, less what is the runner's alone: an AB_ROLE_*
 	// would be a role nobody holds, and the token is the agent's credential,
-	// which a script never holds (docs/06-dedicated-runner.md#script-agents).
-	// The secret sits between the two: it wins over the shell's value of a
-	// name, and the message's own stamps win over it.
+	// which a script holds only by --pass-token, set last
+	// (docs/06-dedicated-runner.md#script-agents). The secret sits between
+	// the two: it wins over the shell's value of a name, and the message's own
+	// stamps win over it.
 	cmd.Env = append(append(childEnv(os.Environ()), secret...), env...)
-	errs := redacting(ag.say, secret)
+	if ag.token != "" {
+		cmd.Env = append(cmd.Env, "AGENT_BUS_TOKEN="+ag.token)
+		// The token goes to this runner's own bus alone: an --addr given
+		// before `run` is not in the environment the script inherits.
+		if addr := explicitAddress(); addr != "" {
+			cmd.Env = append(cmd.Env, "AGENT_BUS_ADDR="+addr)
+		}
+	}
+	errs := redacting(ag.say, private)
 	cmd.Stderr = errs
 
 	out, err := cmd.Output()
