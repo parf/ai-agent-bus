@@ -89,6 +89,25 @@ class Calls(unittest.TestCase):
         self.assert_exact(b'MOVE', [7])
         self.assertFalse(any(b'UID COPY' in c for c in self.server.commands))
 
+    def test_capabilities_are_read_again_after_xoauth2(self):
+        self.enable('MOVE', 'UIDPLUS')
+        self.cfg['auth'] = 'xoauth2'
+        self.env.clear()
+        self.env.update(IMAP_USERNAME=fixture.USER, IMAP_CLIENT_ID='fixture-client', IMAP_CLIENT_SECRET='fixture-secret', IMAP_REFRESH_TOKEN='fixture-refresh')
+        with patch.object(fixture.proxy, 'google_access_token', return_value=fixture.TOKEN):
+            self.assertIn('UID 7 moved; source removed', self.call('move 7 Destination'))
+        verbs = [c.split()[1] for c in self.server.commands if b' ' in c.strip()]
+        self.assertIn(b'CAPABILITY', verbs[verbs.index(b'AUTHENTICATE') + 1:])
+        self.assert_exact(b'MOVE', [7])
+
+    def test_refused_capability_after_login_fails_without_writes(self):
+        self.enable('MOVE', 'UIDPLUS')
+        self.server.capability_refused = True
+        answer = self.call('move 7 Destination')
+        self.assertEqual(answer, 'error: IMAP server refused the operation')  # Not the stale list's MOVE refusal.
+        self.assertEqual(self.writes(), [])
+        self.assertIn(7, self.server.messages)
+
     def test_fallback_move_has_exact_copy_store_expunge_and_keeps_other_deleted_mail(self):
         self.enable('UIDPLUS')
         self.call('read 7 --no-mark')

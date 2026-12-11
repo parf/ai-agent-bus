@@ -89,3 +89,30 @@ class SessionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FixtureSessionTests(unittest.TestCase):
+    """The session against the local fake, which offers IDLE only after login."""
+    setUpClass = classmethod(test_imap.IMAPTests.setUpClass.__func__)
+    setUp = test_imap.IMAPTests.setUp
+
+    def session(self):
+        session = Session(lambda: test_imap.proxy.config(self.cfg), self.env, self.work.name, Clock())
+        self.addCleanup(session.close)
+        return session
+
+    def test_capabilities_are_read_again_after_login(self):
+        self.server.extra_capabilities = ['IDLE']
+        session = self.session()
+        session.snapshot()
+        self.assertIn('IDLE', session.connection.capabilities)
+        verbs = [c.split()[1] for c in self.server.commands if b' ' in c.strip()]
+        self.assertIn(b'CAPABILITY', verbs[verbs.index(b'LOGIN') + 1:])
+
+    def test_refused_capability_after_login_is_a_session_failure(self):
+        self.server.extra_capabilities = ['IDLE']
+        self.server.capability_refused = True
+        session = self.session()
+        with self.assertRaises(SessionError):
+            session.snapshot()
+        self.assertIsNone(session.connection)

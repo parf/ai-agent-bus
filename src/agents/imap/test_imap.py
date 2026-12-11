@@ -65,6 +65,9 @@ class Handler(socketserver.BaseRequestHandler):
                 tag, command, *args = line.strip().split(b' ', 2)
                 rest = args[0] if args else b''
                 if command == b'CAPABILITY':
+                    if authed and getattr(self.server, 'capability_refused', False):
+                        send(tag + b' NO capability unavailable')
+                        continue
                     send(b'* CAPABILITY IMAP4rev1 AUTH=XOAUTH2' + (b' LIST-STATUS SPECIAL-USE' if self.server.list_status else b'') + (b' ENABLE UTF8=ACCEPT' if getattr(self.server, 'utf8', False) else b'') + b''.join(b' ' + cap.encode() for cap in getattr(self.server, 'extra_capabilities', []) if authed))
                 elif command == b'LOGIN':
                     self.server.logins.append(rest)
