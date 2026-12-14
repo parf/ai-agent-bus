@@ -207,7 +207,8 @@ AgentBus position. `owner` and `maintainer` are generated and cannot be assigned
 - `bob(secrets)` or `@devs(secrets)` lets bob, or every member of `@devs` (nested included), read that record's Secret and Configuration, and their digests in listings.
 - It works on 👾, 📡 and 👥. Every write, ACL, Maintainer and record edit stays the Owner's and Maintainers'.
 - Only a named user or agent, or a stored `@group`, holds it; `*`, `@owner` and `@agent` cannot.
-- On a 👥, whose ACL is its membership, a `(secrets)` entry is no membership; it is the only role a 👥 takes.
+- On a 👥, whose ACL is its membership, a `(secrets)` entry is no membership and grants no use: its holder reads the Secret and Configuration and does not see the group or its members. It is the only role a 👥 takes; the faces list it apart, as a reader.
+- A group grant follows the group: whoever edits `@devs` in `@devs(secrets)` changes who reads.
 - No agent may declare `secrets` as an application role. Reads are not logged.
 
 Faces cannot widen these permissions. Enter ACLs in the project's
