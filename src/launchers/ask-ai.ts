@@ -240,12 +240,14 @@ export function codexAdminArgs(admin: boolean): string[] {
 }
 
 /**
- * Codex's trust in Ask AI's own working directory, per run: its documented
- * config override, so the person's config.toml is never edited and nothing
- * wider than that one directory is trusted. Only for an Ask AI start.
+ * Codex's trust in the launch directory, per run, for every ab-codex start, so
+ * Codex never stops to ask: its documented config override, so the person's
+ * config.toml is never edited and nothing wider than that one directory is
+ * trusted. The inline-table form, because Codex reads a dotted `-c` key path
+ * without its quotes and refuses a directory whose name holds a dot.
  */
-export function codexTrustArgs(askAI: boolean, cwd: string): string[] {
-  return askAI ? ["-c", `projects.${JSON.stringify(cwd)}.trust_level="trusted"`] : [];
+export function codexTrustArgs(cwd: string): string[] {
+  return ["-c", `projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`];
 }
 
 /**

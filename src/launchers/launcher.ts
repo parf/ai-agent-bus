@@ -566,7 +566,7 @@ ${COPYRIGHT}`);
       serverArgs.push(...authentication.args);
       tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = authentication.token;
     }
-    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken), ...codexTrustArgs(!!askAI, cwd));
+    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken), ...codexTrustArgs(cwd));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -712,7 +712,7 @@ ${COPYRIGHT}`);
     const userArgs = [...runtimeArgs];
     const remoteArgs = ["--remote", remote!, ...(tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN ? ["--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN"] : []), "-C", cwd];
     resumedArgs = () => [...remoteArgs, ...(codex!.thread ? ["resume", session.id] : enforced), ...userArgs];
-    runtimeArgs = [...remoteArgs, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(!!askAI, cwd)]), ...runtimeArgs];
+    runtimeArgs = [...remoteArgs, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(cwd)]), ...runtimeArgs];
   } else if (opencode) {
     bindSession(session.id);
     // `--server` connects the TUI where the launcher already is; the directory

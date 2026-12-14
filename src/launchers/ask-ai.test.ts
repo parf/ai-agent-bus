@@ -1208,9 +1208,9 @@ test("an Ask AI Codex or OpenCode session gets the client face as the person ins
   expect(launcher).not.toContain('"agent-bus": {');
 });
 
-test("Ask AI trusts its own working directory in Codex per run, and only in an Ask AI start", () => {
-  expect(codexTrustArgs(true, "/Users/a/.local/state/agent-bus-ask-ai/work")).toEqual(["-c", 'projects."/Users/a/.local/state/agent-bus-ask-ai/work".trust_level="trusted"']);
-  expect(codexTrustArgs(false, "/Users/a")).toEqual([]);
+test("ab-codex trusts exactly its launch directory in Codex per run, in every start, dotted names included", () => {
+  expect(codexTrustArgs("/Users/a/.local/state/agent-bus-ask-ai/work")).toEqual(["-c", 'projects={"/Users/a/.local/state/agent-bus-ask-ai/work"={trust_level="trusted"}}']);
+  expect(codexTrustArgs("/app/realty/.ai-team/w1")).toEqual(["-c", 'projects={"/app/realty/.ai-team/w1"={trust_level="trusted"}}']);
 });
 
 test("Ask AI's Claude settings answer auto mode's first-use question and change no permission", () => {
