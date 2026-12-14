@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -132,14 +131,5 @@ func (b *Bus) groupMembers(name string) ([]string, bool) {
 	if !ok || r.Kind != protocol.KindGroup || !b.live(r) {
 		return nil, false
 	}
-	if r.ParsedAllow == nil {
-		return r.Allow, true
-	}
-	members := make([]string, 0, len(r.Allow))
-	for _, term := range r.Allow {
-		if !strings.Contains(term, "(") {
-			members = append(members, term)
-		}
-	}
-	return members, true
+	return useActors(r), true
 }

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -25,17 +26,33 @@ func (b *Bus) may(caller string, r protocol.Record) bool {
 		return false
 	}
 	alias := b.alias(caller)
-	actors := r.ACLActors()
-	// A Group's (secrets) entry reads its private values and grants no use.
-	if r.Kind == protocol.KindGroup && r.ParsedAllow != nil {
-		actors, _ = b.groupMembers(r.Name)
-	}
-	for _, s := range actors {
+	for _, s := range useActors(r) {
 		if s == "*" || s == caller || alias != "" && s == alias || b.runtimeTerm(caller, s, r) || b.member(caller, s) {
 			return true
 		}
 	}
 	return false
+}
+
+// useActors is the actors an ACL grants use to, for may and admits alike.
+// A Group's (secrets) entry reads its private values and grants no use: on a
+// Group only its plain terms, its membership, count (docs/02-access.md#acl).
+func useActors(r protocol.Record) []string {
+	if r.Kind == protocol.KindGroup && r.ParsedAllow != nil {
+		return plainTerms(r.Allow)
+	}
+	return r.ACLActors()
+}
+
+// plainTerms is a list without its role-carrying terms.
+func plainTerms(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, term := range list {
+		if !strings.Contains(term, "(") {
+			out = append(out, term)
+		}
+	}
+	return out
 }
 
 type agentInboxAccessError struct{}

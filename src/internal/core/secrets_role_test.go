@@ -290,3 +290,22 @@ func TestSecretsRoleReadsNoMount(t *testing.T) {
 		t.Fatalf("ann read the mount's token through (secrets): %v", err)
 	}
 }
+
+// A forwarding hop is judged by the same membership: an agent's (secrets)
+// entry on a group does not admit it into the group's distribution.
+func TestSecretsEntryOnAGroupAdmitsNoForwarder(t *testing.T) {
+	b := secretsFixture(t)
+	acl := []string{"alice@h", "#bot@h(secrets)"}
+	if _, err := b.Manage("alice@h", Management{Name: "@team", Allow: &acl}); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	admitted, control := b.admits(b.records["@team"], "#bot@h"), b.admits(b.records["@team"], "alice@h")
+	b.mu.Unlock()
+	if admitted || !control {
+		t.Fatalf("admits #bot@h(secrets) %v, the member alice %v", admitted, control)
+	}
+	if got, err := b.Secret("@team", "#bot@h"); err != nil || got != "K=v" {
+		t.Fatalf("the control, #bot reading @team's secret: %q, %v", got, err)
+	}
+}

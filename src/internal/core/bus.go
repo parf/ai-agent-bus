@@ -1867,7 +1867,7 @@ func (b *Bus) rolesMayPass(src, dst protocol.Record, e protocol.Envelope) error 
 // b.mu.
 func (b *Bus) admits(r protocol.Record, name string) bool {
 	alias := b.alias(name)
-	for _, s := range r.ACLActors() {
+	for _, s := range useActors(r) {
 		// "*" is every active User and Agent (docs/02-access.md#acl), so it
 		// admits a forwarding agent and never a queue or topic source.
 		if s == "*" && b.actor(name) || s == name || alias != "" && s == alias || b.member(name, s) || b.runtimeTerm(name, s, r) {
