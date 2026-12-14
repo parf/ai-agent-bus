@@ -188,8 +188,8 @@ func (b *Bus) normalizeAllowTerms(in []string, r protocol.Record, checkReference
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s", ErrBadName, err)
 		}
-		if len(roles) > 0 && (r.Kind == protocol.KindGroup || r.Kind == protocol.KindUser) {
-			return nil, fmt.Errorf("%w: role assignments are not group members or user grants", ErrKind)
+		if err := roleAllowed(a, roles, r.Kind); err != nil {
+			return nil, err
 		}
 		// Every actor form, a group's included; a load keeps what is stored.
 		if checkReferences {
@@ -246,6 +246,40 @@ func (b *Bus) normalizeAllowTerms(in []string, r protocol.Record, checkReference
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// roleAllowed says whether an ACL term may carry its roles on a record of
+// kind. A User takes none. A Group's ACL is its membership, so it takes only
+// secrets, whose entry reads the Group's private values and is no membership.
+// secrets is held by a named principal or a stored Group, never by the
+// wildcard or a runtime term (docs/02-access.md#acl).
+func roleAllowed(actor string, roles []string, kind string) error {
+	if len(roles) == 0 {
+		return nil
+	}
+	if kind == protocol.KindUser {
+		return fmt.Errorf("%w: role assignments are not user grants", ErrKind)
+	}
+	if kind == protocol.KindGroup && (len(roles) != 1 || roles[0] != protocol.RoleSecrets) {
+		return fmt.Errorf("%w: role assignments are not group members; a group's ACL takes only %s", ErrKind, protocol.RoleSecrets)
+	}
+	if slices.Contains(roles, protocol.RoleSecrets) && (actor == "*" || reservedTerm(strings.ToLower(actor))) {
+		return fmt.Errorf("%w: %s is held by a named user or agent, or a stored @group, not %s", ErrBadName, protocol.RoleSecrets, actor)
+	}
+	return nil
+}
+
+// roleTerms is a list's role-carrying terms, sorted: on a Group, its
+// (secrets) entries, which are no members.
+func roleTerms(list []string) []string {
+	var out []string
+	for _, term := range list {
+		if strings.Contains(term, "(") {
+			out = append(out, term)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // manages includes the daemon Owner's accepted node-wide management override.
@@ -516,6 +550,11 @@ func (b *Bus) SetGroup(caller, name string, members []string) error {
 	default:
 		owner = old.Owner
 	}
+	// The whole membership, never its (secrets) entries, which are no members
+	// and only an ACL edit by a manager changes.
+	if exists {
+		normalized = append(normalized, roleTerms(old.Allow)...)
+	}
 	b.setGroup(name, owner, normalized)
 	r := b.records[name]
 	if err := validateKind(r); err != nil {
@@ -713,6 +752,11 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		allow, err := b.normalizeAllow(*change.Allow, r)
 		if err != nil {
 			return protocol.Record{}, err
+		}
+		// An Administrator edits a Group's membership only: a (secrets)
+		// entry is no membership, so it stays the managers' to grant.
+		if !b.manages(who, r) && !slices.Equal(roleTerms(r.Allow), roleTerms(allow)) {
+			return protocol.Record{}, ErrNotOwner
 		}
 		r.Allow = allow
 	}

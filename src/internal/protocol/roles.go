@@ -21,6 +21,11 @@ func ValidRole(s string) bool {
 	return true
 }
 
+// RoleSecrets is the one ACL role AgentBus reserves: it grants reading the
+// record's Configuration and Secret, never a write, and no application may
+// declare it (docs/02-access.md#acl).
+const RoleSecrets = "secrets"
+
 type RoleGrant struct {
 	Actor string
 	Roles []string

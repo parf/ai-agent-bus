@@ -362,13 +362,13 @@ func validateRestored(r protocol.Record) error {
 func (b *Bus) incorrect(r protocol.Record) string {
 	hasAssignments := false
 	for _, raw := range r.Allow {
-		_, roles, err := protocol.ParseACLTerm(raw)
+		actor, roles, err := protocol.ParseACLTerm(raw)
 		if err != nil {
 			return err.Error()
 		}
 		hasAssignments = hasAssignments || len(roles) > 0
-		if len(roles) > 0 && (r.Kind == protocol.KindGroup || r.Kind == protocol.KindUser) {
-			return "group membership and user records take no assigned roles"
+		if err := roleAllowed(actor, roles, r.Kind); err != nil {
+			return err.Error()
 		}
 	}
 	if hasAssignments {
@@ -397,7 +397,8 @@ func (b *Bus) incorrect(r protocol.Record) string {
 	// A nested group nothing holds would pass its grant to whoever created
 	// it, which no write of this version allows (manage.go groupMember).
 	if r.Kind == protocol.KindGroup {
-		for _, m := range r.Allow {
+		for _, raw := range r.Allow {
+			m, _, _ := protocol.ParseACLTerm(raw)
 			if g, ok := b.records[m]; groupName(m) && (!ok || g.Kind != protocol.KindGroup) {
 				return "its member " + m + " is no group"
 			}

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -124,11 +125,21 @@ func validStatus(s string) error {
 
 // groupMembers is a live Group's membership, its allow list; an absent or
 // inactive Group has none and grants nothing (docs/constitution.md#-group).
+// A secrets entry reads the Group's private values and is no member.
 // Caller holds b.mu.
 func (b *Bus) groupMembers(name string) ([]string, bool) {
 	r, ok := b.records[name]
 	if !ok || r.Kind != protocol.KindGroup || !b.live(r) {
 		return nil, false
 	}
-	return r.Allow, true
+	if r.ParsedAllow == nil {
+		return r.Allow, true
+	}
+	members := make([]string, 0, len(r.Allow))
+	for _, term := range r.Allow {
+		if !strings.Contains(term, "(") {
+			members = append(members, term)
+		}
+	}
+	return members, true
 }
