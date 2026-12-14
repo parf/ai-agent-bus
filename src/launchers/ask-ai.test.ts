@@ -503,6 +503,7 @@ if (args[0] === "login") process.exit(process.env.TEST_LOGGED_OUT ? 1 : 0);
 if (args[0] === "app-server") {
   const config = args.filter((a, i) => args[i - 1] === "-c");
   writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
+    trust: config.filter(c => c.startsWith("projects=")),
     admin: config.some(c => c.includes("agent-bus-ask-ai-admin")) || !!process.env.AGENT_BUS_ADMIN_TOKEN,
     bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH }));
   // As Codex does: turn and item events reach only a connection that started or resumed the thread, and a
@@ -626,8 +627,9 @@ if (args[0] === "serve") {
 
 // One launcher run of a runtime with its stand-in: with a bridge, the runner's
 // end of it; without, an ordinary start that ends at once.
-async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: string, opts: { bridge: boolean; loggedOut?: boolean; args?: string[]; env?: Record<string, string> }) {
-  mkdirSync(join(dir, "work"), { recursive: true });
+async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: string, opts: { bridge: boolean; loggedOut?: boolean; args?: string[]; env?: Record<string, string>; work?: string }) {
+  const work = join(dir, opts.work ?? "work");
+  mkdirSync(work, { recursive: true });
   const bridge = join(dir, "bridge.sock");
   const listener = createServer();
   if (opts.bridge) { listener.listen(bridge); await once(listener, "listening"); }
@@ -638,7 +640,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
   if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
   else writeFileSync(join(dir, "done"), "");
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(opts.args ?? [])], { cwd: join(dir, "work"), env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(opts.args ?? [])], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const finish = async () => {
     writeFileSync(join(dir, "done"), "");
     const code = await within(proc.exited, 15_000);
@@ -673,6 +675,26 @@ test.if(process.platform === "linux")("ab-codex uses a private Unix socket insid
     expect(args).not.toContain("--remote-auth-token-env");
     expect(existsSync(remote.slice("unix://".length))).toBe(false);
     expect(args).toContain("thread-from-codex");
+  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+// The trust -c is TOML read by Codex, so the launch folder must come back as exactly one key, whatever it holds.
+const trusted = (arg: string) => Object.keys((Bun.TOML.parse(arg) as { projects: Record<string, { trust_level: string }> }).projects);
+
+test("an ordinary ab-codex start trusts exactly its launch folder, in the App Server and the TUI, whatever its name holds", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "codex-trust-"));
+  const bus = scratchBus();
+  try {
+    const name = 'q"uote\\back[bracket].dot';
+    const launched = await runtimeRun("codex", dir, bus.addr, { bridge: false, work: name });
+    expect(await launched.finish()).toBe(0);
+    const work = join(dir, name);
+    const want = 'projects={' + JSON.stringify(work) + '={trust_level="trusted"}}';
+    expect((await launched.server()).trust).toEqual([want]);
+    const args = await Bun.file(join(dir, "tui-args-1.json")).json() as string[];
+    expect(args.filter((a, i) => args[i - 1] === "-c" && a.startsWith("projects="))).toEqual([want]);
+    expect(trusted(want)).toEqual([work]);
   } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -1211,6 +1233,11 @@ test("an Ask AI Codex or OpenCode session gets the client face as the person ins
 test("ab-codex trusts exactly its launch directory in Codex per run, in every start, dotted names included", () => {
   expect(codexTrustArgs("/Users/a/.local/state/agent-bus-ask-ai/work")).toEqual(["-c", 'projects={"/Users/a/.local/state/agent-bus-ask-ai/work"={trust_level="trusted"}}']);
   expect(codexTrustArgs("/app/realty/.ai-team/w1")).toEqual(["-c", 'projects={"/app/realty/.ai-team/w1"={trust_level="trusted"}}']);
+  for (const cwd of ['/srv/q"uote', "/srv/back\\slash", "/srv/[bracket]", '/srv/a.b/"[\\]"']) {
+    const [flag, arg] = codexTrustArgs(cwd);
+    expect(flag).toBe("-c");
+    expect(trusted(arg!)).toEqual([cwd]);
+  }
 });
 
 test("Ask AI's Claude settings answer auto mode's first-use question and change no permission", () => {
