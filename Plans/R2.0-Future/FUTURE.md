@@ -14,6 +14,7 @@
 
 | Forced launcher restarts, background servers included | A crash that `--restart` cannot survive because the Codex app-server or `opencode serve` died too; then a `--restart=force` that also rebuilds the owned server, with the t13 ownership check on each rebuild (owner, 2026-10-19: "if needed, later we add force restarts, with bg restarts"). Today `--restart` restarts only a TUI that crashed ([launchers](../../docs/06-launchers.md#smart-launchers)) |
 | The container runner's token out of its environment | A container runtime where `podman inspect` or `docker inspect` readers are not trusted: `-e AGENT_BUS_TOKEN` shows the runner's token there; read it from a file or a `podman --secret` instead ([container image](../../src/container/README.md#run)) |
+| Codex `-c` migration in the launchers | codex 0.177.4 marks -c deprecated. Before upgrading codex past the release that removes -c, migrate the launcher's -c use (trust, approval_policy, sandbox_mode) ([launchers](../../docs/06-launchers.md#smart-launchers)) |
 The stable proposals are indexed in [topics](README.md#topics). Assign a release only when the owner does; generic ideas remain here.
 
 ## Plugin namespace
