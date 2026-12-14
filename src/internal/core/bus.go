@@ -1084,8 +1084,8 @@ func (b *Bus) Config(name, caller string) (json.RawMessage, error) {
 	n = b.resolve(n)
 	r, known := b.served(n)
 	// The order Secret uses: unseen is no such name, then the kind, then who
-	// reads it. mayReadPrivate is within canSee.
-	if !known || !b.canSee(who, r) {
+	// reads it. mayReadPrivate is within canSee; a Group's (secrets) entry is not.
+	if !known || !b.canSee(who, r) && !b.mayReadByRole(who, r) {
 		return nil, fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
 	if !holdsPrivate(r.Kind) {
@@ -1180,7 +1180,7 @@ func (b *Bus) Secret(name, caller string) (string, error) {
 	// not see the name learns only that — the same order Send uses. One who
 	// sees it and may not read it is told it is private: the Owner, the
 	// Maintainers and an Agent itself read it (docs/constitution.md#-private-values).
-	if !known || !b.canSee(who, r) {
+	if !known || !b.canSee(who, r) && !b.mayReadByRole(who, r) {
 		return "", fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
 	if !holdsPrivate(r.Kind) {

@@ -25,7 +25,12 @@ func (b *Bus) may(caller string, r protocol.Record) bool {
 		return false
 	}
 	alias := b.alias(caller)
-	for _, s := range r.ACLActors() {
+	actors := r.ACLActors()
+	// A Group's (secrets) entry reads its private values and grants no use.
+	if r.Kind == protocol.KindGroup && r.ParsedAllow != nil {
+		actors, _ = b.groupMembers(r.Name)
+	}
+	for _, s := range actors {
 		if s == "*" || s == caller || alias != "" && s == alias || b.runtimeTerm(caller, s, r) || b.member(caller, s) {
 			return true
 		}

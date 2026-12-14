@@ -67,6 +67,9 @@ func TestSecretsRoleReadsOnEveryKind(t *testing.T) {
 			if got, err := b.Config(name, who); err != nil || string(got) != `{"k":1}` {
 				t.Errorf("%s reading %s's configuration: %s, %v", who, name, got, err)
 			}
+			if name == "@team" {
+				continue // a group's entry grants no sight of it: TestSecretsEntryOnAGroupGivesNoUse
+			}
 			if r, ok := b.Lookup(who, name); !ok || r.ConfigSHA == "" || r.SecretSHA == "" || r.Secret != "" || len(r.Config) != 0 {
 				t.Errorf("%s is told %s as %+v; want both digests and no value", who, name, r)
 			}
@@ -144,6 +147,31 @@ func TestSecretsEntryOnAGroupIsNoMembership(t *testing.T) {
 	}
 	if _, err := b.Manage("alice@h", Management{Name: "@team", Allow: &[]string{"bob@h(other)"}}); err == nil {
 		t.Error("a group's ACL took an application role")
+	}
+}
+
+// Nor any use of the group itself: bob reads @team's Secret and
+// Configuration and does not see the group, its members or its card.
+func TestSecretsEntryOnAGroupGivesNoUse(t *testing.T) {
+	b := secretsFixture(t)
+	b.mu.Lock()
+	may := b.may("bob@h", b.records["@team"])
+	b.mu.Unlock()
+	if may {
+		t.Fatal("bob(secrets) on @team passes may() on the group")
+	}
+	if members := b.Groups("bob@h")["@team"]; len(members) != 0 {
+		t.Fatalf("bob sees @team's members: %v", members)
+	}
+	if _, ok := b.Lookup("bob@h", "@team"); ok {
+		t.Fatal("bob sees @team's card")
+	}
+	if got, err := b.Secret("@team", "bob@h"); err != nil || got != "K=v" {
+		t.Fatalf("the control, bob reading @team's secret: %q, %v", got, err)
+	}
+	// dan, a plain member, still sees all of it.
+	if members := b.Groups("dan@h")["@team"]; len(members) == 0 {
+		t.Fatal("the control, a member, sees no members")
 	}
 }
 
