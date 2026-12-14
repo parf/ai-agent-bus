@@ -30,7 +30,8 @@ export function formatConfiguration(raw: string, pretty = false): string {
 }
 
 export async function configuration(ctx: Ctx, rec?: Rec): Promise<string | undefined> {
-  if (!rec?.can_manage || !["agent", "service", "group"].includes(rec.kind)) return undefined;
+  // config_sha reaches only who may read the value: Owner, Maintainers and a (secrets) ACL entry.
+  if (!(rec?.can_manage || rec?.config_sha) || !["agent", "service", "group"].includes(rec.kind)) return undefined;
   let raw: string;
   try { raw = await ctx.bus<string>("GET", pathOf("record.config"), { query: { name: rec.name }, raw: true }); } catch (e) {
     if (e instanceof Refusal && e.status === 403) return undefined;
@@ -39,11 +40,11 @@ export async function configuration(ctx: Ctx, rec?: Rec): Promise<string | undef
   return raw.trim() === "null" ? "" : formatConfiguration(raw, true);
 }
 
-/** Stored bytes only; the caller has already enforced management visibility. */
-export function ConfigurationPreview({value,editHref,sha}:{value:string|undefined;editHref:string;sha?:string}) {
+/** Stored bytes only; the daemon decided who reads them. No editHref for a reader who cannot write. */
+export function ConfigurationPreview({value,editHref,sha}:{value:string|undefined;editHref?:string;sha?:string}) {
   if (!value) return null;
   return <Card title={<>Configuration{sha ? <code class="config-sha" title={sha}>sha {sha.slice(0,8)}</code> : null}</>} icon="settings" id="configuration" className="configuration-preview"
-    actions={<><button type="button" class="btn btn-secondary btn-sm" data-action="expand-configuration" aria-expanded="false">Expand</button><a class="small" href={editHref}>Edit</a></>}>
+    actions={<><button type="button" class="btn btn-secondary btn-sm" data-action="expand-configuration" aria-expanded="false">Expand</button>{editHref ? <a class="small" href={editHref}>Edit</a> : null}</>}>
     <pre data-configuration-json tabindex="0"><code><Json value={value} /></code></pre>
   </Card>;
 }

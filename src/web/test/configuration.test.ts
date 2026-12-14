@@ -11,13 +11,16 @@ test("configuration formatting changes only JSON whitespace", () => {
 
 import { configuration } from "../configuration.tsx";
 import type { Ctx, Rec } from "../ctx.ts";
-test("configuration never fetches or shows a non-manager's value", async () => {
+test("configuration never fetches or shows a value its caller may not read", async () => {
   let reads = 0;
   const ctx = { bus: async () => { reads++; return '{"channel":"protected"}'; } } as unknown as Ctx;
   expect(await configuration(ctx, {name:"#worker@h", kind:"agent", can_manage:false} as Rec)).toBeUndefined();
   expect(reads).toBe(0);
   expect(await configuration(ctx, {name:"#worker@h", kind:"agent", can_manage:true} as Rec)).toContain('"channel": "protected"');
   expect(reads).toBe(1);
+  // A (secrets) reader is told config_sha, and only it, so the page asks the daemon.
+  expect(await configuration(ctx, {name:"db@h", kind:"service", can_manage:false, config_sha:"ab12"} as Rec)).toContain('"channel": "protected"');
+  expect(reads).toBe(2);
 });
 
 import { storeConfiguration } from "../pages/records.tsx";

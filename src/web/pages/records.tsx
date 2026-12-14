@@ -337,7 +337,7 @@ function RecordFields({ kind, st, mode, rec, errId, metadata = {} }: { metadata?
       </div>
     </fieldset> : null}
     {kind === "agent" || kind === "service" ? <SecretField name="secret" label="Secret (ENV)" st={st} errId={errId} placeholder="PGPASSWORD=..."
-      help={{ label: "About the secret", tip: `Keep secrets in Secret and config in Configuration. The stored Secret is never shown.`, title: "Secret (ENV)", items: ["Dotenv assignments, checked before saving. Comments, optional export and quoted multiline values are allowed; nothing is evaluated; CRLF becomes LF.", kind === "agent" ? "Its Owner, Maintainers and the agent itself read it back, with agent-bus secret." : "Its Owner and Maintainers read it back, with agent-bus secret.", "No page displays the stored value; a form starts empty."] }}
+      help={{ label: "About the secret", tip: `Keep secrets in Secret and config in Configuration. The stored Secret is never shown.`, title: "Secret (ENV)", items: ["Dotenv assignments, checked before saving. Comments, optional export and quoted multiline values are allowed; nothing is evaluated; CRLF becomes LF.", kind === "agent" ? "Its Owner, Maintainers, a (secrets) ACL entry and the agent itself read it back, with agent-bus secret." : "Its Owner, Maintainers and a (secrets) ACL entry read it back, with agent-bus secret.", "No page displays the stored value; a form starts empty."] }}
       hint={mode === "create" ? "Optional. Leave empty to register without one." : privateHint("secret", !!rec?.secret_sha)} /> : null}
     {kind === "agent" ? <SecretHelp help={metadata} /> : null}
     {mode === "save" && st.values.config !== undefined && (kind === "agent" || kind === "service") ? <ConfigurationField st={st} errId={errId} kind={kind} stored={!!rec?.config_sha} /> : null}
@@ -497,7 +497,7 @@ async function detail(ctx: Ctx, pathKind: string, subscriptionError?: { name: st
         {events ? <EventsCard events={events} name={rec.name} expanded={ctx.q("events") === "all"} /> : null}
         {counters}
         {hasDeclaredConfig || hasDeclaredSecrets ? <Card title="Package settings" icon="settings">{hasDeclaredConfig ? <ConfigurationHelp help={metadata} value={config} /> : null}{hasDeclaredSecrets ? <SecretHelp help={metadata} /> : null}</Card> : null}
-        <ConfigurationPreview value={config} editHref={editHref} sha={rec.config_sha} />
+        <ConfigurationPreview value={config} editHref={rec.can_manage ? editHref : undefined} sha={rec.config_sha} />
         {rec.kind === "pubsub" && onList && !manage ? <form method="post" action="/record" class="actions">
           <span>Your inbox receives publications from this list.</span><input type="hidden" name="name" value={rec.name} /><Button name="action" value="unsubscribe" tone="secondary" icon="log-out">Take my inbox off this list</Button>
         </form> : null}

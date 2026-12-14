@@ -76,7 +76,7 @@ Every page reads records as JSON from `/ls`, `/inactive` or `/lookup`.
 | `ttl`, `bound`, `overflow` | Retention, Queue bound, When full (`ring` → drop the oldest, else refuse) |
 | `allow[]` | editable in Settings; non-empty grants appear in Status & Policy |
 | `subs[]` | route destination (first entry) or Deliver-To list; list count on PubSub |
-| `secret_sha`, `config_sha` | authorized digests; Configuration is fetched separately for managers, Secret bytes never appear |
+| `secret_sha`, `config_sha` | authorized digests; Configuration is fetched separately for managers and a `(secrets)` reader, Secret bytes never appear |
 | `can_manage`, `can_transfer` | which controls render |
 | `route_allowed` | route state: `true` allowed, `false` refused, absent unreported |
 | `readers` | number; absent → `unavailable` |
@@ -384,7 +384,7 @@ Being able to view the record, or being the agent itself, does not grant log acc
 | Left, 2 | **Events** `id=events`: recent preview or full retained log ([below](#events-card)) | agent |
 | Left, 3 | **Queue & counters** card `id=counters`: one Messages summary as on Agents; Readers only when non-zero, Oldest held only while a message is held and the age is known. Empty cards are omitted; no duplicate in/out, held or lost rows | all but service and resource |
 | Left, 4 | **Package settings**: declared Configuration and Secret keys, when any; names and help only for Secret | agent |
-| Left, 5 | **Configuration** `id=configuration`: stored JSON only, pretty-printed read-only for managers, with Edit and an Expand control; long JSON scrolls within a capped block. No card when unconfigured | agent, service |
+| Left, 5 | **Configuration** `id=configuration`: stored JSON only, pretty-printed read-only for managers and a `(secrets)` reader, with an Expand control and, for managers, Edit; long JSON scrolls within a capped block. No card when unconfigured | agent, service |
 | Left, 6 | One-line subscription notice with **Take my inbox off this list**: only for a non-manager on this pubsub's list | pubsub |
 | Right, 1 | **Status & Policy** card `id=status`: state badge beside its title in the header. First row: Updated and Last used side by side, each label inline with its timestamp, using the listing’s relative-time formatter with the exact timestamp in the title; absent times are omitted. Then non-empty Allow and Maintainers as compact name rows, non-default policy rows for agent, queue and user inbox: external reach, a configured non-zero bound or TTL, and ring overflow. Defaults and other kinds omit policy rows | all |
 | Right, 2 | **Subscriptions** `id=subscriptions`: immediately below Status & Policy when help offers `sub list`. Shown with a neutral accent when the visitor sees an active subscription. | agent |
@@ -791,7 +791,7 @@ Settings field hints stay short; detailed explanations belong in their help popo
 
 ### Configuration and JSON display
 
-Stored Configuration is visible only to its managers. Its expandable preview header
+Stored Configuration is visible only to its managers and a `(secrets)` reader. Its expandable preview header
 shows an eight-character SHA with the full digest in its title; Status & Policy
 does not repeat it. An absent Configuration has no preview or digest. Read-only
 JSON uses one escaped token highlighter; selection and copy preserve plain JSON.

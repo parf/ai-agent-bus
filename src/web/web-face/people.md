@@ -355,7 +355,7 @@ record is visible with `can_transfer` (its Owner or the daemon Owner).
 | `tags` | comma-separated labels with help | stored tags; typed on refusal; `personal` from `?tag=personal` | Personal groups belong in their Owner's Personal view and restrict members and Maintainers to the Owner and the Owner's agents | editable when the record is manageable; the daemon restricts Personal changes to its Owner or daemon Owner |
 | `edit_sharing` | hidden `1` | — | — | edit with *assign* |
 | `maintainers` | line-list textarea | stored, one per line; typed on refusal | “One user, group or agent per line. They change this group's members as its Owner does.” | register and edit; *assign*, else **disabled** |
-| `secret` | Secret (ENV), textarea, 1 row, `autocomplete=off`, `spellcheck=false` | always empty | `TOKEN=...`; register: “Optional. Its Owner and Maintainers read it back with agent-bus secret.” Edit: whether a secret is stored, and that blank keeps it | register; edit when visible and `can_manage`; else **disabled** (an Administrator is not a manager by rank) |
+| `secret` | Secret (ENV), textarea, 1 row, `autocomplete=off`, `spellcheck=false` | always empty | `TOKEN=...`; register: “Optional. Its Owner and Maintainers, and a (secrets) ACL entry, read it back with agent-bus secret.” Edit: whether a secret is stored, and that blank keeps it | register; edit when visible and `can_manage`; else **disabled** (an Administrator is not a manager by rank) |
 
 Error paragraph: `id=group-error`.
 

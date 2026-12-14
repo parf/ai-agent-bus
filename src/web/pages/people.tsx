@@ -580,7 +580,7 @@ async function groupPage(ctx: Ctx): Promise<Response> {
               ? <form method="post" action="/record" class="actions"><input type="hidden" name="name" value={rec.name} /><Button name="action" value="reactivate" tone="primary" icon="power">Reactivate</Button></form>
               : <p class="muted">Its owner and assigned maintainers can reactivate it.</p>}
           </> : null}</Card> : null}
-        <ConfigurationPreview value={config} sha={rec?.config_sha} editHref={`/group/edit?name=${encodeURIComponent(key)}`} />
+        <ConfigurationPreview value={config} sha={rec?.config_sha} editHref={rec?.can_manage ? `/group/edit?name=${encodeURIComponent(key)}` : undefined} />
         {rec?.can_manage ? <a class="danger-link" href={`/record-danger?name=${encodeURIComponent(key)}`}><span><Icon name="flame" /> Danger Zone</span><span class="small">ownership and retirement</span></a> : null}
       </div>
     </div>
@@ -629,7 +629,7 @@ async function groupFormPage(ctx: Ctx, create: boolean, st: FormState = { values
         <MaintainersField st={st} errId="group-error" canAssign={assign}
           value={v("maintainers", (rec?.maintainers ?? []).join("\n"))} />
         <SecretField name="secret" label="Secret (ENV)" help={{ label: "About the secret", tip: "Keep secrets in Secret and config in Configuration. Stored Secret is never displayed." }} st={st} errId="group-error" placeholder="TOKEN=..." disabled={!create && !rec?.can_manage}
-          hint={create ? "Optional. Its Owner and Maintainers read it back with agent-bus secret." : rec?.can_manage ? privateHint("secret", !!rec.secret_sha) : undefined} />
+          hint={create ? "Optional. Its Owner and Maintainers, and a (secrets) ACL entry, read it back with agent-bus secret." : rec?.can_manage ? privateHint("secret", !!rec.secret_sha) : undefined} />
         {!create && st.values.config !== undefined ? <ConfigurationField st={st} errId="group-error" disabled={!rec?.can_manage} stored={!!rec?.config_sha} /> : null}
       </div>
       <FieldError id="group-error" error={st.error} />
