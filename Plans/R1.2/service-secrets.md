@@ -1,6 +1,6 @@
 # Read-only service secrets
 
-📌 **TL;DR:** Let people read a record's Secret and Configuration without being able to change them, through one universal access level for every kind. Today reading needs Owner or Maintainer authority, which also grants writing. Owner, 2026-12-05: to be thought through; no design yet.
+📌 **TL;DR:** Let people read a record's Secret and Configuration without being able to change them, through one universal access level for every kind. Today reading needs Owner or Maintainer authority, which also grants writing. Built 2026-12-14 as the reserved [ACL role `secrets`](../../docs/02-access.md#acl); read logging stays open.
 
 ## The gap
 

@@ -43,8 +43,9 @@ The no-daemon-change criterion applies to catalogue entries; whether the whole s
 
 ## Read-only service secrets
 
-- ☐ SSR1 [Read-only service secrets](service-secrets.md#the-gap): a universal reader level: people read a record's Secret and Configuration (services first in mind) without changing them, the same rule for every kind; owner, 2026-12-05, "think through"; granted as an ACL role `user(secrets)` / `@group(secrets)` (owner, 2026-12-14). Owner, 2026-12-14: "do it right now; then test; release", docs updated with it. Reads are not logged in this cut (writes stay audited as today); read logging stays with Q73.
+- ✅ SSR1 [Read-only service secrets](service-secrets.md#the-gap): a universal reader level: people read a record's Secret and Configuration (services first in mind) without changing them, the same rule for every kind; owner, 2026-12-05, "think through"; granted as an ACL role `user(secrets)` / `@group(secrets)` (owner, 2026-12-14). Owner, 2026-12-14: "do it right now; then test; release", docs updated with it. Reads are not logged in this cut (writes stay audited as today); read logging stays with Q73.
   - Acceptance: `bob(secrets)` or `@devs(secrets)` in a record's ACL lets bob read that record's Secret (`agent-bus secret`) and Configuration and nothing more: every write, ACL, Maintainer and record edit is still refused; a record that does not list the role gives nothing; works on 👾, 📡 and 👥; `secrets` is refused as an application role name; a mutant that lets the role write, or reads without the ACL entry, fails. Docs: ACL and private values say it.
+  - State: built on `ab-w1b/SSR1`; result in [DONE](DONE.md#read-only-service-secrets).
 
 ## Windows CLI client
 

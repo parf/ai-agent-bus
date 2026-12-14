@@ -1,5 +1,9 @@
 # Done — R1.2
 
+## Read-only service secrets
+
+- ✅ SSR1 [read-only secrets](service-secrets.md#direction), built 2026-12-14 on `ab-w1b/SSR1`. `bob(secrets)` or `@devs(secrets)` in a record's ACL reads its Secret, Configuration and their digests on 👾, 📡 and 👥, and writes nothing. The check is a fallback: today's Owner and Maintainer check runs first, and a refusal there keeps its error. Only a named principal or a stored group holds the role; `*`, `@owner` and `@agent` are refused, a 👥 takes no other role, and its `(secrets)` entry is no membership. An Administrator's membership edit cannot add or drop a `(secrets)` entry, and a whole-membership write keeps them. A mount reads nothing through it. No agent may declare `secrets`; the role does reach an agent in the sender's envelope roles, as `owner` and `maintainer` do. Reads are not logged ([Q73](QUESTIONS.md)). The web shows Configuration to the reader without the edit link. Mutants, each failing an assertion: the role writes or manages, a read without the entry, a group-held role ignored, the fallback asked first, the entry counted as membership, the application-role refusal dropped, the wildcard refusal dropped, the Administrator guard dropped, and a whole-membership write dropping the entries.
+
 ## MCP call
 
 Owner, 2026-11-17: "we need to add ab_call method to mcp"; "we should recommend to use ab_call - can reduce/simplify traffic"; "make it preferable (edit mcp help)". A typical model sends with `ab_send`, then waits with a filtered `ab_consume`: two tool calls and an invented topic and tag.
