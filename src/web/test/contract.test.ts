@@ -279,6 +279,25 @@ describe("pages as the daemon owner", () => {
       stop.abort(); await poll;
     }
   });
+  test("a record's description is a row of its own under the record's, spanning every column", async () => {
+    const rowsOf = (html: string) => html.match(/<tbody>[\s\S]*?<\/tbody>/)![0].match(/<tr\b[\s\S]*?<\/tr>/g)!;
+    const spans: number[] = [];
+    // The Owner column comes and goes with the scope: the span follows the header.
+    for (const path of ["/agents", "/agents?scope=my"]) {
+      const html = await (await req(path, { cookie: s })).text();
+      const heads = html.match(/<thead>[\s\S]*?<\/thead>/)![0].match(/<th\b/g)!.length;
+      const rows = rowsOf(html), i = rows.findIndex(r => r.includes("<code>#helper@test</code>"));
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(rows[i]).not.toContain(">Helper<");
+      expect(rows[i + 1]).toBe(`<tr class="descr-row"><td colspan="${heads}">Helper</td></tr>`);
+      spans.push(heads);
+    }
+    expect(spans[0]).toBe(spans[1]! + 1);
+    // No description, no row.
+    const rows = rowsOf(await (await req("/services", { cookie: s })).text()), j = rows.findIndex(r => r.includes("<code>db@test</code>"));
+    expect(j).toBeGreaterThanOrEqual(0);
+    expect(rows[j + 1] ?? "").not.toContain("descr-row");
+  });
   test("a group declared down is listed and shown with its state, and its owner may reactivate it", async () => {
     await api("/group", { name: "@paused", members: ["bob"] });
     await api("/manage", { name: "@paused", status: "down" });

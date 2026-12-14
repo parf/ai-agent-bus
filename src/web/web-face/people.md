@@ -282,7 +282,7 @@ credential**; **Cancel**. Success → `return`.
 
 | Column | Cell |
 |---|---|
-| Group | 👥 mark, name in `code` → `/group?name=`; `@administrators` adds pill `protected`; the description as a muted line |
+| Group | 👥 mark, name in `code` → `/group?name=`; `@administrators` adds pill `protected`; the description, when visible and set, in a row of its own under the group's, spanning every column |
 | Owner (not on Personal) | record `owner` in `code`; record not visible: muted “Not visible to you” |
 | Maintainers | comma list in `code`, or muted None; record not visible: muted “Not visible to you” |
 | Members | caller is Administrator or record visible, and members readable: one per line, or muted “No members”; else muted “Not visible to you” |

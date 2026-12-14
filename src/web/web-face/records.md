@@ -65,7 +65,7 @@ Every page reads records as JSON from `/ls`, `/inactive` or `/lookup`.
 |---|---|
 | `name` | routing name, in `<code>`; the row and page key |
 | `kind` | kind mark and pill, e.g. `👾 Agent` |
-| `descr` | description; the list's bold first line |
+| `descr` | description; on a list, a row of its own under the record's |
 | `owner` | Owner, `<code>` |
 | `maintainers[]` | `👮 Maintainers: a, b` (joined `, `), omitted when empty |
 | `tags[]` | classification badges; `personal` selects the Personal view |
@@ -180,7 +180,7 @@ unless the daemon Owner sees several owners.
 
 | Cell | Source |
 |---|---|
-| Name | kind mark and link `{detail path}?name={name}&return={this list URL with page}`; `descr` in bold over `name`, or `name` alone. Row class `owned-record` when `owner == you`, `inactive-record` when down, retired or inactive; a badge `DOWN` or `RETIRED` after the name when declared |
+| Name | kind mark and `name`, linked to `{detail path}?name={name}&return={this list URL with page}`. Row class `owned-record` when `owner == you`, `inactive-record` when down, retired or inactive; a badge `DOWN` or `RETIRED` after the name when declared |
 | Owner | `owner` |
 | Status | pill `Active` or `Inactive` |
 | Readers | `readers` or `unavailable`; zero is blank on Agents |
@@ -191,6 +191,7 @@ unless the daemon Owner sees several owners.
 | Deliver-To | count of `subs` |
 | Address / Protocol | `addr` / `protocol` pill, or `—` |
 | Updated | relative `at` |
+| Description | `descr`, when set, in a row of its own right under the record's: one cell spanning every column. The two rows share one hover and the record's Personal and inactive marks, with a border only after the pair |
 
 Numeric columns are right-aligned; every cell carries `data-label` for the
 phone layout.
@@ -279,7 +280,7 @@ Hidden: `action=create`, `kind={agent|service|queue|pubsub|resource}`,
 | `name` | Control | Kinds | Required | Prefill | Placeholder / values | Meaning |
 |---|---|---|---|---|---|---|
 | `name` | `<input id=create-name>` | all | yes | `#` for agents, empty for the other kinds; never a realm | `#name` (agent, hint `An agent's name starts with #.`), else `name` | A bare name is the norm on this node; `@realm` only for a name in another realm. Refused forms retain their submitted name, including an empty one. POST never expands or rewrites names. The saved identity is unchangeable. |
-| `descr` | input | all | no | empty | `What this {Noun} is for` | `Shown first in the registry.` |
+| `descr` | input | all | no | empty | `What this {Noun} is for` | `Shown under the name in the registry.` |
 | `addr` | input | service | yes | empty | `host:port, a path, or a URL` | where a caller reaches it |
 | `protocol` | input | service | yes | empty | `https, postgresql, smtp` | a hint; the daemon checks nothing |
 | `secret` | `<textarea rows=1 autocomplete=off spellcheck=false>` | agent, service | no | **always empty** | `PGPASSWORD=...` | opaque bytes; `Optional. Leave empty to register without one.` ⓘ |

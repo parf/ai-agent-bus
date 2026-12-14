@@ -10,7 +10,7 @@ import { h, Fragment, render, type Child } from "../jsx.ts";
 import { Ctx, LocalProblem, NotFound, Refusal, Unreachable, type CallResult, type Rec } from "../ctx.ts";
 import { DANGER_FIELD, verbCall } from "../capabilities.ts";
 import { respond } from "../ui/frame.tsx";
-import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, Button, KindIcon, DocumentationLink, Pager, recordHref } from "../ui/kit.tsx";
+import { Icon, Help, Name, PageHead, Card, Facts, Pill, Empty, Muted, DescrRow, Button, KindIcon, DocumentationLink, Pager, recordHref } from "../ui/kit.tsx";
 import { html, redirect } from "../http.ts";
 import { number, relative, stamp } from "../format.ts";
 import { PAGE_SIZE } from "../pagination.ts";
@@ -194,12 +194,12 @@ async function runnersPage(ctx: Ctx): Promise<Response> {
         <thead><tr><th>Runner</th><th>Owner</th><th>Answer</th><th>Visible agents</th></tr></thead>
         <tbody>{runners.map((r, i) => {
           const o = seen[i];
-          return <tr data-runner={r.name}>
-            <td data-label="Runner"><div class="rec-cell"><KindIcon kind="agent" /><a href={href(r.name)}><code>{r.name}</code></a></div>{r.descr ? <div class="muted small">{r.descr}</div> : null}</td>
+          return <><tr data-runner={r.name}>
+            <td data-label="Runner"><div class="rec-cell"><KindIcon kind="agent" /><a href={href(r.name)}><code>{r.name}</code></a></div></td>
             <td data-label="Owner"><code>{r.owner}</code></td>
             <td data-label="Answer">{!o ? <Pill>inactive</Pill> : "answer" in o ? <Pill tone="ok" dot>answering · v{o.answer.version ?? "?"}</Pill> : <Pill tone="warn" dot>{o.uncertain ? "no answer" : "refused"}</Pill>}</td>
             <td data-label="Visible agents">{o && "answer" in o ? number(o.answer.agents!.filter(a => visibleAgents.has(a.name)).length) : <Muted>—</Muted>}</td>
-          </tr>;
+          </tr><DescrRow text={r.descr} span={4} /></>;
         })}</tbody>
       </table></div></div>}
   </>;
@@ -338,10 +338,10 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
             const processes = r ? observedProcesses(a) : undefined;
             const queued = observedQueue(r);
             const readers = r?.readers;
-            return <tr data-agent={a.name}>
-              {/* As the agents list draws a record: description over name, then its tags. */}
+            return <><tr data-agent={a.name}>
+              {/* As the agents list draws a record: its name, then its tags, its description in a row of its own. */}
               <td data-label="Agent"><div class="rec-cell"><KindIcon kind="agent" template={r?.resource?.template} />
-                <div class="rec-title">{r ? <a href={recordHref(r, { return: view })}>{r.descr ? <><strong>{r.descr}</strong><code>{a.name}</code></> : <strong><code>{a.name}</code></strong>}</a>
+                <div class="rec-title">{r ? <a href={recordHref(r, { return: view })}><strong><code>{a.name}</code></strong></a>
                   : <><strong><code>{a.name}</code></strong><span class="muted small">its record is not visible to you</span></>}{r ? <TagBadges rec={r} /> : null}</div></div></td>
               <td data-label="State">{r ? <><Pill tone={STATE_TONE[a.state] ?? ""}>{a.state}</Pill>{!a.enabled && a.state !== "disabled" ? <div class="muted small">not enabled</div> : null}
                 {a.serves ? <div class="muted small">{a.serves === "itself" ? "serves itself" : "a script per message"}</div> : null}</> : <Muted>—</Muted>}</td>
@@ -354,7 +354,7 @@ async function runnerPage(ctx: Ctx, rec: Rec, o: Observed, note?: { done?: strin
               </> : <Muted>—</Muted>}</td>
               <td data-label="Last used">{r?.last_used ? <span title={r.last_used}>{relative(r.last_used)}</span> : <Muted>—</Muted>}</td>
               <td data-label="Manage"><a href={settingsHref(rec.name, a.key)} data-manage>Manage</a></td>
-            </tr>;
+            </tr><DescrRow text={r?.descr} span={7} /></>;
           })}</tbody>
         </table></div></div> : null}
       {showDiagnostics && shown.some(a => !visible.has(a.name)) ? <p class="muted small">The runner also reports agents whose records you cannot see. These rows are unlinked and outside the match count.</p> : null}

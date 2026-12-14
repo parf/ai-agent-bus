@@ -18,7 +18,7 @@ import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { KVCard, recordKV, storeHref } from "../ui/kv.tsx";
 import { ScheduleCard, recordSchedules } from "../ui/schedule.tsx";
 import { respond, flashRedirect, type Section } from "../ui/frame.tsx";
-import { DocumentationLink, Icon, Help, PageHead, Card, Name, Muted, KindIcon, KindPill, Pill, StatePill, Badge, Empty, Tabs, Segmented, Pager, Button, LinkButton, Avatar, Facts, recordHref, detailPath } from "../ui/kit.tsx";
+import { DocumentationLink, Icon, Help, PageHead, Card, Name, Muted, DescrRow, KindIcon, KindPill, Pill, StatePill, Badge, Empty, Tabs, Segmented, Pager, Button, LinkButton, Avatar, Facts, recordHref, detailPath } from "../ui/kit.tsx";
 import { TextField, LinesField, SecretField, TagsField, ConfigurationField, privateHint, CheckField, MaintainersField, ErrorSummary, FieldError, keep, terms, lines, type FormState, type FormError } from "../ui/forms.tsx";
 import { rangeFor, loadRange, rangeTitle, RangeNav, RangeChart } from "../ui/range.tsx";
 import { redirect, local, returnTo } from "../http.ts";
@@ -249,11 +249,11 @@ async function list(ctx: Ctx, key: ListKey): Promise<Response> {
           {filtered ? <a href={clear}>Clear filters</a> : null}</div>
         <div class="table-wrap"><div class="table-scroll"><table class="data stack record-table">
           <thead><tr><th>{firstHead}</th>{columns.map(c => <th class={c.num ? "num" : ""}>{c.head}</th>)}</tr></thead>
-          <tbody>{rows.map(r => <tr class={[r.owner === you ? "owned-record" : "", isPersonal(r) && !personal ? "personal-record" : "", outOfService(r) ? "inactive-record" : ""].join(" ")}>
+          <tbody>{rows.map(r => <><tr class={[r.owner === you ? "owned-record" : "", isPersonal(r) && !personal ? "personal-record" : "", outOfService(r) ? "inactive-record" : ""].join(" ")}>
             <td data-label={firstHead}><div class="rec-cell">{r.kind === "agent" ? <AgentPicture name={r.name} hash={knownImages.get(r.name) ?? ""} live={!!r.readers} size={24} /> : <KindIcon kind={r.kind} owner={r.kind === "user" && r.name === nodeOwner} template={r.resource?.template} />}
-              <div class="rec-title"><a href={recordHref(r, { return: here })}>{r.descr ? <><strong>{r.descr}</strong><code>{r.name}</code></> : <strong><code>{r.name}</code></strong>}</a>{declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}<TagBadges rec={r} href={tag => listUrl(k.list, { ...params, tag })} />{key === "agents" ? <EventMark summary={summaries?.get(r.name)} /> : null}</div></div></td>
+              <div class="rec-title"><a href={recordHref(r, { return: here })}><strong><code>{r.name}</code></strong></a>{declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}<TagBadges rec={r} href={tag => listUrl(k.list, { ...params, tag })} />{key === "agents" ? <EventMark summary={summaries?.get(r.name)} /> : null}</div></div></td>
             {columns.map(c => <td class={c.num ? "num" : ""} data-label={c.head}>{c.cell(r)}</td>)}
-          </tr>)}</tbody>
+          </tr><DescrRow text={r.descr} span={columns.length + 1} /></>)}</tbody>
         </table></div></div>
         <Pager label="Record pages" prev={pageNo > 1 ? listUrl(path, { ...params, page: String(pageNo - 1) }) : undefined} next={pageNo < pages ? listUrl(path, { ...params, page: String(pageNo + 1) }) : undefined}>Page {pageNo} of {pages}</Pager>
       </>}
@@ -281,7 +281,7 @@ function RecordFields({ kind, st, mode, rec, errId, metadata = {} }: { metadata?
           help={{ label: "About the name", tip: "The routing identity callers use. A bare name is the norm on this node; add @realm only for a name in another realm. It cannot be changed afterwards." }}
           hint={kind === "agent" ? "An agent's name starts with #." : undefined} />
       : <input type="hidden" name="name" value={rec!.name} />}
-    <TextField name="descr" label="Description" st={st} errId={errId} value={v("descr", rec?.descr ?? "")} placeholder={`What this ${n} is for`} hint="Shown first in the registry." wide={mode !== "create"} />
+    <TextField name="descr" label="Description" st={st} errId={errId} value={v("descr", rec?.descr ?? "")} placeholder={`What this ${n} is for`} hint="Shown under the name in the registry." wide={mode !== "create"} />
     <TagsField st={st} errId={errId} rec={rec} />
     {kind === "service" ? <>
       <TextField name="addr" label="Address" st={st} errId={errId} required value={v("addr", rec?.addr ?? "")} placeholder="host:port, a path, or a URL" hint="Where a caller reaches it." />

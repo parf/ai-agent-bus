@@ -142,7 +142,10 @@ table.data td { padding: .7rem 1rem; border-bottom: 1px solid var(--border); ver
 .card table.data td { padding: .5rem .6rem; }
 table.data tbody tr:last-child td { border-bottom: 0; }
 table.data tbody tr { transition: background var(--t-fast); }
-table.data tbody tr:hover { background: color-mix(in srgb, var(--surface-3) 60%, transparent); }
+table.data tbody tr:hover, table.data tbody tr:hover + tr.descr-row, table.data tbody tr:has(+ tr.descr-row:hover) { background: color-mix(in srgb, var(--surface-3) 60%, transparent); }
+/* A record's description row reads as one item with the record's row: one hover, one border after the pair. */
+table.data tr:has(+ tr.descr-row) > td { border-bottom: 0; padding-bottom: .2rem; }
+table.data tr.descr-row > td { padding-top: 0; color: var(--text-2); font-size: .85rem; overflow-wrap: anywhere; }
 table.data tr.hot td { color: var(--text-1); font-weight: 560; }
 table.data.fit { width: auto; min-width: 100%; }
 .rec-cell { display: flex; align-items: center; gap: .75rem; min-width: 0; }
@@ -157,8 +160,8 @@ table.data.fit { width: auto; min-width: 100%; }
 .badge { white-space: nowrap; }
 td.num .badge { display: table; margin: .2rem 0 0 auto; }
 .rec-title a:hover strong, .rec-title a:hover code { color: var(--accent-text); }
-tr.personal-record td:first-child { box-shadow: 3px 0 0 var(--tag-personal-text) inset; }
-tr.inactive-record td { background: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--surface-4) 35%, transparent) 8px 16px); }
+tr.personal-record td:first-child, tr.personal-record + tr.descr-row > td { box-shadow: 3px 0 0 var(--tag-personal-text) inset; }
+tr.inactive-record td, tr.inactive-record + tr.descr-row > td { background: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--surface-4) 35%, transparent) 8px 16px); }
 .owned-mark { color: var(--accent-text); font-size: .7rem; font-weight: 700; letter-spacing: .06em; }
 
 @media (max-width: 760px) {
@@ -169,6 +172,8 @@ tr.inactive-record td { background: repeating-linear-gradient(135deg, transparen
   table.data.stack td[data-label]::before { content: attr(data-label); color: var(--text-3); font-size: .78rem; flex: none; }
   table.data.stack td:first-child { display: block; }
   table.data.stack td:first-child::before { content: none; }
+  table.data.stack tr:has(+ tr.descr-row) { border-bottom: 0; padding-bottom: 0; }
+  table.data.stack tr.descr-row { padding-top: .1rem; }
 }
 
 /* forms */
@@ -307,7 +312,6 @@ details.agent-methods > summary { cursor:pointer; }
 
 .rec-title:has(> .record-tags) { display:block; }
 .rec-title:has(> .record-tags) > a { display:contents; }
-.rec-title:has(> .record-tags) > a > strong:not(:only-child) { display:block; }
 .rec-title > .record-tags { margin-inline-start:.4rem; }
 .rec-title .record-tags a { display:inline-block; }
 

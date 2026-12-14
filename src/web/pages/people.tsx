@@ -11,7 +11,7 @@ import { DANGER_FIELD, pathOf, perform } from "../capabilities.ts";
 import { respond, flashRedirect } from "../ui/frame.tsx";
 import { LocksCard, recordLocks, postReleaseLock } from "../ui/locks.tsx";
 import { KVCard, recordKV } from "../ui/kv.tsx";
-import { Icon, Help, PageHead, Card, Name, Muted, KindIcon, KindPill, Pill, StatePill, Badge, Empty, Tabs, Segmented, Pager, Button, LinkButton, Avatar, recordHref } from "../ui/kit.tsx";
+import { Icon, Help, PageHead, Card, Name, Muted, DescrRow, KindIcon, KindPill, Pill, StatePill, Badge, Empty, Tabs, Segmented, Pager, Button, LinkButton, Avatar, recordHref } from "../ui/kit.tsx";
 import { TextField, TextAreaField, LinesField, SecretField, TagsField, ConfigurationField, privateHint, CheckField, MaintainersField, ErrorSummary, FieldError, keep, terms, lines, type FormState } from "../ui/forms.tsx";
 import { redirect, returnTo, json, local } from "../http.ts";
 import { number, relative, minute, validTime, left } from "../format.ts";
@@ -492,13 +492,12 @@ async function groupsPage(ctx: Ctx): Promise<Response> {
       <tbody>{names.map(n => {
         const r = recs.get(n), members = groups[n];
         const visible = !!st.administrator || !!r;
-        return <tr>
-          <td data-label="Group"><a class="rec-link" href={`/group?name=${encodeURIComponent(n)}`}><KindIcon kind="group" /><code>{n}</code></a>{n === "@administrators" ? <> <Pill tone="accent">protected</Pill></> : null}{r && declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}
-            {r?.descr ? <div class="muted small">{r.descr}</div> : null}</td>
+        return <><tr>
+          <td data-label="Group"><a class="rec-link" href={`/group?name=${encodeURIComponent(n)}`}><KindIcon kind="group" /><code>{n}</code></a>{n === "@administrators" ? <> <Pill tone="accent">protected</Pill></> : null}{r && declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}</td>
           {personal ? null : <td data-label="Owner">{r ? <code>{r.owner}</code> : <Muted>Not visible to you</Muted>}</td>}
           <td data-label="Maintainers">{r ? (r.maintainers?.length ? <code>{r.maintainers.join(", ")}</code> : <Muted>None</Muted>) : <Muted>Not visible to you</Muted>}</td>
           <td data-label="Members">{visible && members ? (members.length ? <ul class="members">{members.map(m => <li><code>{m}</code></li>)}</ul> : <Muted>No members</Muted>) : <Muted>Not visible to you</Muted>}</td>
-        </tr>;
+        </tr><DescrRow text={r?.descr} span={personal ? 3 : 4} /></>;
       })}</tbody></table></div> : <Empty icon={personal ? "lock" : "kind:group"} title={personal ? "No Personal groups yet" : "No groups registered"}>{personal ? <>A Personal group is named for its Owner, <code>@{st.you}/…</code>, and lists only the Owner and the Owner's own agents.</> : undefined}</Empty>}
   </>;
   return respond(ctx, { title: personal ? "Groups · Personal" : "Groups", section: "groups", signedIn: true, you: st.you, personal }, body);

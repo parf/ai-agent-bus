@@ -41,6 +41,10 @@ export const Name = ({ children, copy }: { children?: Child; copy?: boolean }) =
        : <code class="name">{children}</code>;
 
 export const Muted = ({ children }: { children?: Child }) => <span class="muted">{children}</span>;
+/** A record's description as a full-width row of its own right under the record's row,
+ *  spanning all `span` columns of the table; no row when there is none. */
+export const DescrRow = ({ text, span }: { text?: string; span: number }) =>
+  text?.trim() ? <tr class="descr-row"><td colspan={span}>{text}</td></tr> : null;
 
 /** Zero is a muted dash, as the node strip shows it. */
 export const Figure = ({ n }: { n?: number }) => (n ?? 0) === 0 ? <span class="muted">—</span> : <>{number(n)}</>;
