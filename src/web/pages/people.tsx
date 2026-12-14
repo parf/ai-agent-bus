@@ -465,6 +465,15 @@ async function postUser(ctx: Ctx): Promise<Response> {
 
 type Groups = Record<string, string[] | null>;
 
+/** A group's ACL as members and (secrets) readers: a reader is no member (docs/02-access.md#acl). */
+export function membersAndReaders(terms: string[]): { members: string[]; readers: string[] } {
+  return { members: terms.filter(t => !t.includes("(")), readers: terms.filter(t => t.includes("(")) };
+}
+
+function Readers({ readers }: { readers: string[] }) {
+  return readers.length ? <p class="small muted">Read Secret and Configuration, not members: {readers.map((r, i) => <>{i ? ", " : null}<code>{r}</code></>)}</p> : null;
+}
+
 /** May this visitor change a group's membership? The daemon decides again. */
 function mayEdit(name: string, rec: Rec | undefined, st: Status): boolean {
   if (name === "@administrators") return !!st.daemon_owner;
@@ -490,13 +499,13 @@ async function groupsPage(ctx: Ctx): Promise<Response> {
       <caption>{plural(names.length, "group")}</caption>
       <thead><tr><th>Group</th>{personal ? null : <th>Owner</th>}<th>Maintainers</th><th>Members</th></tr></thead>
       <tbody>{names.map(n => {
-        const r = recs.get(n), members = groups[n];
+        const r = recs.get(n), split = groups[n] ? membersAndReaders(groups[n]) : undefined, members = split?.members;
         const visible = !!st.administrator || !!r;
         return <><tr>
           <td data-label="Group"><a class="rec-link" href={`/group?name=${encodeURIComponent(n)}`}><KindIcon kind="group" /><code>{n}</code></a>{n === "@administrators" ? <> <Pill tone="accent">protected</Pill></> : null}{r && declared(r) ? <> <Badge>{(r.status ?? "").toUpperCase()}</Badge></> : null}</td>
           {personal ? null : <td data-label="Owner">{r ? <code>{r.owner}</code> : <Muted>Not visible to you</Muted>}</td>}
           <td data-label="Maintainers">{r ? (r.maintainers?.length ? <code>{r.maintainers.join(", ")}</code> : <Muted>None</Muted>) : <Muted>Not visible to you</Muted>}</td>
-          <td data-label="Members">{visible && members ? (members.length ? <ul class="members">{members.map(m => <li><code>{m}</code></li>)}</ul> : <Muted>No members</Muted>) : <Muted>Not visible to you</Muted>}</td>
+          <td data-label="Members">{visible && members ? <>{members.length ? <ul class="members">{members.map(m => <li><code>{m}</code></li>)}</ul> : <Muted>No members</Muted>}<Readers readers={split!.readers} /></> : <Muted>Not visible to you</Muted>}</td>
         </tr><DescrRow text={r?.descr} span={personal ? 3 : 4} /></>;
       })}</tbody></table></div> : <Empty icon={personal ? "lock" : "kind:group"} title={personal ? "No Personal groups yet" : "No groups registered"}>{personal ? <>A Personal group is named for its Owner, <code>@{st.you}/…</code>, and lists only the Owner and the Owner's own agents.</> : undefined}</Empty>}
   </>;
@@ -535,7 +544,7 @@ async function groupPage(ctx: Ctx): Promise<Response> {
   const key = name in groups ? name : Object.keys(groups).find(k => lc(k) === lc(name));
   if (!key) throw new NotFound();
   const rec = ls.find(r => r.kind === "group" && r.name === key);
-  const members = groups[key];
+  const split = groups[key] ? membersAndReaders(groups[key]) : undefined, members = split?.members;
   const editable = mayEdit(key, rec, st);
   const config = await configuration(ctx, rec);
   const [locks, kv] = await Promise.all([recordLocks(ctx, key), recordKV(ctx, key)]);
@@ -561,7 +570,7 @@ async function groupPage(ctx: Ctx): Promise<Response> {
     <div class="detail-grid">
       <div>
         <Card title="Members" icon="kind:group" id="members-edit" actions={members ? <span class="count">{members.length}</span> : undefined}>
-          {members ? (members.length ? <ul class="members">{members.map(m => <li><code>{m}</code></li>)}</ul> : <p class="muted">No members</p>) : <p class="muted">Membership is not visible to you.</p>}
+          {members ? <>{members.length ? <ul class="members">{members.map(m => <li><code>{m}</code></li>)}</ul> : <p class="muted">No members</p>}<Readers readers={split!.readers} /></> : <p class="muted">Membership is not visible to you.</p>}
         </Card>
         {locks ? <LocksCard record={key} locks={locks} you={st.you} /> : null}
         {kv ? <KVCard kv={kv} /> : null}

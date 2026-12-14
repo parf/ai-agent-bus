@@ -285,7 +285,7 @@ credential**; **Cancel**. Success → `return`.
 | Group | 👥 mark, name in `code` → `/group?name=`; `@administrators` adds pill `protected`; the description, when visible and set, in a row of its own under the group's, spanning every column |
 | Owner (not on Personal) | record `owner` in `code`; record not visible: muted “Not visible to you” |
 | Maintainers | comma list in `code`, or muted None; record not visible: muted “Not visible to you” |
-| Members | caller is Administrator or record visible, and members readable: one per line, or muted “No members”; else muted “Not visible to you” |
+| Members | caller is Administrator or record visible, and members readable: one per line, or muted “No members”, then any `(secrets)` entries apart as readers, not members; else muted “Not visible to you” |
 
 Empty: “No groups registered”, or “No Personal groups yet” with the naming rule
 `@<you>/…`.
@@ -315,7 +315,7 @@ group**, **Cancel**. Success → **303** `/group?name=<stored name>`.
 | Meta | record visible: `Owner` chip, “👮 Maintainers: a, b” or “none” (`@administrators`: “none — its Owner follows daemon ownership”), a `Personal` pill when set. Hidden: muted “Owner and Maintainers are not visible to you.” |
 | `@administrators` only | pill `protected` + ⓘ (direct users only, never empty, the Owner always a member; adding a name creates a profile; nesting it elsewhere grants no authority); cards **What membership grants** (Ordinary users · Ordinary groups · Membership lists) and **What it does not grant** (The Owner, or each other · Services, Queues and PubSub · This group) — static text |
 | Description | when visible and set |
-| Members `id=members-edit` | one per line with the count, or muted “No members”; unreadable: muted “Membership is not visible to you.” |
+| Members `id=members-edit` | one per line with the count, or muted “No members”; `(secrets)` entries follow apart as readers and are not counted; unreadable: muted “Membership is not visible to you.” |
 | Used by visible records | table Record (→ its page by kind) · Kind (pill) · Uses this group (`ACL`, `Maintainers`, `ACL via @outer`, `Maintainers via @outer`, joined ` · `; on a group record `member` and `member via @outer`). Face-computed from `/ls` `allow` and `maintainers`, following nested groups through `/groups` memberships. None: muted “No caller-visible record refers to this group.” |
 | Locks `id=locks` | as on every record's page ([records § locks](records.md#locks)) |
 | Danger Zone | link → `/record-danger?name=` when the record is visible and `can_manage`, naming transfer where it applies |
