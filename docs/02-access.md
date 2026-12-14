@@ -203,6 +203,13 @@ Allow-list terms may carry [application roles](03-records-agent.md#roles).
 Their actor part grants access; their labels grant no
 AgentBus position. `owner` and `maintainer` are generated and cannot be assigned.
 
+**`secrets` is the one reserved role: it reads the record's [private values](constitution.md#-private-values) and writes nothing.**
+- `bob(secrets)` or `@devs(secrets)` lets bob, or every member of `@devs` (nested included), read that record's Secret and Configuration, and their digests in listings.
+- It works on 👾, 📡 and 👥. Every write, ACL, Maintainer and record edit stays the Owner's and Maintainers'.
+- Only a named user or agent, or a stored `@group`, holds it; `*`, `@owner` and `@agent` cannot.
+- On a 👥, whose ACL is its membership, a `(secrets)` entry is no membership; it is the only role a 👥 takes.
+- No agent may declare `secrets` as an application role. Reads are not logged.
+
 Faces cannot widen these permissions. Enter ACLs in the project's
 [plain-text syntax](05-discovery.md#acl-editing), not display glyphs.
 

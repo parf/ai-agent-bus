@@ -111,8 +111,8 @@ func TestOldUsageFactsStayOnTheirCommandPages(t *testing.T) {
 		"kv":       {"default 1", "atomically: all or none", "--add writes only if absent", "--replace only if present", "Owner, Maintainers and own Agent"},
 		"schedule": {"Owner, Maintainers and own Agent", "six with a leading second", "Every time is UTC", "topic schedule"},
 		"consume":  {"several workers behind the same name"}, "unsubscribe": {"owner manages that list"},
-		"config":     {"Owner, Maintainers and own Agent", "AGENT_BUS_CONFIG", "unset when unconfigured", "never Configuration"},
-		"secret":     {"Owner, Maintainers and own Agent", "web never displays stored Secret"},
+		"config":     {"Owner, Maintainers and own Agent", "role secrets", "AGENT_BUS_CONFIG", "unset when unconfigured", "never Configuration"},
+		"secret":     {"Owner, Maintainers and own Agent", "role secrets", "web never displays stored Secret"},
 		"unregister": {"does not stop a process"}, "lock": {"Owner, Maintainers", "default 30s"},
 	}
 	for name, values := range facts {

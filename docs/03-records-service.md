@@ -9,10 +9,10 @@
 
 ## Why you'd want it
 
-- **Give access only to the people and agents that need it.** Only the service's Owner and Maintainers get its Configuration, Secret or their digests. Everyone else gets neither the values nor the digests, even if the allow list lets them see the card. A reader other than the Owner needs Maintainer access, which also lets them write the Secret and edit the ACL. [Private values](constitution.md#-private-values)
+- **Give access only to the people and agents that need it.** Only the service's Owner and Maintainers, and a user or group its ACL lists with the [role `secrets`](02-access.md#acl), get its Configuration, Secret or their digests. Everyone else gets neither the values nor the digests, even if the allow list lets them see the card. `bob(secrets)` reads and writes nothing; Maintainer access also writes the Secret and edits the ACL. [Private values](constitution.md#-private-values)
 - **Change it in one place.** A script picks up the new value on its next read, and a running agent picks it up after a reload.
 - **Keep secrets out of Git, `.env` copies and shell history.** Read credentials when the application needs them.
-- **Revoke access in one place.** Remove the Maintainer grant that gives the reader access.
+- **Revoke access in one place.** Remove the `(secrets)` entry or the Maintainer grant that gives the reader access.
 - **Read from another host.** Use the bus connection your application already uses.
 - **Keep the secret with what it belongs to.** The service address, settings and credentials live on the same record.
 
@@ -138,6 +138,8 @@ credential, held on the record and read by the record's Owner and
 Maintainers ([private values](constitution.md#-private-values)); its
 [ACL](02-access.md#acl) grants use of the service, not its credential.
 
+A `(secrets)` entry in that ACL reads the credential and writes nothing.
+
 | | |
 |---|---|
 | `agent-bus secret <name>` | print it |
@@ -150,7 +152,7 @@ Maintainers ([private values](constitution.md#-private-values)); its
 | Rule | |
 |---|---|
 | who may write it | the record's Owner and Maintainers, as for a configuration. A registration carries **neither half** — not the bytes, and not the digest — and a re-registration keeps the one already stored |
-| who may read it | the record's Owner and Maintainers, and an 👾 agent its own. A caller who sees the record and may not read it is told it is private; one who may not see it learns only that there is no such name |
+| who may read it | the record's Owner and Maintainers, an 👾 agent its own, and a [`(secrets)` ACL entry](02-access.md#acl). A caller who sees the record and may not read it is told it is private; one who may not see it learns only that there is no such name |
 | what it must be | an **env file**, in the [env-file syntax](#env-file-syntax). Nothing application-specific is checked. A refusal names the line and never repeats it; a stored Secret that is not a valid env file refuses startup |
 | which kinds hold one | 📡 `service`, 👾 `agent` and 👥 `group`, under the [private-value rule](constitution.md#-private-values). Other kinds cannot hold a Secret: the write is refused, and an invalid stored record refuses [startup](constitution.md#what-refuses-the-start). |
 | what a query gets | **`secret_sha`**, a SHA-256 of the stored bytes, on every answer that carries a record to a caller who may read the secret, and on the service's own page; anyone else gets no digest, which for a short secret would be the secret. The bytes are on no listing, record answer, page or log; the web editor only replaces it ([Configuration and Secret](../src/web/web-face/records.md#private-configuration)) |
@@ -167,7 +169,7 @@ and whether two hosts hold the same one.
 |---|---|---|
 | Content | JSON, validated and compacted | an env file, checked for basic syntax and stored as written |
 | Belongs to | an 👾 agent, a 📡 service or a 👥 group | the same three kinds |
-| Who reads it | the Owner and Maintainers, and an agent its own ([private values](constitution.md#-private-values)) | the same |
+| Who reads it | the Owner and Maintainers, an agent its own, and a `(secrets)` ACL entry ([private values](constitution.md#-private-values)) | the same |
 | What it is for | JSON settings shown to managers and passed to scripts | a credential whose whole purpose is to be read back |
 
 See [configuration](03-records-agent.md#configuring-a-template) for access and the script environment.

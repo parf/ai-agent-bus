@@ -48,7 +48,7 @@ and these of its own:
 |---|---|
 | `ttl`, `bound`, `overflow` | its inbox's message lifetime, capacity and what a full inbox does ([overflow](04-messaging.md#overflow)). Set them with [`manage`](user/cli.md#-changing-a-record) using `--ttl=duration`, `--bound=count` and `--overflow=ring\|strict` |
 | `deliver_to` | one slot: forward what arrives to another 👾, 📮 or 📣 ([Deliver-To](04-messaging.md#deliver-to)) |
-| `config`, `secret` | JSON settings visible to Owner and Maintainers, and a private env-file Secret, its Owner's and Maintainers' to write ([configuring a template](#configuring-a-template)) |
+| `config`, `secret` | JSON settings visible to Owner and Maintainers (and a [`(secrets)` ACL entry](02-access.md#acl)), and a private env-file Secret, its Owner's and Maintainers' to write ([configuring a template](#configuring-a-template)) |
 | `script` | what `agent-bus run` serves it with, written by the runner and informational ([script agents](06-dedicated-runner.md#script-agents)) |
 | `roles` | the [roles](#roles) it understands, for its Owner and administrators to know what to assign; informational |
 
@@ -163,9 +163,9 @@ Use the same command to set or read a configuration. Include the `#` prefix when
 |---|---|
 | the configuration | **arbitrary JSON, stored opaque** and compacted before storage and hashing. The compact representation must be at most **65,536 bytes (64 KiB)** so it fits in `AGENT_BUS_CONFIG`; larger writes are refused with the limit. JSON syntax is checked, not interpreted. Nothing looks for a server, a user, a mailbox or a credential. Invalid or oversized stored Configuration [refuses startup](constitution.md#what-refuses-the-start); it is not stripped from an otherwise valid record. |
 | who may write it | the record's **Owner and Maintainers** ([private values](constitution.md#-private-values)). Unlike a registration, a configuration is not something any caller may overwrite — and registering does not overwrite one either, so an agent restarting keeps what it was configured with. A registration carries **neither half**: not the bytes, and not the digest, which is derived from them and would otherwise let anyone claim any setup |
-| who may read it | the record's **Owner and Maintainers**, and an 👾 agent its own. The allow list and a 👥's membership grant use, not the configuration. A caller who sees the record and may not read it is told it is private; one who may not see it learns only that there is no such name |
+| who may read it | the record's **Owner and Maintainers**, an 👾 agent its own, and a [`(secrets)` ACL entry](02-access.md#acl), which reads and never writes. Otherwise the allow list and a 👥's membership grant use, not the configuration. A caller who sees the record and may not read it is told it is private; one who may not see it learns only that there is no such name |
 | what a query gets | **`config_sha`**, a SHA-256 of the stored bytes, on every answer that carries a record to a caller who may read it — listings, a query for one name and the answer to setting one ([configuration digests](#why-a-digest-at-all)). Other callers receive no digest |
-| presentation | Owner and Maintainers always see pretty-printed configuration on the web record page and editor; Save sends compact JSON. Secret is never displayed. Listings still carry only the authorized digest |
+| presentation | Owner, Maintainers and a `(secrets)` entry see pretty-printed configuration on the web record page and editor; Save sends compact JSON. Secret is never displayed. Listings still carry only the authorized digest |
 | nothing to store | refused: no configuration at all, something that is not JSON, and `null` — which would read back exactly like never having been configured |
 | an empty *value* | kept. `{}`, `[]`, `""`, `0` and `false` are configurations; the bus does not judge what is inside |
 
@@ -188,8 +188,8 @@ agent-bus config "$AGENT_BUS_NAME"
 ```mermaid
 flowchart LR
     Writer[Authorized manager] -->|Write JSON| Store[Stored configuration]
-    Store -->|Read| Record[Owner, Maintainers and the Agent itself]
-    Store -->|Digest only| Listing[Owner and Maintainers listing]
+    Store -->|Read| Record[Owner, Maintainers, a secrets entry and the Agent itself]
+    Store -->|Digest only| Listing[Owner, Maintainers and secrets entry listing]
 ```
 
 </details>

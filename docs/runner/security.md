@@ -167,7 +167,7 @@ Keep secrets in Secret and settings in Configuration ([configuration](../03-reco
 
 | Store | Where it lives | Who can read it | Leaves the host? |
 |---|---|---|---|
-| The record's [bus Secret](../03-records-service.md#secrets) | the daemon's database | the record's Owner and Maintainers, and the agent itself, over the bus | yes: shared through the bus with whoever may read it |
+| The record's [bus Secret](../03-records-service.md#secrets) | the daemon's database | the record's Owner and Maintainers, a [`(secrets)` ACL entry](../02-access.md#acl), and the agent itself, over the bus | yes: shared through the bus with whoever may read it |
 | The runner's host files (`runner/<agent>/env`, `runner/<agent>/<instance>/env`) | this host's `runner/` tree, mode `0700` | the runner's account, to start agents; viewing values requires host access | the runner returns only existence, SHA-256, size and variable names; writing through the bus carries the values in a message |
 
 - **Use the bus Secret** for a credential several hosts or people must share.

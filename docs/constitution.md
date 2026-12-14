@@ -506,17 +506,20 @@ the final destination's.
 
 Keep secrets in Secret and config in Configuration; see [configuration](03-records-agent.md#configuring-a-template).
 
-Configuration is JSON visible to its record's **Owner and Maintainers** in the CLI and web. Secret is an env file whose stored values are never displayed on web pages. Both use the private-value authority below; an allow list grants use, not access to these values.
+Configuration is JSON visible to its record's **Owner and Maintainers**, and to a [`secrets` ACL entry](02-access.md#acl), in the CLI and web. Secret is an env file whose stored values are never displayed on web pages. Both use the private-value authority below; an allow list grants use, not access to these values.
 
 <details>
 <summary>Readers and validation</summary>
 
 Configuration and Secret MUST be written only by the
 record's Owner or a Maintainer (Maintainer terms resolve as everywhere, nested
-groups and `@owner` included), and read only by them and, on an 👾, by that
-Agent itself. The allow list, a 👥's membership and the daemon Owner's office
-grant neither: the daemon Owner reaches them only by being made a Maintainer
-or by issuing the Owner's token, and both are audited. Everyone else gets neither bytes nor digests; a caller who may see
+groups and `@owner` included), and read only by them, on an 👾 by that
+Agent itself, and by a user or group the record's ACL lists with the reserved
+[role `secrets`](02-access.md#acl), which reads and never writes; that check
+runs only after the Owner and Maintainer check refuses. Otherwise the allow
+list, a 👥's membership and the daemon Owner's office grant neither: the daemon Owner reaches them only by being made a Maintainer,
+by a `(secrets)` ACL entry or by issuing the Owner's token, and all three are audited.
+An Administrator's membership edit on a 👥 cannot add or remove a `(secrets)` entry. Everyone else gets neither bytes nor digests; a caller who may see
 the record and not read its values is told they are private, and one who may
 not see it that there is no such name. Their content stays opaque and is the
 user's responsibility. The same authority — Owner, Maintainers and the
