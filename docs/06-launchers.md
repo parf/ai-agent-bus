@@ -51,9 +51,10 @@ Follow the [receipt rules](04-messaging.md#receipts).
 
 ## Smart launchers
 
-`ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` start sessions as the current OS user. Two start without questions:
+`ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` start sessions as the current OS user. Three start without questions:
 
 - `ab-claude` trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
+- `ab-codex` trusts the launch folder per run through `-c`; `config.toml` is never written.
 - `ab-agy` trusts the launch folder for that session only, through `agy --settings`; its settings file is never written.
 
 `ab-codex` resumes in the launch directory and hides the model-switch reminder near a usage limit, startup tips, update prompts and informational App Server version notices. Usage warnings and compatibility errors still appear.
