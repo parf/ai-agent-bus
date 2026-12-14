@@ -43,7 +43,7 @@ The no-daemon-change criterion applies to catalogue entries; whether the whole s
 
 ## Read-only service secrets
 
-- ☐ SSR1 [Read-only service secrets](service-secrets.md#the-gap): a universal reader level: people read a record's Secret and Configuration (services first in mind) without changing them, the same rule for every kind; owner, 2026-12-05, "think through". Design with the owner before any code.
+- ☐ SSR1 [Read-only service secrets](service-secrets.md#the-gap): a universal reader level: people read a record's Secret and Configuration (services first in mind) without changing them, the same rule for every kind; owner, 2026-12-05, "think through"; granted as an ACL role `user(secrets)` / `@group(secrets)` (owner, 2026-12-14). Settle read logging with the owner before any code.
   - Acceptance: set with the design.
 
 ## Windows CLI client
