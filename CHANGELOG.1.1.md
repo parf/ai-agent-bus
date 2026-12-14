@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.19 — 2026-12-14
+
+The launcher trusts its codex launch folder on every start; web record lists show each description in a full-width row under its record.
+
 ## 1.1.18 — 2026-12-11
 
 agent-bus run --pass-token hands a script its agent's own token (opt-in).
