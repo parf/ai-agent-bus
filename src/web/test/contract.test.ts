@@ -1154,6 +1154,17 @@ describe("a (secrets) reader", () => {
     expect(t).toContain("group-reader-sees");
     expect(t).not.toContain("/group/edit?name=%40readers");
   });
+  test("has a Readers field of its own on the group form, and a save keeps it", async () => {
+    const o = await signIn(owner);
+    const form = await (await req("/group/edit?name=%40readers", { cookie: o })).text();
+    const values = Object.fromEntries([...form.matchAll(/<textarea[^>]*name="([a-z]+)"[^>]*>([^<]*)<\/textarea>/g)].map(m => [m[1], m[2]]));
+    expect(values.members).toBe("owner@test\nbob");
+    expect(values.readers).toBe("bob");
+    const r = await req("/groups", { cookie: o, form: { action: "save", name: "@readers", members: "owner@test", readers: "bob" } });
+    expect(r.status).toBe(303);
+    const groups = await (await fetch("http://unix/groups", { headers: { "X-Agent-Bus-Token": owner }, unix: join(dir, "bus.sock") } as RequestInit)).json() as Record<string, string[]>;
+    expect(groups["@readers"]!.sort()).toEqual(["bob(secrets)", "owner@test"]);
+  });
 });
 
 describe("locks, resources and the nav", () => {

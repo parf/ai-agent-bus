@@ -465,10 +465,19 @@ async function postUser(ctx: Ctx): Promise<Response> {
 
 type Groups = Record<string, string[] | null>;
 
-/** A group's ACL as members and (secrets) readers: a reader is no member (docs/02-access.md#acl). */
+/** Only a `(secrets)` entry is a group's reader; any other term stays a member (docs/02-access.md#acl). */
+const isReader = (term: string) => term.endsWith("(secrets)");
+
+/** A group's ACL as members and readers: a reader is no member. */
 export function membersAndReaders(terms: string[]): { members: string[]; readers: string[] } {
-  return { members: terms.filter(t => !t.includes("(")), readers: terms.filter(t => t.includes("(")) };
+  return { members: terms.filter(t => !isReader(t)), readers: terms.filter(isReader) };
 }
+
+/** A term without its roles: `bob@h(secrets)` names `bob@h`. */
+const actorOf = (term: string) => term.replace(/\([^()]*\)$/, "");
+
+/** A Readers field line as its allow-list term, the suffix added once. */
+const readerTerm = (name: string) => `${name.replace(/\(secrets\)$/, "")}(secrets)`;
 
 function Readers({ readers }: { readers: string[] }) {
   return readers.length ? <p class="small muted">Read Secret and Configuration, not members: {readers.map((r, i) => <>{i ? ", " : null}<code>{r}</code></>)}</p> : null;
@@ -597,18 +606,18 @@ async function groupPage(ctx: Ctx): Promise<Response> {
   return respond(ctx, { title: `Group ${key}`, section: "groups", signedIn: true, you: st.you, personal: !!isPersonal(rec) }, body);
 }
 
-const GROUP_KEEP = ["config", "name", "members", "new", "descr", "tags", "maintainers", "edit_sharing"];
+const GROUP_KEEP = ["config", "name", "members", "readers", "new", "descr", "tags", "maintainers", "edit_sharing"];
 
 async function groupFormPage(ctx: Ctx, create: boolean, st: FormState = { values: {} }, status = 200): Promise<Response> {
   const [s, groups, ls] = await Promise.all([ctx.status(), ctx.groups(), ctx.ls()]);
   const name = create ? "" : (ctx.q("name") || ctx.f("name"));
-  let rec: Rec | undefined, members: string[] | null = [];
+  let rec: Rec | undefined, split = membersAndReaders([]);
   if (!create) {
     const key = name in groups ? name : Object.keys(groups).find(k => lc(k) === lc(name));
     if (!key) throw new NotFound();
     rec = ls.find(r => r.kind === "group" && r.name === key);
     if (!mayEdit(key, rec, s)) throw notYours("that group's membership cannot be changed by you");
-    members = groups[key] ?? [];
+    split = membersAndReaders(groups[key] ?? []);
   }
   if (rec && st.values.config === undefined) {
     const value = await configuration(ctx, rec);
@@ -633,8 +642,10 @@ async function groupFormPage(ctx: Ctx, create: boolean, st: FormState = { values
         <TextField name="descr" label="Description" st={st} errId="group-error" value={v("descr", rec?.descr ?? "")} placeholder="What this group is for" wide
           disabled={!create && !rec} hint={!create && !rec ? "This group's record is not visible to you, so its description is left as it is." : "Shown beside the group's name."} />
         <TagsField st={st} errId="group-error" rec={rec} disabled={!create && !rec?.can_manage} />
-        <LinesField name="members" label="Members" st={st} errId="group-error" rows={8} value={v("members", (members ?? []).join("\n"))} placeholder={"user@realm\n#agent@realm\n@nested-group"}
+        <LinesField name="members" label="Members" st={st} errId="group-error" rows={8} value={v("members", split.members.join("\n"))} placeholder={"user@realm\n#agent@realm\n@nested-group"}
           hint="One user, #agent or nested group per line; @owner is reserved for ACLs." />
+        {protectedGroup ? null : <LinesField name="readers" label="Readers" st={st} errId="group-error" value={v("readers", split.readers.map(actorOf).join("\n"))} placeholder={"user@realm\n#agent@realm"}
+          disabled={!create && !rec?.can_manage} hint="One user, #agent or group per line. Each reads this group's Secret and Configuration and is no member." />}
         <MaintainersField st={st} errId="group-error" canAssign={assign}
           value={v("maintainers", (rec?.maintainers ?? []).join("\n"))} />
         <SecretField name="secret" label="Secret (ENV)" help={{ label: "About the secret", tip: "Keep secrets in Secret and config in Configuration. Stored Secret is never displayed." }} st={st} errId="group-error" placeholder="TOKEN=..." disabled={!create && !rec?.can_manage}
@@ -654,6 +665,8 @@ async function postGroups(ctx: Ctx): Promise<Response> {
   const create = ctx.f("new") === "1";
   const name = ctx.f("name").trim();
   const members = terms(ctx.f("members")).sort();
+  // A disabled Readers field is not sent: its readers stay as stored, which an Administrator may not change.
+  const typedReaders = ctx.form!.has("readers"), readers = terms(ctx.f("readers")).map(readerTerm).sort();
   const personal = normalizeTags(ctx.f("tags")).includes("personal");
   const values = keep(ctx.form, GROUP_KEEP);
   const back = (message: string, status: number, field = create ? "name" : "members", line?: number) =>
@@ -668,8 +681,8 @@ async function postGroups(ctx: Ctx): Promise<Response> {
   if (create && exists) return back("that name is already registered", 409, "name");
   if (create && personal && !lc(name).startsWith(`@${lc(s.you)}/`)) return back(`A Personal group is named for its owner: call it @${s.you}/<name>.`, 400, "name");
   const lineHit = (msg: string) => {
-    for (const f of ["members", ...(create || ctx.form!.has("edit_sharing") ? ["maintainers"] : [])]) {
-      const n = lineRefusal(msg, lines(ctx.f(f)));
+    for (const f of ["members", ...(typedReaders ? ["readers"] : []), ...(create || ctx.form!.has("edit_sharing") ? ["maintainers"] : [])]) {
+      const n = lineRefusal(msg, lines(ctx.f(f)).map(l => f === "readers" && l.trim() ? readerTerm(l.trim()) : l));
       if (n) return { field: f, line: n, message: msg.startsWith("Line ") ? msg : `Line ${n}: ${msg}` };
     }
     return undefined;
@@ -686,11 +699,12 @@ async function postGroups(ctx: Ctx): Promise<Response> {
   let stored = name;
   if (create) {
     try {
-      await perform(ctx, "group.register", { body: { name, kind: "group", tags: normalizeTags(ctx.f("tags")), allow: members, descr: ctx.f("descr"), maintainers: terms(ctx.f("maintainers")) }, headers: { "If-None-Match": "*" } });
+      await perform(ctx, "group.register", { body: { name, kind: "group", tags: normalizeTags(ctx.f("tags")), allow: [...members, ...readers], descr: ctx.f("descr"), maintainers: terms(ctx.f("maintainers")) }, headers: { "If-None-Match": "*" } });
       stored = lc(name);
     } catch (e) { return refused(e); }
   } else if (exists && name !== "@administrators") {
-    const change: Record<string, unknown> = { name, allow: members };
+    const kept = typedReaders ? readers : membersAndReaders(groups[Object.keys(groups).find(k => lc(k) === lc(name))!] ?? []).readers;
+    const change: Record<string, unknown> = { name, allow: [...members, ...kept] };
     if (ctx.form!.has("tags")) change.tags = normalizeTags(ctx.f("tags"));
     if (ctx.form!.has("descr")) change.descr = ctx.f("descr");
     if (ctx.form!.has("edit_sharing")) change.maintainers = terms(ctx.f("maintainers"));
