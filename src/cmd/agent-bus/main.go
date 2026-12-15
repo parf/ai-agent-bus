@@ -1371,12 +1371,12 @@ func group(args []string) error {
 		}
 		// A (secrets) entry reads the Group's private values and is no member
 		// (docs/02-access.md#acl): listed apart, after the members.
-		var readers []string
+		parsed, err := protocol.CompileACL(members)
+		if err != nil {
+			return err
+		}
+		members, readers := protocol.SplitReaders(members, parsed)
 		for _, m := range members {
-			if strings.Contains(m, "(") {
-				readers = append(readers, m)
-				continue
-			}
 			fmt.Println(m)
 		}
 		if len(readers) > 0 {

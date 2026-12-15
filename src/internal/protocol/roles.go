@@ -101,6 +101,27 @@ func (r Record) ACLActors() []string {
 	return r.Allow
 }
 
+// SplitReaders splits an ACL into its plain terms and its role-carrying ones;
+// parsed is its CompileACL result, nil on a plain list. On a Group the first
+// are its members and the second its readers, its (secrets) entries, which
+// are no members (docs/02-access.md#acl).
+func SplitReaders(allow []string, parsed *ParsedACL) (members, readers []string) {
+	if parsed != nil && len(parsed.Actors) != len(allow) {
+		parsed, _ = CompileACL(allow) // stale: never pair one list with another's parse
+	}
+	if parsed == nil {
+		return allow[:len(allow):len(allow)], nil
+	}
+	for i, term := range allow {
+		if parsed.Actors[i] == strings.TrimSpace(term) {
+			members = append(members, term)
+		} else {
+			readers = append(readers, term)
+		}
+	}
+	return members, readers
+}
+
 // SplitACLText preserves separators inside parentheses, including malformed
 // terms, so the daemon can reject the whole save instead of a face repairing it.
 func SplitACLText(s string) []string {

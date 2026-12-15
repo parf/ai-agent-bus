@@ -288,17 +288,11 @@ func secretsWherePrivate(allow, kept []string, kind string) error {
 	return nil
 }
 
-// roleTerms is a list's role-carrying terms, sorted: on a Group, its
-// (secrets) entries, which are no members.
-func roleTerms(list []string) []string {
-	var out []string
-	for _, term := range list {
-		if strings.Contains(term, "(") {
-			out = append(out, term)
-		}
-	}
-	sort.Strings(out)
-	return out
+// groupReaders is a Group ACL's readers, its (secrets) entries, sorted.
+func groupReaders(allow []string, parsed *protocol.ParsedACL) []string {
+	_, readers := protocol.SplitReaders(allow, parsed)
+	sort.Strings(readers)
+	return readers
 }
 
 // manages includes the daemon Owner's accepted node-wide management override.
@@ -502,6 +496,11 @@ func (b *Bus) SetGroup(caller, name string, members []string) error {
 	normalized := []string{}
 	for _, m := range members {
 		m = strings.TrimSpace(m)
+		// A reader is no member: this write keeps a Group's (secrets)
+		// entries, and only an ACL edit by its managers changes them.
+		if _, roles, err := protocol.ParseACLTerm(m); err == nil && len(roles) > 0 {
+			return fmt.Errorf("%w: %s is a reader, not a member; a membership write keeps the group's readers, and an ACL edit (manage --add-to-set-allow, --remove-allow) changes them", ErrBadName, m)
+		}
 		if reservedTerm(strings.ToLower(m)) {
 			return fmt.Errorf("%w: %s is direct ACL syntax and cannot be a group member", ErrBadName, m)
 		}
@@ -572,7 +571,7 @@ func (b *Bus) SetGroup(caller, name string, members []string) error {
 	// The whole membership, never its (secrets) entries, which are no members
 	// and only an ACL edit by a manager changes.
 	if exists {
-		normalized = append(normalized, roleTerms(old.Allow)...)
+		normalized = append(normalized, groupReaders(old.Allow, old.ParsedAllow)...)
 	}
 	b.setGroup(name, owner, normalized)
 	r := b.records[name]
@@ -602,8 +601,11 @@ func (b *Bus) Groups(caller string) map[string][]string {
 			continue
 		}
 		out[name] = []string{}
+		// Its members, then its readers: one list, as /groups has always
+		// sent it; a reader is told apart by its (secrets).
 		if b.isAdministrator(caller) || b.may(caller, r) {
-			out[name] = append(out[name], r.Allow...)
+			members, readers := protocol.SplitReaders(r.Allow, r.ParsedAllow)
+			out[name] = append(append(out[name], members...), readers...)
 		}
 	}
 	return out
@@ -777,10 +779,11 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 		}
 		// An Administrator edits a Group's membership only: a (secrets)
 		// entry is no membership, so it stays the managers' to grant.
-		if !b.manages(who, r) && !slices.Equal(roleTerms(r.Allow), roleTerms(allow)) {
+		parsed, _ := protocol.CompileACL(allow) // normalizeAllow parsed every term
+		if !b.manages(who, r) && !slices.Equal(groupReaders(r.Allow, r.ParsedAllow), groupReaders(allow, parsed)) {
 			return protocol.Record{}, ErrNotOwner
 		}
-		r.Allow = allow
+		r.Allow, r.ParsedAllow = allow, parsed
 	}
 	if change.Descr != nil {
 		r.Descr = *change.Descr
@@ -1097,9 +1100,15 @@ func applyDeltas(r protocol.Record, change *Management) error {
 			if err != nil {
 				return err
 			}
-			if l.field == "allow" {
+			_, roles, _ := protocol.ParseACLTerm(t)
+			switch {
+			case l.field == "allow" && r.Kind == protocol.KindGroup && len(roles) == 0:
+				// On a Group a bare name is a member: its removal leaves that
+				// actor's (secrets) entry, a reader, which is no membership.
+				next = slices.DeleteFunc(next, func(x string) bool { return x == t })
+			case l.field == "allow":
 				next = removeACLGrant(next, t)
-			} else {
+			default:
 				next = slices.DeleteFunc(next, func(x string) bool { return x == t })
 			}
 		}

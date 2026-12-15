@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,33 +195,34 @@ func TestSecretsRoleIsReserved(t *testing.T) {
 	}
 }
 
-// Today's check answers first: an Owner's or Maintainer's read never asks
-// the fallback, and a refused one does.
+// Today's check answers first: an Owner's or Maintainer's read never walks
+// the fallback's group grants. The walk allocates (memberThrough's seen set),
+// today's check does not, so an Owner's read allocating means the fallback
+// was asked first.
 func TestSecretsFallbackRunsOnlyAfterARefusal(t *testing.T) {
 	b := secretsFixture(t)
 	mia := protocol.MaintainerList{"erin@h"}
 	if _, err := b.Manage("alice@h", Management{Name: "db@h", Maintainers: &mia}); err != nil {
 		t.Fatal(err)
 	}
-	count := func() int { b.mu.Lock(); defer b.mu.Unlock(); return b.roleReads }
-	before := count()
+	reads := func(who string) float64 {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		r := b.records["db@h"]
+		return testing.AllocsPerRun(20, func() {
+			if !b.readsPrivate(who, r) {
+				panic(who + " does not read db@h")
+			}
+		})
+	}
 	for _, who := range []string{"alice@h", "erin@h"} {
-		if _, err := b.Secret("db@h", who); err != nil {
-			t.Fatal(err)
+		if n := reads(who); n != 0 {
+			t.Errorf("%s's read walked the fallback: %v allocations", who, n)
 		}
-		if _, err := b.Config("db@h", who); err != nil {
-			t.Fatal(err)
-		}
-		b.Lookup(who, "db@h")
 	}
-	if n := count() - before; n != 0 {
-		t.Fatalf("Owner and Maintainer reads consulted the fallback %d times", n)
-	}
-	if _, err := b.Secret("db@h", "bob@h"); err != nil {
-		t.Fatal(err)
-	}
-	if count() == before {
-		t.Fatal("bob's read did not reach the fallback")
+	// The control: carol reads only through @devs(secrets), so walks it.
+	if n := reads("carol@h"); n == 0 {
+		t.Fatal("the control, carol's read through @devs, allocated nothing")
 	}
 }
 
@@ -441,4 +443,71 @@ func renamed(list []string) []string {
 		}
 	}
 	return out
+}
+
+// /groups keeps its one list per group, members then readers, and a client
+// that writes that list back whole is told a reader is no member; the split
+// list writes back and keeps the readers.
+func TestGroupsListsReadersAfterMembers(t *testing.T) {
+	b := secretsFixture(t)
+	// Stored with a reader first, as an ACL edit may leave it.
+	acl := []string{"bob@h(secrets)", "alice@h", "dan@h", "@devs(secrets)"}
+	if _, err := b.Manage("alice@h", Management{Name: "@team", Allow: &acl}); err != nil {
+		t.Fatal(err)
+	}
+	got := b.Groups("alice@h")["@team"]
+	if want := []string{"alice@h", "dan@h", "bob@h(secrets)", "@devs(secrets)"}; !slices.Equal(got, want) {
+		t.Fatalf("/groups says %v; want %v", got, want)
+	}
+	err := b.SetGroup("alice@h", "@team", got)
+	if !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), "reader, not a member") {
+		t.Fatalf("a reader written as a member: %v", err)
+	}
+	parsed, _ := protocol.CompileACL(got)
+	members, _ := protocol.SplitReaders(got, parsed)
+	if err := b.SetGroup("alice@h", "@team", members); err != nil {
+		t.Fatalf("the split membership: %v", err)
+	}
+	if again := b.Groups("alice@h")["@team"]; !slices.Equal(again, []string{"alice@h", "dan@h", "@devs(secrets)", "bob@h(secrets)"}) {
+		t.Fatalf("the write back left %v", again)
+	}
+}
+
+// On a Group a bare name is a member: an Administrator's removal of dan, who
+// is also a reader, drops the member and leaves the reader; a decorated
+// removal by a manager drops only the reader. Unregistering a name still
+// drops every term for it.
+func TestGroupRemovalOfAMemberLeavesTheReader(t *testing.T) {
+	b := secretsFixture(t)
+	b.mu.Lock()
+	b.records[AdministratorsGroup] = protocol.Record{Name: AdministratorsGroup, Kind: protocol.KindGroup, Owner: "admin@h", Allow: []string{"admin@h", "erin@h"}}
+	b.mu.Unlock()
+	acl := []string{"alice@h", "dan@h", "dan@h(secrets)"}
+	if _, err := b.Manage("alice@h", Management{Name: "@team", Allow: &acl}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("erin@h", Management{Name: "@team", Remove: &ListDelta{Allow: []string{"dan@h"}}}); err != nil {
+		t.Fatalf("an Administrator could not remove the member dan: %v", err)
+	}
+	if got := b.Groups("alice@h")["@team"]; !slices.Equal(got, []string{"alice@h", "dan@h(secrets)"}) {
+		t.Fatalf("after removing the member: %v", got)
+	}
+	if got, err := b.Secret("@team", "dan@h"); err != nil || got != "K=v" {
+		t.Fatalf("dan, still a reader: %q, %v", got, err)
+	}
+	if _, err := b.Manage("alice@h", Management{Name: "@team", Add: &ListDelta{Allow: []string{"dan@h"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("alice@h", Management{Name: "@team", Remove: &ListDelta{Allow: []string{"dan@h(secrets)"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Groups("alice@h")["@team"]; !slices.Equal(got, []string{"alice@h", "dan@h"}) {
+		t.Fatalf("after removing the reader: %v", got)
+	}
+	b.mu.Lock()
+	cleaned := dropACL([]string{"alice@h", "dan@h", "dan@h(secrets)"}, "dan@h")
+	b.mu.Unlock()
+	if !slices.Equal(cleaned, []string{"alice@h"}) {
+		t.Fatalf("a name's cleanup left %v", cleaned)
+	}
 }

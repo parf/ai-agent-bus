@@ -179,9 +179,6 @@ type inbox struct {
 }
 
 type Bus struct {
-	// roleReads counts mayReadByRole consultations, so a test can tell that
-	// the Owner and Maintainer check answers first. Guarded by mu.
-	roleReads   int
 	events      *eventlog.Engine
 	subEngines  map[uint32]*subscription.Engine // one per source record; guarded by mu
 	subFallback subMemory                       // the subscriptions of an unbound embedded bus
@@ -595,7 +592,6 @@ func (b *Bus) mayReadPrivate(caller string, r protocol.Record) bool {
 // It reads and never writes; a mount and the daemon's own record take none
 // (docs/02-access.md#acl). Caller holds b.mu.
 func (b *Bus) mayReadByRole(caller string, r protocol.Record) bool {
-	b.roleReads++
 	if r.ParsedAllow == nil || isMount(r.Name) || r.Name == DaemonAgent || !holdsPrivate(r.Kind) {
 		return false
 	}
@@ -610,8 +606,9 @@ func (b *Bus) mayReadByRole(caller string, r protocol.Record) bool {
 	return false
 }
 
-// readsPrivate is today's private-value read, then the secrets-role fallback.
-// Caller holds b.mu.
+// readsPrivate is the one read of private values, for Secret, Config and the
+// digests: today's Owner, Maintainer and own-Agent check, then the
+// secrets-role fallback, asked only after that refused. Caller holds b.mu.
 func (b *Bus) readsPrivate(caller string, r protocol.Record) bool {
 	return b.mayReadPrivate(caller, r) || b.mayReadByRole(caller, r)
 }
@@ -622,7 +619,7 @@ func (b *Bus) readsPrivate(caller string, r protocol.Record) bool {
 // (issues/done/2026-10/2026-10-17.md#A16). Caller holds b.mu.
 func (b *Bus) answer(caller string, r protocol.Record) protocol.Record {
 	// The daemon Owner reads the bus setup (Config), so sees its digest too.
-	read := b.mayReadPrivate(caller, r) || r.Name == DaemonAgent && caller == b.admin || b.mayReadByRole(caller, r)
+	read := b.readsPrivate(caller, r) || r.Name == DaemonAgent && caller == b.admin
 	r = r.Public()
 	if !read {
 		r.ConfigSHA, r.SecretSHA = "", ""
@@ -1091,15 +1088,17 @@ func (b *Bus) Config(name, caller string) (json.RawMessage, error) {
 	n = b.resolve(n)
 	r, known := b.served(n)
 	// The order Secret uses: unseen is no such name, then the kind, then who
-	// reads it. mayReadPrivate is within canSee; a Group's (secrets) entry is not.
-	if !known || !b.canSee(who, r) && !b.mayReadByRole(who, r) {
+	// reads it. A reader may not see the record: a Group's (secrets) entry
+	// grants no sight. The bus setup is the daemon Owner's to read, as to
+	// write (configureBus).
+	reads := known && (b.readsPrivate(who, r) || n == DaemonAgent && who == b.admin)
+	if !known || !reads && !b.canSee(who, r) {
 		return nil, fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
 	if !holdsPrivate(r.Kind) {
 		return nil, fmt.Errorf("%w: a %s holds no configuration", ErrConfig, r.Kind)
 	}
-	// The bus setup is the daemon Owner's to read, as to write (configureBus).
-	if !b.mayReadPrivate(who, r) && !(n == DaemonAgent && who == b.admin) && !b.mayReadByRole(who, r) {
+	if !reads {
 		if isMount(n) {
 			return nil, mountReadRefusal(n, "configuration")
 		}
@@ -1187,13 +1186,14 @@ func (b *Bus) Secret(name, caller string) (string, error) {
 	// not see the name learns only that — the same order Send uses. One who
 	// sees it and may not read it is told it is private: the Owner, the
 	// Maintainers and an Agent itself read it (docs/constitution.md#-private-values).
-	if !known || !b.canSee(who, r) && !b.mayReadByRole(who, r) {
+	reads := known && b.readsPrivate(who, r)
+	if !known || !reads && !b.canSee(who, r) {
 		return "", fmt.Errorf("%w: %s", ErrUnknown, n)
 	}
 	if !holdsPrivate(r.Kind) {
 		return "", fmt.Errorf("%w: %s is %s", ErrSecret, n, r.Kind)
 	}
-	if !b.readsPrivate(who, r) {
+	if !reads {
 		if isMount(n) {
 			return "", mountReadRefusal(n, "secret")
 		}

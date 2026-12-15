@@ -59,3 +59,23 @@ func TestPlainACLHasNoDerivedStateOrAllocations(t *testing.T) {
 		t.Fatalf("derived state public: %s", raw)
 	}
 }
+
+func TestSplitReaders(t *testing.T) {
+	plain := []string{"alice", "@devs"}
+	if m, r := SplitReaders(plain, nil); !slices.Equal(m, plain) || r != nil {
+		t.Fatalf("plain: %v %v", m, r)
+	}
+	mixed := []string{"alice", "bob(secrets)", "@devs", " carol (secrets)"}
+	p, err := CompileACL(mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, r := SplitReaders(mixed, p); !slices.Equal(m, []string{"alice", "@devs"}) || !slices.Equal(r, []string{"bob(secrets)", " carol (secrets)"}) {
+		t.Fatalf("mixed: %v %v", m, r)
+	}
+	// A parse of another list is never trusted: it is redone.
+	stale, _ := CompileACL(append([]string{"x(secrets)"}, mixed...))
+	if m, r := SplitReaders(mixed, stale); !slices.Equal(m, []string{"alice", "@devs"}) || len(r) != 2 {
+		t.Fatalf("with a stale parse: %v %v", m, r)
+	}
+}
