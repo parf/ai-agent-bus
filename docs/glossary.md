@@ -86,7 +86,7 @@ labels no record and is held for the daemon.
 | Record kind | What a record is, as one of seven stored values | [definition](03-records.md#record-kinds) |
 | Resource | A 📚 card for data an MCP client may read, answered by its source; 🧩 a template | [definition](03-records-resource.md#what-a-resource-is) |
 | Sandbox | The limits a runner or the dedicated runner puts on a script's processes: filesystem, network, privilege and resources | [definition](06-dedicated-runner.md#sandboxing) |
-| Service secret | Credential held on an external service record, read by its Owner and Maintainers | [definition](03-records-service.md#secrets) |
+| Service secret | Credential held on an external service record, read as its [ACL](02-access.md#acl) allows | [definition](03-records-service.md#secrets) |
 | Channel | The 📮 or 📣 **record** published to: a name nobody acts as | [definition](03-records-channel.md#the-two-channel-kinds) |
 | Topic | A **label on one message**, matched by a filtered read — never a record | [definition](04-messaging.md#envelope) |
 | Inbox | Queue belonging to a registered name: 👤 users, 👾 agents and 📮 queues have one; a 📣 keeps nothing, and 📡, 👥 and 📚 hold no messages | [definition](04-messaging.md#inbox-queues) |

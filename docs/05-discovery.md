@@ -544,7 +544,7 @@ commas and spaces inside its parentheses remain part of that one term.
 
 - For active agents, services, queues, pubsub channels and users, deactivation starts here and keeps its consequence confirmation.
 - The browser offers no Group deactivation control; this is a UI limit, not an absence of daemon record state.
-- Configuration replacement is in the normal edit form after Secret (ENV); Configuration is shown to Owner and Maintainers; Secret is never displayed.
+- Configuration replacement is in the normal edit form after Secret (ENV); Configuration is shown to whoever may read it ([ACL](02-access.md#acl)); Secret is never displayed.
 - Keep secrets in Secret and config in Configuration ([rule](03-records-agent.md#configuring-a-template)).
 - Transfer and removal first post to a server-rendered confirmation that re-reads the record.
 - The final submission rechecks the facts shown by that confirmation and the daemon rechecks the operation itself.

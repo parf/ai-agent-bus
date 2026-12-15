@@ -158,7 +158,7 @@ A 📡 [service](../03-records-service.md#what-a-service-is) usually needs a pas
 - **From a file:** `agent-bus secret db@demo - < .env`
 - **Read it back:** `password=$(agent-bus secret db@demo)`
 - Secret uses the [accepted environment-file format](../runner/configuration.md#environment-files); a shell command substitution removes trailing newlines, so use file redirection when you need the exact bytes.
-- 🔍 The record's Owner and Maintainers may read it, and an Agent its own; nobody else, and group membership alone grants nothing ([private values](../constitution.md#-private-values)).
+- 🔍 Who may read it is set by [the ACL rules](../02-access.md#acl).
 
 ### ✏️ Changing a record
 

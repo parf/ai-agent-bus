@@ -134,11 +134,7 @@ not see the name learns only that.
 - Sending a secret in a bus message places it in that message's durable queue. Direct Configuration/Secret API writes are separate ([two places for secrets](runner/security.md#secrets)).
 
 Reaching an external thing usually needs a credential. A secret is that
-credential, held on the record and read by the record's Owner and
-Maintainers ([private values](constitution.md#-private-values)); its
-[ACL](02-access.md#acl) grants use of the service, not its credential.
-
-A `(secrets)` entry in that ACL reads the credential and writes nothing.
+credential, held on the record; who reads it is set by [the ACL rules](02-access.md#acl).
 
 | | |
 |---|---|

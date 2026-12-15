@@ -204,10 +204,12 @@ Their actor part grants access; their labels grant no
 AgentBus position. `owner` and `maintainer` are generated and cannot be assigned.
 
 **`secrets` is the one reserved role: it reads the record's [private values](constitution.md#-private-values) and writes nothing.**
-- `bob(secrets)` or `@devs(secrets)` lets bob, or every member of `@devs` (nested included), read that record's Secret and Configuration, and their digests in listings.
+- `bob(secrets)` or `@devs(secrets)` lets bob, or every member of `@devs` (nested included), read that record's Secret and Configuration, and their digests in listings where the reader sees the record.
+- Grant it with `agent-bus manage db --add-to-set-allow='#auditor(secrets)'` and revoke it with `agent-bus manage db --remove-allow='#auditor(secrets)'`.
 - It works on 👾, 📡 and 👥; a queue, topic or resource holds no private values and refuses a new `(secrets)` entry. Every write, ACL, Maintainer and record edit stays the Owner's and Maintainers'.
 - Only a named user or agent, or a stored `@group`, holds it; `*`, `@owner` and `@agent` cannot.
 - On a 👥, whose ACL is its membership, a `(secrets)` entry is no membership and grants no use: its holder reads the Secret and Configuration and does not see the group or its members. It is the only role a 👥 takes; the faces list it apart, as a reader.
+- Removing a bare name from a 👥 drops the member and leaves its reader entry.
 - A group grant follows the group: whoever edits `@devs` in `@devs(secrets)` changes who reads.
 - No agent may declare `secrets` as an application role, and it never rides a message's roles, so a reader's forwarded sends pass as before. Reads are not logged.
 
