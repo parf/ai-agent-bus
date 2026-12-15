@@ -17,7 +17,7 @@ import { redirect, returnTo, json, local } from "../http.ts";
 import { number, relative, minute, validTime, left } from "../format.ts";
 import { formRefusal, lineRefusal, notYours } from "../problem.tsx";
 import { authority, entityLabel, entity, DAEMON_OWNER, RESOURCE_TEMPLATE } from "../glyphs.ts";
-import { noun, storeConfiguration } from "./records.tsx";
+import { noun, storeConfiguration, READS } from "./records.tsx";
 
 
 const RETURNS = ["/users", "/diagnostics"];
@@ -522,26 +522,35 @@ async function groupsPage(ctx: Ctx): Promise<Response> {
 }
 const plural = (n: number, w: string) => `${number(n)} ${w}${n === 1 ? "" : "s"}`;
 
-/** Which visible records use a group, and how: directly, as Maintainers, or through an outer group. */
+/** How one allow-list term names a group, if it does: a member, an ACL entry with its roles, or a reader. */
+function termUse(r: Rec, term: string, group: string): string | undefined {
+  if (actorOf(term) !== group) return undefined;
+  if (r.kind === "group") return isReader(term) ? READS : "member";
+  const roles = /\(([^()]*)\)$/.exec(term)?.[1]?.split(",").map(x => x.trim()) ?? [];
+  const app = roles.filter(x => x && x !== "secrets");
+  const use = app.length ? `ACL (${app.join(", ")})` : "ACL";
+  return roles.includes("secrets") ? `${use}, ${READS}` : use;
+}
+
+/** Which visible records use a group, and how: directly, as Maintainers, as a reader, or through an outer group. */
 export function usedBy(name: string, records: Rec[], groups: Groups): { rec: Rec; uses: string[] }[] {
   const outers = new Map<string, string[]>();
   const seen = new Set<string>([name]);
   const queue = [name];
   while (queue.length) {
     const g = queue.shift()!;
-    for (const [outer, members] of Object.entries(groups)) if ((members ?? []).includes(g) && !seen.has(outer)) { seen.add(outer); outers.set(outer, [...(outers.get(g) ?? []), outer]); queue.push(outer); }
+    for (const [outer, terms] of Object.entries(groups)) if (membersAndReaders(terms ?? []).members.some(m => actorOf(m) === g) && !seen.has(outer)) { seen.add(outer); outers.set(outer, [...(outers.get(g) ?? []), outer]); queue.push(outer); }
   }
   const out: { rec: Rec; uses: string[] }[] = [];
   for (const r of records) {
     if (r.name === name) continue;
     const uses: string[] = [];
-    const inList = r.kind === "group" ? "member" : "ACL";
-    if ((r.allow ?? []).includes(name)) uses.push(inList);
-    if ((r.maintainers ?? []).includes(name)) uses.push("Maintainers");
-    for (const [outer] of outers) {
-      if ((r.allow ?? []).includes(outer)) uses.push(`${inList} via ${outer}`);
-      if ((r.maintainers ?? []).includes(outer)) uses.push(`Maintainers via ${outer}`);
-    }
+    const named = (group: string, via = "") => {
+      for (const t of r.allow ?? []) { const u = termUse(r, t, group); if (u) uses.push(u + via); }
+      if ((r.maintainers ?? []).includes(group)) uses.push("Maintainers" + via);
+    };
+    named(name);
+    for (const [outer] of outers) named(outer, ` via ${outer}`);
     if (uses.length) out.push({ rec: r, uses });
   }
   return out.sort((a, b) => a.rec.name.localeCompare(b.rec.name));

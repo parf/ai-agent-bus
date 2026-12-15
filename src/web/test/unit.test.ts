@@ -149,6 +149,11 @@ describe("used by", () => {
     const recs = [rec({ name: "q1", allow: ["@ops"] }), rec({ name: "q2", maintainers: ["@ops"] }), rec({ name: "q3", allow: ["@all"] }), rec({ name: "q4", maintainers: ["@all"] }), rec({ name: "@all", kind: "group", allow: ["@ops"] }), rec({ name: "@top", kind: "group", allow: ["@all"] })];
     expect(usedBy("@ops", recs, { ...groups, "@top": ["@all"] }).map(u => `${u.rec.name}:${u.uses.join("+")}`)).toEqual(["@all:member", "@top:member via @all", "q1:ACL", "q2:Maintainers", "q3:ACL via @all", "q4:Maintainers via @all"]);
   });
+  test("a (secrets) entry is a labelled reader, never a member or a way through an outer group", () => {
+    const groups = { "@devs": ["alice"], "@vault": ["@devs(secrets)"] };
+    const recs = [rec({ name: "s1", kind: "service", allow: ["@devs(secrets)"] }), rec({ name: "a1", kind: "agent", allow: ["@devs(deploy, secrets)"] }), rec({ name: "@vault", kind: "group", allow: ["@devs(secrets)"] }), rec({ name: "q1", allow: ["@vault"] })];
+    expect(usedBy("@devs", recs, groups).map(u => `${u.rec.name}:${u.uses.join("+")}`)).toEqual(["@vault:reads Secret and Configuration", "a1:ACL (deploy), reads Secret and Configuration", "s1:ACL, reads Secret and Configuration"]);
+  });
 });
 
 describe("charts", () => {
