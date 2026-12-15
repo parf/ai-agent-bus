@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.21 — 2026-12-15
+
+Review fixes for the ACL role `secrets`: it is never carried on a message's roles, the web edits and shows a group's readers apart from its members, and `agent-bus group` names them. `secrets` is now a reserved role. Before upgrading a node from 1.1.19 or earlier, run as the daemon Owner: `agent-bus ls --all --json | jq -r '.[] | select(any(.allow[]?; test("\\(.*secrets")) or any(.roles[]?; . == "secrets")) | .name'`. Empty output means nothing changes. On a listed record, an allow entry `bob(secrets)` now reads its Secret and Configuration; an agent's `secrets` in its Roles, or a `*`, `@owner` or `@agent` holder, stops the daemon from loading the store. Remove those entries first.
+
 ## 1.1.20 — 2026-12-14
 
 A user or group given the ACL role secrets can read a record's Configuration and Secret on agents, services and groups, and write nothing.
