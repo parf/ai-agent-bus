@@ -79,3 +79,14 @@ func TestSplitReaders(t *testing.T) {
 		t.Fatalf("with a stale parse: %v %v", m, r)
 	}
 }
+
+func TestSplitReadersRecompilesStaleParseOfSameLength(t *testing.T) {
+	stale, err := CompileACL([]string{"alice", "bob(secrets)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, readers := SplitReaders([]string{"carol(secrets)", "dan"}, stale)
+	if !slices.Equal(members, []string{"dan"}) || !slices.Equal(readers, []string{"carol(secrets)"}) {
+		t.Fatalf("members %q, readers %q; want [dan], [carol(secrets)]", members, readers)
+	}
+}

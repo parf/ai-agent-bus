@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +37,7 @@ type RoleGrant struct {
 type ParsedACL struct {
 	Actors []string
 	Grants []RoleGrant
+	terms  []string
 }
 
 // ParseACLTerm parses one term, not a whole list. Actor canonicalization and
@@ -81,7 +83,7 @@ func CompileACL(allow []string) (*ParsedACL, error) {
 			return nil, err
 		}
 		if len(roles) != 0 && out == nil {
-			out = &ParsedACL{Actors: make([]string, len(allow))}
+			out = &ParsedACL{Actors: make([]string, len(allow)), terms: slices.Clone(allow)}
 			copy(out.Actors, allow[:i])
 		}
 		if out != nil {
@@ -106,7 +108,7 @@ func (r Record) ACLActors() []string {
 // are its members and the second its readers, its (secrets) entries, which
 // are no members (docs/02-access.md#acl).
 func SplitReaders(allow []string, parsed *ParsedACL) (members, readers []string) {
-	if parsed != nil && len(parsed.Actors) != len(allow) {
+	if parsed != nil && !slices.Equal(parsed.terms, allow) {
 		parsed, _ = CompileACL(allow) // stale: never pair one list with another's parse
 	}
 	if parsed == nil {
