@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/ports"
@@ -308,4 +309,136 @@ func TestSecretsEntryOnAGroupAdmitsNoForwarder(t *testing.T) {
 	if got, err := b.Secret("@team", "#bot@h"); err != nil || got != "K=v" {
 		t.Fatalf("the control, #bot reading @team's secret: %q, %v", got, err)
 	}
+}
+
+// secrets is judged at the record that holds the entry and never rides the
+// envelope: bob's message carries no role, so a forward to a record another
+// Owner answers for still passes, as it did before the grant.
+func TestSecretsRoleRidesNoEnvelope(t *testing.T) {
+	b := secretsFixture(t)
+	provision(t, b, nil,
+		protocol.Record{Name: "#sink@h", Kind: protocol.KindAgent, Owner: "dan@h", Allow: []string{"#fwd@h"}, Full: protocol.OverflowStrict},
+		protocol.Record{Name: "#fwd@h", Kind: protocol.KindAgent, Owner: "alice@h", Allow: []string{"bob@h(secrets)"}, Subs: []string{"#sink@h"}, Full: protocol.OverflowStrict},
+	)
+	if _, err := b.Send(protocol.Envelope{From: "bob@h", To: "#fwd@h", Body: "via"}); err != nil {
+		t.Fatalf("a reader's forwarded send was refused: %v", err)
+	}
+	if e := next(t, b, "#sink@h"); e.Body != "via" || len(e.Roles) != 0 {
+		t.Fatalf("the sink got %q with roles %v", e.Body, e.Roles)
+	}
+	if _, err := b.Send(protocol.Envelope{From: "bob@h", To: "#bot@h", Body: "direct"}); err != nil {
+		t.Fatal(err)
+	}
+	if e := next(t, b, "#bot@h"); len(e.Roles) != 0 {
+		t.Fatalf("#bot was told bob's roles %v", e.Roles)
+	}
+}
+
+// A queue, topic or resource holds no private values, so a new (secrets)
+// entry there is refused at save. One already stored is inert and stays: it
+// does not block other edits of the list, and adds no second one.
+func TestSecretsRoleRefusedWhereNothingIsPrivate(t *testing.T) {
+	b := secretsFixture(t)
+	for _, r := range []protocol.Record{
+		{Name: "q@h", Kind: protocol.KindQueue, Owner: "alice@h"},
+		{Name: "t@h", Kind: protocol.KindPubSub, Owner: "alice@h"},
+		{Name: "n@h", Kind: protocol.KindResource, Owner: "alice@h", Resource: &protocol.Resource{URI: "md://n", Source: "#bot@h"}},
+	} {
+		r.Allow = []string{"bob@h(secrets)"}
+		if _, err := b.Register(r); !errors.Is(err, ErrKind) {
+			t.Errorf("a %s was registered with a secrets entry: %v", r.Kind, err)
+		}
+		r.Allow = []string{"bob@h"}
+		if _, err := b.Register(r); err != nil {
+			t.Fatalf("the control %s: %v", r.Kind, err)
+		}
+		if _, err := b.Manage("alice@h", Management{Name: r.Name, Add: &ListDelta{Allow: []string{"bob@h(secrets)"}}}); !errors.Is(err, ErrKind) {
+			t.Errorf("a %s took a secrets entry: %v", r.Kind, err)
+		}
+	}
+	snap := withUsers(ports.Snapshot{Clean: true, Records: []protocol.Record{
+		{Name: "q@h", Kind: protocol.KindQueue, Owner: "alice@h", Allow: []string{"bob@h(secrets)"}},
+	}}, "alice@h", "bob@h", "carol@h")
+	b = New()
+	if err := b.Restore(snap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Manage("alice@h", Management{Name: "q@h", AddToSet: &ListDelta{Allow: []string{"carol@h"}}}); err != nil {
+		t.Fatalf("a stored inert entry blocked an edit: %v", err)
+	}
+	if _, err := b.Manage("alice@h", Management{Name: "q@h", Add: &ListDelta{Allow: []string{"carol@h(secrets)"}}}); !errors.Is(err, ErrKind) {
+		t.Fatalf("a second secrets entry was taken beside the stored one: %v", err)
+	}
+}
+
+// A grant naming secrets beside an application role still carries that role
+// on the message and still reads.
+func TestSecretsRoleLeavesItsSiblingRoles(t *testing.T) {
+	b := secretsFixture(t)
+	acl := []string{"bob@h(deploy,secrets)"}
+	if _, err := b.Manage("alice@h", Management{Name: "#bot@h", Allow: &acl}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Send(protocol.Envelope{From: "bob@h", To: "#bot@h", Body: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if e := next(t, b, "#bot@h"); len(e.Roles) != 1 || e.Roles[0] != "deploy" {
+		t.Fatalf("#bot was told roles %v; want [deploy]", e.Roles)
+	}
+	if got, err := b.Secret("#bot@h", "bob@h"); err != nil || got != "K=v" {
+		t.Fatalf("bob(deploy,secrets) reading: %q, %v", got, err)
+	}
+}
+
+// Before 1.1.20 secrets was an application role like any other. A store
+// written then restores by today's rules, with no shim: a plain entry now
+// reads, and a queue's or topic's is kept and reads nothing; an agent's
+// declared role and the wildcard and runtime holders refuse the store.
+func TestRestoredSecretsRoleShapes(t *testing.T) {
+	snap := func(r protocol.Record) ports.Snapshot {
+		return withUsers(ports.Snapshot{Clean: true, Records: []protocol.Record{r}}, "alice@h", "bob@h")
+	}
+	b := New()
+	if err := b.Restore(snap(protocol.Record{Name: "db@h", Kind: protocol.KindService, Owner: "alice@h", Addr: "db:1", Proto: "pg", Allow: []string{"bob@h(secrets)"}, Secret: "K=v"})); err != nil {
+		t.Fatalf("a stored bob(secrets) was refused: %v", err)
+	}
+	if got, err := b.Secret("db@h", "bob@h"); err != nil || got != "K=v" {
+		t.Fatalf("bob after restore: %q, %v", got, err)
+	}
+	for _, kind := range []string{protocol.KindQueue, protocol.KindPubSub} {
+		b := New()
+		if err := b.Restore(snap(protocol.Record{Name: "x@h", Kind: kind, Owner: "alice@h", Allow: []string{"bob@h(secrets)"}})); err != nil {
+			t.Errorf("a stored %s with a secrets entry was refused: %v", kind, err)
+		}
+	}
+	for what, r := range map[string]protocol.Record{
+		"Roles:[secrets]": {Name: "#bot@h", Kind: protocol.KindAgent, Owner: "alice@h", Roles: []string{"secrets"}, Full: protocol.OverflowStrict},
+		"*(secrets)":      {Name: "db@h", Kind: protocol.KindService, Owner: "alice@h", Addr: "db:1", Proto: "pg", Allow: []string{"*(secrets)"}},
+		"@owner(secrets)": {Name: "db@h", Kind: protocol.KindService, Owner: "alice@h", Addr: "db:1", Proto: "pg", Allow: []string{"@owner(secrets)"}},
+		"@agent(secrets)": {Name: "#bot@h", Kind: protocol.KindAgent, Owner: "alice@h", Allow: []string{"@agent(secrets)"}, Full: protocol.OverflowStrict},
+	} {
+		if err := ValidateSnapshot(snap(r)); err == nil || !strings.Contains(err.Error(), "secrets") {
+			t.Errorf("ValidateSnapshot on a stored %s: %v", what, err)
+		}
+		t.Run(what, func(t *testing.T) { assertRestoreRefused(t, New(), snap(r)) })
+		// The same record with an application role in place of secrets
+		// restores: the refusal is the reserved role's.
+		r.Roles, r.Allow = renamed(r.Roles), renamed(r.Allow)
+		if err := New().Restore(snap(r)); err != nil {
+			t.Errorf("the control for %s: %v", what, err)
+		}
+	}
+}
+
+// renamed is a list with secrets spelled as an application role.
+func renamed(list []string) []string {
+	out := make([]string, len(list))
+	for i, s := range list {
+		out[i] = strings.Replace(strings.Replace(s, "(secrets)", "(reviewer)", 1), "*(", "bob@h(", 1)
+		out[i] = strings.Replace(strings.Replace(out[i], "@owner(", "bob@h(", 1), "@agent(", "bob@h(", 1)
+		if s == "secrets" {
+			out[i] = "reviewer"
+		}
+	}
+	return out
 }

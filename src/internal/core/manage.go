@@ -269,6 +269,25 @@ func roleAllowed(actor string, roles []string, kind string) error {
 	return nil
 }
 
+// secretsWherePrivate refuses a new (secrets) entry on a kind that holds no
+// Secret or Configuration, where it would read nothing. Asked at save only,
+// against the entries already stored: a stored one is inert and a restore
+// keeps it (docs/02-access.md#acl).
+func secretsWherePrivate(allow, kept []string, kind string) error {
+	if holdsPrivate(kind) {
+		return nil
+	}
+	for _, term := range allow {
+		if slices.Contains(kept, term) {
+			continue
+		}
+		if _, roles, err := protocol.ParseACLTerm(term); err == nil && slices.Contains(roles, protocol.RoleSecrets) {
+			return fmt.Errorf("%w: a %s holds no Secret or Configuration, so takes no %s entry", ErrKind, kind, protocol.RoleSecrets)
+		}
+	}
+	return nil
+}
+
 // roleTerms is a list's role-carrying terms, sorted: on a Group, its
 // (secrets) entries, which are no members.
 func roleTerms(list []string) []string {
@@ -751,6 +770,9 @@ func (b *Bus) Manage(caller string, change Management) (protocol.Record, error) 
 	if change.Allow != nil {
 		allow, err := b.normalizeAllow(*change.Allow, r)
 		if err != nil {
+			return protocol.Record{}, err
+		}
+		if err := secretsWherePrivate(allow, r.Allow, r.Kind); err != nil {
 			return protocol.Record{}, err
 		}
 		// An Administrator edits a Group's membership only: a (secrets)

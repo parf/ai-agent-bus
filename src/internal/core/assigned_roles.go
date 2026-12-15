@@ -21,6 +21,11 @@ func (b *Bus) assignedRoles(from string, rec protocol.Record, roles []string) []
 			continue
 		}
 		for _, role := range g.Roles {
+			// secrets is a read grant on this record, judged here, never a
+			// standing a message carries on (docs/02-access.md#acl).
+			if role == protocol.RoleSecrets {
+				continue
+			}
 			if seen != nil {
 				if seen[role] {
 					continue

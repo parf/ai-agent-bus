@@ -828,6 +828,13 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 		if err != nil {
 			return protocol.Record{}, err
 		}
+		var kept []string
+		if old, known := b.record(name); known {
+			kept = old.Allow
+		}
+		if err := secretsWherePrivate(allow, kept, r.Kind); err != nil {
+			return protocol.Record{}, err
+		}
 		r.Allow = allow
 	}
 	r.Config, r.ConfigSHA = nil, ""
