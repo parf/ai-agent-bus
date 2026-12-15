@@ -106,28 +106,36 @@ func TestSecretsRoleNeedsTheEntry(t *testing.T) {
 	}
 }
 
-// Every write stays the Owner's and Maintainers'.
+// Every write stays the Owner's and Maintainers', refused as another's
+// record, or on a group the holder cannot see, as no such name.
 func TestSecretsRoleWritesNothing(t *testing.T) {
 	b := secretsFixture(t)
 	descr, bob := "x", protocol.MaintainerList{"bob@h"}
 	allow := []string{"bob@h"}
 	for _, name := range secretsKinds {
+		manage := ErrNotOwner
+		if name == "@team" {
+			manage = ErrUnknown
+		}
 		for _, who := range []string{"bob@h", "carol@h"} {
-			if _, err := b.SetSecret(name, who, "K=w"); err == nil {
-				t.Errorf("%s wrote %s's secret", who, name)
+			if _, err := b.SetSecret(name, who, "K=w"); !errors.Is(err, ErrNotOwner) {
+				t.Errorf("%s writing %s's secret: %v", who, name, err)
 			}
-			if _, err := b.Configure(name, who, json.RawMessage(`{"k":2}`)); err == nil {
-				t.Errorf("%s wrote %s's configuration", who, name)
+			if _, err := b.Configure(name, who, json.RawMessage(`{"k":2}`)); !errors.Is(err, ErrNotOwner) {
+				t.Errorf("%s writing %s's configuration: %v", who, name, err)
 			}
 			for what, c := range map[string]Management{
 				"ACL": {Name: name, Allow: &allow}, "Maintainers": {Name: name, Maintainers: &bob}, "description": {Name: name, Descr: &descr},
 			} {
-				if _, err := b.Manage(who, c); err == nil {
-					t.Errorf("%s changed %s's %s", who, name, what)
+				if _, err := b.Manage(who, c); !errors.Is(err, manage) {
+					t.Errorf("%s changing %s's %s: %v", who, name, what, err)
 				}
 			}
-			if err := b.Unregister(name, who); err == nil {
-				t.Errorf("%s removed %s", who, name)
+			// A group has no removal for anyone (it is retired by emptying).
+			if name != "@team" {
+				if err := b.Unregister(name, who); !errors.Is(err, ErrNotOwner) {
+					t.Errorf("%s removing %s: %v", who, name, err)
+				}
 			}
 		}
 		if got, _ := b.Secret(name, "alice@h"); got != "K=v" {
@@ -178,19 +186,21 @@ func TestSecretsEntryOnAGroupGivesNoUse(t *testing.T) {
 }
 
 // The role is AgentBus's: no agent declares it, and the wildcard and the
-// runtime terms never hold it.
+// runtime terms never hold it, on any kind.
 func TestSecretsRoleIsReserved(t *testing.T) {
 	b := secretsFixture(t)
-	if _, err := b.Manage("alice@h", Management{Name: "#bot@h", Roles: &[]string{"reviewer", "secrets"}}); err == nil {
-		t.Error("an agent declared secrets as an application role")
+	if _, err := b.Manage("alice@h", Management{Name: "#bot@h", Roles: &[]string{"reviewer", "secrets"}}); !errors.Is(err, ErrKind) {
+		t.Errorf("an agent declaring secrets as an application role: %v", err)
 	}
 	if _, err := b.Manage("alice@h", Management{Name: "#bot@h", Roles: &[]string{"reviewer"}}); err != nil {
 		t.Errorf("the control role was refused: %v", err)
 	}
-	for _, term := range []string{"*(secrets)", "@owner(secrets)", "@agent(secrets)"} {
-		_, err := b.Manage("alice@h", Management{Name: "#bot@h", Allow: &[]string{term}})
-		if !errors.Is(err, ErrBadName) {
-			t.Errorf("%s was saved: %v", term, err)
+	for _, name := range secretsKinds {
+		for _, term := range []string{"*(secrets)", "@owner(secrets)", "@agent(secrets)"} {
+			_, err := b.Manage("alice@h", Management{Name: name, Allow: &[]string{term}})
+			if !errors.Is(err, ErrBadName) || !strings.Contains(err.Error(), "secrets is held by") {
+				t.Errorf("%s on %s: %v", term, name, err)
+			}
 		}
 	}
 }
@@ -289,8 +299,68 @@ func TestSecretsRoleReadsNoMount(t *testing.T) {
 	if _, err := b.Manage("boss", Management{Name: "mount/g", Allow: &allow}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Secret("mount/g", "ann"); !errors.Is(err, ErrPrivate) {
+	if _, err := b.Secret("mount/g", "ann"); !errors.Is(err, ErrPrivate) || !strings.Contains(err.Error(), "is a mount") {
 		t.Fatalf("ann read the mount's token through (secrets): %v", err)
+	}
+	if _, err := b.Config("mount/g", "ann"); !errors.Is(err, ErrPrivate) || !strings.Contains(err.Error(), "is a mount") {
+		t.Fatalf("ann read the mount's configuration through (secrets): %v", err)
+	}
+}
+
+// Nor does the daemon's own #bus, whose setup is the daemon Owner's: a
+// stored (secrets) entry there reads nothing.
+func TestSecretsRoleReadsNoBusSetup(t *testing.T) {
+	b, _ := busSetupFixture(t)
+	if _, err := b.Configure(DaemonAgent, "owner@h", []byte(`{"realm":"short"}`)); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	r := b.records[DaemonAgent]
+	r.Allow = []string{"alice@h(secrets)"}
+	r.ParsedAllow, _ = protocol.CompileACL(r.Allow)
+	b.records[DaemonAgent] = r
+	b.mu.Unlock()
+	if _, err := b.Config(DaemonAgent, "alice@h"); !errors.Is(err, ErrPrivate) {
+		t.Fatalf("alice read the bus setup through (secrets): %v", err)
+	}
+	if r, _ := b.Lookup("alice@h", DaemonAgent); r.ConfigSHA != "" {
+		t.Fatal("alice is told the bus setup's digest")
+	}
+	if cfg, err := b.Config(DaemonAgent, "owner@h"); err != nil || string(cfg) != `{"realm":"short"}` {
+		t.Fatalf("the control, the daemon Owner: %s, %v", cfg, err)
+	}
+	// The daemon Owner's office reads the setup only, never a Secret.
+	if _, err := b.Secret(DaemonAgent, "alice@h"); !errors.Is(err, ErrPrivate) {
+		t.Fatalf("alice and #bus's secret: %v", err)
+	}
+	if _, err := b.Secret(DaemonAgent, "owner@h"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("the daemon Owner and #bus's secret: %v", err)
+	}
+}
+
+// A real store round trip keeps every grant and its limits: the readers
+// read on every kind, and a group's entry is still no membership.
+func TestSecretsRoleSurvivesASnapshot(t *testing.T) {
+	saved := secretsFixture(t).Snapshot()
+	b := New()
+	if err := b.Restore(saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range secretsKinds {
+		for _, who := range []string{"bob@h", "carol@h"} {
+			if got, err := b.Secret(name, who); err != nil || got != "K=v" {
+				t.Errorf("%s reading %s's secret after restore: %q, %v", who, name, got, err)
+			}
+		}
+		if _, err := b.Secret(name, "dan@h"); !errors.Is(err, ErrPrivate) {
+			t.Errorf("dan reading %s's secret after restore: %v", name, err)
+		}
+	}
+	b.mu.Lock()
+	member := b.member("bob@h", "@team")
+	b.mu.Unlock()
+	if member {
+		t.Fatal("a restored secrets entry counts as membership")
 	}
 }
 
