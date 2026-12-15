@@ -1,11 +1,13 @@
 # Read-only service secrets
 
-📌 **TL;DR:** Let people read a record's Secret and Configuration without being able to change them, through one universal access level for every kind. Today reading needs Owner or Maintainer authority, which also grants writing. Built 2026-12-14 as the reserved [ACL role `secrets`](../../docs/02-access.md#acl); read logging stays open.
+📌 **TL;DR:** Let people read a record's Secret and Configuration without being able to change them, through one universal access level for every kind. Before it, reading needed Owner or Maintainer authority, which also grants writing. Built 2026-12-14 as the reserved [ACL role `secrets`](../../docs/02-access.md#acl); read logging stays open.
 
 ## The gap
 
-- **Today:** a service's Secret and Configuration are read by its Owner and Maintainers only; the allow list opens the card, not these values ([private values](../../docs/constitution.md#-private-values)).
-- **So:** a person who only needs a key, for a script or a tool, must be made a Maintainer, which also lets them change or remove the record.
+History: the gap as it stood before SSR1 (2026-12-05); the current rule is [the ACL role `secrets`](../../docs/02-access.md#acl).
+
+- **Then:** a service's Secret and Configuration were read by its Owner and Maintainers only; the allow list opened the card, not these values ([private values](../../docs/constitution.md#-private-values)).
+- **So:** a person who only needed a key, for a script or a tool, had to be made a Maintainer, which also let them change or remove the record.
 - **Wanted:** a read-only reader of a service's Secret and Configuration. Writing stays with the Owner and Maintainers.
 
 ## Direction
