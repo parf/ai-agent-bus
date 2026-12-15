@@ -1165,6 +1165,17 @@ describe("a (secrets) reader", () => {
     const groups = await (await fetch("http://unix/groups", { headers: { "X-Agent-Bus-Token": owner }, unix: join(dir, "bus.sock") } as RequestInit)).json() as Record<string, string[]>;
     expect(groups["@readers"]!.sort()).toEqual(["bob(secrets)", "owner@test"]);
   });
+  test("an Administrator who does not manage the group saves its members, and its readers stay", async () => {
+    await api("/group", { name: "@administrators", members: ["owner@test", "bob"] });
+    try {
+      const form = await (await req("/group/edit?name=%40readers", { cookie: s })).text();
+      expect(form).toMatch(/<textarea[^>]*name="readers"[^>]*disabled/);
+      const r = await req("/groups", { cookie: s, form: { action: "save", name: "@readers", members: "owner@test\nbob" } });
+      expect(r.status).toBe(303);
+      const groups = await (await fetch("http://unix/groups", { headers: { "X-Agent-Bus-Token": owner }, unix: join(dir, "bus.sock") } as RequestInit)).json() as Record<string, string[]>;
+      expect(groups["@readers"]!.sort()).toEqual(["bob", "bob(secrets)", "owner@test"]);
+    } finally { await api("/group", { name: "@administrators", members: ["owner@test"] }); }
+  });
 });
 
 describe("locks, resources and the nav", () => {

@@ -7,6 +7,7 @@ import { ENTITY, DAEMON_OWNER, MAINTAINER, authority } from "../glyphs.ts";
 import { buildLocal, csp } from "../assets.ts";
 import { attentionItems, exchanges, type Envelope } from "../pages/node.tsx";
 import { usedBy } from "../pages/people.tsx";
+import { roleAssignments } from "../pages/records.tsx";
 import { PAGE_SIZE } from "../pagination.ts";
 import { rowsFor } from "../textarea.ts";
 import { LinesField, TextAreaField, SecretField, terms } from "../ui/forms.tsx";
@@ -140,6 +141,13 @@ describe("exchanges", () => {
     const answer = x.find(r => r.env.message_id === "a1")!;
     expect(answer.matches).toEqual(["m1"]);
     expect(answer.late).toBe(true);
+  });
+});
+
+describe("role assignments", () => {
+  test("secrets reads as reading Secret and Configuration, never as an application role", () => {
+    expect(roleAssignments(rec({ name: "#a@h", kind: "agent", owner: "owner@h", allow: ["bob(deploy, secrets)", "carol(secrets)", "@owner(ops)", "dan"] })))
+      .toEqual(["bob: deploy; reads Secret and Configuration", "carol: reads Secret and Configuration", "owner@h: ops"]);
   });
 });
 
