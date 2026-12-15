@@ -317,6 +317,7 @@ Kept on refusal: `name`, `descr`, `kind`, `addr`, `protocol`, `tags`,
 
 <details><summary>Kind-dependent help text</summary>
 
+- Allow list help (agent, service): also “secrets is reserved, not an application role: @dev(secrets) also reads the Secret and Configuration.”
 - Allow list hint: PubSub `Who may publish here. Who receives is the Deliver-To list above.`; when the record carries the `personal` tag `While Personal: the Owner, the Owner’s own agents, @owner` (`or @agent` for an agent) `, one per line.`; else `One identity, group, @owner, or * per line.`
 - Tags help: the Owner’s Personal view, delivery unchanged, and the restriction to the Owner and the Owner’s agents.
 - Route: `Empty keeps messages here. One destination: a message sent to this {Noun} moves there instead, and the destination’s allow list must list this {Noun} itself.`
@@ -389,7 +390,7 @@ Being able to view the record, or being the agent itself, does not grant log acc
 | Right, 1 | **Status & Policy** card `id=status`: state badge beside its title in the header. First row: Updated and Last used side by side, each label inline with its timestamp, using the listing’s relative-time formatter with the exact timestamp in the title; absent times are omitted. Then non-empty Allow and Maintainers as compact name rows, non-default policy rows for agent, queue and user inbox: external reach, a configured non-zero bound or TTL, and ring overflow. Defaults and other kinds omit policy rows | all |
 | Right, 2 | **Subscriptions** `id=subscriptions`: immediately below Status & Policy when help offers `sub list`. Shown with a neutral accent when the visitor sees an active subscription. | agent |
 | Right, 4 | **Locks** `id=locks` only when held, then **Key-value store** `id=kv` with **Open store** | permitted viewers only |
-| Right, 5 | Script, Roles, Where it is; each where applicable. Roles is absent without application-role declarations or assignments. It contains only application roles; ACL and Maintainers stay in Status & Policy. | applicable kinds |
+| Right, 5 | Script, Roles, Where it is; each where applicable. Roles is absent without application-role declarations or assignments. It contains only application roles; a `(secrets)` assignment reads “reads Secret and Configuration”, not as a role; ACL and Maintainers stay in Status & Policy. | applicable kinds |
 | Right, 6 | managers (not a user inbox): red **Danger Zone** link, naming deactivation, transfer (with `can_transfer`) and removal | all |
 
 Deliver-To cards are absent from the record page. Managers edit the route or

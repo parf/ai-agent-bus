@@ -26,12 +26,18 @@ import { number, relative, stamp, slotLabel, validTime, duration } from "../form
 import { classify, formRefusal, lineRefusal, notYours, sectionProblem } from "../problem.tsx";
 import { entity } from "../glyphs.ts";
 
-/** Display declared grants, without inventing group membership or authority. */
+/** What the reserved role `secrets` grants, in the face's words (docs/02-access.md#acl). */
+export const READS = "reads Secret and Configuration";
+
+/** Display declared grants, without inventing group membership or authority; `secrets` is no application role. */
 export function roleAssignments(rec: Rec): string[] {
   const rows: string[] = [];
   for (const term of rec.allow ?? []) {
     const match = /^(.*?)\(([a-z0-9_, ]+)\)$/.exec(term);
-    if (match) rows.push(`${match[1] === "@owner" ? rec.owner : match[1]}: ${match[2].split(",").map(role => role.trim()).join(", ")}`);
+    if (!match) continue;
+    const roles = match[2]!.split(",").map(role => role.trim()).filter(Boolean);
+    const app = roles.filter(role => role !== "secrets");
+    rows.push(`${match[1] === "@owner" ? rec.owner : match[1]}: ${[...(app.length ? [app.join(", ")] : []), ...(roles.includes("secrets") ? [READS] : [])].join("; ")}`);
   }
   return rows;
 }
@@ -312,7 +318,7 @@ function RecordFields({ kind, st, mode, rec, errId, metadata = {} }: { metadata?
     </> : null}
     {!inbox ? <><LinesField name="allow" label={kind === "pubsub" ? "Who may publish" : kind === "queue" ? "Who may send" : "Allow list"} st={st} errId={errId}
       value={v("allow", (rec?.allow ?? []).join("\n"))} placeholder={"#agent@realm\nuser@realm\n@group\n@owner\n*"} hint={allowHint}
-      help={{ label: "About the allow list", tip: "Who may reach this record, one term per line. Add roles after a term: @dev(deploy, read_only). Role names use lowercase letters, digits and _. owner and maintainer roles are generated automatically.", title: "Allow list", items: ["One identity, group, @owner (the record's Owner) or * (everyone) per line.", "An empty list admits only the Owner and Maintainers.", ...(kind === "pubsub" ? ["On a pubsub channel it says who may publish; who receives is the Deliver-To list."] : []), "Add application roles after a term: @dev(deploy, read_only). The agent decides their meaning; roles grant no AgentBus management authority.", "owner and maintainer roles are generated automatically."] }} />
+      help={{ label: "About the allow list", tip: "Who may reach this record, one term per line. Add roles after a term: @dev(deploy, read_only). Role names use lowercase letters, digits and _. owner and maintainer roles are generated automatically.", title: "Allow list", items: ["One identity, group, @owner (the record's Owner) or * (everyone) per line.", "An empty list admits only the Owner and Maintainers.", ...(kind === "pubsub" ? ["On a pubsub channel it says who may publish; who receives is the Deliver-To list."] : []), "Add application roles after a term: @dev(deploy, read_only). The agent decides their meaning; roles grant no AgentBus management authority.", ...(kind === "agent" || kind === "service" ? ["secrets is reserved, not an application role: @dev(secrets) also reads the Secret and Configuration."] : []), "owner and maintainer roles are generated automatically."] }} />
       {mode === "save" ? <input type="hidden" name="edit_allow" value="1" /> : null}</> : null}
     {kind === "agent" ? <TextField name="roles" label="Roles it understands" st={st} errId={errId} value={v("roles", (rec?.roles ?? []).join(", "))} placeholder="deploy, read_only"
       help={{ label: "About roles", tip: "Informational roles this agent understands. Assign them in the allow list: @dev(deploy, read_only). Roles grant no AgentBus management authority.", title: "Roles and usage", items: ["This list is informational: it does not grant roles or restrict assignments.", "Assign roles in the allow list: @dev(deploy, read_only). Matching grants combine their roles.", "The agent reads roles on each message, or AB_ROLE_DEPLOY=1 in a per-message script, and decides what they mean.", "Names use lowercase letters, digits and _. owner and maintainer roles are generated automatically."] }}
