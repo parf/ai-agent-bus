@@ -1370,7 +1370,8 @@ func group(args []string) error {
 			return fmt.Errorf("no such group: %s", pos[0])
 		}
 		// A (secrets) entry reads the Group's private values and is no member
-		// (docs/02-access.md#acl): listed apart, after the members.
+		// (docs/02-access.md#acl): listed apart, on stderr, so stdout stays
+		// one member per line.
 		parsed, err := protocol.CompileACL(members)
 		if err != nil {
 			return err
@@ -1380,7 +1381,7 @@ func group(args []string) error {
 			fmt.Println(m)
 		}
 		if len(readers) > 0 {
-			fmt.Println("readers, not members: " + strings.Join(readers, " "))
+			fmt.Fprintln(os.Stderr, "readers, not members: "+strings.Join(readers, " "))
 		}
 		return nil
 	}

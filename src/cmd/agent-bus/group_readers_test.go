@@ -62,12 +62,17 @@ func TestGroupListsSecretsReadersApartFromMembers(t *testing.T) {
 		}
 	}
 	cmd.Env = append(env, "AB_CLI_FLAG_HELPER=1", "AGENT_BUS_ADDR="+server.URL, "AGENT_BUS_TOKEN="+token, "XDG_CACHE_HOME="+t.TempDir())
-	out, err := cmd.CombinedOutput()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("group @team: %v\n%s", err, out)
+		t.Fatalf("group @team: %v\n%s%s", err, out, stderr.String())
 	}
-	want := "alice@h\nreaders, not members: bob@h(secrets) @devs(secrets)\n"
-	if string(out) != want {
-		t.Fatalf("group @team printed %q, want %q", out, want)
+	// stdout stays one member per line; the readers go to stderr.
+	if string(out) != "alice@h\n" {
+		t.Fatalf("group @team printed %q on stdout, want only its member", out)
+	}
+	if want := "readers, not members: bob@h(secrets) @devs(secrets)\n"; stderr.String() != want {
+		t.Fatalf("group @team printed %q on stderr, want %q", stderr.String(), want)
 	}
 }
