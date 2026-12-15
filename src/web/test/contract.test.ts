@@ -1129,6 +1129,33 @@ describe("pages as an ordinary user", () => {
   });
 });
 
+describe("a (secrets) reader", () => {
+  let s = "";
+  beforeAll(async () => {
+    await api("/register", { name: "vault@test", kind: "service", addr: "vault:1", protocol: "https", allow: ["bob(secrets)"] });
+    await api("/configure", { name: "vault@test", config: { mode: "service-reader-sees" } });
+    await api("/group", { name: "@readers", members: ["owner@test", "bob"] });
+    await api("/manage", { name: "@readers", allow: ["owner@test", "bob", "bob(secrets)"] });
+    await api("/configure", { name: "@readers", config: { mode: "group-reader-sees" } });
+    s = await signIn(bob);
+  });
+  test("reads a service's Configuration and gets no Edit link", async () => {
+    const t = await (await req("/service?name=vault@test", { cookie: s })).text();
+    expect(t).toContain("service-reader-sees");
+    expect(t).not.toContain("/service/edit?name=vault%40test");
+  });
+  test("on a group is listed apart, not counted as a member, and gets no Edit link", async () => {
+    const t = await (await req("/group?name=%40readers", { cookie: s })).text();
+    const at = t.indexOf('id="members-edit"'), card = t.slice(at, t.indexOf("</section>", at));
+    expect(card).toContain('<span class="count">2</span>');
+    expect(card).toContain("<li><code>bob</code></li>");
+    expect(card).not.toContain("<li><code>bob(secrets)</code></li>");
+    expect(card).toContain("Read Secret and Configuration, not members: <code>bob(secrets)</code>");
+    expect(t).toContain("group-reader-sees");
+    expect(t).not.toContain("/group/edit?name=%40readers");
+  });
+});
+
 describe("locks, resources and the nav", () => {
   let s = "";
   async function as(path: string, token: string, body: unknown) {
