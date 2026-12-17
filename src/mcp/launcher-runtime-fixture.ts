@@ -60,7 +60,7 @@ if (args[0] === "serve") {
         return reply(process.env.TEST_RESET ? { ...session, id: "opencode-reset-session", title: null } : session);
       }
       // A reset stops the retired session's turn and waits for it to be idle.
-      if (req.method === "POST" && /^\/api\/session\/[^/]+\/interrupt$/.test(url.pathname)) return new Response(null, { status: 204 });
+      if (req.method === "POST" && /^\/api\/session\/[^/]+\/interrupt$/.test(url.pathname)) return reply({ interrupted: true });
       if (req.method === "POST" && /^\/api\/experimental\/session\/[^/]+\/wait$/.test(url.pathname)) return new Response(null, { status: 204 });
       const one = url.pathname.match(/^\/(?:api\/)?session\/([^/]+)$/);
       if (one && req.method === "PATCH") {
@@ -109,6 +109,8 @@ if (args[0] === "serve") {
         event(m.method, m.params);
         let result: any = {};
         if (m.method === "turn/interrupt") interrupted = true;
+        // A reset reads status and a short page of turns; a full-history read can overflow the socket on a long session.
+        if (m.params?.includeTurns) event("include-turns", m.method);
         if (m.method === "thread/list") result = { data: process.env.TEST_NO_HISTORY ? [] : [thread] };
         if (m.method === "thread/loaded/list") result = { data: [...(existsSync(file + ".tui-ready") ? [thread.id] : []), ...(existsSync(file + ".fresh-thread") ? ["codex-reset-thread"] : [])] };
         // After the session asked for its reset, its own turn is still running until it is interrupted.
@@ -116,6 +118,7 @@ if (args[0] === "serve") {
         if (["thread/resume", "thread/start", "thread/read"].includes(m.method)) result = { thread: { ...thread,
           status: { type: live ? "active" : "idle", ...(live ? { activeFlags: [] } : {}) },
           turns: existsSync(file + ".reset") ? [{ id: "turn-live", status: live ? "inProgress" : "interrupted" }] : [] } };
+        if (m.method === "thread/turns/list") result = { data: existsSync(file + ".reset") && m.params?.threadId === thread.id ? [{ id: "turn-live", status: live ? "inProgress" : "interrupted", items: [] }] : [] };
         if (["thread/resume", "thread/read"].includes(m.method) && m.params?.threadId === "codex-reset-thread") result = { thread: { id: "codex-reset-thread", cwd: thread.cwd, name: null, turns: [] } };
         if (m.method === "thread/name/set") {
           thread.name = m.params.name;
@@ -218,6 +221,8 @@ if (args[0] === "serve") {
   event("tools", (await client.listTools()).tools.map(t => t.name));
   // Every agent, read or not: the hidden one has no reader, so only its ACL may keep it out.
   event("listed", await client.callTool({ name: "ab_ls", arguments: { kind: "agent" } }));
+  // Each run of a reset fixture needs its own answer, never the previous run's.
+  if (process.env.TEST_RESET && existsSync(file + ".delivered")) writeFileSync(file + ".delivered", "");
   event("sent", await client.callTool({ name: "ab_send", arguments: { to: process.env.TEST_PEER, text: "launcher-question", topic: "launch", tag: process.env.TEST_TAG || "test" } }));
   if (process.env.TEST_DENIED) event("denied", await client.callTool({ name: "ab_send", arguments: { to: process.env.TEST_DENIED, text: "must refuse" } }));
   for (let i = 0; i < 200; i++) {

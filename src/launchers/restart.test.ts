@@ -119,6 +119,8 @@ test("a reset drops the startup prompt and keeps every option with its values", 
  expect(withoutPrompt("claude", claude)).toEqual(["--session-id", "11111111-1111-4111-8111-111111111111", "--model", "opus", "--allowedTools", "a,b",
   "--add-dir", "x", "y", "--verbose", "--settings", "{\"a\":1}", "--permission-mode", "auto", "--name=Worker", "--append-system-prompt", "-be brief"]);
  expect(withoutPrompt("claude", ["--resume", "id", "--", "--model", "prompt"])).toEqual(["--resume", "id"]);
+ // The launcher's own channel option takes one value: the prompt after it is still the prompt.
+ expect(withoutPrompt("claude", ["--channels", "plugin:agent-bus@agent-bus-local", "restart prompt"])).toEqual(["--channels", "plugin:agent-bus@agent-bus-local"]);
  expect(withoutPrompt("claude", ["--debug", "--verbose", "go"])).toEqual(["--debug", "--verbose"]);
  expect(withoutPrompt("codex", ["-m", "gpt", "-i", "a.png", "--search", "fix the bug"])).toEqual(["-m", "gpt", "-i", "a.png", "--search"]);
  // Codex would take a second argument after -i as an image too: it may be the prompt, so nothing is guessed.
@@ -140,8 +142,11 @@ function fakeCodex(state: (seen: string[]) => unknown) {
   websocket: { message(ws, raw) {
    const m = JSON.parse(String(raw));
    if (m.id === undefined) return;
-   seen.push(m.method === "turn/interrupt" ? `interrupt ${m.params.threadId} ${m.params.turnId}` : m.method);
-   ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "thread/read" ? { thread: { id: m.params.threadId, ...state(seen) as object } } : {} }));
+   seen.push(m.method === "turn/interrupt" ? `interrupt ${m.params.threadId} ${m.params.turnId}` : m.params?.includeTurns ? "full history" : m.method);
+   const now = state(seen) as { status?: unknown; turns: unknown[] };
+   const result = m.method === "thread/read" ? { thread: { id: m.params.threadId, ...(now.status ? { status: now.status } : {}) } }
+    : m.method === "thread/turns/list" ? { data: now.turns } : {};
+   ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
   } } });
  return { url: `ws://127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
 }
@@ -154,6 +159,7 @@ test("a reset interrupts the retired Codex thread's running turn and waits until
   await c.start();
   await c.quiesce("old-thread", 2000);
   expect(f.seen.filter(m => m.startsWith("interrupt"))).toEqual(["interrupt old-thread u1"]);
+  expect(f.seen).not.toContain("full history");
  } finally { c.stop(); f.stop(); }
 });
 test("a Codex thread that cannot be shown idle fails the reset closed", async () => {
@@ -161,6 +167,7 @@ test("a Codex thread that cannot be shown idle fails the reset closed", async ()
   { status: { type: "active", activeFlags: [] }, turns: [{ id: "u1", status: "inProgress" }] }, // interrupt ignored
   { turns: [] }, // no status: unknown is not idle
   { status: { type: "active", activeFlags: [] }, turns: [] }, // active with no turn to interrupt
+  { status: { type: "systemError" }, turns: [] }, // broken is not idle
  ]) {
   const f = fakeCodex(() => state);
   const c = new Codex("/tmp", () => {}, f.url, "t");

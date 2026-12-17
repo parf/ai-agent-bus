@@ -105,12 +105,12 @@ export class ResetGate {
 type Arity = { value: string[]; optional: string[]; many: string[]; greedy: string[]; flag: string[]; prompt: string[] };
 const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
   claude: {
-    value: ["--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file", "--autocompact", "--debug-file", "--effort",
+    value: ["--agent", "--agents", "--append-system-prompt", "--channels", "--append-system-prompt-file", "--autocompact", "--debug-file", "--effort",
       "--environment", "--fallback-model", "--input-format", "--json-schema", "--max-budget-usd", "--model", "-n", "--name",
       "--output-format", "--permission-mode", "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
       "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file", "--system-prompt-snapshot"],
     optional: ["--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume", "--teleport", "-w", "--worktree"],
-    many: ["--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--channels", "--disallowedTools", "--disallowed-tools", "--file", "--mcp-config", "--tools"],
+    many: ["--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--file", "--mcp-config", "--tools"],
     greedy: [],
     flag: ["--allow-account-switch", "--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bg", "--background", "--bare", "--brief",
       "--chrome", "-c", "--continue", "--dangerously-skip-permissions", "--desktop", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections",

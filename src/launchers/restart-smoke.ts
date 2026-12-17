@@ -103,11 +103,15 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
   const fresh=runtime==="claude" ? /^[0-9a-f-]{36}$/.test(after ?? "") && tuis[1]?.data.includes("--session-id") : runtime==="codex" ? after==="fresh" : after==="opencode-reset-session";
   check(`${runtime} ab_reset runs a new conversation, not the previous one`,tuis.length===2 && !!before && before!==after && !!fresh);
   check(`${runtime} ab_reset never replays the startup prompt`,tuis.length===2 && tuis[0].data.includes("restart prompt") && !tuis[1].data.includes("restart prompt"));
-  check(`${runtime} the new conversation receives bus messages`,all.filter(e=>e.kind==="delivered" && String(e.data).includes("launcher-answer")).length===2);
+  // An answer of its own, read by the new run's process, never the first run's answer left on disk.
+  check(`${runtime} the new conversation receives bus messages`,tuis.length===2 && tuis.every(t=>all.some(e=>e.kind==="delivered" && e.pid===t.pid && String(e.data).includes("launcher-answer"))));
   check(`${runtime} ab_reset says it on the terminal without raw control bytes`,reset.output().includes("fixture reset") && !reset.output().includes("fixture reset\x1b") && /new (session|Codex thread)/.test(reset.output()));
   if(runtime==="codex") check("codex ab_reset binds the fresh thread, never the retired one",all.some(e=>e.kind==="turn/start" && e.data?.threadId==="codex-reset-thread"));
   // The retired conversation's own turn is stopped, and shown stopped, before the new one starts.
   const secondAt=tuis[1]?.at ?? 0;
+  if(runtime==="codex") check("codex ab_reset never reads the full thread history",!all.some(e=>e.kind==="include-turns"));
+  if(runtime==="codex" && !all.some(e=>e.kind==="turn/start" && e.data?.threadId==="codex-reset-thread"))
+   console.log(JSON.stringify(all.filter(e=>/^(turn|thread)\//.test(e.kind)).map(e=>[e.kind,e.data?.threadId])));
   if(runtime==="codex") check("codex ab_reset interrupts the retired thread's running turn before the new run",
    all.some(e=>e.kind==="turn/interrupt" && e.data?.threadId==="codex-session" && e.data?.turnId==="turn-live" && e.at<=secondAt));
   if(runtime==="opencode") {
@@ -148,7 +152,7 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
     && failed.output().includes("FAILED") && failed.output().includes("resuming the previous session opencode-session, not a new one")
     && tuis.length===2 && tuis[1].data[tuis[1].data.indexOf("--session")+1]==="opencode-session" && !tuis[1].data.includes("restart prompt")
     && identities.length===2 && identities[1].data.sessionId==="opencode-session"
-    && all.filter(e=>e.kind==="delivered" && String(e.data).includes("launcher-answer")).length===2);
+    && tuis.every(t=>all.some(e=>e.kind==="delivered" && e.pid===t.pid && String(e.data).includes("launcher-answer"))));
   } finally {await stop(failed);}
  }
 

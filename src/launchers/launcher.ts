@@ -891,6 +891,12 @@ ${COPYRIGHT}`);
     })),
     commit: id => exclusive(async () => {
       const committed = resetGate.commit(id, currentTui ? tuiGeneration : undefined);
+      // Codex and OpenCode deliveries would land in the conversation being retired: from here they wait for the new one.
+      if (codex || opencode) {
+        push?.stop();
+        await push?.done;
+        push = undefined;
+      }
       note(`resetting ${name} into a new session${committed.reason ? `: ${committed.reason}` : ""}`);
       // Only the TUI the reset was armed for: a successor started meanwhile is never signalled.
       setTimeout(() => {

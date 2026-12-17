@@ -385,19 +385,23 @@ export class Codex {
     return { ...r.thread, turns: [...(page.data ?? [])].reverse() };
   }
 
-  /** Interrupts a thread's running turn and returns once the App Server reports the thread not active
-   *  and no turn in progress. Throws when that cannot be shown within waitMs, including when the status is missing. */
+  /** Interrupts a thread's running turns and returns once the App Server reports it idle (or not loaded) with
+   *  no turn in progress among its latest. Reads the status and a small page of turns without their items, never
+   *  the history. Throws when idleness cannot be shown within waitMs: a missing status or systemError is not idle. */
   async quiesce(threadId: string, waitMs = 10_000): Promise<void> {
     const end = Date.now() + waitMs;
     const asked = new Set<string>();
     for (;;) {
-      const { thread } = await this.#request<{ thread: Thread & { status?: { type?: unknown } } }>("thread/read", { threadId, includeTurns: true });
-      const running = latestActiveTurn(thread.turns);
-      const status = thread.status?.type;
-      if (!running && typeof status === "string" && status !== "active") return;
-      if (running && !asked.has(running.id)) {
-        asked.add(running.id);
-        await this.#request("turn/interrupt", { threadId, turnId: running.id });
+      const read = await this.#request<{ thread?: { status?: { type?: unknown } } }>("thread/read", { threadId });
+      const page = await this.#request<{ data?: Turn[] }>("thread/turns/list", { threadId, limit: 5, sortDirection: "desc", itemsView: "notLoaded" });
+      if (!Array.isArray(page?.data)) throw new Error("codex: thread/turns/list expected a data array");
+      const running = page.data.filter(t => !["completed", "failed", "aborted", "interrupted"].includes(String(t.status)));
+      const status = read?.thread?.status?.type;
+      if (!running.length && (status === "idle" || status === "notLoaded")) return;
+      for (const turn of running) {
+        if (asked.has(turn.id)) continue;
+        asked.add(turn.id);
+        await this.#request("turn/interrupt", { threadId, turnId: turn.id });
       }
       if (Date.now() >= end) throw new Error(`codex: thread ${threadId} did not stop within ${Math.round(waitMs / 1000)}s`);
       await sleepMs(100);
