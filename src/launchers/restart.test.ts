@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { restartOption, RestartBackoff, ResetGate, resetReason, withoutPrompt, RESET_ARM_MS, RESET_REASON_MAX } from "./restart.ts";
+import { accountDescription, accountValue, claudeAccountDir, claudeHomes, restartOption, RestartBackoff, ResetGate, resetAccount, resetReason, withoutPrompt, RESET_ARM_MS, RESET_REASON_MAX } from "./restart.ts";
 import { serveControl } from "./control.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
@@ -76,6 +76,50 @@ test("a reset commits once, for the TUI it was armed for, before it expires", ()
  expect(gate.busy).toBe(false);
  expect(gate.take(3)).toBeUndefined();
 });
+test("a reset carries its account from the arm to the TUI that ends", () => {
+ const gate = new ResetGate(() => 0);
+ const id = gate.arm(me, "move", live(), 2);
+ expect(gate.commit(id, 3)).toEqual({ generation: 3, reason: "move", account: 2 });
+ expect(gate.take(3)).toEqual({ reason: "move", account: 2 });
+ const plain = gate.arm(me, undefined, live());
+ gate.commit(plain, 3);
+ expect(gate.take(3)?.account).toBeUndefined();
+});
+test("a reset account is an integer from 1 to 5", () => {
+ expect(resetAccount(undefined)).toBeUndefined();
+ for (const n of [1, 2, 5]) expect(resetAccount(n)).toBe(n);
+ for (const bad of [0, 6, -1, 2.5, NaN, Infinity, "2", null, true, [2]]) expect(() => resetAccount(bad)).toThrow("integer from 1 to 5");
+});
+test("an account home comes from the original home, never from a suffixed one", () => {
+ const home = "/h";
+ // ab-claude -4 on the default home: account 1 is the default again, with no CLAUDE_CONFIG_DIR.
+ const plain = claudeHomes(undefined, 4, home);
+ expect(plain).toEqual({ base: undefined, account: 4 });
+ expect([1, 2, 5].map(n => claudeAccountDir(plain, n, home))).toEqual([undefined, "/h/.claude2", "/h/.claude5"]);
+ // An inherited ~/.claude4 is the default home's account 4.
+ const inherited = claudeHomes("/h/.claude4/", undefined, home);
+ expect(inherited).toEqual({ base: undefined, account: 4 });
+ expect([1, 2].map(n => claudeAccountDir(inherited, n, home))).toEqual([undefined, "/h/.claude2"]);
+ // Another parent keeps its own original: the digit replaces the account's, never adds to it.
+ const custom = claudeHomes("/x/.claude3", undefined, home);
+ expect(custom).toEqual({ base: "/x/.claude", account: 3 });
+ expect([1, 2].map(n => claudeAccountDir(custom, n, home))).toEqual(["/x/.claude", "/x/.claude2"]);
+ // -N suffixes whatever home was set; that home is the original.
+ const flagged = claudeHomes("/x/conf/", 2, home);
+ expect(flagged).toEqual({ base: "/x/conf", account: 2 });
+ expect([1, 3].map(n => claudeAccountDir(flagged, n, home))).toEqual(["/x/conf", "/x/conf3"]);
+ expect(claudeHomes("/x/conf", undefined, home)).toEqual({ base: "/x/conf", account: 1 });
+ expect(claudeHomes("/x/.claude1", undefined, home)).toEqual({ base: "/x/.claude1", account: 1 });
+});
+test("the scripts' account variables and the description suffix follow the account; anything else is kept", () => {
+ expect(accountValue("claude-4", 2)).toBe("claude-2");
+ expect(accountValue("claude-1", 5)).toBe("claude-5");
+ for (const other of [undefined, "", "codex", "claude-6", "claude-4 ", "my claude-4"]) expect(accountValue(other, 2)).toBe(other);
+ expect(accountDescription("realty worker 6 — implementation, account claude-4", 2)).toBe("realty worker 6 — implementation, account claude-2");
+ expect(accountDescription("RG worker, account claude-1", 3)).toBe("RG worker, account claude-3");
+ for (const other of [undefined, "", "my own purpose", "account claude-4", "x, account claude-4 ", "x, account claude-4, more", "x, account codex", "x, account claude-9"])
+  expect(accountDescription(other, 2)).toBe(other);
+});
 test("a TUI that ends while armed drops the arm", () => {
  const gate = new ResetGate(() => 0);
  const id = gate.arm(me, undefined, live());
@@ -92,7 +136,7 @@ test("a reset reason is one bounded line without control or direction characters
 test("the control endpoint arms and commits a reset only with its token and exact shapes", async () => {
  const calls: unknown[] = [];
  const control = serveControl(async () => "", undefined, undefined, undefined, undefined, {
-  arm: async (caller, reason) => { calls.push({ caller, reason }); if (caller.token !== me.token) throw new Error("only the session itself may reset it"); return "11111111-1111-4111-8111-111111111111"; },
+  arm: async (caller, reason, account) => { calls.push({ caller, reason, ...(account !== undefined ? { account } : {}) }); if (caller.token !== me.token) throw new Error("only the session itself may reset it"); return "11111111-1111-4111-8111-111111111111"; },
   commit: async (id) => { calls.push({ commit: id }); },
  });
  const post = (body: unknown, auth = true) => fetch(control.env.AGENT_BUS_CONTROL_ADDR + "/reset", { method: "POST",
@@ -111,6 +155,16 @@ test("the control endpoint arms and commits a reset only with its token and exac
   expect(calls[1]).toEqual({ caller: me, reason: "new task [2J" });
   expect((await post({ commit: "11111111-1111-4111-8111-111111111111" })).status).toBe(204);
   expect(calls[2]).toEqual({ commit: "11111111-1111-4111-8111-111111111111" });
+  // An account reaches the arm as a number; a bad one or a field this launcher does not know arms nothing.
+  for (const bad of [0, 6, 2.5, "2", null]) {
+   const r = await post({ ...me, account: bad });
+   expect([r.status, await r.text()]).toEqual([400, "account must be an integer from 1 to 5; nothing was reset"]);
+  }
+  const unknown = await post({ ...me, home: "/tmp/x" });
+  expect([unknown.status, await unknown.text()]).toEqual([400, "this launcher does not take home in a reset; nothing was reset"]);
+  expect(calls.length).toBe(3);
+  expect((await post({ ...me, account: 2 })).status).toBe(200);
+  expect(calls[3]).toEqual({ caller: me, reason: undefined, account: 2 });
  } finally { control.stop(); }
 });
 test("a reset drops the startup prompt and keeps every option with its values", () => {

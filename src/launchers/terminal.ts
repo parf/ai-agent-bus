@@ -127,6 +127,8 @@ export class Terminal {
   setBus(name?: string): void { this.bus = name; this.refresh(); }
   setState(state: TabState): void { this.state = state; this.refresh(); }
   setDeaf(deaf: boolean): void { this.deaf = deaf; this.refresh(); }
+  // A reset onto another Claude account: the glyph follows the account.
+  setAccount(account: number): void { this.account = account; this.refresh(); }
   // A label the session chose (ab_tab_title): the terminal only, for this launcher's life.
   setLabel(text?: string): { current: string; recommended: string } {
     if (text !== undefined) {

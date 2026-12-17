@@ -202,6 +202,9 @@ if (args[0] === "serve") {
   const isOwner = (v: unknown) => !!owner && typeof v === "string" && new Bun.CryptoHasher("sha256").update(v).digest("hex") === owner;
   const ownerLeaked = !!process.env.AGENT_BUS_OWNER_TOKEN || Object.values(process.env).some(isOwner) || Object.values(busEnv).some(isOwner);
   event("identity", { name: busEnv.AGENT_BUS_NAME, label: busEnv.AGENT_BUS_DESCR, sessionId: busEnv.AGENT_BUS_SESSION_ID, ownerLeaked, ownerChecked: !!owner });
+  // What the runtime's own shell sees of its account: the home, the scripts' account variables, the reset capability and the session id.
+  event("account-env", { home: process.env.CLAUDE_CONFIG_DIR ?? null, realty: process.env.REALTY_ACCOUNT ?? null, rg: process.env.RG_ACCOUNT ?? null,
+    capable: process.env.AGENT_BUS_RESET_ACCOUNT ?? null, sessionId: process.env.AGENT_BUS_SESSION_ID ?? null });
   const waitGate = async (path: string | undefined) => {
     if (!path) return;
     const end = performance.now() + 15000;
@@ -214,7 +217,10 @@ if (args[0] === "serve") {
   client.fallbackNotificationHandler = async n => {
     if (n.method === "notifications/claude/channel" && value("--channels") === "plugin:agent-bus@agent-bus-local") delivered = String((n.params as any).content);
   };
-  const transport = new StdioClientTransport({ command: config.command, args: config.args, env: { ...process.env, ...config.env } as Record<string, string> });
+  const faceEnv = { ...process.env, ...config.env } as Record<string, string>;
+  // A face beside a launcher from before account resets: the launcher never said it can switch.
+  if (process.env.TEST_RESET_NO_CAPABILITY) delete faceEnv.AGENT_BUS_RESET_ACCOUNT;
+  const transport = new StdioClientTransport({ command: config.command, args: config.args, env: faceEnv });
   await client.connect(transport);
   await shareFixtureInbox(new Bus(busEnv));
   event("mcp-pid", transport.pid);
@@ -234,10 +240,28 @@ if (args[0] === "serve") {
   // The first run asks its launcher for a reset and waits to be stopped; the next one just runs.
   if (process.env.TEST_RESET && !existsSync(file + ".reset")) {
     writeFileSync(file + ".reset", "asked");
-    event("reset-answer", await client.callTool({ name: "ab_reset", arguments: { reason: "fixture reset\x1b[31m" } }));
+    // Account requests that must be refused before anything stops, through the face and straight to the launcher.
+    for (const account of (process.env.TEST_RESET_REFUSED ?? "").split(",").filter(Boolean))
+      event("reset-refused", await client.callTool({ name: "ab_reset", arguments: { account: Number(account) } }));
+    if (process.env.TEST_RESET_RAW) {
+      const raw = await fetch(busEnv.AGENT_BUS_CONTROL_ADDR + "/reset", { method: "POST", headers: { authorization: `Bearer ${busEnv.AGENT_BUS_CONTROL_TOKEN}` },
+        body: JSON.stringify({ name: busEnv.AGENT_BUS_NAME, token: busEnv.AGENT_BUS_TOKEN, account: 2 }) });
+      event("reset-raw", { status: raw.status, text: await raw.text() });
+    }
+  }
+  if (process.env.TEST_RESET && !process.env.TEST_RESET_ONLY_REFUSED && readFileSync(file + ".reset", "utf8") === "asked") {
+    writeFileSync(file + ".reset", "answered");
+    const account = process.env.TEST_RESET_ACCOUNT ? { account: Number(process.env.TEST_RESET_ACCOUNT) } : {};
+    event("reset-answer", await client.callTool({ name: "ab_reset", arguments: { reason: "fixture reset\x1b[31m", ...account } }));
     // The person quits in the grace second: a quit, never a reset.
     if (process.env.TEST_RESET_QUIT) { await Bun.sleep(300); process.exit(0); } // the commit has landed; the grace has not ended
     await new Promise(() => {});
+  }
+  // The run after the reset crashes once: the restart must stay on the reset's account and conversation.
+  if (process.env.TEST_RESET_CRASH && readFileSync(file + ".reset", "utf8") === "answered" && !existsSync(file + ".crashed")) {
+    writeFileSync(file + ".crashed", "");
+    await client.close();
+    process.exit(9);
   }
   if (process.env.TEST_RENAME) {
     if (busEnv.AGENT_BUS_CONTROL_ADDR) {

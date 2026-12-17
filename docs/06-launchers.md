@@ -211,7 +211,7 @@ A running session can start itself over with `ab_reset`: a new conversation with
 
 | Stays | Changes |
 |---|---|
-| Bus name, record, tags, description and credential; directory, account and launcher flags; Codex's App Server and OpenCode's server | The conversation: a new session ID bound to the name. The runtime reads `CLAUDE.md` or `AGENTS.md` again. The session title is copied to it |
+| Bus name, record, tags and credential; directory and launcher flags; Codex's App Server and OpenCode's server. The account and description too, unless the reset asks for another account | The conversation: a new session ID bound to the name. The runtime reads `CLAUDE.md` or `AGENTS.md` again. The session title is copied to it. Under `ab-claude`, the account and the description's account suffix when another account is asked for ([below](#reset-to-another-account)) |
 
 - The call answers first. The face sends a commit after the answer is written to the runtime. The launcher waits one second, then stops that TUI and starts the new one at once. This is no crash: `--restart` is not needed, and the restart backoff does not count it.
 - Quitting the runtime cleanly within that second is a quit: the launcher drops the reset and ends, as on any quit. Any other exit there still resets.
@@ -224,6 +224,23 @@ A running session can start itself over with `ab_reset`: a new conversation with
 - A message delivered before the commit stays in the old conversation. Codex and OpenCode stop delivery at the commit; any later message stays queued for the name. Claude's new face takes the name over once the old face has let go. That takes up to ten seconds, after which the launcher warns and starts anyway. Codex delivery resumes once the new TUI opens its thread, and the retired thread is never bound again.
 - The optional reason is shown only on the launcher's terminal, as one line of up to 200 characters with control characters removed. Nothing is injected into the new conversation.
 - A failed step puts the binding and the session file back. The launcher prints `reset of <name> FAILED …; resuming the previous session <id>, not a new one` in red and resumes that conversation. The session's own answer said the reset was accepted; only the terminal reports the failure.
+
+### Reset to another account
+
+`ab_reset` with `account` (an integer, 1 to 5) starts the new `ab-claude` conversation on that Claude account.
+
+| | |
+|---|---|
+| Home | The account's [home](#smart-launchers) from the launcher's original one: the home before its own `-N`, or an inherited `~/.claudeN` read as the default home's account N. Account 1 is the original home itself, and the default home leaves `CLAUDE_CONFIG_DIR` unset. A digit is never added to a suffixed home |
+| Refused before anything stops | Any runtime but `ab-claude`, Ask AI, a number outside 1 to 5, an account home that does not exist. The launcher creates no home and logs nothing in: start `ab-claude -N` there once |
+| Moves with it | `CLAUDE_CONFIG_DIR`; `REALTY_ACCOUNT` and `RG_ACCOUNT` when they read `claude-N`; a trailing `, account claude-N` in the description, in the record and the session; the tab glyph. The channel plugin is installed in the new home, and the launch folder is trusted there, before the new conversation starts |
+| Kept | Every other description, name, tags, title, tab label, directory and flag |
+| Later runs | A crash restart or a reset without `account` stays on the new account. A new launcher start uses its own `-N` |
+
+- The launcher prints `<name> reset (<reason>): new session <id>, was <old>, account N → M: <home>`.
+- A step that fails, such as the plugin install or the description update, puts the home, variables, description and glyph back. The previous conversation then resumes on the previous account.
+- The launcher puts `AGENT_BUS_RESET_ACCOUNT=1` in the session's environment. A face without it refuses an account, so a launcher that cannot switch never resets silently on the same account. The launcher's control endpoint refuses a field it does not know.
+- The login itself is not checked: a home holds whichever login was made there.
 
 ## Session tags
 

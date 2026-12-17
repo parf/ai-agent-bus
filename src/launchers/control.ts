@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { validateAgyBinding, type AgyBinding } from "../mcp/agy.ts";
-import { resetReason, type ResetProof } from "./restart.ts";
+import { resetAccount, resetReason, type ResetProof } from "./restart.ts";
 
 export type ResetControl = {
-  arm: (caller: ResetProof, reason: string | undefined) => Promise<string>;
+  arm: (caller: ResetProof, reason: string | undefined, account: number | undefined) => Promise<string>;
   commit: (id: string) => Promise<void>;
 };
 
@@ -11,7 +11,7 @@ export const SMALL_BODY = 4096;
 
 // Six capabilities: rename this launcher, name a fork of its session, set its terminal label, take a
 // runtime hook's event for the tab's state marker, bind a runtime's local server (ab-agy), and reset the
-// session into a new conversation under the same name. Never
+// session into a new conversation under the same name, for Claude optionally on another account. Never
 // accepts an arbitrary bus address or principal. The credential is kept in the existing private session file.
 export function serveControl(rename: (title?: string) => Promise<string>, fork?: (id: string) => Promise<string>,
   label?: (text?: string) => { current: string; recommended: string }, state?: (event: Record<string, unknown>) => void,
@@ -88,7 +88,12 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
             return new Response(null, { status: 204 });
           }
           if (typeof input.name !== "string" || typeof input.token !== "string") return new Response("reset needs the session's name and credential", { status: 400 });
-          return new Response(await reset.arm({ name: input.name, token: input.token }, resetReason(input.reason)));
+          // Only known fields: a face that asks for something this launcher does not do is refused, never half-served.
+          const unknown = Object.keys(input).find(k => !["name", "token", "reason", "account"].includes(k));
+          if (unknown) return new Response(`this launcher does not take ${unknown} in a reset; nothing was reset`, { status: 400 });
+          let account: number | undefined;
+          try { account = resetAccount(input.account); } catch (e) { return new Response(`${e instanceof Error ? e.message : String(e)}; nothing was reset`, { status: 400 }); }
+          return new Response(await reset.arm({ name: input.name, token: input.token }, resetReason(input.reason), account));
         } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 409 }); }
       }
       if (req.method !== "POST" || path !== "/rename") return new Response("not found", { status: 404 });
