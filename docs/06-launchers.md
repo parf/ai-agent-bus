@@ -231,14 +231,15 @@ A running session can start itself over with `ab_reset`: a new conversation with
 
 | | |
 |---|---|
-| Home | The account's [home](#smart-launchers) from the launcher's original one: the home before its own `-N`, or an inherited `~/.claudeN` read as the default home's account N. Account 1 is the original home itself, and the default home leaves `CLAUDE_CONFIG_DIR` unset. A digit is never added to a suffixed home |
-| Refused before anything stops | Any runtime but `ab-claude`, Ask AI, a number outside 1 to 5, an account home that does not exist. The launcher creates no home and logs nothing in: start `ab-claude -N` there once |
+| Home | The account's [home](#smart-launchers) from the launcher's original one, with the account's digit appended; account 1 is the original itself. The original is whatever `CLAUDE_CONFIG_DIR` was before the launcher's own `-N`; without `-N`, an inherited `<dir>/.claudeN` is read as `<dir>/.claude` on account N, and `~/.claude` as the default home, which leaves `CLAUDE_CONFIG_DIR` unset. So `-N` on `CLAUDE_CONFIG_DIR=~/.claude3` makes `~/.claude3N`, as at start; a reset never appends to the current account's home |
+| Refused before anything stops | Any runtime but `ab-claude`, Ask AI, a number outside 1 to 5, an account home that does not exist. The launcher creates no home and logs nothing in: start `ab-claude -N` there once. A home that exists but was never logged in opens at Claude's login screen |
 | Moves with it | `CLAUDE_CONFIG_DIR`; `REALTY_ACCOUNT` and `RG_ACCOUNT` when they read `claude-N`; a trailing `, account claude-N` in the description, in the record and the session; the tab glyph. The channel plugin is installed in the new home, and the launch folder is trusted there, before the new conversation starts |
 | Kept | Every other description, name, tags, title, tab label, directory and flag |
-| Later runs | A crash restart or a reset without `account` stays on the new account. A new launcher start uses its own `-N` |
+| Later runs | A crash restart or a reset without `account` stays on the new account. A new launcher start uses its own `-N` and lists only that home's sessions: started with the old `-N`, it resumes the conversation from before the reset. Start the next one with the new account's `-N` |
 
 - The launcher prints `<name> reset (<reason>): new session <id>, was <old>, account N → M: <home>`.
-- A step that fails, such as the plugin install or the description update, puts the home, variables, description and glyph back. The previous conversation then resumes on the previous account.
+- The account changes only after the old session's reader has let go of the name. If it still reads after ten seconds, the reset fails and changes nothing; a reset without `account` warns and goes on instead.
+- A step that fails, such as the plugin install, the description update or the new session's binding, puts the home, variables, description and glyph back. The previous conversation then resumes on the previous account.
 - The launcher puts `AGENT_BUS_RESET_ACCOUNT=1` in the session's environment. A face without it refuses an account, so a launcher that cannot switch never resets silently on the same account. The launcher's control endpoint refuses a field it does not know.
 - The login itself is not checked: a home holds whichever login was made there.
 

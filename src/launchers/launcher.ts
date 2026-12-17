@@ -941,10 +941,10 @@ ${COPYRIGHT}`);
     try { ok = statSync(path).isDirectory(); } catch { /* missing: refused below */ }
     return ok ? undefined : `account ${account} has no home at ${path}; start ab-claude${account > 1 ? ` -${account}` : ""} there and log in first; nothing was reset`;
   };
-  // Moves the launcher onto another Claude account: its home, the channel plugin and folder trust there, the
-  // scripts' account variables, the tab glyph and a trailing ", account claude-N" in the description. Returns
-  // the step that puts all of it back; a failure partway puts back what it changed and throws.
-  const switchAccount = async (account: number): Promise<() => Promise<void>> => {
+  // Moves the launcher onto another Claude account: its home, the scripts' account variables, a trailing
+  // ", account claude-N" in the description (session and record) and the tab glyph. The returned step puts all
+  // of it back; it is the caller's from the first change on, so one rollback covers every later failure.
+  const accountSwitch = (account: number) => {
     const was = { process: process.env.CLAUDE_CONFIG_DIR, clean: cleanEnv.CLAUDE_CONFIG_DIR, account: claudeOrigin!.account,
       realty: cleanEnv.REALTY_ACCOUNT, rg: cleanEnv.RG_ACCOUNT, description, faceDescr: faceEnv.AGENT_BUS_DESCR };
     let record: string | undefined, recordChanged = false;
@@ -961,16 +961,17 @@ ${COPYRIGHT}`);
       terminal?.setAccount(was.account);
       if (recordChanged) await owner.post("/manage", { name, descr: record ?? "" }).catch(e => log(`the description could not be put back: ${e}`));
     };
-    try {
+    const apply = async () => {
+      // Checked again now: the home may have gone since the reset was armed.
+      const refusal = accountRefusal(account);
+      if (refusal) throw new Error(refusal.replace(/; nothing was reset$/, ""));
       const { dir } = accountHome(account);
       set("CLAUDE_CONFIG_DIR", dir, process.env);
       set("CLAUDE_CONFIG_DIR", dir, cleanEnv);
       set("REALTY_ACCOUNT", accountValue(was.realty, account), cleanEnv);
       set("RG_ACCOUNT", accountValue(was.rg, account), cleanEnv);
       claudeOrigin!.account = account;
-      // The new home must carry the channel plugin, or the new session starts deaf.
-      ensureClaudePlugin(binary, cleanEnv);
-      answerClaudeQuestions(cwd);
+      terminal?.setAccount(account);
       description = accountDescription(description, account);
       if (faceEnv.AGENT_BUS_DESCR !== undefined) faceEnv.AGENT_BUS_DESCR = accountDescription(faceEnv.AGENT_BUS_DESCR, account)!;
       saveEnv();
@@ -978,9 +979,8 @@ ${COPYRIGHT}`);
       record = (await owner.ls()).find(r => r.name === name)?.descr;
       const next = accountDescription(record, account);
       if (next !== record) { recordChanged = true; await owner.post("/manage", { name, descr: next }); }
-      terminal?.setAccount(account);
-      return restore;
-    } catch (e) { await restore(); throw e; }
+    };
+    return { restore, apply };
   };
   // The title the new session takes once it exists, so later starts derive the same address.
   let resetTitle: string | undefined;
@@ -994,7 +994,7 @@ ${COPYRIGHT}`);
   };
   // Runs after the reset TUI has ended. Name, record, tags, credential, cwd,
   // control endpoint and runtime server stay; the conversation is new, and so
-  // is the Claude account when the reset asked for one (switchAccount). A step
+  // is the Claude account when the reset asked for one (accountSwitch). A step
   // that fails puts the binding and the account back and resumes the previous
   // conversation, said in red: never reported as a reset.
   resetPrepare = (reason, account) => exclusive(async () => {
@@ -1034,9 +1034,20 @@ ${COPYRIGHT}`);
         return [...binary, ...runtimeArgs];
       }
       const from = claudeOrigin?.account;
-      // The old face lets go first, so the record never shows the new account under the old reader.
-      if (!await readerReleased()) warn(`the previous session still reads ${name}; the new one takes it over when it lets go`);
-      if (account !== undefined) putBack = await switchAccount(account);
+      // The old face lets go first, so the record never shows the new account under the old reader. A plain reset
+      // goes on and the new face takes the name over; an account is changed only once the old reader is gone.
+      if (!await readerReleased()) {
+        if (account !== undefined) throw new Error(`the previous session still reads ${name}; the account was not changed`);
+        warn(`the previous session still reads ${name}; the new one takes it over when it lets go`);
+      }
+      if (account !== undefined) {
+        const moving = accountSwitch(account);
+        putBack = moving.restore;
+        await moving.apply();
+        // The new home must carry the channel plugin, or the new session starts deaf.
+        ensureClaudePlugin(binary, cleanEnv);
+        answerClaudeQuestions(cwd);
+      }
       const id = randomUUID();
       const file = join(claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
       if (existsSync(file) || !bindings!.lock(`${runtime}:${id}`)) throw new Error("the new session id is already in use");

@@ -2,7 +2,7 @@ import { Bus } from "./bus.ts";
 import { shareFixtureInbox } from "./smoke-access.ts";
 // Runtime boundary fixture. The bus and MCP face are real in smoke.sh.
 import { join } from "node:path";
-import { appendFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -13,6 +13,8 @@ const event = (kind: string, data: unknown = {}) => appendFileSync(file, JSON.st
 event("argv", args);
 event("config-dir", process.env.CLAUDE_CONFIG_DIR || null);
 if (args[0] === "plugin") {
+  // A home where the plugin cannot be installed: a reset onto it must put everything back.
+  if (process.env.TEST_PLUGIN_FAIL_HOME && process.env.CLAUDE_CONFIG_DIR === process.env.TEST_PLUGIN_FAIL_HOME) { console.error("fixture refuses the plugin here"); process.exit(1); }
   const home = process.env.CLAUDE_CONFIG_DIR! + "/plugins";
   mkdirSync(home, {recursive:true});
   if (args[1] === "marketplace" && args[2] === "add") {
@@ -251,8 +253,11 @@ if (args[0] === "serve") {
   }
   if (process.env.TEST_RESET && !process.env.TEST_RESET_ONLY_REFUSED && readFileSync(file + ".reset", "utf8") === "asked") {
     writeFileSync(file + ".reset", "answered");
+    await waitGate(process.env.TEST_RESET_GATE);
     const account = process.env.TEST_RESET_ACCOUNT ? { account: Number(process.env.TEST_RESET_ACCOUNT) } : {};
     event("reset-answer", await client.callTool({ name: "ab_reset", arguments: { reason: "fixture reset\x1b[31m", ...account } }));
+    // The target home goes away between the accepted answer and the switch.
+    if (process.env.TEST_RESET_REMOVE) rmSync(process.env.TEST_RESET_REMOVE, { recursive: true, force: true });
     // The person quits in the grace second: a quit, never a reset.
     if (process.env.TEST_RESET_QUIT) { await Bun.sleep(300); process.exit(0); } // the commit has landed; the grace has not ended
     await new Promise(() => {});

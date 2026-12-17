@@ -229,3 +229,16 @@ test("a session with no bus face shows the deaf marker, over any turn state", ()
   expect(terminalTitle("claude", "W1A", 1, "ask", true)).toBe(`✴️ ${DEAF} W1A`);
   expect(terminalTitle("claude", "W1A", 1, "stop", false)).toBe("✴️ 🟥 W1A");
 });
+test("a reset onto another account changes the tab's glyph and keeps its label", async () => {
+  const entry = join(import.meta.dir, "terminal.ts");
+  const code = `import {Terminal} from ${JSON.stringify(entry)}; const t=new Terminal('claude','/p',4); t.set('Named'); t.setAccount(2); t.restore();`;
+  let output = "";
+  const p = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, TERM: "xterm-256color", KITTY_WINDOW_ID: "", KONSOLE_DBUS_SERVICE: "", KONSOLE_DBUS_SESSION: "", TMUX: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "" },
+    terminal: { data(_t: Bun.Terminal, data: Uint8Array) { output += Buffer.from(data).toString(); } } });
+  try {
+    expect(await p.exited).toBe(0);
+    await Bun.sleep(20);
+    const titles = [...output.matchAll(/\x1b\]0;([^\x07]*)\x07/g)].map(m => m[1]);
+    expect(titles.slice(1, 3)).toEqual([terminalTitle("claude", "Named", 4), terminalTitle("claude", "Named", 2)]);
+  } finally { p.terminal?.close(); }
+});
