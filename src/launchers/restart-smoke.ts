@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Bus } from "../mcp/bus.ts";
 import { rowsIn } from "./smoke-rows.ts";
 
@@ -10,7 +10,7 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
  const launch = (suffix:string, flags:string[], extra:NodeJS.ProcessEnv={}) => {
   const file=env.TEST_EVENTS+"-restart-"+suffix;
   const state=env.XDG_STATE_HOME+"-restart-"+suffix;
-  const proc=Bun.spawn([launcher,...flags,"restart prompt"],{cwd,env:{...env,XDG_STATE_HOME:state,TEST_EVENTS:file,TEST_RESTART_CHECK:"1",TEST_HOLD:"",...extra,AGENT_BUS_NAME:`#${runtime}/restart-${process.pid}-${suffix}@srv1`},stdout:"pipe",stderr:"pipe"});
+  const proc=Bun.spawn([launcher,...flags,"restart prompt"],{cwd,env:{...env,XDG_STATE_HOME:state,TEST_EVENTS:file,TEST_RESTART_CHECK:"1",TEST_HOLD:"",AGENT_BUS_NAME:`#${runtime}/restart-${process.pid}-${suffix}@srv1`,...extra},stdout:"pipe",stderr:"pipe"});
   let output="";
   const capture=async(stream:ReadableStream<Uint8Array>)=> {for await(const data of stream) output+=new TextDecoder().decode(data);};
   const captured=Promise.all([capture(proc.stdout),capture(proc.stderr)]);
@@ -86,7 +86,10 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
 
  // ab_reset: the session's own call, through the real face, starts a new
  // conversation under the same name, without --restart and without its prompt.
- const reset=launch("reset",[],{TEST_RESET:"1",TEST_EXIT:"0"});
+ // Claude's reset runs in an account home of its own: the transcripts it writes must not become another check's newest.
+ const resetHome=join(dirname(env.XDG_STATE_HOME!),`${runtime}-reset-home`);
+ const resetEnv={TEST_RESET:"1",TEST_EXIT:"0",...(runtime==="claude" ? {CLAUDE_CONFIG_DIR:resetHome} : {})};
+ const reset=launch("reset",[],resetEnv);
  try {
   const done=await until(()=>reset.proc.exitCode!==null,20000);
   const all=rows(reset.file), identities=all.filter(e=>e.kind==="identity");
@@ -103,8 +106,51 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
   check(`${runtime} the new conversation receives bus messages`,all.filter(e=>e.kind==="delivered" && String(e.data).includes("launcher-answer")).length===2);
   check(`${runtime} ab_reset says it on the terminal without raw control bytes`,reset.output().includes("fixture reset") && !reset.output().includes("fixture reset\x1b") && /new (session|Codex thread)/.test(reset.output()));
   if(runtime==="codex") check("codex ab_reset binds the fresh thread, never the retired one",all.some(e=>e.kind==="turn/start" && e.data?.threadId==="codex-reset-thread"));
+  // The retired conversation's own turn is stopped, and shown stopped, before the new one starts.
+  const secondAt=tuis[1]?.at ?? 0;
+  if(runtime==="codex") check("codex ab_reset interrupts the retired thread's running turn before the new run",
+   all.some(e=>e.kind==="turn/interrupt" && e.data?.threadId==="codex-session" && e.data?.turnId==="turn-live" && e.at<=secondAt));
+  if(runtime==="opencode") {
+   const http=all.filter(e=>e.kind==="http" && e.data.method==="POST");
+   const interrupt=http.find(e=>e.data.path==="/api/session/opencode-session/interrupt" && e.data.query==="?resume=false");
+   const idle=http.find(e=>e.data.path==="/api/experimental/session/opencode-session/wait");
+   check("opencode ab_reset interrupts the retired session and waits for it to be idle before the new run",!!interrupt && !!idle && interrupt.at<=idle.at && idle.at<=secondAt);
+  }
+  // The face of the new run is bound to the new session: a different id would read as a fork of it.
+  if(runtime!=="codex") check(`${runtime} the new run's face is bound to the new session id`,identities.length===2 && identities[0].data.sessionId===before && identities[1].data.sessionId===after);
   if(!done || identities.length!==2) console.log(reset.output());
  } finally {await stop(reset);}
+ if(runtime==="claude") {
+  // The next plain start resumes the conversation the reset began, under the same name.
+  const after=rows(reset.file).filter(e=>e.kind==="argv" && e.data[0]!=="plugin").map(e=>e.data).at(-1) ?? [];
+  const id=after[after.indexOf("--session-id")+1];
+  const next=launch("reset-next",[],{XDG_STATE_HOME:reset.state,TEST_EXIT:"0",CLAUDE_CONFIG_DIR:resetHome,AGENT_BUS_NAME:`#claude/restart-${process.pid}-reset@srv1`});
+  try {
+   const done=await until(()=>next.proc.exitCode!==null,12000);
+   const argv=rows(next.file).find(e=>e.kind==="argv" && e.data[0]!=="plugin")?.data ?? [];
+   check("claude the next start resumes the session the reset began",done && !!id && argv[argv.indexOf("--resume")+1]===id);
+  } finally {await stop(next);}
+  // A quit in the grace second is the person's quit: the launcher ends, nothing restarts.
+  const quit=launch("reset-quit",[],{TEST_RESET:"1",TEST_RESET_QUIT:"1",TEST_EXIT:"0",CLAUDE_CONFIG_DIR:resetHome+"-quit"});
+  try {
+   const done=await until(()=>quit.proc.exitCode!==null,12000);
+   check("claude a quit before the launcher stops the session drops the reset",done && await quit.proc.exited===0 && rows(quit.file).filter(e=>e.kind==="identity").length===1 && quit.output().includes("quit before its reset"));
+  } finally {await stop(quit);}
+ }
+ if(runtime==="opencode") {
+  // A step that fails puts the binding back and resumes the previous session, saying so.
+  const failed=launch("reset-fail",[],{TEST_RESET:"1",TEST_RESET_FAIL:"1",TEST_EXIT:"0"});
+  try {
+   const done=await until(()=>failed.proc.exitCode!==null,20000);
+   const all=rows(failed.file), identities=all.filter(e=>e.kind==="identity");
+   const tuis=all.filter(e=>e.kind==="argv" && e.data[0]!=="serve");
+   check("opencode a failed reset resumes the previous session and says it is no reset",done && await failed.proc.exited===0
+    && failed.output().includes("FAILED") && failed.output().includes("resuming the previous session opencode-session, not a new one")
+    && tuis.length===2 && tuis[1].data[tuis[1].data.indexOf("--session")+1]==="opencode-session" && !tuis[1].data.includes("restart prompt")
+    && identities.length===2 && identities[1].data.sessionId==="opencode-session"
+    && all.filter(e=>e.kind==="delivered" && String(e.data).includes("launcher-answer")).length===2);
+  } finally {await stop(failed);}
+ }
 
  const once=launch("once",[]);
  try {

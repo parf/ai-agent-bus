@@ -55,7 +55,13 @@ if (args[0] === "serve") {
       if (url.pathname === base + "/config") return reply([]);
       if (url.pathname === base + "/session" && req.method === "GET") return reply(process.env.TEST_NO_HISTORY ? [] : [session]);
       // A reset asks the server for a session of its own; the first start resumes the listed one.
-      if (url.pathname === base + "/session" && req.method === "POST") return reply(process.env.TEST_RESET ? { ...session, id: "opencode-reset-session", title: null } : session);
+      if (url.pathname === base + "/session" && req.method === "POST") {
+        if (process.env.TEST_RESET_FAIL) return new Response("fixture refuses a new session", { status: 500 });
+        return reply(process.env.TEST_RESET ? { ...session, id: "opencode-reset-session", title: null } : session);
+      }
+      // A reset stops the retired session's turn and waits for it to be idle.
+      if (req.method === "POST" && /^\/api\/session\/[^/]+\/interrupt$/.test(url.pathname)) return new Response(null, { status: 204 });
+      if (req.method === "POST" && /^\/api\/experimental\/session\/[^/]+\/wait$/.test(url.pathname)) return new Response(null, { status: 204 });
       const one = url.pathname.match(/^\/(?:api\/)?session\/([^/]+)$/);
       if (one && req.method === "PATCH") {
         session.title = (await req.json() as any).title;
@@ -91,6 +97,7 @@ if (args[0] === "serve") {
   const token = args.includes("--ws-token-file") ? readFileSync(value("--ws-token-file")!, "utf8") : undefined;
   const expected = value("--ws-auth") === "capability-token" && token ? `Bearer ${token}` : undefined;
   const thread = { id: process.env.TEST_SESSION_ID || "codex-session", cwd: process.cwd(), name: savedTitle(), turns: [] };
+  let interrupted = false;
   const server = Bun.serve({ hostname: "127.0.0.1", port: Number(url.port),
     fetch(req, server) {
       if (expected && req.headers.get("authorization") !== expected) return new Response("unauthorized", { status: 401 });
@@ -101,9 +108,14 @@ if (args[0] === "serve") {
         const m = JSON.parse(String(data));
         event(m.method, m.params);
         let result: any = {};
+        if (m.method === "turn/interrupt") interrupted = true;
         if (m.method === "thread/list") result = { data: process.env.TEST_NO_HISTORY ? [] : [thread] };
         if (m.method === "thread/loaded/list") result = { data: [...(existsSync(file + ".tui-ready") ? [thread.id] : []), ...(existsSync(file + ".fresh-thread") ? ["codex-reset-thread"] : [])] };
-        if (["thread/resume", "thread/start", "thread/read"].includes(m.method)) result = { thread };
+        // After the session asked for its reset, its own turn is still running until it is interrupted.
+        const live = existsSync(file + ".reset") && !interrupted;
+        if (["thread/resume", "thread/start", "thread/read"].includes(m.method)) result = { thread: { ...thread,
+          status: { type: live ? "active" : "idle", ...(live ? { activeFlags: [] } : {}) },
+          turns: existsSync(file + ".reset") ? [{ id: "turn-live", status: live ? "inProgress" : "interrupted" }] : [] } };
         if (["thread/resume", "thread/read"].includes(m.method) && m.params?.threadId === "codex-reset-thread") result = { thread: { id: "codex-reset-thread", cwd: thread.cwd, name: null, turns: [] } };
         if (m.method === "thread/name/set") {
           thread.name = m.params.name;
@@ -144,6 +156,11 @@ if (args[0] === "serve") {
   }
   if (!config) { event("plain"); process.exit(Number(process.env.TEST_EXIT || 0)); }
   writeFileSync(file + ".tui-ready", "ready");
+  if (kind === "claude" && process.env.TEST_RESET && value("--session-id")) {
+    const dir = join(process.env.CLAUDE_CONFIG_DIR!, "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, `${value("--session-id")}.jsonl`), JSON.stringify({ type: "user" }) + "\n");
+  }
   // A Codex TUI started without resume opens its own thread, as the real one does.
   if (kind === "codex" && process.env.TEST_RESET && !args.includes("resume")) writeFileSync(file + ".fresh-thread", "ready");
   // The safe tools are pre-approved by name; a tool that touches files asks.
@@ -181,7 +198,7 @@ if (args[0] === "serve") {
   const owner = process.env.TEST_OWNER_TOKEN_SHA;
   const isOwner = (v: unknown) => !!owner && typeof v === "string" && new Bun.CryptoHasher("sha256").update(v).digest("hex") === owner;
   const ownerLeaked = !!process.env.AGENT_BUS_OWNER_TOKEN || Object.values(process.env).some(isOwner) || Object.values(busEnv).some(isOwner);
-  event("identity", { name: busEnv.AGENT_BUS_NAME, label: busEnv.AGENT_BUS_DESCR, ownerLeaked, ownerChecked: !!owner });
+  event("identity", { name: busEnv.AGENT_BUS_NAME, label: busEnv.AGENT_BUS_DESCR, sessionId: busEnv.AGENT_BUS_SESSION_ID, ownerLeaked, ownerChecked: !!owner });
   const waitGate = async (path: string | undefined) => {
     if (!path) return;
     const end = performance.now() + 15000;
@@ -213,6 +230,8 @@ if (args[0] === "serve") {
   if (process.env.TEST_RESET && !existsSync(file + ".reset")) {
     writeFileSync(file + ".reset", "asked");
     event("reset-answer", await client.callTool({ name: "ab_reset", arguments: { reason: "fixture reset\x1b[31m" } }));
+    // The person quits in the grace second: a quit, never a reset.
+    if (process.env.TEST_RESET_QUIT) { await Bun.sleep(300); process.exit(0); } // the commit has landed; the grace has not ended
     await new Promise(() => {});
   }
   if (process.env.TEST_RENAME) {

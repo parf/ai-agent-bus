@@ -385,6 +385,25 @@ export class Codex {
     return { ...r.thread, turns: [...(page.data ?? [])].reverse() };
   }
 
+  /** Interrupts a thread's running turn and returns once the App Server reports the thread not active
+   *  and no turn in progress. Throws when that cannot be shown within waitMs, including when the status is missing. */
+  async quiesce(threadId: string, waitMs = 10_000): Promise<void> {
+    const end = Date.now() + waitMs;
+    const asked = new Set<string>();
+    for (;;) {
+      const { thread } = await this.#request<{ thread: Thread & { status?: { type?: unknown } } }>("thread/read", { threadId, includeTurns: true });
+      const running = latestActiveTurn(thread.turns);
+      const status = thread.status?.type;
+      if (!running && typeof status === "string" && status !== "active") return;
+      if (running && !asked.has(running.id)) {
+        asked.add(running.id);
+        await this.#request("turn/interrupt", { threadId, turnId: running.id });
+      }
+      if (Date.now() >= end) throw new Error(`codex: thread ${threadId} did not stop within ${Math.round(waitMs / 1000)}s`);
+      await sleepMs(100);
+    }
+  }
+
   /** Let go of the bound thread, so the next fresh TUI's thread can be bound: a session reset. */
   unbind(): void {
     this.#thread = undefined;

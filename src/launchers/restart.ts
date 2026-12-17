@@ -101,7 +101,8 @@ export class ResetGate {
 // drop the startup prompt the first start was given and keep everything else.
 // A required value is the next argument whatever it looks like; an optional
 // or repeated one takes arguments up to the next option, as the runtime does.
-type Arity = { value: string[]; optional: string[]; many: string[]; flag: string[]; prompt: string[] };
+// Greedy: one value, and a runtime that would also take any argument after it, which may be the prompt.
+type Arity = { value: string[]; optional: string[]; many: string[]; greedy: string[]; flag: string[]; prompt: string[] };
 const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
   claude: {
     value: ["--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file", "--autocompact", "--debug-file", "--effort",
@@ -110,6 +111,7 @@ const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
       "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file", "--system-prompt-snapshot"],
     optional: ["--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume", "--teleport", "-w", "--worktree"],
     many: ["--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--channels", "--disallowedTools", "--disallowed-tools", "--file", "--mcp-config", "--tools"],
+    greedy: [],
     flag: ["--allow-account-switch", "--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bg", "--background", "--bare", "--brief",
       "--chrome", "-c", "--continue", "--dangerously-skip-permissions", "--desktop", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections",
       "--fork-session", "--forward-subagent-text", "--ide", "--include-hook-events", "--include-partial-messages", "--no-chrome",
@@ -120,7 +122,8 @@ const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
     value: ["-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-m", "--model", "--local-provider",
       "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir", "-a", "--ask-for-approval"],
     optional: [],
-    many: ["-i", "--image"],
+    many: [],
+    greedy: ["-i", "--image"],
     flag: ["--strict-config", "--cloud", "--oss", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
       "--worktree", "--search", "--no-alt-screen", "--no-daemon"],
     prompt: [],
@@ -129,6 +132,7 @@ const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
     value: ["--server", "-s", "--session", "-m", "--model", "--agent", "--port", "--hostname", "--log-level"],
     optional: [],
     many: [],
+    greedy: [],
     flag: ["--standalone", "--auto", "-c", "--continue", "--print-logs"],
     prompt: ["--prompt"],
   },
@@ -150,10 +154,16 @@ export function withoutPrompt(runtime: keyof typeof ARITY, args: string[]): stri
     out.push(a);
     if (eq > 0) continue;
     if (t.value.includes(name)) { if (i + 1 < args.length) out.push(args[++i]!); continue; }
+    const unclear = () => new Error(`cannot tell whether the argument after ${name} is its value or the startup prompt; start the session with ${name}=<value>`);
+    if (t.greedy.includes(name)) {
+      if (i + 1 < args.length) out.push(args[++i]!);
+      if (i + 1 < args.length && !option(args[i + 1])) throw unclear();
+      continue;
+    }
     if (t.many.includes(name)) { while (i + 1 < args.length && !option(args[i + 1])) out.push(args[++i]!); continue; }
     if (t.optional.includes(name)) { if (i + 1 < args.length && !option(args[i + 1])) out.push(args[++i]!); continue; }
     if (t.flag.includes(name) || i + 1 >= args.length || option(args[i + 1])) continue;
-    throw new Error(`cannot tell whether ${JSON.stringify(args[i + 1]!.slice(0, 40))} is the value of ${name} or the startup prompt; start the session with ${name}=<value>`);
+    throw unclear();
   }
   return out;
 }

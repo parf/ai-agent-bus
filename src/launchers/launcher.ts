@@ -72,6 +72,8 @@ const resetGate = new ResetGate();
 let tuiGeneration = 0;
 let currentTui: Child | undefined;
 let resetPrepare: ((reason?: string) => Promise<string[]>) | undefined;
+// The generation the launcher itself stopped for a reset; any other exit is the session's own.
+let resetSignalled = 0;
 // One line shape for everything we say, with the square carrying the state:
 // green is fine, orange is worth knowing, red is broken. Good news goes to
 // stdout; anything the user may need to act on goes to stderr, which is also
@@ -163,10 +165,12 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv | (() => Nod
     currentTui = undefined;
     const index = children.indexOf(tui);
     if (index >= 0) children.splice(index, 1);
-    // A committed reset relaunches at once, whatever the exit code, and is no
-    // crash: it neither waits nor counts toward the restart backoff.
+    // A committed reset relaunches at once and is no crash: it neither waits nor
+    // counts toward the restart backoff. A clean quit before the launcher stopped
+    // the TUI is the user's quit, and ends the launcher as any quit does.
     const reset = resetGate.take(generation);
-    if (reset && resetPrepare && !stopping) {
+    if (reset && code === 0 && resetSignalled !== generation) note(`${name()} quit before its reset; the reset is dropped`);
+    else if (reset && resetPrepare && !stopping) {
       waitingToRestart = true;
       const prepared = resetPrepare(reset.reason);
       command = await (serverExit ? Promise.race([prepared, serverExit]) : prepared);
@@ -428,6 +432,8 @@ ${COPYRIGHT}`);
   let resumedArgs = () => runtimeArgs;
   // A reset's next TUI: Codex starts a fresh thread; OpenCode attaches to a new session with the user's own arguments.
   let codexFresh = (): string[] => [];
+  // Set by the first reset: no later start of this launcher, a crash restart or a failed reset's resume, replays the prompt.
+  let promptGone = false;
   let opencodeUser: string[] = [];
   const retired = new Set<string>();
   let serverChild: Child | undefined;
@@ -737,7 +743,7 @@ ${COPYRIGHT}`);
     const enforced = ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'];
     const userArgs = [...runtimeArgs];
     const remoteArgs = ["--remote", remote!, ...(tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN ? ["--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN"] : []), "-C", cwd];
-    resumedArgs = () => [...remoteArgs, ...(codex!.thread ? ["resume", session.id] : enforced), ...userArgs];
+    resumedArgs = () => [...remoteArgs, ...(codex!.thread ? ["resume", session.id] : enforced), ...(promptGone ? withoutPrompt("codex", userArgs) : userArgs)];
     codexFresh = () => [...remoteArgs, ...enforced, ...codexTrustArgs(cwd), ...withoutPrompt("codex", userArgs)];
     runtimeArgs = [...remoteArgs, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(cwd)]), ...runtimeArgs];
   } else if (opencode) {
@@ -879,16 +885,27 @@ ${COPYRIGHT}`);
       refusal: askAI ? "an Ask AI session is not reset; start Ask AI again"
         : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
         : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
-        : waitingToRestart ? "the session is between runs; nothing is running to reset" : promptRefusal(),
+        : waitingToRestart ? "the session is between runs; nothing is running to reset"
+        : codex && !codex.thread ? "Codex has not opened this session's thread yet; send its first message, then reset" : promptRefusal(),
       generation: currentTui ? tuiGeneration : undefined,
     })),
     commit: id => exclusive(async () => {
       const committed = resetGate.commit(id, currentTui ? tuiGeneration : undefined);
       note(`resetting ${name} into a new session${committed.reason ? `: ${committed.reason}` : ""}`);
       // Only the TUI the reset was armed for: a successor started meanwhile is never signalled.
-      setTimeout(() => { const tui = currentTui; if (tui && tuiGeneration === committed.generation) void stop(tui); }, RESET_GRACE_MS);
+      setTimeout(() => {
+        const tui = currentTui;
+        if (!tui || tuiGeneration !== committed.generation) return;
+        resetSignalled = committed.generation;
+        void stop(tui);
+      }, RESET_GRACE_MS);
     }),
   });
+  // The next TUI's arguments, without the prompt once a reset has happened (Codex strips its own).
+  const nextArgs = () => {
+    const next = resumedArgs();
+    return promptGone && !codex && !agy ? withoutPrompt(opencode ? "opencode" : "claude", next) : next;
+  };
   // A reset never replays the first start's prompt; an argument it cannot place refuses the reset up front.
   const promptRefusal = () => {
     try {
@@ -914,23 +931,29 @@ ${COPYRIGHT}`);
   // previous conversation, said in red: never reported as a reset.
   resetPrepare = reason => exclusive(async () => {
     const old = session.id;
+    promptGone = true;
     try {
       if (codex) {
+        const fresh = codexFresh();
         push?.stop();
         await push?.done;
         push = undefined;
+        // The ended TUI's turn goes on in the App Server: stop it, and start
+        // nothing new until the thread is shown idle.
+        try { await codex.quiesce(old); } catch (e) { bindThread({ id: old }); throw e; }
         retired.add(old);
         codex.unbind();
         resetTitle = session.name ?? undefined;
         // The fresh TUI opens its own thread; the poll binds it, and the binding
         // and push move to it then. Until then the old binding stands.
         note(`${name} reset${reason ? ` (${reason})` : ""}: a new Codex thread starts; delivery resumes once it is open`);
-        return [...binary, ...codexTuiArgs, ...codexFresh()];
+        return [...binary, ...codexTuiArgs, ...fresh];
       }
       if (opencode) {
         push?.stop();
         await push?.done;
         push = undefined;
+        await opencode.quiesce(old);
         const created = await opencode.openSession();
         const next = ["--server", remote!, "--session", created.id, ...withoutPrompt("opencode", opencodeUser)];
         bindSession(created.id);
@@ -965,7 +988,7 @@ ${COPYRIGHT}`);
       bindings!.unlock(`${runtime}:${old}`);
       resetTitle = session.name ?? undefined;
       note(`${name} reset${reason ? ` (${reason})` : ""}: new session ${id}, was ${old}`);
-      return [...binary, ...withoutPrompt("claude", resumedArgs())];
+      return [...binary, ...nextArgs()];
     } catch (e) {
       log(`reset of ${name} FAILED: ${e instanceof Error ? e.message : String(e)}; resuming the previous session ${old}, not a new one`);
       if (opencode) {
@@ -975,9 +998,7 @@ ${COPYRIGHT}`);
         bindSession(old);
       }
       // The previous conversation already had its prompt.
-      let again = resumedArgs();
-      if (!codex) try { again = withoutPrompt(opencode ? "opencode" : "claude", again); } catch { /* keep them whole */ }
-      return [...binary, ...codexTuiArgs, ...again];
+      return [...binary, ...codexTuiArgs, ...nextArgs()];
     }
   });
   Object.assign(faceEnv, control.env);
@@ -1123,7 +1144,7 @@ ${COPYRIGHT}`);
     const record = (await owner.ls()).find(r => r.name === name);
     if (!record || (record.readers || 0) > (push?.running() ? 1 : 0)) throw new Error(`${name} is already live or no longer reserved`);
     if ((await bus.status()).you !== name) throw new Error(`${name} no longer authenticates as this session`);
-    return [...binary, ...codexTuiArgs, ...resumedArgs()];
+    return [...binary, ...codexTuiArgs, ...nextArgs()];
   }, serverExit);
 }
 

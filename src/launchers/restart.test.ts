@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { restartOption, RestartBackoff, ResetGate, resetReason, withoutPrompt, RESET_ARM_MS, RESET_REASON_MAX } from "./restart.ts";
 import { serveControl } from "./control.ts";
+import { Codex } from "../mcp/codex.ts";
+import { Opencode } from "../mcp/opencode.ts";
 import { rowsOf } from "./smoke-rows.ts";
 test("restart accepts only bounded seconds or minutes and removes its flag", () => {
  expect(restartOption(["a"])).toEqual({args:["a"],delay:undefined});
@@ -118,9 +120,70 @@ test("a reset drops the startup prompt and keeps every option with its values", 
   "--add-dir", "x", "y", "--verbose", "--settings", "{\"a\":1}", "--permission-mode", "auto", "--name=Worker", "--append-system-prompt", "-be brief"]);
  expect(withoutPrompt("claude", ["--resume", "id", "--", "--model", "prompt"])).toEqual(["--resume", "id"]);
  expect(withoutPrompt("claude", ["--debug", "--verbose", "go"])).toEqual(["--debug", "--verbose"]);
- expect(withoutPrompt("codex", ["-m", "gpt", "-i", "a.png", "b.png", "--search", "fix the bug"])).toEqual(["-m", "gpt", "-i", "a.png", "b.png", "--search"]);
+ expect(withoutPrompt("codex", ["-m", "gpt", "-i", "a.png", "--search", "fix the bug"])).toEqual(["-m", "gpt", "-i", "a.png", "--search"]);
+ // Codex would take a second argument after -i as an image too: it may be the prompt, so nothing is guessed.
+ expect(() => withoutPrompt("codex", ["-i", "a.png", "fix the bug"])).toThrow("--image=<value>".replace("--image", "-i"));
  expect(withoutPrompt("opencode", ["--server", "http://x", "--session", "s", "--prompt", "hi", "--model", "m", "--prompt=again"]))
   .toEqual(["--server", "http://x", "--session", "s", "--model", "m"]);
  expect(withoutPrompt("claude", ["--future-flag=1", "--future-switch"])).toEqual(["--future-flag=1", "--future-switch"]);
- expect(() => withoutPrompt("claude", ["--future-flag", "value or prompt"])).toThrow("--future-flag=<value>");
+ let refusal = "";
+ try { withoutPrompt("claude", ["--future-flag", "secret value or prompt"]); } catch (e) { refusal = String(e); }
+ expect(refusal).toContain("--future-flag=<value>");
+ expect(refusal).not.toContain("secret"); // the argument itself is never echoed
+});
+
+// A fake App Server: thread/read answers what state() says; every request is recorded.
+function fakeCodex(state: (seen: string[]) => unknown) {
+ const seen: string[] = [];
+ const server = Bun.serve({ port: 0, hostname: "127.0.0.1",
+  fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+  websocket: { message(ws, raw) {
+   const m = JSON.parse(String(raw));
+   if (m.id === undefined) return;
+   seen.push(m.method === "turn/interrupt" ? `interrupt ${m.params.threadId} ${m.params.turnId}` : m.method);
+   ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "thread/read" ? { thread: { id: m.params.threadId, ...state(seen) as object } } : {} }));
+  } } });
+ return { url: `ws://127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
+}
+test("a reset interrupts the retired Codex thread's running turn and waits until the thread is idle", async () => {
+ const f = fakeCodex(seen => seen.some(m => m.startsWith("interrupt"))
+  ? { status: { type: "idle" }, turns: [{ id: "u1", status: "interrupted" }] }
+  : { status: { type: "active", activeFlags: [] }, turns: [{ id: "u1", status: "inProgress" }] });
+ const c = new Codex("/tmp", () => {}, f.url, "t");
+ try {
+  await c.start();
+  await c.quiesce("old-thread", 2000);
+  expect(f.seen.filter(m => m.startsWith("interrupt"))).toEqual(["interrupt old-thread u1"]);
+ } finally { c.stop(); f.stop(); }
+});
+test("a Codex thread that cannot be shown idle fails the reset closed", async () => {
+ for (const state of [
+  { status: { type: "active", activeFlags: [] }, turns: [{ id: "u1", status: "inProgress" }] }, // interrupt ignored
+  { turns: [] }, // no status: unknown is not idle
+  { status: { type: "active", activeFlags: [] }, turns: [] }, // active with no turn to interrupt
+ ]) {
+  const f = fakeCodex(() => state);
+  const c = new Codex("/tmp", () => {}, f.url, "t");
+  try {
+   await c.start();
+   await expect(c.quiesce("old-thread", 300)).rejects.toThrow("did not stop");
+   expect(f.seen.filter(m => m.startsWith("interrupt")).length).toBe(state.turns.length); // each running turn asked once
+  } finally { c.stop(); f.stop(); }
+ }
+});
+test("a reset interrupts the retired OpenCode session without resuming it, and needs the server to say idle", async () => {
+ for (const wait of [204, 503]) {
+  const seen: string[] = [];
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
+   const url = new URL(req.url);
+   seen.push(`${req.method} ${url.pathname}${url.search}`);
+   return new Response(null, { status: url.pathname.endsWith("/wait") ? wait : 204 });
+  } });
+  const o = new Opencode("/tmp", () => {}, `http://127.0.0.1:${server.port}`, "pw");
+  try {
+   const done = o.quiesce("old-session", 1000);
+   if (wait === 204) await done; else await expect(done).rejects.toThrow("503");
+   expect(seen).toEqual(["POST /api/session/old-session/interrupt?resume=false", "POST /api/experimental/session/old-session/wait"]);
+  } finally { server.stop(true); }
+ }
 });

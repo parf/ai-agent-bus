@@ -214,13 +214,16 @@ A running session can start itself over with `ab_reset`: a new conversation with
 | Bus name, record, tags, description and credential; directory, account and launcher flags; Codex's App Server and OpenCode's server | The conversation: a new session ID bound to the name. The runtime reads `CLAUDE.md` or `AGENTS.md` again. The session title is copied to it |
 
 - The call answers first. The face sends a commit after the answer is written to the runtime. The launcher waits one second, then stops that TUI and starts the new one at once. This is no crash: `--restart` is not needed, and the restart backoff does not count it.
+- Quitting the runtime cleanly within that second is a quit: the launcher drops the reset and ends, as on any quit. Any other exit there still resets.
+- Codex and OpenCode keep a turn running in their server after the TUI stops. Before the new conversation starts, the launcher interrupts that turn and waits up to ten seconds for the server to report the old thread or session idle. If it cannot confirm that, the reset fails.
+- Codex is refused until the session's thread exists: send its first message first.
 - An answer that is never written sends no commit. The request expires after ten seconds, and nothing restarts.
 - Only the session itself may reset: the request carries the face's own bus name and credential, so a fork, which holds its own name, is refused. Ask AI and `ab-agy` sessions are refused.
-- The startup prompt is not replayed: positional prompts and OpenCode's `--prompt` are dropped, and every other argument stays. When an unknown option is followed by a value, the value may also be a prompt. That reset is refused before anything stops; start with `--option=value`.
+- The startup prompt is not replayed, now or by any later restart of that launcher: positional prompts and OpenCode's `--prompt` are dropped, and every other argument stays. When an argument may be either an option's value or the prompt, the reset is refused before anything stops. This covers an unknown option followed by a value, and a second argument after Codex's `-i`. Start with `--option=value`.
 - Renames and forks wait until the reset is done.
 - Messages sent meanwhile stay queued for the name. Claude's new face takes the name over once the old face has let go. That takes up to ten seconds, after which the launcher warns and starts anyway. Codex delivery resumes once the new TUI opens its thread, and the retired thread is never bound again.
 - The optional reason is shown only on the launcher's terminal, as one line of up to 200 characters with control characters removed. Nothing is injected into the new conversation.
-- A failed step puts the binding and the session file back. The launcher prints `reset of <name> FAILED` in red and resumes the previous conversation, which it never reports as a reset.
+- A failed step puts the binding and the session file back. The launcher prints `reset of <name> FAILED …; resuming the previous session <id>, not a new one` in red and resumes that conversation. The session's own answer said the reset was accepted; only the terminal reports the failure.
 
 ## Session tags
 
