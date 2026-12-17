@@ -205,6 +205,26 @@ Resume the old conversation by its ID with `--resume <id>` (or the runtime's own
 - With the bus configured, a Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused. A start with no bus configured continues the runtime's own latest session.
 - A saved session binding that cannot be read refuses the start and names its file; remove the file to go on.
 
+## Reset
+
+A running session can start itself over with `ab_reset`: a new conversation with an empty context under the same bus name. `--fresh` does the same at start.
+
+| Stays | Changes |
+|---|---|
+| Bus name, record, tags, description and credential; directory, account and launcher flags; Codex's App Server and OpenCode's server | The conversation: a new session ID bound to the name. The runtime reads `CLAUDE.md` or `AGENTS.md` again. The session title is copied to it |
+
+- The call answers first. The face sends a commit after the answer is written to the runtime. The launcher waits one second, then stops that TUI and starts the new one at once. This is no crash: `--restart` is not needed, and the restart backoff does not count it.
+- Quitting the runtime cleanly within that second is a quit: the launcher drops the reset and ends, as on any quit. Any other exit there still resets.
+- Codex and OpenCode keep a turn running in their server after the TUI stops. Before the new conversation starts, the launcher interrupts that turn and waits up to ten seconds for the server to report the old thread or session idle. For Codex it reads only the thread's status and its latest turns, never the history. A missing status or an error state counts as not idle. If the launcher cannot confirm idle, the reset fails.
+- Codex is refused until the session's thread exists: send its first message first.
+- An answer that is never written sends no commit. The request expires after ten seconds, and nothing restarts.
+- Only the session itself may reset: the request carries the face's own bus name and credential, so a fork, which holds its own name, is refused. Ask AI and `ab-agy` sessions are refused.
+- The startup prompt is not replayed, now or by any later restart of that launcher: positional prompts and OpenCode's `--prompt` are dropped, and every other argument stays. When an argument may be either an option's value or the prompt, the reset is refused before anything stops. This covers an unknown option followed by a value, and a second argument after Codex's `-i`. Start with `--option=value`.
+- Renames and forks wait until the reset is done.
+- A message delivered before the commit stays in the old conversation. Codex and OpenCode stop delivery at the commit; any later message stays queued for the name. Claude's new face takes the name over once the old face has let go. That takes up to ten seconds, after which the launcher warns and starts anyway. Codex delivery resumes once the new TUI opens its thread, and the retired thread is never bound again.
+- The optional reason is shown only on the launcher's terminal, as one line of up to 200 characters with control characters removed. Nothing is injected into the new conversation.
+- A failed step puts the binding and the session file back. The launcher prints `reset of <name> FAILED …; resuming the previous session <id>, not a new one` in red and resumes that conversation. The session's own answer said the reset was accepted; only the terminal reports the failure.
+
 ## Session tags
 
 - All four launchers accept repeatable `--tag a,b` options to group session records for `agent-bus ls --tag review` and `agent-bus call --tagged review 'check progress'`.
@@ -265,7 +285,7 @@ With an `ab-*` launcher, `ab_rename(name)` changes the runtime session title and
 
 The internal control listener binds loopback and requires a random credential.
 
-- The control token lets the session's own children rename or fork this session; it grants nothing beyond the session's bus token, which they already hold.
+- The control token lets the session's own children rename, fork or [reset](#reset) this session; it grants nothing beyond the session's bus token, which they already hold.
 - It does not accept an arbitrary principal or expose the owner's bus credential.
 
 ### The session's shell after a rename

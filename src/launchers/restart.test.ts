@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { restartOption, RestartBackoff } from "./restart.ts";
+import { restartOption, RestartBackoff, ResetGate, resetReason, withoutPrompt, RESET_ARM_MS, RESET_REASON_MAX } from "./restart.ts";
+import { serveControl } from "./control.ts";
+import { Codex } from "../mcp/codex.ts";
+import { Opencode } from "../mcp/opencode.ts";
 import { rowsOf } from "./smoke-rows.ts";
 test("restart accepts only bounded seconds or minutes and removes its flag", () => {
  expect(restartOption(["a"])).toEqual({args:["a"],delay:undefined});
@@ -34,4 +37,160 @@ test("smoke event rows leave a torn last append for the next read and keep every
  expect(rowsOf(`${a}\n${b}\n${b.slice(0, 12)}`)).toEqual([JSON.parse(a), JSON.parse(b)]);
  expect(rowsOf(`${a}\n${b}\n`)).toEqual([JSON.parse(a), JSON.parse(b)]);
  expect(rowsOf("")).toEqual([]);
+});
+
+const me = { name: "#claude/w6@node", token: "secret-token" };
+const live = (over: Partial<Parameters<ResetGate["arm"]>[2]> = {}) => ({ current: me, stopping: false, generation: 3, ...over });
+test("a reset is armed only by the session's own name and credential, while its TUI runs", () => {
+ const gate = new ResetGate(() => 0);
+ expect(() => gate.arm({ ...me, token: "fork-token" }, undefined, live())).toThrow("only the session itself");
+ expect(() => gate.arm({ ...me, name: "#claude/w6.job@node" }, undefined, live())).toThrow("only the session itself");
+ expect(() => gate.arm({ name: "", token: "" }, undefined, live({ current: { name: "", token: "" }, refusal: "no credential" }))).toThrow("no credential");
+ expect(() => gate.arm(me, undefined, live({ stopping: true }))).toThrow("stopping");
+ expect(() => gate.arm(me, undefined, live({ refusal: "an Ask AI session is not reset" }))).toThrow("Ask AI");
+ expect(() => gate.arm(me, undefined, live({ generation: undefined }))).toThrow("no session is running");
+ expect(gate.busy).toBe(false);
+ expect(gate.arm(me, "fresh start", live())).toMatch(/^[0-9a-f-]{36}$/);
+ expect(gate.busy).toBe(true);
+ expect(() => gate.arm(me, undefined, live())).toThrow("already under way");
+});
+test("a reset commits once, for the TUI it was armed for, before it expires", () => {
+ let now = 0;
+ const gate = new ResetGate(() => now);
+ const id = gate.arm(me, "why", live());
+ expect(() => gate.commit("00000000-0000-4000-8000-000000000000", 3)).toThrow("no such reset");
+ expect(gate.commit(id, 3)).toEqual({ generation: 3, reason: "why" });
+ expect(() => gate.commit(id, 3)).toThrow("no such reset");
+ expect(gate.busy).toBe(true);
+ expect(gate.take(4)).toBeUndefined(); // a successor's exit never takes it
+ const again = gate.arm(me, undefined, live());
+ expect(() => gate.commit(again, 4)).toThrow("restarted since");
+ expect(gate.take(3)).toBeUndefined(); // nothing committed
+ const late = gate.arm(me, undefined, live());
+ now += RESET_ARM_MS;
+ expect(gate.busy).toBe(false);
+ expect(() => gate.commit(late, 3)).toThrow("expired");
+ const ok = gate.arm(me, undefined, live());
+ gate.commit(ok, 3);
+ expect(gate.take(3)).toEqual({ reason: undefined });
+ expect(gate.busy).toBe(false);
+ expect(gate.take(3)).toBeUndefined();
+});
+test("a TUI that ends while armed drops the arm", () => {
+ const gate = new ResetGate(() => 0);
+ const id = gate.arm(me, undefined, live());
+ expect(gate.take(3)).toBeUndefined();
+ expect(() => gate.commit(id, 3)).toThrow("no such reset");
+});
+test("a reset reason is one bounded line without control or direction characters", () => {
+ expect(resetReason(undefined)).toBeUndefined();
+ expect(resetReason("  ")).toBeUndefined();
+ expect(resetReason("a\x1b]0;evil\x07b\n\u202ec")).toBe("a ]0;evil b c");
+ expect([...resetReason("é".repeat(500))!].length).toBe(RESET_REASON_MAX);
+ expect(() => resetReason(7)).toThrow("string");
+});
+test("the control endpoint arms and commits a reset only with its token and exact shapes", async () => {
+ const calls: unknown[] = [];
+ const control = serveControl(async () => "", undefined, undefined, undefined, undefined, {
+  arm: async (caller, reason) => { calls.push({ caller, reason }); if (caller.token !== me.token) throw new Error("only the session itself may reset it"); return "11111111-1111-4111-8111-111111111111"; },
+  commit: async (id) => { calls.push({ commit: id }); },
+ });
+ const post = (body: unknown, auth = true) => fetch(control.env.AGENT_BUS_CONTROL_ADDR + "/reset", { method: "POST",
+  headers: auth ? { authorization: `Bearer ${control.env.AGENT_BUS_CONTROL_TOKEN}` } : {}, body: JSON.stringify(body) });
+ try {
+  expect((await post({ ...me }, false)).status).toBe(401);
+  expect((await post([1])).status).toBe(400);
+  expect((await post({ name: me.name })).status).toBe(400);
+  expect((await post({ commit: "not-an-id" })).status).toBe(400);
+  expect((await post({ commit: "11111111-1111-4111-8111-111111111111", name: me.name })).status).toBe(400);
+  expect(calls).toEqual([]);
+  const refused = await post({ name: me.name, token: "other" });
+  expect([refused.status, await refused.text()]).toEqual([409, "only the session itself may reset it"]);
+  const armed = await post({ ...me, reason: "new task\x1b[2J" });
+  expect([armed.status, await armed.text()]).toEqual([200, "11111111-1111-4111-8111-111111111111"]);
+  expect(calls[1]).toEqual({ caller: me, reason: "new task [2J" });
+  expect((await post({ commit: "11111111-1111-4111-8111-111111111111" })).status).toBe(204);
+  expect(calls[2]).toEqual({ commit: "11111111-1111-4111-8111-111111111111" });
+ } finally { control.stop(); }
+});
+test("a reset drops the startup prompt and keeps every option with its values", () => {
+ const claude = ["--session-id", "11111111-1111-4111-8111-111111111111", "--model", "opus", "read your role", "--allowedTools", "a,b",
+  "--add-dir", "x", "y", "--verbose", "--settings", "{\"a\":1}", "--permission-mode", "auto", "--name=Worker", "--append-system-prompt", "-be brief"];
+ expect(withoutPrompt("claude", claude)).toEqual(["--session-id", "11111111-1111-4111-8111-111111111111", "--model", "opus", "--allowedTools", "a,b",
+  "--add-dir", "x", "y", "--verbose", "--settings", "{\"a\":1}", "--permission-mode", "auto", "--name=Worker", "--append-system-prompt", "-be brief"]);
+ expect(withoutPrompt("claude", ["--resume", "id", "--", "--model", "prompt"])).toEqual(["--resume", "id"]);
+ // The launcher's own channel option takes one value: the prompt after it is still the prompt.
+ expect(withoutPrompt("claude", ["--channels", "plugin:agent-bus@agent-bus-local", "restart prompt"])).toEqual(["--channels", "plugin:agent-bus@agent-bus-local"]);
+ expect(withoutPrompt("claude", ["--debug", "--verbose", "go"])).toEqual(["--debug", "--verbose"]);
+ expect(withoutPrompt("codex", ["-m", "gpt", "-i", "a.png", "--search", "fix the bug"])).toEqual(["-m", "gpt", "-i", "a.png", "--search"]);
+ // Codex would take a second argument after -i as an image too: it may be the prompt, so nothing is guessed.
+ expect(() => withoutPrompt("codex", ["-i", "a.png", "fix the bug"])).toThrow("--image=<value>".replace("--image", "-i"));
+ expect(withoutPrompt("opencode", ["--server", "http://x", "--session", "s", "--prompt", "hi", "--model", "m", "--prompt=again"]))
+  .toEqual(["--server", "http://x", "--session", "s", "--model", "m"]);
+ expect(withoutPrompt("claude", ["--future-flag=1", "--future-switch"])).toEqual(["--future-flag=1", "--future-switch"]);
+ let refusal = "";
+ try { withoutPrompt("claude", ["--future-flag", "secret value or prompt"]); } catch (e) { refusal = String(e); }
+ expect(refusal).toContain("--future-flag=<value>");
+ expect(refusal).not.toContain("secret"); // the argument itself is never echoed
+});
+
+// A fake App Server: thread/read answers what state() says; every request is recorded.
+function fakeCodex(state: (seen: string[]) => unknown) {
+ const seen: string[] = [];
+ const server = Bun.serve({ port: 0, hostname: "127.0.0.1",
+  fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+  websocket: { message(ws, raw) {
+   const m = JSON.parse(String(raw));
+   if (m.id === undefined) return;
+   seen.push(m.method === "turn/interrupt" ? `interrupt ${m.params.threadId} ${m.params.turnId}` : m.params?.includeTurns ? "full history" : m.method);
+   const now = state(seen) as { status?: unknown; turns: unknown[] };
+   const result = m.method === "thread/read" ? { thread: { id: m.params.threadId, ...(now.status ? { status: now.status } : {}) } }
+    : m.method === "thread/turns/list" ? { data: now.turns } : {};
+   ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+  } } });
+ return { url: `ws://127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
+}
+test("a reset interrupts the retired Codex thread's running turn and waits until the thread is idle", async () => {
+ const f = fakeCodex(seen => seen.some(m => m.startsWith("interrupt"))
+  ? { status: { type: "idle" }, turns: [{ id: "u1", status: "interrupted" }] }
+  : { status: { type: "active", activeFlags: [] }, turns: [{ id: "u1", status: "inProgress" }] });
+ const c = new Codex("/tmp", () => {}, f.url, "t");
+ try {
+  await c.start();
+  await c.quiesce("old-thread", 2000);
+  expect(f.seen.filter(m => m.startsWith("interrupt"))).toEqual(["interrupt old-thread u1"]);
+  expect(f.seen).not.toContain("full history");
+ } finally { c.stop(); f.stop(); }
+});
+test("a Codex thread that cannot be shown idle fails the reset closed", async () => {
+ for (const state of [
+  { status: { type: "active", activeFlags: [] }, turns: [{ id: "u1", status: "inProgress" }] }, // interrupt ignored
+  { turns: [] }, // no status: unknown is not idle
+  { status: { type: "active", activeFlags: [] }, turns: [] }, // active with no turn to interrupt
+  { status: { type: "systemError" }, turns: [] }, // broken is not idle
+ ]) {
+  const f = fakeCodex(() => state);
+  const c = new Codex("/tmp", () => {}, f.url, "t");
+  try {
+   await c.start();
+   await expect(c.quiesce("old-thread", 300)).rejects.toThrow("did not stop");
+   expect(f.seen.filter(m => m.startsWith("interrupt")).length).toBe(state.turns.length); // each running turn asked once
+  } finally { c.stop(); f.stop(); }
+ }
+});
+test("a reset interrupts the retired OpenCode session without resuming it, and needs the server to say idle", async () => {
+ for (const wait of [204, 503]) {
+  const seen: string[] = [];
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
+   const url = new URL(req.url);
+   seen.push(`${req.method} ${url.pathname}${url.search}`);
+   return new Response(null, { status: url.pathname.endsWith("/wait") ? wait : 204 });
+  } });
+  const o = new Opencode("/tmp", () => {}, `http://127.0.0.1:${server.port}`, "pw");
+  try {
+   const done = o.quiesce("old-session", 1000);
+   if (wait === 204) await done; else await expect(done).rejects.toThrow("503");
+   expect(seen).toEqual(["POST /api/session/old-session/interrupt?resume=false", "POST /api/experimental/session/old-session/wait"]);
+  } finally { server.stop(true); }
+ }
 });

@@ -217,10 +217,12 @@ export class Codex {
   }
 
   // A fresh TUI creates its own thread. An empty thread created by another
-  // client has no saved rollout yet and cannot be resumed by the TUI.
-  async loadedThread(): Promise<Thread | undefined> {
+  // client has no saved rollout yet and cannot be resumed by the TUI. A
+  // skipped thread, such as one a reset retired, is never picked.
+  async loadedThread(skip: (id: string) => boolean = () => false): Promise<Thread | undefined> {
     const loaded = await this.#request<{ data: string[] }>("thread/loaded/list", {});
     for (const id of loaded.data) {
+      if (skip(id)) continue;
       const result = await this.#request<{ thread: Thread }>("thread/read", { threadId: id });
       if (result.thread.cwd && resolve(result.thread.cwd) === this.#cwd) {
         this.#policy = {};
@@ -381,6 +383,37 @@ export class Codex {
     const page = await this.#request<{ data?: Turn[] }>("thread/turns/list",
       { threadId: r.thread.id, limit: RECENT_TURNS, sortDirection: "desc", itemsView }, timeoutMs);
     return { ...r.thread, turns: [...(page.data ?? [])].reverse() };
+  }
+
+  /** Interrupts a thread's running turns and returns once the App Server reports it idle (or not loaded) with
+   *  no turn in progress among its latest. Reads the status and a small page of turns without their items, never
+   *  the history. Throws when idleness cannot be shown within waitMs: a missing status or systemError is not idle. */
+  async quiesce(threadId: string, waitMs = 10_000): Promise<void> {
+    const end = Date.now() + waitMs;
+    const asked = new Set<string>();
+    for (;;) {
+      const read = await this.#request<{ thread?: { status?: { type?: unknown } } }>("thread/read", { threadId });
+      const page = await this.#request<{ data?: Turn[] }>("thread/turns/list", { threadId, limit: 5, sortDirection: "desc", itemsView: "notLoaded" });
+      if (!Array.isArray(page?.data)) throw new Error("codex: thread/turns/list expected a data array");
+      const running = page.data.filter(t => !["completed", "failed", "aborted", "interrupted"].includes(String(t.status)));
+      const status = read?.thread?.status?.type;
+      if (!running.length && (status === "idle" || status === "notLoaded")) return;
+      for (const turn of running) {
+        if (asked.has(turn.id)) continue;
+        asked.add(turn.id);
+        await this.#request("turn/interrupt", { threadId, turnId: turn.id });
+      }
+      if (Date.now() >= end) throw new Error(`codex: thread ${threadId} did not stop within ${Math.round(waitMs / 1000)}s`);
+      await sleepMs(100);
+    }
+  }
+
+  /** Let go of the bound thread, so the next fresh TUI's thread can be bound: a session reset. */
+  unbind(): void {
+    this.#thread = undefined;
+    this.#subscribed = false;
+    this.#turnEpoch++;
+    this.#activeTurn = undefined;
   }
 
   #setThread(thread: Thread, subscribed: boolean): void {

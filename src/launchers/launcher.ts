@@ -39,7 +39,7 @@ import { loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
 import { automaticBase, claimFork, claimIdentity, releaseIdle } from "./identity.ts";
 import { serveControl } from "./control.ts";
 import { codexAuth } from "./runtime-auth.ts";
-import { restartOption, RestartBackoff } from "./restart.ts";
+import { restartOption, RestartBackoff, ResetGate, RESET_GRACE_MS, withoutPrompt } from "./restart.ts";
 import { pluginSteps, readPluginState, removal, withPluginLock } from "./plugin-steps.ts";
 import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
@@ -65,6 +65,15 @@ let restartDelay: number | undefined;
 let description: string | undefined;
 let tags: string[] | undefined;
 let waitingToRestart = false;
+// A session reset (docs/06-launchers.md#reset): the gate, the running TUI and
+// its generation, so a stale timer never stops a TUI started after it, and the
+// step that makes the next TUI's command once the reset one has ended.
+const resetGate = new ResetGate();
+let tuiGeneration = 0;
+let currentTui: Child | undefined;
+let resetPrepare: ((reason?: string) => Promise<string[]>) | undefined;
+// The generation the launcher itself stopped for a reset; any other exit is the session's own.
+let resetSignalled = 0;
 // One line shape for everything we say, with the square carrying the state:
 // green is fine, orange is worth knowing, red is broken. Good news goes to
 // stdout; anything the user may need to act on goes to stderr, which is also
@@ -143,15 +152,32 @@ async function stop(child: Child): Promise<void> {
   await child.exited;
 }
 
-async function foreground(command: string[], env: NodeJS.ProcessEnv, name: () => string,
+async function foreground(command: string[], env: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv), name: () => string,
   resume?: () => Promise<string[]>, serverExit?: Promise<never>): Promise<number> {
   const backoff = restartDelay === undefined ? undefined : new RestartBackoff(restartDelay);
   for (;;) {
     const started = backoff?.started();
-    const tui = start(command, env);
+    // Read for every run: a reset changes what the session file and environment say.
+    const tui = start(command, typeof env === "function" ? env() : env);
+    const generation = ++tuiGeneration;
+    currentTui = tui;
     const code = await (serverExit ? Promise.race([tui.exited, serverExit]) : tui.exited);
+    currentTui = undefined;
     const index = children.indexOf(tui);
     if (index >= 0) children.splice(index, 1);
+    // A committed reset relaunches at once and is no crash: it neither waits nor
+    // counts toward the restart backoff. A clean quit before the launcher stopped
+    // the TUI is the user's quit, and ends the launcher as any quit does.
+    const reset = resetGate.take(generation);
+    if (reset && code === 0 && resetSignalled !== generation) note(`${name()} quit before its reset; the reset is dropped`);
+    else if (reset && resetPrepare && !stopping) {
+      waitingToRestart = true;
+      const prepared = resetPrepare(reset.reason);
+      command = await (serverExit ? Promise.race([prepared, serverExit]) : prepared);
+      waitingToRestart = false;
+      if (stopping) return code;
+      continue;
+    }
     if (restartDelay === undefined || code === 0) return code;
     const retry = backoff!.failed(started!);
     waitingToRestart = true;
@@ -404,6 +430,12 @@ ${COPYRIGHT}`);
   const tuiEnv: Record<string, string> = {};
   let runtimeArgs = [...args];
   let resumedArgs = () => runtimeArgs;
+  // A reset's next TUI: Codex starts a fresh thread; OpenCode attaches to a new session with the user's own arguments.
+  let codexFresh = (): string[] => [];
+  // Set by the first reset: no later start of this launcher, a crash restart or a failed reset's resume, replays the prompt.
+  let promptGone = false;
+  let opencodeUser: string[] = [];
+  const retired = new Set<string>();
   let serverChild: Child | undefined;
   if (runtime === "claude") {
     if (has("--fork-session", "--from-pr", "--cloud", "--remote-control", "--background", "--bg")) throw new Error("this session mode cannot be bound by the launcher; start an interactive session");
@@ -711,12 +743,14 @@ ${COPYRIGHT}`);
     const enforced = ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'];
     const userArgs = [...runtimeArgs];
     const remoteArgs = ["--remote", remote!, ...(tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN ? ["--remote-auth-token-env", "AGENT_BUS_CODEX_AUTH_TOKEN"] : []), "-C", cwd];
-    resumedArgs = () => [...remoteArgs, ...(codex!.thread ? ["resume", session.id] : enforced), ...userArgs];
+    resumedArgs = () => [...remoteArgs, ...(codex!.thread ? ["resume", session.id] : enforced), ...(promptGone ? withoutPrompt("codex", userArgs) : userArgs)];
+    codexFresh = () => [...remoteArgs, ...enforced, ...codexTrustArgs(cwd), ...withoutPrompt("codex", userArgs)];
     runtimeArgs = [...remoteArgs, ...(thread ? ["resume", thread.id] : [...enforced, ...codexTrustArgs(cwd)]), ...runtimeArgs];
   } else if (opencode) {
     bindSession(session.id);
     // `--server` connects the TUI where the launcher already is; the directory
     // is the one the process runs in.
+    opencodeUser = [...runtimeArgs];
     runtimeArgs = ["--server", remote!, "--session", session.id, ...runtimeArgs];
   } else if (agy) {
     // The agy plugin's mcp-entry.ts reads this private session file and the
@@ -762,10 +796,11 @@ ${COPYRIGHT}`);
     : opencode ? opencode.title() : agy ? agy.title() : claudeTitle(session.file!);
   control = serveControl(title => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    if (resetGate.busy) throw new Error("a reset of this session is under way; rename after it");
     if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not renamed");
     if (explicit) throw new Error("AGENT_BUS_NAME pins this address; remove it and restart the launcher before renaming");
     if (codex && !codex.thread) {
-      const thread = await codex.loadedThread();
+      const thread = await codex.loadedThread(id => retired.has(id));
       if (!thread) throw new Error("Codex has not created its session yet; send the first message before renaming");
       bindThread(thread);
     }
@@ -815,6 +850,7 @@ ${COPYRIGHT}`);
     return `registered as ${name} (${label}); ${released}`;
   }), forkId => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    if (resetGate.busy) throw new Error("a reset of this session is under way; nothing was forked");
     if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not forked");
     const claimed = await claimFork(owner, bindings!, session, base, forkId, `${label} fork`, runtime, description, tags, cwd);
     const forkToken = await owner.token(claimed.name);
@@ -843,7 +879,134 @@ ${COPYRIGHT}`);
     bindAgy(valid);
     note(`agy push active for ${name} (${valid.conversationId})`);
     return `bound ${name} (${valid.conversationId})`;
-  })) : undefined);
+  })) : undefined, {
+    arm: (caller, reason) => exclusive(async () => resetGate.arm(caller, reason, {
+      current: { name, token: faceEnv.AGENT_BUS_TOKEN ?? "" }, stopping,
+      refusal: askAI ? "an Ask AI session is not reset; start Ask AI again"
+        : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
+        : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
+        : waitingToRestart ? "the session is between runs; nothing is running to reset"
+        : codex && !codex.thread ? "Codex has not opened this session's thread yet; send its first message, then reset" : promptRefusal(),
+      generation: currentTui ? tuiGeneration : undefined,
+    })),
+    commit: id => exclusive(async () => {
+      const committed = resetGate.commit(id, currentTui ? tuiGeneration : undefined);
+      // Codex and OpenCode deliveries would land in the conversation being retired: from here they wait for the new one.
+      if (codex || opencode) {
+        push?.stop();
+        await push?.done;
+        push = undefined;
+      }
+      note(`resetting ${name} into a new session${committed.reason ? `: ${committed.reason}` : ""}`);
+      // Only the TUI the reset was armed for: a successor started meanwhile is never signalled.
+      setTimeout(() => {
+        const tui = currentTui;
+        if (!tui || tuiGeneration !== committed.generation) return;
+        resetSignalled = committed.generation;
+        void stop(tui);
+      }, RESET_GRACE_MS);
+    }),
+  });
+  // The next TUI's arguments, without the prompt once a reset has happened (Codex strips its own).
+  const nextArgs = () => {
+    const next = resumedArgs();
+    return promptGone && !codex && !agy ? withoutPrompt(opencode ? "opencode" : "claude", next) : next;
+  };
+  // A reset never replays the first start's prompt; an argument it cannot place refuses the reset up front.
+  const promptRefusal = () => {
+    try {
+      if (codex) codexFresh();
+      else if (opencode) withoutPrompt("opencode", opencodeUser);
+      else withoutPrompt("claude", resumedArgs());
+      return undefined;
+    } catch (e) { return `${e instanceof Error ? e.message : String(e)}; nothing was reset`; }
+  };
+  // The title the new session takes once it exists, so later starts derive the same address.
+  let resetTitle: string | undefined;
+  // Wait for the ended Claude session's face to let the name go, so the new face reads it at once.
+  const readerReleased = async () => {
+    for (const end = Date.now() + 10_000; ;) {
+      if (!(await owner.ls()).find(r => r.name === name)?.readers) return true;
+      if (Date.now() >= end) return false;
+      await sleep(200);
+    }
+  };
+  // Runs after the reset TUI has ended. Name, record, tags, credential, cwd,
+  // account, control endpoint and runtime server stay; only the conversation
+  // is new. A step that fails leaves the binding as it was and resumes the
+  // previous conversation, said in red: never reported as a reset.
+  resetPrepare = reason => exclusive(async () => {
+    const old = session.id;
+    promptGone = true;
+    try {
+      if (codex) {
+        const fresh = codexFresh();
+        push?.stop();
+        await push?.done;
+        push = undefined;
+        // The ended TUI's turn goes on in the App Server: stop it, and start
+        // nothing new until the thread is shown idle.
+        try { await codex.quiesce(old); } catch (e) { bindThread({ id: old }); throw e; }
+        retired.add(old);
+        codex.unbind();
+        resetTitle = session.name ?? undefined;
+        // The fresh TUI opens its own thread; the poll binds it, and the binding
+        // and push move to it then. Until then the old binding stands.
+        note(`${name} reset${reason ? ` (${reason})` : ""}: a new Codex thread starts; delivery resumes once it is open`);
+        return [...binary, ...codexTuiArgs, ...fresh];
+      }
+      if (opencode) {
+        push?.stop();
+        await push?.done;
+        push = undefined;
+        await opencode.quiesce(old);
+        const created = await opencode.openSession();
+        const next = ["--server", remote!, "--session", created.id, ...withoutPrompt("opencode", opencodeUser)];
+        bindSession(created.id);
+        faceEnv.AGENT_BUS_SESSION_ID = created.id;
+        saveEnv();
+        runtimeArgs = next;
+        if (session.name) await opencode.rename(session.name).catch(e => warn(`the new session keeps no title: ${e}`));
+        note(`${name} reset${reason ? ` (${reason})` : ""}: new session ${created.id}, was ${old}`);
+        return [...binary, ...runtimeArgs];
+      }
+      const id = randomUUID();
+      const file = join(claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
+      if (existsSync(file) || !bindings!.lock(`${runtime}:${id}`)) throw new Error("the new session id is already in use");
+      if (!await readerReleased()) warn(`the previous session still reads ${name}; the new one takes it over when it lets go`);
+      // The session file and the binding move together: either both name the
+      // new id, or both are put back and the previous session resumes.
+      const was = { file: session.file, envId: faceEnv.AGENT_BUS_SESSION_ID };
+      try {
+        session.id = id;
+        session.file = file;
+        faceEnv.AGENT_BUS_SESSION_ID = id;
+        saveEnv();
+        bindings!.save(id, name, base);
+      } catch (e) {
+        session.id = old;
+        session.file = was.file;
+        if (was.envId === undefined) delete faceEnv.AGENT_BUS_SESSION_ID; else faceEnv.AGENT_BUS_SESSION_ID = was.envId;
+        try { saveEnv(); } catch (again) { log(`the session file could not be put back: ${again}`); }
+        bindings!.unlock(`${runtime}:${id}`);
+        throw e;
+      }
+      bindings!.unlock(`${runtime}:${old}`);
+      resetTitle = session.name ?? undefined;
+      note(`${name} reset${reason ? ` (${reason})` : ""}: new session ${id}, was ${old}`);
+      return [...binary, ...nextArgs()];
+    } catch (e) {
+      log(`reset of ${name} FAILED: ${e instanceof Error ? e.message : String(e)}; resuming the previous session ${old}, not a new one`);
+      if (opencode) {
+        faceEnv.AGENT_BUS_SESSION_ID = old;
+        try { saveEnv(); } catch (again) { log(`the session file could not be put back: ${again}`); }
+        opencode.bind(old);
+        bindSession(old);
+      }
+      // The previous conversation already had its prompt.
+      return [...binary, ...codexTuiArgs, ...nextArgs()];
+    }
+  });
   Object.assign(faceEnv, control.env);
   faceEnv.AGENT_BUS_TAB_LABEL = terminal.recommended();
   saveEnv();
@@ -903,8 +1066,16 @@ ${COPYRIGHT}`);
     try { await exclusive(async () => {
       if (stopping) return;
       if (codex && !codex.thread) {
-        const thread = await codex.loadedThread();
+        const thread = await codex.loadedThread(id => retired.has(id));
         if (thread) bindThread(thread);
+      }
+      if (resetTitle && (codex ? codex.thread : runtime === "claude" && existsSync(session.file!))) {
+        const title = resetTitle;
+        resetTitle = undefined;
+        try {
+          if (codex) await codex.rename(title);
+          else appendFileSync(session.file!, JSON.stringify({ type: "custom-title", customTitle: title }) + "\n", { mode: 0o600 });
+        } catch (e) { warn(`the new session keeps no title: ${e}`); }
       }
       const title = await currentTitle();
       if (title && title !== session.name) {
@@ -968,18 +1139,18 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs], { ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }, () => name, async () => {
+  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs], () => ({ ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }), () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {
-      const thread = await codex.loadedThread();
+      const thread = await codex.loadedThread(id => retired.has(id));
       if (thread) bindThread(thread);
     }
     if (asPerson) return [...binary, ...codexTuiArgs, ...resumedArgs()];
     const record = (await owner.ls()).find(r => r.name === name);
     if (!record || (record.readers || 0) > (push?.running() ? 1 : 0)) throw new Error(`${name} is already live or no longer reserved`);
     if ((await bus.status()).you !== name) throw new Error(`${name} no longer authenticates as this session`);
-    return [...binary, ...codexTuiArgs, ...resumedArgs()];
+    return [...binary, ...codexTuiArgs, ...nextArgs()];
   }, serverExit);
 }
 

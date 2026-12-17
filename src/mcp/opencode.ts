@@ -124,6 +124,13 @@ export class Opencode {
     return page.data;
   }
 
+  /** Interrupts a session's running turn without resuming it and returns once the server says it is idle.
+   *  Throws when the server refuses either step or does not answer within waitMs. */
+  async quiesce(id: string, waitMs = 10_000): Promise<void> {
+    await this.#request("POST", `/api/session/${encodeURIComponent(id)}/interrupt?resume=false`, undefined, 3000);
+    await this.#request("POST", `/api/experimental/session/${encodeURIComponent(id)}/wait`, undefined, waitMs);
+  }
+
   async compact(): Promise<void> {
     if (!this.#session) throw new Error("opencode: no session bound yet");
     await this.#request("POST", `/api/session/${encodeURIComponent(this.#session)}/compact`, {}, 3000);

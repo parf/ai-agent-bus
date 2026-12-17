@@ -1,3 +1,4 @@
+import { randomUUID, timingSafeEqual } from "node:crypto";
 // Launcher-owned flag; never forwarded to a runtime.
 export function restartOption(args: string[]): { args: string[]; delay?: number } {
   let delay: number | undefined;
@@ -27,4 +28,142 @@ export class RestartBackoff {
     if (this.failures >= 10) throw new Error("foreground runtime failed 10 consecutive times before staying alive for 60s; stopping restart loop");
     return {delay: Math.min(300_000, this.base * 2 ** (this.failures - 1)), attempt: this.failures};
   }
+}
+
+// How long an armed reset waits for the face to say its reply is written, and
+// how long the launcher then lets the runtime read it before stopping the TUI.
+export const RESET_ARM_MS = 10_000;
+export const RESET_GRACE_MS = 1_000;
+export const RESET_REASON_MAX = 200;
+
+// A reason is the session's own text, shown only on the launcher's terminal:
+// no control, escape or direction characters, one line, bounded.
+export function resetReason(input: unknown): string | undefined {
+  if (input === undefined) return undefined;
+  if (typeof input !== "string") throw new Error("reason must be a string");
+  const text = input.replace(/[\x00-\x1f\x7f-\x9f؜‎‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim();
+  return text ? [...text].slice(0, RESET_REASON_MAX).join("") : undefined;
+}
+
+const same = (a: string, b: string) => {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+export type ResetProof = { name: string; token: string };
+export type ResetState = { current: ResetProof; stopping: boolean; refusal?: string; generation?: number };
+
+// One reset at a time, in two steps (docs/06-launchers.md#reset). arm proves the
+// caller holds this session's own name and credential and binds the request to
+// the running TUI; commit, sent once the face has written its reply, turns it
+// into a reset of that same TUI. An arm never committed expires and resets
+// nothing; a TUI that ends takes its own reset with it, never its successor's.
+export class ResetGate {
+  #armed?: { id: string; generation: number; until: number; reason?: string };
+  #committed?: { generation: number; reason?: string };
+  constructor(private readonly clock = () => performance.now()) {}
+
+  /** True while a reset is armed and unexpired or committed: renames and forks wait it out. */
+  get busy(): boolean {
+    return !!this.#committed || (!!this.#armed && this.#armed.until > this.clock());
+  }
+
+  arm(caller: ResetProof, reason: string | undefined, s: ResetState): string {
+    if (s.stopping) throw new Error("the launcher is stopping");
+    if (s.refusal) throw new Error(s.refusal);
+    if (!same(caller.name, s.current.name) || !same(caller.token, s.current.token)) throw new Error("only the session itself may reset it");
+    if (s.generation === undefined) throw new Error("no session is running to reset");
+    if (this.busy) throw new Error("a reset is already under way");
+    const id = randomUUID();
+    this.#armed = { id, generation: s.generation, until: this.clock() + RESET_ARM_MS, reason };
+    return id;
+  }
+
+  commit(id: string, generation: number | undefined): { generation: number; reason?: string } {
+    const armed = this.#armed;
+    if (!armed || !same(armed.id, id)) throw new Error("no such reset is armed");
+    this.#armed = undefined;
+    if (armed.until <= this.clock()) throw new Error("the reset expired before its reply was written; nothing was reset");
+    if (armed.generation !== generation) throw new Error("the session restarted since the reset was armed; nothing was reset");
+    return this.#committed = { generation: armed.generation, reason: armed.reason };
+  }
+
+  /** Called when a TUI ends: its committed reset, if any. Clears every pending step either way. */
+  take(generation: number): { reason?: string } | undefined {
+    const committed = this.#committed;
+    this.#committed = undefined;
+    this.#armed = undefined;
+    return committed?.generation === generation ? { reason: committed.reason } : undefined;
+  }
+}
+
+// Each runtime's interactive options, by what follows them, so a reset can
+// drop the startup prompt the first start was given and keep everything else.
+// A required value is the next argument whatever it looks like; an optional
+// or repeated one takes arguments up to the next option, as the runtime does.
+// Greedy: one value, and a runtime that would also take any argument after it, which may be the prompt.
+type Arity = { value: string[]; optional: string[]; many: string[]; greedy: string[]; flag: string[]; prompt: string[] };
+const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
+  claude: {
+    value: ["--agent", "--agents", "--append-system-prompt", "--channels", "--append-system-prompt-file", "--autocompact", "--debug-file", "--effort",
+      "--environment", "--fallback-model", "--input-format", "--json-schema", "--max-budget-usd", "--model", "-n", "--name",
+      "--output-format", "--permission-mode", "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
+      "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file", "--system-prompt-snapshot"],
+    optional: ["--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume", "--teleport", "-w", "--worktree"],
+    many: ["--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--file", "--mcp-config", "--tools"],
+    greedy: [],
+    flag: ["--allow-account-switch", "--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bg", "--background", "--bare", "--brief",
+      "--chrome", "-c", "--continue", "--dangerously-skip-permissions", "--desktop", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections",
+      "--fork-session", "--forward-subagent-text", "--ide", "--include-hook-events", "--include-partial-messages", "--no-chrome",
+      "--no-session-persistence", "-p", "--print", "--replay-user-messages", "--restricted", "--safe-mode", "--strict-mcp-config", "--tmux", "--verbose"],
+    prompt: [],
+  },
+  codex: {
+    value: ["-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-m", "--model", "--local-provider",
+      "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir", "-a", "--ask-for-approval"],
+    optional: [],
+    many: [],
+    greedy: ["-i", "--image"],
+    flag: ["--strict-config", "--cloud", "--oss", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
+      "--worktree", "--search", "--no-alt-screen", "--no-daemon"],
+    prompt: [],
+  },
+  opencode: {
+    value: ["--server", "-s", "--session", "-m", "--model", "--agent", "--port", "--hostname", "--log-level"],
+    optional: [],
+    many: [],
+    greedy: [],
+    flag: ["--standalone", "--auto", "-c", "--continue", "--print-logs"],
+    prompt: ["--prompt"],
+  },
+};
+
+/** Returns the arguments without the startup prompt: positionals, and OpenCode's --prompt. Throws when an
+ *  unknown option is followed by an argument that may be its value or the prompt; nothing is guessed. */
+export function withoutPrompt(runtime: keyof typeof ARITY, args: string[]): string[] {
+  const t = ARITY[runtime];
+  const out: string[] = [];
+  const option = (a: string | undefined) => a !== undefined && a.startsWith("-") && a !== "-";
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") break; // everything after it is the prompt
+    if (!option(a)) continue;
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    const name = eq > 0 ? a.slice(0, eq) : a;
+    if (t.prompt.includes(name)) { if (eq < 0) i++; continue; }
+    out.push(a);
+    if (eq > 0) continue;
+    if (t.value.includes(name)) { if (i + 1 < args.length) out.push(args[++i]!); continue; }
+    const unclear = () => new Error(`cannot tell whether the argument after ${name} is its value or the startup prompt; start the session with ${name}=<value>`);
+    if (t.greedy.includes(name)) {
+      if (i + 1 < args.length) out.push(args[++i]!);
+      if (i + 1 < args.length && !option(args[i + 1])) throw unclear();
+      continue;
+    }
+    if (t.many.includes(name)) { while (i + 1 < args.length && !option(args[i + 1])) out.push(args[++i]!); continue; }
+    if (t.optional.includes(name)) { if (i + 1 < args.length && !option(args[i + 1])) out.push(args[++i]!); continue; }
+    if (t.flag.includes(name) || i + 1 >= args.length || option(args[i + 1])) continue;
+    throw unclear();
+  }
+  return out;
 }
