@@ -232,6 +232,16 @@ const tools = [
     },
   },
   {
+    name: "ab_reset",
+    description: descriptions.ab_reset,
+    inputSchema: {
+      type: "object",
+      properties: {
+        reason: { type: "string", description: "why the session starts over, a few words shown on the launcher's terminal" },
+      },
+    },
+  },
+  {
     name: "ab_tab_title",
     description: descriptions.ab_tab_title,
     inputSchema: {
@@ -453,7 +463,9 @@ if (!person) {
   });
 }
 
-const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal }): Promise<any> => {
+// Work to run once the response to a request is written: an ab_reset's commit.
+const afterReply = new Map<string | number, () => void>();
+const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal; requestId?: string | number }): Promise<any> => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;
   if (person && !personOffers(req.params.name)) return { content: [{ type: "text", text: `${req.params.name} is not offered in Ask AI's person mode` }], isError: true };
   if (person && req.params.name === "ab_consume") {
@@ -700,6 +712,30 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // (docs/06-launchers.md#explicit-session-rename, Q105).
         return text(`renaming ${bus.name} needs an ab-* launcher: the new address would be ${next}, and this face holds only its own agent's credential. No address was changed.`, true);
 
+      }
+      case "ab_reset": {
+        // The launcher checks the name and credential this face itself holds, never a target the caller names.
+        const address = process.env.AGENT_BUS_CONTROL_ADDR;
+        const token = process.env.AGENT_BUS_CONTROL_TOKEN;
+        if (!process.env.AGENT_BUS_SESSION_FILE || !address || !token) return text("ab_reset needs an ab-* launcher; this session has none. Nothing was reset.", true);
+        if (extra.requestId === undefined) return text("ab_reset needs a request id to answer before it resets. Nothing was reset.", true);
+        const response = await fetch(address + "/reset", {
+          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ name: bus.name, token: process.env.AGENT_BUS_TOKEN ?? "", reason: maybe(args, "reason") }),
+          signal: AbortSignal.timeout(10_000),
+        }).catch((e) => new Response(String(e), { status: 502 }));
+        const armed = await response.text();
+        if (!response.ok) return text(`not reset: ${armed}`, true);
+        // Committed only once this answer is written to the runtime; an answer
+        // never written leaves the reset to expire, and nothing restarts.
+        afterReply.set(extra.requestId, () => {
+          void fetch(address + "/reset", {
+            method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ commit: armed.trim() }), signal: AbortSignal.timeout(10_000),
+          }).then(async (r) => { if (!r.ok) log(`reset: the launcher refused the commit: ${await r.text()}`); },
+            (e) => log(`reset: the commit did not reach the launcher: ${e}`));
+        });
+        return text(`reset accepted: ${bus.name} stops after this answer and starts again in a new conversation under the same name, directory and account. Nothing of this conversation is carried over.`);
       }
       case "ab_tab_title": {
         const address = process.env.AGENT_BUS_CONTROL_ADDR;
@@ -964,7 +1000,18 @@ if (!person) {
   });
 }
 
-await server.connect(new StdioServerTransport());
+// A reset is committed only after its answer is written (ab_reset): the
+// transport says when a response has gone to the runtime.
+const transport = new StdioServerTransport();
+const sendResponse = transport.send.bind(transport);
+transport.send = async (message: Parameters<typeof sendResponse>[0]) => {
+  const id = "id" in message ? message.id : undefined;
+  const after = id !== undefined && !("method" in message) ? afterReply.get(id) : undefined;
+  if (after) afterReply.delete(id!);
+  await sendResponse(message);
+  if (after && "result" in message) after();
+};
+await server.connect(transport);
 
 // When the client goes away the face has no reader to deliver to. A poll
 // left running would keep taking messages nobody will see.

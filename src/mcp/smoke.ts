@@ -77,7 +77,7 @@ try {
 
   const list = await request("tools/list");
   const names = (list.result?.tools ?? []).map((t: any) => t.name).sort();
-  const expected = ["ab_bigfile_get", "ab_bigfile_ls", "ab_bigfile_put", "ab_bigfile_rm", "ab_call", "ab_consume", "ab_kv_delete", "ab_kv_get", "ab_kv_inc", "ab_kv_json", "ab_kv_set", "ab_lock", "ab_lock_extend", "ab_lock_holders", "ab_lock_release", "ab_ls", "ab_receipt", "ab_rename", "ab_reply", "ab_schedule_add", "ab_schedule_delete", "ab_schedule_disable", "ab_schedule_edit", "ab_schedule_enable", "ab_schedule_get", "ab_schedule_list", "ab_schedule_run", "ab_send", "ab_tab_title"];
+  const expected = ["ab_bigfile_get", "ab_bigfile_ls", "ab_bigfile_put", "ab_bigfile_rm", "ab_call", "ab_consume", "ab_kv_delete", "ab_kv_get", "ab_kv_inc", "ab_kv_json", "ab_kv_set", "ab_lock", "ab_lock_extend", "ab_lock_holders", "ab_lock_release", "ab_ls", "ab_receipt", "ab_rename", "ab_reply", "ab_reset", "ab_schedule_add", "ab_schedule_delete", "ab_schedule_disable", "ab_schedule_edit", "ab_schedule_enable", "ab_schedule_get", "ab_schedule_list", "ab_schedule_run", "ab_send", "ab_tab_title"];
   check("exactly the ab_ tools", JSON.stringify(names) === JSON.stringify(expected), names.join(","));
   const descriptions = Bun.YAML.parse(await Bun.file(new URL("tools.yaml", import.meta.url)).text()) as Record<string, string>;
   check("tools/list sends the YAML descriptions", JSON.stringify(Object.keys(descriptions).sort()) === JSON.stringify(names) &&
@@ -318,6 +318,13 @@ try {
     const label = await call("ab_tab_title", { label: "smoke" });
     check("ab_tab_title without a launcher is refused and says why",
       label.isError && label.text.includes("needs an ab-* launcher"), label.text.slice(0, 160));
+  }
+
+  // ab_reset without a launcher: no control endpoint, so nothing restarts and the face says why.
+  {
+    const refused = await call("ab_reset", { reason: "smoke" });
+    check("ab_reset without a launcher is refused and resets nothing",
+      refused.isError && refused.text.includes("needs an ab-* launcher") && refused.text.includes("Nothing was reset"), refused.text.slice(0, 160));
   }
 
   // ab_rename. Address changes are register-then-unregister, so the failure

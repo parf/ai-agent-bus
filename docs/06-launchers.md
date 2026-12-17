@@ -205,6 +205,23 @@ Resume the old conversation by its ID with `--resume <id>` (or the runtime's own
 - With the bus configured, a Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused. A start with no bus configured continues the runtime's own latest session.
 - A saved session binding that cannot be read refuses the start and names its file; remove the file to go on.
 
+## Reset
+
+A running session can start itself over with `ab_reset`: a new conversation with an empty context under the same bus name. `--fresh` does the same at start.
+
+| Stays | Changes |
+|---|---|
+| Bus name, record, tags, description and credential; directory, account and launcher flags; Codex's App Server and OpenCode's server | The conversation: a new session ID bound to the name. The runtime reads `CLAUDE.md` or `AGENTS.md` again. The session title is copied to it |
+
+- The call answers first. The face sends a commit after the answer is written to the runtime. The launcher waits one second, then stops that TUI and starts the new one at once. This is no crash: `--restart` is not needed, and the restart backoff does not count it.
+- An answer that is never written sends no commit. The request expires after ten seconds, and nothing restarts.
+- Only the session itself may reset: the request carries the face's own bus name and credential, so a fork, which holds its own name, is refused. Ask AI and `ab-agy` sessions are refused.
+- The startup prompt is not replayed: positional prompts and OpenCode's `--prompt` are dropped, and every other argument stays. When an unknown option is followed by a value, the value may also be a prompt. That reset is refused before anything stops; start with `--option=value`.
+- Renames and forks wait until the reset is done.
+- Messages sent meanwhile stay queued for the name. Claude's new face takes the name over once the old face has let go. That takes up to ten seconds, after which the launcher warns and starts anyway. Codex delivery resumes once the new TUI opens its thread, and the retired thread is never bound again.
+- The optional reason is shown only on the launcher's terminal, as one line of up to 200 characters with control characters removed. Nothing is injected into the new conversation.
+- A failed step puts the binding and the session file back. The launcher prints `reset of <name> FAILED` in red and resumes the previous conversation, which it never reports as a reset.
+
 ## Session tags
 
 - All four launchers accept repeatable `--tag a,b` options to group session records for `agent-bus ls --tag review` and `agent-bus call --tagged review 'check progress'`.
@@ -265,7 +282,7 @@ With an `ab-*` launcher, `ab_rename(name)` changes the runtime session title and
 
 The internal control listener binds loopback and requires a random credential.
 
-- The control token lets the session's own children rename or fork this session; it grants nothing beyond the session's bus token, which they already hold.
+- The control token lets the session's own children rename, fork or [reset](#reset) this session; it grants nothing beyond the session's bus token, which they already hold.
 - It does not accept an arbitrary principal or expose the owner's bus credential.
 
 ### The session's shell after a rename

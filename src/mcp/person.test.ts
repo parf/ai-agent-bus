@@ -28,7 +28,7 @@ test("every face tool is offered or refused in person mode, and only a session's
   expect(Object.keys(PERSON_TOOLS).sort()).toEqual([...new Set(served)].sort());
   expect(Object.keys(PERSON_TOOLS).filter(personOffers).sort()).toEqual([...OFFERED].sort());
   // No inbox to acknowledge, and no session's own name or title.
-  expect(Object.keys(PERSON_TOOLS).filter(t => !personOffers(t)).sort()).toEqual(["ab_receipt", "ab_rename", "ab_tab_title"]);
+  expect(Object.keys(PERSON_TOOLS).filter(t => !personOffers(t)).sort()).toEqual(["ab_receipt", "ab_rename", "ab_reset", "ab_tab_title"]);
 });
 
 /** A login runtime directory holding a listening account socket, as a personal daemon makes it. */

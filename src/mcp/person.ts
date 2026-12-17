@@ -24,7 +24,7 @@ export const PERSON_TOOLS: Record<string, "offered" | "refused"> = {
   ab_kv_delete: "offered", ab_kv_json: "offered", ab_lock_release: "offered",
   ab_bigfile_put: "offered", ab_bigfile_get: "offered", ab_bigfile_rm: "offered",
   // A session's own name and title: person mode has no session.
-  ab_rename: "refused", ab_tab_title: "refused",
+  ab_rename: "refused", ab_tab_title: "refused", ab_reset: "refused",
 };
 
 export const personOffers = (tool: string) => PERSON_TOOLS[tool] === "offered";

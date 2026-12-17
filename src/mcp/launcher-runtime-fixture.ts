@@ -54,7 +54,8 @@ if (args[0] === "serve") {
       const reply = <T>(data: T, status = 200) => new Response(JSON.stringify({ data }), { status, headers: { "content-type": "application/json" } });
       if (url.pathname === base + "/config") return reply([]);
       if (url.pathname === base + "/session" && req.method === "GET") return reply(process.env.TEST_NO_HISTORY ? [] : [session]);
-      if (url.pathname === base + "/session" && req.method === "POST") return reply(session);
+      // A reset asks the server for a session of its own; the first start resumes the listed one.
+      if (url.pathname === base + "/session" && req.method === "POST") return reply(process.env.TEST_RESET ? { ...session, id: "opencode-reset-session", title: null } : session);
       const one = url.pathname.match(/^\/(?:api\/)?session\/([^/]+)$/);
       if (one && req.method === "PATCH") {
         session.title = (await req.json() as any).title;
@@ -101,8 +102,9 @@ if (args[0] === "serve") {
         event(m.method, m.params);
         let result: any = {};
         if (m.method === "thread/list") result = { data: process.env.TEST_NO_HISTORY ? [] : [thread] };
-        if (m.method === "thread/loaded/list") result = { data: existsSync(file + ".tui-ready") ? [thread.id] : [] };
+        if (m.method === "thread/loaded/list") result = { data: [...(existsSync(file + ".tui-ready") ? [thread.id] : []), ...(existsSync(file + ".fresh-thread") ? ["codex-reset-thread"] : [])] };
         if (["thread/resume", "thread/start", "thread/read"].includes(m.method)) result = { thread };
+        if (["thread/resume", "thread/read"].includes(m.method) && m.params?.threadId === "codex-reset-thread") result = { thread: { id: "codex-reset-thread", cwd: thread.cwd, name: null, turns: [] } };
         if (m.method === "thread/name/set") {
           thread.name = m.params.name;
           event("runtime-renamed", thread.name);
@@ -133,7 +135,7 @@ if (args[0] === "serve") {
   if (kind === "codex" && args.includes("--remote")) config = JSON.parse(readFileSync(file + ".mcp", "utf8"));
   // v2 TUI connects with --server.
   if (kind === "opencode" && args.includes("--server")) {
-    if (value("--session") !== (process.env.TEST_SESSION_ID || "opencode-session")) {
+    if (value("--session") !== (process.env.TEST_SESSION_ID || "opencode-session") && !(process.env.TEST_RESET && value("--session") === "opencode-reset-session")) {
       event("wrong-session"); process.exit(19);
     }
     // opencode declares one command array; the client here wants it split.
@@ -142,6 +144,8 @@ if (args[0] === "serve") {
   }
   if (!config) { event("plain"); process.exit(Number(process.env.TEST_EXIT || 0)); }
   writeFileSync(file + ".tui-ready", "ready");
+  // A Codex TUI started without resume opens its own thread, as the real one does.
+  if (kind === "codex" && process.env.TEST_RESET && !args.includes("resume")) writeFileSync(file + ".fresh-thread", "ready");
   // The safe tools are pre-approved by name; a tool that touches files asks.
   const allowed = String(args[args.indexOf("--allowedTools") + 1] ?? "").split(",");
   const prefix = "mcp__plugin_agent-bus_agent-bus__";
@@ -205,6 +209,12 @@ if (args[0] === "serve") {
     await Bun.sleep(25);
   }
   event("delivered", delivered);
+  // The first run asks its launcher for a reset and waits to be stopped; the next one just runs.
+  if (process.env.TEST_RESET && !existsSync(file + ".reset")) {
+    writeFileSync(file + ".reset", "asked");
+    event("reset-answer", await client.callTool({ name: "ab_reset", arguments: { reason: "fixture reset\x1b[31m" } }));
+    await new Promise(() => {});
+  }
   if (process.env.TEST_RENAME) {
     if (busEnv.AGENT_BUS_CONTROL_ADDR) {
       const denied = await fetch(busEnv.AGENT_BUS_CONTROL_ADDR + "/rename", { method: "POST", body: JSON.stringify({ name: "unauthorized" }) });

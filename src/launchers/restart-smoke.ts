@@ -84,6 +84,28 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
   } finally {await stop(server);}
  }
 
+ // ab_reset: the session's own call, through the real face, starts a new
+ // conversation under the same name, without --restart and without its prompt.
+ const reset=launch("reset",[],{TEST_RESET:"1",TEST_EXIT:"0"});
+ try {
+  const done=await until(()=>reset.proc.exitCode!==null,20000);
+  const all=rows(reset.file), identities=all.filter(e=>e.kind==="identity");
+  const tuis=all.filter(e=>e.kind==="argv" && !["serve","app-server","plugin"].includes(e.data[0]));
+  const answer=all.find(e=>e.kind==="reset-answer")?.data;
+  const answerText=String(answer?.content?.[0]?.text ?? "");
+  check(`${runtime} ab_reset answers the session before it stops`,!!answer && !answer.isError && answerText.includes("reset accepted"));
+  check(`${runtime} ab_reset starts one new run under the same name and exits with it`,done && await reset.proc.exited===0 && identities.length===2 && identities[0].data.name===identities[1].data.name);
+  const sessionOf=(argv:string[])=>runtime==="claude" ? argv[argv.indexOf(argv.includes("--session-id") ? "--session-id" : "--resume")+1] : runtime==="codex" ? (argv.includes("resume") ? argv[argv.indexOf("resume")+1] : "fresh") : argv[argv.indexOf("--session")+1];
+  const before=tuis[0] ? sessionOf(tuis[0].data) : undefined, after=tuis[1] ? sessionOf(tuis[1].data) : undefined;
+  const fresh=runtime==="claude" ? /^[0-9a-f-]{36}$/.test(after ?? "") && tuis[1]?.data.includes("--session-id") : runtime==="codex" ? after==="fresh" : after==="opencode-reset-session";
+  check(`${runtime} ab_reset runs a new conversation, not the previous one`,tuis.length===2 && !!before && before!==after && !!fresh);
+  check(`${runtime} ab_reset never replays the startup prompt`,tuis.length===2 && tuis[0].data.includes("restart prompt") && !tuis[1].data.includes("restart prompt"));
+  check(`${runtime} the new conversation receives bus messages`,all.filter(e=>e.kind==="delivered" && String(e.data).includes("launcher-answer")).length===2);
+  check(`${runtime} ab_reset says it on the terminal without raw control bytes`,reset.output().includes("fixture reset") && !reset.output().includes("fixture reset\x1b") && /new (session|Codex thread)/.test(reset.output()));
+  if(runtime==="codex") check("codex ab_reset binds the fresh thread, never the retired one",all.some(e=>e.kind==="turn/start" && e.data?.threadId==="codex-reset-thread"));
+  if(!done || identities.length!==2) console.log(reset.output());
+ } finally {await stop(reset);}
+
  const once=launch("once",[]);
  try {
   const done=await until(()=>once.proc.exitCode!==null,6000);

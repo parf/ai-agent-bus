@@ -217,10 +217,12 @@ export class Codex {
   }
 
   // A fresh TUI creates its own thread. An empty thread created by another
-  // client has no saved rollout yet and cannot be resumed by the TUI.
-  async loadedThread(): Promise<Thread | undefined> {
+  // client has no saved rollout yet and cannot be resumed by the TUI. A
+  // skipped thread, such as one a reset retired, is never picked.
+  async loadedThread(skip: (id: string) => boolean = () => false): Promise<Thread | undefined> {
     const loaded = await this.#request<{ data: string[] }>("thread/loaded/list", {});
     for (const id of loaded.data) {
+      if (skip(id)) continue;
       const result = await this.#request<{ thread: Thread }>("thread/read", { threadId: id });
       if (result.thread.cwd && resolve(result.thread.cwd) === this.#cwd) {
         this.#policy = {};
@@ -381,6 +383,14 @@ export class Codex {
     const page = await this.#request<{ data?: Turn[] }>("thread/turns/list",
       { threadId: r.thread.id, limit: RECENT_TURNS, sortDirection: "desc", itemsView }, timeoutMs);
     return { ...r.thread, turns: [...(page.data ?? [])].reverse() };
+  }
+
+  /** Let go of the bound thread, so the next fresh TUI's thread can be bound: a session reset. */
+  unbind(): void {
+    this.#thread = undefined;
+    this.#subscribed = false;
+    this.#turnEpoch++;
+    this.#activeTurn = undefined;
   }
 
   #setThread(thread: Thread, subscribed: boolean): void {

@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { validateAgyBinding, type AgyBinding } from "../mcp/agy.ts";
+import { resetReason, type ResetProof } from "./restart.ts";
+
+export type ResetControl = {
+  arm: (caller: ResetProof, reason: string | undefined) => Promise<string>;
+  commit: (id: string) => Promise<void>;
+};
 
 export const SMALL_BODY = 4096;
 
-// Five capabilities: rename this launcher, name a fork of its session, set its terminal label, take a
-// runtime hook's event for the tab's state marker, and bind a runtime's local server (ab-agy). Never
+// Six capabilities: rename this launcher, name a fork of its session, set its terminal label, take a
+// runtime hook's event for the tab's state marker, bind a runtime's local server (ab-agy), and reset the
+// session into a new conversation under the same name. Never
 // accepts an arbitrary bus address or principal. The credential is kept in the existing private session file.
 export function serveControl(rename: (title?: string) => Promise<string>, fork?: (id: string) => Promise<string>,
   label?: (text?: string) => { current: string; recommended: string }, state?: (event: Record<string, unknown>) => void,
-  bind?: (info: AgyBinding) => Promise<string> | string) {
+  bind?: (info: AgyBinding) => Promise<string> | string, reset?: ResetControl) {
   const token = randomUUID();
   const server = Bun.serve({
     // A Stop hook carries the last answer; the other capabilities stay small by their own checks.
@@ -67,6 +74,22 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
           const info = validateAgyBinding(input as Record<string, unknown>);
           return new Response(await bind(info));
         } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 400 }); }
+      }
+      // The sixth: the session asks to start over. Arming proves the caller's
+      // own name and credential and answers an id; the commit, with that id
+      // only, comes once the face has written its reply.
+      if (req.method === "POST" && path === "/reset" && reset) {
+        try {
+          const input = await small();
+          if (!input || typeof input !== "object" || Array.isArray(input)) return new Response("reset payload must be an object", { status: 400 });
+          if ("commit" in input) {
+            if (typeof input.commit !== "string" || !/^[0-9a-f-]{36}$/i.test(input.commit) || Object.keys(input).length !== 1) return new Response("commit must be the armed reset id alone", { status: 400 });
+            await reset.commit(input.commit);
+            return new Response(null, { status: 204 });
+          }
+          if (typeof input.name !== "string" || typeof input.token !== "string") return new Response("reset needs the session's name and credential", { status: 400 });
+          return new Response(await reset.arm({ name: input.name, token: input.token }, resetReason(input.reason)));
+        } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 409 }); }
       }
       if (req.method !== "POST" || path !== "/rename") return new Response("not found", { status: 404 });
       try {
