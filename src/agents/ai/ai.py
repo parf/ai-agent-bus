@@ -27,6 +27,7 @@ from agent_bus.errors import BusError, Refusal
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
 from bigfile_input import FILE_MAX, Files
 from batch import CONFIG_KEYS as BATCH_KEYS, Batches, batch_call
+import bedrock_backend
 
 MODEL_ID = r"[A-Za-z0-9._/~:@+-]{1,128}"
 # Each answer goes to /send in a JSON request the daemon reads up to 1 MiB (Server.read, src/internal/api/server.go):
@@ -655,7 +656,151 @@ def without_file_annotations(result):
     return result
 
 
+def ask_request(body):
+    """(chat request or None, is_json, decide body or None) for an ask or a decide in its JSON form; the model stays
+    unset unless the call names one, so each backend fills in its own default."""
+    chosen = None
+    if body.startswith("ask "):
+        body = body[4:]
+        # ask --model=<id> <prompt>: only directly after ask; a bare prompt that starts so stays text.
+        if body.startswith("--model"):
+            flag, _, body = body.partition(" ")
+            chosen = flag[len("--model="):] if flag.startswith("--model=") else ""
+            if not re.fullmatch(MODEL_ID, chosen):
+                raise ProxyError("ask --model=<id> needs a model id")
+            if not body.strip():
+                raise ProxyError("ask --model=<id> needs a prompt after the model")
+    is_json = body.lstrip().startswith("{")
+    request = json.loads(body) if is_json else {"messages": [{"role": "user", "content": body}]}
+    if not isinstance(request, dict):
+        raise ProxyError("expected a chat-completions object")
+    if request.get("method") == "decide":
+        if set(request) != {"method", "body"} or not isinstance(request["body"], str):
+            raise ProxyError("decide takes exactly a raw JSON body string")
+        if chosen is not None:
+            raise ProxyError("decide names its model inside its body, not with --model")
+        return None, True, request["body"]
+    elif request.get("method") == "ask":
+        if set(request) - {"model"} != {"method", "prompt"} or not isinstance(request["prompt"], (str, dict)):
+            raise ProxyError("ask takes prompt text or a chat request object, and an optional model")
+        if "model" in request:
+            if not isinstance(request["model"], str) or not re.fullmatch(MODEL_ID, request["model"]):
+                raise ProxyError("ask model must be a model id")
+            if chosen is not None and chosen != request["model"]:
+                raise ProxyError("ask names two different models")
+            chosen = request["model"]
+        if isinstance(request["prompt"], str):
+            request = {"messages": [{"role": "user", "content": request["prompt"]}]}
+            is_json = False
+        else:
+            request = request["prompt"]
+    if chosen is not None:
+        if request.get("model", chosen) != chosen:
+            raise ProxyError("ask names two different models")
+        request["model"] = chosen
+    return request, is_json, None
+
+
+BEDROCK_WORD = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"
+
+
+def bedrock_method(body):
+    """(method, argument) for a call Bedrock answers differently: model <id> with a Bedrock ID (no slash), in text
+    or JSON; else None, and the shared method_call decides."""
+    word = body.strip()
+    if word.startswith("model ") and re.fullmatch(BEDROCK_WORD, word[6:].strip()) and "." in word[6:]:
+        return "model", word[6:].strip()
+    if body.lstrip().startswith("{"):
+        try:
+            request = json.loads(body)
+        except ValueError:
+            return None
+        if isinstance(request, dict) and request.get("method") == "model":
+            if set(request) != {"method", "id"} or not isinstance(request["id"], str) or not re.fullmatch(BEDROCK_WORD, request["id"]):
+                raise ProxyError("model takes exactly a Bedrock model id")
+            return "model", request["id"]
+    return None
+
+
+def bedrock_answer(envelope, config, keys, roles, store):
+    """(output, exit code) on a Bedrock instance: the same calls as OpenRouter's, answered in the same shapes; what
+    Bedrock lacks is refused by name before any provider call. keys is its Credentials, or None when unset."""
+    status, model, sent = "invalid", "", 0
+    mask = keys.redact if keys is not None else (lambda text: text)
+    try:
+        body = envelope["body"]
+        if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
+            raise ProxyError("request exceeds 1048576 bytes or is not text")
+        bedrock_backend.settings(config)
+        if keys is None:
+            raise ProxyError("AWS keys are not set: put them in the record's Secret or the runner env file")
+        if batch_call(body) is not None:
+            raise ProxyError("batch is not available on Bedrock")
+        if body.startswith("decide ") and body[7:].lstrip().startswith("{"):
+            raise ProxyError("decide is not available on Bedrock")
+        call = bedrock_method(body) or method_call(body)
+        if call is not None:
+            name, argument = call
+            status = name
+            if name in ("balance", "key", "image") and not set(roles) & MANAGERS:
+                return f"error: {name} needs the owner or maintainer role", 0
+            if name in ("balance", "key"):
+                raise ProxyError(name + " is not available on Bedrock")
+            if name in ("embed", "image"):
+                raise ProxyError(name + " is not available on Bedrock yet")
+            if name == "models":
+                output = bedrock_backend.models(envelope, keys, config, argument)
+            else:
+                output = bedrock_backend.model(envelope, keys, config, argument)
+            output = mask(output)
+            if len(output.encode()) > MAX_BYTES:
+                raise ProxyError("provider answer exceeds 1048576 bytes")
+            return output, 0
+        request, is_json, decision_body = ask_request(body)
+        if decision_body is not None:
+            raise ProxyError("decide is not available on Bedrock")
+        if "model" not in request:
+            request["model"] = config.get("model")
+        model = request["model"]
+        if not isinstance(model, str) or not re.fullmatch(BEDROCK_WORD, model):
+            raise ProxyError("set Configuration model or name a Bedrock model id")
+        if request.get("stream"):
+            raise ProxyError("streaming is not supported")
+        result, sent = bedrock_backend.ask(envelope, keys, config, request)
+        status = "ok"
+        if isinstance(result, str):
+            return mask(result), 0
+        if is_json:
+            output = json.dumps(result, ensure_ascii=False)
+        else:
+            output = result["choices"][0]["message"]["content"] + usage_line(result)
+        output = mask(output)
+        if len(output.encode()) > MAX_BYTES:
+            raise ProxyError("provider answer exceeds 1048576 bytes")
+        return output, 0
+    except TimeoutError:
+        status = "timeout"
+        return "error: provider request timed out", 0
+    except ProxyError as error:
+        return "error: " + mask(str(error)), 0
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        # Only our own validation messages are emitted; decoder exceptions can contain input.
+        return "error: invalid request, Configuration or provider response", 0
+    except (OSError, http.client.HTTPException):
+        status = "unavailable"
+        return "error: provider connection failed", 0
+    finally:
+        # Never log a prompt, an answer, a URL, provider text or a key.
+        print(json.dumps({"caller": mask(str(envelope.get("from", "unknown")))[:512], "backend": "bedrock",
+                          "model": model if isinstance(model, str) and re.fullmatch(BEDROCK_WORD, model) else "invalid",
+                          "request_bytes": sent, "status": status}), file=sys.stderr)
+
+
 def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
+    """(output, exit code). key is the OpenRouter key, or on a Bedrock instance (Configuration region) its AWS
+    Credentials or None."""
+    if bedrock_backend.is_bedrock(config):
+        return bedrock_answer(envelope, config, key, roles, store)
     if not key:
         return "error: OPENROUTER_API_KEY is not set", 78
     status, model, sent, received = "invalid", "", 0, 0
@@ -681,43 +826,8 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
         deciding = body.startswith("decide ") and body[7:].lstrip().startswith("{")
         decision_body = body[7:] if deciding else None
         if not deciding:
-            chosen = None
-            if body.startswith("ask "):
-                body = body[4:]
-                # ask --model=<id> <prompt>: only directly after ask; a bare prompt that starts so stays text.
-                if body.startswith("--model"):
-                    flag, _, body = body.partition(" ")
-                    chosen = flag[len("--model="):] if flag.startswith("--model=") else ""
-                    if not re.fullmatch(MODEL_ID, chosen):
-                        raise ProxyError("ask --model=<id> needs a model id")
-                    if not body.strip():
-                        raise ProxyError("ask --model=<id> needs a prompt after the model")
-            is_json = body.lstrip().startswith("{")
-            request = json.loads(body) if is_json else {"messages": [{"role": "user", "content": body}]}
-            if not isinstance(request, dict):
-                raise ProxyError("expected a chat-completions object")
-            if request.get("method") == "decide":
-                if set(request) != {"method", "body"} or not isinstance(request["body"], str):
-                    raise ProxyError("decide takes exactly a raw JSON body string")
-                deciding, decision_body = True, request["body"]
-            elif request.get("method") == "ask":
-                if set(request) - {"model"} != {"method", "prompt"} or not isinstance(request["prompt"], (str, dict)):
-                    raise ProxyError("ask takes prompt text or a chat request object, and an optional model")
-                if "model" in request:
-                    if not isinstance(request["model"], str) or not re.fullmatch(MODEL_ID, request["model"]):
-                        raise ProxyError("ask model must be a model id")
-                    if chosen is not None and chosen != request["model"]:
-                        raise ProxyError("ask names two different models")
-                    chosen = request["model"]
-                if isinstance(request["prompt"], str):
-                    request = {"messages": [{"role": "user", "content": request["prompt"]}]}
-                    is_json = False
-                else:
-                    request = request["prompt"]
-            if chosen is not None:
-                if request.get("model", chosen) != chosen:
-                    raise ProxyError("ask names two different models")
-                request["model"] = chosen
+            request, is_json, decision_body = ask_request(body)
+            deciding = decision_body is not None
         if deciding:
             request = json.loads(decision_body, parse_constant=reject_constant)
             if not isinstance(request, dict):
@@ -873,7 +983,7 @@ def serve(bus, config, key, work):
     while not stopping:
         # Between messages: poll the running batch jobs this process can lock, at most once per batch_poll.
         try:
-            if hasattr(store, "kv") and isinstance(config, dict):
+            if hasattr(store, "kv") and isinstance(config, dict) and not bedrock_backend.is_bedrock(config):
                 poller = poller or batches(store, config, key, {})
                 if poller.due(config):
                     poller.poll()
@@ -907,23 +1017,41 @@ def serve(bus, config, key, work):
     return 0
 
 
+def bedrock_keys(bus):
+    """(Credentials, '') from the runner env file or the record's own Secret, never both; or (None, why)."""
+    try:
+        secret = bus.secret.reveal()
+    except Refusal as error:
+        if error.status != 404:
+            return None, f"its Secret cannot be read ({error.status})"
+        secret = None
+    return bedrock_backend.credentials(os.environ, secret)
+
+
 def main():
     result = dispatch(HERE, os.environ.get('AGENT_BUS_ASK'))
     if result is not None:
         print(result)
         return 0
-    key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not key:
-        # A self-serving agent's env.dist is not enforced by the runner, so the process says it.
-        print("OPENROUTER_API_KEY is not set", file=sys.stderr)
-        return 78
     try:
         config = json.loads(os.environ.get("AGENT_BUS_CONFIG", "{}"))
     except ValueError:
         print("ai: Configuration is not JSON", file=sys.stderr)
         return 78
+    bedrock = bedrock_backend.is_bedrock(config)
+    key = os.environ.get("OPENROUTER_API_KEY", "")
+    if not key and not bedrock:
+        # A self-serving agent's env.dist is not enforced by the runner, so the process says it.
+        print("OPENROUTER_API_KEY is not set", file=sys.stderr)
+        return 78
     try:
         with Bus(timeout=5) as bus:
+            if bedrock:
+                key, why = bedrock_keys(bus)
+                if why:
+                    # It waits, unconfigured, for a reload; the reason names no key value.
+                    print("ai: " + why, file=sys.stderr)
+                    return 78
             return serve(bus, config, key, os.environ.get("AGENT_BUS_WORK"))
     except BusError:
         print("ai: bus unavailable", file=sys.stderr)

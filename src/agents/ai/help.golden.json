@@ -153,6 +153,21 @@
       "mcp"
     ],
     "config": {
+      "region": {
+        "type": "string",
+        "help": "AWS region; setting it makes this instance serve Amazon Bedrock instead of OpenRouter, with the same commands. Not with base_url or the batch keys. AWS keys go in the record's Secret or the runner env file, not both",
+        "example": "us-east-2"
+      },
+      "prices": {
+        "type": "json",
+        "help": "Bedrock only: USD per million input and output tokens per model ID, for the cost of each ask; an unpriced model reports tokens only",
+        "example": {
+          "us.anthropic.claude-haiku-5-5-v1:0": {
+            "input": 1,
+            "output": 5
+          }
+        }
+      },
       "model": {
         "type": "string",
         "help": "Default chat model ID for ask/text and chat JSON requests without model; not injected into decide",
@@ -192,8 +207,26 @@
     "secrets": [
       {
         "name": "OPENROUTER_API_KEY",
-        "help": "Provider API key, required. Set only in runner/ai/env on the host, never bus Secret or Configuration.",
-        "required": true,
+        "help": "OpenRouter API key. Set only in runner/ai/env on the host, never bus Secret or Configuration. Required unless Configuration sets region.",
+        "required": false,
+        "has_default": false
+      },
+      {
+        "name": "AWS_ACCESS_KEY_ID",
+        "help": "Bedrock (Configuration region): AWS keys here in the runner env file, or in the record's Secret, never both.",
+        "required": false,
+        "has_default": false
+      },
+      {
+        "name": "AWS_SECRET_ACCESS_KEY",
+        "help": "",
+        "required": false,
+        "has_default": false
+      },
+      {
+        "name": "AWS_SESSION_TOKEN",
+        "help": "Only for temporary AWS credentials.",
+        "required": false,
         "has_default": false
       }
     ],

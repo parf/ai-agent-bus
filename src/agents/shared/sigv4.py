@@ -1,4 +1,4 @@
-"""AWS Signature Version 4 for #bedrock's two hosts, in the standard library (no botocore).
+"""AWS Signature Version 4 for the Bedrock hosts of #ai and #bedrock, in the standard library (no botocore).
 
 `authorization(...)` answers the Authorization header for a request whose headers are already chosen; the caller
 sends exactly those headers. Pinned to AWS's published signing test suite (test_bedrock.py).

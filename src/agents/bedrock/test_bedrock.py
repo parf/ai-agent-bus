@@ -401,7 +401,7 @@ class Bedrock(Fixture):
             dest = Path(out) / 'bedrock'
             subprocess.run([str(HERE / 'package.sh'), str(dest)], check=True, capture_output=True)
             self.assertEqual(sorted(p.name for p in dest.iterdir()),
-                             ['LICENSE.md', 'agent.json', 'bedrock.py', 'env.dist', 'licenses', 'sigv4.py', 'support'])
+                             ['LICENSE.md', 'agent.json', 'bedrock.py', 'env.dist', 'licenses', 'support'])
             ran = subprocess.run([sys.executable, '-I', str(dest / 'bedrock.py')], input=b'{}', capture_output=True,
                                  env={'AGENT_BUS_ASK': 'help-json', 'PATH': os.environ['PATH']})
             self.assertEqual(sorted(json.loads(ran.stdout)['methods']), ['ask', 'models'])

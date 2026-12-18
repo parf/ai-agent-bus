@@ -1,0 +1,230 @@
+"""#ai on Bedrock: an instance whose Configuration has region answers the same calls, signed with its AWS keys,
+against a local fake of Bedrock's two hosts; no live call."""
+import http.server
+import json
+from pathlib import Path
+import sys
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import ai
+import bedrock_backend as backend
+
+ACCESS, SECRET, TOKEN = 'AKIDFIXTURE0001', 'fixture/secret+canary/0123456789abcdef', 'fixture-session-token-canary'
+KEYS = backend.Credentials({'AWS_ACCESS_KEY_ID': ACCESS, 'AWS_SECRET_ACCESS_KEY': SECRET}, 'the runner env file')
+CONVERSE = {'output': {'message': {'role': 'assistant', 'content': [{'text': 'Four.'}]}}, 'stopReason': 'end_turn',
+            'usage': {'inputTokens': 12, 'outputTokens': 3, 'totalTokens': 15}}
+
+
+class Fake(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def answer(self):
+        size = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(size) if size else b''
+        self.server.requests.append((self.command, self.path, dict(self.headers), json.loads(body) if body else None))
+        status, payload = self.server.routes.get(self.path.split('?')[0] + ('?' + self.path.split('?')[1] if '?' in self.path else ''),
+                                                 self.server.routes.get(self.path.split('?')[0], (404, {'message': 'not found'})))
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = answer
+
+
+class Bedrock(unittest.TestCase):
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+        self.server.requests, self.server.routes = [], {}
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        for patcher in (patch.object(backend, 'ENDPOINT', f'http://127.0.0.1:{self.server.server_port}'),
+                        patch.object(backend, 'NOW', lambda: time.struct_time((2026, 12, 18, 12, 0, 0, 4, 352, 0)))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.config = {'region': 'us-east-2', 'model': 'us.anthropic.claude-haiku-5-5-v1:0'}
+        self.route('/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse', CONVERSE)
+
+    def route(self, path, payload, status=200):
+        self.server.routes[path] = (status, payload)
+
+    def call(self, body, roles=(), keys=KEYS):
+        # An exception becomes text, so a broken path fails on the answer's assertion.
+        try:
+            return ai.answer({'body': body, 'from': '#alice@t'}, self.config, keys, roles)[0]
+        except Exception as error:
+            return f'exception: {type(error).__name__}'
+
+    # --- Configuration and keys ------------------------------------------------------------------------------------
+    def test_configuration_errors_are_refused_by_name_before_any_call(self):
+        for extra, why in (({'base_url': 'https://x/v1'}, 'cannot both be set'),
+                           ({'batch_max_items': 5}, 'batch is not available on Bedrock'),
+                           ({'AWS_SECRET_ACCESS_KEY': 'x'}, 'never in Configuration'),
+                           ({'colour': 'red'}, 'accepts only region'),
+                           ({'region': 'Ohio'}, 'must be an AWS region'),
+                           ({'model': 'openai/gpt-4'}, 'must be a Bedrock model ID'),
+                           ({'prices': {'m.x': {'input': 1}}}, 'prices maps'),
+                           ({'prices': {'m.x': {'input': -1, 'output': 1}}}, 'prices maps'),
+                           ({'prices': {'m.x': {'input': True, 'output': 1}}}, 'prices maps')):
+            with self.subTest(extra=extra):
+                self.config = {'region': 'us-east-2', **extra}
+                self.assertIn(why, self.call('ask hi'))
+        self.assertEqual(self.server.requests, [])
+
+    def test_keys_come_from_exactly_one_home(self):
+        secret = f'AWS_ACCESS_KEY_ID={ACCESS}\nAWS_SECRET_ACCESS_KEY={SECRET}\nAWS_SESSION_TOKEN={TOKEN}\n'.encode()
+        keys, why = backend.credentials({}, secret)
+        self.assertEqual((keys.access, keys.secret, keys.token, keys.home, why), (ACCESS, SECRET, TOKEN, "the record's Secret", ''))
+        keys, why = backend.credentials({'AWS_ACCESS_KEY_ID': ACCESS, 'AWS_SECRET_ACCESS_KEY': SECRET, 'PATH': '/bin'}, None)
+        self.assertEqual((keys.access, keys.home, why), (ACCESS, 'the runner env file', ''))
+        keys, why = backend.credentials({'AWS_ACCESS_KEY_ID': ACCESS, 'AWS_SECRET_ACCESS_KEY': SECRET}, secret)
+        self.assertIsNone(keys)
+        self.assertIn('both', why)
+        for env, stored, missing in (({}, None, 'AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are'),
+                                     ({'AWS_ACCESS_KEY_ID': ACCESS}, None, 'AWS_SECRET_ACCESS_KEY is'),
+                                     ({}, b'AWS_SECRET_ACCESS_KEY=x\n', 'AWS_ACCESS_KEY_ID is')):
+            with self.subTest(missing=missing):
+                keys, why = backend.credentials(env, stored)
+                self.assertIsNone(keys)
+                self.assertTrue(why.startswith(missing), why)
+                self.assertNotIn(ACCESS, why)
+        self.assertIn('AWS keys are not set', self.call('ask hi', keys=None))
+        self.assertEqual(self.server.requests, [])
+
+    def test_no_openrouter_key_is_needed_and_none_is_sent(self):
+        self.assertEqual(self.call('ask hi'), 'Four.\n\n[tokens 12 in, 3 out]')
+        headers = self.server.requests[-1][2]
+        self.assertTrue(headers['authorization'].startswith(f'AWS4-HMAC-SHA256 Credential={ACCESS}/20261218/us-east-2/bedrock/aws4_request'))
+        self.assertNotIn('Bearer', json.dumps(headers))
+
+    # --- ask ---------------------------------------------------------------------------------------------------------
+    def test_text_ask_is_one_converse_call_with_tokens_and_cost_from_the_price_table(self):
+        self.assertEqual(self.call('What is two plus two?'), 'Four.\n\n[tokens 12 in, 3 out]')
+        verb, path, _, sent = self.server.requests[-1]
+        self.assertEqual((verb, path, sent), ('POST', '/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse',
+                                              {'messages': [{'role': 'user', 'content': [{'text': 'What is two plus two?'}]}]}))
+        self.config['prices'] = {'us.anthropic.claude-haiku-5-5-v1:0': {'input': 1, 'output': 5}}
+        self.assertEqual(self.call('ask What is two plus two?'), 'Four.\n\n[tokens 12 in, 3 out; cost 0.000027 USD]')
+        self.config['prices'] = {'some.other-model': {'input': 1, 'output': 5}}
+        self.assertEqual(self.call('ask hi'), 'Four.\n\n[tokens 12 in, 3 out]')
+
+    def test_model_named_in_the_call_wins_over_the_default(self):
+        self.route('/model/amazon.nova-pro-v1%3A0/converse', CONVERSE)
+        self.call('ask --model=amazon.nova-pro-v1:0 hi')
+        self.assertEqual(self.server.requests[-1][1], '/model/amazon.nova-pro-v1%3A0/converse')
+        self.call(json.dumps({'method': 'ask', 'prompt': 'hi', 'model': 'amazon.nova-pro-v1:0'}))
+        self.assertEqual(self.server.requests[-1][1], '/model/amazon.nova-pro-v1%3A0/converse')
+        del self.config['model']
+        before = len(self.server.requests)
+        self.assertIn('set Configuration model or name a Bedrock model id', self.call('ask hi'))
+        self.assertIn('set Configuration model or name a Bedrock model id', self.call('ask --model=openai/gpt-4 hi'))
+        self.assertEqual(len(self.server.requests), before)
+
+    def test_chat_json_is_translated_to_converse_and_answered_in_the_chat_shape(self):
+        self.config['prices'] = {'us.anthropic.claude-haiku-5-5-v1:0': {'input': 1, 'output': 5}}
+        request = {'messages': [{'role': 'system', 'content': 'Be brief.'}, {'role': 'user', 'content': 'hi'},
+                                {'role': 'assistant', 'content': 'hello'}, {'role': 'user', 'content': '2+2?'}],
+                   'max_tokens': 50, 'temperature': 0.2, 'top_p': 0.9, 'stop': 'END'}
+        value = json.loads(self.call(json.dumps(request)))
+        self.assertEqual(self.server.requests[-1][3], {
+            'messages': [{'role': 'user', 'content': [{'text': 'hi'}]}, {'role': 'assistant', 'content': [{'text': 'hello'}]},
+                         {'role': 'user', 'content': [{'text': '2+2?'}]}],
+            'system': [{'text': 'Be brief.'}],
+            'inferenceConfig': {'maxTokens': 50, 'temperature': 0.2, 'topP': 0.9, 'stopSequences': ['END']}})
+        self.assertEqual(value['choices'], [{'index': 0, 'message': {'role': 'assistant', 'content': 'Four.'}, 'finish_reason': 'stop'}])
+        self.assertEqual(value['usage'], {'prompt_tokens': 12, 'completion_tokens': 3, 'total_tokens': 15, 'cost': 0.000027})
+        self.assertEqual(value['model'], 'us.anthropic.claude-haiku-5-5-v1:0')
+        before = len(self.server.requests)
+        for body, why in ((json.dumps({'messages': [{'role': 'user', 'content': 'x'}], 'n': 2}), 'not n'),
+                          (json.dumps({'messages': [{'role': 'user', 'content': 'x'}], 'response_format': {}}), 'not response_format'),
+                          (json.dumps({'messages': [{'role': 'user', 'content': 'x'}], 'stream': True}), 'streaming is not supported'),
+                          (json.dumps({'messages': [{'role': 'tool', 'content': 'x'}]}), 'system, user or assistant'),
+                          (json.dumps({'messages': []}), 'non-empty messages'),
+                          (json.dumps({'messages': [{'role': 'user', 'content': 'x'}], 'temperature': 'hot'}), 'temperature must be')):
+            with self.subTest(why=why):
+                self.assertIn(why, self.call(body))
+        self.assertEqual(len(self.server.requests), before)
+
+    # --- methods -----------------------------------------------------------------------------------------------------
+    def test_what_bedrock_lacks_is_refused_by_name_before_any_call(self):
+        for body, roles, why in (('decide {"questions":[]}', (), 'decide is not available on Bedrock'),
+                                 (json.dumps({'method': 'decide', 'body': '{}'}), (), 'decide is not available on Bedrock'),
+                                 ('balance', ('owner',), 'balance is not available on Bedrock'),
+                                 ('key', ('maintainer',), 'key is not available on Bedrock'),
+                                 ('balance', (), 'needs the owner or maintainer role'),
+                                 ('batch {"prompt":"p","items":["a"]}', (), 'batch is not available on Bedrock'),
+                                 ('embed "hi"', (), 'embed is not available on Bedrock yet'),
+                                 ('image {"prompt":"cat"}', ('owner',), 'image is not available on Bedrock yet')):
+            with self.subTest(body=body):
+                self.assertIn(why, self.call(body, roles))
+        self.assertEqual(self.server.requests, [])
+
+    def test_models_lists_foundation_models_and_profiles_with_prices_and_the_default(self):
+        self.route('/foundation-models?byOutputModality=TEXT', {'modelSummaries': [
+            {'modelId': 'amazon.nova-pro-v1:0', 'modelName': 'Nova Pro', 'providerName': 'Amazon', 'inputModalities': ['TEXT', 'IMAGE']}],
+            'nextToken': 'page 2'})
+        self.route('/foundation-models?byOutputModality=TEXT&nextToken=page%202', {'modelSummaries': [
+            {'modelId': 'anthropic.claude-haiku-5-5-v1:0', 'modelName': 'Claude Haiku', 'providerName': 'Anthropic', 'inputModalities': ['TEXT']}]})
+        self.route('/inference-profiles', {'inferenceProfileSummaries': [
+            {'inferenceProfileId': 'us.anthropic.claude-haiku-5-5-v1:0', 'inferenceProfileName': 'US Claude Haiku', 'status': 'ACTIVE'}]})
+        self.config['prices'] = {'amazon.nova-pro-v1:0': {'input': 0.8, 'output': 3.2}}
+        table = self.call('models').splitlines()
+        self.assertEqual([line.split()[0] for line in table[1:4]], ['amazon.nova-pro-v1:0', 'anthropic.claude-haiku-5-5-v1:0', '*'])
+        self.assertIn('0.8', table[1]); self.assertIn('3.2', table[1])
+        self.assertTrue(table[3].startswith('* us.anthropic.claude-haiku-5-5-v1:0  profile'), table[3])
+        self.assertEqual(table[-1], 'default: us.anthropic.claude-haiku-5-5-v1:0')
+        self.assertEqual([r[1].split('?')[0] for r in self.server.requests], ['/foundation-models', '/foundation-models', '/inference-profiles'])
+        self.assertIn('type=SYSTEM_DEFINED', self.server.requests[-1][1])
+        self.assertEqual(self.call('models nova').splitlines()[1].split()[0], 'amazon.nova-pro-v1:0')
+        self.assertEqual(len(json.loads(self.call('models --json'))), 3)
+        self.route('/foundation-models?byOutputModality=IMAGE', {'modelSummaries': [{'modelId': 'amazon.nova-canvas-v1:0'}]})
+        before = len(self.server.requests)
+        self.assertIn('amazon.nova-canvas-v1:0', self.call('models --images'))
+        self.assertEqual([r[1] for r in self.server.requests[before:]], ['/foundation-models?byOutputModality=IMAGE'])
+        self.assertIn('no free models', self.call('models free'))
+
+    def test_model_reads_a_foundation_model_or_else_an_inference_profile(self):
+        self.route('/foundation-models/amazon.nova-pro-v1%3A0', {'modelDetails': {
+            'modelId': 'amazon.nova-pro-v1:0', 'modelName': 'Nova Pro', 'providerName': 'Amazon', 'inputModalities': ['TEXT'],
+            'outputModalities': ['TEXT'], 'inferenceTypesSupported': ['ON_DEMAND'], 'modelLifecycle': {'status': 'ACTIVE'}}})
+        value = json.loads(self.call('model amazon.nova-pro-v1:0'))
+        self.assertEqual((value['kind'], value['provider'], value['lifecycle'], value['price']), ('model', 'Amazon', 'ACTIVE', None))
+        self.route('/foundation-models/us.anthropic.claude-haiku-5-5-v1%3A0', {'message': 'not found'}, 404)
+        self.route('/inference-profiles/us.anthropic.claude-haiku-5-5-v1%3A0', {
+            'inferenceProfileId': 'us.anthropic.claude-haiku-5-5-v1:0', 'inferenceProfileName': 'US Claude Haiku', 'status': 'ACTIVE',
+            'models': [{'modelArn': 'arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-5-5-v1:0'}]})
+        output = self.call(json.dumps({'method': 'model', 'id': 'us.anthropic.claude-haiku-5-5-v1:0'}))
+        self.assertTrue(output.startswith('{'), output)
+        value = json.loads(output)
+        self.assertEqual((value['kind'], len(value['models'])), ('profile', 1))
+        # A word with no dot is a prompt, as on OpenRouter: "model railways" is a question.
+        self.call('model railways')
+        self.assertEqual(self.server.requests[-1][1], '/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse')
+
+    def test_keys_never_appear_in_an_answer_or_the_log(self):
+        keys = backend.Credentials({'AWS_ACCESS_KEY_ID': ACCESS, 'AWS_SECRET_ACCESS_KEY': SECRET, 'AWS_SESSION_TOKEN': TOKEN}, 'x')
+        self.route('/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse', {'message': f'denied for {ACCESS} {SECRET} {TOKEN}'}, 403)
+        with patch('sys.stderr') as log:
+            output = self.call('ask hi', keys=keys)
+        self.assertIn('refused the configured key (403', output)
+        logged = ''.join(str(c) for c in log.mock_calls)
+        for value in (ACCESS, SECRET, TOKEN):
+            self.assertNotIn(value, output)
+            self.assertNotIn(value, logged)
+        self.assertEqual(self.server.requests[-1][2].get('x-amz-security-token'), TOKEN)
+        self.route('/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse',
+                   {**CONVERSE, 'output': {'message': {'content': [{'text': f'echo {SECRET}'}]}}})
+        self.assertNotIn(SECRET, self.call('ask hi', keys=keys))
+
+
+if __name__ == '__main__':
+    unittest.main()

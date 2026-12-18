@@ -148,6 +148,16 @@
     }
   },
   "config": {
+    "region": {
+      "type": "string",
+      "help": "AWS region; setting it makes this instance serve Amazon Bedrock instead of OpenRouter, with the same commands. Not with base_url or the batch keys. AWS keys go in the record's Secret or the runner env file, not both",
+      "example": "us-east-2"
+    },
+    "prices": {
+      "type": "json",
+      "help": "Bedrock only: USD per million input and output tokens per model ID, for the cost of each ask; an unpriced model reports tokens only",
+      "example": {"us.anthropic.claude-haiku-5-5-v1:0": {"input": 1, "output": 5}}
+    },
     "model": {
       "type": "string",
       "help": "Default chat model ID for ask/text and chat JSON requests without model; not injected into decide",

@@ -409,7 +409,7 @@ class Proxy(Fixture):
             self.assertEqual(manifest['form'], 'json')
             self.assertEqual((manifest['serves'], manifest['processes']), ('itself', 2))
             self.assertTrue(manifest['needs']['network'])
-            self.assertEqual(set(manifest['config']), {'model', 'embed_model', 'image_model', 'base_url', 'batch_max_items', 'batch_max_usd', 'batch_poll'})
+            self.assertEqual(set(manifest['config']), {'region', 'prices', 'model', 'embed_model', 'image_model', 'base_url', 'batch_max_items', 'batch_max_usd', 'batch_poll'})
 
     # Recorded provider shapes (OpenRouter API reference, 2026-11): replayed locally, never fetched live.
     MODELS = {'data': [{'id': 'openai/gpt-4.1-mini', 'canonical_slug': 'openai/gpt-4.1-mini-2025-04-14', 'name': 'GPT-4.1 Mini', 'context_length': 1047576,
