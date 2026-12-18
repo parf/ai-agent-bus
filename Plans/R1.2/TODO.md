@@ -316,7 +316,7 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
 
 - ✅ AIB.1 `ask --model=<id>` on `#ai`, landed 2026-12-18 ([AI guide](../../docs/agents/ai.md#technical-details)).
 - ✅ AIB.2 An `#ai` instance with `region` serves Bedrock, landed 2026-12-18 ([AI guide](../../docs/agents/ai.md#amazon-bedrock)): ask (text, chat JSON, files), models, model, embed (Titan, Cohere) and image (Nova Canvas, Titan Image, Stability); decide, balance, key and batch refused by name; `#bedrock` marked legacy.
-  - Partial: the test fixtures follow AWS's published request and answer shapes, not recordings of live calls; no live Bedrock call has been made. One live call per method closes it, on the owner's word (paid).
+  - Partial: live-checked 2026-12-18 in us-east-2: `models`, `model`, `ask` (text, `--model`, chat JSON) and `embed` (Titan V2, Cohere v4 via `us.cohere.embed-v4:0`) answer correctly. `image` is unchecked: this account has no active text-to-image model in us-east-1, us-east-2 or us-west-2 (Nova Canvas v1 is end-of-life; SD3.5 Large, Image Core and Ultra are Legacy and refused after 30 idle days). It closes when an active model exists and gets the request body it needs.
 
 ## Short names
 

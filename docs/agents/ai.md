@@ -99,7 +99,7 @@ Set `region` in an instance's Configuration, for example `#ai/bedrock`, and it s
 | `image` | Amazon Nova Canvas or Titan Image models make up to 4 images a call; Stability models one, with `aspect_ratio` and `output_format`. A request takes `prompt`, `model`, `n` and `seed`; any other field is refused by name. Pictures are kept as on OpenRouter, without a cost line |
 | `decide`, `balance`, `key`, `batch` | Refused by name |
 
-- **Model IDs** are Bedrock's own, as `models` lists them: `amazon.nova-pro-v1:0`, or an inference profile such as `us.anthropic.…`.
+- **Model IDs** are Bedrock's own, as `models` lists them: `amazon.nova-pro-v1:0`, or an inference profile such as `us.anthropic.…`. Some models answer only through a profile: Cohere Embed v4 is `us.cohere.embed-v4:0`.
 - **AWS keys:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary keys, `AWS_SESSION_TOKEN`, either in the record's Secret or in the runner's host environment file. Keys in both are refused, and the process exits 78 naming what is missing; it never needs `OPENROUTER_API_KEY`.
 - **Example:** `agent-bus config '#ai/bedrock@node.example' '{"region":"us-east-2","model":"us.anthropic.claude-haiku-5-5-v1:0","prices":{"us.anthropic.claude-haiku-5-5-v1:0":{"input":1,"output":5}}}'`
 
