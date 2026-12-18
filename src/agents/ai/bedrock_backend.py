@@ -397,3 +397,57 @@ def ask(envelope, keys, config, request, attached=0):
     if not isinstance(result, dict):
         raise ProxyError('provider answer has no assistant text')
     return chat_answer(result, chosen, config), len(payload)
+
+
+TITAN_TEXTS_MAX = 32
+COHERE_TEXTS_MAX = 96
+
+
+def vector(value):
+    return isinstance(value, list) and value and all(
+        isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in value)
+
+
+def embed(envelope, keys, config, argument):
+    """embed on Bedrock, answered as on OpenRouter: {"model", "vectors"}, one vector per text in order. Titan text
+    models take one text a call; Cohere models up to 96 in one call, embedded as documents."""
+    chosen = argument.get('model', config.get('embed_model'))
+    if not isinstance(chosen, str) or not re.fullmatch(MODEL_ID, chosen):
+        raise ProxyError('set Configuration embed_model or provide a request model')
+    texts = argument['input']
+    items = [texts] if isinstance(texts, str) else texts
+    if not isinstance(items, list) or not items or not all(isinstance(t, str) and t for t in items):
+        raise ProxyError('embed takes a text or a list of texts')
+    family = chosen.split(".")[0]
+    path = '/model/' + urllib.parse.quote(chosen, safe='') + '/invoke'
+    if 'titan-embed-text' in chosen:
+        if len(items) > TITAN_TEXTS_MAX:
+            raise ProxyError(f'{len(items)} texts; a Titan model takes at most {TITAN_TEXTS_MAX} per embed')
+        vectors = []
+        for text in items:
+            payload = json.dumps({'inputText': text}, ensure_ascii=False).encode()
+            if len(payload) > MAX_BYTES:
+                raise ProxyError('request exceeds 1048576 bytes')
+            _, result = call(envelope, keys, config, 'bedrock-runtime', 'POST', path, '', payload)
+            if isinstance(result, str):
+                return result
+            vectors.append(result.get('embedding') if isinstance(result, dict) else None)
+    elif 'cohere.embed' in chosen:
+        if len(items) > COHERE_TEXTS_MAX:
+            raise ProxyError(f'{len(items)} texts; a Cohere model takes at most {COHERE_TEXTS_MAX} per embed')
+        payload = json.dumps({'texts': items, 'input_type': 'search_document'}, ensure_ascii=False).encode()
+        if len(payload) > MAX_BYTES:
+            raise ProxyError('request exceeds 1048576 bytes')
+        _, result = call(envelope, keys, config, 'bedrock-runtime', 'POST', path, '', payload)
+        if isinstance(result, str):
+            return result
+        found = result.get('embeddings') if isinstance(result, dict) else None
+        vectors = found.get('float') if isinstance(found, dict) else found
+    else:
+        raise ProxyError(f'embed on Bedrock takes a Titan text or Cohere embedding model, not {family}')
+    if not isinstance(vectors, list) or len(vectors) != len(items) or not all(vector(v) for v in vectors):
+        raise ProxyError('provider answer has no vectors')
+    output = json.dumps({'model': chosen, 'vectors': vectors}, ensure_ascii=False, separators=(',', ':'))
+    if len(output.encode()) > MAX_BYTES:
+        raise ProxyError(f'{len(items)} vectors exceed the 1048576-byte answer; send fewer texts')
+    return output

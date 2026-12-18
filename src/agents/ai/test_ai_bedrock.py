@@ -166,7 +166,6 @@ class Bedrock(unittest.TestCase):
                                  ('key', ('maintainer',), 'key is not available on Bedrock'),
                                  ('balance', (), 'needs the owner or maintainer role'),
                                  ('batch {"prompt":"p","items":["a"]}', (), 'batch is not available on Bedrock'),
-                                 ('embed "hi"', (), 'embed is not available on Bedrock yet'),
                                  ('image {"prompt":"cat"}', ('owner',), 'image is not available on Bedrock yet')):
             with self.subTest(body=body):
                 self.assertIn(why, self.call(body, roles))
@@ -229,6 +228,35 @@ class Bedrock(unittest.TestCase):
                    {**CONVERSE, 'output': {'message': {'content': [{'text': f'echo {SECRET}'}]}}})
         self.assertNotIn(SECRET, self.call('ask hi', keys=keys))
 
+
+
+class BedrockEmbed(Bedrock):
+    def test_titan_embeds_one_text_a_call_in_order(self):
+        path = '/model/amazon.titan-embed-text-v2%3A0/invoke'
+        self.route(path, {'embedding': [0.5, -0.25], 'inputTextTokenCount': 2})
+        self.config['embed_model'] = 'amazon.titan-embed-text-v2:0'
+        value = json.loads(self.call('embed ["first","second"]'))
+        self.assertEqual(value, {'model': 'amazon.titan-embed-text-v2:0', 'vectors': [[0.5, -0.25], [0.5, -0.25]]})
+        self.assertEqual([(r[1], r[3]) for r in self.server.requests], [(path, {'inputText': 'first'}), (path, {'inputText': 'second'})])
+        self.assertIn('at most 32', self.call('embed ' + json.dumps(['x'] * 33)))
+        self.assertEqual(len(self.server.requests), 2)
+
+    def test_cohere_embeds_every_text_in_one_call_in_either_answer_shape(self):
+        path = '/model/cohere.embed-v4%3A0/invoke'
+        for embeddings in ([[0.1, 0.2], [0.3, -0.4]], {'float': [[0.1, 0.2], [0.3, -0.4]]}):
+            with self.subTest(shape=type(embeddings).__name__):
+                self.route(path, {'embeddings': embeddings, 'response_type': 'embeddings_floats'})
+                value = json.loads(self.call(json.dumps({'method': 'embed', 'input': ['a', 'b'], 'model': 'cohere.embed-v4:0'})))
+                self.assertEqual(value['vectors'], [[0.1, 0.2], [0.3, -0.4]])
+                self.assertEqual(self.server.requests[-1][3], {'texts': ['a', 'b'], 'input_type': 'search_document'})
+        self.route(path, {'embeddings': [[0.1]]})
+        self.assertIn('no vectors', self.call(json.dumps({'method': 'embed', 'input': ['a', 'b'], 'model': 'cohere.embed-v4:0'})))
+
+    def test_embed_refuses_other_models_and_a_missing_model_before_any_call(self):
+        self.assertIn('set Configuration embed_model', self.call('embed "hi"'))
+        self.assertIn('Titan text or Cohere', self.call(json.dumps({'method': 'embed', 'input': 'x', 'model': 'amazon.nova-pro-v1:0'})))
+        self.assertIn('at most 96', self.call(json.dumps({'method': 'embed', 'input': ['x'] * 97, 'model': 'cohere.embed-v4:0'})))
+        self.assertEqual(self.server.requests, [])
 
 
 class BedrockFiles(Bedrock):

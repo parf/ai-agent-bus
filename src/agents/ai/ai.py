@@ -747,9 +747,11 @@ def bedrock_answer(envelope, config, keys, roles, store):
                 return f"error: {name} needs the owner or maintainer role", 0
             if name in ("balance", "key"):
                 raise ProxyError(name + " is not available on Bedrock")
-            if name in ("embed", "image"):
+            if name == "image":
                 raise ProxyError(name + " is not available on Bedrock yet")
-            if name == "models":
+            if name == "embed":
+                output = bedrock_backend.embed(envelope, keys, config, argument)
+            elif name == "models":
                 output = bedrock_backend.models(envelope, keys, config, argument)
             else:
                 output = bedrock_backend.model(envelope, keys, config, argument)

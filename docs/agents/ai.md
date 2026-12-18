@@ -95,7 +95,8 @@ Set `region` in an instance's Configuration, for example `#ai/bedrock`, and it s
 |---|---|
 | `ask` | Bedrock's Converse API. A text answer ends with its tokens, plus its cost when `prices` lists the model. A chat request takes `messages` (`system`, `user`, `assistant`) whose content is text or a list of parts: `text`, `image_url` (PNG, JPEG, GIF or WebP, up to 3.75 MB), `file` (PDF, up to 4.5 MB) and `input_audio` (WAV), each as a base64 data URL or a [bigfile](#files), never a link; files go only in a user message. It also takes `max_tokens`, `max_completion_tokens`, `temperature`, `top_p` and `stop`; any other field is refused by name. The answer is in the chat-completions shape |
 | `models`, `model <id>` | The region's foundation models and system inference profiles, with prices from `prices`; `model` reads a model or else an inference profile |
-| `decide`, `balance`, `key`, `batch`, `embed`, `image` | Refused by name |
+| `embed` | Amazon Titan text models, up to 32 texts, or Cohere models, up to 96, embedded as documents; the answer is the same model and vectors |
+| `decide`, `balance`, `key`, `batch`, `image` | Refused by name |
 
 - **Model IDs** are Bedrock's own, as `models` lists them: `amazon.nova-pro-v1:0`, or an inference profile such as `us.anthropic.…`.
 - **AWS keys:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary keys, `AWS_SESSION_TOKEN`, either in the record's Secret or in the runner's host environment file. Keys in both are refused, and the process exits 78 naming what is missing; it never needs `OPENROUTER_API_KEY`.
