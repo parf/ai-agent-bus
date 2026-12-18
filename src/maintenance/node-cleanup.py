@@ -159,7 +159,7 @@ def main():
     args = parser.parse_args()
     # Share the test/build coordination lock. Skip this week rather than interrupt a gate.
     bus = ['runuser', '-u', 'parf', '--', '/usr/local/bin/agent-bus'] if args.root else ['/usr/local/bin/agent-bus']
-    lock = [*bus, 'lock', 'smoke-gate@parf.us', 'slow', '--ttl', '15m', '--wait', '1ms']
+    lock = [*bus, 'lock', 'smoke-gate', 'slow', '--ttl', '15m', '--wait', '1ms']
     if subprocess.run(lock, stdout=subprocess.DEVNULL).returncode:
         return
     try:
@@ -170,7 +170,7 @@ def main():
         else:
             user_cleanup()
     finally:
-        subprocess.run([*bus, 'release', 'smoke-gate@parf.us', 'slow'], check=True)
+        subprocess.run([*bus, 'release', 'smoke-gate', 'slow'], check=True)
 
 
 if __name__ == '__main__':

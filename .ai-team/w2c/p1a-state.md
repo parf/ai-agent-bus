@@ -6,7 +6,7 @@ Written 2026-10-30 after the J60 verdict, per lead2 message 494719bff4b224d3. ST
 
 - Bus identity #ab-w2c, team2, lead #ab-lead2. Start directory .ai-team/ab-w2c; all repo/git/tests use /usr/local/src/ai-agent-bus or an own worktree cwd.
 - Read .ai-team/worker2.md, CLAUDE.md, CLAUDE.local.md. Never normal gate, main edits/merges/push, VERSION or CHANGELOG edits. Own branches/worktrees only; no other worker cleanup.
-- Normal/slow shards, mutants and repeated/heavy batches require granted slow lock on smoke-gate@parf.us, ttl15m. Focused non-mutant checks do not. Release each batch; do not reserve a future chain. No lock or tool session is active at checkpoint.
+- Normal/slow shards, mutants and repeated/heavy batches require granted slow lock on smoke-gate, ttl15m. Focused non-mutant checks do not. Release each batch; do not reserve a future chain. No lock or tool session is active at checkpoint.
 - No npm publish/login/reservation, no tag push or release creation, no live provider calls or owner Mac actions. No subagents. No approval questions in this window; ask lead2 if needed.
 - Bus replies use ab_send with explicit topic/tag; acknowledgments only if answering later, never done after answer. Commentary/final does not reach peers. Do not consume the push inbox (already owned).
 

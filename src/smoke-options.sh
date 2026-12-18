@@ -40,10 +40,10 @@ try:
 except (ValueError,TypeError,AttributeError): sys.exit(1)' <<<"$status") || {
     echo 'smoke-gate: invalid caller status; no shards started' >&2; return 2;
   }
-  holders=$(timeout 10s agent-bus holders smoke-gate@parf.us) || {
+  holders=$(timeout 10s agent-bus holders smoke-gate) || {
     echo 'smoke-gate: cannot read holder; no shards started' >&2; return 2;
   }
-  holder=$(awk '$1 == "smoke-gate@parf.us" && $2 == "slow" {print $3}' <<<"$holders")
+  holder=$(awk '$1 == "smoke-gate" && $2 == "slow" {print $3}' <<<"$holders")
   if [ "$holder" != "$caller" ]; then
     echo "smoke-gate: $caller must hold slow; holder: ${holder:-none}; no shards started" >&2
     echo "smoke-gate: A Claude worker: run smoke from your session shell (do not unset AGENT_BUS_SESSION_FILE) after taking the lock under your own name. A Codex worker: normal and slow runs are the gate's." >&2

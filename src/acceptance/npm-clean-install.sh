@@ -6,7 +6,7 @@
 #   src/acceptance/npm-clean-install.sh [--host-only]
 #
 # NPM_DIST=<dir> reuses archives package.sh already built; otherwise they are built.
-# The container half runs podman and takes the smoke-gate slow lock like any gate.
+# Before running the container half, hold the slow lock on the smoke-gate resource.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

@@ -35,7 +35,7 @@ run() { # label, bound, then one reply for each lock attempt
     }
     SECONDS=0
     rc=0
-    take_gate_lock smoke-gate@parf.us slow "$d/$label.log" || rc=$?
+    take_gate_lock smoke-gate slow "$d/$label.log" || rc=$?
     printf '%s\n' "$rc" "$GATE_LOCK_HOLDER" "$GATE_LOCK_ERROR"
   ) >"$d/$label.out"
   mapfile -t outcome <"$d/$label.out"
@@ -49,7 +49,7 @@ run busy-then-free 50 busy self grant
 
 run held-past-bound 30 self
 [[ ${outcome[0]} == 1 ]] || bad "held-past-bound: expected a busy result"
-[[ ${outcome[1]} == 'smoke-gate@parf.us slow parf 11m left' ]] || bad "held-past-bound: holder '${outcome[1]}'"
+[[ ${outcome[1]} == 'smoke-gate slow parf 11m left' ]] || bad "held-past-bound: holder '${outcome[1]}'"
 [[ $trace == 'lock holders sleep lock holders sleep lock holders' ]] || bad "held-past-bound: $trace"
 
 run refused 50 acl

@@ -11,7 +11,7 @@
 - J112's other findings were filed by the lead as J108/J108b, J113 (runner -race), J114 (tight budgets), J115 (eventlog ordering). None is mine unless assigned.
 
 ## Rules in force
-- Lock: MCP ab_lock record smoke-gate@parf.us, name slow, ttl short, in its own step; release at once; none during a HOLD ("release" ends it). Never the parf CLI lock.
+- Lock: MCP ab_lock record smoke-gate, name slow, ttl short, in its own step; release at once; none during a HOLD ("release" ends it). Never the parf CLI lock.
 - Every hand run strips AGENT_BUS_*: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_NAME -u AGENT_BUS_ADDR -u AGENT_BUS_CONTROL_ADDR -u AGENT_BUS_CONTROL_TOKEN; zsh does not word-split a variable, so write the env command out.
 - Owner: light on the host: focused tests, no repeat loops, no podman without the lead's OK, no heavy runs.
 - Commits: one decision, plain imperative subject, trailer Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>. Never VERSION/CHANGELOG, Plans/issues, main, fetch/push.

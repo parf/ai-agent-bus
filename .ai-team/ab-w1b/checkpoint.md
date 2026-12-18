@@ -1,6 +1,6 @@
 # #ab-w1b checkpoint, 2026-11-01 ~16:42
 
-Rules: CLAUDE.md, CLAUDE.local.md. Locks: unit mutants/focused runs take smoke-gate@parf.us `slow` with the MCP ab_lock tool under my own name (own call, read the answer), release after and tell waiters; CLI lock as parf ONLY for a real smoke.sh normal/slow run, then release at once (rule until J79). Never touch a lock "you already hold" that I did not just take. HOLD from lead = no mutants/gates/podman/lock until "release". No git fetch/push; stage by path; commit before a mutant; never edit VERSION/CHANGELOG; "ready <branch> <sha>". Run client/mcp/web tests with AGENT_BUS_* unset (web tests from src/web). New owner questions: Plans/MARKUP.md item form (never table rows).
+Rules: CLAUDE.md, CLAUDE.local.md. Locks: unit mutants/focused runs take smoke-gate `slow` with the MCP ab_lock tool under my own name (own call, read the answer), release after and tell waiters; CLI lock as parf ONLY for a real smoke.sh normal/slow run, then release at once (rule until J79). Never touch a lock "you already hold" that I did not just take. HOLD from lead = no mutants/gates/podman/lock until "release". No git fetch/push; stage by path; commit before a mutant; never edit VERSION/CHANGELOG; "ready <branch> <sha>". Run client/mcp/web tests with AGENT_BUS_* unset (web tests from src/web). New owner questions: Plans/MARKUP.md item form (never table rows).
 
 ## Landed
 V1/D1, E1, E1b, T-26(+readme), T-24-close, C1-mcp, T-27, RAG-help, MAC.2-close.

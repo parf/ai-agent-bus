@@ -8,7 +8,7 @@ Read `/usr/local/src/ai-agent-bus/.ai-team/worker2.md`, CLAUDE.md and CLAUDE.loc
 2. **J50**, newly assigned, test-only, due 2026-10-31 18:00, after the restart and before RT24: runner-level tests for a well-formed unknown-id answer line and an unparseable line. Each must be logged/dropped, child stays serving, and no message is answered by it. Mutants that answer or crash must fail assertions. Do not fold this into M.5: its runtime must stay byte-identical to the reviewed source.
 3. Resume RT24 after J50 (scope below).
 
-All mutants and deliberate CPU load take smoke-gate@parf.us slow; all Podman fixtures do too. Fresh holds, no reservations/handoffs/chains. Gate landings take priority. Never message #ab-gate (script interprets every message as a landing). Stop/release at a round boundary if lead says a landing is queued. No PORT since J20. Owner questions go up the bus, never prompt the user in this window. Owner review URLs are mdhouse links checked200.
+All mutants and deliberate CPU load take smoke-gate slow; all Podman fixtures do too. Fresh holds, no reservations/handoffs/chains. Gate landings take priority. Never message #ab-gate (script interprets every message as a landing). Stop/release at a round boundary if lead says a landing is queued. No PORT since J20. Owner questions go up the bus, never prompt the user in this window. Owner review URLs are mdhouse links checked200.
 
 ## Decisions (landed)
 

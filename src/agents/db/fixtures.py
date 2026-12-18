@@ -235,7 +235,7 @@ def podman(*args, check=True):
 
 
 # A container run belongs to a gate or a mutant, which hold this lock; a run outside one is the stray that leaked (J32).
-LOCK = ('smoke-gate@parf.us', 'slow')
+LOCK = ('smoke-gate', 'slow')
 
 
 def gate_held():

@@ -30,17 +30,17 @@ refused() { # refused <case> <holders answer> [holders exit] <expected words>
   grep -q 'went-on' <<<"$out" && bad "$what: the harness went on after guard: $out"
   grep -qF "FAIL refused to start a container: $words" <<<"$out" || bad "$what: no refusal saying why: $out"
   [ ! -e "$CALLS" ] || bad "$what: podman was called before the lock was checked: $(cat "$CALLS")"
-  [ "$(cat "$ASKED" 2>/dev/null)" = "holders smoke-gate@parf.us" ] || bad "$what: holders was not asked once about the gate record"
+  [ "$(cat "$ASKED" 2>/dev/null)" = "holders smoke-gate" ] || bad "$what: holders was not asked once about the gate record"
 }
 
 # 1. Nobody holds the lock.
-refused "free lock" "smoke-gate@parf.us holds no locks" 0 "nobody holds the slow lock on smoke-gate@parf.us"
+refused "free lock" "smoke-gate holds no locks" 0 "nobody holds the slow lock on smoke-gate"
 # 2. Another lock on the record is not the gate's.
-refused "other lock" "smoke-gate@parf.us fast #ab-w1a 3m left" 0 "nobody holds the slow lock"
+refused "other lock" "smoke-gate fast #ab-w1a 3m left" 0 "nobody holds the slow lock"
 # 3. A holders call that fails is not a held lock, whatever it printed.
-refused "holders fails" "smoke-gate@parf.us slow #ab-gate 14m left" 1 "agent-bus holders smoke-gate@parf.us failed"
+refused "holders fails" "smoke-gate slow #ab-gate 14m left" 1 "agent-bus holders smoke-gate failed"
 # 4. The lock held: the run goes on to podman.
-out=$(try "smoke-gate@parf.us slow #ab-gate 14m left")
+out=$(try "smoke-gate slow #ab-gate 14m left")
 grep -q '^went-on$' <<<"$out" && grep -q '^exit 0$' <<<"$out" || bad "held lock: the run did not go on: $out"
 grep -q '^--root x ps ' "$CALLS" 2>/dev/null || bad "held lock: guard never listed the store"
 # Its watcher lists the run once the run is over; wait for that, so it never outlives the stub podman.
