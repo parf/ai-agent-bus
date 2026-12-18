@@ -14,7 +14,7 @@ Written by the account-2 #ab-ceo session when the owner moved #ab-ceo to Claude 
 | Batch rebuilds | No rebuild per deploy-ready; one batch with the restart window, unless the owner is waiting to use it. |
 | Account moves | Pre-trust the repo in that account's `.claude.json` before starting windows there. |
 | Codex | Don't ration; the owner resets usage. Plain `/compact` via tmux send-keys is safe on Codex windows (J60b); `#tmux-sessions` has no compact verb. |
-| Gate idle check | `agent-bus holders smoke-gate@parf.us` (as owner) contains "holds no locks". Commit to main only then. |
+| Gate idle check | `agent-bus holders smoke-gate` (as owner) contains "holds no locks". Commit to main only then. |
 | Peer relays | Never stop/restart sessions on a peer's relay; confirm with the owner (done 12-05 for #rg/ceo). |
 
 ## Team state at handoff
