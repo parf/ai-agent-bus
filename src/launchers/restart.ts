@@ -179,11 +179,12 @@ const ARITY: Record<"claude" | "codex" | "opencode", Arity> = {
     many: [],
     greedy: [],
     flag: ["--standalone", "--auto", "-c", "--continue", "--print-logs"],
-    prompt: ["--prompt"],
+    // OpenCode 2.6.3 accepts -p, also grouped with -c. The new session replaces continue.
+    prompt: ["--prompt", "-p", "-cp"],
   },
 };
 
-/** Returns the arguments without the startup prompt: positionals, and OpenCode's --prompt. Throws when an
+/** Returns the arguments without the startup prompt: positionals, and OpenCode's prompt flags. Throws when an
  *  unknown option is followed by an argument that may be its value or the prompt; nothing is guessed. */
 export function withoutPrompt(runtime: keyof typeof ARITY, args: string[]): string[] {
   const t = ARITY[runtime];
@@ -193,9 +194,10 @@ export function withoutPrompt(runtime: keyof typeof ARITY, args: string[]): stri
     const a = args[i]!;
     if (a === "--") break; // everything after it is the prompt
     if (!option(a)) continue;
+    if (t.prompt.includes(a)) { i++; continue; }
+    if (t.prompt.some(p => a.startsWith(p + "="))) continue;
     const eq = a.startsWith("--") ? a.indexOf("=") : -1;
     const name = eq > 0 ? a.slice(0, eq) : a;
-    if (t.prompt.includes(name)) { if (eq < 0) i++; continue; }
     out.push(a);
     if (eq > 0) continue;
     if (t.value.includes(name)) { if (i + 1 < args.length) out.push(args[++i]!); continue; }
