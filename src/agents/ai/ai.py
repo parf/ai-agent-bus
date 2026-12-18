@@ -464,8 +464,9 @@ def store_refusal(store, error):
     return f"error: {store.name} cannot store images (the bus did not answer)"
 
 
-def generate_images(request, envelope, base, key, store):
-    """Generate the images and put each into #ai's own bigfile record; the answer names every one."""
+def generate_images(request, envelope, base, key, store, produce=None):
+    """Generate the images and put each into #ai's own bigfile record; the answer names every one. produce, on
+    Bedrock, makes the paid call instead and answers (status, result in the provider's image shape or an error)."""
     payload, n = request
     if store is None:
         return "error: image needs the kept #ai process, which holds its bigfile record", "refused"
@@ -476,7 +477,10 @@ def generate_images(request, envelope, base, key, store):
         return store_refusal(store, error), "refused"
     if refused:
         return refused, "refused"
-    status, result = provider_call("image", envelope, base, "POST", base.path.rstrip("/") + "/images", payload, key, IMAGE_READ)
+    if produce is not None:
+        status, result = produce()
+    else:
+        status, result = provider_call("image", envelope, base, "POST", base.path.rstrip("/") + "/images", payload, key, IMAGE_READ)
     if isinstance(result, str):
         return result, status
     paid = usage_line(result)
@@ -748,8 +752,9 @@ def bedrock_answer(envelope, config, keys, roles, store):
             if name in ("balance", "key"):
                 raise ProxyError(name + " is not available on Bedrock")
             if name == "image":
-                raise ProxyError(name + " is not available on Bedrock yet")
-            if name == "embed":
+                n, produce = bedrock_backend.image(envelope, keys, config, argument)
+                output, status = generate_images((None, n), envelope, None, None, store, produce)
+            elif name == "embed":
                 output = bedrock_backend.embed(envelope, keys, config, argument)
             elif name == "models":
                 output = bedrock_backend.models(envelope, keys, config, argument)

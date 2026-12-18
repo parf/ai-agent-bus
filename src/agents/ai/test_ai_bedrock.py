@@ -166,7 +166,7 @@ class Bedrock(unittest.TestCase):
                                  ('key', ('maintainer',), 'key is not available on Bedrock'),
                                  ('balance', (), 'needs the owner or maintainer role'),
                                  ('batch {"prompt":"p","items":["a"]}', (), 'batch is not available on Bedrock'),
-                                 ('image {"prompt":"cat"}', ('owner',), 'image is not available on Bedrock yet')):
+                                 ('image {"prompt":"cat"}', (), 'image needs the owner or maintainer role')):
             with self.subTest(body=body):
                 self.assertIn(why, self.call(body, roles))
         self.assertEqual(self.server.requests, [])
@@ -256,6 +256,70 @@ class BedrockEmbed(Bedrock):
         self.assertIn('set Configuration embed_model', self.call('embed "hi"'))
         self.assertIn('Titan text or Cohere', self.call(json.dumps({'method': 'embed', 'input': 'x', 'model': 'amazon.nova-pro-v1:0'})))
         self.assertIn('at most 96', self.call(json.dumps({'method': 'embed', 'input': ['x'] * 97, 'model': 'cohere.embed-v4:0'})))
+        self.assertEqual(self.server.requests, [])
+
+
+class Store:
+    """#ai's own record as image generation uses it: a bigfile listing and puts."""
+    name = '#ai/bedrock'
+
+    def __init__(self):
+        self.put = []
+        store = self
+
+        class Bigfile:
+            def list(self):
+                return []
+
+            def put(self, key, data, ttl=None):
+                store.put.append((key, data, ttl))
+        self.bigfile = Bigfile()
+
+
+class BedrockImages(Bedrock):
+    def call(self, body, roles=('owner',), keys=KEYS):
+        try:
+            return ai.answer({'body': body, 'from': '#alice@t'}, self.config, keys, roles, None, self.store)[0]
+        except Exception as error:
+            return f'exception: {type(error).__name__}'
+
+    def setUp(self):
+        super().setUp()
+        self.store = Store()
+
+    def test_nova_canvas_makes_several_images_in_one_call_and_keeps_each(self):
+        path = '/model/amazon.nova-canvas-v1%3A0/invoke'
+        png = base64.b64encode(PNG).decode()
+        self.route(path, {'images': [png, png]})
+        self.config['image_model'] = 'amazon.nova-canvas-v1:0'
+        lines = self.call('image {"prompt":"a red fox","n":2,"seed":7}').splitlines()
+        self.assertEqual(self.server.requests[-1][3], {'taskType': 'TEXT_IMAGE', 'textToImageParams': {'text': 'a red fox'},
+                                                       'imageGenerationConfig': {'numberOfImages': 2, 'seed': 7}})
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(line.startswith('#ai/bedrock/image-') and ' image/png ' in line for line in lines), lines)
+        self.assertEqual([(data, ttl) for _, data, ttl in self.store.put], [(PNG, 86400), (PNG, 86400)])
+
+    def test_stability_makes_one_image_and_a_filtered_prompt_is_named(self):
+        path = '/model/stability.sd3-5-large-v1%3A0/invoke'
+        self.route(path, {'seeds': [1], 'finish_reasons': [None], 'images': [base64.b64encode(PNG).decode()]})
+        body = {'method': 'image', 'prompt': 'a fox', 'model': 'stability.sd3-5-large-v1:0', 'aspect_ratio': '16:9', 'output_format': 'png'}
+        self.assertIn(' image/png ', self.call(json.dumps(body)))
+        self.assertEqual(self.server.requests[-1][3], {'prompt': 'a fox', 'aspect_ratio': '16:9', 'output_format': 'png'})
+        self.route(path, {'finish_reasons': ['Filter reason: prompt']})
+        self.assertIn('made no image (Filter reason: prompt)', self.call(json.dumps(body)))
+        self.assertEqual(len(self.store.put), 1)
+
+    def test_image_options_are_checked_before_any_call(self):
+        self.config['image_model'] = 'amazon.nova-canvas-v1:0'
+        for body, why in (('image {"prompt":"x","size":"1024x1024"}', 'not size'),
+                          ('image {"prompt":""}', 'needs a prompt'),
+                          ('image {"prompt":"x","n":5}', 'n is 1 to 4'),
+                          ('image {"prompt":"x","aspect_ratio":"1:1"}', 'for Stability models'),
+                          ('image {"prompt":"x","model":"stability.sd3-5-large-v1:0","n":2}', 'one image a call'),
+                          ('image {"prompt":"x","model":"stability.sd3-5-large-v1:0","aspect_ratio":"7:3"}', 'aspect_ratio is one of'),
+                          ('image {"prompt":"x","model":"amazon.nova-pro-v1:0"}', 'Nova Canvas, Titan Image or Stability')):
+            with self.subTest(why=why):
+                self.assertIn(why, self.call(body))
         self.assertEqual(self.server.requests, [])
 
 

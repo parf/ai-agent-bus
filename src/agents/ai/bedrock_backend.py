@@ -127,7 +127,7 @@ def refusal(status, message):
     return provider_error(status, message)
 
 
-def exchange(envelope, keys, region, host, verb, path, query='', payload=b''):
+def exchange(envelope, keys, region, host, verb, path, query='', payload=b'', limit=MAX_BYTES):
     """One signed request under the caller's deadline: (status, raw body). No redirect, no retry."""
     origin = urllib.parse.urlsplit(ENDPOINT.format(host=host, region=region))
     timer, remaining = arm_deadline(envelope, ceiling=85)
@@ -147,9 +147,9 @@ def exchange(envelope, keys, region, host, verb, path, query='', payload=b''):
         headers['accept'] = 'application/json'
         connection.request(verb, path + ('?' + query if query else ''), payload if verb == 'POST' else None, headers)
         response = connection.getresponse()
-        raw = response.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            raise ProxyError('provider answer exceeds 1048576 bytes')
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ProxyError(f'provider answer exceeds {limit} bytes')
         return response.status, raw
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -172,8 +172,8 @@ def provider_json(keys, status, raw):
     return result
 
 
-def call(envelope, keys, config, host, verb, path, query='', payload=b''):
-    status, raw = exchange(envelope, keys, config['region'], host, verb, path, query, payload)
+def call(envelope, keys, config, host, verb, path, query='', payload=b'', limit=MAX_BYTES):
+    status, raw = exchange(envelope, keys, config['region'], host, verb, path, query, payload, limit)
     return status, provider_json(keys, status, raw)
 
 
@@ -451,3 +451,61 @@ def embed(envelope, keys, config, argument):
     if len(output.encode()) > MAX_BYTES:
         raise ProxyError(f'{len(items)} vectors exceed the 1048576-byte answer; send fewer texts')
     return output
+
+
+IMAGE_N_MAX = 4
+IMAGE_READ = 48 * 1024 * 1024
+IMAGE_OPTIONS = {'prompt', 'model', 'n', 'seed', 'aspect_ratio', 'output_format'}
+ASPECT_RATIOS = {'16:9', '1:1', '21:9', '2:3', '3:2', '4:5', '5:4', '9:16', '9:21'}
+
+
+def image(envelope, keys, config, argument):
+    """(n, produce) for image on Bedrock: Amazon Nova Canvas or Titan Image models make up to four images in one call,
+    Stability models one; produce() makes the paid call and answers the images in the shape #ai already stores."""
+    extra = sorted(set(argument) - IMAGE_OPTIONS)
+    if extra:
+        raise ProxyError('on Bedrock, image takes only ' + ', '.join(sorted(IMAGE_OPTIONS)) + '; not ' + ', '.join(extra))
+    prompt = argument.get('prompt')
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ProxyError('image needs a prompt')
+    chosen = argument.get('model', config.get('image_model'))
+    if not isinstance(chosen, str) or not re.fullmatch(MODEL_ID, chosen):
+        raise ProxyError('set Configuration image_model or provide a request model')
+    n = argument.get('n', 1)
+    if type(n) is not int or not 1 <= n <= IMAGE_N_MAX:
+        raise ProxyError(f'n is 1 to {IMAGE_N_MAX}')
+    seed = argument.get('seed')
+    if seed is not None and (type(seed) is not int or not 0 <= seed <= 2147483646):
+        raise ProxyError('seed is a whole number from 0 to 2147483646')
+    if chosen.startswith(('amazon.nova-canvas', 'amazon.titan-image')):
+        for name in ('aspect_ratio', 'output_format'):
+            if name in argument:
+                raise ProxyError(f'{name} is for Stability models; {chosen} does not take it')
+        settings = {'numberOfImages': n, **({'seed': seed} if seed is not None else {})}
+        body = {'taskType': 'TEXT_IMAGE', 'textToImageParams': {'text': prompt}, 'imageGenerationConfig': settings}
+    elif chosen.startswith('stability.'):
+        if n != 1:
+            raise ProxyError('a Stability model makes one image a call: set n to 1')
+        if 'aspect_ratio' in argument and argument['aspect_ratio'] not in ASPECT_RATIOS:
+            raise ProxyError('aspect_ratio is one of ' + ', '.join(sorted(ASPECT_RATIOS)))
+        if 'output_format' in argument and argument['output_format'] not in ('png', 'jpeg', 'webp'):
+            raise ProxyError('output_format is png, jpeg or webp')
+        body = {'prompt': prompt, **{k: argument[k] for k in ('aspect_ratio', 'output_format', 'seed') if k in argument}}
+    else:
+        raise ProxyError(f'image on Bedrock takes an Amazon Nova Canvas, Titan Image or Stability model, not {chosen}')
+    payload = json.dumps(body, ensure_ascii=False).encode()
+    path = '/model/' + urllib.parse.quote(chosen, safe='') + '/invoke'
+
+    def produce():
+        status, result = call(envelope, keys, config, 'bedrock-runtime', 'POST', path, '', payload, IMAGE_READ)
+        if isinstance(result, str):
+            return status, result
+        reasons = [r for r in result.get('finish_reasons') or [] if r] if isinstance(result, dict) else []
+        if reasons or (isinstance(result, dict) and result.get('error')):
+            return status, 'error: the provider made no image (' + str(reasons[0] if reasons else result['error'])[:200] + ')'
+        images = result.get('images') if isinstance(result, dict) else None
+        if not isinstance(images, list):
+            return status, 'error: provider returned no image'
+        return status, {'data': [{'b64_json': text} for text in images]}
+
+    return n, produce
