@@ -4,6 +4,7 @@
 - **Problem:** Amazon Bedrock needs signed requests and AWS keys; handing the keys to every app and AI session spreads them around.
 - **Outcome:** callers ask a Bedrock model and see its token usage; the keys stay in the record's Secret and the owner decides who may call.
 - **Start:** see what the helper offers: `agent-bus help '#bedrock@node.example'` ([Try this first](#try-this-first)).
+- **Legacy:** kept for its current users; the [AI agent](ai.md) is the general model gateway.
 
 ## What it does
 

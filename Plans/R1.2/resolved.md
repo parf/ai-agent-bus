@@ -641,3 +641,26 @@
   > 💬 👤parf (in chat, 2026-11-11): "yes, go and do all; expected image gen cost is very low - so u have green light"
   >
   > 💬👾 → one house style; the bundled set is made with `openai/gpt-5.4-image-2` ([bundled set](agent-images.md#rules)).
+
+<a id="Q476"></a>
+
+- ✅ Q476 Cost of a Bedrock `ask`: Bedrock answers tokens only
+  - (x) Price table in the instance Configuration; no table, no cost field 🌟
+  - ( ) AWS Pricing API, cached daily ⭐
+  - ( ) Tokens only, no cost
+  > 💬 👤parf (in chat, 2026-12-18): "yes"
+
+<a id="Q477"></a>
+
+- ✅ Q477 Where the AWS keys live
+  - (x) Both: the record's Secret, or the runner's env file
+  - ( ) The record's Secret only 🌟
+  - ( ) The host env file only ⭐
+  > 💬 👤parf (in chat, 2026-12-18): "support both; so its either shared record secret or runners .env file"
+
+<a id="Q478"></a>
+
+- ✅ Q478 Model IDs on a Bedrock instance
+  - (x) Bedrock's own IDs and inference profiles 🌟
+  - ( ) Also accept OpenRouter names through a mapping table ⭐
+  > 💬 👤parf (in chat, 2026-12-18): "yes"

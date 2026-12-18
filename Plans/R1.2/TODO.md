@@ -309,8 +309,8 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
 
 - ☐ AIB.1 `ask --model=<id> <prompt>` on `#ai` ([plan](ai-bedrock.md#the-idea)).
   - Acceptance: the text form uses the named model and reports it; without the flag the configured default is used; an empty or malformed id is refused by name; chat JSON `model` is unchanged.
-- ☐ AIB.2 An `#ai` instance whose Configuration has `region` serves Bedrock ([plan](ai-bedrock.md#method-mapping)); depends on Q476–Q478.
-  - Acceptance: every method decoded from recorded Bedrock answers, no live paid call in tests; `region` with `base_url` refuses the Configuration; `decide`, `balance`, `key` and `batch` refuse by name; text and chat JSON `ask` answer in today's shapes; AWS keys never appear in an answer; `docs/agents/bedrock.md` says legacy and points to `#ai`.
+- ☐ AIB.2 An `#ai` instance whose Configuration has `region` serves Bedrock ([plan](ai-bedrock.md#method-mapping) ([decided](ai-bedrock.md#decided)).
+  - Acceptance: every method decoded from recorded Bedrock answers, no live paid call in tests; the AWS keys work from the record's Secret and from the runner env file; a priced model reports cost and an unpriced one has no cost field; `region` with `base_url` refuses the Configuration; `decide`, `balance`, `key` and `batch` refuse by name; text and chat JSON `ask` answer in today's shapes; AWS keys never appear in an answer.
 
 ## Short names
 

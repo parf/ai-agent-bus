@@ -309,15 +309,10 @@ The T-49 setup gives mdhouse its own stack on the user-account runner ([№Q353]
 
 ## AI on Bedrock
 
-[Plan](ai-bedrock.md#not-yet-decided). Recommendations are marked 🌟.
+[Plan](ai-bedrock.md#decided). Recommendations are marked 🌟.
 
-- ❓ Q476 Cost of a Bedrock `ask`: Bedrock answers tokens only.
-  - 🌟 Price table in the instance Configuration (USD per million input and output tokens per model); no table, no cost field.
-  - ⭐ AWS Pricing API, cached daily; needs pricing permission on the keys.
-  - 💡 Tokens only, no cost.
-- ❓ Q477 Where the AWS keys live.
-  - 🌟 The record's Secret, as `#bedrock` does today, so each instance can have its own account.
-  - ⭐ The host env file, as `#ai` keeps its OpenRouter key.
-- ❓ Q478 Model IDs on a Bedrock instance.
-  - 🌟 Bedrock's own IDs and inference profiles (`us.anthropic.…`), as `models` lists them.
-  - ⭐ Also accept OpenRouter names through a mapping table.
+- ✅ Q476 → [№Q476](resolved.md#Q476)
+
+- ✅ Q477 → [№Q477](resolved.md#Q477)
+
+- ✅ Q478 → [№Q478](resolved.md#Q478)

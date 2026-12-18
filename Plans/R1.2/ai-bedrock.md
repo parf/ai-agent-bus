@@ -13,7 +13,7 @@ Owner, 2026-12-18: "backend at the instance level; it works out what it needs fr
 | Same commands | `ask`, `models`, `model`, `embed`, `image` keep their names, forms and answers. A text `ask` still answers text with tokens and cost; a chat JSON `ask` still answers an OpenAI-shaped response |
 | Missing on Bedrock | `decide`, `balance` and `key` are refused by name. `batch` is refused at first (Bedrock batch needs S3) |
 | Optional model on `ask` | Text form `ask --model=<id> <prompt>`, as well as `model` inside a chat JSON request; the configured `model` remains the default. Applies to both backends |
-| `#bedrock` | Stays deployed and unchanged; its doc says it is legacy and points to `#ai` on Bedrock, once that ships |
+| `#bedrock` | Stays deployed and unchanged; its doc says it is legacy (owner, 2026-12-18: "just mention it in docs") |
 
 ## Method mapping
 
@@ -24,8 +24,12 @@ Owner, 2026-12-18: "backend at the instance level; it works out what it needs fr
 | `embed` | Bedrock embedding models (Titan, Cohere) |
 | `image` | Bedrock image models, into `#ai`'s own bigfile record as today |
 
-## Not yet decided
+## Decided
 
-- Cost per call: Bedrock reports tokens, not price ([Q476](QUESTIONS.md#ai-on-bedrock)).
-- Where the AWS keys live ([Q477](QUESTIONS.md#ai-on-bedrock)).
-- Model IDs: Bedrock's own or a mapping from OpenRouter names ([Q478](QUESTIONS.md#ai-on-bedrock)).
+Owner, 2026-12-18 ([№Q476–Q478](resolved.md#Q476)):
+
+| Topic | Decision |
+|---|---|
+| Cost | A price table in the instance Configuration, USD per million input and output tokens per model; a model missing from it, or no table, gives no cost field |
+| AWS keys | Both homes: the record's Secret, or the runner's env file for the agent; one instance uses one of them |
+| Model IDs | Bedrock's own IDs and inference profiles (`us.anthropic.…`), as `models` lists them; no mapping from OpenRouter names |
