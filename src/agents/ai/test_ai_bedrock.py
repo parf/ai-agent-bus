@@ -246,7 +246,9 @@ class BedrockEmbed(Bedrock):
         for embeddings in ([[0.1, 0.2], [0.3, -0.4]], {'float': [[0.1, 0.2], [0.3, -0.4]]}):
             with self.subTest(shape=type(embeddings).__name__):
                 self.route(path, {'embeddings': embeddings, 'response_type': 'embeddings_floats'})
-                value = json.loads(self.call(json.dumps({'method': 'embed', 'input': ['a', 'b'], 'model': 'cohere.embed-v4:0'})))
+                output = self.call(json.dumps({'method': 'embed', 'input': ['a', 'b'], 'model': 'cohere.embed-v4:0'}))
+                self.assertTrue(output.startswith('{'), output)
+                value = json.loads(output)
                 self.assertEqual(value['vectors'], [[0.1, 0.2], [0.3, -0.4]])
                 self.assertEqual(self.server.requests[-1][3], {'texts': ['a', 'b'], 'input_type': 'search_document'})
         self.route(path, {'embeddings': [[0.1]]})
@@ -356,7 +358,10 @@ class BedrockFiles(Bedrock):
 
     def test_bigfiles_are_read_under_the_callers_rights_with_bedrocks_limits(self):
         pdf = pdf_scan()
-        self.ask([{'type': 'image_url', 'image_url': self.ref('scan.png', PNG)}, {'type': 'file', 'file': self.ref('order.pdf', pdf)}])
+        output = self.ask([{'type': 'image_url', 'image_url': self.ref('scan.png', PNG)}, {'type': 'file', 'file': self.ref('order.pdf', pdf)}])
+        self.assertTrue(output.startswith('{'), output)
+        self.assertEqual([r[1] for r in self.server.requests], ['/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse'])
+        self.assertNotIn('bigfile', json.dumps(self.server.requests[-1][3]))
         blocks = self.server.requests[-1][3]['messages'][0]['content']
         self.assertEqual((blocks[1]['image']['format'], base64.b64decode(blocks[1]['image']['source']['bytes'])), ('png', PNG))
         self.assertEqual(base64.b64decode(blocks[2]['document']['source']['bytes']), pdf)
