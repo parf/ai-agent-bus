@@ -4,7 +4,9 @@
   "version": "1.0.6",
   "released": "2026-12-10",
   "command": "./sessions.py",
-  "form": "args",
+  "form": "jsonl",
+  "processes": 1,
+  "in_flight": 1,
   "tags": [],
   "license": "LicenseRef-PolyForm-Strict-1.0.0",
   "author": "Sergey Porfiriev",
@@ -46,12 +48,12 @@
       "destructive": true
     },
     "list": {
-      "help": "See which configured windows exist and have live panes, with process ID, uptime and working directory. Extra windows are marked unmanaged.",
+      "help": "See which configured windows exist and have live panes, with process ID, uptime and working directory. Extra windows are marked unmanaged; a window that failed to autostart and is still down shows why.",
       "args": [],
       "example": "agent-bus call '#tmux-sessions' 'list'"
     },
     "status": {
-      "help": "Check whether configured windows are alive. Report ok when all are alive, degraded when some are alive, and failed when none are alive or the session is absent.",
+      "help": "Check whether configured windows are alive. Report ok when all are alive, degraded when some are alive, and failed when none are alive or the session is absent; name windows that failed to autostart and are still down.",
       "args": [],
       "example": "agent-bus call '#tmux-sessions' '--status'"
     },
@@ -73,7 +75,7 @@
     },
     "windows": {
       "type": "list",
-      "help": "Up to32 objects: required name (unique tmux window name,1..32 letters/digits/-/_), cwd (existing absolute directory), command (non-empty /bin/sh -c string,max4096 bytes,no NUL/newline), optional env (object or the shared env-file text). Base env is stripped; person’s manager PATH is applied, then env overrides it. At most64 env keys,max4096 bytes/value; AGENT_BUS_TOKEN and AB_ROLE_* are refused. Only Owner/Maintainers write Configuration. No runtime, args, tags, window or bus-name keys.",
+      "help": "Up to 32 objects: required name (unique tmux window name, 1..32 letters/digits/-/_), cwd (existing absolute directory), command (non-empty /bin/sh -c string, max 4096 bytes, no NUL/newline), optional env (object or the shared env-file text), optional autostart (true or false, default false: true starts the window, if missing, when the runner starts this agent). Base env is stripped; person’s manager PATH is applied, then env overrides it. At most 64 env keys, max 4096 bytes/value; AGENT_BUS_TOKEN and AB_ROLE_* are refused. Only Owner/Maintainers write Configuration. No runtime, args, tags, window or bus-name keys. The runner reads Configuration when it starts this agent: after a change, reload the runner.",
       "example": [
         {
           "name": "monitor",
@@ -86,7 +88,8 @@
           "env": {
             "AGENT_BUS_NAME": "#claude/work"
           },
-          "command": "ab-claude --restart --tag work"
+          "command": "ab-claude --restart --tag work",
+          "autostart": true
         }
       ]
     }

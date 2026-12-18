@@ -350,6 +350,172 @@ while True: time.sleep(.1)
         self.assertIn('pane alive=no',agent.list_windows(config))
         self.assertEqual(agent.status(config),'failed: 0/1 windows up; not running Main')
 
+    def test_autostart_is_a_strict_boolean_defaulting_to_false(self):
+        self.assertIs(self.config()['windows'][0]['autostart'],False)
+        self.assertIs(self.config([self.row(autostart=True)])['windows'][0]['autostart'],True)
+        for bad in ('yes',1,0,None,[],'true'):
+            with self.subTest(bad=bad),self.assertRaisesRegex(ValueError,r'windows\[0\]\.autostart'):
+                self.config([self.row(autostart=bad)])
+
+    def test_only_the_runner_kept_process_takes_the_kept_path(self):
+        kept={'AGENT_BUS_TO':'#tmux-sessions','AGENT_BUS_WORK':'/w'}
+        cases=[(['sessions.py'],kept,True),
+               (['sessions.py','start'],kept,False),                      # a body, even with the runner's names
+               (['sessions.py'],{**kept,'AGENT_BUS_MESSAGE_ID':'m1'},False),  # a per-message run, empty body
+               (['sessions.py'],{**kept,'AGENT_BUS_ASK':'status'},False),     # an ask run
+               (['sessions.py'],{**kept,'AGENT_BUS_ASK':''},False),
+               (['sessions.py'],{'AGENT_BUS_WORK':'/w'},False)]               # by hand, no name
+        for argv,env,want in cases:
+            with self.subTest(argv=argv,env=env),patch.dict(os.environ,env,clear=True),patch.object(agent.sys,'argv',argv):
+                self.assertIs(agent.kept(),want)
+
+    def kept_process(self, config, to='#tmux-sessions/billing', **extra):
+        # The runner's own launch: no argv, /bin/sh -c exec, AGENT_BUS_TO/WORK/CONFIG, no message.
+        env={k:v for k,v in os.environ.items() if not k.startswith(('AGENT_BUS_','AB_ROLE_'))}
+        env.update(extra,AGENT_BUS_TO=to,AGENT_BUS_WORK=str(self.root),TMUX_TMPDIR=str(self.root),
+                   AGENT_BUS_CONFIG=config if isinstance(config,str) else json.dumps(config),PYTHONDONTWRITEBYTECODE='1')
+        process=subprocess.Popen(['/bin/sh','-c','exec '+shlex.quote(str(HERE/'sessions.py'))],env=env,cwd=self.root,
+                                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        def reap():
+            process.stdin.closed or process.stdin.close()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill();process.wait()
+            process.stdout.close();process.stderr.close()
+        self.addCleanup(reap)
+        return process
+
+    def kept_help(self):
+        # The runner names no AGENT_BUS_NAME to the agent: help shows <name>.
+        with patch.dict(os.environ,{'AGENT_BUS_NAME':''}):
+            return agent.dispatch(HERE,'help')
+
+    def frame(self, process, body, message_id):
+        # The frame the runner writes: script.Input(e), the ask stripped.
+        process.stdin.write(json.dumps({'message_id':message_id,'from':'#caller','to':'#tmux-sessions/billing','body':body,'at':'2026-12-17T00:00:00Z'})+'\n')
+        process.stdin.flush()
+        line=self.bounded(process.stdout.readline)
+        self.assertTrue(line,'the kept process ended instead of answering; exit '+str(process.poll()))
+        answer=json.loads(line)
+        self.assertEqual(set(answer),{'message_id','body'})
+        self.assertEqual(answer['message_id'],message_id)
+        return answer['body']
+
+    def bounded(self, read, seconds=20):
+        import threading
+        result=[]
+        reader=threading.Thread(target=lambda:result.append(read()),daemon=True);reader.start();reader.join(seconds)
+        if not result:
+            self.fail('the kept process did not answer in time')
+        return result[0]
+
+    def windows(self, session='work'):
+        return self.tmux('list-windows','-t','='+session,'-F','#{window_name} #{pane_pid}').stdout.split('\n')[:-1]
+
+    def test_kept_process_autostarts_only_missing_opted_in_windows_once_before_requests(self):
+        rows=[self.row('Auto',autostart=True),self.row('Manual'),self.row('Running',autostart=True)]
+        config=self.config(rows)
+        self.assertEqual(agent.start(config,['Running']),'Running: started')
+        self.tmux('new-window','-d','-t','=work:','-n','Unmanaged','sleep','60')
+        before=self.windows()
+        process=self.kept_process({'session':'work','windows':rows})
+        # Autostart needs no message: Auto comes up before the first frame is sent.
+        self.wait_marker('ready-Auto')
+        status=self.frame(process,'','m1')
+        self.assertEqual(status,'degraded: 2/3 windows up; missing Manual')
+        after=self.windows()
+        self.assertEqual([w.split()[0] for w in after].count('Auto'),1,after)
+        self.assertNotIn('Manual',[w.split()[0] for w in after])
+        for kept in before:
+            self.assertIn(kept,after,'a running or unmanaged window was touched')
+        # No message makes it autostart again: a stopped Auto stays down through list and status.
+        self.assertEqual(self.frame(process,'stop Auto','m2'),'Auto: stopped')
+        listing=self.frame(process,'list','m2b')
+        self.assertIn('"Unmanaged": unmanaged;',listing)
+        self.assertIn('"Auto": missing',listing)
+        self.assertEqual(self.frame(process,'','m2c'),'degraded: 1/3 windows up; missing Auto, Manual')
+        self.assertNotIn('Auto',[w.split()[0] for w in self.windows()])
+        self.assertEqual(self.frame(process,'start Auto','m2d'),'Auto: started')
+        self.assertEqual(self.frame(process,'start Manual','m3'),'Manual: started')
+        self.assertEqual(self.frame(process,'start','m4'),'Auto: already running\nManual: already running\nRunning: already running')
+        self.assertEqual(self.frame(process,'help','m5'),self.kept_help())
+        self.assertEqual(self.frame(process,'{"method":"help"}','m6'),self.kept_help())
+        self.assertEqual(self.frame(process,'restart nope','m7'),'error: unknown window; valid windows: Auto, Manual, Running')
+        self.assertEqual([w.split()[0] for w in self.windows()].count('Auto'),1)
+        # Settings changes reach it as SIGHUP: it keeps serving.
+        process.send_signal(agent.signal.SIGHUP)
+        self.assertEqual(self.frame(process,'','m8'),'ok: 3/3 windows up')
+        process.stdin.close()
+        self.assertEqual(self.bounded(process.wait),0)
+        self.assertEqual(process.stdout.read(),'')
+
+    def test_kept_instance_defaults_its_session_to_the_runner_given_name(self):
+        # jsonl.go gives the kept process AGENT_BUS_TO, never AGENT_BUS_NAME; a stray
+        # AGENT_BUS_NAME inherited from the runner's own environment does not win.
+        rows=[self.row('Auto',autostart=True)]
+        for extra in ({},{'AGENT_BUS_NAME':'#runner/alice-user'}):
+            with self.subTest(extra=extra):
+                process=self.kept_process({'windows':rows},to='#tmux-sessions/ab-dvp@host',**extra)
+                self.assertEqual(self.frame(process,'','m1'),'ok: 1/1 windows up')
+                self.assertEqual(self.tmux('list-sessions','-F','#{session_name}').stdout.split(),['ab-dvp'])
+                self.assertEqual(self.frame(process,'stop','m2'),'Auto: stopped')
+        self.assertEqual(agent.configuration('{}','#tmux-sessions/ab-dvp@host')['session'],'ab-dvp')
+        self.assertEqual(agent.configuration('{}','#tmux-sessions@host')['session'],'tmux-sessions')
+
+    def test_kept_process_with_no_opt_in_starts_nothing(self):
+        process=self.kept_process({'session':'work','windows':[self.row('One'),self.row('Two',autostart=False)]})
+        self.assertEqual(self.frame(process,'','m1'),'failed: session work absent')
+        self.assertFalse(self.socket.exists(),'autostart reached tmux with nothing opted in')
+        self.assertFalse(self.log.exists(),'a session was created with nothing opted in')
+
+    def test_kept_process_reports_autostart_failure_safely_and_recovers(self):
+        rows=[self.row('Good',autostart=True),self.row('Bad',autostart=True,command="printf 'secret-output-sentinel'; exit 7")]
+        process=self.kept_process({'session':'work','windows':rows})
+        status=self.frame(process,'','m1')
+        self.assertEqual(status,'degraded: 1/2 windows up; missing Bad; autostart failed Bad')
+        listing=self.frame(process,'list','m2')
+        bad=[line for line in listing.splitlines() if line.startswith('"Bad"')]
+        self.assertEqual(len(bad),1,listing)
+        self.assertIn('; autostart failed: command exited:',bad[0])
+        self.assertNotIn('autostart failed','\n'.join(l for l in listing.splitlines() if not l.startswith('"Bad"')))
+        process.stdin.close();self.bounded(process.wait)
+        journal=process.stderr.read()
+        self.assertIn('autostart of Bad failed; list shows why',journal)
+        self.assertNotIn('secret-output-sentinel',journal)
+        self.assertNotIn('Good',journal)
+
+    def test_a_failure_is_cleared_once_the_window_is_up(self):
+        config=self.config([self.row('Main',autostart=True)])
+        failures={'Main':'command exited: x'}
+        self.assertEqual(agent.answer('',config,None,failures),'failed: session work absent; autostart failed Main')
+        self.assertIn('autostart failed: command exited: x',agent.answer('list',config,None,failures))
+        self.assertEqual(agent.answer('start Main',config,None,failures),'Main: started')
+        self.assertEqual(failures,{})
+        self.assertEqual(agent.answer('stop',config,None,failures),'Main: stopped')
+        self.assertEqual(agent.answer('',config,None,failures),'failed: session work absent')
+        # A window someone else brought back hides a recorded failure, too.
+        failures['Main']='command exited: x'
+        self.assertEqual(agent.start(config),'Main: started')
+        self.assertEqual(agent.status(config,failures),'ok: 1/1 windows up')
+        self.assertNotIn('autostart failed',agent.list_windows(config,failures))
+
+    def test_kept_process_with_bad_configuration_serves_without_starting(self):
+        for raw,why in (('not json','Configuration is not JSON'),
+                        (json.dumps({'windows':[{**self.row('Auto'),'autostart':'yes'}]}),'windows[0].autostart: expected true or false')):
+            with self.subTest(why=why):
+                process=self.kept_process(raw)
+                self.assertEqual(self.frame(process,'','m1'),'failed: '+why)
+                self.assertEqual(self.frame(process,'start','m2'),'error: '+why)
+                self.assertEqual(self.frame(process,'help','m3'),self.kept_help())
+                process.stdin.write('not a frame\n{"body":"start"}\n');process.stdin.flush()
+                self.assertEqual(self.frame(process,'','m4'),'failed: '+why)
+                process.stdin.close();self.assertEqual(self.bounded(process.wait),0)
+                journal=process.stderr.read()
+                self.assertIn('Configuration is invalid; no window started',journal)
+                self.assertEqual(journal.count('a frame without a message_id was dropped'),2)
+                self.assertFalse(self.socket.exists())
+
     @unittest.skipUnless(os.environ.get('AB_SESSIONS_SYSTEMD_CHECK')=='1','real service restart belongs to slow')
     def test_real_user_scope_survives_starter_service_restart(self):
         suffix=str(os.getpid())+'-'+self.root.name[-6:]
