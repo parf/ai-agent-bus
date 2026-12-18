@@ -210,7 +210,7 @@ Then reload your runner: the agent reads Configuration only when the runner star
 
 ```sh
 agent-bus call '#runner/me-user@node.example' reload
-agent-bus call '#tmux-sessions@node.example' --status
+agent-bus call '#tmux-sessions@node.example' --wait=2m --status
 ```
 
 - Let your telegram agent deliver to the session; its allow otherwise holds only you, and a restart of the session keeps the added entry:

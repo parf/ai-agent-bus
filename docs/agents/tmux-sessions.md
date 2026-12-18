@@ -73,6 +73,7 @@ sudo --preserve-env=AGENT_BUS_ADDR,AGENT_BUS_TOKEN,AGENT_BUS_TLS_FINGERPRINT \
 - **When:** the runner's start (a reboot), a `reload` after a Configuration change, the runner control `restart <inventory key>` (such as `restart tmux-sessions/main`), and a restart after the agent's process exited. A `reload` with nothing changed starts nothing.
 - **Untouched:** running windows (no duplicates), windows without `autostart`, and windows the list does not name. With no window marked, nothing is started.
 - **A failure** leaves the agent serving: `list` shows `autostart failed: <reason>` on that window and status ends with `autostart failed <names>`, while the window is down. After fixing the cause, `start <window>` retries and clears it. The agent's log gets only the window name, never its output.
+- **Calls wait for it:** each new window takes about two seconds, so a call right after the start can take longer than the default 30 seconds; give it `--wait=2m`. A call whose wait ends mid-start restarts the agent, which runs autostart again.
 - **No watchdog:** a window that stops later stays down until `start`, or until the runner starts the agent again.
 
 ### Reviewer window
