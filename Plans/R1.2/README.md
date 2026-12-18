@@ -21,6 +21,7 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | Agent credentials | [Agent-to-agent credentials](access.md#agent-to-agent) |
 | Contact routes | [Contact routes](people.md#how-to-reach-a-person) |
 | Voice agent | [Voice agent](voice-agent.md#voice-agent), with the owner's credit-union sample |
+| Outside sign-in (OAuth2) | [Sign in with an outside provider](oauth-login.md#sign-in-with-an-outside-provider), owner 2026-12-17 |
 | Asana and Linear | [Work trackers](trackers.md#work-trackers) |
 | Catalogue image | [Catalogue image](image.md#the-image) |
 | Windows CLI client | [Plan](windows-cli.md#windows-cli-client) and [WIN.1–WIN.3](TODO.md#windows-cli-client) |

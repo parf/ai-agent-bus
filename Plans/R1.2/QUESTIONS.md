@@ -15,6 +15,7 @@ Only unresolved choices. IDs retain their migration identity; missing numbers be
 | Q419 | How callers reach the [voice agent](voice-agent.md#voice-agent): a browser or desktop microphone only, or also a phone number through a carrier (Telnyx already sends SMS here), and whether calls are recorded | owner | [voice agent](voice-agent.md#shape) |
 | Q420 | Whether [`#asana` and `#linear`](trackers.md#work-trackers) use a personal token per workspace or an OAuth app acting for each person | owner | [trackers](trackers.md#shape) |
 | Q421 | Whether tracker changes reach the bus through the services' webhooks, which need a public URL, or by polling | owner | [trackers](trackers.md#service-notes) |
+| Q475 | How an account signed in through an [outside provider](oauth-login.md#sign-in-with-an-outside-provider) becomes a bus User: only an administrator-created User it is mapped to, or a new User on first sign-in, limited by an allowed list such as an email domain | owner | [rules](oauth-login.md#rules-worth-keeping) |
 
 ## Agents context
 
