@@ -305,6 +305,13 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
   - Remaining: the 1.0.13 `#ai` package deploy by `#ab-ceo` (package, runner reload, `check-deploy`; no live paid `image` call); a working provider key from the owner (the deployed one answers 401).
   - Acceptance: every method decoded from recorded provider answers, no live paid call in tests; `embed` caps its batch below the bus message limit and refuses an over-limit request by name; the provider key never appears in an answer.
 
+## Fetch engines
+
+- ☐ FE.1 `#fetch` engine `spider`: Spider Cloud scrape to Markdown ([plan](fetch-engines.md#the-idea)).
+  - Acceptance: an instance configured for it answers `get`, `format`, `main` and `meta` in today's shapes from recorded Spider answers, with no live call in tests; free access works without a key, and a key stays out of every answer and log; the warning still leads plain answers.
+- ☐ FE.2 `#fetch` engine `html2md`: the bundled fetch, converted locally by spider-rs/html2md ([plan](fetch-engines.md#not-yet-decided)).
+  - Acceptance: same answer shapes and allowlist as `builtin`; a missing converter is a clear refusal, never a silent fallback.
+
 ## AI on Bedrock
 
 - ☐ AIB.1 `ask --model=<id> <prompt>` on `#ai` ([plan](ai-bedrock.md#the-idea)).

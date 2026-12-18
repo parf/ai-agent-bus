@@ -23,6 +23,7 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | Voice agent | [Voice agent](voice-agent.md#voice-agent), with the owner's credit-union sample |
 | Outside sign-in (OAuth2) | [Sign in with an outside provider](oauth-login.md#sign-in-with-an-outside-provider), owner 2026-12-17 |
 | Asana and Linear | [Work trackers](trackers.md#work-trackers) |
+| Fetch engines | [Plan](fetch-engines.md#fetch-engines), owner 2026-12-18; [FE.1–FE.2](TODO.md#fetch-engines) |
 | AI agent on Bedrock | [Plan](ai-bedrock.md#ai-agent-on-bedrock), owner 2026-12-18; [AIB.1–AIB.2](TODO.md#ai-on-bedrock) |
 | Catalogue image | [Catalogue image](image.md#the-image) |
 | Windows CLI client | [Plan](windows-cli.md#windows-cli-client) and [WIN.1–WIN.3](TODO.md#windows-cli-client) |
