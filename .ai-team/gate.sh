@@ -37,7 +37,7 @@ REPO=${GATE_REPO:-/usr/local/src/ai-agent-bus}
 SMOKE=${GATE_SMOKE:-src/smoke.sh --fast}
 WT=$REPO/tmp/gate
 LOGS=$REPO/tmp/gate-logs
-LOCK_REC=smoke-gate@parf.us
+LOCK_REC=smoke-gate
 LOCK=slow
 source "$(dirname "$(readlink -f "$0")")/gate-lock.sh"
 

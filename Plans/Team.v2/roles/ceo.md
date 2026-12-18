@@ -25,7 +25,7 @@ Team (start it through the bus, never by hand)
 - A window stuck: agent-bus call '#tmux-sessions/ab-dvp' 'restart <window>'
 
 Deploys
-- Start only when `agent-bus holders smoke-gate@parf.us` shows no locks. A daemon restart first holds both leads through #ab-dir, then takes a daemon backup.
+- Start only when `agent-bus holders smoke-gate` shows no locks. A daemon restart first holds both leads through #ab-dir, then takes a daemon backup.
 - Before the deploy, in the main checkout: `.ai-team/deploy-bump.sh --summary='<one or two lines>'` raises PATCH once and writes the window's one changelog entry ([TD6](../DECISIONS.md#TD6)). When the window changed `src/agents/`, add `--agents-summary='<one or two lines>'`: the same commit raises the agent pack's PATCH and writes its entry in `src/agents/CHANGELOG.md`. A window that changed only `CHANGELOG.md` files there needs none. For every agent `--plan` shows as `bump`, add `--agent-note=<agent dir>='<one or two lines>'`: the same commit writes `## <new version>` and the note on top of that agent's own `CHANGELOG.md`; `--plan` prints each note slot with the window's commit subjects as a draft. The script refuses a missing summary or note, an `--agents-summary` the window does not need, a note for an agent it does not bump, and an agent changelog whose top heading is not the version being left.
 - Never take the smoke-gate lock yourself: #ab-gate holds it as parf too, so a parf hold looks like its own and fails the queued landing (2026-11-06 01:02).
 

@@ -155,7 +155,7 @@ gate
 case_repo held src/x.go='package y'
 echo self >"$PLAN"
 GATE_LOCK_BOUND=2 gate
-[[ $receipt == "gate failed:"*"not granted in 2s: held by smoke-gate@parf.us slow parf 11m left (another parf session)"* ]] || bad "held: $receipt"
+[[ $receipt == "gate failed:"*"not granted in 2s: held by smoke-gate slow parf 11m left (another parf session)"* ]] || bad "held: $receipt"
 grep -q '^smoke ' "$CALLS" && bad "held: normal smoke ran without the lock"
 grep -q '^release ' "$CALLS" && bad "held: the gate released a hold it never took"
 

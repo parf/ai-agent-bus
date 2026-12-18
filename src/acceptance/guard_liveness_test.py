@@ -34,7 +34,7 @@ class Liveness(unittest.TestCase):
         self.faults.touch()
         real_sed = shlex.quote(shutil.which('sed'))
         self.script('sed', '#!/bin/sh\ncase "$*" in *"/proc/$FAULT_PID/stat"*) echo failed >>"$FAULTS"; exit 1;; esac\nexec ' + real_sed + ' "$@"\n')
-        self.script('agent-bus', '#!/bin/sh\necho "smoke-gate@parf.us slow fixture 14m left"\n')
+        self.script('agent-bus', '#!/bin/sh\necho "smoke-gate slow fixture 14m left"\n')
         self.script('podman', '''#!/usr/bin/env python3
 import os, pathlib, shutil, sys
 with open(os.environ['CALLS'], 'a') as log: log.write(sys.argv[1] + '\\n')

@@ -9,4 +9,4 @@
 - RT25a/RT25b/M3a landed and removed; M3a verified fully landed/superseded (sent).
 
 ## Rules
-Lock: until agent-bus lock smoke-gate@parf.us slow --ttl=15m --wait=55s >/dev/null 2>&1; do sleep 1; done ; release: agent-bus release smoke-gate@parf.us slow. Never git fetch (hangs). Never php without empty SASL_PATH. TS client tests: env -u AGENT_BUS_*.
+Lock: until agent-bus lock smoke-gate slow --ttl=15m --wait=55s >/dev/null 2>&1; do sleep 1; done ; release: agent-bus release smoke-gate slow. Never git fetch (hangs). Never php without empty SASL_PATH. TS client tests: env -u AGENT_BUS_*.

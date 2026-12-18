@@ -18,10 +18,10 @@
 # cannot be read is not a held lock.
 guard_lock() {
   local said
-  said=$(agent-bus holders smoke-gate@parf.us 2>&1) ||
-    { echo "FAIL refused to start a container: agent-bus holders smoke-gate@parf.us failed: $said" >&2; exit 1; }
-  grep -q '^smoke-gate@parf\.us slow ' <<<"$said" ||
-    { echo "FAIL refused to start a container: nobody holds the slow lock on smoke-gate@parf.us; a container run belongs to a gate or a mutant (agent-bus lock smoke-gate@parf.us slow --ttl=900s)" >&2; exit 1; }
+  said=$(agent-bus holders smoke-gate 2>&1) ||
+    { echo "FAIL refused to start a container: agent-bus holders smoke-gate failed: $said" >&2; exit 1; }
+  grep -q '^smoke-gate slow ' <<<"$said" ||
+    { echo "FAIL refused to start a container: nobody holds the slow lock on smoke-gate; a container run belongs to a gate or a mutant (agent-bus lock smoke-gate slow --ttl=900s)" >&2; exit 1; }
 }
 
 # A failed stat lookup is not proof of absence. Ask the kernel for ESRCH;

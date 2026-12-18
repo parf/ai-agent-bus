@@ -14,7 +14,7 @@ case $1 in
       acl) echo '{"error":"not a maintainer","kind":"acl"}' >&2; exit 1 ;;
       *) exit 3 ;;
     esac ;;
-  holders) echo 'smoke-gate@parf.us slow parf 11m left' ;;
+  holders) echo 'smoke-gate slow parf 11m left' ;;
   release) ;;
   *) exit 3 ;;
 esac

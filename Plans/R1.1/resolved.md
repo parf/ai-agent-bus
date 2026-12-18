@@ -207,13 +207,13 @@ Gathered by #ab-ceo; the owner answered in this file on 2026-12-06.
 
 <a id="Q471"></a>
 
-- ✅ Q471 Should `#ab-dir` and the two leads become maintainers of `smoke-gate@parf.us`?
+- ✅ Q471 Should `#ab-dir` and the two leads become maintainers of `smoke-gate`?
   - Context: the record is parf's, so only parf and `#ab-gate` (which runs as parf) can clear a stuck gate lock today. A stuck lock stops every landing until the owner is back
   - (x) Add `#ab-dir`, `#ab-lead1` and `#ab-lead2` as maintainers; `#ab-ceo` runs the config change 🌟
   - ( ) Add `#ab-dir` only ⭐
   - ( ) Keep parf only
   > 💡👾 Director and leads: a lock released by a maintainer is visible on the record, and the lock rule (wait on a hold you did not take) stays as it is.
-  > 💬👾 → `#ab-dir`, `#ab-lead1` and `#ab-lead2` added to the maintainers of `smoke-gate@parf.us` by #ab-ceo, 2026-12-06 16:08
+  > 💬👾 → `#ab-dir`, `#ab-lead1` and `#ab-lead2` added to the maintainers of `smoke-gate` by #ab-ceo, 2026-12-06 16:08
 
 <a id="Q472"></a>
 

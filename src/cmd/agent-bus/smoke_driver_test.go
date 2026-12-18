@@ -88,7 +88,7 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 printf '%s\n' "$1" >>"$PROBE_LOCK_CALLS"
 case "$1" in
  status) printf '%s\n' '{"you":"fixture@j73"}' ;;
- holders) printf '%s\n' 'smoke-gate@parf.us slow fixture@j73' ;;
+ holders) printf '%s\n' 'smoke-gate slow fixture@j73' ;;
  *) exit 91 ;;
 esac
 `

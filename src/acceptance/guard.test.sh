@@ -42,7 +42,7 @@ esac
 EOF
 chmod +x "$work/fake/podman"
 printf '#!/bin/sh\necho "$*" >>"$DECOY"\nexit 125\n' >"$work/bin/podman"   # the decoy: a podman found on PATH
-printf '#!/bin/sh\necho "smoke-gate@parf.us slow #ab-gate 14m left"\n' >"$work/bin/agent-bus"   # the lock held (guard-lock.test.sh refuses)
+printf '#!/bin/sh\necho "smoke-gate slow #ab-gate 14m left"\n' >"$work/bin/agent-bus"   # the lock held (guard-lock.test.sh refuses)
 chmod +x "$work/bin/agent-bus" "$work/bin/podman"
 export PATH=$work/bin:$PATH FAKE_STATE=$state FAKE=$work/fake/podman DECOY=$work/decoy
 start_of() { sed 's/.*) //' "/proc/$1/stat" | cut -d' ' -f20; }

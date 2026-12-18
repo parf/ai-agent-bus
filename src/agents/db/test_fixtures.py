@@ -348,7 +348,7 @@ class DataDir(unittest.TestCase):
 
 class Lock(Patched):
     """No container starts unless someone holds the smoke-gate lock (J32): a stub agent-bus answers holders."""
-    HELD = 'smoke-gate@parf.us slow #ab-gate 14m left'
+    HELD = 'smoke-gate slow #ab-gate 14m left'
 
     def setUp(self):
         super().setUp()
@@ -377,14 +377,14 @@ class Lock(Patched):
         self.assertIsInstance(result, RuntimeError)
         self.assertIn('refused to start a container', str(result))
         self.assertEqual(self.fake.calls, [], 'podman was called before the lock was checked')
-        self.assertEqual(self.asked.read_text(), 'holders smoke-gate@parf.us\n')   # it asked, once, about the right record
+        self.assertEqual(self.asked.read_text(), 'holders smoke-gate\n')   # it asked, once, about the right record
         return str(result)
 
     def test_nobody_holding_the_lock_refuses_before_any_podman_call(self):
-        self.assertIn('nobody holds the slow lock on smoke-gate@parf.us', self.refused('smoke-gate@parf.us holds no locks\n'))
+        self.assertIn('nobody holds the slow lock on smoke-gate', self.refused('smoke-gate holds no locks\n'))
 
     def test_another_lock_on_the_record_is_not_the_gate(self):
-        self.refused('smoke-gate@parf.us fast #ab-w1a 3m left\n')
+        self.refused('smoke-gate fast #ab-w1a 3m left\n')
 
     def test_a_failing_holders_answer_refuses(self):
         self.assertIn('failed (exit 1)', self.refused(self.HELD + '\n', rc=1))

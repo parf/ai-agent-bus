@@ -8,7 +8,7 @@ The tables record **45 credited focused mutation runs during implementation**. E
 
 Go mutations compiled through `go test`. The parent web mutations also passed TypeScript checking before their assertion runs. Other Bun mutations executed successfully through their test entrypoints and failed assertions; separate mutant TSC runs are not claimed. Missing-dependency, import-error and host-TLS-lookup attempts were discarded and rerun correctly, with no credit for those attempts.
 
-All runs held `smoke-gate@parf.us` with a 15-minute lease and released it at the batch boundary. Fixtures used private daemons, fake providers or private filesystem paths; no live deployment was performed.
+All runs held `smoke-gate` with a 15-minute lease and released it at the batch boundary. Fixtures used private daemons, fake providers or private filesystem paths; no live deployment was performed.
 
 ### Registry, credentials and startup
 

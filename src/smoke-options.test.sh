@@ -45,8 +45,9 @@ case $1 in
     [ "${PROBE_BAD_JSON:-0}" = 0 ] || { echo broken; exit; }
     printf '{"you":"%s"}\n' "${AGENT_BUS_NAME:-parf}" ;;
   holders)
+    [ "$*" = "holders smoke-gate" ] || exit 3
     [ "${PROBE_HOLDER_ERROR:-0}" = 0 ] || exit 1
-    if [ -n "$PROBE_HOLDER" ]; then echo "smoke-gate@parf.us slow $PROBE_HOLDER 14m left"; else echo 'smoke-gate@parf.us holds no locks'; fi ;;
+    if [ -n "$PROBE_HOLDER" ]; then echo "smoke-gate slow $PROBE_HOLDER 14m left"; else echo 'smoke-gate holds no locks'; fi ;;
   token) echo fixture-token ;;
   *) exit 3 ;;
 esac

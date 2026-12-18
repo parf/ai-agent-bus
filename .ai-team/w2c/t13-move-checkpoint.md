@@ -26,7 +26,7 @@ Authorized RT24 runtime paths: `src/internal/api/daemon_agent.go`, its tests, `d
 
 - No active lock, test process or uncommitted code remains.
 - Plain sentence commit subjects: no prefixes or parenthesized task IDs. Exact staging paths; never change main, VERSION or CHANGELOG. Gate lands and bumps.
-- Worker may run focused checks, not a full normal landing gate. Mutants, repeats, heavy/-race runs, CPU load and Podman need smoke-gate@parf.us **slow**, TTL15m. Fresh queue per batch; no reservations/handoffs. Confirm grant before executing anything. Short non-mutant focused checks may run during a gate (dir corrected the contrary reminder).
+- Worker may run focused checks, not a full normal landing gate. Mutants, repeats, heavy/-race runs, CPU load and Podman need smoke-gate **slow**, TTL15m. Fresh queue per batch; no reservations/handoffs. Confirm grant before executing anything. Short non-mutant focused checks may run during a gate (dir corrected the contrary reminder).
 - J47 smoke --normal/--slow, including a shard, checks that CLI identity matches the lock holder. MCP tools hold as #ab-w2c; shell defaults to parf. For a focused shard, use the existing worker credential without rotation: capture `agent-bus token '#ab-w2c'` into a private shell variable, export AGENT_BUS_TOKEN only inside the command, never print it. Confirm status.you == #ab-w2c. This worked for J55. Do not bypass the guard or rotate credentials.
 - Never message #ab-gate except a real landing request routed by the lead: it treats every message as a landing.
 - No owner prompt in the window; questions go via #ab-lead2. Owner review links must be mdhouse URLs checked HTTP200.
