@@ -12,7 +12,8 @@
 
 ## Unmoved names
 
-- The SN1 runs of 2026-12-10 moved every agent and service record. Left with `@parf.us`: old `#claude`, `#codex`, `#opencode` and `#agy` session records, which the owner cleans up, and the `smoke-gate` resource, which stays, since a resource is not paired.
+- The SN1 runs of 2026-12-10 moved every agent and service record. Left with `@parf.us`: old `#claude`, `#codex`, `#opencode` and `#agy` session records, which the owner cleans up.
+- The gate uses the bare resource name `smoke-gate`. The daemon resolves both local spellings to one lock namespace (`src/internal/core/spelling.go`, `LockRecordOf`).
 
 ## Ask AI name binding
 
