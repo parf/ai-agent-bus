@@ -7,7 +7,7 @@
 
 ## What it does
 
-- ✅ **Ask:** send a question or a full chat request, get the answer text or the provider's full reply (`ask`, or just your text). A text answer ends with its tokens and cost.
+- ✅ **Ask:** send a question or a full chat request, get the answer text or the provider's full reply (`ask`, or just your text). A text answer ends with its tokens and cost. `ask --model=<id>` picks a model for one question.
 - ✅ **Decide:** send a question with fixed choices, get each choice with its probability (`decide`, see [typed decisions](#typed-decisions)).
 - ✅ **Embed:** send a JSON text or list of texts, get one vector per text (`embed`, see [embeddings](#embeddings)).
 - ✅ **Models:** list the provider's models as a table of context length, price per million tokens and input kinds, with your default marked (`models`; `models --images` gives image models and their input kinds, and `model <id>` their price per image-output token), or see one model's context length, prices and input kinds for each provider that serves it (`model <id>`; for an image model, its parameters and prices).
@@ -218,6 +218,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 <summary>Request forms</summary>
 
 - `ask` accepts a bare prompt, `ask <prompt>`, `{"method":"ask","prompt":"Hello"}`, `{"method":"ask","prompt":{"messages":[...]}}` or a chat-completions JSON object.
+- The model is the Configuration `model` unless the call names one: `ask --model=<id> <prompt>` (only right after `ask`), `"model"` beside `"prompt"` in the JSON form, or `model` in a chat request. Two different model names in one call are refused.
 - Prompt forms return assistant text; chat-body forms return the provider's JSON, including choices and usage.
 - A JSON request may set `"model"` for that request only; streaming is not supported.
 - A text answer ends with `[tokens <in> in, <out> out; cost <n> USD]` when the provider reports usage.

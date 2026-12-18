@@ -25,8 +25,15 @@
   ],
   "methods": {
     "ask": {
-      "help": "Get a model answer. Send prompt text for a text reply with its tokens and cost, or an OpenAI chat request for the provider response as JSON.",
+      "text": "ask [--model=<id>] <prompt...>",
+      "help": "Get a model answer. Send prompt text for a text reply with its tokens and cost, or an OpenAI chat request for the provider response as JSON. --model, or model in JSON, picks the model instead of the configured default.",
       "args": [
+        {
+          "name": "model",
+          "type": "string",
+          "optional": true,
+          "help": "Model ID for this ask, such as openai/gpt-4.1-mini; default: Configuration model"
+        },
         {
           "name": "prompt",
           "type": "json",

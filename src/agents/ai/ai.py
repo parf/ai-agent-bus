@@ -681,8 +681,17 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
         deciding = body.startswith("decide ") and body[7:].lstrip().startswith("{")
         decision_body = body[7:] if deciding else None
         if not deciding:
+            chosen = None
             if body.startswith("ask "):
                 body = body[4:]
+                # ask --model=<id> <prompt>: only directly after ask; a bare prompt that starts so stays text.
+                if body.startswith("--model"):
+                    flag, _, body = body.partition(" ")
+                    chosen = flag[len("--model="):] if flag.startswith("--model=") else ""
+                    if not re.fullmatch(MODEL_ID, chosen):
+                        raise ProxyError("ask --model=<id> needs a model id")
+                    if not body.strip():
+                        raise ProxyError("ask --model=<id> needs a prompt after the model")
             is_json = body.lstrip().startswith("{")
             request = json.loads(body) if is_json else {"messages": [{"role": "user", "content": body}]}
             if not isinstance(request, dict):
@@ -692,13 +701,23 @@ def answer(envelope, config, key, roles=frozenset(), work=None, store=None):
                     raise ProxyError("decide takes exactly a raw JSON body string")
                 deciding, decision_body = True, request["body"]
             elif request.get("method") == "ask":
-                if set(request) == {"method", "prompt"} and isinstance(request["prompt"], str):
+                if set(request) - {"model"} != {"method", "prompt"} or not isinstance(request["prompt"], (str, dict)):
+                    raise ProxyError("ask takes prompt text or a chat request object, and an optional model")
+                if "model" in request:
+                    if not isinstance(request["model"], str) or not re.fullmatch(MODEL_ID, request["model"]):
+                        raise ProxyError("ask model must be a model id")
+                    if chosen is not None and chosen != request["model"]:
+                        raise ProxyError("ask names two different models")
+                    chosen = request["model"]
+                if isinstance(request["prompt"], str):
                     request = {"messages": [{"role": "user", "content": request["prompt"]}]}
                     is_json = False
-                elif set(request) == {"method", "prompt"} and isinstance(request["prompt"], dict):
-                    request = request["prompt"]
                 else:
-                    raise ProxyError("ask takes prompt text or a chat request object")
+                    request = request["prompt"]
+            if chosen is not None:
+                if request.get("model", chosen) != chosen:
+                    raise ProxyError("ask names two different models")
+                request["model"] = chosen
         if deciding:
             request = json.loads(decision_body, parse_constant=reject_constant)
             if not isinstance(request, dict):

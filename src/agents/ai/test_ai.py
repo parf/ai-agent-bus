@@ -602,6 +602,34 @@ class Proxy(Fixture):
         # A chat JSON request already carries the provider's usage object unchanged.
         self.assertEqual(json.loads(self.call('{"messages":[]}')[0])['usage']['cost'], 0.000123)
 
+    def test_ask_takes_an_optional_model_in_text_and_json(self):
+        self.server.payload = json.dumps({'choices': [{'message': {'content': 'Four.'}}]}).encode()
+        sent = lambda: self.server.requests[-1][2]
+        self.assertEqual(self.call('ask --model=fixture/other What is two plus two?')[0], 'Four.')
+        self.assertEqual((sent()['model'], sent()['messages']), ('fixture/other', [{'role': 'user', 'content': 'What is two plus two?'}]))
+        self.call('ask What is two plus two?')
+        self.assertEqual(sent()['model'], self.config['model'])
+        # Without ask first, --model is part of the prompt.
+        self.call('--model=fixture/other hi')
+        self.assertEqual((sent()['model'], sent()['messages'][0]['content']), (self.config['model'], '--model=fixture/other hi'))
+        self.call(json.dumps({'method': 'ask', 'prompt': 'hi', 'model': 'fixture/json'}))
+        self.assertEqual(sent()['model'], 'fixture/json')
+        self.call('ask --model=fixture/flag {"messages":[{"role":"user","content":"hi"}]}')
+        self.assertEqual(sent()['model'], 'fixture/flag')
+        self.call(json.dumps({'method': 'ask', 'model': 'fixture/same', 'prompt': {'model': 'fixture/same', 'messages': []}}))
+        self.assertEqual(sent()['model'], 'fixture/same')
+        before = len(self.server.requests)
+        for body, why in [('ask --model= hi', 'needs a model id'), ('ask --model hi', 'needs a model id'),
+                          ('ask --model=bad\x01id hi', 'needs a model id'), ('ask --model=fixture/x', 'needs a prompt'),
+                          ('ask --model=fixture/a {"model":"fixture/b","messages":[]}', 'two different models'),
+                          (json.dumps({'method': 'ask', 'prompt': 'hi', 'model': ''}), 'must be a model id'),
+                          (json.dumps({'method': 'ask', 'prompt': 'hi', 'model': 3}), 'must be a model id'),
+                          (json.dumps({'method': 'ask', 'model': 'fixture/a', 'prompt': {'model': 'fixture/b'}}), 'two different models'),
+                          (json.dumps({'method': 'ask', 'prompt': 'hi', 'extra': 1}), 'optional model')]:
+            with self.subTest(body=body):
+                self.assertIn(why, self.call(body)[0])
+        self.assertEqual(len(self.server.requests), before)
+
     def embeddings(self, count, dims, value=-1.7976931348623157e+308):
         return {'object': 'list', 'model': 'fixture/embed', 'usage': {'prompt_tokens': count, 'total_tokens': count},
                 'data': [{'object': 'embedding', 'index': i, 'embedding': [value] * dims} for i in reversed(range(count))]}
