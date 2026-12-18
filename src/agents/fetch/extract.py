@@ -13,6 +13,13 @@ HIDDEN=frozenset(('script','style','head','noscript','template'))
 BLOCK=frozenset(('p','div','li','br','hr','pre','section','article','tr','h1','h2','h3','h4','h5','h6','ul','ol','table','blockquote'))
 OPTIONAL=frozenset(('p','li','dt','dd','option','tr','td','th'))
 ESCAPE=re.compile(r'([\\\[\]()<>*_#`!|{}])')
+# Main-content pick: page chrome by tag, ARIA role or a class/id word.
+CHROME_TAGS=frozenset(('nav','aside','form','menu','dialog'))
+EDGE_TAGS=frozenset(('header','footer'))
+CHROME_ROLES=frozenset(('navigation','banner','contentinfo','complementary','search','dialog','alertdialog','menu','menubar'))
+CHROME_WORDS=re.compile(r'(?:^|[\s_-])(?:nav|navbar|menu|sidebar|footer|header|masthead|banner|breadcrumbs?|cookies?|consent|gdpr|share|sharing|social|related|recommended|comments?|disqus|ads?|advert|advertisement|sponsored|promo|newsletter|subscribe|signup|popup|modal|widget)(?:$|[\s_-])',re.I)
+PARAGRAPH=frozenset(('p','pre','blockquote','li','td','dd','h1','h2','h3','h4','h5','h6'))
+MAIN_MIN=200
 
 
 def clean(text):
@@ -62,17 +69,19 @@ class HTML(HTMLParser):
     def __init__(self,format,base):
         super().__init__(convert_charrefs=True)
         self.format=format;self.base=base;self.stack=[];self.parts=[];self.size=len(WARNING.encode());self.nodes=0
-    def add(self,text):
+        # Each part keeps the element ordinals it sits in, for the main pick.
+        self.path=();self.elements=[]
+    def add(self,text,data=False):
         size=len(text.encode());self.size+=size
         if self.size>OUTPUT_MAX:raise ContentError('output too large')
-        self.parts.append(text)
+        self.parts.append((text,self.path,data))
     def hidden(self):return any(item[1] for item in self.stack)
     def node(self):
         self.nodes+=1
         if self.nodes>50000:raise ContentError('HTML node limit')
     def close_to(self,index):
-        removed=self.stack[index:];del self.stack[index:]
-        for tag,hidden,href in reversed(removed):
+        while len(self.stack)>index:
+            tag,hidden,href,_=self.stack.pop();self.path=tuple(item[3] for item in self.stack)
             if href:self.add(']('+href+')')
     def handle_starttag(self,tag,attrs):
         self.node()
@@ -81,7 +90,7 @@ class HTML(HTMLParser):
         values={}
         for key,value in attrs:
             key=key.lower()
-            if key not in ('hidden','aria-hidden','style','href') or key in values:continue
+            if key not in ('hidden','aria-hidden','style','href','role','class','id') or key in values:continue
             if key=='hidden':values[key]='';continue
             if len((value or '').encode())>8192:
                 if key in ('aria-hidden','style'):values['hidden']=''
@@ -105,7 +114,12 @@ class HTML(HTMLParser):
                 elif tag=='li':self.add('- ')
                 elif tag=='blockquote':self.add('> ')
                 if href:self.add('[')
-        if tag not in VOID:self.stack.append((tag,hidden,href))
+        if tag not in VOID:
+            role=(values.get('role') or '').strip().lower()
+            inside=any(self.elements[item[3]][0] in ('main','article') for item in self.stack)
+            chrome=tag in CHROME_TAGS or (tag in EDGE_TAGS and not inside) or role in CHROME_ROLES or any(CHROME_WORDS.search(values.get(key) or '') for key in ('class','id'))
+            self.elements.append(('main' if role=='main' else tag,chrome,self.path[-1] if self.path else None))
+            self.stack.append((tag,hidden,href,len(self.elements)-1));self.path=self.path+(len(self.elements)-1,)
         if len(self.stack)>64:raise ContentError('HTML nesting limit')
     def handle_startendtag(self,tag,attrs):
         self.handle_starttag(tag,attrs)
@@ -121,20 +135,52 @@ class HTML(HTMLParser):
         encoded=data.encode()
         if len(encoded)>65536:data=encoded[:65536].decode('utf-8',errors='ignore')+' [truncated]'
         value=re.sub(r'\s+',' ',clean(data))
-        self.add(markdown(value) if self.format=='markdown' else value)
-    def finish(self):
+        self.add(markdown(value) if self.format=='markdown' else value,True)
+    def pick(self):
+        """Ordinal of the main block, or None: <main> or role=main, one
+        article, else the densest container by paragraph text."""
+        elements=self.elements;count=len(elements)
+        total=[0]*count;linked=[0]*count;score=[0.0]*count
+        for text,path,data in self.parts:
+            if not data or any(elements[o][1] for o in path):continue
+            size=len(text.strip())
+            if not size or not path:continue
+            link=any(elements[o][0]=='a' for o in path)
+            for o in path:
+                total[o]+=size
+                if link:linked[o]+=size
+            if link:continue
+            paragraph=next((o for o in reversed(path) if elements[o][0] in PARAGRAPH),path[-1])
+            parent=elements[paragraph][2]
+            if parent is not None:
+                score[parent]+=size
+                if elements[parent][2] is not None:score[elements[parent][2]]+=size/2
+        own=lambda o:total[o]-linked[o]
+        for kinds in (('main',),('article',)):
+            found=[o for o in range(count) if elements[o][0] in kinds and own(o)>=MAIN_MIN]
+            if len(found)==1 or kinds==('main',) and found:return max(found,key=own)
+        ranked=[(score[o]*(1-linked[o]/total[o]),o) for o in range(count) if score[o] and own(o)>=MAIN_MIN]
+        return max(ranked)[1] if ranked else None
+    def finish(self,main=False):
         self.close_to(0)
-        result=''.join(self.parts)
-        return re.sub(r'\n{3,}','\n\n',re.sub(r' *\n *','\n',result)).strip()
+        chosen=self.pick() if main else None
+        if chosen is None:result=''.join(text for text,_,_ in self.parts)
+        else:result=''.join(text for text,path,_ in self.parts if chosen in path and not any(self.elements[o][1] for o in path))
+        return re.sub(r'\n{3,}','\n\n',re.sub(r' *\n *','\n',result)).strip(),chosen is not None
 
 
-def extract(data,content_type,format,final_url,*,warn=True):
+def extract(data,content_type,format,final_url,*,warn=True,main=False):
+    return extract_main(data,content_type,format,final_url,warn=warn,main=main)[0]
+
+
+def extract_main(data,content_type,format,final_url,*,warn=True,main=False):
+    """Text plus whether a main block was picked; without one, the whole page."""
     if format not in ('text','markdown'):raise ContentError('invalid format')
-    source,mime=decode(data,content_type)
+    source,mime=decode(data,content_type);found=False
     if mime in ('text/html','application/xhtml+xml'):
-        parser=HTML(format,final_url);parser.feed(source);parser.close();content=parser.finish()
+        parser=HTML(format,final_url);parser.feed(source);parser.close();content,found=parser.finish(main)
     else:
         content=markdown(source) if format=='markdown' else source
     result=WARNING+content if warn else content
     if len(result.encode())>OUTPUT_MAX:raise ContentError('output too large')
-    return result
+    return result,found

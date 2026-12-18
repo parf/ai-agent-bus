@@ -5,7 +5,7 @@ from datetime import datetime,timezone
 import sys
 from policy import Refused,Policy,curl_fields,get_fields,GET_VALIDATORS
 from transport import get,get_meta,curl,ContentError,Uncertain
-from extract import extract,WARNING_TEXT,OUTPUT_MAX
+from extract import extract,extract_main,WARNING_TEXT,OUTPUT_MAX
 
 
 def json_answer(fields):
@@ -23,13 +23,15 @@ def raw_answer(reply):
     return result
 
 
-def meta_answer(reply,format):
+def meta_answer(reply,format,main=False):
     headers={}
     for name,value in reply.headers:headers.setdefault(name.lower(),value)
-    text=None
-    if 200<=reply.status<300:
-        text=extract(reply.data,reply.content_type,format,reply.final,warn=False) if reply.data else ''
-    result=json_answer({
+    text=None;found=False
+    if 200<=reply.status<300 and reply.data:
+        text,found=extract_main(reply.data,reply.content_type,format,reply.final,warn=False,main=main)
+    elif 200<=reply.status<300:text=''
+    picked={'main':found} if main else {}
+    result=json_answer({**picked,
         'status':reply.status,'url':reply.final,
         'fetched_at':datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z'),
         'content_type':headers.get('content-type'),'etag':headers.get('etag'),
@@ -48,9 +50,9 @@ def perform(request):
         if request.get('meta'):
             validators={header:request[key] for key,header in GET_VALIDATORS.items() if key in request}
             reply=get_meta(request['url'],headers=validators,budget=request['timeout'],**options)
-            return {'ok':True,'body':meta_answer(reply,request['format']),'class':'ok','bytes':len(reply.data)}
+            return {'ok':True,'body':meta_answer(reply,request['format'],request.get('main',False)),'class':'ok','bytes':len(reply.data)}
         data,mime,final=get(request['url'],budget=request['timeout'],**options)
-        body=extract(data,mime,request['format'],final)
+        body=extract(data,mime,request['format'],final,main=request.get('main',False))
         return {'ok':True,'body':body,'class':'ok','bytes':len(data)}
     except Uncertain as error:
         return {'ok':False,'body':'unknown: '+str(error),'class':'unknown','bytes':0}

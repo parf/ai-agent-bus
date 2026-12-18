@@ -7,7 +7,7 @@
 
 ## What it does
 
-- ✅ **Read a page:** visible text or Markdown with optional response metadata for conditional reads (`get`).
+- ✅ **Read a page:** visible text or Markdown, the whole page or only its main content, with optional response metadata for conditional reads (`get`).
 - ✅ **Call a web service:** one request with a method, headers and a body; you get the status, headers and the unchanged body (`curl`).
 - ✅ **Stay in bounds:** public sites only by default; an allowlist per instance narrows it, and exact entries can deliberately grant private access.
 - ✅ **No hidden retries:** an answer that may have changed something remote says so and is never repeated by itself.
@@ -41,6 +41,7 @@ agent-bus help '#fetch@node.example'
 
 - **Read a page:** ask for `get` and its address, or just the address.
 - **Read it as Markdown:** send `{"method":"get","url":"https://example.org/","format":"markdown"}`.
+- **Read only the article:** send `{"method":"get","url":"https://example.org/","format":"markdown","main":true}` ([main content](#main-content-only)).
 - **Check for a newer version.** Send `{"method":"get","url":"https://example.org/","meta":true,"if_none_match":"\"v2\""}` with the ETag from your previous read.
 - **Post to an API:** ask for `curl POST`, the address and the body.
 - **Post with a header, as JSON:** send `{"method":"curl","verb":"POST","url":"https://api.example.org/jobs","headers":{"Content-Type":"application/json"},"body":"{\"job\":\"export\"}"}` (replace the URL and body with your API's values).
@@ -61,6 +62,16 @@ agent-bus help '#fetch@node.example'
 
 </details>
 
+## Main content only
+
+Set `"main":true` in a JSON `get` call to keep only the page's main block. Code picks it, with no model and no extra request.
+
+- **The pick:** the `<main>` element or `role="main"`; else a single `<article>`; else the container with the most paragraph text and the fewest links. A block needs at least 200 characters of text outside links.
+- **Dropped inside it:** `nav`, `aside`, `form`, `menu`, `dialog`, page-level `header` and `footer`, navigation and banner roles, and blocks whose class or id names a menu, sidebar, cookie banner, sharing, related links, comments, ads or a newsletter.
+- **Kept:** headings, paragraphs, lists, tables, code and links, rendered as in a full-page read.
+- **No block found:** the whole page, exactly as without `main`. With `"meta":true`, the answer's `main` field is `true` when a block was picked and `false` when not.
+- Plain text and Markdown sources have no blocks; they come back whole, with `main:false`.
+
 ## Get with metadata
 
 Set `"meta":true` in a JSON `get` call to receive the final response status
@@ -80,6 +91,7 @@ and caching headers along with the text.
 | `fetched_at` | UTC timestamp in RFC 3339 format |
 | `content_type`, `etag`, `last_modified` | Headers of the final response, each null if absent |
 | `text` | Text or Markdown extracted from a 2xx body. For a final 304, 404 or any other non-2xx status, this is null |
+| `main` | Only when `main` was asked: whether a main block was picked |
 
 The first request carries the validators. Fetch drops them at the first
 redirect and checks each destination against the same instance policy.

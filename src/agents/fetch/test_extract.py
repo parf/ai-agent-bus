@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import unittest
 HERE=Path(__file__).resolve().parent;sys.path.insert(0,str(HERE))
-from extract import extract,WARNING,OUTPUT_MAX
+from extract import extract,extract_main,WARNING,OUTPUT_MAX
 from transport import ContentError
 
 
@@ -53,6 +53,51 @@ class Extraction(unittest.TestCase):
     def test_whitespace_work_and_unclosed_tags_are_bounded(self):
         self.assertEqual(self.render('<p>'+' '*65000+'ok</p>'),WARNING+'ok')
         with self.assertRaises(ContentError):self.render('<span>'*10000)
+
+
+
+BODY='<p>'+'The article body sentence that carries real content. '*6+'</p><p>Second paragraph with <a href="/more">a link</a> kept.</p>'
+CHROME='<nav><a href="/">Home</a> <a href="/a">About</a></nav><div class="cookie-banner">Accept cookies</div>'
+FOOTER='<footer>Footer note</footer><div id="related-posts"><a href="/x">Related one</a></div>'
+
+
+class MainContent(unittest.TestCase):
+    def pick(self,page,format='markdown'):
+        return extract_main(page.encode(),'text/html',format,'https://public.example/page',warn=False,main=True)
+    def test_main_element_keeps_structure_and_drops_its_own_chrome(self):
+        page=CHROME+'<main><h1>Title</h1>'+BODY+'<ul><li>one</li></ul><table><tr><td>cell</td></tr></table><pre>code()</pre><aside>Sidebar ad</aside><div class="share-buttons">Share</div></main>'+FOOTER
+        text,found=self.pick(page)
+        self.assertTrue(found)
+        self.assertTrue(text.startswith('# Title'),text)
+        for kept in ('[a link](https://public.example/more)','- one','cell','code\\(\\)'):self.assertIn(kept,text)
+        for dropped in ('Home','cookies','Sidebar','Share','Footer','Related'):self.assertNotIn(dropped,text)
+    def test_single_article_header_stays_but_page_header_goes(self):
+        page='<header>Site masthead</header>'+CHROME+'<article><header><h1>Story</h1></header>'+BODY+'<section class="comments">Nice post</section></article>'+FOOTER
+        text,found=self.pick(page,'text')
+        self.assertTrue(found);self.assertTrue(text.startswith('Story'),text)
+        for dropped in ('masthead','Home','Nice post','Footer'):self.assertNotIn(dropped,text)
+    def test_density_picks_the_text_block_over_link_lists(self):
+        links='<div class="links">'+''.join('<p><a href="/%d">Link number %d with a long title</a></p>'%(i,i) for i in range(40))+'</div>'
+        page='<div id="wrap">'+links+'<div class="post-body">'+BODY+'</div></div>'
+        text,found=self.pick(page,'text')
+        self.assertTrue(found);self.assertTrue(text.startswith('The article body'),text);self.assertNotIn('Link number',text)
+    def test_link_heavy_block_loses_to_less_but_plainer_text(self):
+        teasers='<div class="teasers">'+''.join('<p>Teaser blurb, read on: <a href="/%d">'%i+'a long headline that is only a link '*3+'</a></p>' for i in range(20))+'</div>'
+        page='<div id="wrap">'+teasers+'<div class="post-body">'+BODY+'</div></div>'
+        text,found=self.pick(page,'text')
+        self.assertTrue(found);self.assertTrue(text.startswith('The article body'),text);self.assertNotIn('Teaser',text)
+    def test_no_main_block_returns_the_whole_page_unchanged(self):
+        for page in ('<div><p>short</p><nav>menu</nav></div>',BODY,'<div><nav>'+BODY+'</nav></div>'):
+            with self.subTest(page=page[:30]):
+                full=extract(page.encode(),'text/html','text','https://public.example/page',warn=False)
+                text,found=extract_main(page.encode(),'text/html','text','https://public.example/page',warn=False,main=True)
+                self.assertEqual((text,found),(full,False))
+        text,found=extract_main(b'plain words','text/plain','text','https://public.example/',warn=False,main=True)
+        self.assertEqual((text,found),('plain words',False))
+    def test_without_main_flag_chrome_is_still_rendered(self):
+        page=CHROME+'<main>'+BODY+'</main>'
+        text,found=extract_main(page.encode(),'text/html','text','https://public.example/page',warn=False)
+        self.assertFalse(found);self.assertIn('Home',text);self.assertIn('Accept cookies',text)
 
 
 if __name__=='__main__':unittest.main()

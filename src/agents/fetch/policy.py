@@ -149,12 +149,14 @@ def request_headers(value):
 
 
 def get_fields(value):
-    if set(value)-{'url','format','meta',*GET_VALIDATORS}:
+    if set(value)-{'url','format','meta','main',*GET_VALIDATORS}:
         raise ValueError('unknown get field')
     target=value.get('url');format=value.get('format','text');meta=value.get('meta',False)
     if not isinstance(target,str) or not 1<=len(target.encode())<=4096 or format not in ('text','markdown'):
         raise ValueError('invalid get URL or format')
     if type(meta) is not bool:raise ValueError('meta must be a boolean')
+    main=value.get('main',False)
+    if type(main) is not bool:raise ValueError('main must be a boolean')
     validators={key:value[key] for key in GET_VALIDATORS if key in value}
     if validators and not meta:raise ValueError('get validators require meta: true')
     request_headers({GET_VALIDATORS[key]:text for key,text in validators.items()})
@@ -169,6 +171,7 @@ def get_fields(value):
         validators['if_modified_since']=format_datetime(parsed,usegmt=True)
     result={'url':target,'format':format}
     if meta:result['meta']=True
+    if main:result['main']=True
     result.update(validators)
     return result
 

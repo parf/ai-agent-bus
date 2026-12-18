@@ -60,6 +60,21 @@ class Runtime(unittest.TestCase):
         self.assertRegex(value.pop('fetched_at'),r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertEqual(value,{'warning':WARNING.strip(),'status':200,'url':final,'content_type':'text/html',
                                 'etag':'"v2"','last_modified':None,'text':'# Hello'})
+    def test_get_main_is_a_strict_boolean_and_reported_only_when_asked(self):
+        call={'method':'get','url':'https://example.org/'}
+        self.assertEqual(fetch.parse(json.dumps({**call,'main':True})),{'url':call['url'],'format':'text','main':True})
+        self.assertEqual(fetch.parse(json.dumps({**call,'main':False})),{'url':call['url'],'format':'text'})
+        for value in (1,'true',None):
+            with self.subTest(value=value),self.assertRaisesRegex(ValueError,'main must be a boolean'):
+                fetch.parse(json.dumps({**call,'main':value}))
+        page=b'<nav>Menu</nav><main><p>'+b'Body text of the story. '*12+b'</p></main>'
+        reply=Reply(200,[('Content-Type','text/html')],page,'https://example.org/','text/html')
+        value=json.loads(worker.meta_answer(reply,'text',True))
+        self.assertIs(value['main'],True);self.assertNotIn('Menu',value['text'])
+        self.assertNotIn('main',json.loads(worker.meta_answer(reply,'text')))
+        with patch.object(worker,'get',return_value=(page,'text/html','https://example.org/')):
+            body=worker.perform({'url':'x','format':'text','main':True,'timeout':1})['body']
+        self.assertTrue(body.startswith(WARNING),body);self.assertNotIn('Menu',body)
     def test_get_metadata_304_has_null_text_and_response_validators(self):
         date='Sun, 06 Nov 1994 08:49:37 GMT';final='https://example.org/final'
         reply=Reply(304,[('ETag','"v2"'),('Last-Modified',date)],b'',final,'')

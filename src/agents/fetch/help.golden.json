@@ -35,6 +35,13 @@
             "help": "Set true for a JSON answer with status and metadata. Non-2xx statuses carry null text"
           },
           {
+            "type": "bool",
+            "name": "main",
+            "optional": true,
+            "json_only": true,
+            "help": "Set true for the page's main content only, without navigation, ads, banners, sharing, related links, comments or footers. With meta:true, the main field says whether a main block was found; if not, the whole page is returned"
+          },
+          {
             "type": "string",
             "name": "if_none_match",
             "optional": true,
