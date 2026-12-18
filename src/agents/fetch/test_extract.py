@@ -86,6 +86,18 @@ class MainContent(unittest.TestCase):
         page='<div id="wrap">'+teasers+'<div class="post-body">'+BODY+'</div></div>'
         text,found=self.pick(page,'text')
         self.assertTrue(found);self.assertTrue(text.startswith('The article body'),text);self.assertNotIn('Teaser',text)
+    def test_class_words_spare_wrappers_and_entry_headers(self):
+        text,found=self.pick('<article><header class="entry-header"><h1>Title</h1></header>'+BODY+'</article>')
+        self.assertTrue(found);self.assertTrue(text.startswith('# Title'),text)
+        text,found=self.pick('<body class="single has-sidebar"><div class="widget post-content widget-share-bar">'+BODY+'</div></body>','text')
+        self.assertTrue(found);self.assertTrue(text.startswith('The article body'),text)
+    def test_dropped_chrome_leaves_no_markdown_markers(self):
+        text,found=self.pick('<main>'+BODY+'<ul class="vector-menu-content"><li><a href="/ar">العربية</a></li></ul><a class="share-link" href="/x">Share</a><h3 class="related">Rel</h3><ul class="menu"><li>m</li></ul><blockquote class="newsletter">n</blockquote></main>')
+        self.assertTrue(found);self.assertTrue(text.endswith('[a link](https://public.example/more) kept.'),repr(text[-60:]))
+    def test_article_split_across_sibling_blocks_is_kept_whole(self):
+        half='<p>'+'Sentence of the story goes here. '*8+'</p>'
+        text,found=self.pick('<div id="story"><div>'+half*3+'</div><div>'+half*2+'</div></div>','text')
+        self.assertTrue(found);self.assertEqual(text.count('Sentence'),40)
     def test_no_main_block_returns_the_whole_page_unchanged(self):
         for page in ('<div><p>short</p><nav>menu</nav></div>',BODY,'<div><nav>'+BODY+'</nav></div>'):
             with self.subTest(page=page[:30]):

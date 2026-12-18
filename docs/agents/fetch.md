@@ -66,8 +66,8 @@ agent-bus help '#fetch@node.example'
 
 Set `"main":true` in a JSON `get` call to keep only the page's main block. Code picks it, with no model and no extra request.
 
-- **The pick:** the `<main>` element or `role="main"`; else a single `<article>`; else the container with the most paragraph text and the fewest links. A block needs at least 200 characters of text outside links.
-- **Dropped inside it:** `nav`, `aside`, `form`, `menu`, `dialog`, page-level `header` and `footer`, navigation and banner roles, and blocks whose class or id names a menu, sidebar, cookie banner, sharing, related links, comments, ads or a newsletter.
+- **The pick:** the `<main>` element or `role="main"`; else a single `<article>`; else the container with the most paragraph text and the fewest links, or its parent when the text is split across sibling blocks. A block needs at least 200 characters of text outside links.
+- **Dropped inside it:** `nav`, `aside`, `form`, `menu`, `dialog`, page-level `header` and `footer`, navigation and banner roles, and blocks whose class or id names a menu, sidebar, cookie banner, sharing, related links, comments, ads or a newsletter. A class naming content, such as `post-content`, keeps its block; `html`, `body`, `main` and `article` are never dropped by class.
 - **Kept:** headings, paragraphs, lists, tables, code and links, rendered as in a full-page read.
 - **No block found:** the whole page, exactly as without `main`. With `"meta":true`, the answer's `main` field is `true` when a block was picked and `false` when not.
 - Plain text and Markdown sources have no blocks; they come back whole, with `main:false`.

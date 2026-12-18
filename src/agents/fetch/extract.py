@@ -17,7 +17,11 @@ ESCAPE=re.compile(r'([\\\[\]()<>*_#`!|{}])')
 CHROME_TAGS=frozenset(('nav','aside','form','menu','dialog'))
 EDGE_TAGS=frozenset(('header','footer'))
 CHROME_ROLES=frozenset(('navigation','banner','contentinfo','complementary','search','dialog','alertdialog','menu','menubar'))
-CHROME_WORDS=re.compile(r'(?:^|[\s_-])(?:nav|navbar|menu|sidebar|footer|header|masthead|banner|breadcrumbs?|cookies?|consent|gdpr|share|sharing|social|related|recommended|comments?|disqus|ads?|advert|advertisement|sponsored|promo|newsletter|subscribe|signup|popup|modal|widget)(?:$|[\s_-])',re.I)
+CHROME_WORDS=re.compile(r'(?:^|[\s_-])(?:nav|navbar|menu|sidebar|footer|masthead|breadcrumbs?|cookies?|consent|gdpr|share|sharing|social|related|recommended|comments?|disqus|ads?|advert|advertisement|sponsored|promo|newsletter|subscribe|signup|popup|modal)(?:$|[\s_-])',re.I)
+# A class token naming content, with no chrome word in it, beats chrome tokens beside it.
+CONTENT_WORDS=re.compile(r'(?:^|[\s_-])(?:content|post|entry|article|story|main|body|text)(?:$|[\s_-])',re.I)
+# Page and content wrappers often carry words like has-sidebar; never chrome by class.
+WRAPPERS=frozenset(('html','body','main','article'))
 PARAGRAPH=frozenset(('p','pre','blockquote','li','td','dd','h1','h2','h3','h4','h5','h6'))
 MAIN_MIN=200
 
@@ -80,9 +84,10 @@ class HTML(HTMLParser):
         self.nodes+=1
         if self.nodes>50000:raise ContentError('HTML node limit')
     def close_to(self,index):
+        # The closing link marker belongs to the element, as its opening one does.
         while len(self.stack)>index:
-            tag,hidden,href,_=self.stack.pop();self.path=tuple(item[3] for item in self.stack)
-            if href:self.add(']('+href+')')
+            if self.stack[-1][2]:self.add(']('+self.stack[-1][2]+')')
+            self.stack.pop();self.path=tuple(item[3] for item in self.stack)
     def handle_starttag(self,tag,attrs):
         self.node()
         # Ignore arbitrary data/inline-SVG attributes instead of copying them.
@@ -107,6 +112,14 @@ class HTML(HTMLParser):
         style=re.sub(r'\s+','',values.get('style') or '').lower()
         hidden=parent_hidden or tag in HIDDEN or 'hidden' in values or (values.get('aria-hidden') or '').strip().lower()=='true' or bool(re.search(r'(?:^|;)(?:display:none|visibility:hidden)(?:!important)?(?:;|$)',style))
         href=link(values.get('href'),self.base) if tag=='a' and not hidden and self.format=='markdown' else None
+        if tag not in VOID:
+            role=(values.get('role') or '').strip().lower()
+            inside=any(self.elements[item[3]][0] in ('main','article') for item in self.stack)
+            tokens=' '.join(values.get(key) or '' for key in ('class','id')).split()
+            named=tag not in WRAPPERS and role!='main' and any(CHROME_WORDS.search(t) for t in tokens) and not any(CONTENT_WORDS.search(t) and not CHROME_WORDS.search(t) for t in tokens)
+            chrome=tag in CHROME_TAGS or (tag in EDGE_TAGS and not inside) or role in CHROME_ROLES or named
+            self.elements.append(('main' if role=='main' else tag,chrome,self.path[-1] if self.path else None))
+            self.path=self.path+(len(self.elements)-1,)
         if not hidden:
             if tag in BLOCK:self.add('\n\n')
             if self.format=='markdown':
@@ -114,12 +127,7 @@ class HTML(HTMLParser):
                 elif tag=='li':self.add('- ')
                 elif tag=='blockquote':self.add('> ')
                 if href:self.add('[')
-        if tag not in VOID:
-            role=(values.get('role') or '').strip().lower()
-            inside=any(self.elements[item[3]][0] in ('main','article') for item in self.stack)
-            chrome=tag in CHROME_TAGS or (tag in EDGE_TAGS and not inside) or role in CHROME_ROLES or any(CHROME_WORDS.search(values.get(key) or '') for key in ('class','id'))
-            self.elements.append(('main' if role=='main' else tag,chrome,self.path[-1] if self.path else None))
-            self.stack.append((tag,hidden,href,len(self.elements)-1));self.path=self.path+(len(self.elements)-1,)
+        if tag not in VOID:self.stack.append((tag,hidden,href,len(self.elements)-1))
         if len(self.stack)>64:raise ContentError('HTML nesting limit')
     def handle_startendtag(self,tag,attrs):
         self.handle_starttag(tag,attrs)
@@ -159,8 +167,13 @@ class HTML(HTMLParser):
         for kinds in (('main',),('article',)):
             found=[o for o in range(count) if elements[o][0] in kinds and own(o)>=MAIN_MIN]
             if len(found)==1 or kinds==('main',) and found:return max(found,key=own)
-        ranked=[(score[o]*(1-linked[o]/total[o]),o) for o in range(count) if score[o] and own(o)>=MAIN_MIN]
-        return max(ranked)[1] if ranked else None
+        value=lambda o:score[o]*(1-linked[o]/total[o]) if total[o] else 0
+        ranked=[(value(o),o) for o in range(count) if score[o] and own(o)>=MAIN_MIN]
+        if not ranked:return None
+        best=max(ranked)[1]
+        # An article split across sibling blocks: its parent scores nearly as high.
+        while elements[best][2] is not None and value(elements[best][2])>=0.7*value(best):best=elements[best][2]
+        return best
     def finish(self,main=False):
         self.close_to(0)
         chosen=self.pick() if main else None
