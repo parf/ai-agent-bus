@@ -93,7 +93,7 @@ Set `region` in an instance's Configuration, for example `#ai/bedrock`, and it s
 
 | Call | On Bedrock |
 |---|---|
-| `ask` | Bedrock's Converse API. A text answer ends with its tokens, plus its cost when `prices` lists the model. A chat request takes `messages` with text content (`system`, `user`, `assistant`), `max_tokens`, `max_completion_tokens`, `temperature`, `top_p` and `stop`; any other field is refused by name. The answer is in the chat-completions shape |
+| `ask` | Bedrock's Converse API. A text answer ends with its tokens, plus its cost when `prices` lists the model. A chat request takes `messages` (`system`, `user`, `assistant`) whose content is text or a list of parts: `text`, `image_url` (PNG, JPEG, GIF or WebP, up to 3.75 MB), `file` (PDF, up to 4.5 MB) and `input_audio` (WAV), each as a base64 data URL or a [bigfile](#files), never a link; files go only in a user message. It also takes `max_tokens`, `max_completion_tokens`, `temperature`, `top_p` and `stop`; any other field is refused by name. The answer is in the chat-completions shape |
 | `models`, `model <id>` | The region's foundation models and system inference profiles, with prices from `prices`; `model` reads a model or else an inference profile |
 | `decide`, `balance`, `key`, `batch`, `embed`, `image` | Refused by name |
 

@@ -610,9 +610,10 @@ def model_takes(model, needs, envelope, base, key):
         raise ProxyError(f"file_type: {model} does not take {' or '.join(missing)} input")
 
 
-def attach_files(request, envelope, base, key, store):
+def attach_files(request, envelope, base, key, store, caps=None):
     """Read each file the request names by bigfile reference and put its bytes in place, in the provider's own form.
 
+    caps, on Bedrock, gives each part kind its own per-file limit, and Bedrock itself judges the model's input kinds.
     Answers the bytes added, which the 1 MiB request cap does not count."""
     parts = file_parts(request)
     if not parts:
@@ -622,10 +623,10 @@ def attach_files(request, envelope, base, key, store):
     # The daemon set from; nothing in the body names the caller.
     files = Files(store.bus, envelope.get("from"))
     for body, kind in parts:
-        files.add(body["bigfile"], FILE_MAX, FILE_PARTS[kind][1], FILE_PARTS[kind][2])
+        files.add(body["bigfile"], (caps or {}).get(kind, FILE_MAX), FILE_PARTS[kind][1], FILE_PARTS[kind][2])
     files.check(envelope)
     needs = {MODALITY[kind] for _, kind in parts if kind in MODALITY}
-    if needs:
+    if needs and caps is None:
         model_takes(request["model"], needs, envelope, base, key)
     timer, _ = arm_deadline(envelope)
     try:
@@ -766,7 +767,8 @@ def bedrock_answer(envelope, config, keys, roles, store):
             raise ProxyError("set Configuration model or name a Bedrock model id")
         if request.get("stream"):
             raise ProxyError("streaming is not supported")
-        result, sent = bedrock_backend.ask(envelope, keys, config, request)
+        attached = attach_files(request, envelope, None, None, store, bedrock_backend.FILE_CAPS)
+        result, sent = bedrock_backend.ask(envelope, keys, config, request, attached)
         status = "ok"
         if isinstance(result, str):
             return mask(result), 0

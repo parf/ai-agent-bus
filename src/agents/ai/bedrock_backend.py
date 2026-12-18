@@ -28,6 +28,10 @@ NOW = time.gmtime
 # Converse stop reasons in OpenAI's finish_reason words.
 FINISH = {'end_turn': 'stop', 'stop_sequence': 'stop', 'max_tokens': 'length', 'tool_use': 'tool_calls',
           'guardrail_intervened': 'content_filter', 'content_filtered': 'content_filter'}
+# Bedrock's own per-file limits, in its decimal megabytes; audio has none published, so the shared cap holds.
+FILE_CAPS = {'image_url': 3_750_000, 'file': 4_500_000}
+DATA_URL = r'data:([a-z]+/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]*={0,2})'
+IMAGE_FORMATS = {'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/webp': 'webp'}
 # OpenAI chat fields a Bedrock ask translates; any other field is refused by name, never dropped.
 CHAT_FIELDS = {'model', 'messages', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stop'}
 
@@ -181,17 +185,31 @@ def converse_request(request):
     messages = request.get('messages')
     if not isinstance(messages, list) or not messages:
         raise ProxyError('a chat request needs a non-empty messages list')
-    system, turns = [], []
+    system, turns, documents = [], [], 0
     for message in messages:
-        if not isinstance(message, dict) or set(message) - {'role', 'content'} or not isinstance(message.get('content'), str):
-            raise ProxyError('on Bedrock, each message is a role and text content')
+        if not isinstance(message, dict) or set(message) - {'role', 'content'}:
+            raise ProxyError('on Bedrock, each message is a role and its content')
         role = message.get('role')
-        if role in ('system', 'developer'):
-            system.append({'text': message['content']})
-        elif role in ('user', 'assistant'):
-            turns.append({'role': role, 'content': [{'text': message['content']}]})
-        else:
+        if role not in ('system', 'developer', 'user', 'assistant'):
             raise ProxyError('on Bedrock, a message role is system, user or assistant')
+        content = message.get('content')
+        if isinstance(content, str):
+            blocks = [{'text': content}]
+        elif isinstance(content, list) and content:
+            blocks = []
+            for part in content:
+                block, documents = content_block(part, documents)
+                blocks.append(block)
+        else:
+            raise ProxyError('a message content is text or a list of parts')
+        if role in ('system', 'developer'):
+            if any('text' not in block for block in blocks):
+                raise ProxyError('on Bedrock, a system message holds only text')
+            system += blocks
+        else:
+            if role == 'assistant' and any('text' not in block for block in blocks):
+                raise ProxyError('on Bedrock, files go only in a user message')
+            turns.append({'role': role, 'content': blocks})
     body = {'messages': turns}
     if system:
         body['system'] = system
@@ -210,6 +228,38 @@ def converse_request(request):
     if inference:
         body['inferenceConfig'] = inference
     return body
+
+
+def data_url(value, where):
+    """(media type, base64 bytes) of a data URL; Bedrock takes bytes, never a link to fetch."""
+    match = re.fullmatch(DATA_URL, value) if isinstance(value, str) else None
+    if not match:
+        raise ProxyError(f'on Bedrock, {where} carries a base64 data URL or names a bigfile, never a link')
+    return match.group(1), match.group(2)
+
+
+def content_block(part, documents):
+    """(Converse block, documents so far) for one OpenAI content part: text, image_url, file (PDF) or input_audio."""
+    kind = part.get('type') if isinstance(part, dict) else None
+    if kind == 'text' and isinstance(part.get('text'), str) and set(part) == {'type', 'text'}:
+        return {'text': part['text']}, documents
+    body = part.get(kind) if isinstance(part, dict) and isinstance(kind, str) else None
+    if kind == 'image_url' and isinstance(body, dict) and set(body) <= {'url', 'detail'}:
+        media, data = data_url(body.get('url'), 'an image_url part')
+        if media not in IMAGE_FORMATS:
+            raise ProxyError('on Bedrock, an image is PNG, JPEG, GIF or WebP')
+        return {'image': {'format': IMAGE_FORMATS[media], 'source': {'bytes': data}}}, documents
+    if kind == 'file' and isinstance(body, dict) and set(body) <= {'file_data', 'filename'}:
+        media, data = data_url(body.get('file_data'), 'a file part')
+        if media != 'application/pdf':
+            raise ProxyError('on Bedrock, a file part is a PDF')
+        # Bedrock takes letters, digits, single spaces, hyphens, parentheses and brackets in a document name.
+        documents += 1
+        return {'document': {'format': 'pdf', 'name': f'file-{documents}', 'source': {'bytes': data}}}, documents
+    if kind == 'input_audio' and isinstance(body, dict) and set(body) == {'data', 'format'} and body['format'] == 'wav' \
+            and isinstance(body['data'], str):
+        return {'audio': {'format': 'wav', 'source': {'bytes': body['data']}}}, documents
+    raise ProxyError('on Bedrock, a content part is text, image_url, file (PDF) or input_audio (WAV)')
 
 
 def cost(usage, model, config):
@@ -332,12 +382,13 @@ def model(envelope, keys, config, model_id):
     return json.dumps(detail, ensure_ascii=False)
 
 
-def ask(envelope, keys, config, request):
+def ask(envelope, keys, config, request, attached=0):
     """One Converse call for an OpenAI chat request whose model is set: the answer in the chat-completions shape,
     or the provider's refusal as a string."""
     chosen = request.pop('model')
     payload = json.dumps(converse_request(request), ensure_ascii=False).encode()
-    if len(payload) > MAX_BYTES:
+    # The cap is the message's own: the files' bytes came from the caller's bigfiles, past it.
+    if len(payload) - attached > MAX_BYTES:
         raise ProxyError('request exceeds 1048576 bytes')
     status, result = call(envelope, keys, config, 'bedrock-runtime', 'POST',
                           '/model/' + urllib.parse.quote(chosen, safe='') + '/converse', '', payload)

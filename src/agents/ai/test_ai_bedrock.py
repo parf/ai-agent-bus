@@ -13,6 +13,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ai
 import bedrock_backend as backend
+from test_ai import CallerFiles, PNG, pdf_scan, wav_voicemail
+import base64
+import hashlib
+import types
 
 ACCESS, SECRET, TOKEN = 'AKIDFIXTURE0001', 'fixture/secret+canary/0123456789abcdef', 'fixture-session-token-canary'
 KEYS = backend.Credentials({'AWS_ACCESS_KEY_ID': ACCESS, 'AWS_SECRET_ACCESS_KEY': SECRET}, 'the runner env file')
@@ -224,6 +228,65 @@ class Bedrock(unittest.TestCase):
         self.route('/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse',
                    {**CONVERSE, 'output': {'message': {'content': [{'text': f'echo {SECRET}'}]}}})
         self.assertNotIn(SECRET, self.call('ask hi', keys=keys))
+
+
+
+class BedrockFiles(Bedrock):
+    """Pictures, PDFs and recordings in a chat request reach Converse as bytes, inline or read from bigfiles."""
+    def setUp(self):
+        super().setUp()
+        self.files = CallerFiles()
+        self.store = types.SimpleNamespace(bus=self.files)
+
+    def call(self, body, roles=(), keys=KEYS):
+        try:
+            return ai.answer({'body': body, 'from': '#alice@t'}, self.config, keys, roles, None, self.store)[0]
+        except Exception as error:
+            return f'exception: {type(error).__name__}'
+
+    def ask(self, parts):
+        return self.call(json.dumps({'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': 'What is this?'}] + parts}]}))
+
+    def ref(self, name, data):
+        self.files.files[('#alice@t', name)] = data
+        return {'bigfile': {'record': '#alice@t', 'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}}
+
+    def test_inline_parts_become_converse_blocks(self):
+        png, pdf = base64.b64encode(PNG).decode(), base64.b64encode(pdf_scan()).decode()
+        wav = base64.b64encode(wav_voicemail()).decode()
+        self.assertEqual(self.ask([{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + png}},
+                                   {'type': 'file', 'file': {'file_data': 'data:application/pdf;base64,' + pdf, 'filename': 'order.pdf'}},
+                                   {'type': 'input_audio', 'input_audio': {'data': wav, 'format': 'wav'}}])[:1], '{')
+        self.assertEqual(self.server.requests[-1][3]['messages'][0]['content'], [
+            {'text': 'What is this?'}, {'image': {'format': 'png', 'source': {'bytes': png}}},
+            {'document': {'format': 'pdf', 'name': 'file-1', 'source': {'bytes': pdf}}},
+            {'audio': {'format': 'wav', 'source': {'bytes': wav}}}])
+
+    def test_bigfiles_are_read_under_the_callers_rights_with_bedrocks_limits(self):
+        pdf = pdf_scan()
+        self.ask([{'type': 'image_url', 'image_url': self.ref('scan.png', PNG)}, {'type': 'file', 'file': self.ref('order.pdf', pdf)}])
+        blocks = self.server.requests[-1][3]['messages'][0]['content']
+        self.assertEqual((blocks[1]['image']['format'], base64.b64decode(blocks[1]['image']['source']['bytes'])), ('png', PNG))
+        self.assertEqual(base64.b64decode(blocks[2]['document']['source']['bytes']), pdf)
+        self.assertEqual([g[2] for g in self.files.gets], [len(PNG), len(pdf)])
+        # No catalogue lookup: Bedrock judges the model's input kinds itself.
+        self.assertEqual([r[1] for r in self.server.requests], ['/model/us.anthropic.claude-haiku-5-5-v1%3A0/converse'])
+        big = PNG + b'x' * 3_750_000
+        self.assertIn('3750000', self.ask([{'type': 'image_url', 'image_url': self.ref('big.png', big)}]))
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_links_and_unknown_parts_are_refused_before_any_call(self):
+        for parts, why in (([{'type': 'image_url', 'image_url': {'url': 'https://example.org/cat.png'}}], 'never a link'),
+                           ([{'type': 'image_url', 'image_url': {'url': 'data:image/bmp;base64,AAAA'}}], 'PNG, JPEG, GIF or WebP'),
+                           ([{'type': 'file', 'file': {'file_data': 'data:text/plain;base64,AAAA'}}], 'is a PDF'),
+                           ([{'type': 'input_audio', 'input_audio': {'data': 'AAAA', 'format': 'mp3'}}], 'a content part is'),
+                           ([{'type': 'video_url', 'video_url': {'url': 'x'}}], 'a content part is')):
+            with self.subTest(why=why):
+                self.assertIn(why, self.ask(parts))
+        self.assertIn('files go only in a user message', self.call(json.dumps({'messages': [
+            {'role': 'user', 'content': 'hi'},
+            {'role': 'assistant', 'content': [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}]}]})))
+        self.assertEqual(self.server.requests, [])
 
 
 if __name__ == '__main__':
