@@ -188,6 +188,16 @@ test("a reset drops the startup prompt and keeps every option with its values", 
  expect(refusal).not.toContain("secret"); // the argument itself is never echoed
 });
 
+test("OpenCode 2.6.3 short prompts never reach the next session", () => {
+ const keep = ["--server", "http://x", "--session", "s", "--auto"];
+ for (const prompt of ["-p", "-cp"]) {
+  expect(withoutPrompt("opencode", [...keep, prompt, "hello"])).toEqual(keep);
+  expect(withoutPrompt("opencode", [prompt + "=hello", ...keep])).toEqual(keep);
+  expect(withoutPrompt("opencode", [prompt, "--print-logs", ...keep])).toEqual(keep);
+ }
+ expect(withoutPrompt("opencode", ["--session", "-p", "--auto"])).toEqual(["--session", "-p", "--auto"]);
+});
+
 // A fake App Server: thread/read answers what state() says; every request is recorded.
 function fakeCodex(state: (seen: string[]) => unknown) {
  const seen: string[] = [];
