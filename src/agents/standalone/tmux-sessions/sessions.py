@@ -40,14 +40,15 @@ def environment(value):
             raise ValueError('invalid value for environment key ' + key)
     return values
 
-def configuration(raw):
+def configuration(raw, name=None):
+    # name: the runner's AGENT_BUS_TO for its kept process, which is told no AGENT_BUS_NAME.
     try:
         config = json.loads(raw) if raw else {}
     except (ValueError, TypeError) as error:
         raise ValueError('Configuration is not JSON') from error
     if not isinstance(config, dict) or set(config) - {'session', 'windows', 'state_home'}:
         raise ValueError('Configuration allows only session, windows and state_home')
-    identity = os.environ.get('AGENT_BUS_NAME', '#tmux-sessions').split('@', 1)[0]
+    identity = (name or os.environ.get('AGENT_BUS_NAME', '#tmux-sessions')).split('@', 1)[0]
     state = config.get('state_home')
     if 'state_home' in config and (not isinstance(state, str) or '\0' in state or len(state.encode()) > 4096
           or not Path(state).is_absolute() or not Path(state).is_dir()):
@@ -61,8 +62,8 @@ def configuration(raw):
     result, names = [], set()
     for index, row in enumerate(rows):
         where = f'windows[{index}]'
-        if not isinstance(row, dict) or set(row) - {'name', 'cwd', 'command', 'env'}:
-            raise ValueError(f'{where}: allowed keys are name, cwd, command, env')
+        if not isinstance(row, dict) or set(row) - {'name', 'cwd', 'command', 'env', 'autostart'}:
+            raise ValueError(f'{where}: allowed keys are name, cwd, command, env, autostart')
         name, cwd, argv = row.get('name'), row.get('cwd'), row.get('command')
         if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', name):
             raise ValueError(f'{where}.name: expected 1..32 letters, digits, - or _')
@@ -70,6 +71,8 @@ def configuration(raw):
             raise ValueError(f'{where}.cwd: expected an existing absolute directory')
         if not isinstance(argv, str) or not argv.strip() or len(argv.encode()) > 4096 or any(c in argv for c in '\0\r\n'):
             raise ValueError(f'{where}.command: expected a non-empty string, at most 4096 bytes, without NUL or newline')
+        if not isinstance(row.get('autostart', False), bool):
+            raise ValueError(f'{where}.autostart: expected true or false')
         try:
             env = environment(row.get('env', {}))
         except ValueError as error:
@@ -77,7 +80,7 @@ def configuration(raw):
         if name in names:
             raise ValueError(f'{where}.name: duplicate window name {name}')
         names.add(name)
-        result.append({'name': name, 'cwd': cwd, 'command': argv, 'env': env,
+        result.append({'name': name, 'cwd': cwd, 'command': argv, 'env': env, 'autostart': row.get('autostart', False),
                        **({'state_home': state} if state else {})})
     return {'session': session, 'windows': result}
 
@@ -334,15 +337,21 @@ def restart(config, names=()):
     return stopped + '\n' + start(config, names)
 
 
-def list_windows(config):
+def up(windows, name):
+    return any(p['alive'] for w in windows if w['name'] == name for p in w['panes'])
+
+
+def list_windows(config, failures=None):
     windows = session_windows(config) or []
+    failed = {name: why for name, why in (failures or {}).items() if not up(windows, name)}
     lines, managed = [], {r['name'] for r in config['windows']}
     def describe(name, window, cwd, unmanaged=False):
         pane = window['panes'][0] if window and window['panes'] else None
         return (json.dumps(name) + (': unmanaged; ' if unmanaged else ': ') +
                 ('present' if window else 'missing') +
                 f"; pane alive={'yes' if pane and pane['alive'] else 'no'}; pid={pane['pid'] if pane and pane['pid'] else '-'}" +
-                f"; uptime={str(pane['uptime'])+'s' if pane and pane['uptime'] is not None else '-'}; cwd=" + json.dumps(cwd))
+                f"; uptime={str(pane['uptime'])+'s' if pane and pane['uptime'] is not None else '-'}; cwd=" + json.dumps(cwd) +
+                ('; autostart failed: ' + failed[name] if name in failed and not unmanaged else ''))
     for row in config['windows']:
         matches = [w for w in windows if w['name'] == row['name']]
         if not matches:
@@ -355,28 +364,30 @@ def list_windows(config):
     return '\n'.join(lines) or 'no windows configured'
 
 
-def status(config):
+def status(config, failures=None):
     windows = session_windows(config)
+    failed = [name for name in (failures or {}) if not up(windows or [], name)]
+    note = '; autostart failed ' + ', '.join(failed) if failed else ''
     if windows is None:
-        return 'failed: session ' + config['session'] + ' absent'
-    missing, unready, up = [], [], 0
+        return 'failed: session ' + config['session'] + ' absent' + note
+    missing, unready, alive = [], [], 0
     for row in config['windows']:
-        matches = [w for w in windows if w['name'] == row['name']]
-        if not matches:
+        if not any(w['name'] == row['name'] for w in windows):
             missing.append(row['name'])
-        elif any(p['alive'] for w in matches for p in w['panes']):
-            up += 1
+        elif up(windows, row['name']):
+            alive += 1
         else:
             unready.append(row['name'])
     total = len(config['windows'])
-    word = 'ok' if up and up == total else 'degraded' if up else 'failed'
-    return f'{word}: {up}/{total} windows up' + ('; missing ' + ', '.join(missing) if missing else '') + ('; not running ' + ', '.join(unready) if unready else '')
+    word = 'ok' if alive and alive == total else 'degraded' if alive else 'failed'
+    return (f'{word}: {alive}/{total} windows up' + ('; missing ' + ', '.join(missing) if missing else '') +
+            ('; not running ' + ', '.join(unready) if unready else '') + note)
 
 
 METHODS = {'start': start, 'stop': stop, 'restart': restart, 'list': list_windows}
 
 
-def request(body, config):
+def request(body, config, failures=None):
     if body.startswith('{'):
         value = json.loads(body)
         if not isinstance(value, dict) or set(value) - {'method', 'windows'}:
@@ -390,9 +401,107 @@ def request(body, config):
     if not isinstance(method, str) or method not in METHODS or method == 'list' and names:
         raise ValueError('expected start, stop, restart [<window>...] or list')
     selected(config, names)
-    return list_windows(config) if method == 'list' else METHODS[method](config, names)
+    return list_windows(config, failures) if method == 'list' else METHODS[method](config, names)
+
+
+def clip(error):
+    return str(error)[:300].replace('\n', ' ')
+
+
+def log(text):
+    # Diagnostics go to stderr, the runner journal; stdout carries answer lines only.
+    print('tmux-sessions: ' + text, file=sys.stderr, flush=True)
+
+
+def autostart(config):
+    """Start the missing windows that opted in, once; return failures by name."""
+    names = [row['name'] for row in config['windows'] if row['autostart']]
+    if not names:
+        return {}  # start() with no names means every window: never reach it.
+    try:
+        answer = start(config, names)
+    except Exception as error:  # A kept process that crashed here would only autostart again.
+        answer = '\n'.join(name + ': failed: ' + clip(error) for name in names)
+    failures = {}
+    for line in answer.splitlines():
+        name, _, result = line.partition(': ')
+        if result.startswith('failed: '):
+            failures[name] = result.removeprefix('failed: ')
+            # The reason may quote the command's output: it stays in list, not the journal.
+            log('autostart of ' + name + ' failed; list shows why')
+    return failures
+
+
+def kept():
+    # The runner's kept jsonl process: no argv, no per-message envelope, its own name.
+    # A per-message run always has AGENT_BUS_MESSAGE_ID (and its body as argv).
+    return (len(sys.argv) == 1 and bool(os.environ.get('AGENT_BUS_TO'))
+            and 'AGENT_BUS_MESSAGE_ID' not in os.environ and 'AGENT_BUS_ASK' not in os.environ)
+
+
+def is_help(body):
+    try:
+        return body == 'help' or body.startswith('{') and json.loads(body) == {'method': 'help'}
+    except ValueError:
+        return False
+
+
+def answer(body, config, broken, failures):
+    body = body.strip()
+    if is_help(body):
+        return dispatch(PACKAGE, 'help')
+    if not body:
+        # The runner forwards the status ask as an empty body: it strips the ask from jsonl frames.
+        if broken:
+            return 'failed: ' + broken
+        try:
+            return status(config, failures)
+        except Exception as error:
+            return 'failed: ' + clip(error)
+    if broken:
+        return 'error: ' + broken
+    try:
+        result = request(body, config, failures)
+    except Exception as error:
+        return 'error: ' + clip(error)
+    for line in result.splitlines():
+        name, _, outcome = line.partition(': ')
+        if outcome in ('started', 'already running'):
+            failures.pop(name, None)
+    return result
+
+
+def serve(stdin, stdout):
+    """Serve as the runner's kept jsonl process: autostart once, then answer frames."""
+    # Settings changes reach a kept process as SIGHUP; its Configuration changes only with a restart.
+    signal.signal(signal.SIGHUP, lambda *_: None)
+    config, broken, failures = None, None, {}
+    try:
+        config = configuration(os.environ.get('AGENT_BUS_CONFIG'), os.environ['AGENT_BUS_TO'])
+    except Exception as error:
+        broken = clip(error)
+        log('Configuration is invalid; no window started; status shows why')
+    if config is not None:
+        failures = autostart(config)
+    while line := stdin.readline():
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            frame = None
+        message_id = frame.get('message_id') if isinstance(frame, dict) else None
+        if not isinstance(message_id, str) or not message_id:
+            log('a frame without a message_id was dropped')
+            continue
+        body = frame.get('body', '')
+        text = answer(body, config, broken, failures) if isinstance(body, str) else 'error: body must be text'
+        stdout.write(json.dumps({'message_id': message_id, 'body': text}) + '\n')
+        stdout.flush()
+
 
 def main():
+    if kept():
+        serve(sys.stdin, sys.stdout)
+        return
     ask = os.environ.get('AGENT_BUS_ASK')
     try:
         result = dispatch(PACKAGE, ask, handlers={'status': lambda: status(configuration(os.environ.get('AGENT_BUS_CONFIG')))})

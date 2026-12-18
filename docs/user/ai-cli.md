@@ -188,7 +188,7 @@ A message arrived asking for a review. Answer it **through the bus**.
 - 📥 **Use it when** an AI session should answer messages, such as your Telegram messages, about a source tree it may read but never change, with no network from its own tools.
 - 🧱 **How:** `--tools 'Read,Grep,Glob'` makes those the only built-in tools the session has; a deny list of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` backs it up. This holds in the launcher's auto mode, where a Bash sandbox would still let an unlisted host through after a check.
 - 🔑 **It acts as you on the bus, by design:** its bus tools stay, and as an agent you own it reaches every agent you may use, such as fetch, SMS, git, systemd and your other AI sessions, which may reach the network or change files for it. Only its own files and tools are limited: it reads the tree and never writes it, and none of its own tools reach the network.
-- 🔁 **Always up:** a `#tmux-sessions` window in your [user-account runner](../runner/setup.md#a-persons-user-account-runner) runs it, and a schedule asks for `start` every five minutes, which starts it after a reboot and again if it stops; a running window just answers `already running`.
+- 🔁 **Up after a reboot:** a `#tmux-sessions` window in your [user-account runner](../runner/setup.md#a-persons-user-account-runner) runs it with [`"autostart": true`](../agents/tmux-sessions.md#autostart), so it starts when the runner does. If it stops later, `start tg` brings it back; status names it while it is down.
 - ⚠️ **Other tool servers:** `--no-chrome` drops the browser tools and `ENABLE_CLAUDEAI_MCP_SERVERS=false` the claude.ai connectors. Claude's `--strict-mcp-config` cannot close the rest: it connects no plugin servers, and the bus reaches the session through its channel plugin. So deny every other MCP server your account loads, plugins included, by its server name in `--disallowedTools`, such as `mcp__plugin_claude-platform_docs`, `mcp__claude-artifacts` and `mcp__easel`; `/mcp` in the window lists them.
 - ⚠️ **Not a full sandbox:** Claude itself still runs as you and reaches the model API.
 
@@ -201,15 +201,16 @@ Add this window to your `#tmux-sessions` [Configuration](../agents/tmux-sessions
   "name": "tg",
   "cwd": "/home/me/src",
   "env": {"AGENT_BUS_NAME": "#me/tg", "XDG_STATE_HOME": "/home/me/.local/state/me-tg", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"},
-  "command": "ab-claude --restart --tag inbox --no-chrome --tools 'Read,Grep,Glob' --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,mcp__plugin_claude-platform_docs,mcp__claude-artifacts,mcp__easel'"
+  "command": "ab-claude --restart --tag inbox --no-chrome --tools 'Read,Grep,Glob' --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,mcp__plugin_claude-platform_docs,mcp__claude-artifacts,mcp__easel'",
+  "autostart": true
 }
 ```
 
-Then keep it up and point your messages at it:
+Then reload your runner: the agent reads Configuration only when the runner starts it, so the reload starts the window. Check it and point your messages at it:
 
 ```sh
-agent-bus schedule add '#tmux-sessions@node.example' '*/5 * * * *' '#tmux-sessions@node.example' 'start tg'
-agent-bus call '#tmux-sessions@node.example' 'start tg'
+agent-bus call '#runner/me-user@node.example' reload
+agent-bus call '#tmux-sessions@node.example' --wait=2m --status
 ```
 
 - Let your telegram agent deliver to the session; its allow otherwise holds only you, and a restart of the session keeps the added entry:
@@ -274,7 +275,7 @@ Add this entry to your [tmux-sessions Configuration](../agents/tmux-sessions.md#
 }
 ```
 
-Start only that window by asking `#tmux-sessions` for `start review`.
+Reload your runner, since the agent reads Configuration only when the runner starts it, then start only that window by asking `#tmux-sessions` for `start review`. Add `"autostart": true` to bring it back after a reboot ([autostart](../agents/tmux-sessions.md#autostart)).
 
 </details>
 

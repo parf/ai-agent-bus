@@ -5,13 +5,15 @@
       "name": "claude",
       "cwd": "/home/me/work",
       "env": {"AGENT_BUS_NAME": "#claude/work"},
-      "command": "ab-claude --restart --tag work"
+      "command": "ab-claude --restart --tag work",
+      "autostart": true
     },
     {
       "name": "codex",
       "cwd": "/home/me/work/api",
       "env": {"AGENT_BUS_NAME": "#codex/work-api"},
-      "command": "ab-codex --restart --tag work"
+      "command": "ab-codex --restart --tag work",
+      "autostart": true
     },
     {
       "name": "shell",

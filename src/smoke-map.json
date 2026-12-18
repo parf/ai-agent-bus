@@ -1033,7 +1033,9 @@
           "unittest",
           "-v",
           "test_sessions.Sessions.test_one_session_idempotent_missing_windows_and_scope",
-          "test_sessions.Sessions.test_stop_last_window_ends_session_and_socket_cleanup"
+          "test_sessions.Sessions.test_stop_last_window_ends_session_and_socket_cleanup",
+          "test_sessions.Sessions.test_kept_process_autostarts_only_missing_opted_in_windows_once_before_requests",
+          "test_sessions.Sessions.test_kept_process_with_no_opt_in_starts_nothing"
         ],
         "cwd": "agents/standalone/tmux-sessions"
       }
