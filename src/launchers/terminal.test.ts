@@ -18,6 +18,10 @@ test("titles lead with the runtime and account glyph, then the label, with no ru
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude2" })).toBe(2);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude4/" })).toBe(4);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude5" })).toBe(5);
+  expect(accountOf({ CODEX_HOME: "/home/me/.codex2/" }, "codex")).toBe(2);
+  expect(accountOf({ CODEX_HOME: "/home/me/.codex" }, "codex")).toBe(1);
+  expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude2" }, "codex")).toBe(1);
+  expect(glyph("codex", 2)).not.toBe(glyph("codex", 1));
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/.claude6" })).toBe(1);
   expect(accountOf({ CLAUDE_CONFIG_DIR: "/home/me/cfg2" })).toBe(1);
   expect(accountOf({})).toBe(1);

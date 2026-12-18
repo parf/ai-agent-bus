@@ -8,7 +8,7 @@ import type { TabState } from "./state-events.ts";
 type Runtime = "claude" | "codex" | "opencode" | "agy";
 // The glyph leads the title, so a narrow tab still shows which runtime and
 // account it is; Claude has one per account (-2 to -5) and agy has one for -1/-2.
-const glyphs = { claude: ["✴️", "🔶", "🌟", "🔷", "💠"], codex: ["❇️"], opencode: ["👾"], agy: ["🪐", "🚀"] };
+const glyphs = { claude: ["✴️", "🔶", "🌟", "🔷", "💠"], codex: ["❇️", "✳️"], opencode: ["👾"], agy: ["🪐", "🚀"] };
 const palettes = {
   claude: ["#0d47a1", "#00acc1", "#4fc3f7"],
   codex: ["#2e7d32", "#00a86b", "#66bb6a"],
@@ -47,6 +47,7 @@ export function accountOf(env: NodeJS.ProcessEnv, runtime: Runtime = "claude"): 
     const m = /^\.agy([12])$/.exec(basename((env.AGY_HOME || "").replace(/\/+$/, "")));
     return m ? Number(m[1]) : 1;
   }
+  if (runtime === "codex") return /^\.codex2$/.test(basename((env.CODEX_HOME || "").replace(/\/+$/, ""))) ? 2 : 1;
   const m = /^\.claude([2-5])$/.exec(basename((env.CLAUDE_CONFIG_DIR || "").replace(/\/+$/, "")));
   return m ? Number(m[1]) : 1;
 }

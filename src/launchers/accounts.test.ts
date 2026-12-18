@@ -35,12 +35,12 @@ if (args[0] === "plugin") {
   else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
   process.exit(0);
 }
-appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE_CONFIG_DIR, args, cfc: process.env.CLAUDE_CODE_ENABLE_CFC,
+appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE_CONFIG_DIR, codexHome: process.env.CODEX_HOME, args, cfc: process.env.CLAUDE_CODE_ENABLE_CFC,
   quiet: ["CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "DISABLE_COST_WARNINGS", "CLAUDE_CODE_AUTO_CONNECT_IDE", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "CLAUDE_CODE_ENABLE_CFC"].filter(k => process.env[k] !== undefined) }) + "\\n");
 `, { mode: 0o700 });
   writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const env: Record<string, string> = { ...process.env as Record<string, string>, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "",
-    AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", CLAUDE_BIN: fake, CODEX_BIN: fake, AGY_BIN: fake, CLAUDE_CONFIG_DIR: configDir ? home : "", HOME: dir, XDG_STATE_HOME: join(dir, "state"),
+    AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", CLAUDE_BIN: fake, CODEX_BIN: fake, AGY_BIN: fake, CLAUDE_CONFIG_DIR: configDir ? home : "", CODEX_HOME: "", HOME: dir, XDG_STATE_HOME: join(dir, "state"),
     TEST_CALLS: calls, PATH: `${bin}:${process.env.PATH}` };
   // The quiet defaults are the launcher's to add: none comes from the shell running the tests.
   for (const k of ["CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "DISABLE_COST_WARNINGS", "CLAUDE_CODE_AUTO_CONNECT_IDE", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "CLAUDE_CODE_ENABLE_CFC"]) delete env[k];
@@ -50,7 +50,7 @@ appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE
     const code = await proc.exited;
     clearTimeout(timer);
     const stderr = await new Response(proc.stderr).text();
-    const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; args: string[]; cfc?: string; quiet: string[] }) : [];
+    const runs = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l) as { home: string; codexHome?: string; args: string[]; cfc?: string; quiet: string[] }) : [];
     // Which configs trust the launch folder.
     const folder = realpathSync(cwd);
     const trusted = [...configs, join(dir, ".claude.json")].filter(c => JSON.parse(readFileSync(c, "utf8")).projects?.[folder]?.hasTrustDialogAccepted === true)
@@ -58,7 +58,7 @@ appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE
     // Which account folders got the auto-mode notice skipped.
     const skipped = ["", "2", "3", "4", "5"].map(n => join(home + n, "settings.json"))
       .filter(f => existsSync(f) && JSON.parse(readFileSync(f, "utf8")).skipAutoPermissionPrompt === true).map(f => f.slice(dir.length + 1));
-    return { code, stderr, runs, home, trusted, skipped };
+    return { code, stderr, runs, home, trusted, skipped, dir };
   } finally {
     if (readOnly) chmodSync(locked, 0o700);
     rmSync(dir, { recursive: true, force: true });
@@ -75,6 +75,18 @@ for (const n of ["2", "5"]) {
     expect(r.runs[0]!.args).not.toContain(`-${n}`);
   });
 }
+
+test("ab-codex -2 runs Codex under ~/.codex2, without the flag; no flag keeps the default home", async () => {
+  const r = await launch("codex", "-2");
+  expect(r.stderr).not.toContain("Error");
+  expect(r.code).toBe(0);
+  expect(r.runs).toHaveLength(1);
+  expect(r.runs[0]!.codexHome).toBe(join(r.dir, ".codex2"));
+  expect(r.runs[0]!.args).not.toContain("-2");
+  const plain = await launch("codex");
+  expect(plain.code).toBe(0);
+  expect(plain.runs[0]!.codexHome || "").toBe("");
+});
 
 test("ab-codex and ab-agy refuse -5, a Claude account", async () => {
   for (const runtime of ["codex", "agy"]) {

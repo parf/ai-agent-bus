@@ -248,7 +248,9 @@ Discovers your local socket; AGENT_BUS_ADDR overrides discovery. AGENT_BUS_TOKEN
 AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continuation are enforced.${runtime === "claude" ? `
 -2, -3, -4 and -5 select a separate account: the configuration home becomes ~/.claude2 to ~/.claude5,
 or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.
-Starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.` : runtime === "agy" ? `
+Starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.` : runtime === "codex" ? `
+-2 selects a second Codex account: CODEX_HOME becomes ~/.codex2, or the set CODEX_HOME with 2 appended,
+with its own login, sessions and threads.` : runtime === "agy" ? `
 -1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
 with its own config, sessions and servers; both share one agy login, which agy keeps in the OS keyring.
 --3p selects the latest available third-party Claude Sonnet model from \`agy models\`.` : ""}
@@ -292,6 +294,14 @@ ${COPYRIGHT}`);
       for (let i = args.indexOf("--3p"); i >= 0; i = args.indexOf("--3p")) args.splice(i, 1);
     }
   } else {
+    if (runtime === "codex" && args.includes("-2")) {
+      // Suffix whichever home is in force, as ab-claude does: Codex keeps its login and threads under CODEX_HOME.
+      const home = (process.env.CODEX_HOME || join(homedir(), ".codex")).replace(/\/+$/, "") + "2";
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      process.env.CODEX_HOME = home;
+      for (let i = args.indexOf("-2"); i >= 0; i = args.indexOf("-2")) args.splice(i, 1);
+      note(`account 2: ${home}`);
+    }
     const chosen = [...new Set(args.filter(a => claudeAccounts.includes(a)))];
     const configured = process.env.CLAUDE_CONFIG_DIR;
     if (chosen.length) {
@@ -304,7 +314,7 @@ ${COPYRIGHT}`);
       for (let i = args.indexOf(chosen[0]!); i >= 0; i = args.indexOf(chosen[0]!)) args.splice(i, 1);
       note(`account ${chosen[0]!.slice(1)}: ${home}`);
     }
-    account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
+    account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" || runtime === "codex" ? accountOf(process.env, runtime) : 1;
     if (runtime === "claude") claudeOrigin = claudeHomes(configured, chosen.length ? account : undefined);
   }
   // An Ask AI start runs the runtime the runner named, never one found on PATH.
