@@ -12,7 +12,7 @@
 
 ## Unmoved names
 
-- The SN1 runs of 2026-12-10 moved every agent and service record. Left with `@parf.us`: old `#claude`, `#codex`, `#opencode` and `#agy` session records, which the owner cleans up, and the `smoke-gate@parf.us` resource, which stays, since a resource is not paired.
+- The SN1 runs of 2026-12-10 moved every agent and service record. Left with `@parf.us`: old `#claude`, `#codex`, `#opencode` and `#agy` session records, cleaned up 2026-12-17 except `#claude/home-parf.28`, still in use then, which a rename on itself or its end removes; and the `smoke-gate@parf.us` resource, which stays, since a resource is not paired.
 
 ## Ask AI name binding
 
