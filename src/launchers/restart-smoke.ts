@@ -1,16 +1,126 @@
-import { readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Bus } from "../mcp/bus.ts";
 import { rowsIn } from "./smoke-rows.ts";
 
 export async function restartChecks(launcher: string, cwd: string, env: NodeJS.ProcessEnv, check: (name: string, ok: boolean) => void) {
+ // ab_reset with an account (docs/06-launchers.md#reset-to-another-account): started on -4 under an original home,
+ // the session moves to account 2's existing home and stays there; a missing home, a bad number and a launcher
+ // that never said it can switch are refused before anything stops.
+ const accountChecks = async () => {
+  const origin=join(dirname(env.XDG_STATE_HOME!),"account-homes",".claude"), slug=cwd.replace(/[^a-zA-Z0-9]/g,"-");
+  for(const n of ["4","2"]) mkdirSync(origin+n,{recursive:true});
+  const descr="fixture worker — implementation, account claude-4";
+  const scripts={CLAUDE_CONFIG_DIR:origin,REALTY_ACCOUNT:"claude-4",RG_ACCOUNT:"claude-4"};
+  const owner=new Bus(env);
+  const moved=launch("account",["-4","--restart=1","--descr",descr],{...scripts,TEST_RESET:"1",TEST_RESET_ACCOUNT:"2",TEST_RESET_CRASH:"1",TEST_EXIT:"0"},false);
+  try {
+   const done=await until(()=>moved.proc.exitCode!==null,25000);
+   const all=rows(moved.file), envs=all.filter(e=>e.kind==="account-env").map(e=>e.data), identities=all.filter(e=>e.kind==="identity");
+   const tuis=all.filter(e=>e.kind==="argv" && e.data[0]!=="plugin").map(e=>e.data);
+   const answer=all.find(e=>e.kind==="reset-answer")?.data;
+   const id=tuis[1]?.[tuis[1].indexOf("--session-id")+1];
+   check("claude ab_reset with an account answers which account the new conversation runs on",!!answer && !answer.isError && String(answer.content?.[0]?.text).includes("on Claude account 2"));
+   check("claude ab_reset moves the session to the account's existing home, without appending twice, and keeps the name",done && await moved.proc.exited===0
+    && envs.length===3 && envs[0]?.home===origin+"4" && envs[1]?.home===origin+"2" && identities.length===3 && new Set(identities.map(e=>e.data.name)).size===1);
+   check("claude the new conversation's transcript is in the new account's home only",!!id && /^[0-9a-f-]{36}$/.test(id) && envs[1]?.sessionId===id && envs[0]?.sessionId!==id
+    && existsSync(join(origin+"2","projects",slug,id+".jsonl")) && !existsSync(join(origin+"4","projects",slug,id+".jsonl")));
+   const plugin=all.filter(e=>e.kind==="argv" && e.data[0]==="plugin").map(e=>all.find(c=>c.kind==="config-dir" && c.pid===e.pid)?.data);
+   check("claude ab_reset installs the channel plugin in the new home before the new conversation starts",plugin.includes(origin+"2") && existsSync(join(origin+"2","plugins","installed_plugins.json")));
+   check("claude ab_reset moves REALTY_ACCOUNT and RG_ACCOUNT with the account and tells the shell it can switch",envs.length===3
+    && envs[0]?.realty==="claude-4" && envs[0]?.rg==="claude-4" && envs.slice(1).every(e=>e.realty==="claude-2" && e.rg==="claude-2") && envs.every(e=>e.capable==="1"));
+   const record=(await owner.ls()).find(r=>r.name===identities[0]?.data.name);
+   check("claude ab_reset moves only the description's account suffix, in the record and the session",identities[0]?.data.label===descr
+    && identities.slice(1).every(e=>e.data.label==="fixture worker — implementation, account claude-2") && record?.descr==="fixture worker — implementation, account claude-2");
+   check("claude a crash after an account reset restarts on the new account and conversation",tuis.length===3 && envs[2]?.home===origin+"2" && tuis[2]?.[tuis[2].indexOf("--resume")+1]===id);
+   check("claude the terminal names both accounts of the reset",moved.output().includes(`account 4 → 2: ${origin}2`));
+   if(!done || envs.length!==3) console.log(moved.output());
+  } finally {await stop(moved);}
+  // A record description that is not the scripts' form is kept as written.
+  const plain=launch("account-plain",["-4","--descr","my own purpose"],{...scripts,TEST_RESET:"1",TEST_RESET_ACCOUNT:"2",TEST_EXIT:"0"},false);
+  try {
+   const done=await until(()=>plain.proc.exitCode!==null,20000);
+   const identities=rows(plain.file).filter(e=>e.kind==="identity");
+   const record=(await owner.ls()).find(r=>r.name===identities[0]?.data.name);
+   check("claude ab_reset keeps an arbitrary description byte for byte",done && identities.length===2 && identities.every(e=>e.data.label==="my own purpose") && record?.descr==="my own purpose");
+  } finally {await stop(plain);}
+  const refused=launch("account-refused",["-4"],{...scripts,TEST_RESET:"1",TEST_RESET_REFUSED:"7,3,1",TEST_RESET_ONLY_REFUSED:"1",TEST_EXIT:"0"},false);
+  try {
+   const done=await until(()=>refused.proc.exitCode!==null,15000);
+   const all=rows(refused.file), answers=all.filter(e=>e.kind==="reset-refused").map(e=>({error:!!e.data.isError,text:String(e.data.content?.[0]?.text)}));
+   check("claude ab_reset refuses an account outside 1 to 5 in the face",answers[0]?.error===true && answers[0]?.text.startsWith("account must be an integer from 1 to 5"));
+   // Account 1 is the original home itself; here it does not exist either.
+   check("claude ab_reset refuses an account whose home does not exist, and makes none",answers.length===3 && answers.slice(1).every(a=>a.error && a.text.includes("has no home") && a.text.includes("nothing was reset"))
+    && answers[1]?.text.includes(origin+"3") && answers[2]?.text.includes(`at ${origin};`) && !existsSync(origin+"3") && !existsSync(origin));
+   check("claude a refused account reset stops nothing",done && await refused.proc.exited===0 && all.filter(e=>e.kind==="identity").length===1);
+  } finally {await stop(refused);}
+  // A step that fails after the switch began (here the plugin install in the new home) puts back the home, the
+  // scripts' variables and the description, in the record too, and resumes the previous conversation.
+  const failOrigin=join(dirname(env.XDG_STATE_HOME!),"account-fail",".claude");
+  for(const n of ["4","2"]) mkdirSync(failOrigin+n,{recursive:true});
+  const failed=launch("account-fail",["-4","--descr",descr],{...scripts,CLAUDE_CONFIG_DIR:failOrigin,TEST_PLUGIN_FAIL_HOME:failOrigin+"2",TEST_RESET:"1",TEST_RESET_ACCOUNT:"2",TEST_EXIT:"0"},false);
+  try {
+   const done=await until(()=>failed.proc.exitCode!==null,25000);
+   const all=rows(failed.file), envs=all.filter(e=>e.kind==="account-env").map(e=>e.data), identities=all.filter(e=>e.kind==="identity");
+   const tuis=all.filter(e=>e.kind==="argv" && e.data[0]!=="plugin").map(e=>e.data);
+   const record=(await owner.ls()).find(r=>r.name===identities[0]?.data.name);
+   check("claude a failed account switch says so and resumes the previous conversation on the previous account",done && await failed.proc.exited===0
+    && failed.output().includes("FAILED") && failed.output().includes("fixture refuses the plugin here") && failed.output().includes("on account 4, not a new one")
+    && tuis.length===2 && envs.length===2 && tuis[1]?.[tuis[1].indexOf("--resume")+1]===envs[0]?.sessionId && envs[1]?.sessionId===envs[0]?.sessionId);
+   check("claude a failed account switch puts back the home, the scripts' variables and the description",envs.length===2 && envs[1]?.home===failOrigin+"4"
+    && envs[1]?.realty==="claude-4" && envs[1]?.rg==="claude-4" && identities[1]?.data.label===descr && record?.descr===descr && !existsSync(join(failOrigin+"2","projects")));
+   if(!done || envs.length!==2) console.log(failed.output());
+  } finally {await stop(failed);}
+  // The target home removed after the reset was accepted: checked again at the switch, nothing changes.
+  const goneOrigin=join(dirname(env.XDG_STATE_HOME!),"account-gone",".claude");
+  for(const n of ["4","2"]) mkdirSync(goneOrigin+n,{recursive:true});
+  const gone=launch("account-gone",["-4","--descr",descr],{...scripts,CLAUDE_CONFIG_DIR:goneOrigin,TEST_RESET_REMOVE:goneOrigin+"2",TEST_RESET:"1",TEST_RESET_ACCOUNT:"2",TEST_EXIT:"0"},false);
+  try {
+   const done=await until(()=>gone.proc.exitCode!==null,25000);
+   const all=rows(gone.file), envs=all.filter(e=>e.kind==="account-env").map(e=>e.data), identities=all.filter(e=>e.kind==="identity");
+   const record=(await owner.ls()).find(r=>r.name===identities[0]?.data.name);
+   check("claude an account home removed after the reset was accepted is found missing at the switch and changes nothing",done && gone.output().includes("FAILED")
+    && gone.output().includes(`account 2 has no home at ${goneOrigin}2`) && envs.length===2 && envs[1]?.home===goneOrigin+"4" && envs[1]?.sessionId===envs[0]?.sessionId
+    && record?.descr===descr && !existsSync(goneOrigin+"2"));
+   if(!done || envs.length!==2) console.log(gone.output());
+  } finally {await stop(gone);}
+  // The old face's reader not gone in time: the account is not changed, and the previous conversation resumes.
+  const gate=join(dirname(env.XDG_STATE_HOME!),"account-held.gate");
+  const held=launch("account-held",["-4","--descr",descr],{...scripts,TEST_RESET:"1",TEST_RESET_ACCOUNT:"2",TEST_RESET_GATE:gate,TEST_EXIT:"0"},false);
+  const cancel=new AbortController(), readers:Promise<unknown>[]=[];
+  try {
+   const ready=await until(()=>rows(held.file).some(e=>e.kind==="identity"));
+   const name=rows(held.file).find(e=>e.kind==="identity")?.data.name;
+   if(ready && name){
+    const competing=await owner.as(name);
+    readers.push(competing.consume({topic:"account-held",wait:"30s"},cancel.signal).catch(()=>{}));
+    await until(()=>false,300);
+   }
+   writeFileSync(gate,"");
+   const failedOutput=await until(()=>held.output().includes("account was not changed"),20000);
+   cancel.abort(); await Promise.all(readers);
+   const done=await until(()=>held.proc.exitCode!==null,15000);
+   const all=rows(held.file), envs=all.filter(e=>e.kind==="account-env").map(e=>e.data);
+   const record=(await owner.ls()).find(r=>r.name===name);
+   check("claude an account reset whose old reader stays fails closed and keeps the account, description and conversation",failedOutput && done
+    && held.output().includes("FAILED") && envs.length===2 && envs[1]?.home===origin+"4" && envs[1]?.realty==="claude-4" && envs[1]?.sessionId===envs[0]?.sessionId && record?.descr===descr);
+   if(!done || envs.length!==2) console.log(held.output());
+  } finally {cancel.abort();await Promise.all(readers);await stop(held);}
+  const old=launch("account-old",["-4"],{...scripts,TEST_RESET:"1",TEST_RESET_REFUSED:"2",TEST_RESET_ONLY_REFUSED:"1",TEST_RESET_NO_CAPABILITY:"1",TEST_EXIT:"0"},false);
+  try {
+   const done=await until(()=>old.proc.exitCode!==null,15000);
+   const all=rows(old.file), answer=all.find(e=>e.kind==="reset-refused")?.data;
+   check("claude a face beside a launcher that cannot switch refuses the account and stops nothing",done && !!answer?.isError
+    && String(answer?.content?.[0]?.text).includes("cannot move a session to another account") && all.filter(e=>e.kind==="identity").length===1);
+  } finally {await stop(old);}
+ };
  const runtime = env.TEST_RUNTIME!;
  const rows = rowsIn;
  const until = async (f:()=>boolean, ms=12000) => { const end=Date.now()+ms; while(!f() && Date.now()<end) await Bun.sleep(20); return f(); };
- const launch = (suffix:string, flags:string[], extra:NodeJS.ProcessEnv={}) => {
+ const launch = (suffix:string, flags:string[], extra:NodeJS.ProcessEnv={}, prompt=true) => {
   const file=env.TEST_EVENTS+"-restart-"+suffix;
   const state=env.XDG_STATE_HOME+"-restart-"+suffix;
-  const proc=Bun.spawn([launcher,...flags,"restart prompt"],{cwd,env:{...env,XDG_STATE_HOME:state,TEST_EVENTS:file,TEST_RESTART_CHECK:"1",TEST_HOLD:"",AGENT_BUS_NAME:`#${runtime}/restart-${process.pid}-${suffix}@srv1`,...extra},stdout:"pipe",stderr:"pipe"});
+  const proc=Bun.spawn([launcher,...flags,...(prompt ? ["restart prompt"] : [])],{cwd,env:{...env,XDG_STATE_HOME:state,TEST_EVENTS:file,TEST_RESTART_CHECK:"1",TEST_HOLD:"",AGENT_BUS_NAME:`#${runtime}/restart-${process.pid}-${suffix}@srv1`,...extra},stdout:"pipe",stderr:"pipe"});
   let output="";
   const capture=async(stream:ReadableStream<Uint8Array>)=> {for await(const data of stream) output+=new TextDecoder().decode(data);};
   const captured=Promise.all([capture(proc.stdout),capture(proc.stderr)]);
@@ -88,7 +198,8 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
  // conversation under the same name, without --restart and without its prompt.
  // Claude's reset runs in an account home of its own: the transcripts it writes must not become another check's newest.
  const resetHome=join(dirname(env.XDG_STATE_HOME!),`${runtime}-reset-home`);
- const resetEnv={TEST_RESET:"1",TEST_EXIT:"0",...(runtime==="claude" ? {CLAUDE_CONFIG_DIR:resetHome} : {})};
+ // Codex and OpenCode refuse an account before anything stops: the face, and the launcher asked directly.
+ const resetEnv={TEST_RESET:"1",TEST_EXIT:"0",...(runtime==="claude" ? {CLAUDE_CONFIG_DIR:resetHome} : {TEST_RESET_REFUSED:"2",TEST_RESET_RAW:"1"})};
  const reset=launch("reset",[],resetEnv);
  try {
   const done=await until(()=>reset.proc.exitCode!==null,20000);
@@ -106,6 +217,11 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
   // An answer of its own, read by the new run's process, never the first run's answer left on disk.
   check(`${runtime} the new conversation receives bus messages`,tuis.length===2 && tuis.every(t=>all.some(e=>e.kind==="delivered" && e.pid===t.pid && String(e.data).includes("launcher-answer"))));
   check(`${runtime} ab_reset says it on the terminal without raw control bytes`,reset.output().includes("fixture reset") && !reset.output().includes("fixture reset\x1b") && /new (session|Codex thread)/.test(reset.output()));
+  if(runtime!=="claude") {
+   const refused=all.find(e=>e.kind==="reset-refused")?.data, raw=all.find(e=>e.kind==="reset-raw")?.data;
+   check(`${runtime} ab_reset refuses an account, in the face and in the launcher, and still resets once`,!!refused?.isError && String(refused?.content?.[0]?.text).includes("only ab-claude does")
+    && raw?.status===409 && String(raw?.text).includes("applies to ab-claude only") && String(raw?.text).includes("nothing was reset") && identities.length===2);
+  }
   if(runtime==="codex") check("codex ab_reset binds the fresh thread, never the retired one",all.some(e=>e.kind==="turn/start" && e.data?.threadId==="codex-reset-thread"));
   // The retired conversation's own turn is stopped, and shown stopped, before the new one starts.
   const secondAt=tuis[1]?.at ?? 0;
@@ -140,6 +256,7 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
    const done=await until(()=>quit.proc.exitCode!==null,12000);
    check("claude a quit before the launcher stops the session drops the reset",done && await quit.proc.exited===0 && rows(quit.file).filter(e=>e.kind==="identity").length===1 && quit.output().includes("quit before its reset"));
   } finally {await stop(quit);}
+  await accountChecks();
  }
  if(runtime==="opencode") {
   // A step that fails puts the binding back and resumes the previous session, saying so.

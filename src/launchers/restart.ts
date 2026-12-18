@@ -1,4 +1,6 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 // Launcher-owned flag; never forwarded to a runtime.
 export function restartOption(args: string[]): { args: string[]; delay?: number } {
   let delay: number | undefined;
@@ -45,6 +47,49 @@ export function resetReason(input: unknown): string | undefined {
   return text ? [...text].slice(0, RESET_REASON_MAX).join("") : undefined;
 }
 
+// A reset may move a Claude session to another account (docs/06-launchers.md#reset-to-another-account).
+export const CLAUDE_ACCOUNTS = 5;
+
+/** Returns the account a reset asks for: an integer 1..5, or undefined when none is given. */
+export function resetAccount(input: unknown): number | undefined {
+  if (input === undefined) return undefined;
+  if (typeof input !== "number" || !Number.isInteger(input) || input < 1 || input > CLAUDE_ACCOUNTS) throw new Error(`account must be an integer from 1 to ${CLAUDE_ACCOUNTS}`);
+  return input;
+}
+
+/** The configuration homes of one launcher: the original home before any account digit, and the account in force.
+ *  `base` is CLAUDE_CONFIG_DIR as the launcher found it before its own -N, or with the account digit removed;
+ *  undefined is Claude's default home, which keeps its configuration in ~/.claude.json. */
+export type ClaudeHomes = { base: string | undefined; account: number };
+
+/** Returns the original home and account: flag is the launcher's -N digit, configured the CLAUDE_CONFIG_DIR before it.
+ *  An inherited ~/.claude2..5 is what -2..-5 make of the default home, so its original is the default home. */
+export function claudeHomes(configured: string | undefined, flag?: number, home = homedir()): ClaudeHomes {
+  const dir = configured?.replace(/\/+$/, "") || undefined;
+  if (flag !== undefined) return { base: dir, account: flag };
+  const m = dir ? /^\.claude([2-5])$/.exec(basename(dir)) : null;
+  if (!m) return { base: dir, account: 1 };
+  const base = dir!.slice(0, -1);
+  return { base: base === join(home, ".claude") ? undefined : base, account: Number(m[1]) };
+}
+
+/** Returns CLAUDE_CONFIG_DIR for an account: the original home for 1, the original home with the digit appended
+ *  otherwise. Always from the original home, so a digit is never appended to a suffixed one. */
+export function claudeAccountDir(homes: ClaudeHomes, account: number, home = homedir()): string | undefined {
+  if (account === 1) return homes.base;
+  return (homes.base ?? join(home, ".claude")) + account;
+}
+
+/** Returns the scripts' account value for an account: claude-N moves to claude-M; any other value stays. */
+export function accountValue(value: string | undefined, account: number): string | undefined {
+  return value !== undefined && /^claude-[1-5]$/.test(value) ? `claude-${account}` : value;
+}
+
+/** Returns a description whose trailing ", account claude-N" names the new account; any other text is kept as is. */
+export function accountDescription(text: string | undefined, account: number): string | undefined {
+  return text?.replace(/, account claude-[1-5]$/, `, account claude-${account}`);
+}
+
 const same = (a: string, b: string) => {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -59,8 +104,8 @@ export type ResetState = { current: ResetProof; stopping: boolean; refusal?: str
 // into a reset of that same TUI. An arm never committed expires and resets
 // nothing; a TUI that ends takes its own reset with it, never its successor's.
 export class ResetGate {
-  #armed?: { id: string; generation: number; until: number; reason?: string };
-  #committed?: { generation: number; reason?: string };
+  #armed?: { id: string; generation: number; until: number; reason?: string; account?: number };
+  #committed?: { generation: number; reason?: string; account?: number };
   constructor(private readonly clock = () => performance.now()) {}
 
   /** True while a reset is armed and unexpired or committed: renames and forks wait it out. */
@@ -68,32 +113,32 @@ export class ResetGate {
     return !!this.#committed || (!!this.#armed && this.#armed.until > this.clock());
   }
 
-  arm(caller: ResetProof, reason: string | undefined, s: ResetState): string {
+  arm(caller: ResetProof, reason: string | undefined, s: ResetState, account?: number): string {
     if (s.stopping) throw new Error("the launcher is stopping");
     if (s.refusal) throw new Error(s.refusal);
     if (!same(caller.name, s.current.name) || !same(caller.token, s.current.token)) throw new Error("only the session itself may reset it");
     if (s.generation === undefined) throw new Error("no session is running to reset");
     if (this.busy) throw new Error("a reset is already under way");
     const id = randomUUID();
-    this.#armed = { id, generation: s.generation, until: this.clock() + RESET_ARM_MS, reason };
+    this.#armed = { id, generation: s.generation, until: this.clock() + RESET_ARM_MS, reason, account };
     return id;
   }
 
-  commit(id: string, generation: number | undefined): { generation: number; reason?: string } {
+  commit(id: string, generation: number | undefined): { generation: number; reason?: string; account?: number } {
     const armed = this.#armed;
     if (!armed || !same(armed.id, id)) throw new Error("no such reset is armed");
     this.#armed = undefined;
     if (armed.until <= this.clock()) throw new Error("the reset expired before its reply was written; nothing was reset");
     if (armed.generation !== generation) throw new Error("the session restarted since the reset was armed; nothing was reset");
-    return this.#committed = { generation: armed.generation, reason: armed.reason };
+    return this.#committed = { generation: armed.generation, reason: armed.reason, account: armed.account };
   }
 
   /** Called when a TUI ends: its committed reset, if any. Clears every pending step either way. */
-  take(generation: number): { reason?: string } | undefined {
+  take(generation: number): { reason?: string; account?: number } | undefined {
     const committed = this.#committed;
     this.#committed = undefined;
     this.#armed = undefined;
-    return committed?.generation === generation ? { reason: committed.reason } : undefined;
+    return committed?.generation === generation ? { reason: committed.reason, account: committed.account } : undefined;
   }
 }
 

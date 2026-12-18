@@ -39,7 +39,7 @@ import { loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
 import { automaticBase, claimFork, claimIdentity, releaseIdle } from "./identity.ts";
 import { serveControl } from "./control.ts";
 import { codexAuth } from "./runtime-auth.ts";
-import { restartOption, RestartBackoff, ResetGate, RESET_GRACE_MS, withoutPrompt } from "./restart.ts";
+import { accountDescription, accountValue, claudeAccountDir, claudeHomes, restartOption, RestartBackoff, ResetGate, RESET_GRACE_MS, withoutPrompt, type ClaudeHomes } from "./restart.ts";
 import { pluginSteps, readPluginState, removal, withPluginLock } from "./plugin-steps.ts";
 import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
@@ -71,7 +71,9 @@ let waitingToRestart = false;
 const resetGate = new ResetGate();
 let tuiGeneration = 0;
 let currentTui: Child | undefined;
-let resetPrepare: ((reason?: string) => Promise<string[]>) | undefined;
+let resetPrepare: ((reason?: string, account?: number) => Promise<string[]>) | undefined;
+// ab-claude's original configuration home and current account, from which a reset finds another account's home.
+let claudeOrigin: ClaudeHomes | undefined;
 // The generation the launcher itself stopped for a reset; any other exit is the session's own.
 let resetSignalled = 0;
 // One line shape for everything we say, with the square carrying the state:
@@ -172,7 +174,7 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv | (() => Nod
     if (reset && code === 0 && resetSignalled !== generation) note(`${name()} quit before its reset; the reset is dropped`);
     else if (reset && resetPrepare && !stopping) {
       waitingToRestart = true;
-      const prepared = resetPrepare(reset.reason);
+      const prepared = resetPrepare(reset.reason, reset.account);
       command = await (serverExit ? Promise.race([prepared, serverExit]) : prepared);
       waitingToRestart = false;
       if (stopping) return code;
@@ -291,6 +293,7 @@ ${COPYRIGHT}`);
     }
   } else {
     const chosen = [...new Set(args.filter(a => claudeAccounts.includes(a)))];
+    const configured = process.env.CLAUDE_CONFIG_DIR;
     if (chosen.length) {
       if (runtime !== "claude") throw new Error(`${chosen[0]} selects a Claude account and applies to ab-claude only`);
       if (chosen.length > 1) throw new Error("select one account at a time");
@@ -302,6 +305,7 @@ ${COPYRIGHT}`);
       note(`account ${chosen[0]!.slice(1)}: ${home}`);
     }
     account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" ? accountOf(process.env) : 1;
+    if (runtime === "claude") claudeOrigin = claudeHomes(configured, chosen.length ? account : undefined);
   }
   // An Ask AI start runs the runtime the runner named, never one found on PATH.
   // The runtime's command: its executable, or an Ask AI start's checked interpreter and script.
@@ -763,6 +767,8 @@ ${COPYRIGHT}`);
     faceEnv.AGENT_BUS_SESSION_FILE = envFile;
     faceEnv.AGENT_BUS_MCP_ENTRY = face;
     if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir, askCLI));
+    // The face asks for an account only from a launcher that says it can move the session there.
+    else faceEnv.AGENT_BUS_RESET_ACCOUNT = "1";
     ensureClaudePlugin(binary, cleanEnv);
     const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
     // The same rules as a settings file, with the person's auto mode; a start that cannot write it keeps the flags.
@@ -880,15 +886,15 @@ ${COPYRIGHT}`);
     note(`agy push active for ${name} (${valid.conversationId})`);
     return `bound ${name} (${valid.conversationId})`;
   })) : undefined, {
-    arm: (caller, reason) => exclusive(async () => resetGate.arm(caller, reason, {
+    arm: (caller, reason, account) => exclusive(async () => resetGate.arm(caller, reason, {
       current: { name, token: faceEnv.AGENT_BUS_TOKEN ?? "" }, stopping,
       refusal: askAI ? "an Ask AI session is not reset; start Ask AI again"
         : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
         : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
         : waitingToRestart ? "the session is between runs; nothing is running to reset"
-        : codex && !codex.thread ? "Codex has not opened this session's thread yet; send its first message, then reset" : promptRefusal(),
+        : codex && !codex.thread ? "Codex has not opened this session's thread yet; send its first message, then reset" : promptRefusal() ?? accountRefusal(account),
       generation: currentTui ? tuiGeneration : undefined,
-    })),
+    }, account)),
     commit: id => exclusive(async () => {
       const committed = resetGate.commit(id, currentTui ? tuiGeneration : undefined);
       // Codex and OpenCode deliveries would land in the conversation being retired: from here they wait for the new one.
@@ -897,7 +903,7 @@ ${COPYRIGHT}`);
         await push?.done;
         push = undefined;
       }
-      note(`resetting ${name} into a new session${committed.reason ? `: ${committed.reason}` : ""}`);
+      note(`resetting ${name} into a new session${committed.account !== undefined ? ` on account ${committed.account}` : ""}${committed.reason ? `: ${committed.reason}` : ""}`);
       // Only the TUI the reset was armed for: a successor started meanwhile is never signalled.
       setTimeout(() => {
         const tui = currentTui;
@@ -921,6 +927,61 @@ ${COPYRIGHT}`);
       return undefined;
     } catch (e) { return `${e instanceof Error ? e.message : String(e)}; nothing was reset`; }
   };
+  // The home a reset onto another account would use; only a home that already exists, never one made here.
+  const accountHome = (account: number) => {
+    const dir = claudeAccountDir(claudeOrigin!, account);
+    return { dir, path: dir ?? join(homedir(), ".claude") };
+  };
+  // An account is checked before anything stops: a refusal resets nothing.
+  const accountRefusal = (account: number | undefined) => {
+    if (account === undefined) return undefined;
+    if (runtime !== "claude" || !claudeOrigin) return "an account applies to ab-claude only; nothing was reset";
+    const { path } = accountHome(account);
+    let ok = false;
+    try { ok = statSync(path).isDirectory(); } catch { /* missing: refused below */ }
+    return ok ? undefined : `account ${account} has no home at ${path}; start ab-claude${account > 1 ? ` -${account}` : ""} there and log in first; nothing was reset`;
+  };
+  // Moves the launcher onto another Claude account: its home, the scripts' account variables, a trailing
+  // ", account claude-N" in the description (session and record) and the tab glyph. The returned step puts all
+  // of it back; it is the caller's from the first change on, so one rollback covers every later failure.
+  const accountSwitch = (account: number) => {
+    const was = { process: process.env.CLAUDE_CONFIG_DIR, clean: cleanEnv.CLAUDE_CONFIG_DIR, account: claudeOrigin!.account,
+      realty: cleanEnv.REALTY_ACCOUNT, rg: cleanEnv.RG_ACCOUNT, description, faceDescr: faceEnv.AGENT_BUS_DESCR };
+    let record: string | undefined, recordChanged = false;
+    const set = (key: string, value: string | undefined, target: NodeJS.ProcessEnv) => { if (value === undefined) delete target[key]; else target[key] = value; };
+    const restore = async () => {
+      set("CLAUDE_CONFIG_DIR", was.process, process.env);
+      set("CLAUDE_CONFIG_DIR", was.clean, cleanEnv);
+      set("REALTY_ACCOUNT", was.realty, cleanEnv);
+      set("RG_ACCOUNT", was.rg, cleanEnv);
+      claudeOrigin!.account = was.account;
+      description = was.description;
+      set("AGENT_BUS_DESCR", was.faceDescr, faceEnv);
+      try { saveEnv(); } catch (again) { log(`the session file could not be put back: ${again}`); }
+      terminal?.setAccount(was.account);
+      if (recordChanged) await owner.post("/manage", { name, descr: record ?? "" }).catch(e => log(`the description could not be put back: ${e}`));
+    };
+    const apply = async () => {
+      // Checked again now: the home may have gone since the reset was armed.
+      const refusal = accountRefusal(account);
+      if (refusal) throw new Error(refusal.replace(/; nothing was reset$/, ""));
+      const { dir } = accountHome(account);
+      set("CLAUDE_CONFIG_DIR", dir, process.env);
+      set("CLAUDE_CONFIG_DIR", dir, cleanEnv);
+      set("REALTY_ACCOUNT", accountValue(was.realty, account), cleanEnv);
+      set("RG_ACCOUNT", accountValue(was.rg, account), cleanEnv);
+      claudeOrigin!.account = account;
+      terminal?.setAccount(account);
+      description = accountDescription(description, account);
+      if (faceEnv.AGENT_BUS_DESCR !== undefined) faceEnv.AGENT_BUS_DESCR = accountDescription(faceEnv.AGENT_BUS_DESCR, account)!;
+      saveEnv();
+      // The record's own description, which a web edit may have changed since the start: only its account suffix moves.
+      record = (await owner.ls()).find(r => r.name === name)?.descr;
+      const next = accountDescription(record, account);
+      if (next !== record) { recordChanged = true; await owner.post("/manage", { name, descr: next }); }
+    };
+    return { restore, apply };
+  };
   // The title the new session takes once it exists, so later starts derive the same address.
   let resetTitle: string | undefined;
   // Wait for the ended Claude session's face to let the name go, so the new face reads it at once.
@@ -932,12 +993,14 @@ ${COPYRIGHT}`);
     }
   };
   // Runs after the reset TUI has ended. Name, record, tags, credential, cwd,
-  // account, control endpoint and runtime server stay; only the conversation
-  // is new. A step that fails leaves the binding as it was and resumes the
-  // previous conversation, said in red: never reported as a reset.
-  resetPrepare = reason => exclusive(async () => {
-    const old = session.id;
+  // control endpoint and runtime server stay; the conversation is new, and so
+  // is the Claude account when the reset asked for one (accountSwitch). A step
+  // that fails puts the binding and the account back and resumes the previous
+  // conversation, said in red: never reported as a reset.
+  resetPrepare = (reason, account) => exclusive(async () => {
+    const old = session.id, oldFile = session.file;
     promptGone = true;
+    let putBack: (() => Promise<void>) | undefined;
     try {
       if (codex) {
         const fresh = codexFresh();
@@ -970,10 +1033,24 @@ ${COPYRIGHT}`);
         note(`${name} reset${reason ? ` (${reason})` : ""}: new session ${created.id}, was ${old}`);
         return [...binary, ...runtimeArgs];
       }
+      const from = claudeOrigin?.account;
+      // The old face lets go first, so the record never shows the new account under the old reader. A plain reset
+      // goes on and the new face takes the name over; an account is changed only once the old reader is gone.
+      if (!await readerReleased()) {
+        if (account !== undefined) throw new Error(`the previous session still reads ${name}; the account was not changed`);
+        warn(`the previous session still reads ${name}; the new one takes it over when it lets go`);
+      }
+      if (account !== undefined) {
+        const moving = accountSwitch(account);
+        putBack = moving.restore;
+        await moving.apply();
+        // The new home must carry the channel plugin, or the new session starts deaf.
+        ensureClaudePlugin(binary, cleanEnv);
+        answerClaudeQuestions(cwd);
+      }
       const id = randomUUID();
       const file = join(claudeHome(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
       if (existsSync(file) || !bindings!.lock(`${runtime}:${id}`)) throw new Error("the new session id is already in use");
-      if (!await readerReleased()) warn(`the previous session still reads ${name}; the new one takes it over when it lets go`);
       // The session file and the binding move together: either both name the
       // new id, or both are put back and the previous session resumes.
       const was = { file: session.file, envId: faceEnv.AGENT_BUS_SESSION_ID };
@@ -993,10 +1070,11 @@ ${COPYRIGHT}`);
       }
       bindings!.unlock(`${runtime}:${old}`);
       resetTitle = session.name ?? undefined;
-      note(`${name} reset${reason ? ` (${reason})` : ""}: new session ${id}, was ${old}`);
+      note(`${name} reset${reason ? ` (${reason})` : ""}: new session ${id}, was ${old}${account !== undefined ? `, account ${from} → ${account}: ${claudeHome()}` : ""}`);
       return [...binary, ...nextArgs()];
     } catch (e) {
-      log(`reset of ${name} FAILED: ${e instanceof Error ? e.message : String(e)}; resuming the previous session ${old}, not a new one`);
+      if (putBack) { await putBack(); session.file = oldFile; }
+      log(`reset of ${name} FAILED: ${e instanceof Error ? e.message : String(e)}; resuming the previous session ${old}${putBack ? ` on account ${claudeOrigin?.account}` : ""}, not a new one`);
       if (opencode) {
         faceEnv.AGENT_BUS_SESSION_ID = old;
         try { saveEnv(); } catch (again) { log(`the session file could not be put back: ${again}`); }

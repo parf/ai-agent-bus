@@ -89,6 +89,7 @@ descriptions against YAML, including a description for every advertised tool.
 | `AGENT_BUS_CODEX_AUTH_TOKEN` | bearer capability for the shared Codex App Server; the smart launcher provides it privately to its TUI and pusher, never in command-line arguments |
 | `AGENT_BUS_CODEX_APPROVAL` | the Codex approval policy for bus-started turns — see [approvals](#one-app-server-two-clients) |
 | `AGENT_BUS_SESSION_FILE`, `AGENT_BUS_CONTROL_ADDR`, `AGENT_BUS_CONTROL_TOKEN`, `AGENT_BUS_MCP_ENTRY` | set by a launcher for its own face; not for hand use |
+| `AGENT_BUS_RESET_ACCOUNT` | `1` when the launcher can [reset onto another account](../../docs/06-launchers.md#reset-to-another-account); without it the face refuses an account |
 
 For installed file storage, point `AGENT_BUS_BIGFILE_DIR` at your own `/var/lib/agent-bus/users/<person>/files`.
 

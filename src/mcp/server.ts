@@ -238,6 +238,7 @@ const tools = [
       type: "object",
       properties: {
         reason: { type: "string", description: "why the session starts over, a few words shown on the launcher's terminal" },
+        account: { type: "integer", minimum: 1, maximum: 5, description: "ab-claude only: the Claude account (1 to 5) the new conversation runs on; omit to stay on this one" },
       },
     },
   },
@@ -719,9 +720,15 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         const token = process.env.AGENT_BUS_CONTROL_TOKEN;
         if (!process.env.AGENT_BUS_SESSION_FILE || !address || !token) return text("ab_reset needs an ab-* launcher; this session has none. Nothing was reset.", true);
         if (extra.requestId === undefined) return text("ab_reset needs a request id to answer before it resets. Nothing was reset.", true);
+        const account = args.account;
+        if (account !== undefined && (typeof account !== "number" || !Number.isInteger(account) || account < 1 || account > 5))
+          return text("account must be an integer from 1 to 5. Nothing was reset.", true);
+        // A launcher that cannot switch accounts would ignore the field and reset on the same one: it must say it can.
+        if (account !== undefined && process.env.AGENT_BUS_RESET_ACCOUNT !== "1")
+          return text("this launcher cannot move a session to another account: only ab-claude does, from a launcher started on this release. Nothing was reset.", true);
         const response = await fetch(address + "/reset", {
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify({ name: bus.name, token: process.env.AGENT_BUS_TOKEN ?? "", reason: maybe(args, "reason") }),
+          body: JSON.stringify({ name: bus.name, token: process.env.AGENT_BUS_TOKEN ?? "", reason: maybe(args, "reason"), ...(account !== undefined ? { account } : {}) }),
           signal: AbortSignal.timeout(10_000),
         }).catch((e) => new Response(String(e), { status: 502 }));
         const armed = await response.text();
@@ -735,7 +742,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
           }).then(async (r) => { if (!r.ok) log(`reset: the launcher refused the commit: ${await r.text()}`); },
             (e) => log(`reset: the commit did not reach the launcher: ${e}`));
         });
-        return text(`reset accepted: ${bus.name} stops after this answer and starts again in a new conversation under the same name, directory and account. Nothing of this conversation is carried over.`);
+        return text(`reset accepted: ${bus.name} stops after this answer and starts again in a new conversation under the same name and directory, ${account === undefined ? "on the same account" : `on Claude account ${account}`}. Nothing of this conversation is carried over.`);
       }
       case "ab_tab_title": {
         const address = process.env.AGENT_BUS_CONTROL_ADDR;
