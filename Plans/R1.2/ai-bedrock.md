@@ -1,6 +1,6 @@
 # AI agent on Bedrock
 
-📌 **TL;DR:** An `#ai` instance can serve Amazon Bedrock instead of OpenRouter, with the same commands. The instance's Configuration picks the backend; callers see no difference except refusals for what Bedrock lacks. `ask` gets an optional model in every form. `#bedrock` stays, marked legacy.
+📌 **TL;DR:** Built 2026-12-18; the current contract is [the AI guide](../../docs/agents/ai.md#amazon-bedrock). An `#ai` instance can serve Amazon Bedrock instead of OpenRouter, with the same commands. The instance's Configuration picks the backend; callers see no difference except refusals for what Bedrock lacks. `ask` gets an optional model in every form. `#bedrock` stays, marked legacy.
 
 ## The idea
 
