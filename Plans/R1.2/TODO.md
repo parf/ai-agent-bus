@@ -305,6 +305,13 @@ Owner, 2026-11-10: "add to todo - apple & google calendar integration agents". N
   - Remaining: the 1.0.13 `#ai` package deploy by `#ab-ceo` (package, runner reload, `check-deploy`; no live paid `image` call); a working provider key from the owner (the deployed one answers 401).
   - Acceptance: every method decoded from recorded provider answers, no live paid call in tests; `embed` caps its batch below the bus message limit and refuses an over-limit request by name; the provider key never appears in an answer.
 
+## AI on Bedrock
+
+- ☐ AIB.1 `ask --model=<id> <prompt>` on `#ai` ([plan](ai-bedrock.md#the-idea)).
+  - Acceptance: the text form uses the named model and reports it; without the flag the configured default is used; an empty or malformed id is refused by name; chat JSON `model` is unchanged.
+- ☐ AIB.2 An `#ai` instance whose Configuration has `region` serves Bedrock ([plan](ai-bedrock.md#method-mapping)); depends on Q476–Q478.
+  - Acceptance: every method decoded from recorded Bedrock answers, no live paid call in tests; `region` with `base_url` refuses the Configuration; `decide`, `balance`, `key` and `batch` refuse by name; text and chat JSON `ask` answer in today's shapes; AWS keys never appear in an answer; `docs/agents/bedrock.md` says legacy and points to `#ai`.
+
 ## Short names
 
 - ✅ SN1 Bare names everywhere on one node ([plan](short-names.md#shape)); each app moves later on its owner's word
