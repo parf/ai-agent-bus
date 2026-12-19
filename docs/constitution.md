@@ -116,6 +116,8 @@ explicit exception.
 
 </details>
 
+<a id="audit-entries"></a>
+
 <details>
 <summary>Audit entries</summary>
 
@@ -131,7 +133,7 @@ administrative action, MUST write one entry to the [audit log](#logs):
 | setting a secret | audited with its target only, never its body |
 | key-based enrolment | its actor is written as `(enrolment signature)`, since no credential exists yet |
 | a first start choosing the realm | its actor is written as `(daemon start)`, since no User has acted yet |
-| startup seeding | the daemon Owner, accounts and first token seeded at start are not audited |
+| startup seeding | **Exception** to this MUST: a start on an empty database creates the daemon Owner and the local-account mappings it was started with, and writes no entry for them, since no caller exists yet. A later start writes none either; it only records which mappings are active. Any other creation is an audited action. 📌 [Seeding is not audited](decisions.md#daemon-and-storage) (Q479) |
 | a token minted or rotated for another name | audited with that name only, never the token |
 | a caller's own token and session operations, reads, sends, consumes | write no audit-log entry; while the debug log is on, each is a request line there |
 

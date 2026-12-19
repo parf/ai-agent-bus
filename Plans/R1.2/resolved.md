@@ -664,3 +664,13 @@
   - (x) Bedrock's own IDs and inference profiles 🌟
   - ( ) Also accept OpenRouter names through a mapping table ⭐
   > 💬 👤parf (in chat, 2026-12-18): "yes"
+
+## Constitution exceptions
+
+<a id="Q479"></a>
+
+- ✅ Q479 May startup seeding stay outside the audit log, and on whose decision
+  - Context: [the audit rule](../../docs/constitution.md#audit-entries) requires one entry per administrative action. Its "startup seeding" row came in with b2f3a47b2 (2026-09-30) as a description of the code, with no decision behind it. Mdhouse and Memex now require any exception to a constitution article to state its scope in the article and link an approved decision.
+  - (x) Keep it as a stated exception: a start on an empty database seeds the daemon Owner and local-account mappings without entries; the article links this decision; a test fails if seeding starts writing entries 🌟
+  - ( ) Narrow the rule to requests by an authenticated User or Agent ⭐ — refused: it would also drop key-based enrolment and the first-start realm entry
+  > 💬 👤parf (in chat, 2026-12-18): "пиши"

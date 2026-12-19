@@ -86,6 +86,7 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 | M.14 and Q276–Q280 moved from R1.1 to R1.2 (they moved from R1 to R1.1 on 2026-11-01), keeping their IDs | [Runner hardening proposal](runner-hardening.md#runner-hardening-proposal), [task](TODO.md#runner-hardening), [Q276–Q280](runner-hardening.md#questions) | Owner, in chat to #ab-ceo, 2026-11-06 ~10:45: "Runner hardening => postpone to R.1.2" ([quoted](QUESTIONS.md#runner-hardening)) |
 | Discord (B.27a) moved from R1 to R1.1; its code stays on main and the R1 bundle and archives leave it out | [plan](discord.md#discord-agent-b27a), [task](TODO.md#discord) | 2026-10-30 owner instruction: "move discord to 1.1" |
 | Discord uses the gateway with the message-content intent on, and has no `users` or `user` methods (RD172, settles Q241, Q242 and Q243) | [plan](discord.md#decided) | #ab-dir, 2026-10-30 |
+| Startup seeding is a stated, linked exception to the audit rule (Q479) | [resolved](resolved.md#Q479) | Owner, 2026-12-18 |
 | `#ai` on Bedrock: cost from a Configuration price table, AWS keys in the record Secret or the runner env file, Bedrock's own model IDs (Q476–Q478) | [decided](ai-bedrock.md#decided) | Owner, 2026-12-18 |
 | The MCP latest-only switch (K.37) postponed to R1.1, waiting for Codex and OpenCode | [K.37](TODO.md#mcp-latest-revision) | 2026-10-16 owner instruction |
 

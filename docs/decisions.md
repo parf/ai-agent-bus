@@ -53,6 +53,7 @@ Follow each link for the full behavior and limits.
 
 - [Queue checkpoints](04-messaging.md#durability) trade per-message persistence for throughput. An unclean stop can lose recent traffic or redeliver a consumed message.
 - [Administrative changes](04-messaging.md#administrative-crash-recovery) commit before success: a crash must not silently lift an acknowledged restriction.
+- [Seeding a new database writes no audit entry](constitution.md#audit-entries): the daemon Owner and the local-account mappings a first start creates are the one exception to auditing every administrative action (Q479).
 - The daemon runs a fixed signature verifier, but [never user-supplied programs](08-processes.md#nothing-the-daemon-runs-may-exec). Execution belongs outside the state-serving process.
 
 ### Runner and execution
