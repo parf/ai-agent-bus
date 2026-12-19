@@ -303,7 +303,9 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(plain.env.AGENT_BUS_MCP_ENTRY).toEndWith("/mcp/server.ts");
     expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
     expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
-    expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
+    // A plain ab-claude may move its session to another account on a reset; an Ask AI start may not (above).
+    expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual(["AGENT_BUS_RESET_ACCOUNT"]);
+    expect(plain.env.AGENT_BUS_RESET_ACCOUNT).toBe("1");
     expect(bus.records.get(plain.env.AGENT_BUS_NAME!)?.allow).toContain("@owner");
   } finally {
     for (const run of ["ask", "plain"]) reap(join(dir, run, "claude.json.pids"));
@@ -923,7 +925,7 @@ test("Ask AI allows every admin tool, every offered client tool and every verb, 
 
 test("Ask AI denies only --addr in either spelling and the client tools a session alone has", () => {
   expect(askAIClaudeDenied()).toEqual([
-    ...["ab_receipt", "ab_rename", "ab_tab_title"].map(t => "mcp__agent-bus-ask-ai-client__" + t),
+    ...["ab_receipt", "ab_rename", "ab_tab_title", "ab_reset"].map(t => "mcp__agent-bus-ask-ai-client__" + t),
     "Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)",
   ]);
   // No blanket deny: it would refuse every stripped verb as well.
