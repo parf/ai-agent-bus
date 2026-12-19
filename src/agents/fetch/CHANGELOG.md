@@ -1,5 +1,9 @@
 # fetch changelog
 
+## 1.0.5
+
+get takes main: true to return only the page's main content, picked by code; meta says whether it was found.
+
 ## 1.0.4
 
 Declares its extra asks in agent.json; callers send it only those.

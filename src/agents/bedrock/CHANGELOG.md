@@ -1,5 +1,9 @@
 # bedrock changelog
 
+## 1.0.4
+
+Legacy: kept for its current users; its description points to #ai, which serves Bedrock with every #ai command.
+
 ## 1.0.3
 
 Converse takes files by bigfile reference within Bedrock's limits; the agent serves itself as two processes signing with the keys from its own Secret.

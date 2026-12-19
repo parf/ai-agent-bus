@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.22 — 2026-12-19
+
+#ai serves Amazon Bedrock with the same commands, and ask takes --model; #fetch can return only a page's main content. A session can reset itself into a new conversation, or onto another account (ab_reset); ab-codex -2 runs a second Codex account.
+
 ## 1.1.21 — 2026-12-15
 
 Review fixes for the ACL role `secrets`: it is never carried on a message's roles, the web edits and shows a group's readers apart from its members, and `agent-bus group` names them. `secrets` is now a reserved role. Before upgrading a node from 1.1.19 or earlier, run as the daemon Owner: `agent-bus ls --all --json | jq -r '.[] | select(any(.allow[]?; test("\\(.*secrets")) or any(.roles[]?; . == "secrets")) | .name'`. Empty output means nothing changes. On a listed record, an allow entry `bob(secrets)` now reads its Secret and Configuration; an agent's `secrets` in its Roles, or a `*`, `@owner` or `@agent` holder, stops the daemon from loading the store. Remove those entries first.

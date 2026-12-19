@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.11
+
+An instance with Configuration region serves Amazon Bedrock (ask, models, model, embed, image) with AWS keys from its Secret or the runner env file; ask takes an optional --model.
+
 ## 1.0.10
 
 ask takes files (PNG, JPEG, PDF, WAV) by bigfile reference, read under the caller's rights.

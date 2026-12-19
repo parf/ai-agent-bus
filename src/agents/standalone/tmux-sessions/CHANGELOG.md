@@ -1,5 +1,9 @@
 # tmux-sessions changelog
 
+## 1.0.7
+
+Windows marked autostart start when the runner starts tmux-sessions, as a kept jsonl process.
+
 ## 1.0.6
 
 Help and examples name the agent bare, as the bus does since SN1.
