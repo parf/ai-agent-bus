@@ -130,6 +130,7 @@ administrative action, MUST write one entry to the [audit log](#logs):
 | a `status` change | is such an edit, so suspension is never silent |
 | setting a secret | audited with its target only, never its body |
 | key-based enrolment | its actor is written as `(enrolment signature)`, since no credential exists yet |
+| a first start choosing the realm | its actor is written as `(daemon start)`, since no User has acted yet |
 | startup seeding | the daemon Owner, accounts and first token seeded at start are not audited |
 | a token minted or rotated for another name | audited with that name only, never the token |
 | a caller's own token and session operations, reads, sends, consumes | write no audit-log entry; while the debug log is on, each is a request line there |
