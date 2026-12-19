@@ -299,7 +299,9 @@
         "src/agents/shared/bigfile_input.py",
         "src/agents/shared/batch_job.py",
         "src/agents/shared/batch_runner.py",
-        "src/agents/shared/test_batch_job.py"
+        "src/agents/shared/test_batch_job.py",
+        "src/agents/shared/envfile.py",
+        "src/agents/shared/sigv4.py"
       ]
     },
     "agent_sms": {
@@ -327,7 +329,8 @@
         "src/agents/shared/envfile.py",
         "src/agents/shared/metadata.py",
         "src/agents/shared/provider_http.py",
-        "src/clients/python/"
+        "src/clients/python/",
+        "src/agents/shared/sigv4.py"
       ]
     },
     "agent_linear": {
