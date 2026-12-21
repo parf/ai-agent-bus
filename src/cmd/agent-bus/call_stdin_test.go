@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -126,4 +127,33 @@ func TestCallDashSendsStdinAsTheBody(t *testing.T) {
 			t.Fatalf("oversized stdin: err=%v sent=%d stdout=%q stderr=%q", err, sentSize.Load(), out, stderr)
 		}
 	})
+}
+
+func TestSendDashSendsStdinAsTheBody(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"single dash", []string{"-"}, "probe\nsecond line\n"},
+		{"dash among words", []string{"event", "-"}, "event -"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var e protocol.Envelope
+				if r.Method != "POST" || r.URL.Path != "/send" || json.NewDecoder(r.Body).Decode(&e) != nil {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				} else if e.Body != tc.want || e.Topic != "watch-probe" {
+					t.Errorf("topic %q body %q, want watch-probe %q", e.Topic, e.Body, tc.want)
+				}
+				_, _ = w.Write([]byte(`{"message_id":"fixture","to":"#svc@h","readers":1}`))
+			}))
+			defer server.Close()
+			args := append([]string{"send", "#svc@h", "--topic=watch-probe"}, tc.args...)
+			_, stderr, err := cliStdin(t, server.URL, "fixture", "probe\nsecond line\n", args...)
+			if err != nil || stderr != "" {
+				t.Fatalf("send: err=%v stderr=%q", err, stderr)
+			}
+		})
+	}
 }

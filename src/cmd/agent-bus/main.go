@@ -423,6 +423,25 @@ func readerCount(readers *int) string {
 	return strconv.Itoa(*readers)
 }
 
+// A single dash in place of the message reads stdin for both send and call.
+func messageBody(pos []string, ask string) (string, error) {
+	text := strings.Join(pos[1:], " ")
+	if ask == "" && len(pos) == 2 && pos[1] == "-" {
+		// The daemon's JSON limit includes the envelope and escaping, so raw
+		// input above that limit cannot fit and need not be read in full.
+		const limit = protocol.MaxJSONRequestBytes
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
+		if err != nil {
+			return "", fmt.Errorf("reading the body from stdin: %w", err)
+		}
+		if len(raw) > limit {
+			return "", fmt.Errorf("stdin body is at least %d bytes; JSON request limit is %d bytes", len(raw), limit)
+		}
+		text = string(raw)
+	}
+	return text, nil
+}
+
 func send(args []string) error {
 	pos, flags, err := splitAsk(args)
 	if err := only(flags, err, "topic", "tag", "reply-to", "ttl", "help", "mcp", "help-config", "help-secret", "help-json", "status"); err != nil {
@@ -435,9 +454,13 @@ func send(args []string) error {
 	if ask == "" && len(pos) < 2 {
 		return fmt.Errorf("send wants <to> and text")
 	}
+	body, err := messageBody(pos, ask)
+	if err != nil {
+		return err
+	}
 	e := protocol.Envelope{
 		To: pos[0], Topic: flags["topic"], Tag: flags["tag"],
-		Body: strings.Join(pos[1:], " "), TTL: flags["ttl"], Ask: ask,
+		Body: body, TTL: flags["ttl"], Ask: ask,
 	}
 	// --reply-to keeps the exchange's topic and tag unless told otherwise:
 	// the third party matches the answer the same way the sender would.
@@ -472,19 +495,9 @@ func callVerb(args []string) error {
 	if has(flags, "tagged") {
 		return callTagged(pos, flags, wait)
 	}
-	text := strings.Join(pos[1:], " ")
-	if ask == "" && len(pos) == 2 && pos[1] == "-" {
-		// The daemon's JSON limit includes the envelope and escaping, so raw
-		// input above that limit cannot fit and need not be read in full.
-		const limit = protocol.MaxJSONRequestBytes
-		raw, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
-		if err != nil {
-			return fmt.Errorf("reading the body from stdin: %w", err)
-		}
-		if len(raw) > limit {
-			return fmt.Errorf("stdin body is at least %d bytes; JSON request limit is %d bytes", len(raw), limit)
-		}
-		text = string(raw)
+	text, err := messageBody(pos, ask)
+	if err != nil {
+		return err
 	}
 	topic, tag := flags["topic"], flags["tag"]
 	if topic == "" {
