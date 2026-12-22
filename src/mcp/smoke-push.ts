@@ -21,7 +21,8 @@ const owner = new Bus({
   AGENT_BUS_TOKEN: process.env.AGENT_BUS_OWNER_TOKEN,
 });
 const myToken = await owner.token(me);
-const asMe = { ...process.env, AGENT_BUS_NAME: me, AGENT_BUS_TOKEN: myToken, AGENT_BUS_PUSH: "claude" };
+// The first-read wait has its own test (face.test.ts); here it would only slow each face.
+const asMe = { ...process.env, AGENT_BUS_NAME: me, AGENT_BUS_TOKEN: myToken, AGENT_BUS_PUSH: "claude", AGENT_BUS_PUSH_FIRST_READ_MS: "0" };
 
 const proc = Bun.spawn(["bun", "run", "server.ts"], {
   stdin: "pipe", stdout: "pipe", stderr: "pipe",

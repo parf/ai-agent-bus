@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import type { Envelope } from "./bus.ts";
 import { BusError } from "./bus.ts";
 import { QUIET_ATTEMPTS, startPush } from "./push.ts";
+import { KEEP_BYTES, KEEP_MESSAGES, keepPushed } from "./pushed.ts";
 
 // A push loop that keeps asking with a credential the daemon refuses costs one
 // refusal per backoff for as long as the session runs, and delivers nothing.
@@ -192,4 +194,91 @@ test("a refusal the daemon answered is still said every time", async () => {
   await Bun.sleep(60);
   push.stop(); await push.done;
   expect(said.filter(s => s.includes("503")).length).toBeGreaterThan(2);
+});
+
+// The pushed messages the Claude face keeps (pushed.ts).
+const pushedMessage = (id: string, body = "b"): Envelope =>
+  ({ message_id: id, from: "#peer@test", to: "#face@test", body, at: "2026-12-22T00:00:00Z" }) as Envelope;
+// Bounded, so a list that never empties fails its check rather than running on.
+const keptIds = (kept: ReturnType<typeof keepPushed>): string[] => {
+  const out: string[] = [];
+  for (let k = kept.take(); k && out.length < 100; k = kept.take()) out.push(k.message.message_id);
+  return out;
+};
+
+test("the bounds are 20 messages and 256 KB", () => {
+  expect([KEEP_MESSAGES, KEEP_BYTES]).toEqual([20, 262144]);
+});
+
+test("a kept message is given back once, oldest first, with its push time and what is left", () => {
+  const kept = keepPushed();
+  kept.add(pushedMessage("m1"), 1000);
+  kept.add(pushedMessage("m2"), 2000);
+  expect(kept.take()).toEqual({ message: pushedMessage("m1"), at: 1000, left: 1 });
+  expect(kept.take()).toEqual({ message: pushedMessage("m2"), at: 2000, left: 0 });
+  expect(kept.take()).toBeUndefined();
+  expect([kept.count(), kept.bytes()]).toEqual([0, 0]);
+});
+
+test("the oldest make room for the newest", () => {
+  const kept = keepPushed();
+  for (let i = 1; i <= KEEP_MESSAGES + 3; i++) kept.add(pushedMessage(`m${i}`));
+  expect(kept.count()).toBe(KEEP_MESSAGES);
+  const left = keptIds(kept);
+  expect(left).toHaveLength(KEEP_MESSAGES);
+  expect([left[0], left.at(-1)]).toEqual(["m4", `m${KEEP_MESSAGES + 3}`]);
+});
+
+test("the bytes kept never pass the bound", () => {
+  const kept = keepPushed(20, 1000);
+  const size = Buffer.byteLength(JSON.stringify(pushedMessage("m1", "x".repeat(300))));
+  for (let i = 1; i <= 5; i++) {
+    kept.add(pushedMessage(`m${i}`, "x".repeat(300)));
+    expect(kept.bytes()).toBeLessThanOrEqual(1000);
+  }
+  expect(Math.floor(1000 / size)).toBe(2);
+  expect(kept.bytes()).toBe(2 * size);
+  expect(keptIds(kept)).toEqual(["m4", "m5"]);
+});
+
+test("a message larger than the whole bound is not kept and pushes nothing out", () => {
+  const kept = keepPushed(20, 1000);
+  kept.add(pushedMessage("small"));
+  kept.add(pushedMessage("large", "x".repeat(2000)));
+  expect(keptIds(kept)).toEqual(["small"]);
+});
+
+test("the same id is kept once", () => {
+  const kept = keepPushed();
+  kept.add(pushedMessage("m1"), 1000);
+  kept.add(pushedMessage("m1"), 2000);
+  expect(kept.count()).toBe(1);
+  expect(kept.take()?.at).toBe(2000);
+});
+
+test("an answer to a kept message empties the list, and nothing is kept after it", () => {
+  const kept = keepPushed();
+  kept.add(pushedMessage("m1"));
+  kept.add(pushedMessage("m2"));
+  kept.answered("m2");
+  expect([kept.count(), kept.bytes()]).toEqual([0, 0]);
+  kept.add(pushedMessage("m3"));
+  expect(kept.take()).toBeUndefined();
+});
+
+test("an answer to a message already given back changes nothing", () => {
+  const kept = keepPushed();
+  kept.add(pushedMessage("m1"));
+  kept.add(pushedMessage("m2"));
+  expect(kept.take()?.message.message_id).toBe("m1");
+  kept.answered("m1");
+  kept.add(pushedMessage("m3"));
+  expect(keptIds(kept)).toEqual(["m2", "m3"]);
+});
+
+test("an answer to an id that was never kept changes nothing", () => {
+  const kept = keepPushed();
+  kept.add(pushedMessage("m1"));
+  kept.answered("other");
+  expect(keptIds(kept)).toEqual(["m1"]);
 });

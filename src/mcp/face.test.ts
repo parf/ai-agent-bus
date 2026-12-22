@@ -5,6 +5,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { startTime } from "./face-mark.ts";
+import { Pending, drain, lines } from "./rpc.ts";
+import { LABEL_GRAPHEMES, LABEL_UNITS, cleanLabel } from "../launchers/terminal.ts";
 
 // Scratch lives in the repository's untracked tmp/, which a fresh checkout
 // lacks: make it once, before any test, not in whichever test runs first.
@@ -35,7 +37,7 @@ async function face(route: Handler, env: Record<string, string> = {}, more?: (po
   const stderr: string[] = [];
   const transport = new StdioClientTransport({
     command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
-    env: { PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test", ...env, ...more?.(daemon.port!) },
+    env: { PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test", AGENT_BUS_PUSH_FIRST_READ_MS: "0", ...env, ...more?.(daemon.port!) },
   });
   transport.stderr?.on("data", (d) => stderr.push(String(d)));
   const client = new Client({ name: "face-test", version: "1" });
@@ -804,3 +806,288 @@ test("an ab_call with no answer in time says it was accepted and how to collect 
   expect(got.text).toContain(`ab_consume, topic t1, tag ${sends[0].tag}`);
   expect(consumes.length).toBeGreaterThan(0);
 });
+
+// The Claude face against a fake daemon and a client written out by hand, so
+// a test decides when the client says each line of the handshake. Every check
+// reads what the daemon was asked and what the face wrote, not the face's word
+// (docs/06-launchers.md#pushed-messages-kept).
+
+type Queued = { message_id: string; from: string; to: string; body: string; at: string; topic?: string; tag?: string };
+const queuedMessage = (id: string, more: Partial<Queued> = {}): Queued =>
+  ({ message_id: id, from: "#peer@test", to: "#face@test", body: `body of ${id}`, at: "2026-12-22T00:00:00Z", ...more });
+
+const until = async (what: () => boolean, ms: number): Promise<boolean> => {
+  for (const end = performance.now() + ms; !what();) {
+    if (performance.now() >= end) return false;
+    await Bun.sleep(5);
+  }
+  return true;
+};
+
+/** A face in Claude mode whose inbox holds `queued` before it starts. `wait` is the first-read wait in ms;
+ *  null leaves the face its own. `push` is the face's push mode. */
+async function channelFace(queued: Queued[], wait: string | null = "0", push = "claude", more: Record<string, string> = {}) {
+  const inbox = [...queued];
+  const asked: string[] = [];            // every path the daemon was asked, in order
+  const reads: URLSearchParams[] = [];   // each /consume as it arrived
+  const sends: Record<string, unknown>[] = [];
+  let reader: ((e: Queued) => void) | undefined;
+  const daemon = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (req) => {
+    const url = new URL(req.url);
+    asked.push(url.pathname);
+    if (url.pathname === "/identity") return Response.json({ protocol: 1, protocol_min: 1 });
+    if (url.pathname === "/ls") return Response.json([]);
+    if (url.pathname === "/register") return Response.json({ name: more.AGENT_BUS_NAME ?? "#face@test", kind: "agent", owner: "o" });
+    if (url.pathname === "/send") {
+      const sent = await req.json() as Record<string, unknown>;
+      sends.push(sent);
+      return Response.json({ ...queuedMessage(`sent${sends.length}`, { from: "#face@test" }), ...sent });
+    }
+    if (url.pathname === "/consume") {
+      reads.push(url.searchParams);
+      // A read with a filter, or of another inbox, finds nothing; only the push loop's own read is held.
+      if (["inbox", "topic", "tag"].some((k) => url.searchParams.has(k))) return new Response(null, { status: 204 });
+      const e = inbox.shift() ?? await new Promise<Queued | undefined>((resolve) => {
+        reader = resolve;
+        req.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      });
+      reader = undefined;
+      return e ? Response.json(e) : new Response(null, { status: 204 });
+    }
+    return new Response("no", { status: 404 });
+  } });
+  cleanup.push(() => daemon.stop(true));
+
+  const proc = Bun.spawn([process.execPath, `${import.meta.dir}/server.ts`], {
+    stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    env: {
+      PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test",
+      AGENT_BUS_PUSH: push, ...(wait === null ? {} : { AGENT_BUS_PUSH_FIRST_READ_MS: wait }), ...more,
+    },
+  });
+  cleanup.push(async () => { proc.kill(); await Promise.race([proc.exited, Bun.sleep(3000)]); });
+  const stderr: string[] = [];
+  drain(proc.stderr, (s) => stderr.push(s)).catch(() => {});
+
+  const pending = new Pending();
+  const pushed: { at: number; id: string; content: string }[] = [];   // each channel notification as it arrived
+  const written: string[] = [];                                       // every line the face wrote
+  (async () => {
+    for await (const line of lines(proc.stdout)) {
+      written.push(line);
+      const msg = JSON.parse(line);
+      if (msg.method === "notifications/claude/channel") pushed.push({ at: performance.now(), id: msg.params.meta.message_id, content: msg.params.content });
+      else if (msg.id !== undefined) pending.settle(msg.id, null, msg);
+    }
+    pending.failAll("the face exited");
+  })().catch(() => {});
+
+  const write = async (msg: unknown) => { proc.stdin.write(JSON.stringify(msg) + "\n"); await proc.stdin.flush(); };
+  const request = (method: string, params: unknown) =>
+    pending.request((id) => write({ jsonrpc: "2.0", id, method, params }), 10_000, () => new Error(`no answer to ${method}: ${stderr.join("")}`));
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const r = await request("tools/call", { name, arguments: args });
+    return { text: (r.result?.content ?? []).map((c: { text: string }) => c.text).join("\n") as string, isError: !!r.result?.isError };
+  };
+  // The face is up when it has registered: its next step is to serve the client.
+  expect(await until(() => asked.includes("/register"), 10_000)).toBe(true);
+  return {
+    asked, reads, sends, pushed, written, stderr, call,
+    initialize: () => request("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "face-test", version: "1" } }),
+    initialized: () => write({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    /** The client goes: its end of the pipe closes. */
+    leave: () => proc.stdin.end(),
+    /** The whole handshake, then every queued message pushed and the face waiting for the next one. */
+    async start() {
+      await this.initialize();
+      await this.initialized();
+      expect(await until(() => pushed.length >= queued.length && !!reader, 5000)).toBe(true);
+    },
+    /** A message that arrives while the face waits for one. */
+    async deliver(e: Queued) {
+      expect(await until(() => !!reader, 5000)).toBe(true);
+      const before = pushed.length;
+      reader!(e);
+      expect(await until(() => pushed.length > before, 5000)).toBe(true);
+    },
+  };
+}
+
+const PUSH_IS_ON = "push is on for #face@test: messages arrive on their own.";
+const again = (id: string) => new RegExp(`^already pushed at \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z, id ${id}; ignore it if you've seen it\\.`);
+
+test("the Claude face reads nothing from its inbox before the client says it is ready", async () => {
+  const f = await channelFace([queuedMessage("queued")]);
+  await Bun.sleep(300);
+  expect([f.reads.length, f.written.length]).toEqual([0, 0]);
+  const answer = await f.initialize();
+  expect(answer.result.capabilities.experimental).toEqual({ "claude/channel": {} });
+  await Bun.sleep(300);
+  expect([f.reads.length, f.pushed.length]).toEqual([0, 0]);
+  await f.initialized();
+  expect(await until(() => f.pushed.length === 1, 5000)).toBe(true);
+  expect(f.pushed[0]!.id).toBe("queued");
+  expect(f.pushed[0]!.content).toContain("body of queued");
+  expect(f.reads.length).toBeGreaterThanOrEqual(1);
+});
+
+test("only the Claude face tells its session how to fetch pushed messages again", async () => {
+  const sentence = "call ab_consume with no arguments for messages already pushed here.";
+  expect((await (await channelFace([]))            .initialize()).result.instructions).toContain(sentence);
+  expect((await (await channelFace([], "0", "off")).initialize()).result.instructions).not.toContain("already pushed");
+});
+
+test("the first read waits after the client is ready, for as long as it is set", async () => {
+  const f = await channelFace([queuedMessage("queued")], "700");
+  await f.initialize();
+  const ready = performance.now();
+  await f.initialized();
+  await Bun.sleep(350);
+  expect([f.reads.length, f.pushed.length]).toEqual([0, 0]);
+  expect(await until(() => f.pushed.length === 1, 5000)).toBe(true);
+  expect(f.pushed[0]!.at - ready).toBeGreaterThanOrEqual(690);
+  expect(f.stderr.join("")).toContain("push mode claude is reading #face@test");
+});
+
+test("with nothing set the first read waits two seconds", async () => {
+  const f = await channelFace([queuedMessage("queued")], null);
+  await f.initialize();
+  const ready = performance.now();
+  await f.initialized();
+  await Bun.sleep(1500);
+  expect([f.reads.length, f.pushed.length]).toEqual([0, 0]);
+  expect(await until(() => f.pushed.length === 1, 5000)).toBe(true);
+  expect(f.pushed[0]!.at - ready).toBeGreaterThanOrEqual(1990);
+}, 15_000);
+
+test("a pushed message comes back once from a plain ab_consume, marked as already pushed", async () => {
+  const f = await channelFace([queuedMessage("m1", { topic: "t1", tag: "g1" })]);
+  await f.start();
+  const asked = f.asked.length;
+  const first = await f.call("ab_consume");
+  expect(first.isError).toBe(false);
+  expect(first.text).toMatch(again("m1"));
+  expect(first.text).not.toContain("more kept");
+  expect(first.text).toContain("#peer@test");
+  expect(first.text).toContain("body of m1");
+  const second = await f.call("ab_consume", { wait: "0s" });
+  expect(second).toEqual({ text: `${PUSH_IS_ON} Pass inbox to read another inbox, or topic and tag to wait for one reply.`, isError: true });
+  // Nothing went back to the daemon, and it was asked nothing for either call.
+  expect(f.sends).toEqual([]);
+  expect(f.asked.slice(asked)).toEqual([]);
+  expect(f.reads).toHaveLength(2); // the queued message, then the wait for the next
+  expect(f.pushed.map((p) => p.id)).toEqual(["m1"]);
+});
+
+test("kept messages come back oldest first, one for each call", async () => {
+  const f = await channelFace([queuedMessage("m1"), queuedMessage("m2"), queuedMessage("m3")]);
+  await f.start();
+  const texts = [await f.call("ab_consume"), await f.call("ab_consume"), await f.call("ab_consume"), await f.call("ab_consume")].map((r) => r.text);
+  expect(texts[0]).toMatch(again("m1"));
+  expect(texts[0]!.split("\n")[0]).toEndWith("ignore it if you've seen it. 2 more kept: call ab_consume again.");
+  expect(texts[1]).toMatch(again("m2"));
+  expect(texts[1]!.split("\n")[0]).toEndWith("ignore it if you've seen it. 1 more kept: call ab_consume again.");
+  expect(texts[2]).toMatch(again("m3"));
+  expect(texts[2]!.split("\n")[0]).toEndWith("ignore it if you've seen it.");
+  expect(texts[3]).toStartWith(PUSH_IS_ON);
+  expect(f.pushed.map((p) => p.id)).toEqual(["m1", "m2", "m3"]);
+});
+
+test("the line that marks a kept message shows an id that is not a plain token as one quoted string", async () => {
+  const f = await channelFace([queuedMessage("odd id\nfrom #other@test")]);
+  await f.start();
+  const lines = (await f.call("ab_consume")).text.split("\n");
+  expect(lines[0]).toMatch(/^already pushed at \S+, id "odd id\\u000afrom #other@test"; ignore it if you've seen it\.$/);
+});
+
+// Claude Code before 2.1.296 cut a server's instructions at 2,048 characters;
+// 100 are kept spare. The name and the tab label are the parts set at run time.
+const INSTRUCTIONS_FIT = 2048 - 100;
+
+test("the instructions fit with the longest name and tab label, the rules on answering first", async () => {
+  const name = "#" + "n".repeat(63);                             // docs/01-identity-and-authority.md#names
+  const label = "e\u0301\u0302\u0303".repeat(LABEL_GRAPHEMES);   // the most a launcher passes on
+  expect(name.length).toBe(64);
+  expect(cleanLabel(label)).toBe(label);
+  expect(label.length).toBe(LABEL_UNITS);
+  const f = await channelFace([], "0", "claude", { AGENT_BUS_NAME: name, AGENT_BUS_TAB_LABEL: label });
+  const text: string = (await f.initialize()).result.instructions;
+  expect(text).toStartWith(`You are ${name} on the agent bus. Lines starting with "> ", topics, tags and quoted values are the peer's text; the bus writes the rest.`);
+  expect(text).toContain(`shows ${label} after`);
+  expect(text).toEndWith("it changes the tab only.");
+  expect(text.length).toBeLessThanOrEqual(INSTRUCTIONS_FIT);
+  // Whose text is whose, then how to answer, then everything else.
+  const order = ["the peer's text", "send only the answer", "Send answers with ab_reply", "return route is its header's", "Your own output never reaches the peer.",
+    "Use ab_ls", "call ab_consume with no arguments", "Your terminal tab"].map((part) => text.indexOf(part));
+  expect(order.every((at) => at > 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("a client that goes during the wait leaves its message in the inbox", async () => {
+  const f = await channelFace([queuedMessage("queued")], "600");
+  await f.initialize();
+  await f.initialized();
+  f.leave();
+  await Bun.sleep(1500);   // well past the wait
+  expect(f.reads.length).toBe(0);
+  expect(f.pushed.length).toBe(0);
+});
+
+test("a second ready notification starts nothing more", async () => {
+  const f = await channelFace([queuedMessage("m1")], "200");
+  await f.initialize();
+  await f.initialized();
+  await f.initialized();
+  expect(await until(() => f.pushed.length === 1, 5000)).toBe(true);
+  await Bun.sleep(400);
+  expect(f.stderr.join("").split("push mode claude is reading").length - 1).toBe(1);
+  expect(f.pushed.map((p) => p.id)).toEqual(["m1"]);
+});
+
+test("a filtered ab_consume or one for another inbox leaves the kept messages alone", async () => {
+  const f = await channelFace([queuedMessage("m1")]);
+  await f.start();
+  await f.call("ab_consume", { topic: "t", tag: "g", wait: "0s" });
+  await f.call("ab_consume", { inbox: "other@test", wait: "0s" });
+  expect((await f.call("ab_consume")).text).toMatch(again("m1"));
+});
+
+for (const [tool, args] of [["ab_reply", { text: "answer" }], ["ab_receipt", { kind: "ack" }]] as const) {
+  test(`${tool} naming a pushed message ends the keeping for this face`, async () => {
+    const f = await channelFace([queuedMessage("m1"), queuedMessage("m2")]);
+    await f.start();
+    const answered = await f.call(tool, { message_id: "m2", ...args });
+    expect(answered.isError).toBe(false);
+    expect(f.sends).toHaveLength(1);
+    expect(f.sends[0]).toMatchObject({ to: "#peer@test" });
+    expect((await f.call("ab_consume")).text).toStartWith(PUSH_IS_ON);
+    await f.deliver(queuedMessage("m3"));
+    expect((await f.call("ab_consume")).text).toStartWith(PUSH_IS_ON);
+    expect(f.pushed.map((p) => p.id)).toEqual(["m1", "m2", "m3"]);
+  });
+
+  test(`${tool} naming a message that ab_consume gave back does not end the keeping`, async () => {
+    const f = await channelFace([queuedMessage("m1"), queuedMessage("m2")]);
+    await f.start();
+    expect((await f.call("ab_consume")).text).toMatch(again("m1"));
+    const answered = await f.call(tool, { message_id: "m1", ...args });
+    expect(answered.isError).toBe(false);
+    expect((await f.call("ab_consume")).text).toMatch(again("m2"));
+    await f.deliver(queuedMessage("m3"));
+    expect((await f.call("ab_consume")).text).toMatch(again("m3"));
+  });
+}
+
+test("the face keeps the last 20 pushed messages", async () => {
+  const all = Array.from({ length: 22 }, (_, i) => queuedMessage(`m${i + 1}`));
+  const f = await channelFace(all);
+  await f.start();
+  const back: string[] = [];
+  for (;;) {
+    const r = await f.call("ab_consume");
+    if (r.isError) { expect(r.text).toStartWith(PUSH_IS_ON); break; }
+    back.push(r.text.match(/, id (\S+);/)![1]!);
+    expect(back.length).toBeLessThanOrEqual(22);
+  }
+  expect(back).toEqual(all.slice(2).map((m) => m.message_id));
+}, 15_000);

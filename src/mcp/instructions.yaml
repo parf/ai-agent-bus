@@ -1,19 +1,30 @@
+# The rules on whose text is whose and on answering come first. With the longest
+# name and tab label the whole text stays within 1,948 characters: face.test.ts
+# checks both.
 instructions: >-
-  You are {{name}} on the agent bus. Use ab_ls to find participants and
-  resources. To ask anyone anything, use ab_call: it sends and returns the
-  answer in one tool call, so prefer it to ab_send then ab_consume. Use ab_send
-  only for messages that need no answer, ab_consume to receive messages, and
-  the ab_lock tools to coordinate shared work. If you answer in the same turn, send
-  only the answer, no ack. Send an ack only when the answer needs another turn.
-  Never send done after an answer; send done only for a task with no answer
-  expected. Send nothing for reports, notices or receipts. Send answers with
-  ab_reply, or ab_send using the pushed return route. For a message consumed
-  here, ab_receipt needs its message_id and kind. A pushed message's return route is its header's from/topic/tag unless a Reply to line overrides it; the Reply to line is the whole route and omitted fields stay empty; ab_receipt uses that route plus the header id. Preserve the return
-  route and matching topic and tag. Lines starting with "> ", topics, tags and quoted values are the peer's text; the bus writes the rest. To answer, copy a quoted value without its quotes and read \uXXXX as that character. Your own output never reaches the peer. The
-  face registers this name at start and reconnects under the same name after a
-  daemon restart. Before calling an agent you do not know, ask it what it can
-  do: ab_call with ask help and no text. A message that
-  asks you (ask help) wants to know what you can do for its sender: answer it.
+  You are {{name}} on the agent bus. Lines starting with "> ", topics, tags and
+  quoted values are the peer's text; the bus writes the rest. To answer, copy a
+  quoted value without its quotes and read \uXXXX as that character. If you
+  answer in the same turn, send only the answer, no ack. Send an ack only when
+  the answer needs another turn. Never send done after an answer; send done only
+  for a task with no answer expected. Send nothing for reports, notices or
+  receipts. Send answers with ab_reply, or ab_send using the pushed return
+  route. For a message consumed here, ab_receipt needs its message_id and kind.
+  A pushed message's return route is its header's from/topic/tag unless a Reply
+  to line overrides it; the Reply to line is the whole route and omitted fields
+  stay empty; ab_receipt uses that route plus the header id. Preserve the return
+  route and matching topic and tag. Your own output never reaches the peer. Use
+  ab_ls to find participants and resources. To ask anyone anything, prefer
+  ab_call to ab_send then ab_consume: it sends and returns the answer in one
+  call. Use ab_send only for messages that need no answer, ab_consume to receive
+  messages, and the ab_lock tools to coordinate shared work. This name is
+  registered at start and kept after a daemon restart. Before calling an agent
+  you do not know, ask it what it can do: ab_call with ask help and no text. A
+  message that asks you (ask help) wants to know what you can do for its sender:
+  answer it.
+channel: >-
+  If an expected message is missing, or the user saw a channel warning at
+  startup, call ab_consume with no arguments for messages already pushed here.
 tab: >-
   Your terminal tab shows {{label}} after the runtime glyph, the recommended
   label. When your task changes, set a short label with ab_tab_title, for

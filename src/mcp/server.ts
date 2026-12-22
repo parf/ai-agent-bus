@@ -16,6 +16,7 @@ import { beingRead, catalogue, listing } from "./catalogue.ts";
 import { answerSessionAsk } from "./session-help.ts";
 import { startPush, RENAME_READER_RETRY_MS, type Held, type Push } from "./push.ts";
 import { faceCodex, transientDelivery } from "./codex.ts";
+import { keepPushed } from "./pushed.ts";
 import { version, versionOutput } from "./version.ts";
 import { ascii, describe, label, sidecarMessage, codexMessage } from "./messages.ts";
 import { CALL_MAX_MS } from "./tool-access.ts";
@@ -112,6 +113,10 @@ function remember(e: Envelope) {
     : { from: e.from, topic: e.topic, tag: e.tag });
   if (consumed.size > REMEMBER) consumed.delete(consumed.keys().next().value!);
 }
+
+// Claude mode: the last messages pushed into the session, which a plain
+// ab_consume gives back (docs/06-launchers.md#pushed-messages-kept).
+const pushedKept = keepPushed();
 
 // Both ab_reply and ab_receipt need the envelope this session consumed, and
 // both fail the same way without it.
@@ -436,8 +441,8 @@ const server = new Server(
       // connection outright, not just the notification.
       ...(mode === "claude" ? { experimental: { "claude/channel": {} } } : {}),
     },
-    instructions: person ? PERSON_INSTRUCTIONS : general.instructions.replaceAll("{{name}}", bus.name) + (process.env.AGENT_BUS_TAB_LABEL
-      ? ` ${general.tab.replaceAll("{{label}}", process.env.AGENT_BUS_TAB_LABEL)}` : ""),
+    instructions: person ? PERSON_INSTRUCTIONS : general.instructions.replaceAll("{{name}}", bus.name) + (mode === "claude" ? ` ${general.channel}` : "")
+      + (process.env.AGENT_BUS_TAB_LABEL ? ` ${general.tab.replaceAll("{{label}}", process.env.AGENT_BUS_TAB_LABEL)}` : ""),
   },
 );
 
@@ -553,6 +558,15 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // refused — saying "messages arrive on their own" is false, and it
         // would leave the inbox unread until a restart. `push` is still
         // undefined during the startup window the comment above guards.
+        // A message push already handed to the session comes first, one per
+        // call and once: the inbox no longer holds it
+        // (docs/06-launchers.md#pushed-messages-kept).
+        const again = !inbox && !topic && !tag ? pushedKept.take() : undefined;
+        if (again) {
+          const more = again.left ? ` ${again.left} more kept: call ab_consume again.` : "";
+          // This line is the face's own: its id is shown like every other value the bus writes.
+          return text(`already pushed at ${new Date(again.at).toISOString()}, id ${label(again.message.message_id)}; ignore it if you've seen it.${more}\n${describe(again.message)}`);
+        }
         if (pushing && (push?.running() ?? true) && !inbox && !topic && !tag) {
           return text(`push is on for ${bus.name}: messages arrive on their own. Pass inbox to read another inbox, or topic and tag to wait for one reply.`, true);
         }
@@ -591,6 +605,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
       }
       case "ab_reply": {
         const id = need(args, "message_id"), body = need(args, "text");
+        pushedKept.answered(id);
         const original = consumed.get(id);
         if (!original) return text(noContext(id), true);
         const e = await bus.send({
@@ -607,6 +622,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // second place to edit, and the refusal it sends back is the better
         // answer anyway — what matters is that the face does not swallow it.
         const id = need(args, "message_id"), kind = need(args, "kind");
+        pushedKept.answered(id);
         const explicit = optionalNonEmpty(args, "to");
         const original = explicit
           ? { from: explicit, topic: maybe(args, "topic"), tag: maybe(args, "tag") }
@@ -890,6 +906,20 @@ let takenOver = false; // told to let go: never reads this name again
 let forkTried = false, takeoverTried = false; // each once per face, never a loop
 let recheck: ReturnType<typeof setInterval> | undefined;
 const RECHECK_MS = 30_000;
+// Claude mode reads its inbox only once the client is ready for it: after
+// notifications/initialized, and then after a wait. Claude Code's log shows its
+// channel listener attached 5 to 14 ms after it sends that notification, and
+// it sends nothing when it has. The wait is a margin drawn from that order of
+// log lines: not a signal, and not a proven loss. A message stays in the inbox
+// until it ends. AGENT_BUS_PUSH_FIRST_READ_MS sets it for tests.
+const FIRST_READ_WAIT_MS = 2_000;
+const firstReadWait = (v = process.env.AGENT_BUS_PUSH_FIRST_READ_MS): number => {
+  const ms = v === undefined || v.trim() === "" ? NaN : Number(v);
+  return Number.isFinite(ms) && ms >= 0 ? ms : FIRST_READ_WAIT_MS;
+};
+let clientReady = mode !== "claude";
+let firstRead: ReturnType<typeof setTimeout> | undefined;
+let leaving = false; // the client is gone: nothing reads for it any more
 const takeover = process.env.AGENT_BUS_TAKEOVER === "1";
 const sessionFile = () => process.env.AGENT_BUS_SESSION_FILE;
 // A fork is a session the runtime started from this one under another id, so
@@ -954,7 +984,7 @@ held.transient = transientDelivery;
 held.notice = (s) => { void tell(s).catch(() => {}); };
 
 function readInbox(afterRename = false): void {
-  if (!deliver || takenOver || push?.running()) return;
+  if (!clientReady || leaving || !deliver || takenOver || push?.running()) return;
   push = startPush(bus, deliver, log, undefined, afterRename ? RENAME_READER_RETRY_MS : 0, process.env, refuse, () => {
     if (refusal) log(`push: ${bus.name} is readable again`);
     refusal = undefined;
@@ -1018,11 +1048,17 @@ transport.send = async (message: Parameters<typeof sendResponse>[0]) => {
   await sendResponse(message);
   if (after && "result" in message) after();
 };
+const sayReading = () => { if (push) log(`push mode ${mode} is reading ${bus.name}`); };
+server.oninitialized = () => {
+  if (clientReady || firstRead) return;
+  firstRead = setTimeout(() => { clientReady = true; readInbox(); sayReading(); }, firstReadWait());
+};
 await server.connect(transport);
 
 // When the client goes away the face has no reader to deliver to. A poll
 // left running would keep taking messages nobody will see.
 function shutDown(why: string): void {
+  leaving = true;
   if (!push?.running() && alsoStop.length === 0) return;
   log(`stopping: ${why}`);
   push?.stop();
@@ -1064,6 +1100,7 @@ if (mode === "claude") {
         },
       },
     });
+    pushedKept.add(e);
   };
   readInbox();
 } else if (mode === "codex") {
@@ -1085,4 +1122,4 @@ if (mode === "claude") {
 } else if (mode !== "off" && mode !== "") {
   log(`AGENT_BUS_PUSH=${mode} is not a mode; use claude, codex or off`);
 }
-if (push) log(`push mode ${mode} is reading ${bus.name}`);
+sayReading();

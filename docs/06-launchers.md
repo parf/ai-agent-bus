@@ -383,6 +383,8 @@ checkout or manual marketplace path is needed.
 |---|---|---|
 | `plugin:agent-bus@agent-bus-local · not on the approved channels allowlist`; tools work, nothing is pushed | The effective policy has no entry for `agent-bus-local`, so Anthropic's default channel list applies | Add the allowlist to the managed policy: [API-key accounts](#api-key-accounts) or [Team and Enterprise](#team-and-enterprise-administration) |
 
+- While the warning shows, or whenever a message does not appear, have the session call `ab_consume` with no arguments: it returns [what was pushed](#pushed-messages-kept).
+
 ### API-key accounts
 
 A Console or API-key account has no org policy: its `remote-settings.json` is
@@ -431,6 +433,22 @@ organizations using official channel plugins must include those entries too.
 - Confirm that it contains the allowlist; do not edit that cache.
 - Enabling Channels alone is insufficient when the private plugin is not allowlisted.
 - First-use workspace trust is separate from channel approval; see [smart launchers](#smart-launchers).
+
+### Pushed messages kept
+
+Claude Code does not tell the plugin whether the session listens to its channel. A session that does not listen can still fetch what was pushed to it.
+
+| | |
+|---|---|
+| First read | 2 seconds after Claude Code connects the plugin. Until then messages wait in the inbox |
+| Kept | The last 20 pushed messages, up to 256 KB together, in the memory of that session's plugin process. A larger message is not kept |
+| Fetch | `ab_consume` with no arguments returns the oldest kept message and says how many are left. It begins `already pushed at <time>, id <id>; ignore it if you've seen it` |
+| Once | A message is returned one time, to that session only, and only when it asks. Nothing goes back to the inbox, so the bus still hands each message over [once](04-messaging.md#one-reader-per-inbox) |
+| Ends | The first `ab_reply` or `ab_receipt` naming a pushed message that was not fetched shows that the session listens. The list is emptied and nothing more is kept |
+| Lost | When the plugin process ends: session exit, resume or an `/mcp` reconnect |
+
+- Not confirmed: this fetch when the account's own policy refuses the channel, the case of the [allowlist warning](#allowlist-warning). It is expected to behave like any session that does not listen: tools work and `ab_consume` returns the kept messages.
+- The keeping also ends when the session answers a message id it learned elsewhere, and it does not start again if Claude Code stops listening later in the same run; a new plugin process keeps again.
 
 ## Runtime isolation and recovery
 

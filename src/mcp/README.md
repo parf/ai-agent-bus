@@ -165,7 +165,9 @@ that answers it.
 
 While push is on, the loop holds the inbox's one unfiltered read
 ([messaging § one reader per inbox](../../docs/04-messaging.md#one-reader-per-inbox)),
-so an unfiltered `ab_consume` is refused and says why. A **filtered** one —
+so an unfiltered `ab_consume` reads nothing from the inbox: it is refused and
+says why. In Claude mode it first returns the
+[pushed messages the face kept](../../docs/06-launchers.md#pushed-messages-kept). A **filtered** one —
 topic and tag — is still served, ahead of the loop, which is how a session
 collects the reply to something it sent.
 
@@ -206,6 +208,7 @@ See [module boundaries](../MODULES.md#languages) for the language split.
 | `instructions.yaml` | general MCP instructions, including receipt and completion policy |
 | `resources.ts` | 📚 cards as MCP Resources: listed one to one, and a read asked of the card's source — an Agent over the bus, an MCP Service, or an `https://` fetch |
 | `push.ts` | the reader loop every push mode shares |
+| `pushed.ts` | the pushed messages the Claude face keeps for a plain `ab_consume` |
 | `messages.ts` | how a delivered message reads in the session, with the route to answer it |
 | `catalogue.ts` | what `ab_ls` lists (by default only agents with a reader) and shows for each record |
 | `codex.ts` | the Codex App Server client, over a loopback WebSocket or stdio |

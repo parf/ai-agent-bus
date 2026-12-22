@@ -219,7 +219,8 @@ if (args[0] === "serve") {
   client.fallbackNotificationHandler = async n => {
     if (n.method === "notifications/claude/channel" && value("--channels") === "plugin:agent-bus@agent-bus-local") delivered = String((n.params as any).content);
   };
-  const faceEnv = { ...process.env, ...config.env } as Record<string, string>;
+  // This client listens before it connects, so its face need not wait before the first read.
+  const faceEnv = { AGENT_BUS_PUSH_FIRST_READ_MS: "0", ...process.env, ...config.env } as Record<string, string>;
   // A face beside a launcher from before account resets: the launcher never said it can switch.
   if (process.env.TEST_RESET_NO_CAPABILITY) delete faceEnv.AGENT_BUS_RESET_ACCOUNT;
   const transport = new StdioClientTransport({ command: config.command, args: config.args, env: faceEnv });
