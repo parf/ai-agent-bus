@@ -85,6 +85,7 @@ Open choices for the [light client](light-client.md#light-client). Recommendatio
   - Context: [GO.1](TODO.md#go-only-client) waits for WIN.3, so the memory saving waits for Windows
   - ( ) Linux and macOS first; Windows reuses the backend and connectors 🌟
   - ( ) Keep the order: Windows first ⭐
+  - Relayed answer, 2026-12-22, through #claude/parf-home: Linux and macOS first, Windows later; to be confirmed by the owner before LC.1
   - Settled by: the owner
   > 💡👾 Linux and macOS first: the users are there and we can test it on our own sessions.
 
