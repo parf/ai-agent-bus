@@ -1,5 +1,5 @@
-// agent-bus: the CLI face. Every verb is one call to the daemon; no routing,
-// no retry and no domain logic lives here. See src/MODULES.md.
+// agent-bus: the CLI face. The daemon owns routing and permission checks.
+// See src/MODULES.md.
 package main
 
 import (
@@ -468,13 +468,19 @@ func send(args []string) error {
 		e.ReplyTo = &protocol.ReplyTo{Name: back, Topic: e.Topic, Tag: e.Tag}
 	}
 	out, code, err := call("POST", "/send", nil, e)
-	if err == nil && code < 400 {
-		var sent protocol.SendResult
-		if json.Unmarshal(out, &sent) == nil && sent.Readers != nil && *sent.Readers == 0 {
+	if err := show(out, code, err); err != nil {
+		return err
+	}
+	var sent protocol.SendResult
+	if json.Unmarshal(out, &sent) == nil {
+		if sent.Readers != nil && *sent.Readers == 0 {
 			fmt.Fprintln(os.Stderr, protocol.NoReadWaiting(sent.To))
 		}
+		if back := answerRoute(sent); back != "" {
+			warnAnswer(context.Background(), sent.To, back)
+		}
 	}
-	return show(out, code, err)
+	return nil
 }
 
 // call is send plus the wait for its answer. There is no third verb on the

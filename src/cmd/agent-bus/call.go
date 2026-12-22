@@ -130,6 +130,11 @@ func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, re
 	if err := json.Unmarshal(sent, &accepted); err != nil || accepted.ID == "" {
 		return nil, fmt.Errorf("could not read the send acceptance (the message may have been accepted; do not resend it)")
 	}
+	if back := answerRoute(accepted); back != "" {
+		check, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go warnAnswer(check, accepted.To, back)
+	}
 	q := url.Values{"topic": {e.Topic}, "tag": {e.Tag}}
 	if accepted.Readers != nil {
 		q.Set("call", accepted.ID)

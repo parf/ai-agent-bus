@@ -1,8 +1,6 @@
-// The MCP face. Its tools (README.md's TL;DR lists them), each one call to the daemon and nothing else: no
-// routing, no retry, no domain logic — see src/MODULES.md. ab_rename is the
-// one exception to "one call": an address change is register-then-unregister,
-// because there is no rename on the daemon and a session must never be left
-// with no address at all.
+// The MCP face passes requests to the daemon, which owns routing and
+// permissions. See src/MODULES.md. ab_rename registers the new address
+// before releasing the old one so a session always has an address.
 //
 // Tool names are ab_*: a client exposes them as mcp__<server>__<tool> and a
 // model's tool names may not contain a colon (docs/glossary.md).
@@ -13,6 +11,7 @@ import { CallToolRequestSchema, ListResourcesRequestSchema, ListResourceTemplate
 import { normalizeTags } from "./tags.ts";
 import { Bus, BusError, defaultName, type Envelope, type Record_, withOwnerACL, runtimeTags } from "./bus.ts";
 import { beingRead, catalogue, listing } from "./catalogue.ts";
+import { answerWarnings } from "./answer-warning.ts";
 import { answerSessionAsk } from "./session-help.ts";
 import { startPush, RENAME_READER_RETRY_MS, type Held, type Push } from "./push.ts";
 import { faceCodex, transientDelivery } from "./codex.ts";
@@ -103,6 +102,7 @@ type ReplyTo = { from: string; topic?: string; tag?: string };
 const consumed = new Map<string, ReplyTo>();
 // Person mode's own call routes, tag to topic: the only answers its ab_consume may collect.
 const callRoutes = new Map<string, string>();
+const answerWarning = answerWarnings();
 const REMEMBER = 200;
 // Where an answer to this message belongs: the sender, unless the request
 // named a third party (docs/04-messaging.md#reply-routing).
@@ -499,14 +499,16 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
       }
       case "ab_send": {
         const topic = maybe(args, "topic"), tag = maybe(args, "tag"), ask = askOf(args);
-        const e = await bus.send({ to: need(args, "to"), body: ask ? "" : need(args, "text"), topic, tag, ask });
+        const sender = bus;
+        const e = await sender.send({ to: need(args, "to"), body: ask ? "" : need(args, "text"), topic, tag, ask });
         // The topic and tag come back because they are what a reply is
         // matched on (docs/04-messaging.md#request-and-reply).
         const how = [topic && `topic ${topic}`, tag && `tag ${tag}`].filter(Boolean).join(", ");
         const accepted = `the bus accepted ${e.message_id} for ${e.to}${how ? ` (${how})` : ""}`;
-        if (e.readers === undefined) return text(accepted);
+        const warning = person ? "" : await answerWarning(sender, e);
+        if (e.readers === undefined) return text(accepted + warning);
         const notice = e.readers === 0 ? `\n${noReadWaiting(e.to)}` : "";
-        return { ...text(`${accepted}\nreaders: ${e.readers}${notice}`), structuredContent: { readers: e.readers } };
+        return { ...text(`${accepted}\nreaders: ${e.readers}${notice}${warning}`), structuredContent: { readers: e.readers } };
       }
       case "ab_call": {
         // ab_send plus a filtered ab_consume in one tool call, as `agent-bus
@@ -523,13 +525,18 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // wait and reply_to naming this session reserve the answer for this
         // filtered read, so a push reader on the same inbox cannot take it
         // between the send and the read, or after an ack.
-        const sent = await bus.send({ to, body, topic, tag, ask, wait: `${ms}ms`, reply_to: { name: bus.name, topic, tag } });
+        const sender = bus;
+        const sent = await sender.send({ to, body, topic, tag, ask, wait: `${ms}ms`, reply_to: { name: sender.name, topic, tag } });
         if (person) {
           callRoutes.set(tag, topic);
           for (const old of callRoutes.keys()) { if (callRoutes.size <= PERSON_CALL_ROUTES) break; callRoutes.delete(old); }
         }
+        // Start the filtered read immediately. A late result includes any
+        // confirmed warning already available when the wait ends.
+        let warning = "";
+        if (!person) void answerWarning(sender, sent).then(note => { warning = note; });
         const late = (why: string) => text(`${why}: the bus accepted ${sent.message_id} for ${sent.to}; do not resend it. ` +
-          (pushing ? `A late answer arrives on its own (${route}).` : `Collect a late answer with ab_consume, ${route}.`));
+          (pushing ? `A late answer arrives on its own (${route}).` : `Collect a late answer with ab_consume, ${route}.`) + warning);
         try {
           for (;;) {
             const left = deadline - Date.now();

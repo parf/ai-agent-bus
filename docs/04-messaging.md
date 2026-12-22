@@ -339,6 +339,9 @@ A reply is an ordinary `send`. The client retains the consumed envelope and
 fills in its return destination, topic and tag for `reply <message-id>`.
 The receiver's ACL must admit the answerer, except that every record admits `#bus` ([answers](02-access.md#answers)).
 
+- After a direct agent request is accepted, the CLI and MCP can warn “may not answer” for the selected reply address. Check its Allow before expecting a reply. The CLI writes to stderr. MCP includes the warning in `ab_send` or a late `ab_call` result. Calls keep their original wait. MCP remembers a positive check for 60 seconds.
+- The check skips people, replies, receipts, `#bus`, queues, fan-out, mounts and agents with `deliver_to`. An unavailable check adds no warning.
+
 - Reply context stays in the client: the MCP face keeps it in memory, and the CLI saves it for a later invocation.
 - The daemon separately holds bounded, temporary [reply reservations](#one-reader-per-inbox); it does not retain consumed envelopes for a later reply command.
 - A client that has lost the routing context cannot recover it from the consumed inbox message.

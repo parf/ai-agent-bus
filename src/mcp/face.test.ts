@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { answerWarnings } from "./answer-warning.ts";
 import { startTime } from "./face-mark.ts";
 import { Pending, drain, lines } from "./rpc.ts";
 import { LABEL_GRAPHEMES, LABEL_UNITS, cleanLabel } from "../launchers/terminal.ts";
@@ -806,6 +807,134 @@ test("an ab_call with no answer in time says it was accepted and how to collect 
   expect(got.text).toContain(`ab_consume, topic t1, tag ${sends[0].tag}`);
   expect(consumes.length).toBeGreaterThan(0);
 });
+
+test("ab_send answer warning follows acceptance and clears on a grant", async () => {
+  const paths: string[] = [];
+  let permit = false;
+  const { call } = await face((_req, url) => {
+    paths.push(url.pathname);
+    if (url.pathname === "/send") return Response.json({ message_id: "ok", from: "#face@test", to: "#peer@test", readers: 0 });
+    if (url.pathname === "/lookup") return Response.json({ name: url.searchParams.get("name"), kind: "agent" });
+    if (url.pathname === "/may-send" && url.searchParams.get("name") === "#face@test") {
+      return Response.json({ who: url.searchParams.get("who"), may_send: permit });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const send = () => call("ab_send", { to: "#peer@test", text: "hi" });
+  const first = await send();
+  expect(first.isError).toBe(false);
+  expect(first.text).toContain("the bus accepted ok");
+  expect(first.text).toContain("no read is waiting");
+  expect(first.text).toContain("#peer@test may not answer #face@test");
+  permit = true;
+  expect((await send()).text).not.toContain("warning");
+  expect((await send()).text).not.toContain("warning");
+  expect(paths).toEqual(["/send", "/lookup", "/may-send", "/send", "/lookup", "/may-send", "/send"]);
+});
+
+test("ab_call answer warning runs alongside the filtered wait", async () => {
+  let reading!: () => void;
+  const started = new Promise<void>(resolve => { reading = resolve; });
+  let sent = 0;
+  const { call } = await face(async (_req, url) => {
+    if (url.pathname === "/send") return Response.json({ message_id: String(++sent), from: "#face@test", to: "#peer@test" });
+    if (url.pathname === "/lookup") return Response.json({ name: "#peer@test", kind: "agent" });
+    if (url.pathname === "/may-send") {
+      await started;
+      return Response.json({ who: "#peer@test", may_send: false });
+    }
+    if (url.pathname === "/consume") {
+      reading();
+      await Bun.sleep(400);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const result = await call("ab_call", { to: "#peer@test", text: "check", wait: "300ms" });
+  expect(sent).toBe(1);
+  expect(result.isError).toBe(false);
+  expect(result.text).toContain("the bus accepted 1");
+  expect(result.text).toContain("#peer@test may not answer #face@test");
+});
+
+test("ab_send answer warning has a bounded check and leaves acceptance intact", async () => {
+  let sends = 0, checks = 0;
+  const { call } = await face(async (_req, url) => {
+    if (url.pathname === "/send") return Response.json({ message_id: String(++sends), from: "#face@test", to: "#peer@test" });
+    if (url.pathname === "/lookup") return Response.json({ name: "#peer@test", kind: "agent" });
+    if (url.pathname === "/may-send") {
+      checks++;
+      await Bun.sleep(1500);
+      return Response.json({ who: "#peer@test", may_send: false });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const start = performance.now();
+  const result = await call("ab_send", { to: "#peer@test", text: "hi" });
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect([sends, checks]).toEqual([1, 1]);
+  expect(result.text).toBe("the bus accepted 1 for #peer@test");
+  expect(result.isError).toBe(false);
+});
+
+// answerWarnings on its own (answer-warning.ts).
+{
+  const sent = { message_id: "m", from: "#ask", to: "#peer", at: "", body: "hi" };
+  const agent = { name: sent.to, kind: "agent" };
+
+  test("answer warning caches permission for 60 seconds only for the same route", async () => {
+    let now = 0, permit = true;
+    const check = answerWarnings(() => now);
+    const queries: string[] = [];
+    const bus = { async get(path: string) {
+      const url = new URL(path, "http://fixture");
+      if (url.pathname === "/lookup") return { ...agent, name: url.searchParams.get("name") };
+      const who = url.searchParams.get("who");
+      queries.push(`${who} -> ${url.searchParams.get("name")}`);
+      return { who, may_send: permit };
+    } };
+    expect(await check(bus, sent)).toBe("");
+    permit = false;
+    now = 59_999;
+    expect(await check(bus, sent)).toBe("");
+    expect(await check(bus, { ...sent, reply_to: { name: "#back" } })).toContain("#peer may not answer #back");
+    expect(await check(bus, { ...sent, to: "#other" })).toContain("#other may not answer #ask");
+    now = 60_000;
+    expect(await check(bus, sent)).toContain("#peer may not answer #ask");
+    permit = true;
+    expect(await check(bus, sent)).toBe("");
+    expect(queries).toEqual(["#peer -> #ask", "#peer -> #back", "#other -> #ask", "#peer -> #ask", "#peer -> #ask"]);
+  });
+
+  test("answer warning skips people, replies, receipts, mounts and indirect routes", async () => {
+    const check = answerWarnings();
+    const paths: string[] = [];
+    const bus = { async get(path: string) { paths.push(path); return { ...agent, subs: ["#next"] }; } };
+    for (const change of [{ from: "alice" }, { to: "#bus" }, { to: "jobs" }, { to: "#far:peer" },
+      { re: "x" }, { receipt: "ack" as const }]) {
+      expect(await check(bus, { ...sent, ...change })).toBe("");
+    }
+    expect(paths).toHaveLength(0);
+    expect(await check(bus, sent)).toBe("");
+    expect(paths).toEqual(["/lookup?name=%23peer"]);
+  });
+
+  test("answer warning needs an explicit decision for the same principal", async () => {
+    const check = answerWarnings();
+    let checks = 0;
+    for (const result of [null, {}, { who: "#peer" }, { who: "#peer", may_send: 0 },
+      { who: "#other", may_send: false }, new Error("unavailable")]) {
+      const bus = { async get(path: string) {
+        if (path.startsWith("/lookup?")) return agent;
+        checks++;
+        if (result instanceof Error) throw result;
+        return result;
+      } };
+      expect(await check(bus, sent)).toBe("");
+    }
+    expect(checks).toBe(6);
+  });
+}
 
 // The Claude face against a fake daemon and a client written out by hand, so
 // a test decides when the client says each line of the handshake. Every check
