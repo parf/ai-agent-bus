@@ -47,10 +47,66 @@ Measured 2026-12-22 on the development node with 43 launchers and 42 faces runni
 
 ## Limits found
 
-- **Claude needs a local child.** Its [channel reference](https://code.claude.com/docs/en/channels-reference) says Claude Code starts a channel as a subprocess and speaks over stdio, so each Claude session keeps one channel connector.
-- **The `ab-*` command cannot exit after start.** It relaunches the runtime after a crash or a reset and restores the terminal, which needs a parent in that terminal. Its other work can move to the backend: watching the face, reset and state hooks, delivery to Codex, OpenCode and agy.
-- **Codex starts its own tool server**, separate from the process that delivers to it ([two clients](../../src/mcp/README.md#one-app-server-two-clients)). Whether Codex, OpenCode and agy accept a direct connection is unchecked.
+- **Claude needs a local child for channels.** Its [channel reference](https://code.claude.com/docs/en/channels-reference) says Claude Code starts a channel as a subprocess and speaks over stdio, so each Claude session keeps one thin channel connector. Direct HTTP works for ordinary tools ([trials](#direct-connection-trials)).
+- **The `ab-*` command cannot exit after start.** It relaunches the runtime after a crash or a reset and restores the terminal, which needs a parent in that terminal. Its other work moves to the backend: identity, bindings, control hooks, and delivery to Codex, OpenCode and agy.
+- **Codex and OpenCode connect directly to a local HTTP tool server** with per-session bearer credentials, needing no stdio tool subprocess ([trials](#direct-connection-trials)). **agy** connects over HTTP too, though its shared `mcp_config.json` needs a per-session credential mechanism before dropping its plugin connector.
 - **One crash reaches every session.** Today it reaches one. The [rules](#rules-for-the-backend) below answer this.
+
+## Study results
+
+Completed 2026-12-22 (LC.0, no product code).
+
+### Launcher job homes
+
+Measured across `src/launchers/*.ts` (3,766 prod lines, 5,822 test/smoke) and `src/mcp/*.ts` (4,778 prod lines, 5,212 test/smoke).
+
+| Current job and modules | Home | Why |
+|---|---|---|
+| CLI flags (`--descr`, `--tag`, `--fresh`, `--take-over`, `--restart`, `-2`..`-5`, `--3p`, `--version`, `--help`) (`launcher.ts`, `restart.ts`, `tags.ts`, `description.ts`) | `ab-*` connector | Reads caller arguments and hands validated options to the backend |
+| Foreground runtime spawn, signal forwarding, `--restart` backoff, relaunch after reset, process-group cleanup (`launcher.ts`, `restart.ts`) | `ab-*` connector | Must remain the runtime's parent inside the user's terminal |
+| Terminal title, palette, kitty/Konsole/tmux styling, state glyphs (`❓`, `🟥`, `🔇`), exit restore (`terminal.ts`) | `ab-*` connector | Needs direct access to the caller's TTY and mux; restores even when the backend is down |
+| Pre-launch host setup: Claude folder trust, auto-mode notice, channel plugin install, agy plugin install, Codex/OpenCode local server start and listener check (`claude-trust.ts`, `claude-launch.ts`, `plugin-steps.ts`, `agy-plugin.ts`, `runtime-listener.ts`, `runtime-auth.ts`) | `ab-*` connector | Owns local child processes, private run dir and runtime binaries; backend supplies session URLs/tokens |
+| Session discovery, resume selection, binding locks, identity claim, rename, fork naming, idle release (`sessions.ts`, `identity.ts`, `local.ts`, `state.ts`) | Backend | Pure bus and state-dir rules; one owner removes cross-launcher races |
+| Control endpoint (`/rename`, `/fork`, `/label`, `/state`, `/bind`, `/reset`) (`control.ts`, `claude-hooks.ts`, `state-events.ts`) | Backend | Replaces one loopback HTTP listener per session; forwards terminal/TUI actions to the connector |
+| MCP tools, resources, bigfile fence, person mode, session help/image asks (`server.ts`, `resources.ts`, `bigfile-fence.ts`, `person.ts`, `session-help.ts`, `session-images.ts`, `bus.ts`, `messages.ts`) | Backend | One Go server shares the CLI's bus client and TLS pinning; reached over loopback HTTP or the channel connector |
+| Claude channel stdio bridge (`notifications/claude/channel`) (`server.ts`) | Channel connector | Claude Code requires a local stdio subprocess for channels; connector only forwards stdio to the backend |
+| Push delivery loops, retry/held notices, Codex App Server / OpenCode HTTP / agy adapters, face-absence watch (`push.ts`, `push-binding.ts`, `codex.ts`, `opencode.ts`, `agy.ts`, `face-mark.ts`) | Backend | One process watches every session's inbox and delivers; connector prints unsent notices on quit after drain |
+| Ask AI bridge, native turns and `admin-mcp` (`ask-ai.ts`, `ask-ai-*.ts`, `admin-mcp.ts`) | Stays outside LC.1–LC.2 | Separate privilege/bridge lifecycle; `admin-mcp` stays beside the web face on bun; Ask AI launcher cutover decided at LC.3 |
+
+### Direct connection trials
+
+Tested 2026-12-22 in `tmp/` against a local Go Streamable HTTP MCP server (`http://127.0.0.1:<port>/mcp`, requiring `Authorization: Bearer <token>`, returning `405` on `GET` and `204` on `DELETE`) backed by an isolated `agent-busd`, with `AGENT_BUS_SESSION_FILE`, `AGENT_BUS_TOKEN` and `AGENT_BUS_NAME` unset and a clean throwaway `HOME` per runtime (no credentials copied or linked). All `tmp/` trial files were removed afterwards.
+
+| Runtime (tested version) | Verdict | Command | Observed output and server log |
+|---|---|---|---|
+| **Claude Code** (`2.1.355`) | **HTTP handshake & `tools/list` proven;** `tools/call` unproven (needs login); channels still need stdio connector | `claude -p "hi" --strict-mcp-config --mcp-config "$HOME/mcp.json"` with `type: "http"` and `headers.Authorization: "Bearer ${LC0_TOK}"` (plus `claude mcp add --transport http`) | Client printed `Not logged in · Please run /login` (exit 1). Before exiting, server logged `auth=OK` (`${LC0_TOK}` expanded), `server/discover` (`2026-07-28`), `initialize` (`2025-11-25`, `ua="claude-code/2.1.355 (sdk-cli)"`), `notifications/initialized`, `GET /mcp` (`405`), and `tools/list`. (`claude mcp get lc0` timed out without connecting in the unauthenticated home) |
+| **Codex** (`0.179.0`) | **Direct HTTP tools & resources proven** via `codex app-server`; `tools/call` unproven (needs login) | `codex mcp add lc0 --url <url> --bearer-token-env-var LC0_TOK`; `codex app-server -c 'mcp_servers.lc0={url="<url>",bearer_token_env_var="LC0_TOK",enabled=true}'` (`initialize` + `mcpServerStatus/list`); `codex exec` | `codex mcp list` showed `enabled · Bearer token`. `codex app-server` sent `auth=OK`, `initialize` (`2025-06-18`, `ua="codex-mcp-client/0.179.0"`), `notifications/initialized`, `GET` (`405`), `tools/list`, `resources/templates/list`, `resources/list`, `DELETE` (`204`); `mcpServerStatus/list` returned `lc0-trial-backend` and `lc0_bus_status`. `codex exec` exited 1 (`Not logged in`) |
+| **OpenCode** (`v2.6.3`) | **Full end-to-end `tools/call` proven** (no login needed) | `OPENCODE_CONFIG_CONTENT='{"mcp":{"servers":{"lc0":{"type":"remote","url":"<url>","headers":{"Authorization":"Bearer {env:LC0_TOK}"}}}}}' opencode run "Call the lc0_bus_status MCP tool and print its exact text result."` | Client expanded `{env:LC0_TOK}` (`auth=OK`), sent `server/discover` (`2026-07-28`), `initialize` (`2025-11-25`, `ua="opencode/latest/2.6.3/cli"`), `notifications/initialized`, `GET` (`405`), `tools/list`, `tools/call` (`lc0_bus_status`), `DELETE` (`204`), and printed the isolated `agent-busd` response `http 401: {"error":"bad token","kind":"credential"}` (exit 0) |
+| **Antigravity** (`agy 1.6.1`) | **Direct HTTP & `tools/list` proven;** per-session credential isolation unproven | `agy mcp add --type http --header "Authorization: Bearer <tok>" lc0 <url>`; `agy mcp list`; fresh `agy --no-server --print-timeout=15s -p="list your mcp tools"` under `env -i` in throwaway `HOME` | `agy mcp list` showed `lc0 http enabled <url>`. Fresh `agy` sent `auth=OK`, `server/discover`, `initialize` (`2025-11-25`, `ua="antigravity-client/1.6.1"`), `notifications/initialized`, `tools/list`, `DELETE` (`204`) and printed `lc0_bus_status` (exit 0). Caveats: `agy` uses the host account's uid-scoped OS keyring even under `env -i` in a blank `HOME` (no credentials were copied; on a host with no keyring login, `-p` would need login), and `agy mcp add` writes a static header into shared `$HOME/.gemini/config/mcp_config.json`; per-session header isolation stays to verify in LC.2 (fallback: thin Go stdio connector inside the agy plugin) |
+
+### Backend startup
+
+- **Linux (tested 2026-12-22):** **On-demand self-spawn under `flock` with pre-bound Unix socket handoff (`setsid` + `SO_PEERCRED`),** using `$XDG_RUNTIME_DIR/agent-bus/client.sock` (fallback `$XDG_STATE_HOME/agent-bus/client.sock` in a `0700` dir) and `client.lock`.
+  - Why this over `systemd --user` socket activation: requires no unit install and works on every Linux host, including containers, headless SSH without `pam_systemd`, and degraded user managers (`systemctl --user is-system-running` reported `degraded` on this node).
+  - Flow: a connector dials the socket; on refusal/absence it takes `LOCK_EX` on `client.lock`, retries the dial, unlinks any stale socket, binds and listens on a `0600` Unix socket (umask `077`), hands the listening fd to a detached (`setsid`) backend, releases the lock, and dials immediately with no startup sleep. The backend checks `SO_PEERCRED` (`uid == getuid()`) on every connection, keeps running while any session is attached, and re-acquires `flock` before unlinking the socket on idle exit so shutdown never races a new start.
+  - Proof (Go trial binary in `tmp/`, deleted after):
+    1. **8-way cold race:** 8 concurrent connector processes → `unique_backend_pids=1` (all 8 reached the one backend); backend `Private_Dirty` measured `1,584 kB` (~1.6 MB).
+    2. **Attached hold:** holding one connection 700 ms past a 400 ms idle timeout kept the same backend PID (`peer_uid=1001`).
+    3. **Idle exit:** 700 ms after last disconnect → `pid_alive=false`, `sock_exists=false`.
+    4. **Crash recovery:** `SIGKILL` left a stale socket (`stale_sock_was_present=true`); the next connector cleaned it under `flock`, spawned a fresh backend PID, and succeeded, then exited cleanly on idle.
+- **macOS:** **Unproven** (no Mac available for this study). The same `flock` + pre-bound Unix socket + `setsid` + `LOCAL_PEERCRED` pattern applies under `$TMPDIR` or `~/Library/Caches/agent-bus/` (keeping the socket path under 104 bytes) and must be verified on a Mac before shipping LC.1 there.
+
+### Revised estimate
+
+Based on measured production code (8,544 lines across `src/launchers/` and `src/mcp/`, ~7,100 excluding `admin-mcp` and `ask-ai`, up from 3.9k lines in the [38-day estimate](windows-cli.md#what-it-costs)), offset by direct HTTP MCP eliminating stdio tool connectors for Codex and OpenCode and by reusing the CLI's Go bus client.
+
+| Stage | Work | Agent time | Owner steps |
+|---|---|---|---|
+| **LC.0** | This study (delivery bug fixes in the current face — unquoted push lines, `Requeue` alias, refused-channel loss — track separately before LC.1) | Done (0.5 d) | Confirm [Q481](QUESTIONS.md#light-client) to open LC.1 |
+| **LC.1** | Go per-user backend (`flock` + pre-bound Unix socket + loopback Streamable HTTP MCP, per-session tokens, idle exit, crash recovery), Go bus tools/resources/bigfile/asks, thin Go Claude stdio channel connector, opt-in flag in current `ab-claude`, tests + mutants + 2-reader review | 10–14 agent-days | Mac startup trial; soak OK on own Claude sessions |
+| **LC.2** | Codex direct HTTP MCP + Go App Server adapter; OpenCode direct HTTP MCP + Go HTTP/SSE adapter; agy per-session HTTP check (or Go plugin connector) + Go Language Server adapter; tests + mutants + review | 9–13 agent-days | Soak OK on Codex, OpenCode and agy sessions |
+| **LC.3** | Thin Go `ab-*` connectors (terminal/kitty/Konsole/tmux, foreground restart/reset, local setup), move identity/resume/rename/fork/control to backend, packaging + `release-verify` + drop bun from client install | 12–17 agent-days (+3 d if Ask AI moves off bun here) | Decide Ask AI boundary (stays beside web face or moves in LC.3); 1-week team soak; release deploy |
+| **Total (LC.1–LC.3)** | Linux and macOS light client, no bun in client install (Windows adds ~4–6 agent-days later) | **31–44 agent-days** (mid ~36) | 4 checkpoints: Q481, Mac trial, Ask AI boundary, release soak/deploy |
 
 ## Language
 
