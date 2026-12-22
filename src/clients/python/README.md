@@ -119,6 +119,7 @@ removed = bus.record("#worker@localhost").bigfile.delete("mail")
 - TTL is numeric seconds or whole `s/m/h/d`, default 24h, maximum 30d.
 - `memory=True` requests volatile storage; `sha256=hex_digest` adds the expected upload hash.
 - Get checks Content-Length against `max_size` before reading the body and verifies SHA-256 before returning `(bytes, info)`.
+- `get(name, who=sender)` reads for someone else: the daemon must admit [both](../../../docs/09-daemon-api.md#bigfiles). An empty or `None` `who` is `InvalidArgument`, never a read without it.
 - `BigfileHashMismatch` means discard the download. Daemon refusals retain their status and cause, including 503.
 - See [bigfiles](../../../docs/03-records-kv.md#bigfiles) for authority and expiry.
 

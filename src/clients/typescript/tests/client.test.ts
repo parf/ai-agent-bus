@@ -594,7 +594,7 @@ for(const row of conformanceCases('bigfile') as unknown as StateCase[]) test(`sh
     const r=await refused(where,step,()=>big.put(step.name,value,{ttl:step.ttl_s*1000,memory:!!step.memory,sha256:step.sha256})); if(r.refused) continue;
     for(const key of ['size','sha256','held','replaced']) if(exp[key]!==undefined) expect((r.result as any)[key]??false,`${where} ${key}`).toBe(exp[key]);
    } else if(step.op==='get') {
-    const r=await refused(where,step,()=>big.get(step.name)); if(r.refused) continue;
+    const r=await refused(where,step,()=>big.get(step.name,'who' in step?{who:step.who as string}:{})); if(r.refused) continue;
     expect(r.result.data.toString(),where).toBe(exp.value);
     expect(r.result.info.sha256,where).toBe(createHash('sha256').update(r.result.data).digest('hex'));
     if(exp.sha256) expect(r.result.info.sha256,where).toBe(exp.sha256);

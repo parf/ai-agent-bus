@@ -184,7 +184,7 @@ class SharedState(unittest.TestCase):
                         if key in expect:
                             self.assertEqual(got[key], expect[key], where + ' ' + key)
                 elif op == 'get':
-                    if self.refusal(where, step, lambda: big.get(step['name'])):
+                    if self.refusal(where, step, lambda: big.get(step['name'], **({'who': step['who']} if 'who' in step else {}))):
                         continue
                     data, info = self.result
                     self.assertEqual(data.decode(), expect['value'], where)

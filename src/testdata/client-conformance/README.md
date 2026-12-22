@@ -53,6 +53,9 @@ is the id the last `add` answered; every later op names it. A schedule's
 words; `list` compares `ids`. `inbox` with `as: worker` is one bounded consume
 of `#worker@fixture`'s inbox, compared by `from`, `topic`, `tag` and `body`.
 
+**Bigfiles.** A `get` with `who` reads for that principal; an empty one is
+refused, and an adapter passes it on rather than dropping it.
+
 **Identity.** The fake daemon answers `/identity` with the row's raw body and
 `{"you":"owner@fixture"}` elsewhere; the adapter calls the client's status
 operation. `expect` is `{"ok": true}`, or `{"fatal": "text"}`: the call fails with the text in its message and

@@ -315,7 +315,11 @@ func TestSharedBigfileVectors(t *testing.T) {
 					}
 				case "get":
 					var out bytes.Buffer
-					info, err := big.Get(ctx, str(step, "name"), &out)
+					opts := []BigfileGetOption{}
+					if who, has := step["who"].(string); has {
+						opts = append(opts, BigfileWho(who))
+					}
+					info, err := big.Get(ctx, str(step, "name"), &out, opts...)
 					if refusal(t, where, step, err) {
 						continue
 					}

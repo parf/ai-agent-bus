@@ -40,6 +40,12 @@ test('big invalid or empty input refuses before even the identity request',()=>f
 test('big hash mismatches are errors and an upload is never retried',()=>fixture(async(big,s)=>{
  s.bad=true;await expect(big.get('n')).rejects.toThrow('SHA-256');await expect(big.put('n',Buffer.from('bytes'))).rejects.toThrow('SHA-256');expect(s.calls.filter((c:string)=>c.startsWith('PUT')).length).toBe(1);
 }));
+test('big who travels, and an empty one never becomes a read without it',()=>fixture(async(big,s)=>{
+ for(const who of ['',' ',undefined,null])await expect(big.get('n',{who})).rejects.toThrow('who names');
+ expect(s.calls).toEqual([]);
+ await big.get('n',{who:'#asker@fixture'});expect(s.calls.at(-1)).toContain('&who=%23asker%40fixture');
+ await big.get('n');expect(s.calls.at(-1)).not.toContain('who');
+}));
 test('big accepts and verifies a complete 32 MiB download',()=>fixture(async(big,s)=>{
  s.data=Buffer.alloc(32*1024*1024,7);const got=await big.get('limit');expect(got.data.length).toBe(s.data.length);expect(got.info.sha256).toBe(sha(s.data));
 }));

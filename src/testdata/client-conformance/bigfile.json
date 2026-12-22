@@ -164,5 +164,54 @@
     }
    }
   ]
+ },
+ {
+  "id": "read-for-another-needs-both",
+  "steps": [
+   {
+    "op": "put",
+    "name": "report",
+    "value": "hello bigfile",
+    "ttl_s": 3600,
+    "memory": true,
+    "expect": {
+     "size": 13
+    }
+   },
+   {
+    "op": "get",
+    "name": "report",
+    "who": "#caller@fixture",
+    "expect": {
+     "value": "hello bigfile"
+    }
+   },
+   {
+    "op": "get",
+    "name": "report",
+    "who": "ghost@fixture",
+    "expect": {
+     "refused": {
+      "status": 403
+     }
+    }
+   },
+   {
+    "op": "get",
+    "name": "report",
+    "who": "",
+    "expect": {
+     "refused": true
+    }
+   },
+   {
+    "op": "get",
+    "name": "report",
+    "who": " ",
+    "expect": {
+     "refused": true
+    }
+   }
+  ]
  }
 ]

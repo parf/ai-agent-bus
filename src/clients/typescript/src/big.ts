@@ -10,6 +10,8 @@ export class BigfileHashMismatch extends Error {constructor(message='bigfile siz
 export interface BigfileKey {name:string;size:number;sha256:string;held:'file'|'memory';expires:string}
 export interface BigfileInfo extends BigfileKey {record:string;replaced?:boolean}
 export interface BigfilePutOptions extends Operation {size?:number;ttl?:string|number;memory?:boolean;sha256?:string}
+/** `who` names the principal the read is for (an agent's sender): the daemon must admit it as well as this caller. Given but empty or undefined, it is refused here, never left out. */
+export interface BigfileGetOptions extends Operation {who?:string}
 /** Numeric durations, as elsewhere in the TS client, are milliseconds. */
 export function bigTTL(value:string|number='24h'):number {
  let seconds=0;
@@ -37,8 +39,10 @@ export class RecordBigfile {
   const result=await this.record.bus.request('PUT','/bigfile',undefined,{...options,timeout:options.timeout??bigBudget(size!),query:{record:this.record.name,name,ttl,memory},headers,upload:{source:chunks(),size:size!}});
   if(result.sha256!==digest.digest('hex')||result.size!==size)throw new BigfileHashMismatch('bigfile put size or SHA-256 mismatch; upload may have completed');return result;
  }
- async get(name:string,options:Operation={}):Promise<{data:Buffer;info:BigfileInfo}>{
-  key(name);const {data,headers}=await this.record.bus.request('GET','/bigfile',undefined,{...options,timeout:options.timeout??bigBudget(MAX_BIG),query:{record:this.record.name,name},bigResponse:true});
+ async get(name:string,options:BigfileGetOptions={}):Promise<{data:Buffer;info:BigfileInfo}>{
+  key(name);const query:Record<string,string>={record:this.record.name,name};
+  if('who' in options){if(typeof options.who!=='string'||!options.who.trim())throw new TypeError('who names the principal the read is for, and is not empty');query.who=options.who.trim();}
+  const {data,headers}=await this.record.bus.request('GET','/bigfile',undefined,{...options,timeout:options.timeout??bigBudget(MAX_BIG),query,bigResponse:true});
   const sha256=createHash('sha256').update(data).digest('hex');
   if(!data.length||data.length>MAX_BIG||headers['content-length']!==String(data.length)||headers['x-bigfile-sha256']!==sha256)throw new BigfileHashMismatch();
   return {data,info:{record:this.record.name,name,size:data.length,sha256,held:headers['x-bigfile-held'],expires:headers['x-bigfile-expires']}};

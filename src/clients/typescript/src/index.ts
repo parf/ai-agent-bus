@@ -9,4 +9,4 @@ export type { Operation } from './transport.js';
 export { VERSION } from './version.js';
 
 export {RecordBigfile,BigfileHashMismatch} from './big.js';
-export type {BigfileKey,BigfileInfo,BigfilePutOptions} from './big.js';
+export type {BigfileKey,BigfileInfo,BigfileGetOptions,BigfilePutOptions} from './big.js';

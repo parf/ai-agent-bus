@@ -353,10 +353,16 @@ class RecordBigfile:
         if result.get('sha256')!=digest.hexdigest() or result.get('size')!=size:
             raise BigfileHashMismatch('bigfile put size or SHA-256 mismatch; upload may have completed')
         return result
-    def get(self,name,*,max_size=MAX_BIG):
+    def get(self,name,*,max_size=MAX_BIG,who=_MISSING):
+        """The verified bytes and their metadata. who names the principal the read is for (an agent's sender): the
+        daemon must admit it as well as this caller. A who given but empty or None is refused here, never left out."""
+        query={'record':self.record.name,'name':name}
+        if who is not _MISSING:
+            if not isinstance(who,str) or not who.strip():raise InvalidArgument('who names the principal the read is for, and is not empty')
+            query['who']=who.strip()
         if type(max_size) is not int or not 1<=max_size<=MAX_BIG:raise InvalidArgument("max_size must be 1..33554432 bytes")
         key(name)
-        data,headers=self.record.bus._request('GET','/bigfile',query={'record':self.record.name,'name':name},big_response=True,max_size=max_size,total=big_budget(max_size))
+        data,headers=self.record.bus._request('GET','/bigfile',query=query,big_response=True,max_size=max_size,total=big_budget(max_size))
         digest=hashlib.sha256(data).hexdigest()
         if not data or len(data)>MAX_BIG or headers.get('content-length')!=str(len(data)) or headers.get('x-bigfile-sha256')!=digest:
             raise BigfileHashMismatch('bigfile get size or SHA-256 mismatch; discard the download')

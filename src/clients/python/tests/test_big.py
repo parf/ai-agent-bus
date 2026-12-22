@@ -67,6 +67,13 @@ class BigClient(unittest.TestCase):
         self.denied=True
         with self.assertRaises(Refusal) as e:big.get('n')
         self.assertEqual(e.exception.status,403)
+    def test_who_travels_and_an_empty_one_never_becomes_a_read_without_it(self):
+        big=self.bigfile()
+        for who in ('',' ',None,7):
+            with self.subTest(who=who),self.assertRaises(InvalidArgument):big.get('n',who=who)
+        self.assertEqual(self.calls,[])
+        big.get('n',who='#asker@fixture');big.get('n')
+        self.assertIn('&who=%23asker%40fixture',self.calls[-2][1]);self.assertNotIn('who',self.calls[-1][1])
     def test_full_32_mib_download(self):
         big=self.bigfile();self.payload=b'x'*(32*1024*1024)
         data,info=big.get('limit');self.assertEqual(len(data),32*1024*1024)

@@ -177,10 +177,36 @@ func (b Bigfile) Put(ctx context.Context, name string, r io.Reader, size int64, 
 	return info, nil
 }
 
+type bigGet struct {
+	who    string
+	forWho bool
+}
+
+// BigfileGetOption is one option of a Get.
+type BigfileGetOption func(*bigGet)
+
+// BigfileWho names the principal the read is for (an agent's sender): the daemon
+// must admit it as well as this caller. An empty one fails the Get before any
+// request; it is never left out.
+func BigfileWho(who string) BigfileGetOption {
+	return func(g *bigGet) { g.who, g.forWho = strings.TrimSpace(who), true }
+}
+
 // Get streams the named bigfile to w and checks it against the digest and
 // length the daemon sent. A *BigfileHashMismatch means discard what w received.
-func (b Bigfile) Get(ctx context.Context, name string, w io.Writer) (BigfileInfo, error) {
-	resp, err := (&b).bigRequest(ctx, "GET", "/bigfile", url.Values{"record": {b.record}, "name": {name}}, nil, 0, nil)
+func (b Bigfile) Get(ctx context.Context, name string, w io.Writer, opts ...BigfileGetOption) (BigfileInfo, error) {
+	var g bigGet
+	for _, o := range opts {
+		o(&g)
+	}
+	q := url.Values{"record": {b.record}, "name": {name}}
+	if g.forWho {
+		if g.who == "" {
+			return BigfileInfo{}, errors.New("who names the principal the read is for, and is not empty")
+		}
+		q.Set("who", g.who)
+	}
+	resp, err := (&b).bigRequest(ctx, "GET", "/bigfile", q, nil, 0, nil)
 	if err != nil {
 		return BigfileInfo{}, err
 	}

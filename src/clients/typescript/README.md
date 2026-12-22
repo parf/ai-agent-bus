@@ -130,5 +130,6 @@ const removed = await big.delete('mail');
 - TTL accepts whole `s/m/h/d`; numeric values are milliseconds, as elsewhere in this client. It defaults to 24h, at most 30d.
 - Options `memory` and `sha256` request volatile storage and an expected upload hash.
 - Get returns verified bytes and metadata; `BigfileHashMismatch` means discard the download.
+- `get(name, { who: sender })` reads for someone else: the daemon must admit [both](../../../docs/09-daemon-api.md#bigfiles). An empty or undefined `who` is a `TypeError`, never a read without it.
 - Daemon refusals retain their status and cause, including 503.
 - See [bigfiles](../../../docs/03-records-kv.md#bigfiles) for authority and expiry.
