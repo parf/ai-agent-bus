@@ -1029,11 +1029,11 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		ctx = core.WithCallID(ctx, id)
 	}
 
-	e, err := s.bus.ConsumeAddressed(ctx, caller.String(), inbox, topic, tag, q.Get("original_to"), filtered, q.Has("share"))
+	delivery, err := s.bus.ConsumeAddressed(ctx, caller.String(), inbox, topic, tag, q.Get("original_to"), filtered, q.Has("share"))
 	if err == nil && peerGone(r) {
 		// The caller closed its end while the message was on its way: nobody
 		// is there to take it, so it goes back for the next reader.
-		s.bus.Requeue(inbox, e)
+		s.bus.Requeue(delivery)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -1055,7 +1055,7 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	s.reply(w, e, err)
+	s.reply(w, delivery.Envelope, err)
 }
 
 // codes is the one place a refusal becomes a status. A handler that decides

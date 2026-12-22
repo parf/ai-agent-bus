@@ -83,7 +83,7 @@ func TestMessageHandedToAPollCancelledMeanwhileGoesBackToTheFront(t *testing.T) 
 	b.mu.Lock()
 	b.ensure("#svc@h").waiters = nil // the waiter that received it is already off the list
 	b.mu.Unlock()
-	got, err := b.handed("#svc@h", w, first, w.ctx)
+	got, err := b.handed(b.inboxes["#svc@h"], w, first, w.ctx)
 	if err == nil || got.Body != "" {
 		t.Fatalf("handed %+v %v to a cancelled poll, want the message withheld", got, err)
 	}
@@ -108,7 +108,7 @@ func TestRequeuedReplyKeepsItsReservationForTheCaller(t *testing.T) {
 	if err != nil || e.Body != "answer" {
 		t.Fatalf("the caller's filtered read: %+v %v", e, err)
 	}
-	f.b.Requeue("#caller@h", e) // the connection it was written to had closed
+	f.b.Requeue(e) // the connection it was written to had closed
 	short, cancelShort := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancelShort()
 	if got, err := f.b.Consume(short, "#caller@h", "", "", false, false); err == nil {
@@ -135,7 +135,7 @@ func TestRequeuePutsAMessageBackInArrivalOrder(t *testing.T) {
 	if err != nil || taken.Body != "b" {
 		t.Fatalf("filtered read: %+v %v", taken, err)
 	}
-	b.Requeue("#svc@h", taken)
+	b.Requeue(taken)
 	for _, want := range []string{"a", "b", "c"} {
 		if got := readOne(t, b, "#svc@h"); got.Body != want {
 			t.Fatalf("read %q, want %q", got.Body, want)

@@ -278,8 +278,9 @@ func (b *Bus) commitTransfer(values map[string]ports.Credential, kv map[uint32][
 			b.forgetSubs(old.ID)
 		}
 	}
-	if b.store != nil {
-		for name := range s.inboxes {
+	for name, in := range s.inboxes {
+		in.name = "" // only retire the old inbox once rollback is impossible
+		if b.store != nil {
 			delete(b.flushed, name)
 			b.overtake(name)
 		}

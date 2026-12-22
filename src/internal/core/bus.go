@@ -148,6 +148,10 @@ func (in *inbox) purgeGone() {
 }
 
 type inbox struct {
+	// The registered spelling for reply timers. Cleared when removal commits,
+	// so a late handover can tell this inbox is gone without resolving a name.
+	name string
+
 	// What has been through it, since the daemon started. Observed, like
 	// the rest of the live state: counted here and attached on the way out,
 	// never taken from a caller. A queue that is drained and one nobody
@@ -1450,7 +1454,7 @@ func drop(ws []*waiter, i int) []*waiter {
 func (b *Bus) ensure(name string) *inbox {
 	in, ok := b.inboxes[name]
 	if !ok {
-		in = &inbox{act: activity.Start(b.clock(), activity.Counts{})}
+		in = &inbox{name: name, act: activity.Start(b.clock(), activity.Counts{})}
 		b.inboxes[name] = in
 	}
 	return in
@@ -2235,23 +2239,31 @@ func (b *Bus) Consume(ctx context.Context, name, topic, tag string, filtered, sh
 }
 
 func (b *Bus) ConsumeAs(ctx context.Context, caller, name, topic, tag string, filtered, share bool) (protocol.Envelope, error) {
-	return b.ConsumeAddressed(ctx, caller, name, topic, tag, "", filtered, share)
+	d, err := b.ConsumeAddressed(ctx, caller, name, topic, tag, "", filtered, share)
+	return d.Envelope, err
+}
+
+// Delivery keeps the exact inbox a poll took from until the transport has
+// checked its reader. Only the envelope crosses the wire.
+type Delivery struct {
+	protocol.Envelope
+	inbox *inbox
 }
 
 // ConsumeAddressed is ConsumeAs that may also take only the messages sent to
 // one address: a forwarded message's original_to, or the to of one that was
 // not forwarded (Plans/R1.0-Release/runner-implementation.md#many-names-into-one-inbox).
-func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, addressed string, filtered, share bool) (protocol.Envelope, error) {
+func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, addressed string, filtered, share bool) (Delivery, error) {
 	name, err := canon(name)
 	if err != nil {
-		return protocol.Envelope{}, err
+		return Delivery{}, err
 	}
 	if name == DaemonAgent && caller != DaemonAgent {
-		return protocol.Envelope{}, ErrNotAllow
+		return Delivery{}, ErrNotAllow
 	}
 	if addressed != "" {
 		if addressed, err = canon(addressed); err != nil {
-			return protocol.Envelope{}, err
+			return Delivery{}, err
 		}
 		filtered = true
 	}
@@ -2270,22 +2282,22 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	rec, known := b.served(name)
 	if !known {
 		b.unlock()
-		return protocol.Envelope{}, fmt.Errorf("no inbox for %s: register it first (%w)", name, ErrUnknown)
+		return Delivery{}, fmt.Errorf("no inbox for %s: register it first (%w)", name, ErrUnknown)
 	}
 	if err := b.authorizeConsume(caller, rec); err != nil {
 		b.unlock()
-		return protocol.Envelope{}, err
+		return Delivery{}, err
 	}
 	// After the ACL, for the same reason Send asks in that order.
 	if !onBus(rec) {
 		b.unlock()
-		return protocol.Envelope{}, fmt.Errorf("%w: %s is external and has no queue here to read", ErrKind, name)
+		return Delivery{}, fmt.Errorf("%w: %s is external and has no queue here to read", ErrKind, name)
 	}
 	in := b.ensure(name)
 	// A reader that is already gone takes nothing, not even what is queued.
 	if alive, _ := ctx.Value(aliveKey{}).(func() bool); alive != nil && !alive() {
 		b.unlock()
-		return protocol.Envelope{}, context.Canceled
+		return Delivery{}, context.Canceled
 	}
 	// Never handed to a consumer: the check is here, where the message would
 	// otherwise be handed over. See docs/04-messaging.md#message-ttl.
@@ -2309,7 +2321,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 				in.noteHost(host, time.Now())
 			}
 			b.unlock()
-			return e, nil
+			return Delivery{e, in}, nil
 		}
 	}
 	// A reader that cancelled is no reader: its waiter must not make this one
@@ -2325,7 +2337,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 		for _, w := range in.waiters {
 			if !w.filtered && !(share && w.share) {
 				b.unlock()
-				return protocol.Envelope{}, ErrTwoReads
+				return Delivery{}, ErrTwoReads
 			}
 		}
 	}
@@ -2336,7 +2348,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	// ends, so a full pool whose places are all taken stays listed.
 	if host != "" {
 		in.noteHost(host, time.Now())
-		defer b.touchHost(name, host)
+		defer b.touchHost(in, host)
 	}
 	callID, _ := ctx.Value(callIDKey{}).(string)
 	var call *hold
@@ -2351,66 +2363,55 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	b.unlock()
 
 	if call != nil {
-		return b.waitCallReply(ctx, name, w, call)
+		return b.waitCallReply(ctx, in, w, call)
 	}
-	return b.waitReply(ctx, name, w)
+	return b.waitReply(ctx, in, w)
 }
 
-func (b *Bus) waitReply(ctx context.Context, name string, w *waiter) (protocol.Envelope, error) {
+func (b *Bus) waitReply(ctx context.Context, in *inbox, w *waiter) (Delivery, error) {
 	select {
 	case e := <-w.ch:
-		return b.handed(name, w, e, ctx)
+		return b.handed(in, w, e, ctx)
 	case <-ctx.Done():
 		// A send may have handed us a message just as the wait expired. Settle
 		// that race under the same lock a send holds: either we take what was
 		// delivered, or we remove the waiter so nothing can be delivered to it.
-		if e, delivered := b.settle(name, w); delivered {
-			return b.handed(name, w, e, ctx)
+		if e, delivered := b.settle(in, w); delivered {
+			return b.handed(in, w, e, ctx)
 		}
-		return protocol.Envelope{}, ctx.Err()
+		return Delivery{}, ctx.Err()
 	}
 }
 
-// handed is what a reader is given: the message, unless its poll was
-// cancelled meanwhile. A cancelled poll has no reader any more, so the message
-// goes back to the inbox, at the front, for the next one; a wait that only ran
-// out still has its reader and keeps what it was handed.
-func (b *Bus) handed(name string, w *waiter, e protocol.Envelope, ctx context.Context) (protocol.Envelope, error) {
+// handed returns a cancelled poll's message to its inbox in arrival order.
+// A wait that merely timed out still has its reader and keeps the message.
+func (b *Bus) handed(in *inbox, w *waiter, e protocol.Envelope, ctx context.Context) (Delivery, error) {
+	d := Delivery{e, in}
 	if !w.gone() {
-		return e, nil
+		return d, nil
 	}
-	b.requeue(name, e)
+	b.Requeue(d)
 	// A reader the transport says is gone may have a context that has not
 	// heard: it still gets an error, never an empty message as a success.
 	if err := ctx.Err(); err != nil {
-		return protocol.Envelope{}, err
+		return Delivery{}, err
 	}
-	return protocol.Envelope{}, context.Canceled
+	return Delivery{}, context.Canceled
 }
 
-// Requeue returns a message that was consumed but never reached its reader
-// to the front of the inbox it came from.
-func (b *Bus) Requeue(name string, e protocol.Envelope) {
-	if e.ID == "" {
-		return // nothing was taken: an empty envelope is never a message to give back
-	}
-	if name, err := canon(name); err == nil {
-		b.requeue(name, e)
-	}
-}
-
-// requeue puts a message that was handed to a reader that never got it back at
-// the front of its inbox, or into the hands of another waiting reader.
-func (b *Bus) requeue(name string, e protocol.Envelope) {
+// Requeue returns an undelivered message to its original inbox. The caller's
+// spelling may be an alias, and even the registered name may now belong to
+// somebody else. A removed inbox takes its in-flight messages with it.
+func (b *Bus) Requeue(d Delivery) {
 	b.mu.Lock()
 	defer b.unlock()
-	in := b.inboxes[name]
-	if in == nil {
+	in, e := d.inbox, d.Envelope
+	if in == nil || in.name == "" || e.ID == "" {
 		return
 	}
 	in.out--
 	now := time.Now()
-	b.restore(name, in, e, now)
+	b.restore(in.name, in, e, now)
 	in.purgeGone()
 	held := in.held(e, now)
 	ordinary := in.unfilteredWaiter() != nil
@@ -2456,7 +2457,7 @@ func addressedTo(e protocol.Envelope) string {
 
 // settle removes a waiter, unless a message reached it first — in which case
 // it returns that message. Nothing is dropped in between.
-func (b *Bus) settle(name string, w *waiter) (protocol.Envelope, bool) {
+func (b *Bus) settle(in *inbox, w *waiter) (protocol.Envelope, bool) {
 	b.mu.Lock()
 	defer b.unlock()
 	select {
@@ -2464,16 +2465,7 @@ func (b *Bus) settle(name string, w *waiter) (protocol.Envelope, bool) {
 		return e, true
 	default:
 	}
-	in := b.inboxes[name]
-	if in == nil {
-		return protocol.Envelope{}, false
-	}
-	for i, x := range in.waiters {
-		if x == w {
-			in.removeWaiter(i)
-			break
-		}
-	}
+	in.deleteWaiter(w)
 	return protocol.Envelope{}, false
 }
 

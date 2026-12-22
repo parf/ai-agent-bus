@@ -176,13 +176,13 @@ func TestAsksValueIsCheckedByName(t *testing.T) {
 func TestRequeuedAskPrefersAWaitingUnfilteredReader(t *testing.T) {
 	b := newBusWith(t, "#svc@h", "#peer@h")
 	sendAs(t, b, "", "help")
-	e, err := asksRead(b, "#svc@h", "#svc@h", time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	e, err := b.ConsumeAddressed(WithAsksOnly(ctx), "#svc@h", "#svc@h", "", "", "", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ordinary, asks := make(chan protocol.Envelope, 1), make(chan protocol.Envelope, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	go func() {
 		if v, err := b.Consume(ctx, "#svc@h", "", "", false, false); err == nil {
 			ordinary <- v
@@ -195,7 +195,7 @@ func TestRequeuedAskPrefersAWaitingUnfilteredReader(t *testing.T) {
 		}
 	}()
 	waitForWaiters(t, b, "#svc@h", 2)
-	b.Requeue("#svc@h", e)
+	b.Requeue(e)
 	select {
 	case v := <-ordinary:
 		if v.ID != e.ID {

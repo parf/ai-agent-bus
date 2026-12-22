@@ -19,7 +19,7 @@ func TestHandoffToAGoneReaderWithALiveContextIsAnError(t *testing.T) {
 	e := readOne(t, b, "#svc@h")
 	ctx := WithAlive(context.Background(), func() bool { return false })
 	w := &waiter{ctx: ctx, alive: func() bool { return false }}
-	got, err := b.handed("#svc@h", w, e, ctx)
+	got, err := b.handed(b.inboxes["#svc@h"], w, e, ctx)
 	if err == nil || !errors.Is(err, context.Canceled) || got.ID != "" {
 		t.Fatalf("handed %+v %v, want an error and no message", got, err)
 	}
@@ -51,7 +51,7 @@ func TestRequeueToAFilteredWaiterEndsTheReservation(t *testing.T) {
 	f.b.mu.Lock()
 	f.b.ensure("#caller@h").waiters = append(f.b.ensure("#caller@h").waiters, w)
 	f.b.mu.Unlock()
-	f.b.Requeue("#caller@h", e)
+	f.b.Requeue(e)
 	<-w.ch
 	f.b.mu.Lock()
 	defer f.b.mu.Unlock()

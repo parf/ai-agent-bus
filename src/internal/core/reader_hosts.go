@@ -48,14 +48,14 @@ func CheckHost(host string) error {
 	return nil
 }
 
-// touchHost notes that host read name's inbox now. Caller does not hold b.mu.
-func (b *Bus) touchHost(name, host string) {
+// touchHost notes that host read this inbox now. Caller does not hold b.mu.
+func (b *Bus) touchHost(in *inbox, host string) {
 	if host == "" {
 		return
 	}
 	b.mu.Lock()
 	defer b.unlock()
-	if in := b.inboxes[name]; in != nil {
+	if in.name != "" {
 		in.noteHost(host, time.Now())
 	}
 }

@@ -56,17 +56,17 @@ func (in *inbox) notifyReaderWatch() {
 	}
 }
 
-func (b *Bus) waitCallReply(ctx context.Context, name string, w *waiter, h *hold) (protocol.Envelope, error) {
+func (b *Bus) waitCallReply(ctx context.Context, replyInbox *inbox, w *waiter, h *hold) (Delivery, error) {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
 	for {
-		until, changed, stopped := b.checkCallReaders(ctx, name, w, h)
+		until, changed, stopped := b.checkCallReaders(ctx, replyInbox, w, h)
 		if stopped {
-			return protocol.Envelope{}, noReadersError(h.from[0])
+			return Delivery{}, noReadersError(h.from[0])
 		}
 		if changed == nil {
-			return b.waitReply(ctx, name, w)
+			return b.waitReply(ctx, replyInbox, w)
 		}
 		var tick <-chan time.Time
 		if !until.IsZero() {
@@ -78,12 +78,12 @@ func (b *Bus) waitCallReply(ctx context.Context, name string, w *waiter, h *hold
 			timer.Stop()
 		case <-tick:
 		case e := <-w.ch:
-			return b.handed(name, w, e, ctx)
+			return b.handed(replyInbox, w, e, ctx)
 		case <-ctx.Done():
-			if e, delivered := b.settle(name, w); delivered {
-				return b.handed(name, w, e, ctx)
+			if e, delivered := b.settle(replyInbox, w); delivered {
+				return b.handed(replyInbox, w, e, ctx)
 			}
-			return protocol.Envelope{}, ctx.Err()
+			return Delivery{}, ctx.Err()
 		}
 	}
 }
@@ -91,7 +91,7 @@ func (b *Bus) waitCallReply(ctx context.Context, name string, w *waiter, h *hold
 // The queue test keeps an already picked-up request on its ordinary deadline.
 // The final zero check and removing the reply waiter are one operation. A
 // reply handed over first wins, and the request itself is never removed here.
-func (b *Bus) checkCallReaders(ctx context.Context, name string, w *waiter, h *hold) (time.Time, <-chan struct{}, bool) {
+func (b *Bus) checkCallReaders(ctx context.Context, replyInbox *inbox, w *waiter, h *hold) (time.Time, <-chan struct{}, bool) {
 	b.mu.Lock()
 	defer b.unlock()
 	now := time.Now()
@@ -114,9 +114,7 @@ func (b *Bus) checkCallReaders(ctx context.Context, name string, w *waiter, h *h
 	}
 	end := since.Add(noReadersGrace)
 	if now.After(end) {
-		if replyInbox := b.inboxes[name]; replyInbox != nil {
-			replyInbox.deleteWaiter(w)
-		}
+		replyInbox.deleteWaiter(w)
 		return time.Time{}, nil, true
 	}
 	return end.Add(time.Nanosecond), in.readerChanged, false

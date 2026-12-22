@@ -27,7 +27,8 @@ func TestAReadForOneAddressTakesOnlyItsMessages(t *testing.T) {
 	read := func(addressed string, wait time.Duration) (protocol.Envelope, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
-		return b.ConsumeAddressed(ctx, "#runner@h", "#runner@h", "", "", addressed, false, false)
+		d, err := b.ConsumeAddressed(ctx, "#runner@h", "#runner@h", "", "", addressed, false, false)
+		return d.Envelope, err
 	}
 	for _, addressed := range []string{"#b@h", "#runner@h", "#a@h"} {
 		e, err := read(addressed, time.Second)
