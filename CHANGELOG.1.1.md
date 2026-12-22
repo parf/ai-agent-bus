@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.23 — 2026-12-21
+
+agent-bus send reads its body from stdin on a single dash, as call does.
+
 ## 1.1.22 — 2026-12-19
 
 #ai serves Amazon Bedrock with the same commands, and ask takes --model; #fetch can return only a page's main content. A session can reset itself into a new conversation, or onto another account (ab_reset); ab-codex -2 runs a second Codex account.
