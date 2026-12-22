@@ -50,20 +50,36 @@ func (b *Bus) BigUnavailable(cause error, reopen func() (ports.BigStore, error))
 }
 
 // bigStore finds the holder and the record's ID. write asks for the authority
-// to upload and delete; reading also takes the record's allow list.
-func (b *Bus) bigStore(caller, record, name string, write bool) (ports.BigStore, uint32, error) {
+// to upload and delete; reading also takes the record's allow list. Each who
+// is one more principal the same rule must admit: an unknown or inactive one is
+// refused as one not admitted, so the answer never says who exists.
+func (b *Bus) bigStore(caller, record, name string, write bool, who ...string) (ports.BigStore, uint32, error) {
 	if name == "" || len(name) > BigMaxName || !utf8.ValidString(name) {
 		return nil, 0, fmt.Errorf("%w: a name is 1 to %d bytes of UTF-8", ErrBigValue, BigMaxName)
+	}
+	for i, w := range who {
+		n, err := canon(w)
+		if err != nil {
+			return nil, 0, err
+		}
+		who[i] = n
 	}
 	record = LockRecord(record)
 	b.mu.Lock()
 	record = b.resolve(record)
 	r, live := b.served(record)
-	may := live && b.resourceManages(caller, r)
-	if live && !write {
+	admits := func(name string) bool {
+		if write {
+			return b.resourceManages(name, r)
+		}
 		// The daemon's own record admits everyone to send to it; that is not a
 		// grant to its bigfiles, as it is none to its key-value store.
-		may = r.Name != DaemonAgent && b.may(caller, r)
+		return r.Name != DaemonAgent && b.may(name, r)
+	}
+	may := live && admits(caller)
+	whoMay := may
+	for _, w := range who {
+		whoMay = whoMay && b.acting(w) == nil && admits(w)
 	}
 	if b.big == nil && b.bigReopen != nil && b.clock().Sub(b.bigTried) >= time.Minute {
 		b.bigTried = b.clock()
@@ -82,6 +98,8 @@ func (b *Bus) bigStore(caller, record, name string, write bool) (ports.BigStore,
 		return nil, 0, ErrUnknown
 	case !may:
 		return nil, 0, ErrNotOwner
+	case !whoMay:
+		return nil, 0, fmt.Errorf("%w: who may not read its bigfiles", ErrNotOwner)
 	case store == nil && cause != nil:
 		return nil, 0, fmt.Errorf("%w: the bigfile directory could not be prepared: %s", ErrBigNoStore, cause)
 	case store == nil:
@@ -126,7 +144,18 @@ func (b *Bus) BigPut(caller, record, name string, data io.Reader, ttl time.Durat
 
 // BigGet opens one value. The caller closes it.
 func (b *Bus) BigGet(caller, record, name string) (io.ReadCloser, ports.BigInfo, error) {
-	store, id, err := b.bigStore(caller, record, name, false)
+	return b.bigGet(caller, record, name)
+}
+
+// BigGetFor is BigGet for a caller reading on who's behalf: the read rule must
+// admit both. It answers nothing for an empty who, rather than fall back to the
+// caller's own right.
+func (b *Bus) BigGetFor(caller, who, record, name string) (io.ReadCloser, ports.BigInfo, error) {
+	return b.bigGet(caller, record, name, who)
+}
+
+func (b *Bus) bigGet(caller, record, name string, who ...string) (io.ReadCloser, ports.BigInfo, error) {
+	store, id, err := b.bigStore(caller, record, name, false, who...)
 	if err != nil {
 		return nil, ports.BigInfo{}, err
 	}

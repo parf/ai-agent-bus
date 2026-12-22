@@ -345,12 +345,14 @@ A bigfile is a named value up to 32 MiB held for a limited time. The bytes are a
 | Route | Request | Answer |
 |---|---|---|
 | `PUT /bigfile` | query `record`, `name`, `ttl` (whole seconds, 1 to 2,592,000, default 86,400), `memory` (`true` or `false`, default `false`); body the raw bytes; optional header `X-Bigfile-Sha256`, 64 lowercase hex digits | `200` `{record, name, size, sha256, held, expires, replaced}`; a hash that does not match the bytes is refused before anything is stored |
-| `GET /bigfile` | query `record`, `name` | `200` the raw bytes as `application/octet-stream` with `Content-Length` and headers `X-Bigfile-Sha256`, `X-Bigfile-Held` (`file` or `memory`) and `X-Bigfile-Expires` |
+| `GET /bigfile` | query `record`, `name`, optional `who` | `200` the raw bytes as `application/octet-stream` with `Content-Length` and headers `X-Bigfile-Sha256`, `X-Bigfile-Held` (`file` or `memory`) and `X-Bigfile-Expires` |
 | `GET /bigfile/list` | query `record` | `{record, keys:[{name, size, sha256, held, expires}]}` sorted by name, with no expired key and no uploader |
 | `POST /bigfile/delete` | `{record, name}` | `{record, name, deleted}` |
 
 - **Limits:** [bigfile storage limits](03-records-kv.md#bigfiles) apply; an empty put is `400`, exceeding a limit is `413 malformed`.
 - **Refusals:** `403 acl` (put and delete need the Owner, a Maintainer or the record's own Agent; get and list also admit the allow list), `404 not_found` (absent or expired key, unknown record), `400 malformed` (bad `ttl`, `memory`, name or hash, an empty body), `503 unavailable` with the cause in `error` when the bigfile store cannot be opened.
+- **Reading for another name:** with `who`, the read rule must admit `who` as well as the caller, or the answer is `403 acl` with no bytes. An unknown or inactive `who` is refused the same way; an empty or malformed one is `400`. An agent that downloads for someone passes only the authenticated sender (the envelope's `from`), never a name taken from a message body.
+- **A daemon without `who`** refuses it as an unknown query key, `400`, with no bytes: a caller treats that as a refusal and never repeats the read without `who`.
 - **Early refusal:** a refusal that comes before the body is read is sent after the daemon has read and discarded the declared bytes for at most two seconds, so a client still writing sees the status and its cause; a client may send `Expect: 100-continue` to see it before sending the body, and the connection is closed after such an answer.
 - **A replace** is a `200` with `replaced: true`, never a `412`. A put never retries; a lost reply may leave the key stored, and the client reads the list to see.
 - **Integrity:** the answer's `sha256` is that of the bytes stored, and a get's header is that of the bytes sent; a client checks both.

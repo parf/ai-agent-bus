@@ -100,6 +100,7 @@ A bigfile holds up to 32 MiB in a private file or, on request, daemon memory. It
 |---|---|
 | Who may put, replace and delete | the record's Owner, Maintainers and own Agent, as for the store |
 | Who may get and list | the same, and whoever the record's allow list admits. The daemon's own `#bus` record admits nobody |
+| Reading for someone | an agent that downloads for its sender names that sender, and the daemon must admit [both](09-daemon-api.md#bigfiles) |
 | Limits | a name is 1 to 256 bytes of UTF-8; at most 32 MiB per key, 256 MiB and 100 live keys per record, 1 GiB of live bigfiles in the daemon; a put of no bytes is refused |
 | Lifetime | every key expires: 24 hours by default, 1 second to 30 days by `ttl`; expired keys are never returned and their files are removed within a minute |
 | Held | in a file by default, written whole, synced and renamed into place, and only then entered in the index, a table of the daemon's database that decides which bigfiles exist. Each file also ends with a footer naming its key, size and hash, kept for recovery by hand; start compares it with the row only to be sure the file is the one the row describes, and never rebuilds the index from it. A crash leaves a key whole or absent. `memory=true` keeps it in memory with no row, lost at a restart, and still lists, reads and expires with the rest |

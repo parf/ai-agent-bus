@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/core"
@@ -119,10 +120,23 @@ func bigEarly(err error) bool {
 }
 
 // bigGet streams the bytes with their size, hash, holder and expiry in
-// headers, so the client can check what it received.
+// headers, so the client can check what it received. With who, the read rule
+// must admit that principal as well as the caller: an agent downloads as itself
+// and names the sender it reads for.
 func (s *Server) bigGet(w http.ResponseWriter, r *http.Request, caller protocol.Name) {
 	q := r.URL.Query()
-	rc, info, err := s.bus.BigGet(caller.String(), q.Get("record"), q.Get("name"))
+	var rc io.ReadCloser
+	var info ports.BigInfo
+	var err error
+	switch who := q.Get("who"); {
+	case !q.Has("who"):
+		rc, info, err = s.bus.BigGet(caller.String(), q.Get("record"), q.Get("name"))
+	case strings.TrimSpace(who) == "":
+		// Never read as no who: that would check the caller's right alone.
+		err = fmt.Errorf("%w: who names the principal the read is for, and is not empty", core.ErrBigValue)
+	default:
+		rc, info, err = s.bus.BigGetFor(caller.String(), who, q.Get("record"), q.Get("name"))
+	}
 	if err != nil {
 		s.reply(w, nil, err)
 		return

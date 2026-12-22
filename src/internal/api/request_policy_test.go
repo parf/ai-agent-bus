@@ -179,7 +179,7 @@ func TestHTTPRejectsDuplicateKnownQueriesAcrossTheRouteInventory(t *testing.T) {
 		"POST /lock wait", "POST /try-lock wait", "GET /holders record",
 		"GET /kv record name kind", "GET /kv/list record",
 		"GET /schedule id", "GET /schedule/list record",
-		"PUT /bigfile record name ttl memory", "GET /bigfile record name", "GET /bigfile/list record",
+		"PUT /bigfile record name ttl memory", "GET /bigfile record name who", "GET /bigfile/list record",
 		"GET /activity name", "GET /activity/days name from to totals",
 	} {
 		args := strings.Fields(probe)
