@@ -20,6 +20,7 @@
 ## RAG bigfile authority
 
 - ✅ J226 B: `#rag` takes a bigfile only from the caller's own record or one the caller manages, for `upsert` and `bulk_upsert`; the Python client gains `Bus.manages`. Landed `cfc0f5a29`…`cae8a987e`. Readers W1C and W2C. [Closed issue](../issues/done/2026-12/2026-12-09.md#rag-bigfile-authority) · [RAG guide](../../docs/agents/rag.md#large-markdown-files).
+- ✅ J226 A: a bigfile read may name the principal it is for (`who`), and the daemon admits it only when both may read the record; short of that, every answer is one `403`. The Go, Python and TypeScript clients pass it; `#rag`, `#ai` and `#bedrock` pass their sender, which replaces the own-or-managed rule of B. Landed `88c2d5dd3`…`c4e333e4d` (main 769cdaad). Readers W1C and W2B. [Closed issue](../issues/done/2026-12/2026-12-09.md#rag-bigfile-authority) · [Bigfile API](../../docs/09-daemon-api.md#bigfiles).
 
 ## Post-1.1 gate hardening
 
