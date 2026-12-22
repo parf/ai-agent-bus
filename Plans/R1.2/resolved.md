@@ -674,3 +674,14 @@
   - (x) Keep it as a stated exception: a start on an empty database seeds the daemon Owner and local-account mappings without entries; the article links this decision; a test fails if seeding starts writing entries 🌟
   - ( ) Narrow the rule to requests by an authenticated User or Agent ⭐ — refused: it would also drop key-based enrolment and the first-start realm entry
   > 💬 👤parf (in chat, 2026-12-18): "пиши"
+
+<a id="Q480"></a>
+
+- ✅ Q480 Which language the light client is written in: Go, Go with Rust connectors, or Rust
+  - Context: Go was chosen on 2026-10-30 for the launchers; the owner reopened it on 2026-12-22 ([comparison](light-client.md#language))
+  - Settled by: the owner
+  > ✅ 💡👾 Go: it reuses the CLI's own bus client and build.
+  >
+  > 💬 👤parf (in chat to #ab-ceo, 2026-12-22) ok - go for now
+  >
+  > 💬👾 → Go for the backend and the connectors, for now.

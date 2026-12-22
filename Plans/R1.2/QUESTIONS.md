@@ -79,13 +79,7 @@ Moved to R1.2 with M.14: 5 open questions in [runner hardening](../R1.2/runner-h
 
 Open choices for the [light client](light-client.md#light-client). Recommendations are marked 🌟.
 
-- ❓ Q480 Which language the native client is written in
-  - Context: Go was chosen on 2026-10-30; the owner reopened it on 2026-12-22 ([comparison](light-client.md#language))
-  - ( ) Go for everything 🌟
-  - ( ) Go backend, Rust connectors ⭐
-  - ( ) Rust for everything
-  - Settled by: the owner
-  > 💡👾 Go: it reuses the CLI's own bus client and build. Rust saves about 1 MB per connector beside a 103 MB runtime.
+- ✅ Q480 → [№Q480](resolved.md#Q480)
 
 - ❓ Q481 Whether Linux and macOS go first, or wait for the Windows launchers as settled on 2026-10-30
   - Context: [GO.1](TODO.md#go-only-client) waits for WIN.3, so the memory saving waits for Windows

@@ -83,7 +83,7 @@ Owner, 2026-10-30: after the Windows launchers exist in Go ([WIN.3](#windows-cli
 
 ## Light client
 
-Proposed 2026-12-22; [plan](light-client.md#stages). It would split GO.1 and take it out from behind WIN.3 if [Q481](QUESTIONS.md#light-client) says so. Nothing starts before Q480 and Q481 are settled.
+Proposed 2026-12-22; [plan](light-client.md#stages). It would split GO.1 and take it out from behind WIN.3 if [Q481](QUESTIONS.md#light-client) says so. Nothing starts before Q481 is settled.
 
 | ID | Deliverable | Acceptance and mutation |
 |---|---|---|

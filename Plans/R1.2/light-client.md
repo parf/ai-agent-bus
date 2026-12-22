@@ -1,6 +1,6 @@
 # Light client
 
-📌 **TL;DR:** Every AI session now costs two bun processes of ours. Replace them with one backend per user, started on demand, and very small connectors for the `ab-*` commands, Claude channels and other apps. It extends the settled [Go-only client](TODO.md#go-only-client). Owner direction of 2026-12-22, nothing built; the language and the order are [open questions](QUESTIONS.md#light-client).
+📌 **TL;DR:** Every AI session now costs two bun processes of ours. Replace them with one backend per user, started on demand, and very small connectors for the `ab-*` commands, Claude channels and other apps. It extends the settled [Go-only client](TODO.md#go-only-client). Owner direction of 2026-12-22, nothing built; it is written in Go, and the order is an [open question](QUESTIONS.md#light-client).
 
 ## Why
 
@@ -54,7 +54,7 @@ Measured 2026-12-22 on the development node with 43 launchers and 42 faces runni
 
 ## Language
 
-Settled as Go on 2026-10-30 for the [launchers](windows-cli.md#launchers-on-windows); the owner reopened the choice on 2026-12-22 ([Q480](QUESTIONS.md#light-client)).
+**Go, for now** ([Q480](resolved.md#Q480)), for the backend and the connectors. The comparison behind it:
 
 Small idle test programs, five of each running, private memory each:
 
@@ -73,7 +73,7 @@ A real backend will be larger; our running Go programs use about 7 MB.
 | Build, release, Windows | already in the gate and packages | a new toolchain in both, per platform |
 | Safety | garbage collected; races are possible | the compiler rules out data races |
 
-**Recommendation: Go.** Rust saves about 1 MB beside a 103 MB runtime, and costs a second implementation of our own rules. Rust stays possible for the connectors alone, since a connector holds no bus rules.
+Rust saves about 1 MB beside a 103 MB runtime, and costs a second implementation of our own rules. Rust stays possible for the connectors alone, since a connector holds no bus rules.
 
 ## Stages
 
