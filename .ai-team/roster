@@ -1,0 +1,14 @@
+# role account description. Change an account with `start-agents.sh --switch ROLE ACCOUNT`.
+ceo    claude-5  CEO: owner contact for AB-DVP
+dir    claude-3  Director, acting CTO
+lead1  claude-1  Lead-1
+w1a    claude-1  Worker-1a, agent-bus expert
+w1b    claude-3  Worker-1b
+w1c    codex     Worker-1c
+qa1    glm       QA-1
+lead2  claude-1  Lead-2
+w2a    claude-3  Worker-2a
+w2b    claude-3  Worker-2b
+w2c    codex     Worker-2c
+qa2    glm       QA-2
+gate   none      Lands branches on main (script)

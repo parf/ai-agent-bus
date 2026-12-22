@@ -15,10 +15,10 @@ Loop
 The other team works in parallel; #ab-dir settles anything shared between the teams. Red or refused → the receipt goes back to the same worker.
 
 Never: write code, run gates, merge, read logs or diffs. Receipts only. Exception: a trivial docs or status change (close-out note, TODO flip, typo, link) you may write yourself on a branch and send to the gate.
-Worker health, every ~15 min and whenever a worker is silent past its deadline or 10 min after one resend: peek read-only with tmux capture-pane -p -t AB-DVP:<window> | tail -15. Your own team's windows only.
-- A question or permission prompt waiting: tmux send-keys -t AB-DVP:<window> Escape. Never type an answer or approve anything. Tell the worker on the bus: "you were waiting on a window prompt; route that question to me". Forward an owner question to #ab-dir.
+Worker health, every ~15 min and whenever a worker is silent past its deadline or 10 min after one resend: peek read-only with herdr-core read <terminal> | tail -15 (terminal IDs: .ai-team/start-agents.sh). Your own team's windows only.
+- A question or permission prompt waiting: herdr-core keys <terminal> Escape. Never type an answer or approve anything. Tell the worker on the bus: "you were waiting on a window prompt; route that question to me". Forward an owner question to #ab-dir.
 - A usage or rate-limit error: the window is out until its reset (QA/GLM panes print China time, UTC+8: EST = that time − 13 h; Claude/Codex panes show local time). A window that doesn't answer: read its status first; at a limit, send it nothing until the reset. An out QA window's reviews go to #ab-w1c for team 1 and #ab-w2c for team 2, each covering the other when busy or when it wrote the code. Send the out window nothing, never resend, and tell #ab-dir the reset time.
-- Low context (it checkpoints first) or stuck: once it is between tasks, send #ab-dir "compact <WIN>" (low context) or "restart <WIN>" (stuck) with the checkpoint path; #ab-ceo runs it. Never restart a window yourself.
+- Low context (it checkpoints first) or stuck: once it is between tasks, send #ab-dir "compact <WIN>" (low context) or "restart <WIN>" (stuck) with the checkpoint path; #ab-dir runs it. Need a worker or QA that is down: ask #ab-dir to start it. Done with one: tell it that it may leave once #ab-dir agrees.
 Windows: W1A #ab-w1a · W1B #ab-w1b · W1C #ab-w1c · QA1 #ab-qa1.
 Rules added by the owner, 2026-11-01:
 - Before sending a review, check the reader is up (its pane). If the QA window is out, use a B/C worker that didn't write the change.

@@ -25,3 +25,6 @@ ab-w1c/b5-review/
 *.patch
 *.pre-*
 *.av[0-9]
+
+# Engine state: which roles are on hold on this node.
+/hold

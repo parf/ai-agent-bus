@@ -8,7 +8,7 @@ Team v2 began operating with two teams on 2026-10-30. The owner confirmed on 202
 
 The role prompts live in [roles/](roles/common.md#team-v2--shared-rules): one file per role, plus [shared rules](roles/common.md#team-v2--shared-rules) every role follows: the task lifecycle, a review bound to one commit, the hand-off checklist, usage and workload control, simple tasks done directly, area affinity and change-type review triggers (adopted from the mdhouse team, owner, 2026-11-05).
 
-The tracked `.ai-team/` directory holds the launchers, launcher configuration, per-window working directories and handoff notes. Run `.ai-team/start-agents.sh` to start the whole team and CEO; live windows are kept. `--status` inspects without starting, `--roles` asks live windows to re-read their roles, and `--stop` stops the team while leaving CEO running. The managed tmux session is `AB-DVP`, reached through `#tmux-sessions/ab-dvp`; Kitty shows separate CEO and team tabs. Credentials and generated test output stay out of Git.
+The tracked `.ai-team/` directory holds the launchers, launcher configuration, per-window working directories and handoff notes. Run `.ai-team/start-agents.sh --run` to start the CEO, DIR and the gate in the herdr app; they start the others by name when needed ([TD11](DECISIONS.md#TD11), [commands](../../.ai-team/README.md#commands)). Credentials and generated test output stay out of Git.
 
 ## Shape
 
@@ -83,7 +83,7 @@ sequenceDiagram
 | Deploy | DIR coordinates a gate-idle window and holds both leads, then sends CEO `deploy-ready <sha>` with the affected programs and steps. Go changes need a stamped rebuild before they are live. CEO performs the authorized minimal deployment, runs check-deploy, checks reconnection/readers and reports done before DIR releases the leads. |
 | Agent package refresh | Replace the package tree rather than overlay stale modules. Verify every affected instance; use runner reload for configuration/package changes instead of a service restart unless one is required and authorized. |
 | Push | DIR verifies VERSION, folded changelog, conflict-marker absence and the reviewed commit range, then sends CEO `push-ready <sha>`. CEO performs a fast-forward push under the standing row in node-local `CLAUDE.local.md`; owner holds and extra restrictions still apply. Other roles use local refs. |
-| Worker/window recovery | Worker writes a checkpoint at a clean boundary. Lead sends DIR `compact <WIN>` or `restart <WIN>` with its path; DIR forwards to CEO, which executes the authorized action and restores the window's identity/role/checkpoint. Leads and DIR never restart another session themselves. |
+| Worker/window recovery | Worker writes a checkpoint at a clean boundary. Lead sends DIR `compact <role>` or `restart <role>` with its path; DIR or CEO runs it with `.ai-team/start-agents.sh`. Leads never restart another session themselves. |
 | Owner questions | Worker/reader → lead → DIR → CEO. DIR resolves questions already inside the approved plan; the owner decides new scope or missing authority. Present owner choices in [item form](../rules/MARKUP.md#options-and-threads), with a recommendation. Nobody waits on an approval prompt in their own window. |
 | No response | Check the actual status/work, resend once after ten minutes, then record a still-unresolved blocker and continue independent work. Do not flood an unavailable session with repeated requests. |
 | Shared gate resource | Follow [the lock rule](../../.claude/docs/testing.md#the-gate-lock), acquire in a separate call and read the grant before starting work, extend a hold you actually own before expiry and release at the batch boundary. A hold you did not just take is not yours: wait. |
@@ -93,18 +93,10 @@ sequenceDiagram
 
 Each worker, lead and QA window runs in its own directory, `.ai-team/<bus name without '#'>/` (for example `.ai-team/ab-w1a/`), so its
 Claude memory is its own and not shared with every other window started from the same directory. `DIR` and the CEO already
-have theirs and keep them. The CEO applies the node-local mechanism between tasks. Run the commands below from the repository root.
+have theirs. The one-time move, done in 2026-11, is in [the archive](../../.ai-team/archive/tmux-v2/README.md).
 
-| Step | What it does |
-|---|---|
-| `python3 .ai-team/windows/windows.py` (the dry run) | lists, per window, the new directory, where its notes come from, where they go, and which would be copied, already there, or kept because the target holds a different file; writes nothing |
-| `python3 .ai-team/windows/windows.py apply --window ab-w1a` | for the named windows only: backs up the launcher config to `.ai-team/t13-backup/`, makes the directory, copies the window's notes into its new memory, and points that window's `cwd` at the directory; `--all` names every window |
-
-- **Copy, never move:** the originals stay where they are; a note already in the target is kept, never overwritten; DIR's memory is not touched.
-- **One window's own memory:** `apply` writes only under the chosen window's new directory and its memory, and the chosen windows' entries in the config. Which account a window uses decides the memory it copies from: `ab-claude -2` is `~/.claude2`, `ab-claude` is `~/.claude`; the Codex and opencode windows get a directory and no notes.
 - **Role files:** a window starts in `.ai-team/<name>/`, so the worker, lead and QA role files say so and give their worktree, link and removal commands as absolute `/usr/local/src/ai-agent-bus/` paths; run from `.ai-team/<name>/`, `git -C /usr/local/src/ai-agent-bus worktree add /usr/local/src/ai-agent-bus/tmp/<you>-T-n ...` makes the worktree at the repository root and its `node_modules` links resolve.
 - **Restart cost:** a window resumes its saved session by its directory, so one moved to a new directory starts without its old transcript; apply it between tasks.
-- **Checks:** `python3 -m unittest .ai-team/windows/test_windows.py` covers the dry run writing nothing, one window's apply touching no other, the originals staying, the no-overwrite rule and DIR's exemption; each of those has a mutant that fails it.
 
 ## Before Team v2
 

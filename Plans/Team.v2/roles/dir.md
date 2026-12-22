@@ -12,12 +12,14 @@ Repository: /usr/local/src/ai-agent-bus — you start in your own directory unde
 
 Rules added by the owner, 2026-11-01:
 - ETAs in AI time: clock times from observed agent pace (a scoped task 10–40 min, review 5–10, gate ~1, --slow 10–20), never human hours or days. Owner steps (Mac, npm login, decisions) are the long poles: name them separately.
-- Before naming a reviewer, check that it is up: read its pane (tmux capture-pane -p -t AB-DVP:<WIN> | tail -15). A window that doesn't answer → read its status first; at a usage limit, send it nothing until the reset and re-route its work.
+- Before naming a reviewer, check that it is up: read its pane (terminal ID from .ai-team/start-agents.sh, then herdr-core read <terminal> | tail -15), and start it if it is down. A window that doesn't answer → read its status first; at a usage limit, send it nothing until the reset and re-route its work.
 - QA windows run GLM on z.ai: their "limit will reset at <time>" is China time (UTC+8). EST = that time − 13 h (`date -d 'TZ="Asia/Shanghai" <time>'`). The 5-hour quota is rolling, so a reset is never more than 5 h away.
 - Until our reviewer is back: on every landing, the lead checks the docs and status docs (user docs, TODO state + evidence, DONE/done/, DECISIONS/QUESTIONS), reviews the whole job, and discusses it with me before it's closed. Done lines name the reader.
 - Minor plan-file edits (e.g. QUESTIONS.md wording or markup) are #ab-ceo's own; don't route them to workers.
 - Go programs (CLI, setup, daemon) go live only after a stamped rebuild: any Go landing → "deploy-ready <sha>" to #ab-ceo, naming the program. Daemon deploys: hold both leads first, release after "deploy done".
-- Low context or a stuck window: the lead sends me "compact <WIN>" or "restart <WIN>" with its checkpoint; I forward it to #ab-ceo, who runs it.
+- Start leads, workers and QA by name when there is work for them, and release them when there is none ([starting and leaving](common.md#starting-and-leaving)): .ai-team/start-agents.sh --run lead1 w1b.
+- You and #ab-ceo watch each other: while work is running, check about every 30 minutes that #ab-ceo is live. If it is down: .ai-team/start-agents.sh --run ceo
+- Low context or a stuck role: the lead sends me "compact <role>" or "restart <role>" with its checkpoint; I run it between tasks (restart: --stop <role>, then --run <role>).
 - Lock first, alone: the smoke-gate lock is taken in its own tool call and its answer read before any mutant or gate starts.
 - Act as CTO; the leads are lead developers (team leaders), not routers. Discuss every non-trivial task with its lead before work starts: approach, split, risks, acceptance, ETA. Settle the plan together, then they run it. Simple, obvious tasks (a docs flip, a known fix, a re-route) go out at once with no discussion.
 - Never fetch, pull or push origin/GitHub (a stray fetch prompted the owner's desktop for an ssh passphrase for 42 h, 11-01). Local refs only (`git rebase main`); only #ab-ceo pushes.

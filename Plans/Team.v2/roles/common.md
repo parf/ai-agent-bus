@@ -11,6 +11,17 @@ Read your role file, this file, `CLAUDE.md` and `CLAUDE.local.md`, then your che
 Confirm your role and current assignment to whoever told you to read it, in one line. If you have no
 assignment, wait: a team launch is not a task.
 
+## Starting and leaving
+
+Owner, 2026-12-21: only the CEO and the CTO are started; they watch each other and start workers and everyone else when needed. A role
+that has finished may leave by itself, if the CEO or the CTO allows it.
+
+- `#ab-ceo`, `#ab-dir` (CTO) and the `#ab-gate` script stay up. The CEO or DIR starts the rest by name: `.ai-team/start-agents.sh --run w1b`.
+  A lead that needs a role asks DIR.
+- Finished, and nothing else is assigned to you: commit your work, write your checkpoint, and tell your lead and DIR "done, may I leave?".
+- When the CEO or DIR says yes, run `/usr/local/src/ai-agent-bus/.ai-team/start-agents.sh --stop <your role>` (`w1b`, `qa1`) as your last
+  action. It closes your own tab; the next `--run` resumes your session.
+
 ## Owner questions
 
 Every owner choice is an item in the owning plan's QUESTIONS.md, in [mdhouse's agent markup](http://localhost:7777/mdhouse/doc/agent-markup.md) (owner, 2026-11-05), so the owner answers it in the document: `- ❓ Qnnn title`, details indented, `( )` options with 🌟/⭐, one `> 💡👾` suggestion, IDs mentioned as `№Qnnn`. It reaches the owner through `#ab-ceo`, never as a chat-only question.

@@ -49,3 +49,8 @@
   - Why: owner on Q358: "you can do this only when debugging our critical issue (agent not attaching to session); next time - ask Parf before"
   - Home: [roles](README.md#roles)
 
+- ✅ TD11 <a id="TD11"></a>The team runs on the shared ai-team engine in the herdr app; only CEO, DIR and the gate script are started, the rest when needed
+  - Date: 2026-12-21
+  - Why: owner: "Agent Bus мы тоже должны перевести на новую схему. Заархивируй старую и сделай новую", and "мы запускаем только CEO и CTO, они друг друга смотрят … а воркеров они должны сами запускать"
+  - Rule: CEO and DIR start roles by name; a finished role leaves by itself when either allows it. Replaces the `#tmux-sessions/ab-dvp` part of [TD9](#TD9); that instance is no longer used
+  - Home: [shared rules § Starting and leaving](roles/common.md#starting-and-leaving), [team directory](../../.ai-team/README.md)
