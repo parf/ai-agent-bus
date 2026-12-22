@@ -22,6 +22,7 @@ class Calls(unittest.TestCase):
     setUp = fixture.IMAPTests.setUp
     call = fixture.IMAPTests.call
     folder = test_destructive.Calls.folder
+    FORBIDDEN = "error: bigfile access refused: the caller and this instance must both be able to read that record's bigfiles; no retry"
 
     def writes(self):
         return [c for c in self.server.commands if c.split()[1] in {b'CREATE', b'RENAME', b'DELETE', b'APPEND', b'EXPUNGE', b'CLOSE'}]
@@ -29,6 +30,7 @@ class Calls(unittest.TestCase):
     def enable(self):
         self.cfg['allow_destructive'] = True
         self.other = self.folder('Other', '')
+        self.envelope['from'] = '#author@fixture'
 
     def big_store(self, raw=b'Subject: big\r\n\r\nmail'):
         info = {'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
@@ -109,7 +111,7 @@ class Calls(unittest.TestCase):
         big = self.big_store(raw)
         with patch.object(folder_admin, 'MAIL_CAP', len(raw)):
             self.assertIn('destination UID', self.call('append Other --bigfile source/mail'))
-            big.get.assert_called_with('mail', max_size=len(raw))
+            big.get.assert_called_with('mail', max_size=len(raw), who='#author@fixture')
         self.assertEqual(self.server.appended[0][1], raw)
 
     def test_big_append_exact_binary_bounded_source_record_uid_and_missing_uid(self):
@@ -122,7 +124,7 @@ class Calls(unittest.TestCase):
             self.assertIn(expected, answer)
         self.assertEqual(len(self.server.appended), 2)
         self.assertTrue(all(row[1] == raw for row in self.server.appended))
-        big.get.assert_called_with('mail', max_size=26214400)
+        big.get.assert_called_with('mail', max_size=26214400, who='#author@fixture')
         self.assertEqual(big.get.call_count, 2)
         self.assertTrue(any(c.args == ('user/folder@fixture',) for c in self.bus.record.call_args_list))
         self.assertEqual(self.server.mailboxes, [])
@@ -134,11 +136,33 @@ class Calls(unittest.TestCase):
         big.get.assert_not_called()
         self.assertEqual(self.server.commands, [])
         self.cfg['allow_destructive'] = True
-        big.get.side_effect = Refusal(403, 'fixture denied')
-        self.assertIn('bigfile access refused', self.call('append Other --bigfile source/mail'))
-        self.assertEqual(self.server.commands, [])
-        self.assertEqual(self.writes(), [])
-        self.assertEqual(big.get.call_count, 1)
+        self.envelope['from'] = '#author@fixture'
+        # One read each, whatever the refusal; 400 is a daemon that cannot check the caller.
+        for number, (status, expected) in enumerate([(403, self.FORBIDDEN), (404, 'error: bigfile is absent or expired; put it again'),
+                (400, 'error: bigfile read refused (400); the daemon may need an upgrade'),
+                (503, 'error: bigfile access refused by the bus; no retry')], 1):
+            with self.subTest(status=status):
+                big.get.side_effect = Refusal(status, 'fixture denied')
+                self.assertEqual(self.call('append Other --bigfile source/mail'), expected)
+                self.assertEqual(self.server.commands, [])
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(big.get.call_count, number)
+                big.get.assert_called_with('mail', max_size=26214400, who='#author@fixture')
+
+    def test_big_append_without_a_sender_is_refused_before_any_bus_call(self):
+        self.enable()
+        big = self.big_store()
+        for sender in ({}, {'from': None}, {'from': ''}, {'from': '  '}):
+            with self.subTest(sender=sender):
+                self.envelope.clear()
+                self.envelope.update(sender)
+                self.bus.record.reset_mock()
+                self.assertEqual(self.call('append Other --bigfile source/mail'),
+                                 'error: bigfile access refused: a bigfile is read only for an authenticated caller')
+                big.get.assert_not_called()
+                self.bus.record.assert_not_called()
+                self.assertEqual(self.server.commands, [])
+                self.assertEqual(self.writes(), [])
 
     def test_big_append_cap_before_connection_and_no_retry_unknown_write(self):
         self.enable()
@@ -214,6 +238,46 @@ class Calls(unittest.TestCase):
         self.assertIn('bigfile access refused', request(command))
         self.assertEqual(self.server.commands, before)
         self.assertEqual(len(self.server.appended), 1)
+
+    def test_append_reads_a_bigfile_only_when_the_daemon_admits_its_caller_too(self):
+        from test_subscriptions_bus import Fixture
+        live = Fixture(self)
+        self.addCleanup(live.close)
+        address = urlparse(live.info['addr'])
+        self.assertTrue(ipaddress.ip_address(address.hostname).is_loopback)
+        allowed = {('127.0.0.1', self.server.server_address[1]), (address.hostname, address.port)}
+        def only_fixtures(address, *args, **kwargs):
+            if address not in allowed: raise AssertionError('external connection forbidden')
+            return CONNECT(address, *args, **kwargs)
+        patch('socket.create_connection', side_effect=only_fixtures).start()
+        owner, caller, imap = [live.client(name) for name in ('owner@fixture', '#caller@fixture', '#worker@fixture')]
+        owner.record(imap.name).manage(allow=[caller.name])
+        self.enable()
+        raw = b'Subject: checked\r\n\r\nmail'
+        for name, allow in (('#hidden@fixture', []), ('#instance@fixture', [imap.name]),
+                            ('#sender@fixture', [caller.name]), ('#both@fixture', [imap.name, caller.name])):
+            record = owner.record(name)
+            record.register(kind='agent', allow=allow)
+            record.bigfile.put('mail', raw, ttl=60, memory=True)
+        agent = fixture.proxy.Agent(imap, self.cfg, self.env, self.work.name)
+        self.addCleanup(agent.close)
+        def request(ref):
+            caller.send(imap.name, 'append Other --bigfile ' + ref)
+            message = imap.consume(wait=.2)
+            self.assertIsNotNone(message)
+            return agent.handle(message)
+        # One answer, word for word, whichever side is not admitted and whether or not the record or key exists.
+        for ref in ('#instance@fixture/mail', '#sender@fixture/mail', '#hidden@fixture/mail', '#absent@fixture/mail',
+                    '#instance@fixture/none', '#sender@fixture/none', '#hidden@fixture/none'):
+            with self.subTest(ref=ref):
+                self.assertEqual(request(ref), self.FORBIDDEN)
+                self.assertEqual(self.server.commands, [])
+                self.assertEqual(self.writes(), [])
+        # Only one who may read the record hears that a key is absent.
+        self.assertEqual(request('#both@fixture/none'), 'error: bigfile is absent or expired; put it again')
+        self.assertEqual(self.server.commands, [])
+        self.assertIn('destination UID', request('#both@fixture/mail'))
+        self.assertEqual([row[1] for row in self.server.appended], [raw])
 
     def test_create_ungated_and_utf7_quoted_without_selection(self):
         name = '邮件 & "box"'

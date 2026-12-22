@@ -39,6 +39,17 @@ from forwarding import message as subscription_message, shared
 from outbox import PreviousGeneration
 from mailbox_session import SessionError
 
+# The answer to a refused bigfile read, by status. 403 is one text for a record that is hidden, absent or does not
+# admit both, so it never says which. A daemon that cannot check the caller refuses the unknown query key with 400.
+BIGFILE_REFUSED = {
+    403: "bigfile access refused: the caller and this instance must both be able to read that record's bigfiles; no retry",
+    404: 'bigfile is absent or expired; put it again',
+    400: 'bigfile read refused (400); the daemon may need an upgrade',
+}
+
+
+class BigfileRefused(MailError):
+    pass
 
 
 def config(value):
@@ -355,8 +366,15 @@ class Agent:
             raw = None
             if method == 'append' and 'bigfile' in call:
                 record, name = call['bigfile']
+                # Read under the sender's rights and this instance's: the envelope's `from`, which the daemon sets, is
+                # named on every read, and the daemon admits both or neither. A refusal is final.
+                caller = message.envelope.get('from')
+                if not isinstance(caller, str) or not caller.strip():
+                    raise BigfileRefused('bigfile access refused: a bigfile is read only for an authenticated caller')
                 try:
-                    raw, info = self.bus.record(record).bigfile.get(name, max_size=folder_admin.MAIL_CAP)
+                    raw, _ = self.bus.record(record).bigfile.get(name, max_size=folder_admin.MAIL_CAP, who=caller)
+                except Refusal as error:
+                    raise BigfileRefused(BIGFILE_REFUSED.get(error.status, 'bigfile access refused by the bus; no retry')) from None
                 except InvalidArgument:
                     raise MailError('bigfile download refused: append requires 1..26214400 bytes (25 MB), a valid record and key') from None
                 except ValueError:
@@ -611,6 +629,9 @@ class Agent:
         except shared.SubscriptionError as error:
             error_class = 'invalid'
             return 'error: ' + subscription_message(error)
+        except BigfileRefused as error:
+            error_class = 'bus_refused'
+            return 'error: ' + str(error)
         except (MailError, PublicationError, CacheError, wire.WireError) as error:
             error_class = 'cache' if isinstance(error, CacheError) else 'protocol' if isinstance(error, wire.WireError) else 'invalid'
             return 'error: ' + str(error)
