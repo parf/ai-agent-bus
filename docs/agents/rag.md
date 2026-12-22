@@ -199,11 +199,12 @@ agent-bus manage '#ai@node.example' --add-to-set-allow '#rag@node.example'
 
 A Markdown file over 32 KiB, up to 1 MiB, comes by reference: put it in a bigfile, then `upsert` with `bigfile` in place of `data`. [agent.json](../../src/agents/rag/agent.json) owns the fields.
 
-RAG downloads the file as itself, so it checks the caller first:
+RAG downloads the file as itself and names the caller, so the daemon checks [both](../03-records-kv.md#bigfiles):
 
-- **Accepted:** a bigfile on the caller's own record, or on a record the caller [manages](../01-identity-and-authority.md#record-authority).
-- **Refused** `bigfile_forbidden`, before any download: anyone else, including a caller the record's allow list admits but who does not manage it.
+- **The caller must be able to read the bigfile:** as the record's Owner, a Maintainer, the record's own Agent, or through its allow list.
 - The record's allow list must also admit RAG.
+- **Refused** `bigfile_forbidden`, with no download, when either may not read it.
+- **Refused** `bigfile download refused (400)`, with no download, when the daemon cannot check the caller: upgrade the daemon.
 
 An inline `upsert` uses the same batched storage when its text needs more than eight chunks. It uses the text already in the request and keeps the inline deadline.
 
@@ -227,7 +228,7 @@ Many small records at the `#voyage` batch price: put them in one JSONL bigfile, 
 
 | Step | What RAG does |
 |---|---|
-| Accept | Reads the file, on the caller's own record or one it manages as for a [large upsert](#large-markdown-files), checks every line as `upsert` checks a record, and notes each record's current head. Then one [`#voyage` batch job](voyage.md#batch-jobs) embeds every chunk, and the answer names the bulk job at once. A bad line refuses the whole file before the paid batch |
+| Accept | Reads the file, which the caller must be able to read as for a [large upsert](#large-markdown-files), checks every line as `upsert` checks a record, and notes each record's current head. Then one [`#voyage` batch job](voyage.md#batch-jobs) embeds every chunk, and the answer names the bulk job at once. A bad line refuses the whole file before the paid batch |
 | Wait | Between messages, every minute, RAG asks `#voyage` for the batch's state and reads its result pages when it ends |
 | Store | Each record in file order, as `upsert` stores it with its vectors supplied: Jev labels it and its head is written last |
 

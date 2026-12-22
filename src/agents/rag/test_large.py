@@ -392,43 +392,49 @@ class Download(unittest.TestCase):
     def test_refusals_are_named(self):
         for status,word in ((404,'bigfile_unavailable'),(403,'bigfile_forbidden')):
             with self.assertRaisesRegex(RagError,word):self.blocks(Refusal(status,'no')).bigfile('#filescan/v@n','k',1<<20,'#filescan/v@n')
+    def test_a_bus_failure_is_no_answer_and_no_text(self):
+        with self.assertRaisesRegex(RagError,'^bigfile download failed$'):self.blocks(BusError('down')).bigfile('#filescan/v@n','k',1<<20,'#filescan/v@n')
     def test_the_download_reads_the_named_record(self):
         bus=Mock();bus.record.return_value.bigfile.get.return_value=(b'abc',{})
         b=Blocks(bus,CFG);b.begin(Budget())
         self.assertEqual(b.bigfile('#filescan/v@n','k',1<<20,'#filescan/v@n'),b'abc')
-        bus.record.assert_called_with('#filescan/v@n');bus.record.return_value.bigfile.get.assert_called_with('k',max_size=1<<20)
+        bus.record.assert_called_with('#filescan/v@n');bus.record.return_value.bigfile.get.assert_called_once_with('k',max_size=1<<20,who='#filescan/v@n')
+
+
+class Daemon:
+    """The daemon's read rule: the agent is admitted, and a who must be too. A read naming none is checked for the
+    agent alone; an old daemon refuses who as an unknown query key."""
+    def __init__(self,readers=(),old=False):self.readers=set(readers);self.old=old;self.asked=[];self.downloads=0
+    def record(self,name):return SimpleNamespace(bigfile=self)
+    def get(self,name,*,max_size,**options):
+        self.asked.append(options)
+        if 'who' in options:
+            if self.old:raise Refusal(400,'unknown query key "who"','malformed')
+            if options['who'] not in self.readers:raise Refusal(403,'that record belongs to someone else','acl')
+        self.downloads+=1
+        return b'abc',{}
 
 
 class Authority(unittest.TestCase):
-    """J226: this agent downloads as itself, so a bigfile comes only from the caller's own record or one it manages."""
-    def read(self,caller,manages=None):
-        bus=Mock();bus.record.return_value.bigfile.get.return_value=(b'abc',{})
-        if isinstance(manages,Exception):bus.manages.side_effect=manages
-        else:bus.manages.return_value=manages
-        b=Blocks(bus,CFG);b.begin(Budget())
-        return bus,b.bigfile('#filescan/v@n','k',1<<20,caller)
-    def refused(self,caller,manages=None):
-        with self.assertRaisesRegex(RagError,'bigfile_forbidden') as refusal:self.read(caller,manages)
-        return str(refusal.exception)
-    def test_the_callers_own_record_is_read(self):
-        try:bus,data=self.read('#FileScan/v@n',manages=False)
-        except RagError as error:self.fail(f'the caller\'s own record was refused: {error}')
-        self.assertEqual(data,b'abc');bus.manages.assert_not_called()
-    def test_a_record_the_caller_manages_is_read(self):
-        bus,data=self.read('alice@n',manages=True)
-        self.assertEqual(data,b'abc');bus.manages.assert_called_once_with('alice@n','#filescan/v@n')
-    def test_a_reader_the_allow_list_admits_but_who_does_not_manage_is_refused_before_the_download(self):
-        bus=Mock();bus.manages.return_value=False;bus.record.return_value.bigfile.get.return_value=(b'abc',{})
-        b=Blocks(bus,CFG);b.begin(Budget())
-        with self.assertRaisesRegex(RagError,'bigfile_forbidden.*put the bigfile on your own record'):b.bigfile('#filescan/v@n','k',1<<20,'bob@n')
-        bus.record.return_value.bigfile.get.assert_not_called()
-    def test_a_stranger_who_cannot_see_the_record_is_refused(self):
-        self.refused('mallory@n',manages=Refusal(404,'no such name'))
-    def test_no_authenticated_caller_is_refused(self):
-        for caller in (None,''):self.refused(caller)
-    def test_an_unclear_answer_never_reads_as_yes(self):
-        self.refused('bob@n',manages=Mock())
-        with self.assertRaisesRegex(RagError,'authority check failed'):self.read('bob@n',manages=BusError('down'))
+    """J226: this agent downloads as itself, so the daemon must admit the caller too."""
+    def blocks(self,bus):
+        b=Blocks(bus,CFG);b.begin(Budget());return b
+    def refused(self,bus,caller,word):
+        with self.assertRaisesRegex(RagError,word):self.blocks(bus).bigfile('#filescan/v@n','k',1<<20,caller)
+        self.assertEqual(bus.downloads,0,'no bytes for a refused caller')
+    def test_a_reader_only_the_allow_list_admits_is_read(self):
+        bus=Daemon({'bob@n'})
+        self.assertEqual(self.blocks(bus).bigfile('#filescan/v@n','k',1<<20,'bob@n'),b'abc')
+        self.assertEqual(bus.asked,[{'who':'bob@n'}])
+    def test_a_stranger_is_refused_with_no_download(self):
+        bus=Daemon({'bob@n'});self.refused(bus,'mallory@n','bigfile_forbidden')
+        self.assertEqual(bus.asked,[{'who':'mallory@n'}])
+    def test_a_daemon_that_cannot_check_the_caller_is_a_refusal_with_no_download(self):
+        bus=Daemon({'bob@n'},old=True);self.refused(bus,'bob@n',r'^bigfile download refused \(400\); the daemon may need an upgrade$')
+        self.assertEqual(bus.asked,[{'who':'bob@n'}],'one read, never repeated')
+    def test_no_authenticated_caller_is_refused_before_any_read(self):
+        for caller in (None,'',' '):
+            bus=Daemon({'bob@n'});self.refused(bus,caller,'bigfile_forbidden');self.assertEqual(bus.asked,[])
 
 
 if __name__=='__main__':

@@ -125,23 +125,26 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 
 class CallerFiles:
-    """The callers' side of the bus as the client answers #bedrock: bigfiles by record and name, and the daemon's /manages."""
-    def __init__(self, files=(), manages=None):
-        self.files, self.managed = dict(files), dict(manages or {})
-        self.gets, self.asked = [], []
+    """The callers' side of the bus as the client answers #bedrock: bigfiles by record and name, under the daemon's read rule.
 
-    def manages(self, who, name):
-        self.asked.append((who, name))
-        answer = self.managed.get((who, name), False)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+    A caller reads its own record and those readers names for it. Like the daemon, a read that names no who is
+    checked for the agent alone, which every record here admits; an old daemon refuses who as an unknown key."""
+    def __init__(self, files=(), readers=(), old=False):
+        self.files, self.readers, self.old = dict(files), set(readers), old
+        self.gets, self.asked = [], []
 
     def record(self, name):
         bus = self
 
         class Bigfile:
-            def get(self, key, *, max_size):
+            def get(self, key, *, max_size, **options):
+                if 'who' in options:
+                    who = options['who']
+                    bus.asked.append((who, name))
+                    if bus.old:
+                        raise Refusal(400, 'unknown query key "who"', 'malformed')
+                    if who != name and (who, name) not in bus.readers:
+                        raise Refusal(403, 'that record belongs to someone else', 'acl')
                 bus.gets.append((name, key, max_size))
                 data = bus.files.get((name, key), Refusal(404, 'no such bigfile'))
                 if isinstance(data, Exception):
@@ -451,12 +454,12 @@ class Files(Fixture):
                           'format': 'pdf', 'source': {'bytes': b64(scan)}}},
             {'image': {'format': 'png', 'source': {'bytes': b64(PNG)}}},
             {'audio': {'format': 'wav', 'source': {'bytes': b64(voice)}}}])
-        self.assertEqual(self.bus.asked, [], 'an own record needs no authority check')
+        self.assertEqual(self.bus.asked, [('#alice@t', '#alice@t')] * 3)
         self.assertEqual(self.bus.gets, [('#alice@t', 'order.pdf', len(scan)), ('#alice@t', 'shot', len(PNG)), ('#alice@t', 'vm', len(voice))])
 
-    def test_a_record_the_caller_manages_is_read_and_a_document_gets_a_neutral_name(self):
+    def test_a_record_the_caller_may_read_is_read_and_a_document_gets_a_neutral_name(self):
         scan = pdf_scan()
-        self.bus = CallerFiles({('#app@h', 'order.pdf'): scan}, {('#alice@t', '#app@h'): True})
+        self.bus = CallerFiles({('#app@h', 'order.pdf'): scan}, readers={('#alice@t', '#app@h')})
         self.ask_files([{'document': {'source': {'bigfile': self.ref('#app@h', 'order.pdf', scan)}}}])
         self.assertEqual(self.bus.asked, [('#alice@t', '#app@h')])
         self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['document'],
@@ -467,9 +470,16 @@ class Files(Fixture):
         self.bus = CallerFiles({('#other@h', 'order.pdf'): scan})
         body = {'from': '#other@h', 'caller': '#other@h', 'messages': [{'role': 'user', 'content': [
             {'text': 'Read it'}, {'document': {'source': {'bigfile': self.ref('#other@h', 'order.pdf', scan)}}}]}]}
-        self.assertEqual(self.call(json.dumps(body))[0], 'error: bigfile_forbidden: #other@h is neither the caller nor a '
-                         'record the caller manages; put the file on your own record')
+        self.assertEqual(self.call(json.dumps(body))[0], 'error: bigfile_forbidden: the caller and this agent must '
+                         "both be able to read #other@h/order.pdf; #other@h's allow list must admit both")
         self.assertEqual((self.bus.asked, self.bus.gets, self.posts()), ([('#alice@t', '#other@h')], [], []))
+
+    def test_a_daemon_that_cannot_check_the_caller_is_a_refusal_with_no_download(self):
+        scan = pdf_scan()
+        self.bus = CallerFiles({('#alice@t', 'order.pdf'): scan}, old=True)
+        self.assertEqual(self.ask_files([{'document': {'source': {'bigfile': self.ref('#alice@t', 'order.pdf', scan)}}}]),
+                         'error: bigfile read refused (400); the daemon may need an upgrade')
+        self.assertEqual((self.bus.asked, self.bus.gets, self.posts()), ([('#alice@t', '#alice@t')], [], []))
 
     def test_what_bedrock_would_refuse_is_refused_before_any_download(self):
         scan = pdf_scan()
@@ -521,7 +531,7 @@ class Files(Fixture):
             return {'document': {'source': {'bigfile': self.ref('#alice@t', name, data)}}}
         self.assertEqual(self.ask_files([doc('gone', scan)]), 'error: bigfile_unavailable: #alice@t/gone is absent or expired; put it again')
         self.assertEqual(self.ask_files([doc('locked', scan)]),
-                         "error: bigfile_forbidden: #alice@t's allow list must admit this agent to read #alice@t/locked")
+                         "error: bigfile_forbidden: the caller and this agent must both be able to read #alice@t/locked; #alice@t's allow list must admit both")
         self.assertEqual(self.ask_files([doc('order.pdf', scan + b'x')]), 'error: bigfile_mismatch: #alice@t/order.pdf is not '
                          'the referenced version; send the size and sha256 its put answered')
         self.assertEqual(self.posts(), [])

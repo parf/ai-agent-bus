@@ -1,10 +1,8 @@
 """Files a request names by bigfile reference instead of carrying their bytes: read under the caller's rights, typed by their bytes.
 
-The agent downloads as itself, so the caller's right is checked first, by the J226 B rule
-(docs/agents/rag.md#large-markdown-files): a bigfile comes only from the caller's own record or one the caller
-manages, by the daemon's /manages; the record's allow list must also admit the agent. The caller is the
-envelope's `from`, which the daemon sets, never a field of the body. J226 A, the daemon's own read check for
-the caller (Plans/R1.1/TODO.md#post-11-rag-bigfile-authority), replaces `may_read` here only.
+The agent downloads as itself, so every read names the caller, and the daemon admits both or neither
+(docs/09-daemon-api.md#bigfiles). The caller is the envelope's `from`, which the daemon sets, never a field of the
+body. No read goes out without one, and a refusal is final: a daemon that cannot check the caller answers 400.
 """
 import datetime
 import hashlib
@@ -63,7 +61,7 @@ def seconds_left(envelope):
 
 
 class Files:
-    """One request's referenced files. Every count, declared size and the caller's right is checked before the first download."""
+    """One request's referenced files. Every count and declared size is checked before the first download; the daemon checks the caller's right at each."""
 
     def __init__(self, bus, caller):
         self.bus, self.caller, self.wanted = bus, caller, []
@@ -77,7 +75,7 @@ class Files:
         return f"{ref['record']}/{ref['name']}"
 
     def check(self, envelope):
-        """Refuse, before any download, a short deadline, too many or too large files, and a record the caller may not read from."""
+        """Refuse, before any download, a short deadline, too many or too large files, and a request with no authenticated caller."""
         left = seconds_left(envelope)
         if left is not None and left < FLOOR:
             raise ProxyError(f'deadline_too_short: a request with files needs {FLOOR} s of deadline; less remains')
@@ -89,26 +87,8 @@ class Files:
         total = sum(ref['size'] for ref, *_ in self.wanted)
         if total > FILES_TOTAL:
             raise ProxyError(f'files_too_large: {total} bytes together; at most {FILES_TOTAL} per request')
-        for record in dict.fromkeys(ref['record'] for ref, *_ in self.wanted):
-            self.may_read(record)
-
-    def may_read(self, record):
-        """The caller's own record, or one the daemon says the caller manages; an allow list that admits the caller is not enough."""
-        caller = self.caller
-        if not isinstance(caller, str) or not caller.strip():
+        if self.wanted and (not isinstance(self.caller, str) or not self.caller.strip()):
             raise ProxyError('bigfile_forbidden: a bigfile is read only for an authenticated caller')
-        if record.strip().lower() == caller.strip().lower():
-            return
-        try:
-            yes = self.bus.manages(caller, record)
-        except Refusal as error:
-            if error.status != 404:
-                raise ProxyError('bigfile authority check refused') from None
-            yes = False
-        except BusError:
-            raise ProxyError('bigfile authority check failed') from None
-        if yes is not True:
-            raise ProxyError(f'bigfile_forbidden: {record} is neither the caller nor a record the caller manages; put the file on your own record')
 
     def read(self):
         """Each file's (kind, media type, bytes) in order: the referenced version, of a type its place takes."""
@@ -116,12 +96,14 @@ class Files:
         for ref, _, kinds, where in self.wanted:
             label = self.label(ref)
             try:
-                data, _ = self.bus.record(ref['record']).bigfile.get(ref['name'], max_size=ref['size'])
+                data, _ = self.bus.record(ref['record']).bigfile.get(ref['name'], max_size=ref['size'], who=self.caller)
             except Refusal as error:
                 if error.status == 404:
                     raise ProxyError(f'bigfile_unavailable: {label} is absent or expired; put it again') from None
                 if error.status == 403:
-                    raise ProxyError(f"bigfile_forbidden: {ref['record']}'s allow list must admit this agent to read {label}") from None
+                    raise ProxyError(f"bigfile_forbidden: the caller and this agent must both be able to read {label}; {ref['record']}'s allow list must admit both") from None
+                if error.status == 400:
+                    raise ProxyError('bigfile read refused (400); the daemon may need an upgrade') from None
                 raise ProxyError(f'bigfile read refused ({error.status})') from None
             except (InvalidArgument, BigfileHashMismatch):
                 # A stored file larger than its reference is refused by its length, before its body is read.

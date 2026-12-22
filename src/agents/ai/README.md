@@ -58,4 +58,4 @@ step. The `agent_ai` smoke shard runs these checks in fast and normal. The
 credential mutant disables `redact`; its owning secrecy test must fail on an
 assertion. Removing the role gate fails the balance/key role tests; reading
 roles without the `original_to` check fails the daemon-set-roles test; removing
-the room check before the paid call fails the full-record test. For files by bigfile reference (`shared/bigfile_input.py`), skipping the own-or-managed check, passing a failed `/manages`, taking the caller from the body, or dropping the type, per-file, count, total, version, deadline, model-input or request-bound exemption fails its test in the `Files` class.
+the room check before the paid call fails the full-record test. For files by bigfile reference (`shared/bigfile_input.py`), reading without the caller's name, repeating a refused read without it, reading for no caller, taking the caller from the body, or dropping the type, per-file, count, total, version, deadline, model-input or request-bound exemption fails its test in the `Files` class.

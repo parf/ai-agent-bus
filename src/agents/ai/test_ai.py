@@ -26,7 +26,7 @@ spec.loader.exec_module(proxy)
 KEY = 'private-credential-for-fixtures'
 from agent_bus.message import Message
 from agent_bus.errors import InvalidArgument, Refusal, TransportError
-from bigfile_input import FILE_MAX
+from bigfile_input import FILE_MAX, Files as BigfileFiles
 PNG = b'\x89PNG\r\n\x1a\n' + b'fixture-png-bytes'
 JPEG = b'\xff\xd8\xff' + b'fixture-jpeg'
 
@@ -1094,23 +1094,26 @@ def wav_voicemail():
 
 
 class CallerFiles:
-    """The caller's side of the bus as the client answers #ai: bigfiles by record and name, and the daemon's /manages."""
-    def __init__(self, files=(), manages=None):
-        self.files, self.managed = dict(files), dict(manages or {})
-        self.gets, self.asked = [], []
+    """The caller's side of the bus as the client answers #ai: bigfiles by record and name, under the daemon's read rule.
 
-    def manages(self, who, name):
-        self.asked.append((who, name))
-        answer = self.managed.get((who, name), False)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+    A caller reads its own record and those readers names for it. Like the daemon, a read that names no who is
+    checked for the agent alone, which every record here admits; an old daemon refuses who as an unknown key."""
+    def __init__(self, files=(), readers=(), old=False):
+        self.files, self.readers, self.old = dict(files), set(readers), old
+        self.gets, self.asked = [], []
 
     def record(self, name):
         bus = self
 
         class Bigfile:
-            def get(self, key, *, max_size):
+            def get(self, key, *, max_size, **options):
+                if 'who' in options:
+                    who = options['who']
+                    bus.asked.append((who, name))
+                    if bus.old:
+                        raise Refusal(400, 'unknown query key "who"', 'malformed')
+                    if who != name and (who, name) not in bus.readers:
+                        raise Refusal(403, 'that record belongs to someone else', 'acl')
                 bus.gets.append((name, key, max_size))
                 data = bus.files.get((name, key), Refusal(404, 'no such bigfile'))
                 if isinstance(data, Exception):
@@ -1122,7 +1125,7 @@ class CallerFiles:
 
 
 class Files(Fixture):
-    """ask with files named by bigfile reference: read under the caller's rights (J226 B), typed by their bytes."""
+    """ask with files named by bigfile reference: read under the caller's rights, typed by their bytes."""
     def setUp(self):
         super().setUp()
         self.store.bus = CallerFiles()
@@ -1155,45 +1158,51 @@ class Files(Fixture):
         self.assertEqual(parts[2], {'type': 'image_url', 'image_url': {'detail': 'high', 'url': 'data:image/png;base64,' + b64(PNG)}})
         # The format is the file's, not the caller's word.
         self.assertEqual(parts[3], {'type': 'input_audio', 'input_audio': {'format': 'wav', 'data': b64(voice)}})
-        self.assertEqual(self.store.bus.asked, [])
+        self.assertEqual(self.store.bus.asked, [('#fixture@h', '#fixture@h')] * 3)
         self.assertEqual([(record, max_size) for record, _, max_size in self.store.bus.gets],
                          [('#fixture@h', len(scan)), ('#fixture@h', len(PNG)), ('#fixture@h', len(voice))])
 
-    def test_a_record_the_caller_manages_is_read(self):
-        self.store.bus = CallerFiles({('#team@h', 'f'): JPEG}, manages={('#fixture@h', '#team@h'): True})
+    def test_a_record_that_only_its_allow_list_opens_to_the_caller_is_read(self):
+        self.store.bus = CallerFiles({('#team@h', 'f'): JPEG}, readers={('#fixture@h', '#team@h')})
         self.models(['text', 'image'])
         answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#team@h', 'f', JPEG)}}])
         self.assertNotIn('error', answer)
         self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['image_url'], {'url': 'data:image/jpeg;base64,' + b64(JPEG)})
         self.assertEqual(self.store.bus.asked, [('#fixture@h', '#team@h')])
 
-    def test_a_bigfile_the_caller_neither_owns_nor_manages_is_refused_before_any_download(self):
-        self.store.bus = CallerFiles({('#other@h', 'f'): PNG}, manages={('#fixture@h', '#other@h'): False})
+    def test_a_bigfile_the_caller_may_not_read_is_refused_with_no_download(self):
+        self.store.bus = CallerFiles({('#other@h', 'f'): PNG})
         self.models(['text', 'image'])
         part = {'type': 'image_url', 'image_url': {'bigfile': self.ref('#other@h', 'f', PNG)}}
         # A body that claims to come from #other@h changes nothing: the caller is the envelope's from.
         forged = json.dumps({'from': '#other@h', 'caller': '#other@h', 'messages': [{'role': 'user', 'content': [part]}]})
         for answer in (self.ask_files([dict(part)]), self.call(forged)[0]):
-            self.assertTrue(answer.startswith('error: bigfile_forbidden: #other@h is neither the caller nor a record the caller manages'), answer)
+            self.assertTrue(answer.startswith('error: bigfile_forbidden: the caller and this agent must both be able to read #other@h/f'), answer)
         self.assertEqual(self.store.bus.asked, [('#fixture@h', '#other@h')] * 2)
-        self.assertEqual(self.store.bus.gets, [])
-        self.assertEqual(self.posts(), [])
+        self.assertEqual((self.store.bus.gets, self.posts()), ([], []))
 
-    def test_a_failed_authority_check_never_reads(self):
+    def test_a_daemon_that_cannot_check_the_caller_is_a_refusal_with_no_download(self):
+        self.store.bus = CallerFiles({('#fixture@h', 'f'): PNG}, old=True)
         self.models(['text', 'image'])
-        for failure, named in ((Refusal(404, 'unknown record'), 'bigfile_forbidden: #team@h is neither'),
-                               (Refusal(403, 'not visible'), 'bigfile authority check refused'),
-                               (TransportError('down'), 'bigfile authority check failed')):
-            self.store.bus = CallerFiles({('#team@h', 'f'): PNG}, manages={('#fixture@h', '#team@h'): failure})
-            answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#team@h', 'f', PNG)}}])
-            self.assertTrue(answer.startswith('error: ' + named), answer)
-            self.assertEqual(self.store.bus.gets, [])
-        self.assertEqual(self.posts(), [])
+        answer = self.ask_files([{'type': 'image_url', 'image_url': {'bigfile': self.ref('#fixture@h', 'f', PNG)}}])
+        self.assertEqual(answer, 'error: bigfile read refused (400); the daemon may need an upgrade')
+        self.assertEqual(self.store.bus.asked, [('#fixture@h', '#fixture@h')], 'one read, never repeated')
+        self.assertEqual((self.store.bus.gets, self.posts()), ([], []))
+
+    def test_no_caller_is_refused_before_any_read(self):
+        for caller in (None, '', ' '):
+            bus = CallerFiles({('#fixture@h', 'f'): PNG})
+            files = BigfileFiles(bus, caller)
+            files.add(self.ref('#fixture@h', 'f', PNG), FILE_MAX, ('png',), 'an image_url part')
+            with self.assertRaisesRegex(proxy.ProxyError, 'bigfile_forbidden: a bigfile is read only for an authenticated caller'):
+                files.check({})
+                files.read()
+            self.assertEqual((bus.asked, bus.gets), ([], []))
 
     def test_missing_unadmitted_and_changed_files_are_refused_by_name_before_any_paid_call(self):
         self.models(['text', 'image'])
         for stored, named in ((None, 'bigfile_unavailable: #fixture@h/f is absent or expired'),
-                              (Refusal(403, 'acl'), "bigfile_forbidden: #fixture@h's allow list must admit this agent"),
+                              (Refusal(403, 'acl'), "bigfile_forbidden: the caller and this agent must both be able to read #fixture@h/f; #fixture@h's allow list must admit both"),
                               (PNG + b'x', 'bigfile_mismatch: #fixture@h/f'),
                               (PNG[:-1] + b'y', 'bigfile_mismatch: #fixture@h/f')):
             self.store.bus = CallerFiles({} if stored is None else {('#fixture@h', 'f'): stored})

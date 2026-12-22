@@ -58,28 +58,18 @@ class Blocks:
         return result['result']
     def decide(self,request):return self.invoke('ai',{'method':'decide','body':dumps(request)})
     def embed(self,request):return self.invoke('voyage',{'method':'request','path':'/v1/embeddings','body':dumps(request)})
-    def may_read(self,record,caller):
-        """This agent downloads as itself, so the caller's right is checked here: a bigfile comes only from the caller's
-        own record or one the caller manages, by the daemon's /manages. An allow list that admits the caller is not enough."""
-        if not isinstance(caller,str) or not caller.strip():raise NamedRefusal('bigfile_forbidden','a bigfile is read only for an authenticated caller')
-        if record.strip().lower()==caller.strip().lower():return
-        try:yes=self.bus.manages(caller,record)
-        except Refusal as error:
-            if error.status!=404:raise RagError('bigfile authority check refused') from None
-            yes=False
-        except BusError:raise RagError('bigfile authority check failed') from None
-        if yes is not True:
-            raise NamedRefusal('bigfile_forbidden',f'{record} is neither the caller nor a record the caller manages; put the bigfile on your own record')
     def bigfile(self,record,name,max_size,caller):
-        """The bytes of a bigfile on the caller's own record or one it manages (may_read), which its allow list must
-        also admit this agent to; checked against the daemon's SHA-256."""
+        """The bytes of a bigfile, checked against the daemon's SHA-256. This agent downloads as itself, so it names the
+        caller and the daemon admits both or neither. It never reads without naming one: a refusal is final."""
+        if not isinstance(caller,str) or not caller.strip():raise NamedRefusal('bigfile_forbidden','a bigfile is read only for an authenticated caller')
         self.budget.left(10)
-        self.may_read(record,caller)
-        try:data,_=self.bus.record(record).bigfile.get(name,max_size=max_size)
+        try:data,_=self.bus.record(record).bigfile.get(name,max_size=max_size,who=caller)
         except Refusal as error:
             if error.status==404:raise NamedRefusal('bigfile_unavailable','the referenced bigfile is absent or expired; send it again') from None
-            if error.status==403:raise NamedRefusal('bigfile_forbidden','this RAG instance is not admitted to '+record+'\'s bigfiles; add this agent to its allow list') from None
+            if error.status==403:raise NamedRefusal('bigfile_forbidden','the caller and this agent must both be able to read '+record+'\'s bigfiles; its allow list must admit both') from None
             if error.status==413:raise NamedRefusal('bigfile_too_large','the referenced bigfile exceeds 1 MiB') from None
+            # A daemon that cannot check the caller refuses the unknown query key.
+            if error.status==400:raise RagError('bigfile download refused (400); the daemon may need an upgrade') from None
             raise RagError('bigfile download refused') from None
         except InvalidArgument:raise NamedRefusal('bigfile_too_large','the referenced bigfile exceeds 1 MiB') from None
         except BigfileHashMismatch:raise RagError('bigfile download did not match its SHA-256') from None

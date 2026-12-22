@@ -44,7 +44,7 @@ agent-bus call '#ai@node.example' 'embed ["first text","second text"]'
 
 - **What:** in a chat request, a part may name a [bigfile](../03-records-kv.md#bigfiles) where it would carry a file's bytes. `#ai` reads the file and sends its bytes in the provider's own form; your message stays under 1 MiB.
 - **Where:** an `image_url` part takes PNG or JPEG, a `file` part PDF, an `input_audio` part WAV. The type is what the file's bytes show, never what the request says.
-- **Whose:** a bigfile on your own record or one you [manage](../01-identity-and-authority.md#record-authority), whose allow list also admits `#ai`. Anyone else's is refused `bigfile_forbidden` before any download, even if its allow list admits you.
+- **Whose:** any bigfile that you and `#ai` may both [read](../03-records-kv.md#bigfiles): on your own record, admit `#ai` to its allow list. When either may not read it, the answer is `bigfile_forbidden` and that file is not downloaded.
 - **Reference:** exactly `record`, `name`, `size` and `sha256`, as `bigfile put` printed them; a file that is no longer that version is refused.
 - **Model:** an image or audio part needs a model whose catalogue entry lists that input; the provider reads a PDF for any model.
 
@@ -213,8 +213,8 @@ agent-bus manage '#ai@node.example' --remove-allow '*'
 | A job ends `unknown` | `#ai` restarted while sending it, or the provider answered the submit with a server error, so the batch may run and bill; it is not sent again |
 | A job ends `interrupted` | The provider no longer has the batch; start a new job |
 | `cannot store images (<status>: ...)` | The bigfile store refused or is unavailable; see the daemon's bigfile status |
-| `bigfile_forbidden: … neither the caller nor a record the caller manages` | Put the file on your own record, or on one you manage |
-| `bigfile_forbidden: …'s allow list must admit this agent` | Add `#ai` to that record's allow list |
+| `bigfile_forbidden: the caller and this agent must both be able to read …` | Put the file on your own record and add `#ai` to its allow list, or ask that record's Owner to admit you both |
+| `bigfile read refused (400)` | The daemon cannot check your right to the file: ask the administrator to upgrade it |
 | `bigfile_unavailable` or `bigfile_mismatch` | Put the file again and send the `size` and `sha256` that put printed |
 | `too_many_files`, `file_too_large` or `files_too_large` | Send at most 5 files, each at most 25 MiB, 32 MiB together |
 | `file_type` | PNG or JPEG in `image_url`, PDF in `file`, WAV in `input_audio`, to a model that takes that input |
@@ -264,7 +264,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 
 - A request with files takes at most 5, each at most 25 MiB (26214400 bytes), checked from the references before any download.
 - Its files together take at most 32 MiB (33554432 bytes): raw, base64 and the encoded request are about 3.7 copies of them, in one of the two processes sharing the runner's 512M memory limit.
-- Before any download: the deadline must leave 30 seconds, and the caller must own or manage each record, by the daemon's `/manages` for the envelope's sender, never a name in the body.
+- Before any download: the deadline must leave 30 seconds. Each download names the envelope's sender, never a name in the body, and the daemon must admit it too; a refused file ends the request before any paid call, though files before it were read.
 - An image or audio part asks `GET /models/<id>/endpoints` first; a model it does not list that input for, or cannot look up, is refused before any paid call.
 - Each part's bytes become a `data:` URL (`image_url.url`, `file.file_data`) or base64 with `format` `wav` (`input_audio.data`); a `file` part without a `filename` gets `file-<n>.pdf`, never the bigfile's name.
 - The 1 MiB request bound counts everything but the files' bytes. The answer is read up to 16 MiB; a JSON answer over 1 MiB drops the provider's parsed-file annotations.
