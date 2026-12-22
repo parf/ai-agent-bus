@@ -83,12 +83,7 @@ Open choices for the [light client](light-client.md#light-client). Recommendatio
 
 - ✅ Q481 → [№Q481](resolved.md#Q481)
 
-- ❓ Q482 How a session reaches the light client backend, since the [backend rules](light-client.md#rules-for-the-backend) say no network port by default while the [direct connections](light-client.md#direct-connection-trials) use loopback HTTP
-  - Context: a loopback port can be reached by every account on the machine, with only the per-session token in the way; the Unix socket is guarded by its owner-only mode and the peer's user ID
-  - ( ) A loopback port with a per-session token: no extra process per session for Codex and OpenCode; the token is the only guard against other local accounts
-  - ( ) A stdio connector for every runtime: one small Go process per session per runtime, talking to the backend over the Unix socket; its memory is unmeasured (the trial backend used about 1.6 MB private), against today's 30 MB of bun per session
-  - ( ) The Unix socket wherever a runtime accepts one, stdio connectors elsewhere: no port; which runtimes accept a socket is unchecked, so the process count is unknown until LC.1 checks it
-  - Settled by: the owner
+- ✅ Q482 → [№Q482](resolved.md#Q482)
 
 ## MCP agents
 

@@ -83,12 +83,12 @@ Linux and macOS move to Go and bun leaves the client path (owner, 2026-10-30), b
 
 ## Light client
 
-Proposed 2026-12-22; [plan](light-client.md#stages). It splits GO.1, on Linux and macOS first ([№Q481](resolved.md#Q481)). LC.1 waits for the owner's go and for [Q482](QUESTIONS.md#light-client), how a session reaches the backend.
+Proposed 2026-12-22; [plan](light-client.md#stages). It splits GO.1, on Linux and macOS first ([№Q481](resolved.md#Q481)). Building LC.1 may start (owner, 2026-12-22); every session reaches the backend through a connector over the Unix socket ([№Q482](resolved.md#Q482)).
 
 | ID | Deliverable | Acceptance and mutation |
 |---|---|---|
 | ✅ LC.0 | The [study](light-client.md#study-results): launcher jobs, direct connections, backend start, a new estimate; no product code | Every launcher job has a named home; for each of the four runtimes a trial, not a reading, shows whether it connects directly |
-| ☐ LC.1 | The [backend](light-client.md#the-shape), started on demand, with the Claude channel connector. Waits for [Q482](QUESTIONS.md#light-client) | The existing face checks pass through it. Two sessions share it and each receives only its own messages; two connectors starting together get one backend; killing it loses no queued message and both sessions reconnect. Mutants: accept one session's proof for the other and the identity check fails; take a message while no session is attached and the loss check fails |
+| ☐ LC.1 | The [backend](light-client.md#the-shape), started on demand, with the Claude channel connector. | The existing face checks pass through it. Two sessions share it and each receives only its own messages; two connectors starting together get one backend; killing it loses no queued message and both sessions reconnect. Mutants: accept one session's proof for the other and the identity check fails; take a message while no session is attached and the loss check fails |
 | ☐ LC.2 | Codex, OpenCode and agy on the backend | Each runtime's tools and delivery checks pass with no bun face running. Mutant: drop the route from a delivered message and the delivery check fails |
 | ☐ LC.3 | `ab-*` [connectors](light-client.md#the-shape) on Linux and macOS | GO.1's acceptance, with its mutants; the terminal is restored after a runtime crash with the backend down |
 

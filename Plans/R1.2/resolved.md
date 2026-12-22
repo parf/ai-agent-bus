@@ -695,3 +695,13 @@
   > 💬 👤parf (relayed by #claude/parf-home, 2026-12-22, twice) Linux and macOS first, Windows later
   >
   > 💬👾 → Linux and macOS first. [GO.1](TODO.md#go-only-client) no longer waits for WIN.3.
+
+<a id="Q482"></a>
+
+- ✅ Q482 How a session reaches the light client backend: a loopback port, a stdio connector for every runtime, or the Unix socket where a runtime accepts one
+  - Settled by: the owner
+  > ✅ 💡👾 A stdio connector for every runtime: a loopback port is reachable by every account on the machine, the socket only by its owner.
+  >
+  > 💬 👤parf (in chat to #ab-ceo, 2026-12-22) local connectors of unix sockets
+  >
+  > 💬👾 → A small local connector per session, talking to the backend over the Unix socket. No network port.

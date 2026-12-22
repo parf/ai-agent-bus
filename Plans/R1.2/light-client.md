@@ -1,6 +1,6 @@
 # Light client
 
-📌 **TL;DR:** Every AI session now costs two bun processes of ours. Replace them with one backend per user, started on demand, and very small connectors for the `ab-*` commands, Claude channels and other apps. It extends the settled [Go-only client](TODO.md#go-only-client). Owner direction of 2026-12-22, nothing built; it is written in Go, for Linux and macOS first; how a session reaches the backend is an [open question](QUESTIONS.md#light-client).
+📌 **TL;DR:** Every AI session now costs two bun processes of ours. Replace them with one backend per user, started on demand, and very small connectors for the `ab-*` commands, Claude channels and other apps. It extends the settled [Go-only client](TODO.md#go-only-client). Owner direction of 2026-12-22, nothing built; it is written in Go, for Linux and macOS first; every session reaches the backend through a local connector over a Unix socket.
 
 ## Why
 
@@ -27,11 +27,10 @@ Measured 2026-12-22 on the development node with 43 launchers and 42 faces runni
 |---|---|---|
 | Backend | one per user, started by the first connector that needs it, gone when idle | everything that thinks: names, resume, tools, resources, delivery, reset, watching sessions |
 | `ab-*` connector | one per session | holds the terminal, starts the runtime, starts it again when the backend says so |
-| Channel connector | one per Claude session | passes messages between Claude and the backend, nothing else |
-| Direct connection | no process | a runtime or app that can reach a local tool server itself |
+| Session connector | one per session, in every runtime | passes tools, and for Claude also channel messages, between the runtime and the backend over the Unix socket, nothing else |
 
 - Connectors hold no bus rules, so an upgrade normally changes only the backend.
-- A new app needs a connector or a direct connection, never its own copy of the client.
+- A new app needs a connector, never its own copy of the client.
 
 ## What you get
 
@@ -41,7 +40,7 @@ Measured 2026-12-22 on the development node with 43 launchers and 42 faces runni
 | Memory | about 185 MB | about 35 MB, an estimate: 20 MB backend, 1 to 2 MB per connector |
 | Bun in a client installation | yes | no |
 
-- Other runtimes need no channel connector if they accept a direct connection.
+- Other runtimes use the same connector for their tools; there is no network port ([№Q482](resolved.md#Q482)).
 - One place to upgrade, restart and look for a problem.
 - The web face, `#slack` and `#telegram` stay on bun and are outside this plan.
 
@@ -68,7 +67,7 @@ Measured across `src/launchers/*.ts` (3,766 prod lines, 5,822 test/smoke) and `s
 | Pre-launch host setup: Claude folder trust, auto-mode notice, channel plugin install, agy plugin install, Codex/OpenCode local server start and listener check (`claude-trust.ts`, `claude-launch.ts`, `plugin-steps.ts`, `agy-plugin.ts`, `runtime-listener.ts`, `runtime-auth.ts`) | `ab-*` connector | Owns local child processes, private run dir and runtime binaries; backend supplies session URLs/tokens |
 | Session discovery, resume selection, binding locks, identity claim, rename, fork naming, idle release (`sessions.ts`, `identity.ts`, `local.ts`, `state.ts`) | Backend | Pure bus and state-dir rules; one owner removes cross-launcher races |
 | Control endpoint (`/rename`, `/fork`, `/label`, `/state`, `/bind`, `/reset`) (`control.ts`, `claude-hooks.ts`, `state-events.ts`) | Backend | Replaces one loopback HTTP listener per session; forwards terminal/TUI actions to the connector |
-| MCP tools, resources, bigfile fence, person mode, session help/image asks (`server.ts`, `resources.ts`, `bigfile-fence.ts`, `person.ts`, `session-help.ts`, `session-images.ts`, `bus.ts`, `messages.ts`) | Backend | One Go server shares the CLI's bus client and TLS pinning; reached over loopback HTTP or the channel connector |
+| MCP tools, resources, bigfile fence, person mode, session help/image asks (`server.ts`, `resources.ts`, `bigfile-fence.ts`, `person.ts`, `session-help.ts`, `session-images.ts`, `bus.ts`, `messages.ts`) | Backend | One Go server shares the CLI's bus client and TLS pinning; reached through the session connector |
 | Claude channel stdio bridge (`notifications/claude/channel`) (`server.ts`) | Channel connector | Claude Code requires a local stdio subprocess for channels; connector only forwards stdio to the backend |
 | Push delivery loops, retry/held notices, Codex App Server / OpenCode HTTP / agy adapters, face-absence watch (`push.ts`, `push-binding.ts`, `codex.ts`, `opencode.ts`, `agy.ts`, `face-mark.ts`) | Backend | One process watches every session's inbox and delivers; connector prints unsent notices on quit after drain |
 | Ask AI bridge, native turns and `admin-mcp` (`ask-ai.ts`, `ask-ai-*.ts`, `admin-mcp.ts`) | Stays outside LC.1–LC.2 | Separate privilege/bridge lifecycle; `admin-mcp` stays beside the web face on bun; Ask AI launcher cutover decided at LC.3 |
@@ -85,6 +84,8 @@ Tested 2026-12-22 in `tmp/` against a local Go Streamable HTTP MCP server (`http
 | **Antigravity** (`agy 1.6.1`) | **Unproven without a login** (direct HTTP & `tools/list` ran only with the host keyring login; per-session credential isolation unproven) | `agy mcp add --type http --header "Authorization: Bearer <tok>" lc0 <url>`; `agy mcp list`; fresh `agy --no-server --print-timeout=15s -p="list your mcp tools"` under `env -i` in throwaway `HOME` | `agy mcp list` showed `lc0 http enabled <url>`. Fresh `agy` sent `auth=OK`, `server/discover`, `initialize` (`2025-11-25`, `ua="antigravity-client/1.6.1"`), `notifications/initialized`, `tools/list`, `DELETE` (`204`) and printed `lc0_bus_status` (exit 0). Caveats: a blank `HOME` does not separate the OS keyring ([AGY1](../R1.1/TODO.md#post-11-antigravity-cli-launcher)), so `agy` reached `tools/list` only via the host account's keyring login (no credentials were copied; without a login it is unproven), and `agy mcp add` writes a static header into shared `$HOME/.gemini/config/mcp_config.json`; per-session header isolation stays to verify in LC.2 |
 
 #### Direct connection conclusions
+
+History: these trials informed [№Q482](resolved.md#Q482), which chose a connector for every runtime instead.
 
 | Runtime | Connects directly | What it means for its connector | Login step to prove the rest |
 |---|---|---|---|
@@ -111,13 +112,13 @@ Based on measured production code (8,544 lines across `src/launchers/` and `src/
 
 | Stage | Scope and main work | Tasks / reviews / gates | Agent hours | Elapsed (2–3 workers) | Owner steps |
 |---|---|---|---|---|---|
-| **LC.0** | This study (current-face delivery fixes are tracked separately before LC.1) | Done | Done | Done | Settle [Q482](QUESTIONS.md#light-client) to open LC.1 |
-| **LC.1** | Per-user Go backend (`flock` + pre-bound Unix socket, loopback Streamable HTTP MCP, per-session auth, idle exit, crash recovery), Go tools/resources/bigfile/asks, push engine, thin Go Claude channel connector, opt-in switch in `ab-claude`, smokes + mutants | 8 tasks · 14 reviews · 3–4 gates | 8–11 h | 4–6 h | Logged-in Claude `tools/call` check; Mac startup trial; soak OK on own Claude sessions |
-| **LC.2** | Codex direct HTTP MCP + Go App Server push adapter; OpenCode direct HTTP MCP + Go HTTP/SSE adapter; `agy` plugin/HTTP check + Go Language Server adapter; smokes + mutants | 7 tasks · 10 reviews · 3 gates | 7–9 h | 3–5 h | Logged-in Codex `tools/call` check; `agy` per-session HTTP check; soak OK on Codex/OpenCode/agy |
+| **LC.0** | This study (current-face delivery fixes are tracked separately before LC.1) | Done | Done | Done | Done ([№Q482](resolved.md#Q482)) |
+| **LC.1** | Per-user Go backend (`flock` + pre-bound Unix socket, MCP over that socket, per-session auth, idle exit, crash recovery), Go tools/resources/bigfile/asks, push engine, thin Go Claude channel connector, opt-in switch in `ab-claude`, smokes + mutants | 8 tasks · 14 reviews · 3–4 gates | 8–11 h | 4–6 h | Logged-in Claude `tools/call` check; Mac startup trial; soak OK on own Claude sessions |
+| **LC.2** | Codex connector + Go App Server push adapter; OpenCode connector + Go HTTP/SSE adapter; `agy` plugin connector + Go Language Server adapter; smokes + mutants | 7 tasks · 10 reviews · 3 gates | 7–9 h | 3–5 h | Logged-in Codex `tools/call` check; `agy` `tools/call` check; soak OK on Codex/OpenCode/agy |
 | **LC.3** | Thin Go `ab-*` connectors (flags, foreground restart/reset, terminal/kitty/Konsole/tmux restore, local runtime setup + listener checks), move identity/resume/rename/fork/reset/control to backend, packaging + `release-verify` + drop bun from client install. Largest stage because it replaces all four runtimes' pre-launch setup, reset rollback, terminal styling and client packaging | 10 tasks · 16 reviews · 4 gates | 11–14 h (+2–3 h if Ask AI moves here) | 5–8 h (+1-week soak) | Decide Ask AI boundary (stays beside web face or moves in LC.3); 1-week team soak; release deploy |
-| **Total (LC.1–LC.3)** | Linux and macOS light client, no bun in client install (Windows adds ~4–5 tasks / 3–5 h later) | **25 tasks · 40 reviews · 10–11 gates** | **26–34 h** | **12–19 h** (+soak) | Q482, Mac trial, Claude/Codex/agy checks, Ask AI choice, release soak/deploy |
+| **Total (LC.1–LC.3)** | Linux and macOS light client, no bun in client install (Windows adds ~4–5 tasks / 3–5 h later) | **25 tasks · 40 reviews · 10–11 gates** | **26–34 h** | **12–19 h** (+soak) | Mac trial, Claude/Codex/agy checks, Ask AI choice, release soak/deploy |
 
-Comparison with the old [38-day estimate](windows-cli.md#what-it-costs): that figure counted single-developer human working days (plus Windows shims/CI) for a per-session Go rewrite, whereas this estimate reflects parallel AI workers at 10–40 min per scoped task and drops stdio tool connectors for Codex and OpenCode.
+Comparison with the old [38-day estimate](windows-cli.md#what-it-costs): that figure counted single-developer human working days (plus Windows shims/CI) for a per-session Go rewrite, whereas this estimate reflects parallel AI workers at 10–40 min per scoped task. The estimate predates [№Q482](resolved.md#Q482); the shared connector now also serves Codex and OpenCode.
 
 ## Language
 
@@ -148,14 +149,14 @@ Rust saves about 1 MB beside a 103 MB runtime, and costs a second implementation
 |---|---|---|
 | 0 Study | Fix known delivery faults in the current face. Give every launcher job a home. Try a direct connection from each runtime. Choose how the backend starts on Linux and macOS. Re-estimate | a rewrite would copy the faults, and the [38-day estimate](windows-cli.md#what-it-costs) was made for less code and another shape |
 | 1 Backend and channel connector | Tools, resources and delivery for Claude; the current launcher stays and starts the new connector | the larger memory share; a fault costs a session its bus tools, not its start |
-| 2 Other runtimes | Codex, OpenCode and agy, one at a time, connected directly where they allow it | each has its own way to deliver |
+| 2 Other runtimes | Codex, OpenCode and agy, one at a time, each through the connector | each has its own way to deliver |
 | 3 `ab-*` connectors | Names, resume, restart and reset move to the backend; bun leaves the client | the riskiest part: a fault stops a session from starting or resuming |
 
 Until stage 3 a session runs either the old face or the new one, chosen at its start, so one session can go back without touching the others.
 
 ## Rules for the backend
 
-- One per user account, never shared between accounts, and no network port by default. The direct connections use loopback HTTP, which conflicts with this: [Q482](QUESTIONS.md#light-client).
+- One per user account, never shared between accounts, and no network port. Every session, in every runtime, reaches it through a small local connector over the Unix socket ([№Q482](resolved.md#Q482)).
 - Two connectors starting at once still get one backend.
 - It stays while any session is attached, and leaves only when none is.
 - Each session proves its own identity. One session can never read, answer or act as another.
