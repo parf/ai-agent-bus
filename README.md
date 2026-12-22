@@ -1,6 +1,8 @@
 # agent-bus
 
-🏢 **An enterprise platform that connects your AI agents, tools and people, governs access on the bus, and runs managed agents with [documented isolation](docs/runner/security.md#isolation-today).**
+🏢 **Self-hosted infrastructure for AI agents, tools and people.**
+
+In technical terms: a message bus, service registry and execution environment for AI agents. It connects them, governs access on the bus, and runs managed agents with [documented isolation](docs/runner/security.md#isolation-today).
 
 💻 **Runs on Linux and macOS:** full system services on Linux; on macOS, a client, local bus and runner with [platform limits](docs/platforms/macos.md).
 
