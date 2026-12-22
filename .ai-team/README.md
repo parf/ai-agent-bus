@@ -11,7 +11,7 @@
 .ai-team/start-agents.sh --run lead1 w1b    # start these roles; live ones are kept
 .ai-team/start-agents.sh --run w1b --fresh  # start in a new session, for an unrelated task
 .ai-team/start-agents.sh --stop w1b         # stop a role; the role itself runs this when it is released
-.ai-team/start-agents.sh --stop             # stop everyone except ceo and dir
+.ai-team/start-agents.sh --stop             # stop everyone except ceo, dir and gate
 .ai-team/start-agents.sh --hold w2b 2d why  # do not start w2b until then; --unhold w2b releases it
 .ai-team/start-agents.sh --switch w2b claude-5   # new account, role restarted; commit the roster
 ```
