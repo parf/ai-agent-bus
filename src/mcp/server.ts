@@ -17,7 +17,7 @@ import { answerSessionAsk } from "./session-help.ts";
 import { startPush, RENAME_READER_RETRY_MS, type Held, type Push } from "./push.ts";
 import { faceCodex, transientDelivery } from "./codex.ts";
 import { version, versionOutput } from "./version.ts";
-import { describe, sidecarMessage, codexMessage } from "./messages.ts";
+import { ascii, describe, label, sidecarMessage, codexMessage } from "./messages.ts";
 import { CALL_MAX_MS } from "./tool-access.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -535,7 +535,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
             }, extra.signal);
             if (!e || await answerSessionAsk(bus, e)) continue;
             remember(e);
-            if (e.receipt === "done") return text(`${e.from} finished and sent no answer (not a timeout; do not resend it)\n${describe(e)}`);
+            if (e.receipt === "done") return text(`${label(e.from)} finished and sent no answer (not a timeout; do not resend it)\n${describe(e)}`);
             if (!e.receipt) return text(describe(e));
           }
         } catch (err) {
@@ -1050,15 +1050,15 @@ if (mode === "claude") {
         // body alone hands over nothing when the message is a receipt: it has
         // none, and the session was shown an empty message with no way to tell
         // an ack from a done (docs/04-messaging.md#receipts).
-        content: `Message from agent-bus peer ${e.from}:\n\n${sidecarMessage(e)}`,
+        content: `Message from agent-bus peer ${label(e.from)}:\n\n${sidecarMessage(e)}`,
         meta: {
           message_id: e.message_id,
-          from: e.from,
-          ...(e.topic ? { topic: e.topic } : {}),
-          ...(e.tag ? { tag: e.tag } : {}),
+          from: ascii(e.from),
+          ...(e.topic ? { topic: ascii(e.topic) } : {}),
+          ...(e.tag ? { tag: ascii(e.tag) } : {}),
           ...(e.roles?.length ? { roles: e.roles.join(",") } : {}),
           ...(e.receipt ? { receipt: e.receipt } : {}),
-          ...(e.re ? { re: e.re } : {}),
+          ...(e.re ? { re: ascii(e.re) } : {}),
           ...(e.ask ? { ask: e.ask } : {}),
           at: e.at,
         },

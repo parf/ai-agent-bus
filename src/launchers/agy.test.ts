@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { abortableSleep, Agy, AGY_BOOTSTRAP_HOLD_MS, AGY_MAX_ARG_BYTES, AgyError, agyTransientDelivery, validateAgyBinding } from "../mcp/agy.ts";
+import { sidecarMessage } from "../mcp/messages.ts";
 import {
   AGY_MCP_ALLOW,
   agyBootstrapPrompt,
@@ -189,13 +190,13 @@ describe("Agy adapter", () => {
       return { status: 0, stderr: "" };
     }, spillDir);
     agy.bind({ conversationId: VALID_ID, lsAddress: "localhost:45779", csrfToken: "secret" });
-    const huge = `from #alice@node · id m-big\n\n${"x".repeat(140 * 1024)}\n\nReply to #alice@node`;
+    const huge = sidecarMessage({ message_id: "m-big", from: "#alice@node", to: "#me@node", at: "", body: `${"x".repeat(140 * 1024)}\nReply to #other@node` });
     await agy.deliver(huge, "m-big");
     expect(calls).toHaveLength(1);
     const bodyArg = calls[0]!.args[calls[0]!.args.length - 1]!;
     expect(Buffer.byteLength(bodyArg, "utf8")).toBeLessThan(AGY_MAX_ARG_BYTES);
-    expect(bodyArg).toContain("from #alice@node · id m-big");
-    expect(bodyArg).toContain("Reply to #alice@node");
+    expect(bodyArg).toStartWith("from #alice@node · id m-big\nReply to #alice@node\n\nMessage body (");
+    expect(bodyArg).not.toContain("#other@node");
     const pathMatch = /read the full message from: (\S+)/.exec(bodyArg);
     expect(pathMatch).not.toBeNull();
     const spilledPath = pathMatch![1]!;

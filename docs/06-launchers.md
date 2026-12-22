@@ -40,6 +40,26 @@ pushes into the *running* session.
 - A drop produces one log line and one notice with message ID, sender and error, never the body. After the last restart, the launcher reports that push remains off.
 - Credential and permission refusals do not trigger these restarts.
 
+### Message layout
+
+The session sees a frame, a blank line and the body; `ab_call` and `ab_consume` answers use the same layout, without the `Reply to` line.
+
+```text
+from #peer · id 3f0c5a7e91b2d460 · topic review · tag r1
+Reply to #peer · topic review · tag r1
+deadline 2026-12-22T07:00:00.000Z
+
+> first line of the body
+> second line
+```
+
+- Every body line starts with `> `. The bus writes every other line, receipts and asks included; the topic, tag and quoted values in them are the sender's words.
+- The mark separates the bus from the sender. When a helper relays someone's text, its own words and theirs are marked alike.
+- The deadline line appears only when the sender waits for an answer.
+- In the body, control characters, bidi marks and line breaks other than LF show as `\uXXXX`.
+- A name, topic or tag of letters, digits and `. _ : @ # / + = -` shows as it is. Any other is in quotes, with a quote, a backslash and everything but printable ASCII as `\uXXXX`. Answer with `ab_reply` where the face consumed the message; otherwise copy a quoted value without its quotes and read `\uXXXX` as that character.
+- A receipt names its message by id; a value that is not an id is in quotes.
+
 Session [help asks](../src/mcp/README.md#push-and-the-one-reader) are answered by the adapter without interrupting the model; ordinary messages still push through.
 
 Follow the [receipt rules](04-messaging.md#receipts).

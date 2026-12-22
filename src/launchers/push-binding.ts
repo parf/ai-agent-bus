@@ -3,7 +3,7 @@
 // bindSession, with the launcher's one holder (J60b).
 import { agyTransientDelivery, type AgyBinding } from "../mcp/agy.ts";
 import type { Bus } from "../mcp/bus.ts";
-import { sidecarMessage } from "../mcp/messages.ts";
+import { label, sidecarMessage } from "../mcp/messages.ts";
 import { transientDelivery } from "../mcp/codex.ts";
 import { startPush, type Deliver, type Held, type Push } from "../mcp/push.ts";
 import { ASK_AI_LABEL } from "../mcp/session-marks.ts";
@@ -106,7 +106,7 @@ export function pushBinders(b: PushBinding) {
     b.agy!.bind(info);
     if (b.inbox === false) return;
     b.setPush(pushInto(async e => {
-      await b.agy!.deliver(sidecarMessage(e), e.message_id, `Message from ${e.from}`);
+      await b.agy!.deliver(sidecarMessage(e), e.message_id, `Message from ${label(e.from)}`);
     }, readerReleaseMs));
   };
   return { held, bindThread, bindSession, bindAgy };

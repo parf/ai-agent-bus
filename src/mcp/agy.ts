@@ -262,15 +262,9 @@ export class Agy {
     const safeId = id.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 48) || "msg";
     const filePath = join(dir, `msg-${safeId}-${randomUUID().slice(0, 8)}.txt`);
     writeFileSync(filePath, text, { mode: 0o600 });
-    const lines = text.split("\n");
-    const head = lines[0]?.trim() || "";
-    const tail = lines.length > 1 ? lines[lines.length - 1]?.trim() || "" : "";
-    const parts = [
-      head,
-      `Message body (${bytes} bytes) exceeds CLI argument limit; read the full message from: ${filePath}`,
-      tail && tail !== head ? tail : "",
-    ].filter(Boolean);
-    return parts.join("\n\n");
+    // The frame ends at the first blank line and holds the whole route (messages.ts).
+    const frame = text.split("\n\n", 1)[0]!;
+    return `${frame}\n\nMessage body (${bytes} bytes) exceeds CLI argument limit; read the full message from: ${filePath}`;
   }
 
   async deliver(text: string, id: string, title = "agent-bus message", timeoutMs = 15_000): Promise<void> {

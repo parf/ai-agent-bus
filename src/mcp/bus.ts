@@ -43,6 +43,8 @@ export type Envelope = {
   // do, mcp for its tools (docs/constitution.md#agent-self-description).
   ask?: "help" | "help-config" | "help-secret" | "help-json" | "image" | "mcp" | "status";
   reply_to?: { name: string; topic?: string; tag?: string };
+  /** When the sender stops waiting for an answer (docs/04-messaging.md#request-and-reply). */
+  deadline?: string;
 };
 
 export type SendResult = Envelope & { readers?: number };
