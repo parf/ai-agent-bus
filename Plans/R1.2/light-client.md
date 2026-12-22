@@ -155,7 +155,7 @@ Until stage 3 a session runs either the old face or the new one, chosen at its s
 
 ## Rules for the backend
 
-- One per user account, never shared between accounts, and no network port by default.
+- One per user account, never shared between accounts, and no network port by default. The direct connections use loopback HTTP, which conflicts with this: [Q482](QUESTIONS.md#light-client).
 - Two connectors starting at once still get one backend.
 - It stays while any session is attached, and leaves only when none is.
 - Each session proves its own identity. One session can never read, answer or act as another.
