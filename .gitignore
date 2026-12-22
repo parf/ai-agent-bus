@@ -42,3 +42,6 @@ __pycache__/
 
 # local secrets
 .env
+
+# Private research notes: local to this node, never committed.
+/research/
