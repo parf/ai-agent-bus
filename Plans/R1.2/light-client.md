@@ -1,6 +1,6 @@
 # Light client
 
-📌 **TL;DR:** Every AI session now costs two bun processes of ours. Replace them with one backend per user, started on demand, and very small connectors for the `ab-*` commands, Claude channels and other apps. It extends the settled [Go-only client](TODO.md#go-only-client). Owner direction of 2026-12-22, nothing built; it is written in Go, and the order is an [open question](QUESTIONS.md#light-client).
+📌 **TL;DR:** Every AI session now costs two bun processes of ours. Replace them with one backend per user, started on demand, and very small connectors for the `ab-*` commands, Claude channels and other apps. It extends the settled [Go-only client](TODO.md#go-only-client). Owner direction of 2026-12-22, nothing built; it is written in Go, for Linux and macOS first; how a session reaches the backend is an [open question](QUESTIONS.md#light-client).
 
 ## Why
 
