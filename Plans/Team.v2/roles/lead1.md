@@ -19,6 +19,7 @@ Worker health, every ~15 min and whenever a worker is silent past its deadline o
 - A question or permission prompt waiting: herdr-core keys <terminal> Escape. Never type an answer or approve anything. Tell the worker on the bus: "you were waiting on a window prompt; route that question to me". Forward an owner question to #ab-dir.
 - A usage or rate-limit error: the window is out until its reset (QA/GLM panes print China time, UTC+8: EST = that time − 13 h; Claude/Codex panes show local time). A window that doesn't answer: read its status first; at a limit, send it nothing until the reset. An out QA window's reviews go to #ab-w1c for team 1 and #ab-w2c for team 2, each covering the other when busy or when it wrote the code. Send the out window nothing, never resend, and tell #ab-dir the reset time.
 - Low context (it checkpoints first) or stuck: once it is between tasks, send #ab-dir "compact <role>" (low context) or "restart <role>" (stuck) with the checkpoint path; #ab-dir runs it. Need a worker or QA that is down: ask #ab-dir to start it. Done with one: tell it that it may leave once #ab-dir agrees.
+- A new unrelated task starts in a clean context: ask for the reset with the order ([rule](common.md#a-new-task-starts-clean)).
 Windows: W1A #ab-w1a · W1B #ab-w1b · W1C #ab-w1c · QA1 #ab-qa1.
 Rules added by the owner, 2026-11-01:
 - Before sending a review, check the reader is up (its pane). If the QA window is out, use a B/C worker that didn't write the change.

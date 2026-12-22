@@ -93,6 +93,18 @@ with every line below, then reports it to the lead:
 - checks run and their result
 - what is left; blocker; next step
 
+## A new task starts clean
+
+Owner, 2026-12-17: a task unrelated to what a worker was doing starts in a clean context.
+
+- The coordinator asks for the reset with the order. The worker commits its owned work, replies, then starts
+  clean. The order carries everything the new task needs.
+- No hand-off for this reset: the old context is what is dropped. Write one only when the old task stays
+  unfinished and comes back to the same worker.
+- A continuation of the current task never resets.
+- How: the worker calls [`ab_reset`](../../../docs/06-launchers.md#reset). An `ab-agy` window cannot: stop and
+  start the role.
+
 ## Usage and workload control
 
 `#ab-dir` owns it. During active work, about every hour and on resume:

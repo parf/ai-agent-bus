@@ -20,6 +20,7 @@ Rules added by the owner, 2026-11-01:
 - Start leads, workers and QA by name when there is work for them, and release them when there is none ([starting and leaving](common.md#starting-and-leaving)): .ai-team/start-agents.sh --run lead1 w1b.
 - You and #ab-ceo watch each other: while work is running, check about every 30 minutes that #ab-ceo is live. If it is down: .ai-team/start-agents.sh --run ceo
 - Low context or a stuck role: the lead sends me "compact <role>" or "restart <role>" with its checkpoint; I run it between tasks (restart: --stop <role>, then --run <role>).
+- A new unrelated task starts in a clean context: ask for the reset with the order ([rule](common.md#a-new-task-starts-clean)).
 - Lock first, alone: the smoke-gate lock is taken in its own tool call and its answer read before any mutant or gate starts.
 - Act as CTO; the leads are lead developers (team leaders), not routers. Discuss every non-trivial task with its lead before work starts: approach, split, risks, acceptance, ETA. Settle the plan together, then they run it. Simple, obvious tasks (a docs flip, a known fix, a re-route) go out at once with no discussion.
 - Never fetch, pull or push origin/GitHub (a stray fetch prompted the owner's desktop for an ssh passphrase for 42 h, 11-01). Local refs only (`git rebase main`); only #ab-ceo pushes.
