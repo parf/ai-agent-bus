@@ -75,15 +75,15 @@ Owner-assigned, pending. Preserve the task ID carried from 0.7.
 
 ## Go-only client
 
-Owner, 2026-10-30: after the Windows launchers exist in Go ([WIN.3](#windows-cli-client)), Linux and macOS move to them and bun leaves the client path. Design and cost: [Windows CLI client](windows-cli.md#r12-linux-and-macos-move-to-the-go-client).
+Linux and macOS move to Go and bun leaves the client path (owner, 2026-10-30), before Windows ([№Q481](resolved.md#Q481)), through the [light client](#light-client). Design and cost: [Windows CLI client](windows-cli.md#r12-linux-and-macos-move-to-the-go-client).
 
 | ID | Deliverable | Acceptance and mutation |
 |---|---|---|
-| ☐ GO.1 | The `ab-*` launchers and the Claude channel plugin on Linux and macOS run the Go launcher and MCP face; `agent-bus-ts` remains only for the web face; the npm client package, `package.sh` and `release-verify` ship and check the Go binaries | After WIN.3. On Linux and macOS the launcher tests and the launcher smoke run against the Go module and pass with the TypeScript launcher removed from the launcher path; a worker's window restarts by name and resumes its own session, as `launcher.ts` does today ([J34](../issues/2026-10/2026-10-30.md)); `ab-claude --version` and the channel push work from a release archive with no bun installed. A soak of a week on this team's own windows with no regression. Mutants: point a shim back at bun and the no-bun check fails; drop the resume-by-ID and the resume check fails |
+| ☐ GO.1 | The `ab-*` launchers and the Claude channel plugin on Linux and macOS run the Go launcher and MCP face; `agent-bus-ts` remains only for the web face; the npm client package, `package.sh` and `release-verify` ship and check the Go binaries | On Linux and macOS the launcher tests and the launcher smoke run against the Go module and pass with the TypeScript launcher removed from the launcher path; a worker's window restarts by name and resumes its own session, as `launcher.ts` does today ([J34](../issues/2026-10/2026-10-30.md)); `ab-claude --version` and the channel push work from a release archive with no bun installed. A soak of a week on this team's own windows with no regression. Mutants: point a shim back at bun and the no-bun check fails; drop the resume-by-ID and the resume check fails |
 
 ## Light client
 
-Proposed 2026-12-22; [plan](light-client.md#stages). It would split GO.1 and take it out from behind WIN.3 if [Q481](QUESTIONS.md#light-client) says so. LC.0 does not depend on that order and may start; LC.1 waits for Q481 and for [Q482](QUESTIONS.md#light-client), how a session reaches the backend.
+Proposed 2026-12-22; [plan](light-client.md#stages). It splits GO.1, on Linux and macOS first ([№Q481](resolved.md#Q481)). LC.1 waits for the owner's go and for [Q482](QUESTIONS.md#light-client), how a session reaches the backend.
 
 | ID | Deliverable | Acceptance and mutation |
 |---|---|---|

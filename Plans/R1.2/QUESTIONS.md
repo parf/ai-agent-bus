@@ -81,13 +81,7 @@ Open choices for the [light client](light-client.md#light-client). Recommendatio
 
 - ✅ Q480 → [№Q480](resolved.md#Q480)
 
-- ❓ Q481 Whether Linux and macOS go first, or wait for the Windows launchers as settled on 2026-10-30
-  - Context: [GO.1](TODO.md#go-only-client) waits for WIN.3, so the memory saving waits for Windows
-  - ( ) Linux and macOS first; Windows reuses the backend and connectors 🌟
-  - ( ) Keep the order: Windows first ⭐
-  - Relayed answer, 2026-12-22, through #claude/parf-home: Linux and macOS first, Windows later; to be confirmed by the owner before LC.1
-  - Settled by: the owner
-  > 💡👾 Linux and macOS first: the users are there and we can test it on our own sessions.
+- ✅ Q481 → [№Q481](resolved.md#Q481)
 
 - ❓ Q482 How a session reaches the light client backend, since the [backend rules](light-client.md#rules-for-the-backend) say no network port by default while the [direct connections](light-client.md#direct-connection-trials) use loopback HTTP
   - Context: a loopback port can be reached by every account on the machine, with only the per-session token in the way; the Unix socket is guarded by its owner-only mode and the peer's user ID

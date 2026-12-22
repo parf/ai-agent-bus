@@ -50,6 +50,7 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 | The Linux and macOS switch to the Go client is R1.2 work; Linux keeps bun until then | [R1.2 item](TODO.md#go-only-client) | 2026-10-30 owner instruction |
 | Light client: one backend per user, started on demand, for the `ab-*` commands, with very small connectors for channels and apps | [the shape](light-client.md#the-shape), [tasks](TODO.md#light-client) | Owner, in chat to #ab-ceo, 2026-12-22: "one on-demand started backend service for ab-* commands + super lightweight connectors to it for channels/apps/..." |
 | Q480 The light client is in Go, backend and connectors, for now | [language](light-client.md#language), [resolved](resolved.md#Q480) | Owner, 2026-12-22 |
+| Q481 The light client comes to Linux and macOS first, Windows later; revises the 2026-10-30 order | [stages](light-client.md#stages), [resolved](resolved.md#Q481) | Owner, 2026-12-22, relayed by #claude/parf-home |
 | Additional storage backends assigned to R1.1 | [storage](storage.md#backends) | 2026-09-20 owner instruction; implement SQLite first in 0.7 |
 | Registry sync | [definition](registry.md#registry-sync) | D79 |
 | Dashboard extensions | [definition](discovery.md#dashboard-extensions) | D243 |

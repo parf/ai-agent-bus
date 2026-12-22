@@ -685,3 +685,13 @@
   > 💬 👤parf (in chat to #ab-ceo, 2026-12-22) ok - go for now
   >
   > 💬👾 → Go for the backend and the connectors, for now.
+
+<a id="Q481"></a>
+
+- ✅ Q481 Whether Linux and macOS get the light client first, or wait for the Windows launchers as settled on 2026-10-30
+  - Settled by: the owner
+  > ✅ 💡👾 Linux and macOS first; Windows reuses the backend and connectors.
+  >
+  > 💬 👤parf (relayed by #claude/parf-home, 2026-12-22, twice) Linux and macOS first, Windows later
+  >
+  > 💬👾 → Linux and macOS first. [GO.1](TODO.md#go-only-client) no longer waits for WIN.3.
