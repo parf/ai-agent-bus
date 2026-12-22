@@ -2,6 +2,7 @@
 import concurrent.futures
 import contextlib
 from copy import deepcopy
+import hashlib
 import io
 import json
 import os
@@ -105,6 +106,44 @@ class Runtime(unittest.TestCase):
                 if not unknown:self.assertIn('not stored; prior record unchanged',str(error.exception))
                 if 'requires' in text:self.assertIn('grant missing',str(error.exception))
                 self.assertEqual(store.points,{})
+
+    def test_a_sender_never_learns_through_rag_which_records_exist(self):
+        from core import Core
+        from test_rag import KV
+        fixture=Path(os.environ.get('RAG_BUS_FIXTURE',ROOT/'tmp/rag-client-fixture'))
+        self.assertTrue(fixture.is_file(),'build clients/fixture for the isolated bus check')
+        process=subprocess.Popen([str(fixture)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        buses=[];stop=threading.Event();thread=None
+        try:
+            ready,_,_=select.select([process.stdout],[],[],5)
+            self.assertTrue(ready,'bus fixture ready')
+            info=json.loads(process.stdout.readline())
+            def bus(name):
+                b=Bus(name,addr=info['addr'],token=info['tokens'][name],timeout=2);buses.append(b);return b
+            owner=bus('owner@fixture');caller=bus('#caller@fixture');app=bus('#worker@fixture')
+            raw=b'# Private\n';digest=hashlib.sha256(raw).hexdigest()
+            # Hidden from both, readable by RAG alone, readable by both, and absent.
+            for name,allow in (('#hidden@fixture',[]),('#half@fixture',[app.name]),('#both@fixture',[app.name,caller.name])):
+                record=owner.record(name);record.register(kind='agent',allow=allow);record.bigfile.put('f',raw,ttl=60,memory=True)
+            # The real reader on the real bus; only storage is a stand-in.
+            reader=Blocks(app,CFG);reader.begin(Budget())
+            store=Store();store.bigfile=reader.bigfile
+            agent=Agent(None,{});agent.core=Core(CFG,store,KV());agent.core.cache.set('team','notes',PROMPT)
+            thread=threading.Thread(target=lambda:app.serve(agent.handle,stop=stop,workers=1,drain_timeout=2),daemon=True);thread.start()
+            def ask(record,name='f'):
+                ref={'record':record,'name':name,'size':len(raw),'sha256':digest}
+                return caller.call(app.name,dumps({'method':'bulk_upsert','namespace':'team','tableName':'notes','bigfile':ref}),timeout=200).message.body.replace(record,'<record>')
+            refused=ask('#hidden@fixture')
+            self.assertIn('bigfile_forbidden',refused)
+            for record,name in (('#hidden@fixture','none'),('#half@fixture','f'),('#half@fixture','none'),('#absent@fixture','f')):
+                with self.subTest(record=record,name=name):self.assertEqual(ask(record,name),refused)
+            self.assertIn('bigfile_unavailable',ask('#both@fixture','none'),'an absent file is named only to one who may read the record')
+            self.assertNotIn('bigfile_',ask('#both@fixture'),'an admitted sender gets past the read')
+        finally:
+            stop.set()
+            if thread:thread.join(3)
+            for b in buses:b.close()
+            process.stdin.close();process.wait(timeout=5)
 
     def test_real_bus_uses_app_identity_and_grant_not_original_caller(self):
         fixture=Path(os.environ.get('RAG_BUS_FIXTURE',ROOT/'tmp/rag-client-fixture'))

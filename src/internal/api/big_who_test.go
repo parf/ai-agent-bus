@@ -49,7 +49,7 @@ func TestBigfileReadForAnotherNeedsBothRights(t *testing.T) {
 		{"an empty who", "alice@h", "", "#svc@h", 400, "malformed"},
 		{"a blank who", "alice@h", " ", "#svc@h", 400, "malformed"},
 		{"a malformed who", "alice@h", "a b", "#svc@h", 400, "malformed"},
-		{"an unknown record", "alice@h", "bob@h", "#nobody@h", 404, "not_found"},
+		{"an absent record", "alice@h", "bob@h", "#nobody@h", 403, "acl"},
 	} {
 		w := bigReq(s, tok(c.caller), "GET", "/bigfile?"+url.Values{"record": {c.record}, "name": {"f"}, "who": {c.who}}.Encode(), nil, "")
 		if w.Code != c.code {
@@ -66,13 +66,66 @@ func TestBigfileReadForAnotherNeedsBothRights(t *testing.T) {
 			t.Errorf("%s = %s, headers %v", c.name, w.Body, w.Header())
 		}
 	}
-	// An unknown who and an inactive one are the refusal of one not admitted,
-	// byte for byte: no oracle on who exists.
-	answer := func(who, record string) string {
-		return bigReq(s, tok("alice@h"), "GET", "/bigfile?"+url.Values{"record": {record}, "name": {"f"}, "who": {who}}.Encode(), nil, "").Body.String()
+	// Without who an absent record is still 404, and an absent key is 404 with
+	// who once both are admitted.
+	for path, want := range map[string]string{
+		"/bigfile?record=%23nobody@h&name=f":        "no such name",
+		"/bigfile?record=%23svc@h&name=g&who=bob@h": core.ErrBigAbsent.Error(),
+	} {
+		if w := bigReq(s, tok("alice@h"), "GET", path, nil, ""); w.Code != 404 || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s = %d %s, want 404 %q", path, w.Code, w.Body, want)
+		}
 	}
-	if stranger := answer("eve@h", "#svc@h"); answer("ghost@h", "#svc@h") != stranger || answer("#gone@h", "#open@h") != stranger {
-		t.Errorf("a refused who's answer says why: %q, %q, %q", stranger, answer("ghost@h", "#svc@h"), answer("#gone@h", "#open@h"))
+}
+
+// An agent repeats the daemon's answer to the sender it named, who may not ask
+// /bigfile itself: everything short of both rights is one answer, byte for byte,
+// so nobody learns through an agent which records or names exist.
+func TestBigfileReadForAnotherNeverSaysWhatExists(t *testing.T) {
+	s, tok := bigServer(t)
+	for _, r := range []protocol.Record{
+		{Name: "#agent@h", Owner: "alice@h"},
+		{Name: "#open@h", Owner: "alice@h", Allow: []string{"*"}},
+		{Name: "#hidden@h", Owner: "alice@h"},
+		{Name: "#half@h", Owner: "alice@h", Allow: []string{"#agent@h"}},
+		{Name: "#suspended@h", Owner: "bob@h", Allow: []string{"*"}},
+	} {
+		r.Kind = protocol.KindAgent
+		if _, err := s.bus.Register(r); err != nil {
+			t.Fatal(err)
+		}
+		if w := bigReq(s, tok(r.Owner), "PUT", "/bigfile?"+url.Values{"record": {r.Name}, "name": {"f"}}.Encode(), []byte("x"), ""); w.Code != http.StatusOK {
+			t.Fatalf("put on %s = %d %s", r.Name, w.Code, w.Body)
+		}
+	}
+	read := func(who, record, name string) (int, string) {
+		w := bigReq(s, tok("#agent@h"), "GET", "/bigfile?"+url.Values{"record": {record}, "name": {name}, "who": {who}}.Encode(), nil, "")
+		return w.Code, w.Body.String()
+	}
+	if code, body := read("eve@h", "#suspended@h", "f"); code != 200 {
+		t.Fatalf("before its User is inactive: %d %s", code, body)
+	}
+	if _, err := s.bus.SetUserState("admin@h", "bob@h", protocol.StatusInactive); err != nil {
+		t.Fatal(err)
+	}
+	code, want := read("eve@h", "#hidden@h", "f")
+	if code != 403 || !strings.Contains(want, `"kind":"acl"`) {
+		t.Fatalf("a hidden record = %d %s", code, want)
+	}
+	for _, c := range []struct{ name, who, record, key string }{
+		{"a hidden record, absent key", "eve@h", "#hidden@h", "none"},
+		{"a record only the caller may read", "eve@h", "#half@h", "f"},
+		{"a record only the caller may read, absent key", "eve@h", "#half@h", "none"},
+		{"a record only who may read", "alice@h", "#hidden@h", "f"},
+		{"an absent record", "eve@h", "#nobody@h", "f"},
+		{"a record whose User is inactive", "eve@h", "#suspended@h", "f"},
+		{"an unknown who", "ghost@h", "#open@h", "f"},
+		{"an inactive who", "bob@h", "#open@h", "f"},
+		{"an unknown who, absent key", "ghost@h", "#open@h", "none"},
+	} {
+		if code, got := read(c.who, c.record, c.key); code != 403 || got != want {
+			t.Errorf("%s = %d %s, want 403 %s", c.name, code, got, want)
+		}
 	}
 }
 

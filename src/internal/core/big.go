@@ -51,8 +51,10 @@ func (b *Bus) BigUnavailable(cause error, reopen func() (ports.BigStore, error))
 
 // bigStore finds the holder and the record's ID. write asks for the authority
 // to upload and delete; reading also takes the record's allow list. Each who
-// is one more principal the same rule must admit: an unknown or inactive one is
-// refused as one not admitted, so the answer never says who exists.
+// is one more principal the same rule must admit. With one, everything short of
+// both rights is one refusal, whether the record is hidden, absent or inactive or
+// who is nobody: the caller passes the answer on to who, who must not learn from
+// it which records or names exist.
 func (b *Bus) bigStore(caller, record, name string, write bool, who ...string) (ports.BigStore, uint32, error) {
 	if name == "" || len(name) > BigMaxName || !utf8.ValidString(name) {
 		return nil, 0, fmt.Errorf("%w: a name is 1 to %d bytes of UTF-8", ErrBigValue, BigMaxName)
@@ -94,12 +96,12 @@ func (b *Bus) bigStore(caller, record, name string, write bool, who ...string) (
 	store, cause := b.big, b.bigCause
 	b.unlock()
 	switch {
+	case len(who) != 0 && !whoMay: // whoMay needs the caller's right and a live record too
+		return nil, 0, fmt.Errorf("%w: the caller and who must both be able to read its bigfiles", ErrNotOwner)
 	case !live:
 		return nil, 0, ErrUnknown
 	case !may:
 		return nil, 0, ErrNotOwner
-	case !whoMay:
-		return nil, 0, fmt.Errorf("%w: who may not read its bigfiles", ErrNotOwner)
 	case store == nil && cause != nil:
 		return nil, 0, fmt.Errorf("%w: the bigfile directory could not be prepared: %s", ErrBigNoStore, cause)
 	case store == nil:
