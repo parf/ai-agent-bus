@@ -12,36 +12,55 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 FAST_BUDGET = 15
-child = None
+STOPS = (signal.SIGTERM, signal.SIGINT)
+processes = []  # every command this run has started
+starting = ending = False
 
-def kill(process):
-    try: os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError: pass
-    process.wait()
+def kill(some):
+    for process in some:
+        if process.returncode is None:
+            try: os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
 
-def stop(_signal, _frame):
-    if child is not None:
-        kill(child)
+def leave():
+    # Only kills. The stop may have come during a wait(), which holds a lock:
+    # another wait() here would block on it for ever. run() waits instead.
+    kill(processes)
     raise SystemExit(143)
 
-def start(argv, cwd, env, stderr=subprocess.STDOUT):
-    global child
-    child = subprocess.Popen(argv, cwd=cwd, env=env,
-                             stdout=subprocess.PIPE, stderr=stderr,
-                             text=True, start_new_session=True)
-    return child
+def stop(_signal, _frame):
+    global ending
+    ending = True
+    if not starting:  # else start() leaves, as soon as it knows the process to kill
+        leave()
+
+def start(argv, cwd, env, stderr=subprocess.STDOUT, errors=None):
+    global starting
+    starting = True
+    try:
+        process = subprocess.Popen(argv, cwd=cwd, env=env,
+                                   stdout=subprocess.PIPE, stderr=stderr,
+                                   text=True, errors=errors, start_new_session=True)
+        processes.append(process)
+        return process
+    finally:
+        starting = False
+        if ending:
+            leave()
 
 def start_beside(argv, cwd, env):
     # With a reader of its own: a pipe nobody reads fills up and stops the command.
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, errors='replace', start_new_session=True)
+    proc = start(argv, cwd, env, errors='replace')
     output = []
     reader = threading.Thread(target=lambda: output.append(proc.communicate()[0]), daemon=True)
-    reader.start()
+    # A stop is for the main thread: one that a reader's thread takes would not
+    # wake it. The new thread starts with the stops blocked and keeps them so.
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+    try: reader.start()
+    finally: signal.pthread_sigmask(signal.SIG_SETMASK, before)
     return proc, reader, output
 
 def build_cargo_test(check, argv, cwd, env):
-    global child
     # Ask Cargo for the executable once. Running cargo test again could wait
     # for the shared target lock or rebuild inside the test budget.
     separator = argv.index('--') if '--' in argv else len(argv)
@@ -53,7 +72,6 @@ def build_cargo_test(check, argv, cwd, env):
         print(f'FAIL fast build {check}: {error}', flush=True)
         return None
     output, diagnostics = proc.communicate()
-    child = None
     if diagnostics:
         print(diagnostics, end='', flush=True)
     if proc.returncode:
@@ -85,7 +103,6 @@ def stopped(check, argv):
     print(f'FAIL fast command {check} (stopped after {FAST_BUDGET}s: {" ".join(argv)})', flush=True)
 
 def run(check):
-    global child
     commands = json.loads((ROOT/'smoke-map.json').read_text())['fast'].get(check)
     if not commands:
         print('FAIL no fast allowlist for '+check)
@@ -117,15 +134,12 @@ def run(check):
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 output, _ = proc.communicate()
-                child = None
                 print(output, end='')
                 stopped(check, argv)
                 over = True
                 break
-            code = proc.returncode
-            child = None
             print(output, end='', flush=True)
-            if refused(check, argv, cargo, code, output):
+            if refused(check, argv, cargo, proc.returncode, output):
                 failed = True
                 break
         for (proc, reader, output), (argv, _, cargo) in zip(beside, marked):
@@ -133,7 +147,7 @@ def run(check):
             reader.join(max(.01, FAST_BUDGET-(time.monotonic()-started)))
             late = reader.is_alive()
             if late:
-                kill(proc)
+                kill([proc])
                 reader.join()
             print(output[0], end='', flush=True)
             if late:
@@ -141,10 +155,10 @@ def run(check):
                 over = True
             elif refused(check, argv, cargo, proc.returncode, output[0]):
                 failed = True
-    finally:  # stop() leaves through here too
-        for proc, *_ in beside:
-            if proc.returncode is None:
-                kill(proc)
+    finally:
+        kill(processes)
+        for process in processes:
+            process.wait(5)  # gone before the run ends; never waited for without a limit
     if over:
         print(f'FAST OVER {FAST_BUDGET}s: '+check+' — report and narrow the allowlist', flush=True)
     if over or failed:
@@ -154,6 +168,6 @@ def run(check):
     return 0
 
 if __name__ == '__main__':
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+    for number in STOPS:
+        signal.signal(number, stop)
     sys.exit(run(sys.argv[1]))

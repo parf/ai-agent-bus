@@ -144,7 +144,8 @@ printf 'test result: ok. %s passed; 0 failed\n' "$PASSED"
     def began(self, root, names):
         """Wait until every named script has said what it runs, and return those process ids."""
         until = time.perf_counter()+8
-        while not all((root/f'{name}.pid').exists() for name in names) and time.perf_counter() < until:
+        while not all((root/f'{name}.pid').exists() for name in names):
+            self.assertLess(time.perf_counter(), until, 'not all of them run at once')
             time.sleep(.005)
         return [int((root/f'{name}.pid').read_text()) for name in names]
 
@@ -168,8 +169,10 @@ printf 'test result: ok. %s passed; 0 failed\n' "$PASSED"
             'plain': wait.format('wrote')+'echo plain; touch plain.on\n',
             'second': wait.format('plain.on')+'echo second; touch second.on\n',
         }, beside=('first', 'second'))
-        rc, output = self.run_probe(root, budget=6)
-        self.assertEqual(rc, 0, output[-600:])
+        with patch.object(fast, 'processes', []), patch.object(os, 'killpg', wraps=os.killpg) as killpg:
+            rc, output = self.run_probe(root, budget=6)
+        self.assertEqual(rc, 0, output.replace('x'*1000, ''))
+        killpg.assert_not_called()  # the id of a command that has ended may be another process's by now
         self.assertEqual(re.sub(r'TIMING \S+', 'TIMING', output),
                          'FAST probe: sh plain\nplain\nFAST probe: sh first\n'+'x'*300000+'\nFAST probe: sh second\nsecond\n'
                          'FAST_TIMING probe\npassed 1, failed 0\n')
@@ -220,17 +223,106 @@ printf 'test result: ok. %s passed; 0 failed\n' "$PASSED"
             rc, output = self.run_probe(root)
         self.assertEqual((rc, waited), (0, [6, 1]), output)
 
+    def stop_from_outside(self, root, names, number):
+        (root/'smoke-fast.py').write_text(Path(__file__).with_name('smoke-fast.py').read_text())
+        run = subprocess.Popen([sys.executable, '-B', str(root/'smoke-fast.py'), 'probe'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}'})
+        pids = self.began(root, names)
+        run.send_signal(number)
+        try: ended = run.wait(8)
+        except subprocess.TimeoutExpired:
+            run.kill()
+            ended = f'it never ended, killed: {run.wait()}'
+        self.assertEqual(ended, 143)
+        self.assert_gone(root, pids)
+
     def test_a_stop_from_outside_ends_every_command(self):
         names = ('one', 'two', 'plain')
-        root = self.commands({name: self.LINGER.format(name)+'; wait' for name in names}, beside=('one', 'two'))
-        (root/'smoke-fast.py').write_text(Path(__file__).with_name('smoke-fast.py').read_text())
         for number in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=number.name):
-                run = subprocess.Popen([sys.executable, '-B', str(root/'smoke-fast.py'), 'probe'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                pids = self.began(root, names)
-                run.send_signal(number)
-                self.assertEqual(run.wait(8), 143)
-                self.assert_gone(root, pids)
-                for name in names: (root/f'{name}.pid').unlink()
+                root = self.commands({name: self.LINGER.format(name)+'; wait' for name in names}, beside=('one', 'two'))
+                self.stop_from_outside(root, names, number)
+
+    def test_a_stop_from_outside_ends_a_cargo_build(self):
+        root = self.commands({'cargo': '#!/bin/sh\n'+self.LINGER.format('cargo')+'; wait'}, beside=())
+        (root/'cargo').chmod(0o700)
+        (root/'smoke-map.json').write_text(json.dumps({'fast': {'probe': [{'argv': ['cargo', 'test', 'x']}]}}))
+        self.stop_from_outside(root, ('cargo',), signal.SIGTERM)
+
+    def test_a_stop_while_a_command_starts_ends_that_command_too(self):
+        # The signal comes right after the process exists, before its start has returned.
+        popen, begin = subprocess.Popen, threading.Thread.start
+        for beside, moment in (((), 'process'), (('one',), 'process'), (('one',), 'reader')):
+            with self.subTest(beside=beside, moment=moment):
+                root, started = self.commands({'one': self.LINGER.format('one')+'; wait'}, beside), []
+                def process(*args, **options):
+                    started.append(popen(*args, **options))
+                    if moment == 'process': fast.stop(signal.SIGTERM, None)
+                    return started[0]
+                def reader(thread):
+                    if moment == 'reader': fast.stop(signal.SIGTERM, None)
+                    begin(thread)
+                with patch.object(fast, 'ending', False), patch.object(fast.subprocess, 'Popen', process), patch.object(threading.Thread, 'start', reader):
+                    with self.assertRaises(SystemExit) as end:
+                        self.run_probe(root)
+                self.assertEqual(end.exception.code, 143)
+                self.assert_gone(root, [started[0].pid])
+
+    def test_a_command_that_cannot_start_leaves_no_other_running(self):
+        root = self.commands({'one': self.LINGER.format('one')+'; wait', 'missing': ''}, beside=('one', 'missing'))
+        popen, pids = subprocess.Popen, []
+        def process(argv, **options):
+            if argv == ['sh', 'missing']:
+                pids[:] = self.began(root, ['one'])
+                argv = [str(root/'missing')]  # a file that is no program
+            return popen(argv, **options)
+        with patch.object(fast.subprocess, 'Popen', process):
+            try: ended = self.run_probe(root)
+            except Exception as error: ended = type(error)
+        self.assertIs(ended, PermissionError)
+        self.assert_gone(root, pids)
+
+    def test_a_stop_during_a_wait_ends_the_run(self):
+        # Popen waits under a lock that one thread can't take twice. A real signal comes while it is held: once in the
+        # wait for a command that ends, and once more in the wait that follows the stop.
+        root = self.commands({'one': 'echo one'}, beside=())
+        (root/'smoke-fast.py').write_text(Path(__file__).with_name('smoke-fast.py').read_text())
+        (root/'stops.py').write_text("""import os, runpy, signal, sys
+waitpid, stops, endless = os.waitpid, int(sys.argv[1]), 0
+def wait(pid, options):
+    global stops, endless
+    endless += not options & os.WNOHANG
+    if stops:
+        stops -= 1
+        os.kill(os.getpid(), signal.SIGTERM)
+    return waitpid(pid, options)
+os.waitpid, sys.argv = wait, ['smoke-fast.py', 'probe']
+try: runpy.run_path('smoke-fast.py', run_name='__main__')
+finally: print(stops, 'stops not sent,', endless, 'waits without a limit')
+""")
+        for stops in ('1', '2'):
+            with self.subTest(stops=stops):
+                run = subprocess.Popen([sys.executable, '-B', 'stops.py', stops], cwd=root, stdout=subprocess.PIPE, text=True)
+                try: said = run.communicate(timeout=8)[0]
+                except subprocess.TimeoutExpired:
+                    run.kill()
+                    said = run.communicate()[0]+'it never ended'
+                self.assertEqual((run.returncode, said), (143, 'FAST probe: sh one\n0 stops not sent, 0 waits without a limit\n'))
+
+    def test_only_the_main_thread_takes_a_stop(self):
+        # One that a reader's thread takes does not wake the main thread, which goes on waiting until the budget ends.
+        root = self.commands({'one': 'echo one', 'two': 'echo two', 'plain': 'echo plain'}, beside=('one', 'two'))
+        communicate, blocked = subprocess.Popen.communicate, []
+        def record(process, *args, **options):
+            blocked.append((threading.current_thread() is threading.main_thread(), signal.pthread_sigmask(signal.SIG_BLOCK, [])))
+            return communicate(process, *args, **options)
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        with patch.object(subprocess.Popen, 'communicate', record):
+            rc, output = self.run_probe(root)
+        self.assertEqual(rc, 0, output)
+        readers = [mask-before for main, mask in blocked if not main]
+        self.assertEqual(readers, [{signal.SIGTERM, signal.SIGINT}]*2)
+        self.assertEqual([mask for main, mask in blocked if main], [before], 'the main thread takes them')
+        self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, []), before)
 
 if __name__ == '__main__': unittest.main()
