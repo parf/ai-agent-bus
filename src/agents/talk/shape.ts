@@ -74,6 +74,8 @@ export async function shapeFaults(a: Login, b: Login, token: string, written: Wr
   const changed = (await ahead(Number(plain.row?.id) - 1, { limit: 1 })).data?.[0];
   check("a message nobody edited names no editor", theirs?.id === plain.row?.id && !Object.keys(theirs).some(k => k.startsWith("lastEdit") && theirs[k]));
   check("a message changed by a moderator keeps its author and names the moderator", changed?.id === plain.row?.id && changed?.message === "shape: changed by a moderator" && changed?.actorId === plain.row?.actorId && changed?.lastEditActorType === "users" && changed?.lastEditActorId === id);
+  const answer = await say(b, "shape: to the changed one", { replyTo: plain.row?.id }), carried = (await ahead(Number(answer.row?.id) - 1, { limit: 1 })).data?.[0]?.parent;
+  check("a reply carries the message it answers as it is now, with who changed it", carried?.id === plain.row?.id && carried?.lastEditActorType === "users" && carried?.lastEditActorId === id);
   check("a text over the limit is 413", (await say(a, "x".repeat(32001))).answer.status === 413);
   check("an unknown conversation is 404", (await get(chatPath("zzzz0000zzzz"), { lookIntoFuture: 0 })).status === 404);
   return faults;

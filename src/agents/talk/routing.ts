@@ -66,6 +66,12 @@ export class TalkRouter extends Router<string> {
       // they get no answer, since a guest has a new id on every visit and the hourly notice would not hold.
       if (m.kind === "bots" || (!open && m.kind !== "users")) return;
     }
+    // A session's post can be changed by a moderator as well, and then the answer is not to what it asked.
+    if (replied && m.reply_changed && (listed || open)) {
+      this.talk.log(`warning: a reply by ${m.person} in #${room.token} was not passed on: somebody else changed message ${m.reply_to}`);
+      await this.talk.tell(room.token, m.id, `somebody else changed the message you replied to, so your reply was not passed on${listed ? "; use #tag" : ""}`);
+      return;
+    }
     const message: Incoming<string> = {
       message_id: m.id, from_id: m.person, name: m.name, date: m.date,
       // A stranger's further lines are indented, so none can look like a "[person (Talk)]" line.

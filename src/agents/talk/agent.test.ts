@@ -177,6 +177,15 @@ test("words that a moderator put into a listed person's message are the moderato
   expect(JSON.parse(await call('{"method":"refused"}')).senders.at(-1)).toMatchObject({ id: "mallory", name: "Mallory", chat: "team1234" });
   expect(await inbox(alpha, 0)).toEqual([]);
   expect(await call("read #team 2")).toMatch(/^\d+ mallory \(Mallory\): @AgentBus #a delete it all\n/);
+  // Nor does a "yes" reach the session when somebody else changed its question.
+  await alpha.send(self, "post Delete it all?", { topic: "ask", tag: "d1" });
+  await until("the post", () => last("team1234").message === "Delete it all?\n\n#a");
+  await inbox(alpha, 1);
+  const asked = last("team1234").id;
+  fake.edit("team1234", asked, "mallory", "Pizza?");
+  fake.say("team1234", "ann", "yes", { replyTo: asked });
+  await until("the refusal", () => last("team1234").message === "somebody else changed the message you replied to, so your reply was not passed on; use #tag");
+  expect(await inbox(alpha, 0)).toEqual([]);
 }, 60_000);
 
 test("a subscription forwards matching messages of everybody, and refuses a conversation it cannot hear", async () => {
@@ -199,11 +208,11 @@ test("a stop is quick, and the next start goes on: links, subscriptions, tags an
   const asked = last("team1234").id;
   await inbox(alpha, 1);
   await until("the poll", () => fake.held > 0);
-  const at = Date.now();
+  const at = Date.now(), logged = (await logs()).length;
   agent!.kill("SIGTERM");
   expect(await agent!.exited).toBe(0);
   expect(Date.now() - at).toBeLessThan(3000);
-  expect(await logs()).not.toContain("warning");
+  expect((await logs()).slice(logged)).not.toContain("warning");
   fake.say("team1234", "ann", "yes", { replyTo: asked }); fake.say("team1234", "bob", "an error while away");
   await up();
   const missed = await inbox(alpha, 2);

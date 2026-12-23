@@ -118,6 +118,11 @@ test("whoever edited a message last is the one who says it", () => {
   expect(read(edited("guests", "ann", "Ann Lee"))).toMatchObject({ kind: "guests", person: "guests/ann" });
   // An edit that does not say whose it is, is nobody's we know.
   for (const o of [{ lastEditTimestamp: 2000 }, { lastEditActorId: "ann" }]) expect(read(o)).toMatchObject({ kind: "unknown", person: expect.stringMatching(/^unknown\//) });
+  // The same for the message a Reply answers; the account may change its own.
+  const parent = (o: object) => read({ parent: { ...row({ id: 5, actorId: "agentbus" }), ...o } });
+  expect(parent(edited("users", "mallory"))).toMatchObject({ person: "ann", reply_to: "5", reply_changed: true });
+  expect(parent({ lastEditTimestamp: 2000 }).reply_changed).toBe(true);
+  for (const o of [{}, edited("users", "agentbus")]) expect(parent(o).reply_changed).toBeUndefined();
   // The account's own words stay its own, and so do those it put into somebody's message.
   expect([read({ actorId: "agentbus", ...edited("users", "mallory") }).own, read(edited("users", "agentbus")).own]).toEqual([true, true]);
 });

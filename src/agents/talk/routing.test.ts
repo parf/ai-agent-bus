@@ -147,6 +147,20 @@ test("a session's post brings its conversation into use for a week; a notice to 
   expect((await world(listed, () => false, "not JSON")).router.active()).toEqual([]);
 });
 
+test("a Reply to a session's post that somebody else changed is not passed on, and the chat says so", async () => {
+  const w = await world({ ...listed, chats: { open1234: { anyone: true, route: "#main" } } }), told = "somebody else changed the message you replied to, so your reply was not passed on";
+  await w.hear({ text: "yes", reply_to: "50", reply_changed: true });
+  await w.router.posted("open1234", "60", { to: "#a", topic: "t2", tag: "x2", re: "r2" });
+  await w.hear({ text: "yes", kind: "guests", person: "guests/x", reply_to: "60", reply_changed: true, room: { token: "open1234" } });
+  expect([w.sent, w.said.map(s => s.text)]).toEqual([[], [`${told}; use #tag`, told]]);
+  expect(w.lines).toEqual(["warning: a reply by ann in #team1234 was not passed on: somebody else changed message 50", "warning: a reply by guests/x in #open1234 was not passed on: somebody else changed message 60"]);
+  // Only a session's post matters: any other changed message is ordinary, and a stranger stays a stranger.
+  await w.hear({ text: "yes", reply_to: "49", reply_changed: true, room: { token: "dm012345", type: 1 } });
+  expect(w.sent.map(s => s.body)).toEqual(["[ann (Talk)] yes"]);
+  await w.hear({ text: "yes", person: "bob", reply_to: "50", reply_changed: true });
+  expect(w.said.at(-1)!.text).toBe("we do not know you");
+});
+
 test("a Reply to a post whose link has expired is answered, never routed as something new", async () => {
   const w = await world(listed), now = Date.now;
   try {

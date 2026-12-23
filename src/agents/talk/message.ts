@@ -18,6 +18,8 @@ export type TalkMessage = {
   /** Written or last edited by the account itself: a poll gives the agent its own posts too. */
   own: boolean;
   reply_to?: string;
+  /** Somebody else changed the message it answers, so a "yes" may be meant for other words. */
+  reply_changed?: true;
   date: number;
 };
 type Raw = Record<string, any>;
@@ -82,13 +84,14 @@ export function readMessage(raw: unknown, me: string): TalkMessage | undefined {
   const reply_to = messageId(m.parent?.id);
   // A moderator may change what others wrote, and the message still names its first author. The words are
   // those of whoever edited it last.
-  const edited = m.lastEditActorType || m.lastEditActorId || m.lastEditTimestamp;
-  const by = edited ? { kind: m.lastEditActorType, id: m.lastEditActorId, name: m.lastEditActorDisplayName } : { kind: m.actorType, id: m.actorId, name: m.actorDisplayName };
+  const edited = (x: Raw): boolean => !!(x.lastEditActorType || x.lastEditActorId || x.lastEditTimestamp);
+  const by = edited(m) ? { kind: m.lastEditActorType, id: m.lastEditActorId, name: m.lastEditActorDisplayName } : { kind: m.actorType, id: m.actorId, name: m.actorDisplayName };
   const isMe = (kind: unknown, who: unknown) => kind === "users" && who === me;
   return {
     id, kind: typeof by.kind === "string" ? by.kind : "unknown", person: personId(by.kind, by.id), name: oneLine(by.name, 60),
     text, plain: (fill(m.message, parameters, p => (mine(p) ? "" : shown(p))) + file).trim(),
-    mentioned: Object.values(parameters).some(mine), own: isMe(m.actorType, m.actorId) || isMe(by.kind, by.id), ...(reply_to ? { reply_to } : {}), date: Number.isSafeInteger(m.timestamp) ? m.timestamp : 0,
+    mentioned: Object.values(parameters).some(mine), own: isMe(m.actorType, m.actorId) || isMe(by.kind, by.id), ...(reply_to ? { reply_to } : {}),
+    ...(reply_to && edited(m.parent) && !isMe(m.parent.lastEditActorType, m.parent.lastEditActorId) ? { reply_changed: true as const } : {}), date: Number.isSafeInteger(m.timestamp) ? m.timestamp : 0,
   };
 }
 
