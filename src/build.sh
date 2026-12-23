@@ -59,12 +59,11 @@ if [ "$out" != . ]; then
     mkdir -p "$out/.claude-plugin" "$out/plugin/.claude-plugin" "$out/plugin/commands"
     install -m 0644 .claude-plugin/marketplace.json "$out/.claude-plugin/"
     # The plugin starts the compiled face by its name on PATH (setup links it).
-    sed 's|"command": "bun",|"command": "agent-bus-mcp",|; s|"args": \["${CLAUDE_PLUGIN_ROOT}/channel.ts"\]|"args": ["channel"]|' \
+    sed 's|exec bun \\"$0\\"", "${CLAUDE_PLUGIN_ROOT}/channel.ts"\]|exec agent-bus-mcp channel"]|' \
         plugin/.claude-plugin/plugin.json >"$out/plugin/.claude-plugin/plugin.json"
     # Both halves, or the face would start outside ab-claude in every session.
-    grep -q '"command": "agent-bus-mcp"' "$out/plugin/.claude-plugin/plugin.json"
-    grep -q '"args": \["channel"\]' "$out/plugin/.claude-plugin/plugin.json"
-    ! grep -q 'channel\.ts\|"bun"' "$out/plugin/.claude-plugin/plugin.json"
+    grep -q 'exec agent-bus-mcp channel"\]' "$out/plugin/.claude-plugin/plugin.json"
+    ! grep -q 'channel\.ts\|exec bun' "$out/plugin/.claude-plugin/plugin.json"
     chmod 0644 -- "$out/plugin/.claude-plugin/plugin.json"
     install -m 0644 mcp/tags.ts "$out/mcp/"
     install -m 0644 plugin/channel.ts "$out/plugin/"

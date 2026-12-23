@@ -450,6 +450,31 @@ Claude Code does not tell the plugin whether the session listens to its channel.
 - Not confirmed: this fetch when the account's own policy refuses the channel, the case of the [allowlist warning](#allowlist-warning). It is expected to behave like any session that does not listen: tools work and `ab_consume` returns the kept messages.
 - The keeping also ends when the session answers a message id it learned elsewhere, and it does not start again if Claude Code stops listening later in the same run; a new plugin process keeps again.
 
+## Light client
+
+By default each Claude session runs a full bus client of its own. With `AGENT_BUS_LIGHT=1`
+the session runs a small connector instead, and one background process of your account serves all such sessions.
+
+```sh
+AGENT_BUS_LIGHT=1 ab-claude
+```
+
+- It counts for this one start. Without it nothing changes, and an `ab-claude` started inside the session does not get it. A plain `claude` started there does.
+- It needs `1` as the value, `agent-bus` on `PATH` in the launcher's own version, and an installed plugin that knows it. Otherwise the launcher says so and uses the usual client.
+- Only `ab-claude` takes it. An Ask AI session always uses the usual client.
+- If the connector cannot start or stops, the launcher [says so in the terminal](#runtime-isolation-and-recovery).
+- To go back, restart the session without the variable.
+
+| Limit | What happens |
+|---|---|
+| Background process | It leaves a minute after the last session. If it holds a message whose delivery was never confirmed, it stays for up to an hour |
+| Planned stop | It gives work in hand at most 30 seconds, then cuts it off |
+| Rename | A message being delivered at that moment can be lost. A call still running 5 seconds later is cut, and its outcome is reported as unknown |
+| Redirecting Service | A redirect to another scheme, host or port is refused, `http` to `https` included. Put the final address in the Service's record |
+| Private certificate authority | An `https` card or Service signed by one needs that authority in the system's certificate store. The light client reads no `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`; the usual client needs one of them, because it does not read the system's store |
+| HTTP proxy | The light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment |
+| Inbox that may not be read | A refused read is tried again every 30 minutes. The usual client tries again only while its user is suspended |
+
 ## Runtime isolation and recovery
 
 Session control is private to its OS account. Launcher-owned Codex and OpenCode servers use per-run credentials over TCP. Codex inside Herdr on Linux uses a Unix socket in a directory private to the launching user. Launcher rename control requires its own capability.
@@ -476,7 +501,7 @@ The launcher reports recovery or the action needed to reconnect:
 | Graceful daemon restart; bus-child crash | Stays open and resumes by itself, under the same name and runtime session: push keeps asking after a short backoff, each tool call is its own request, and names and credentials are durable |
 | MCP face dies under Codex or OpenCode | The launcher reports the bus tools inactive and stops push, so new messages stay queued; it restarts the face through the runtime and reports delivery resumed |
 | MCP face dies under Claude | The launcher reports tools and channel inactive and says to type `/mcp`, select agent-bus and choose Reconnect; Claude owns its MCP servers |
-| Claude never starts the face, or lets it go and does not start it again | After 20 s with no running face, the launcher prints `NO BUS` with the `/mcp` and resume steps and marks the tab 🔇; both clear when a face runs |
+| Claude never starts the face, or lets it go and does not start it again | After 20 s with no running face, the launcher prints `NO BUS` with the `/mcp` and resume steps, and names the face's program when `PATH` has none that can run, and marks the tab 🔇; both clear when a face runs |
 | Face still down after 20 s; push inactive | The launcher prints the resume command for the same session |
 | Codex App Server or OpenCode server dies | The session ends; the launcher prints `ab-codex resume <id>` or `ab-opencode --session <id>`, which reopens the same session under the same name |
 

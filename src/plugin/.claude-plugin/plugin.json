@@ -5,8 +5,8 @@
   "license": "LicenseRef-PolyForm-Strict-1.0.0",
   "mcpServers": {
     "agent-bus": {
-      "command": "bun",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/channel.ts"],
+      "command": "sh",
+      "args": ["-c", "if [ \"$AGENT_BUS_FACE\" = light ]; then exec agent-bus connector; fi; exec bun \"$0\"", "${CLAUDE_PLUGIN_ROOT}/channel.ts"],
       "env": {"AGENT_BUS_PUSH": "claude", "AGENT_BUS_RUNTIME": "claude"}
     }
   },

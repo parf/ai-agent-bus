@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,7 +101,6 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 		"internal/version/VERSION":                "1.0.0\n",
 		"internal/capabilities/capabilities.json": "{}\n",
 		"mcp/tags.ts":                             "export {};\n",
-		"plugin/.claude-plugin/plugin.json":       `{"mcpServers":{"agent-bus":{"command": "bun", "args": ["${CLAUDE_PLUGIN_ROOT}/channel.ts"]}}}`,
 		"plugin/channel.ts":                       "export {};\n",
 		"plugin/commands/ls.md":                   "test ls\n",
 		"plugin/commands/send.md":                 "test send\n",
@@ -118,6 +118,11 @@ func TestReleaseBuildWritesTraversableTreeRegardlessOfUmask(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBuildFixture(t, filepath.Join(src, "launchers/agent-bus-mcp"), channel, 0600)
+	manifest, err := os.ReadFile("../../plugin/.claude-plugin/plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBuildFixture(t, filepath.Join(src, "plugin/.claude-plugin/plugin.json"), manifest, 0600)
 	skills, err := filepath.Glob("../../plugin/skills/*/SKILL.md")
 	if err != nil || len(skills) != 5 {
 		t.Fatalf("expected five plugin skill sources, got %v: %v", skills, err)
@@ -150,7 +155,7 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 			t.Fatal(err)
 		}
 	}
-	output := filepath.Join(parent, "new", "release")
+	output := filepath.Join(parent, "new", "a release") // its plugin starts from a path with a space
 	buildUnderPrivateMask(t, src, "./cmd/agent-busd", output)
 	checkBuildMode(t, parent, "new", 0755)
 	checkBuildMode(t, parent, ".", os.ModeSetgid|0o775)
@@ -168,6 +173,35 @@ printf '1.0.0\n' > "$1/agents/VERSION"
 		got, err := cmd.CombinedOutput()
 		if err != nil || string(got) != "[\"mcp\",\"channel\"]\n" {
 			t.Fatalf("channel could not start its sibling without Bun or /usr/local/bin: %v, %s", err, got)
+		}
+	})
+	t.Run("the packaged plugin starts today's face, or the light client when marked", func(t *testing.T) {
+		raw, err := os.ReadFile(filepath.Join(output, "plugin/.claude-plugin/plugin.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plugin struct {
+			MCPServers map[string]struct {
+				Command string
+				Args    []string
+				Env     map[string]string
+			}
+		}
+		if err := json.Unmarshal(raw, &plugin); err != nil {
+			t.Fatal(err)
+		}
+		server := plugin.MCPServers["agent-bus"]
+		if server.Env["AGENT_BUS_PUSH"] != "claude" || server.Env["AGENT_BUS_RUNTIME"] != "claude" {
+			t.Errorf("its environment: %v", server.Env)
+		}
+		light := t.TempDir()
+		writeBuildFixture(t, filepath.Join(light, "agent-bus"), []byte("#!/bin/sh\necho light \"$@\"\n"), 0700)
+		for marked, want := range map[string]string{"AGENT_BUS_FACE=light": "light connector\n", "AGENT_BUS_FACE=": "[\"mcp\",\"channel\"]\n", "NOTHING=": "[\"mcp\",\"channel\"]\n"} {
+			cmd := exec.Command("/bin/"+server.Command, server.Args...)
+			cmd.Env = []string{"PATH=" + output + ":" + light, marked}
+			if got, err := cmd.CombinedOutput(); err != nil || string(got) != want {
+				t.Errorf("%s: %q, %v; want %q", marked, got, err, want)
+			}
 		}
 	})
 	for _, name := range []string{"agents/VERSION", "internal/version/VERSION", "internal/capabilities/capabilities.json", ".claude-plugin/marketplace.json",

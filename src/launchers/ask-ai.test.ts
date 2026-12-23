@@ -231,7 +231,7 @@ function reap(pids: string) {
   }
 }
 
-async function launch(dir: string, bus: string, bridge: string | undefined, extra: string[] = []) {
+async function launch(dir: string, bus: string, bridge: string | undefined, extra: string[] = [], more: Record<string, string> = {}) {
   const record = join(dir, "claude.json"), claude = join(dir, "claude"), work = join(dir, "work");
   mkdirSync(work, { recursive: true });
   writeFileSync(claude, standIn(record), { mode: 0o700 });
@@ -239,6 +239,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
   if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
+  Object.assign(env, more);
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session, ...extra], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
@@ -248,7 +249,8 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
     console.log(await within(new Response(proc.stderr).text(), 1000));
   }
   expect(code).toBe(0);
-  return (await Bun.file(record).json()) as { args: string[]; env: Record<string, string> };
+  const said = await new Response(proc.stderr).text();
+  return { ...await Bun.file(record).json(), said } as { args: string[]; env: Record<string, string>; said: string };
 }
 
 test("ab-claude's Ask AI start reaches the runner's bridge through the real launcher, with only the session's own bus environment", async () => {
@@ -312,6 +314,51 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+// The light client is one start's own choice (docs/06-launchers.md#light-client).
+test("AGENT_BUS_LIGHT gives the light client to this ab-claude start only, and never to Ask AI", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "light-"));
+  const bus = scratchBus();
+  const bridge = join(dir, "bridge.sock");
+  const listener = createServer(s => s.resume()).listen(bridge);
+  const path = (name: string, version: string) => {
+    const bin = join(dir, name);
+    mkdirSync(bin);
+    writeFileSync(join(bin, "agent-bus"), `#!/bin/sh\necho ${version}\necho build_info: test\n`, { mode: 0o700 });
+    return `${bin}:${process.env.PATH}`;
+  };
+  try {
+    await once(listener, "listening");
+    const good = path("good", readFileSync(join(import.meta.dir, "../internal/version/VERSION"), "utf8").trim()), other = path("other", "0.0.1");
+    // Every refused wish is told, and nothing else is.
+    const marker = async (name: string, more: Record<string, string>, told = "", over?: string) => {
+      const { env, said } = await launch(join(dir, name), bus.addr, over, [], more);
+      expect(env.AGENT_BUS_LIGHT).toBeUndefined();
+      expect(said).toContain(told);
+      expect(said.includes("light client") || said.includes("AGENT_BUS_LIGHT")).toBe(told !== "");
+      return env.AGENT_BUS_FACE;
+    };
+    expect(await marker("on", { AGENT_BUS_LIGHT: "1", PATH: good })).toBe("light");
+    expect(await marker("off", { PATH: good })).toBeUndefined();
+    // What a session already on the light client hands to a start made inside it.
+    expect(await marker("inside", { AGENT_BUS_FACE: "light", PATH: good })).toBeUndefined();
+    expect(await marker("unknown", { AGENT_BUS_LIGHT: "yes", PATH: good }, "AGENT_BUS_LIGHT takes only 1")).toBeUndefined();
+    expect(await marker("older", { AGENT_BUS_LIGHT: "1", PATH: other }, "found 0.0.1")).toBeUndefined();
+    // Claude has the plugin from another, older installation.
+    const plugins = join(dir, "plugin/.claude/plugins"), older = join(dir, "older installation");
+    mkdirSync(plugins, { recursive: true });
+    mkdirSync(join(older, "plugin/.claude-plugin"), { recursive: true });
+    writeFileSync(join(older, "plugin/.claude-plugin/plugin.json"), '{"mcpServers":{"agent-bus":{"command":"bun"}}}');
+    writeFileSync(join(plugins, "known_marketplaces.json"), JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: older } } }));
+    writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
+    expect(await marker("plugin", { AGENT_BUS_LIGHT: "1", PATH: good }, `(${older}/plugin/.claude-plugin/plugin.json) does not know the light client`)).toBeUndefined();
+    expect(await marker("ask", { AGENT_BUS_LIGHT: "1", AGENT_BUS_FACE: "light", PATH: good }, "", bridge)).toBeUndefined();
+  } finally {
+    for (const run of ["on", "off", "inside", "unknown", "older", "plugin", "ask"]) reap(join(dir, run, "claude.json.pids"));
+    listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
+  }
+}, 90_000);
 
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";

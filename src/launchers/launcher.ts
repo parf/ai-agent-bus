@@ -28,6 +28,7 @@ import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS
 import { pushBinders, quitInOrder, unsentNotices } from "./push-binding.ts";
 import type { Held } from "../mcp/push.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
+import { lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
 import { localAddress, runtimeBinary } from "./local.ts";
@@ -780,6 +781,7 @@ ${COPYRIGHT}`);
     // The face asks for an account only from a launcher that says it can move the session there.
     else faceEnv.AGENT_BUS_RESET_ACCOUNT = "1";
     ensureClaudePlugin(binary, cleanEnv);
+    if (!askAI && process.env.AGENT_BUS_LIGHT && lightClient(process.env.AGENT_BUS_LIGHT, cleanEnv, readPluginState(join(claudeHome(), "plugins")).knownPath, warn)) faceEnv.AGENT_BUS_FACE = "light";
     const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
     // The same rules as a settings file, with the person's auto mode; a start that cannot write it keeps the flags.
     let askSettings: string[] = [];
@@ -1118,7 +1120,7 @@ ${COPYRIGHT}`);
     const absent = runtime === "claude" && !askAI ? absence(faceAbsent, marks.live, Date.now()) : "none";
     if (absent === "alarm") {
       terminal?.setDeaf(true);
-      if (!faceLost) warn(`NO BUS: the agent-bus MCP server of this session is not running, so ${name} receives no bus messages and has no bus tools; type /mcp and connect agent-bus, or ${resumeHint()}`);
+      if (!faceLost) warn(`NO BUS: the agent-bus MCP server of this session is not running${missingFace(compiled, faceEnv.AGENT_BUS_FACE, cleanEnv.PATH)}, so ${name} receives no bus messages and has no bus tools; type /mcp and connect agent-bus, or ${resumeHint()}`);
     } else if (absent === "clear") {
       terminal?.setDeaf(false);
       if (!faceLost) note(`the agent-bus MCP server is running; bus delivery is open for ${name}`);

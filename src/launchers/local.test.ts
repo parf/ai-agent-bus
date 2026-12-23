@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Bus, BusError, clientSocket, DARWIN_SYSTEM_RUNTIME_DIR, defaultSocket, runningFromUserInstall, runtimeTags, socketDirs, SYSTEM_RUNTIME_DIR, triedSockets } from "../mcp/bus.ts";
 import { channelRegistered, gitRoot, localAddress, runtimeBinary } from "./local.ts";
+import { missingFace } from "./light.ts";
 
 test("OpenCode uses the user wrapper ahead of PATH, with explicit executable overrides authoritative", () => {
   const root = resolve(import.meta.dir, "../../tmp/runtime-discovery");
@@ -539,6 +540,56 @@ test("Claude channel plugin loads the launcher-selected face and inherits its se
     expect(await Bun.file(marker).json()).toEqual({name:"#fixture@host",addr:"/private/socket",runtime:"claude"});
     expect(manifest.name).toBe("agent-bus");
     expect(manifest.channels).toEqual([{server:"agent-bus"}]);
+  } finally {rmSync(scratch,{recursive:true,force:true});}
+});
+
+test("NO BUS names the program that the plugin's start line could not run", async () => {
+  const dir = resolve(import.meta.dir, "../../tmp/plugin-entry");
+  mkdirSync(dir, {recursive: true});
+  const scratch = mkdtempSync(join(dir, "missing-"));
+  try {
+    const has = (name: string, mode: number) => { mkdirSync(join(scratch, name)); writeFileSync(join(scratch, name, name), "#!/bin/sh\n", {mode}); return join(scratch, name); };
+    for (const [compiled, face, program] of [[false, undefined, "bun"], [true, undefined, "agent-bus-mcp"], [false, "light", "agent-bus"], [true, "light", "agent-bus"]] as const) {
+      const others = ["bun", "agent-bus-mcp", "agent-bus"].filter(name => name !== program);
+      const told = ` (there is no ${program} on PATH that can run)`;
+      const path = (which: string[]) => which.map(name => join(scratch, name)).join(":");
+      for (const name of [...others, program]) rmSync(join(scratch, name), {recursive: true, force: true});
+      others.forEach(name => has(name, 0o700));
+      expect(missingFace(compiled, face, path(others))).toBe(told);
+      has(program, 0o600);
+      expect(missingFace(compiled, face, path([...others, program]))).toBe(told);
+      chmodSync(join(scratch, program, program), 0o700);
+      expect(missingFace(compiled, face, path([...others, program]))).toBe("");
+    }
+    expect(missingFace(false, undefined, undefined)).toContain("bun");
+  } finally {rmSync(scratch,{recursive:true,force:true});}
+});
+
+test("the plugin's start line becomes today's client itself, or the light one when the launcher marked it", async () => {
+  const dir = resolve(import.meta.dir, "../../tmp/plugin-entry");
+  mkdirSync(dir, {recursive: true});
+  const scratch = mkdtempSync(join(dir, "line-"));
+  try {
+    // Each stand-in tells which program it is, as which process, and with how many arguments.
+    for (const name of ["bun", "agent-bus", "agent-bus-mcp"]) writeFileSync(join(scratch, name), '#!/bin/sh\necho "${0##*/} $$ $#: $*"\n', {mode: 0o700});
+    const server = (await Bun.file(resolve(import.meta.dir, "../plugin/.claude-plugin/plugin.json")).json()).mcpServers["agent-bus"];
+    const args = server.args.map((arg: string) => arg.replaceAll("${CLAUDE_PLUGIN_ROOT}", "/a plugin"));
+    const shells = [[server.command], ["bash", "--posix"], ["dash"], ["busybox", "sh"]].filter(s => Bun.which(s[0]!));
+    const usual = "bun PID 1: /a plugin/channel.ts\n";
+    for (const shell of shells) for (const [face, want] of [[undefined, usual], ["", usual], ["light", "agent-bus PID 1: connector\n"], ["LIGHT", usual], ["light ", usual], ["x = x -o light", usual], ["$(echo light)", usual]] as const) {
+      const proc = Bun.spawn([Bun.which(shell[0]!)!, ...shell.slice(1), ...args], {env: {PATH: `${scratch}:/usr/bin:/bin`, ...(face === undefined ? {} : {AGENT_BUS_FACE: face})}, stdout: "pipe", stderr: "pipe"});
+      const said = await new Response(proc.stdout).text();
+      // Its own process id: no shell is left between Claude and the client.
+      expect([shell[0], face, said.replace(` ${proc.pid} `, " PID ")]).toEqual([shell[0], face, want]);
+      expect(await new Response(proc.stderr).text()).toBe("");
+    }
+    // agent-bus went away after the launcher's check: the start fails and says why, and the launcher then reports NO BUS.
+    rmSync(join(scratch, "agent-bus"));
+    for (const shell of shells) {
+      const proc = Bun.spawn([Bun.which(shell[0]!)!, ...shell.slice(1), ...args], {env: {PATH: scratch, AGENT_BUS_FACE: "light"}, stdout: "pipe", stderr: "pipe"});
+      expect([await new Response(proc.stdout).text(), await proc.exited]).toEqual(["", 127]);
+      expect(await new Response(proc.stderr).text()).toContain("agent-bus: not found");
+    }
   } finally {rmSync(scratch,{recursive:true,force:true});}
 });
 
