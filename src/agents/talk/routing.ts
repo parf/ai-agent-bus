@@ -1,0 +1,60 @@
+// Which session hears a message (docs/agents/talk.md#reply-routing). The order is the shared router's:
+// a Reply to a session's post, a leading tag, subscriptions, the conversation's route, the default one.
+//
+// A Talk account sees everything said in its conversations, so the router gets only what is meant for
+// the agent: a one-to-one message, a mention of the account, or a Reply to a post it knows. The rest
+// is for subscriptions alone and is never answered.
+import { own } from "../shared/own.ts";
+import { Router, type Config, type Incoming, type RefusedReply, type RouterDeps } from "../shared/router.ts";
+import { indented, plainName, type TalkMessage } from "./message.ts";
+import type { Room } from "./receive.ts";
+
+/** What a session hears of a refused reply to its post; the reply's own text is never in it. */
+export function refusedNotice(r: RefusedReply<string>): string {
+  const left = r.left_out > 0 ? ` Left out since the last notice: ${r.left_out}.` : "";
+  return `Refused a reply to your post, nothing was routed: conversation ${r.chat}, message ${r.message.message_id}, sender ${r.message.from_id ?? "unknown"}, name "${plainName(r.message.name)}" (chosen by the sender), reason: ${r.reason}.${left}`;
+}
+
+type Deps = Omit<RouterDeps<string>, "fallback" | "platform" | "refusedNotice" | "refusedAnswer"> & {
+  /** Give the message to the matching subscriptions; true when there was one. */
+  forward: (m: TalkMessage, room: Room) => Promise<boolean>;
+};
+
+export class TalkRouter extends Router<string> {
+  // The router's fallback gets back the very object `event` gave it.
+  private readonly origin: WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>;
+  constructor(private readonly talk: Deps) {
+    const origin = new WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>();
+    super({
+      ...talk, platform: { label: "Talk", name: "Talk", topic: "talk-router" }, refusedNotice,
+      fallback: async message => { const o = origin.get(message); return o ? talk.forward(o.m, o.room) : false; },
+    });
+    this.origin = origin;
+  }
+
+  /** One ordinary message of another person. A failure is thrown, and the receiver tries again. */
+  async event(m: TalkMessage, room: Room, snapshot?: Config): Promise<void> {
+    const config = snapshot ?? await this.talk.config();
+    const chat = own(config.chats, room.token);
+    if (chat?.handler === "drop") return;
+    const replied = m.reply_to !== undefined && this.mapped(room.token, m.reply_to);
+    const addressed = room.type === 1 || m.mentioned || replied;
+    const listed = own(config.users, m.person) !== undefined;
+    const open = chat?.anyone === true;
+    if (!addressed || !listed) {
+      // Somebody not listed cannot pick a session, but subscriptions carry everybody's messages.
+      const taken = !(addressed && open && replied) && await this.talk.forward(m, room);
+      if (taken || !addressed) return;
+      // A bot never picks a session. Guests and people of other servers do only where anyone may; elsewhere
+      // they get no answer, since a guest has a new id on every visit and the hourly notice would not hold.
+      if (m.kind === "bots" || (!open && m.kind !== "users")) return;
+    }
+    const message: Incoming<string> = {
+      message_id: m.id, from_id: m.person, name: m.name, date: m.date,
+      // A stranger's further lines are indented, so none can look like a "[person (Talk)]" line.
+      text: listed ? m.plain : indented(m.plain), ...(m.reply_to ? { reply_to: m.reply_to } : {}),
+    };
+    this.origin.set(message, { m, room });
+    await this.incoming(message, room.token, room.title, config);
+  }
+}

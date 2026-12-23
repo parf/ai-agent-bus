@@ -1,0 +1,382 @@
+import { afterEach, expect, test } from "bun:test";
+import { BusError, UncertainOutcome } from "../../clients/typescript/src/index.js";
+import { SendUncertain } from "../shared/router.ts";
+import { FakeTalk, ocs } from "./fake-talk.ts";
+import type { TalkMessage } from "./message.ts";
+import { Receiver, windowS, type Room, type Timing } from "./receive.ts";
+import { LoginRefused, mePath, Talk, whyNot, type Login } from "./talkapi.ts";
+process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
+
+const fast: Timing = { tickMs: 60, fullMs: 100_000, pollS: 2, retryMs: 40, quietMs: 150, limitedMs: 400 };
+const until = async (what: string, good: () => boolean, ms = 4000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (good()) return;
+  throw Error(`not in time: ${what}`);
+};
+
+/** One agent's receiving side over the fake server; `kept` is what a restart finds. */
+class Run {
+  heard: { m: TalkMessage; room: Room }[] = [];
+  lines: string[] = [];
+  need = new Set<string>();
+  polls = 10;
+  hook?: (m: TalkMessage) => Promise<void>;
+  saveFails = 0;
+  readonly stop = new AbortController();
+  readonly receiver: Receiver;
+  private done?: Promise<void>;
+  constructor(readonly fake: FakeTalk, readonly login: Login, public kept?: string, timing: Partial<Timing> = {}) {
+    const talk = new Talk(200);
+    this.receiver = new Receiver({
+      me: async () => {
+        const a = await talk.call(this.login, { method: "GET", path: mePath }, undefined, this.stop.signal);
+        if (a.status !== 200) throw Error(whyNot(a, "that server"));
+        return { server: this.login.server, user: a.data.id };
+      },
+      call: r => talk.call(this.login, r, undefined, this.stop.signal),
+      handle: async (m, room) => { await this.hook?.(m); this.heard.push({ m, room }); },
+      needed: async () => this.need, maxPolls: () => this.polls,
+      load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.kept = v; },
+      log: line => this.lines.push(line), signal: this.stop.signal,
+    }, { ...fast, ...timing });
+  }
+  async start(): Promise<this> { await this.receiver.load(); this.done = this.receiver.run(); await until("the first list", () => this.receiver.status() === "ok"); return this; }
+  async end(): Promise<string> { this.stop.abort(); await this.done; return this.kept!; }
+  texts(): string[] { return this.heard.map(h => h.m.text); }
+  /** Waits until the list was read again, whole or not, twice: what it shows has been acted on. */
+  async looks(n = 2): Promise<void> { const lists = () => this.fake.asked(/\/room$/).length, was = lists(); await until("more lists", () => lists() >= was + n); }
+}
+
+let fake: FakeTalk, me: Login;
+const runs: Run[] = [];
+const agent = (kept?: string, timing: Partial<Timing> = {}) => { const r = new Run(fake, me, kept, timing); runs.push(r); return r; };
+const begin = () => { fake = new FakeTalk(); me = fake.account("agentbus", "AgentBus"); fake.account("ann", "Ann Lee"); };
+afterEach(async () => { for (const r of runs.splice(0)) await r.end(); fake?.stop(); });
+const spots = (r: Run) => JSON.parse(r.kept!).rooms;
+
+test("the first start begins from now, and then every ordinary message of others comes once and in order", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]); fake.room("empty123", ["agentbus", "ann"]);
+  for (let i = 0; i < 3; i++) fake.say("team1234", "ann", `old ${i}`);
+  const r = await agent().start();
+  fake.say("team1234", "ann", "one"); fake.say("empty123", "ann", "first there");
+  await until("both", () => r.heard.length === 2);
+  fake.say("team1234", "ann", "joined", { system: "user_added" }); fake.say("team1234", "agentbus", "my own");
+  for (const text of ["two", "three"]) fake.say("team1234", "ann", text);
+  await until("the rest", () => r.heard.length >= 4);
+  await r.looks();
+  expect(r.texts().filter(t => t !== "first there")).toEqual(["one", "two", "three"]);
+  expect(r.texts().length).toBe(4);
+  expect(r.heard[0]!.room).toMatchObject({ type: 2 });
+});
+
+test("an active conversation is long-polled from the id the server gave last, not from its last message", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const r = agent(); r.need.add("team1234");
+  await r.start();
+  await until("the poll", () => fake.held === 1);
+  // System messages leave the list as it is; going on from its last message would give them again and again.
+  const system = fake.say("team1234", "ann", "reacted", { system: "reaction" });
+  await until("the next poll", () => fake.asked(/chat/).some(a => a.params.lastKnownMessageId === String(system.id)));
+  await r.looks(3);
+  const asked = fake.asked(/chat/).map(a => a.params.lastKnownMessageId);
+  expect(asked.filter(id => id === String(system.id)).length).toBeLessThanOrEqual(2);
+  const at = Date.now();
+  fake.say("team1234", "ann", "quick");
+  await until("the message", () => r.texts().includes("quick"));
+  expect(Date.now() - at).toBeLessThan(50); // from the poll: the list is looked at every 60 ms
+  for (const a of fake.asked(/chat/)) expect(a.params).toMatchObject({ setReadMarker: "0", noStatusUpdate: "1" });
+});
+
+test("a long run of messages is read page by page, none lost and none twice", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const kept = await (await agent().start()).end();
+  const all = Array.from({ length: 230 }, (_, i) => `n${i}`);
+  for (const text of all) fake.say("team1234", "ann", text);
+  const r = await agent(kept).start();
+  await until("all of them", () => r.heard.length >= 230);
+  await r.looks();
+  expect(r.texts()).toEqual(all);
+});
+
+test("a new conversation is heard from its first message, but its old history is not replayed", async () => {
+  begin();
+  fake.room("old01234", ["ann"]);
+  for (let i = 0; i < 5; i++) fake.say("old01234", "ann", `history ${i}`, { at: fake.now() - 500 });
+  const r = await agent().start();
+  fake.room("dm012345", ["agentbus", "ann"], 1);
+  fake.say("dm012345", "ann", "hello, are you there?");
+  await until("the first message", () => r.texts().includes("hello, are you there?"));
+  expect(r.heard[0]!.room).toMatchObject({ type: 1, title: "Ann Lee" });
+  // The account is added to a conversation that others have used for long.
+  const old = fake.rooms.get("old01234")!;
+  old.members.push("agentbus"); fake.say("old01234", "ann", "added", { system: "user_added" }); old.activity = fake.now();
+  fake.say("old01234", "ann", "welcome");
+  await until("the welcome", () => r.texts().includes("welcome"));
+  await r.looks();
+  expect(r.texts()).toEqual(["hello, are you there?", "welcome"]);
+});
+
+test("after a stop the agent goes on where it was, also in a conversation begun meanwhile", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const first = await agent().start();
+  fake.say("team1234", "ann", "heard");
+  await until("it", () => first.heard.length === 1);
+  const kept = await first.end();
+  fake.ahead = 100;
+  fake.say("team1234", "ann", "while it was away");
+  fake.room("dm012345", ["agentbus", "ann"], 1); fake.say("dm012345", "ann", "new and away");
+  const second = await agent(kept).start();
+  await until("both", () => second.heard.length === 2);
+  await second.looks();
+  expect(second.texts().sort()).toEqual(["new and away", "while it was away"]);
+});
+
+test("what is older than a day after a stop is skipped, and the log counts it", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const kept = await (await agent().start()).end();
+  for (let i = 0; i < 120; i++) fake.say("team1234", "ann", `stale ${i}`);
+  fake.ahead = windowS + 50;
+  fake.say("team1234", "ann", "fresh", { at: fake.now() - windowS + 20 });
+  const r = await agent(kept).start();
+  await until("the fresh one", () => r.heard.length === 1);
+  await until("the count", () => r.lines.length > 0);
+  expect(r.texts()).toEqual(["fresh"]);
+  expect(r.lines).toEqual(["#team1234: skipped 120 messages older than 24 hours"]);
+});
+
+test("nothing is read before the server has said who the account is", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.rules = [{ path: /cloud\/user/, times: 6, answer: () => ocs(500, null) }];
+  const r = agent();
+  const running = r.start().catch(() => {});
+  await until("the trouble", () => r.receiver.trouble() !== "");
+  expect(r.receiver.status()).toBe("nothing arrives now: the server failed (500)");
+  await running;
+  expect(r.receiver.status()).toBe("ok");
+  // Three looks of two tries each, and then the answer: only after it anything else is asked.
+  expect(fake.requests.findIndex(q => !/cloud\/user/.test(q.path))).toBe(7);
+  expect(r.lines).toEqual(["warning: nothing arrives now: the server failed (500); asking again", "receiving goes on"]);
+});
+
+test("never more polls than allowed; the conversations past the cap still arrive, through the list", async () => {
+  begin();
+  const tokens = Array.from({ length: 5 }, (_, i) => `room${i}000`);
+  for (const [i, t] of tokens.entries()) { fake.room(t, ["agentbus", "ann"]); fake.say(t, "ann", "old", { at: fake.now() - 100 + i }); fake.rooms.get(t)!.activity = fake.now() - 100 + i; }
+  const r = agent(); r.polls = 2; for (const t of tokens) r.need.add(t);
+  await r.start();
+  await until("the polls", () => fake.held === 2);
+  // The most recently active ones are held.
+  expect(new Set(fake.asked(/chat/).filter(a => a.params.timeout !== "0").map(a => a.path.split("/").at(-1)))).toEqual(new Set(["room4000", "room3000"]));
+  for (const t of tokens) fake.say(t, "ann", `to ${t}`);
+  await until("all five", () => r.heard.length === 5);
+  await r.looks(4);
+  expect(r.texts().sort()).toEqual(tokens.map(t => `to ${t}`));
+  expect(fake.mostHeld).toBe(2);
+  expect(r.lines.filter(l => l.includes("max_polls 2"))).toEqual(["warning: 5 active conversations and max_polls 2: messages in #room2000, #room1000, #room0000 arrive up to 0 s later"]);
+});
+
+test("a post makes its conversation active for a week, across a restart", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]); fake.room("idle1234", ["agentbus", "ann"]);
+  const r = await agent().start();
+  expect(fake.held).toBe(0);
+  r.receiver.posted("team1234");
+  await until("the poll", () => fake.held === 1);
+  const kept = await r.end();
+  await until("the poll's end", () => fake.held === 0);
+  await agent(kept).start();
+  await until("the poll again", () => fake.held === 1);
+  await runs.at(-1)!.end();
+  const old = JSON.parse(kept); old.rooms.team1234.used -= 8 * 24 * 3600 * 1000;
+  await until("the poll's end", () => fake.held === 0);
+  const later = await agent(JSON.stringify(old)).start();
+  await later.looks();
+  expect(fake.held).toBe(0);
+});
+
+test("a post to a conversation the list has not shown yet counts as well", async () => {
+  begin();
+  const r = await agent().start();
+  fake.room("dm012345", ["agentbus", "ann"], 1);
+  r.receiver.posted("dm012345");
+  await until("the poll", () => fake.held === 1);
+  expect(spots(r).dm012345.used).toBeGreaterThan(0);
+});
+
+test("a server that fails is asked by one request at a time, and said once", async () => {
+  begin();
+  for (const t of ["room1000", "room2000", "room3000"]) fake.room(t, ["agentbus", "ann"]);
+  const r = agent(); for (const t of fake.rooms.keys()) r.need.add(t);
+  await r.start();
+  await until("the polls", () => fake.held === 3);
+  const down = { path: /./, answer: () => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }) };
+  fake.rules = [down];
+  for (const t of fake.rooms.keys()) fake.say(t, "ann", "before the fall");
+  await until("the trouble", () => r.receiver.trouble() !== "");
+  fake.requests.length = 0;
+  await Bun.sleep(500);
+  expect(fake.requests.length).toBeLessThan(8); // 40, 80, 150, 150 … ms apart
+  expect(fake.asked(/chat/)).toEqual([]);
+  for (const t of fake.rooms.keys()) fake.say(t, "ann", `during, ${t}`);
+  fake.rules = [];
+  await until("all of it", () => r.heard.length === 6);
+  expect(r.lines).toEqual(["warning: nothing arrives now: the server is in maintenance mode (503); asking again", "receiving goes on"]);
+});
+
+test("a refused login is tried rarely, and a changed one at the next look", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const good = me; me = { ...me, password: "revoked" };
+  const r = agent();
+  await r.receiver.load();
+  const running = r.start().catch(() => {});
+  await until("the refusal", () => r.lines.length > 0);
+  await Bun.sleep(150);
+  expect(fake.requests.length).toBe(1);
+  expect(r.lines[0]).toBe(`warning: nothing arrives now: ${new LoginRefused().message}; asking again`);
+  (r as { login: Login }).login = good;
+  await running;
+  expect(r.receiver.status()).toBe("ok");
+  expect(r.lines.length).toBe(2);
+});
+
+test("a 429 rests for as long as the server says", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const r = await agent().start();
+  fake.rules = [{ path: /\/room$/, times: 1, answer: () => ocs(429, null, { "Retry-After": "31" }) }];
+  await until("the trouble", () => r.receiver.trouble().includes("429"));
+  fake.requests.length = 0;
+  await Bun.sleep(300);
+  expect(fake.requests).toEqual([]);
+});
+
+test("one conversation that refuses rests alone and is said once", async () => {
+  begin();
+  for (const t of ["lobby123", "team1234"]) fake.room(t, ["agentbus", "ann"]);
+  fake.say("lobby123", "ann", "old", { at: fake.now() - 100 });
+  const r = agent(); for (const t of fake.rooms.keys()) r.need.add(t);
+  fake.rooms.get("lobby123")!.lobby = true;
+  await r.start();
+  await until("the refusal", () => r.lines.length > 0);
+  fake.say("team1234", "ann", "unaffected");
+  await until("it", () => r.texts().includes("unaffected"));
+  const tried = () => fake.asked(/chat\/lobby123/).length, was = tried();
+  await Bun.sleep(400);
+  expect(tried() - was).toBeLessThan(5);
+  fake.say("lobby123", "ann", "behind the door");
+  fake.rooms.get("lobby123")!.lobby = false;
+  await until("the lobby's message", () => r.texts().includes("behind the door"));
+  expect(r.texts()).not.toContain("old");
+  expect(r.lines).toEqual(["warning: #lobby123 is not read now: the lobby of that conversation is closed to the account (412); trying again", "#lobby123 is read again"]);
+});
+
+test("a conversation the account left is forgotten, and a return does not replay it", async () => {
+  begin();
+  const room = fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const r = await agent(undefined, { fullMs: 100 }).start();
+  room.members.shift();
+  await until("the forgetting", () => spots(r).team1234 === undefined);
+  fake.say("team1234", "ann", "without the agent", { at: fake.now() - 100 });
+  await r.looks();
+  room.members.push("agentbus"); room.activity = fake.now();
+  fake.say("team1234", "ann", "back");
+  await until("the return", () => r.texts().includes("back"));
+  expect(r.texts()).toEqual(["back"]);
+});
+
+test("the changelog and the note to self are never read", async () => {
+  begin();
+  fake.room("changes1", ["agentbus"], 4); fake.room("notes123", ["agentbus"], 6);
+  const r = await agent().start();
+  fake.say("changes1", "changelog", "New in Talk", { kind: "bots" }); fake.say("notes123", "ann", "hm");
+  await r.looks(3);
+  expect(fake.asked(/chat/)).toEqual([]);
+  expect(r.heard).toEqual([]);
+});
+
+test("a failed handling is tried three times in place; a refusal and an uncertain send once", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const r = agent(); r.need.add("team1234");
+  await r.start();
+  const tries: string[] = [];
+  const failing: Record<string, () => Error> = {
+    flaky: () => Error("the bus is away"), refused: () => new BusError(403, "no"), busy: () => new BusError(429, "later"),
+    uncertain: () => new SendUncertain(new UncertainOutcome("lost")),
+  };
+  r.hook = async m => { tries.push(m.text); const f = failing[m.text]; if (f && !(m.text === "flaky" && tries.filter(t => t === "flaky").length === 2)) throw f(); };
+  for (const text of ["flaky", "refused", "busy", "uncertain", "after"]) fake.say("team1234", "ann", text);
+  await until("the last", () => r.texts().includes("after"));
+  expect(tries).toEqual(["flaky", "flaky", "refused", "busy", "busy", "busy", "uncertain", "after"]);
+  expect(r.texts()).toEqual(["flaky", "after"]);
+  expect(r.lines.map(l => l.replace(/^message \d+ /, ""))).toEqual(["in #team1234: delivery refused; moving on", "in #team1234: handling failed after 3 attempts; moving on", "in #team1234: delivery uncertain; not sent again; moving on"]);
+});
+
+test("a stop inside a batch keeps what was handled and hands out the rest after the restart", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const kept = await (await agent().start()).end();
+  for (const text of ["one", "two", "three"]) fake.say("team1234", "ann", text);
+  const r = agent(kept);
+  r.hook = async m => { if (m.text === "two") { r.stop.abort(); throw Error("stopping"); } };
+  await r.start().catch(() => {});
+  const again = await agent(await r.end()).start();
+  await until("the rest", () => again.heard.length === 2);
+  await again.looks();
+  expect([...r.texts(), ...again.texts()]).toEqual(["one", "two", "three"]);
+});
+
+test("positions that cannot be saved are saved later; unreadable ones mean starting from now", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const r = await agent().start();
+  r.saveFails = 2;
+  const said = fake.say("team1234", "ann", "one");
+  await until("the save", () => spots(r).team1234.last === String(said.id));
+  expect(r.lines).toEqual(["warning: the positions could not be saved: KV is away; trying again"]);
+  await r.end();
+  for (const broken of ["{", "[]", "5", '{"server":"x"}', '{"server":"x","user":"y","stamp":"z","rooms":{}}']) {
+    const again = await agent(broken).start();
+    await again.looks(1);
+    expect(again.heard).toEqual([]);
+    expect(again.lines).toEqual(["warning: the stored positions are not readable; receiving starts from now"]);
+    await again.end();
+  }
+});
+
+test("positions of another server or account are not used", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const kept = JSON.parse(await (await agent().start()).end());
+  for (const other of [{ ...kept, server: "https://old.example" }, { ...kept, user: "somebody" }]) {
+    for (const spot of Object.values(other.rooms) as any[]) spot.last = "1";
+    const r = await agent(JSON.stringify(other)).start();
+    await r.looks();
+    expect(r.heard).toEqual([]);
+    expect(r.lines).toEqual(["the server or the account changed; receiving starts from now"]);
+    await r.end();
+  }
+});
+
+test("a server that does not hold a poll is not asked without a pause", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.rules = [{ path: /chat/, answer: () => new Response(null, { status: 304 }) }];
+  const r = agent(); r.need.add("team1234");
+  await r.start();
+  await Bun.sleep(500);
+  expect(fake.asked(/chat/).length).toBeLessThan(4);
+});

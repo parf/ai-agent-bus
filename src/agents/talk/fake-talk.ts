@@ -1,0 +1,144 @@
+// A fake Nextcloud with Talk for the tests. Its answers copy those of a real server (Nextcloud 35.0.4,
+// Talk 25.0.10); shape.ts states the points that matter and can be run against either.
+import type { Login } from "./talkapi.ts";
+
+type Row = Record<string, any> & { id: number; timestamp: number; systemMessage: string };
+export type FakeRoom = { token: string; type: number; name: string; members: string[]; messages: Row[]; activity: number; lobby?: boolean; readOnly?: boolean };
+export type Seen = { method: string; path: string; params: Record<string, string>; user?: string };
+/** An answer in place of the server's own, for the requests it matches. */
+export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
+type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string };
+
+export const ocs = (status: number, data: unknown, headers: Record<string, string> = {}): Response =>
+  Response.json({ ocs: { meta: { status: status < 400 ? "ok" : "failure", statuscode: status, message: "" }, data } }, { status, headers });
+
+export class FakeTalk {
+  readonly accounts = new Map<string, { password: string; name: string }>();
+  readonly rooms = new Map<string, FakeRoom>();
+  readonly requests: Seen[] = [];
+  rules: Rule[] = [];
+  /** Added to the server's clock, in seconds. */
+  ahead = 0;
+  /** Long polls held now, and the most at any one time. */
+  held = 0;
+  mostHeld = 0;
+  private ids = 100;
+  private waiting = new Set<() => void>();
+  private readonly server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 120, fetch: r => this.answer(r) });
+  readonly url = `http://127.0.0.1:${this.server.port}`;
+
+  now(): number { return Math.floor(Date.now() / 1000) + this.ahead; }
+  stop(): void { for (const wake of this.waiting) wake(); this.server.stop(true); }
+  account(id: string, name = id, password = `pass-${id}`): Login { this.accounts.set(id, { password, name }); return { server: this.url, user: id, password }; }
+  room(token: string, members: string[], type = 2, name = `Room ${token}`): FakeRoom {
+    const room = { token, type, name, members, messages: [], activity: this.now() };
+    this.rooms.set(token, room);
+    return room;
+  }
+  asked(path: RegExp, method = "GET"): Seen[] { return this.requests.filter(r => r.method === method && path.test(r.path)); }
+
+  /** Write a message as `who` would in the app; `@id` and `@all` become placeholders there. */
+  say(token: string, who: string, text: string, o: Say = {}): Row {
+    const room = this.rooms.get(token)!, parameters: Record<string, unknown> = { ...o.parameters };
+    let message = text;
+    if (!o.parameters && !o.system) {
+      let n = 0;
+      for (const id of this.accounts.keys()) if (message.includes(`@${id}`)) {
+        const key = `mention-user${++n}`;
+        parameters[key] = { type: "user", id, name: this.accounts.get(id)!.name, "mention-id": id };
+        message = message.replaceAll(new RegExp(`@${id}(?![\\w.-])`, "g"), `{${key}}`);
+      }
+      if (/@all\b/.test(message)) {
+        parameters["mention-call1"] = { type: "call", id: token, name: room.name, "mention-id": "all", "call-type": "group" };
+        message = message.replace(/@all\b/g, "{mention-call1}");
+      }
+    }
+    const parent = o.replyTo === undefined ? undefined : room.messages.find(m => m.id === o.replyTo), id = ++this.ids;
+    const row: Row = {
+      id, token, actorType: o.kind ?? "users", actorId: who, actorDisplayName: o.name ?? this.accounts.get(who)?.name ?? "", timestamp: o.at ?? this.now(),
+      message, messageParameters: Object.keys(parameters).length ? parameters : [], systemMessage: o.system ?? "", messageType: o.type ?? (o.system ? "system" : "comment"),
+      isReplyable: !o.system, referenceId: "", reactions: {}, expirationTimestamp: 0, markdown: true, threadId: parent?.threadId ?? id,
+      ...(parent ? { parent: (({ parent: _, ...rest }) => rest)(parent) } : {}),
+    };
+    room.messages.push(row);
+    // The list notices ordinary messages only.
+    if (!o.system) room.activity = Math.max(room.activity, row.timestamp);
+    for (const wake of [...this.waiting]) wake();
+    return row;
+  }
+  /** Delete a message: it stays as a row of another kind, and a system message says so. */
+  remove(token: string, id: number): void {
+    const row = this.rooms.get(token)!.messages.find(m => m.id === id)!;
+    Object.assign(row, { message: "Message deleted by author", messageParameters: [], messageType: "comment_deleted", isReplyable: false });
+    this.say(token, row.actorId, "You deleted a message", { system: "message_deleted" });
+  }
+
+  private view(room: FakeRoom, me: string): Record<string, unknown> {
+    const last = room.messages.findLast(m => m.systemMessage === "");
+    const other = room.type === 1 ? room.members.find(m => m !== me) : undefined;
+    return {
+      id: 1, token: room.token, type: room.type, name: room.name, displayName: other ? this.accounts.get(other)?.name ?? other : room.name, description: "",
+      actorType: "users", actorId: me, attendeeId: 1, participantType: 3, readOnly: room.readOnly ? 1 : 0, lobbyState: room.lobby ? 1 : 0,
+      lastActivity: room.activity, lastMessage: last && !room.lobby ? last : [], unreadMessages: 0, isArchived: false, objectType: "", objectId: "",
+    };
+  }
+
+  private async answer(r: Request): Promise<Response> {
+    const url = new URL(r.url), params = Object.fromEntries(url.searchParams);
+    if (r.method === "POST") for (const [k, v] of new URLSearchParams(await r.text())) params[k] = v;
+    const basic = Buffer.from((r.headers.get("authorization") ?? "").replace(/^Basic /, ""), "base64").toString(), colon = basic.indexOf(":");
+    const user = basic.slice(0, Math.max(0, colon)), password = basic.slice(colon + 1);
+    const seen: Seen = { method: r.method, path: url.pathname, params, user };
+    this.requests.push(seen);
+    const rule = this.rules.find(x => (x.method ?? r.method) === r.method && x.path.test(url.pathname) && (x.times === undefined || x.times-- > 0));
+    if (rule) return rule.answer(seen);
+    if (r.headers.get("ocs-apirequest") !== "true") return ocs(412, { message: "CSRF check failed" });
+    if (!user || this.accounts.get(user)?.password !== password) return ocs(401, []);
+    const path = url.pathname.replace(/^\/ocs\/v2\.php/, "");
+    if (path === "/cloud/user") return ocs(200, { id: user, enabled: true, displayname: this.accounts.get(user)!.name, "display-name": this.accounts.get(user)!.name });
+    if (path === "/cloud/capabilities") return ocs(200, { version: { string: "35.0.4" }, capabilities: { spreed: { features: ["chat-v2"], config: { chat: { "max-length": 32000 } }, version: "25.0.10" } } });
+    if (path === "/apps/spreed/api/v4/room") return this.list(user, Number(params.modifiedSince ?? 0));
+    const [, kind, token, rest] = /^\/apps\/spreed\/api\/(?:v4\/(room)|v1\/chat)\/([a-z0-9]{4,30})(?:\/(\w+))?$/.exec(path) ?? [];
+    const room = token === undefined ? undefined : this.rooms.get(token);
+    if (!room || !room.members.includes(user)) return ocs(404, token === undefined ? [] : null);
+    if (kind) return rest === "participants" ? ocs(200, room.members.map((id, i) => ({ attendeeId: i + 1, actorType: "users", actorId: id, displayName: this.accounts.get(id)?.name ?? id, participantType: i === 0 ? 1 : 3, sessionIds: [], inCall: 0 }))) : ocs(404, []);
+    if (room.lobby) return ocs(412, null);
+    return r.method === "POST" ? this.post(room, user, params) : this.chat(room, params, r.signal);
+  }
+
+  private list(user: string, since: number): Response {
+    const mine = [...this.rooms.values()].filter(x => x.members.includes(user) && x.activity >= since);
+    return ocs(200, mine.map(x => this.view(x, user)), { "X-Nextcloud-Talk-Modified-Before": String(this.now()), "X-Nextcloud-Talk-Hash": "fake" });
+  }
+
+  private post(room: FakeRoom, user: string, p: Record<string, string>): Response {
+    if (room.readOnly) return ocs(403, null);
+    if ((p.message ?? "").trim() === "") return ocs(400, { error: "message" });
+    if ([...p.message!].length > 32000) return ocs(413, { error: "message" });
+    const replyTo = Number(p.replyTo ?? 0) || undefined;
+    if (replyTo !== undefined && !room.messages.find(m => m.id === replyTo)?.isReplyable) return ocs(400, { error: "reply-to" });
+    return ocs(201, this.say(room.token, user, p.message!, { replyTo }));
+  }
+
+  private async chat(room: FakeRoom, p: Record<string, string>, signal: AbortSignal): Promise<Response> {
+    const from = Number(p.lastKnownMessageId ?? 0), limit = Math.min(200, Math.max(1, Number(p.limit ?? 100))), future = p.lookIntoFuture === "1";
+    const pick = () => (future ? room.messages.filter(m => m.id > from) : room.messages.filter(m => from === 0 || m.id < from).reverse()).slice(0, limit);
+    let rows = pick();
+    if (rows.length === 0 && future) {
+      const until = Date.now() + Math.min(30, Number(p.timeout ?? 30)) * 1000;
+      this.held++; this.mostHeld = Math.max(this.mostHeld, this.held);
+      while (rows.length === 0 && Date.now() < until && !signal.aborted) {
+        await new Promise<void>(done => {
+          const wake = () => { clearTimeout(timer); this.waiting.delete(wake); signal.removeEventListener("abort", wake); done(); };
+          const timer = setTimeout(wake, until - Date.now());
+          this.waiting.add(wake);
+          signal.addEventListener("abort", wake);
+        });
+        rows = pick();
+      }
+      this.held--;
+    }
+    if (rows.length === 0) return new Response(null, { status: 304 });
+    return ocs(200, rows, { "X-Chat-Last-Given": String(rows.at(-1)!.id), "X-Chat-Last-Common-Read": "0" });
+  }
+}

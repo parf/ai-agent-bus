@@ -1,0 +1,213 @@
+{
+  "asks": ["help-config", "help-secret", "help-json", "mcp", "status"],
+  "description": "Put your AI in your Nextcloud Talk conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.",
+  "version": "1.0.0",
+  "released": "2026-12-23",
+  "command": "./talk.ts",
+  "form": "args",
+  "serves": "itself",
+  "processes": 1,
+  "tags": [
+    "messaging"
+  ],
+  "needs": {
+    "network": [
+      "*"
+    ]
+  },
+  "license": "LicenseRef-PolyForm-Strict-1.0.0",
+  "author": "Sergey Porfiriev",
+  "homepage": "https://parf.dev/agent-bus/",
+  "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/talk.md",
+  "methods": {
+    "post": {
+      "help": "Send a message; without a channel it goes to the default conversation. The answer is the conversation and the message ID.",
+      "args": [
+        {
+          "name": "channel",
+          "optional": true
+        },
+        {
+          "name": "reply_to",
+          "type": "string",
+          "help": "ID of the message to reply to (JSON only)",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "help": "Message text",
+          "rest": true
+        }
+      ],
+      "returns": "Conversation and message ID"
+    },
+    "read": {
+      "help": "Read the latest messages from the server, oldest first; without a channel it reads the default conversation.",
+      "args": [
+        {
+          "name": "channel",
+          "optional": true
+        },
+        {
+          "name": "limit",
+          "type": "int",
+          "help": "Number of messages, 1..200; default 20",
+          "optional": true
+        }
+      ],
+      "returns": "Message ID, user ID, name and text of each; JSON adds the date and the message it replies to"
+    },
+    "channels": {
+      "help": "Find the conversations the account is in, optionally by part of a name.",
+      "args": [
+        {
+          "name": "filter",
+          "type": "string",
+          "help": "Part of a name, alias or token",
+          "optional": true,
+          "rest": true
+        }
+      ],
+      "returns": "Token, aliases, name and type of each"
+    },
+    "users": {
+      "help": "See who is in a conversation; without a channel, in the default one. The IDs are the ones the Configuration key users takes.",
+      "args": [
+        {
+          "name": "channel",
+          "optional": true
+        },
+        {
+          "name": "filter",
+          "type": "string",
+          "help": "Part of an ID or name",
+          "optional": true,
+          "rest": true
+        }
+      ],
+      "returns": "User ID, name and role of each"
+    },
+    "whoami": {
+      "help": "See which Nextcloud account and server you are talking to, their versions, and what keeps messages from arriving, if anything.",
+      "args": [],
+      "example": "agent-bus call '#talk/office' whoami"
+    },
+    "refused": {
+      "help": "See the last 20 senders turned away by routing and not on the list; direct Owner and Maintainers only.",
+      "args": [],
+      "role": "maintainer"
+    },
+    "sub.add": {
+      "help": "Forward matching messages of a conversation to a destination; the answer is the subscription ID.",
+      "args": [
+        {
+          "name": "channel"
+        },
+        {
+          "name": "target"
+        },
+        {
+          "name": "filter",
+          "type": "string",
+          "help": "Regex /pattern/flags or plain regex; empty matches all. To change a filter, delete the subscription and add it again.",
+          "optional": true,
+          "rest": true
+        }
+      ],
+      "returns": "Subscription ID",
+      "text": "sub add <channel> <target> [filter]"
+    },
+    "sub.list": {
+      "help": "See your subscriptions and their sent and dropped counts; this agent’s direct Owner and Maintainers see all.",
+      "args": [],
+      "text": "sub list",
+      "example": "agent-bus call '#talk/office' 'sub list'"
+    },
+    "sub.delete": {
+      "help": "Delete your subscription, or any subscription as this agent’s direct Owner or Maintainer.",
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "help": "Subscription ID"
+        }
+      ],
+      "destructive": true,
+      "text": "sub delete <id>"
+    },
+    "help": {
+      "help": "Show this agent's description and the help-config and help-secret asks.",
+      "args": []
+    }
+  },
+  "config": {
+    "server": {
+      "type": "string",
+      "help": "Required: the Nextcloud address, https; http only for a server on the same host",
+      "example": "https://cloud.example"
+    },
+    "default": {
+      "type": "string",
+      "help": "Alias or token of the conversation used when a call names none",
+      "example": "#team"
+    },
+    "aliases": {
+      "type": "json",
+      "help": "#alias or @alias → conversation token, the last part of its address in the browser",
+      "example": {
+        "#team": "abcd1234"
+      }
+    },
+    "users": {
+      "type": "json",
+      "help": "Nextcloud user ID → bus user: who may pick sessions",
+      "example": {
+        "ann": "ann"
+      }
+    },
+    "tags": {
+      "type": "json",
+      "help": "Pinned short tag → session agent; generated tags are permanent",
+      "example": {
+        "b": "#claude/main"
+      }
+    },
+    "route": {
+      "type": "string",
+      "help": "Fallback bus destination for admitted, addressed messages",
+      "example": "#claude/main"
+    },
+    "chats": {
+      "type": "json",
+      "help": "Alias or token → route, tags:false and/or anyone:true; or handler:drop alone to ignore what is written there (post still works)",
+      "example": {
+        "#team": {
+          "route": "#claude/main",
+          "tags": false,
+          "anyone": true
+        }
+      }
+    },
+    "max_polls": {
+      "type": "int",
+      "help": "How many active conversations are watched with an open request each, 1..100; the others are looked at every 10 seconds",
+      "default": 10
+    }
+  },
+  "arguments": {
+    "channel": {
+      "type": "string",
+      "help": "Conversation: #alias, @alias, or # and its token"
+    },
+    "target": {
+      "type": "string",
+      "help": "Bus queue or agent destination; the author must be allowed to send to it and this helper"
+    }
+  },
+  "body_formats": [
+    "text",
+    "json"
+  ]
+}

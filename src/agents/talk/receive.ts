@@ -1,0 +1,337 @@
+// Receiving (docs/agents/talk.md#how-messages-arrive). One loop reads the list of conversations; the
+// active ones are long-polled as well, at most `max_polls` at a time, and any other is read when the
+// list shows something new in it. Each conversation has one position: the id the server gave last
+// (X-Chat-Last-Given), never the conversation's last message, which leaves out system messages.
+//
+// A message is handled before its position moves, in order, by one reader per conversation. Positions
+// are one KV value, saved after each batch. It lives under "offset": the subscriptions refuse to work
+// beside a key they do not know (../shared/subscription-port.ts).
+import { setTimeout as sleep } from "node:timers/promises";
+import { idOrder, routeLifetimeMs, SendUncertain } from "../shared/router.ts";
+import { oneLine, readMessage, type TalkMessage } from "./message.ts";
+import { chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNot, type Answer, type Request } from "./talkapi.ts";
+
+export type Room = { token: string; type: number; title: string; last?: string; activity: number };
+/** Who the account is, and where; the positions belong to this pair. */
+export type Me = { server: string; user: string };
+// last: the newest message handled. Without it, `since` is the server time from which messages count,
+// for a conversation not read yet. used: when the agent last posted there (ms).
+type Spot = { last?: string; since?: number; used?: number };
+type Stored = Me & { stamp: string; rooms: Record<string, Spot> };
+
+export type ReceiverDeps = {
+  /** Who the account is, asked of the server again after a changed login. Throws while it is unknown. */
+  me: () => Promise<Me>;
+  call: (r: Request) => Promise<Answer>;
+  handle: (m: TalkMessage, room: Room) => Promise<void>;
+  /** The conversations that a subscription or a route needs. */
+  needed: () => Promise<Iterable<string>>;
+  maxPolls: () => number;
+  load: () => Promise<string | undefined>;
+  save: (value: string) => Promise<void>;
+  log: (line: string) => void;
+  signal: AbortSignal;
+};
+// tick: between two looks at the list. full: between two whole lists. poll: how long the server holds a
+// poll. retry: the first wait after a failure. quiet: the longest wait, but limited: the longest after a 429.
+export type Timing = { tickMs: number; fullMs: number; pollS: number; retryMs: number; quietMs: number; limitedMs: number };
+export const usual: Timing = { tickMs: 10_000, fullMs: 300_000, pollS: 30, retryMs: 5_000, quietMs: 60_000, limitedMs: 600_000 };
+/** A message older than this is not handled after a stop. */
+export const windowS = 24 * 60 * 60;
+const pageSize = 100;
+const readersAtOnce = 5;
+// The changelog and the account's note to self carry nobody's messages.
+const silent = new Set([4, 6]);
+
+/** The server or the login fails as a whole, not one conversation. */
+class Down extends Error {
+  constructor(message: string, readonly limitedS?: number) { super(message); this.name = "Down"; }
+}
+const everywhere = (a: Answer): boolean => a.status === 429 || a.status === 503 || (a.status >= 300 && a.status < 400 && a.status !== 304);
+
+export class Receiver {
+  private me?: Me;
+  private stamp = "";
+  private spots = new Map<string, Spot>();
+  private rooms = new Map<string, Room>();
+  private wanted = new Set<string>();   // to be long-polled
+  private polling = new Set<string>();  // long-polled now, a leaving one included until its request ends
+  private reading = new Set<string>();  // read once, because the list showed something new
+  private readTo = new Map<string, string>(); // the list's last message when a conversation was read to its end
+  private quiet = new Map<string, number>(); // a conversation that failed on its own rests until then
+  private failed = new Map<string, string>(); // … and why, said once
+  private misses = new Map<string, number>(); // reads in a row that got no answer
+  private early = new Map<string, number>(); // posts to a conversation the list has not shown yet
+  private needed = new Set<string>();
+  private neededAt = 0;
+  private fullAt = 0;
+  private savedAt = 0;
+  private overCapAt = 0;
+  private down?: string;
+  private up: () => void = () => {};
+  private isUp: Promise<void> = Promise.resolve();
+  private nudge = new AbortController();
+  private dirty = false;
+  private saving?: Promise<void>;
+  private readers = new Set<Promise<void>>();
+
+  constructor(private readonly deps: ReceiverDeps, private readonly timing: Timing = usual) {}
+
+  /** What keeps messages from arriving now; "" when nothing does. */
+  trouble(): string { return this.down ?? ""; }
+  /** The answer to the `status` ask. */
+  status(): string { return this.down !== undefined ? `nothing arrives now: ${this.down}` : this.fullAt === 0 ? "starting: reading the list of conversations" : "ok"; }
+  /** Whether the list, as last read, has the conversation. */
+  knows(token: string): boolean { return this.rooms.has(token); }
+
+  async load(): Promise<void> {
+    const raw = await this.deps.load();
+    if (raw === undefined) return;
+    try {
+      const s = JSON.parse(raw) as Stored;
+      if (typeof s.server !== "string" || typeof s.user !== "string" || !/^\d+$/.test(s.stamp) || !s.rooms || typeof s.rooms !== "object") throw Error();
+      this.me = { server: s.server, user: s.user };
+      this.stamp = s.stamp;
+      for (const [token, spot] of Object.entries(s.rooms)) if (/^\d+$/.test(spot?.last ?? "") || Number.isSafeInteger(spot?.since)) this.spots.set(token, spot);
+    } catch {
+      this.deps.log("warning: the stored positions are not readable; receiving starts from now");
+      this.me = undefined; this.stamp = ""; this.spots.clear();
+    }
+  }
+
+  /** The agent posted there, so answers are expected: the conversation is active for a week. */
+  posted(token: string): void {
+    const spot = this.spots.get(token);
+    if (spot) { spot.used = Date.now(); this.save(); } else this.early.set(token, Date.now());
+    if (!this.polling.has(token)) this.wakeUp();
+  }
+  /** A subscription was added or deleted: look at once which conversations are needed now. */
+  refresh(): void { this.neededAt = 0; this.wakeUp(); }
+  private wakeUp(): void { this.nudge.abort(); }
+
+  /** Runs until the signal; then every reader has ended and the positions are saved. */
+  async run(): Promise<void> {
+    let wait = this.timing.retryMs;
+    while (!this.deps.signal.aborted) {
+      try {
+        await this.tick();
+        wait = this.timing.retryMs;
+        if (this.down !== undefined) { this.deps.log("receiving goes on"); this.down = undefined; }
+        this.up();
+        await this.rest(this.timing.tickMs, true);
+      } catch (e) {
+        if (e instanceof Stopped || this.deps.signal.aborted) break;
+        this.close(e);
+        // A refused login rests in the client, so that a changed Secret is noticed at the next look.
+        if (e instanceof LoginRefused) { await this.rest(this.timing.tickMs); continue; }
+        const limited = e instanceof Down ? e.limitedS : undefined;
+        await this.rest(Math.max(wait, (limited ?? 0) * 1000));
+        wait = Math.min(wait * 2, limited === undefined ? this.timing.quietMs : this.timing.limitedMs);
+      }
+    }
+    this.up();
+    await Promise.all(this.readers);
+    await this.saving;
+  }
+
+  // Everything waits for the list loop, the only one that asks a failing server again.
+  private close(e: unknown): void {
+    const why = e instanceof Error ? e.message.slice(0, 200) : "unknown";
+    if (this.down !== why) this.deps.log(`warning: nothing arrives now: ${why}; asking again`);
+    if (this.down === undefined) this.isUp = new Promise(done => { this.up = done; });
+    this.down = why;
+  }
+
+  private async rest(ms: number, wakeable = false): Promise<void> {
+    // A nudge that came during the look itself ends this rest before it begins.
+    if (!wakeable || !this.nudge.signal.aborted) await sleep(ms, undefined, { signal: wakeable ? AbortSignal.any([this.deps.signal, this.nudge.signal]) : this.deps.signal }).catch(() => {});
+    if (wakeable && this.nudge.signal.aborted) this.nudge = new AbortController();
+  }
+
+  private async call(r: Request): Promise<Answer> {
+    let a: Answer;
+    try { a = await this.deps.call(r); } catch (e) { throw e instanceof NoAnswer ? new Down(e.message) : e; }
+    if (everywhere(a)) throw new Down(whyNot(a), a.status === 429 ? a.retryAfter ?? 30 : undefined);
+    return a;
+  }
+
+  private async tick(): Promise<void> {
+    const me = await this.deps.me();
+    if (this.me && (this.me.server !== me.server || this.me.user !== me.user)) {
+      this.deps.log("the server or the account changed; receiving starts from now");
+      this.stamp = ""; this.spots.clear(); this.rooms.clear(); this.fullAt = 0;
+    }
+    this.me = me;
+    // Leaving a conversation shows only in the whole list, so that is read now and then as well.
+    const whole = this.fullAt === 0 || Date.now() - this.fullAt >= this.timing.fullMs;
+    const a = await this.call({ method: "GET", path: roomPath, params: { noStatusUpdate: 1, ...(whole ? {} : { modifiedSince: this.stamp }) } });
+    if (a.status !== 200 || !Array.isArray(a.data) || a.stamp === undefined) throw new Down(whyNot(a, "the list of conversations"));
+    const first = this.stamp === "", before = Number(this.stamp);
+    if (whole) { this.rooms.clear(); this.fullAt = Date.now(); }
+    for (const row of a.data) {
+      const room = readRoom(row);
+      if (!room || silent.has(room.type)) continue;
+      this.rooms.set(room.token, room);
+      if (this.spots.has(room.token)) continue;
+      // The first start begins from now. A conversation that appears later is new to the account, so
+      // what was written in it since the list before this one is answered, and its history is not.
+      const used = this.early.get(room.token);
+      this.early.delete(room.token);
+      this.spots.set(room.token, { ...(!first ? { since: before } : room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) }), ...(used ? { used } : {}) });
+      this.dirty = true;
+    }
+    if (whole) for (const token of this.spots.keys()) if (!this.rooms.has(token)) { this.spots.delete(token); this.dirty = true; }
+    this.stamp = a.stamp;
+    if (this.dirty || Date.now() - this.savedAt >= this.timing.quietMs) this.save();
+    await this.choose();
+    this.start();
+  }
+
+  /** Which conversations to long-poll: those in use, the most recently active ones first. */
+  private async choose(): Promise<void> {
+    if (this.neededAt === 0 || Date.now() - this.neededAt >= this.timing.fullMs) {
+      this.needed = new Set(await this.deps.needed());
+      this.neededAt = Date.now();
+    }
+    const now = Date.now(), cap = this.deps.maxPolls();
+    const active = [...this.rooms.values()].filter(r => this.needed.has(r.token) || now - (this.spots.get(r.token)?.used ?? -Infinity) < routeLifetimeMs)
+      .sort((a, b) => Math.max(b.activity, (this.spots.get(b.token)?.used ?? 0) / 1000) - Math.max(a.activity, (this.spots.get(a.token)?.used ?? 0) / 1000));
+    this.wanted = new Set(active.slice(0, cap).map(r => r.token));
+    const over = active.slice(cap);
+    if (over.length > 0 && now - this.overCapAt >= 60 * 60 * 1000) {
+      this.overCapAt = now;
+      this.deps.log(`warning: ${active.length} active conversations and max_polls ${cap}: messages in ${over.map(r => `#${r.token}`).join(", ").slice(0, 400)} arrive up to ${Math.round(this.timing.tickMs / 1000)} s later`);
+    }
+  }
+
+  private start(): void {
+    const ready = (token: string) => !this.polling.has(token) && !this.reading.has(token) && (this.quiet.get(token) ?? 0) <= Date.now();
+    for (const token of this.wanted) if (this.polling.size < this.deps.maxPolls() && ready(token)) this.follow(token, this.polling);
+    for (const room of this.rooms.values()) {
+      if (this.reading.size >= readersAtOnce) return;
+      const last = this.spots.get(room.token)?.last;
+      const news = room.last !== undefined && room.last !== this.readTo.get(room.token) && (idOrder(room.last, last ?? "0") ?? 0) > 0;
+      if (ready(room.token) && (last === undefined || news)) this.follow(room.token, this.reading);
+    }
+  }
+
+  private follow(token: string, as: Set<string>): void {
+    as.add(token);
+    const reader = this.read(token, as === this.polling).catch(e => {
+      if (e instanceof Stopped || this.deps.signal.aborted) return;
+      // The list loop finds out at once whether the server is down and says so once, for all readers. A
+      // conversation that keeps getting no answer while the list is fine is named on its own.
+      const missed = (this.misses.get(token) ?? 0) + 1;
+      this.misses.set(token, missed);
+      if (missed < 3 && (e instanceof Down || e instanceof LoginRefused)) { this.quiet.set(token, Date.now() + this.timing.retryMs); this.wakeUp(); return; }
+      this.pause(token, e instanceof Error ? e.message : "unknown");
+    }).finally(() => {
+      as.delete(token); this.readers.delete(reader);
+      if (as === this.reading && this.down === undefined && !this.deps.signal.aborted) this.start();
+    });
+    this.readers.add(reader);
+  }
+
+  private pause(token: string, why: string): void {
+    this.quiet.set(token, Date.now() + this.timing.quietMs);
+    if (this.failed.get(token) !== why) this.deps.log(`warning: #${token} is not read now: ${why.slice(0, 200)}; trying again`);
+    this.failed.set(token, why);
+  }
+
+  private async read(token: string, poll: boolean): Promise<void> {
+    const spot = this.spots.get(token), listed = this.rooms.get(token)?.last;
+    if (!spot) return;
+    let skipped = 0, moved = false;
+    try {
+      if (spot.last === undefined) {
+        const found = await this.locate(token, spot.since ?? Number(this.stamp));
+        if (found === undefined) return;
+        spot.last = found; delete spot.since; moved = true;
+      }
+      while (!this.deps.signal.aborted) {
+        const asked = Date.now();
+        const a = await this.call({ method: "GET", path: chatPath(token), waitS: poll ? this.timing.pollS : 0,
+          params: { lookIntoFuture: 1, lastKnownMessageId: spot.last, timeout: poll ? this.timing.pollS : 0, limit: pageSize, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });
+        if (a.status !== 304 && (a.status !== 200 || !Array.isArray(a.data))) { this.gone(token, a); return; }
+        this.misses.delete(token);
+        if (this.failed.delete(token)) this.deps.log(`#${token} is read again`);
+        const rows: unknown[] = a.status === 304 ? [] : a.data;
+        for (const raw of rows) {
+          const id = (raw as { id?: unknown })?.id;
+          if (await this.one(raw, token) === "old") skipped++;
+          if (Number.isSafeInteger(id)) { spot.last = String(id); moved = true; }
+        }
+        // The server's own word for where to go on; it can be past the last row, never before it.
+        if (a.given !== undefined && (idOrder(a.given, spot.last) ?? 0) > 0) { spot.last = a.given; moved = true; }
+        if (moved) { this.save(); moved = false; }
+        if (poll ? !this.wanted.has(token) : rows.length < pageSize) { if (listed !== undefined) this.readTo.set(token, listed); return; }
+        if (this.down !== undefined) await this.isUp;
+        // A server that does not hold a poll must not be asked without a pause.
+        else if (poll && rows.length === 0 && Date.now() - asked < 1000) await this.rest(1000);
+      }
+    } finally {
+      if (moved) this.save(); // stopped inside a batch: what was handled is not handled again
+      if (skipped > 0) this.deps.log(`#${token}: skipped ${skipped} messages older than ${windowS / 3600} hours`);
+    }
+  }
+
+  /** The position just before the first message at or after `since` (server time). */
+  private async locate(token: string, since: number): Promise<string | undefined> {
+    const a = await this.call({ method: "GET", path: chatPath(token), params: { lookIntoFuture: 0, limit: pageSize, setReadMarker: 0, noStatusUpdate: 1 } });
+    if (a.status === 304) return "0"; // nothing was ever written there
+    if (a.status !== 200 || !Array.isArray(a.data)) { this.gone(token, a); return undefined; }
+    const rows = (a.data as { id: number; timestamp: number }[]).filter(m => Number.isSafeInteger(m?.id)); // newest first
+    const old = rows.find(m => !(m.timestamp >= since));
+    return old ? String(old.id) : rows.length > 0 ? String(rows.at(-1)!.id - 1) : "0";
+  }
+
+  // One conversation refuses: the account left it, or its lobby is closed. The list tells when it is back.
+  private gone(token: string, a: Answer): void { this.pause(token, whyNot(a)); }
+
+  private async one(raw: unknown, token: string): Promise<"old" | undefined> {
+    const room = this.rooms.get(token), me = this.me!.user, m = readMessage(raw, me);
+    if (!room || !m || m.own) return undefined;
+    if (m.date < Number(this.stamp) - windowS) return "old";
+    for (let attempt = 1; ; attempt++) {
+      try { await this.deps.handle(m, room); return undefined; }
+      catch (e) {
+        if (this.deps.signal.aborted) throw new Stopped();
+        // A send the bus may have delivered is not sent again, and a refusal stays one.
+        const status = (e as { status?: number })?.status;
+        const refused = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+        const uncertain = e instanceof SendUncertain;
+        if (refused || uncertain || attempt === 3) {
+          this.deps.log(`message ${m.id} in #${token}: ${refused ? "delivery refused" : uncertain ? "delivery uncertain; not sent again" : "handling failed after 3 attempts"}; moving on`);
+          return undefined;
+        }
+        await this.rest(this.timing.retryMs * attempt);
+        if (this.deps.signal.aborted) throw new Stopped();
+      }
+    }
+  }
+
+  // One write at a time; what changed meanwhile goes into the next one.
+  private save(): void {
+    this.dirty = true;
+    this.saving ??= (async () => {
+      for (let attempt = 1; this.dirty; attempt++) {
+        this.dirty = false;
+        const value: Stored = { ...this.me!, stamp: this.stamp, rooms: Object.fromEntries(this.spots) };
+        try { await this.deps.save(JSON.stringify(value)); this.savedAt = Date.now(); attempt = 0; }
+        catch (e) {
+          this.dirty = true;
+          if (attempt === 1) this.deps.log(`warning: the positions could not be saved: ${e instanceof Error ? e.message.slice(0, 100) : "unknown"}; trying again`);
+          if (this.deps.signal.aborted && attempt >= 3) break;
+          await sleep(Math.min(200 * attempt, 5_000));
+        }
+      }
+      this.saving = undefined;
+    })();
+  }
+}
+
+function readRoom(row: any): Room | undefined {
+  if (!row || typeof row.token !== "string" || !/^[a-z0-9]{4,30}$/.test(row.token) || !Number.isInteger(row.type)) return undefined;
+  const last = row.lastMessage && !Array.isArray(row.lastMessage) && Number.isSafeInteger(row.lastMessage.id) ? String(row.lastMessage.id) : undefined;
+  return { token: row.token, type: row.type, title: oneLine(row.displayName), activity: Number(row.lastActivity) || 0, ...(last ? { last } : {}) };
+}

@@ -1,0 +1,189 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { spawn, type Subprocess } from "bun";
+import { join } from "node:path";
+import { Bus, type Message } from "../../clients/typescript/src/index.js";
+import { identity, startFixture, type Fixture } from "../slack/daemon.ts";
+import { FakeTalk, ocs } from "./fake-talk.ts";
+
+// The whole agent against a real daemon and the fake Nextcloud.
+const password = "app-password-sentinel", self = `#talk/office-${process.pid}@t`;
+let fx: Fixture, fake: FakeTalk, token: string, owner: Bus, alpha: Bus, alphaName: string, agent: Subprocess | undefined, runs = 0;
+let log = "";
+const everything: string[] = []; // what any caller or chat was told, to look for the login in it
+const until = async (what: string, good: () => boolean | Promise<boolean>, ms = 9000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(20)) if (await good()) return;
+  throw Error(`not in time: ${what}\n${await logs()}`);
+};
+const logs = async () => (log ? await Bun.file(log).text() : "");
+const secret = (text: string) => fx.call(fx.ownerToken, "POST", "/secret", { name: self, secret: text });
+const configure = (config: object) => fx.call(fx.ownerToken, "POST", "/configure", { name: self, config });
+const good = () => `TALK_USER=agentbus\nTALK_APP_PASSWORD=${password}\n`;
+function launch(env: Record<string, string> = {}): Subprocess {
+  log = join(fx.dir, `talk-${++runs}.log`);
+  return spawn(["bun", "talk.ts"], { cwd: import.meta.dir, env: { ...process.env, AGENT_BUS_ADDR: fx.socket, AGENT_BUS_TOKEN: token, AGENT_BUS_NAME: self, ...env } as Record<string, string>, stdout: Bun.file(log), stderr: Bun.file(log) });
+}
+async function up(): Promise<void> {
+  agent = launch();
+  await until("the reader", async () => Number((await fx.call(fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(self)}`)).readers) > 0);
+  await until("the first list", async () => (await ask("status")) === "ok");
+}
+async function ask(what: string): Promise<string> {
+  const r = await owner.call(self, "", { ask: what, timeout: 5000 } as any);
+  return r.kind === "answer" ? r.message.body : r.kind;
+}
+async function call(body: string, as: Bus = owner): Promise<string> {
+  const r = await as.call(self, body, { timeout: 8000 });
+  if (r.kind !== "answer") throw Error(`${body}: ${r.kind}\n${await logs()}`);
+  everything.push(r.message.body);
+  return r.message.body;
+}
+async function inbox(bus: Bus, want: number): Promise<Message[]> {
+  const got: Message[] = [];
+  for (const end = Date.now() + 9000; got.length < want && Date.now() < end;) { const m = await bus.consume({ wait: 300 }); if (m && !m.receipt) got.push(m); }
+  const more = await bus.consume({ wait: 60 });
+  if (more && !more.receipt) got.push(more);
+  return got;
+}
+const last = (room: string) => fake.rooms.get(room)!.messages.findLast(m => m.systemMessage === "")!;
+
+beforeAll(async () => {
+  fx = await startFixture();
+  token = await identity(fx, self);
+  alphaName = `#alpha-${process.pid}@t`;
+  alpha = Bus.connect({ addr: fx.socket, token: await identity(fx, alphaName) });
+  owner = Bus.connect({ addr: fx.socket, token: fx.ownerToken });
+  fake = new FakeTalk();
+  fake.account("agentbus", "AgentBus", password); fake.account("ann", "Ann Lee"); fake.account("bob", "Bob");
+  fake.room("team1234", ["ann", "agentbus", "bob"], 2, "Dev & Ops"); fake.room("dmbob123", ["bob", "agentbus"], 1); fake.room("changes1", ["agentbus"], 4, "Talk updates");
+}, 60_000);
+afterAll(async () => { agent?.kill("SIGKILL"); await agent?.exited; await owner?.close(); await alpha?.close(); fake?.stop(); await fx?.stop(); }, 20_000);
+
+test("without its set-up it says what is missing and stops as unconfigured, before any request", async () => {
+  const ends = async (says: string, code: number, env = {}) => {
+    const p = launch(env);
+    expect(await p.exited).toBe(code);
+    expect((await logs()).trim()).toBe(`talk: ${says}`);
+  };
+  await ends("AGENT_BUS_NAME is not set; the agent cannot know whose secret to read", 1, { AGENT_BUS_NAME: "" });
+  await ends("the bus secret is not set", 78);
+  await secret("TALK_USER=agentbus\n"); await ends("TALK_APP_PASSWORD is not set in the Secret", 78);
+  await secret(`TALK_APP_PASSWORD=${password}\n`); await ends("TALK_USER is not set in the Secret", 78);
+  await secret(good()); await ends("server is not set in the Configuration", 78);
+  await configure({ server: "http://cloud.example" }); await ends("server must start with https:// (http:// only for a server on this host)", 78);
+  await configure({ server: fake.url, chanels: {} }); await ends("chanels is not a configuration key", 78);
+  // The runner's own environment is never a login.
+  await secret("X=1\n"); await configure({ server: fake.url }); await ends("TALK_USER is not set in the Secret", 78, { TALK_USER: "agentbus", TALK_APP_PASSWORD: password });
+  expect(fake.requests).toEqual([]);
+}, 60_000);
+
+test("a person's Reply reaches the session that posted, and its answer returns as a Reply", async () => {
+  await secret(good());
+  await configure({ server: fake.url, default: "#team", aliases: { "#team": "team1234" }, users: { ann: "ann" }, tags: { a: alphaName } });
+  await up();
+  expect(await call("whoami")).toBe(`agentbus (AgentBus) on ${fake.url}: Nextcloud 35.0.4, Talk 25.0.10`);
+  expect(JSON.parse(await call('{"method":"whoami"}'))).toEqual({ ok: true, user: "agentbus", name: "AgentBus", server: fake.url, nextcloud: "35.0.4", talk: "25.0.10" });
+  const id = await alpha.send(self, "post Deploy now?", { topic: "deploy", tag: "d1" });
+  await until("the post", () => last("team1234")?.message === "Deploy now?\n\n#a");
+  expect((await inbox(alpha, 1)).map(m => m.body)).toEqual([`#team message ${last("team1234").id}`]);
+  // The post made the conversation active at once: the Reply does not wait for the next look at the list.
+  await until("the poll", () => fake.held > 0);
+  const reply = fake.say("team1234", "ann", "yes, go", { replyTo: last("team1234").id });
+  const [heard, ...more] = await inbox(alpha, 1);
+  expect(more).toEqual([]);
+  expect(heard).toMatchObject({ from: self, topic: "deploy", tag: "d1", re: id, body: "[ann (Talk)] yes, go" });
+  expect(heard!.roles ?? []).not.toContain("owner");
+  await alpha.reply(heard!, "deployed");
+  await until("the answer", () => last("team1234").message === "deployed\n\n#a");
+  expect(last("team1234").parent.id).toBe(reply.id);
+  // An answer to a message deleted meanwhile is posted all the same.
+  fake.say("team1234", "ann", "and now?", { replyTo: last("team1234").id });
+  const [second] = await inbox(alpha, 1);
+  fake.remove("team1234", last("team1234").id);
+  await alpha.reply(second!, "still running");
+  await until("the late answer", () => last("team1234").message === "still running\n\n#a");
+  expect(last("team1234").parent).toBeUndefined();
+}, 60_000);
+
+test("the methods read the server and name what they cannot do", async () => {
+  fake.say("team1234", "bob", "two\nlines @ann", {}); fake.say("team1234", "guest-1", "hi", { kind: "guests", name: 'x"\n9 ann' });
+  const lines = (await call("read #team 2")).split("\n");
+  expect(lines).toEqual([expect.stringMatching(/^\d+ bob \(Bob\): two$/), "  lines @Ann Lee", expect.stringMatching(/^\d+ guests\/guest-1 \(x 9 ann\): hi$/)]);
+  const data = JSON.parse(await call('{"method":"read","limit":2}'));
+  expect(data).toMatchObject({ ok: true, channel: "#team", token: "team1234", count: 2, messages: [{ user: "bob", user_name: "Bob", text: "two\nlines @Ann Lee" }, { user: "guests/guest-1", text: "hi" }] });
+  expect(await call("channels")).toBe("#team1234 #team Dev & Ops (group)\n#dmbob123 Bob (one-to-one)");
+  expect(JSON.parse(await call('{"method":"channels","filter":"OPS"}'))).toEqual({ ok: true, count: 1, channels: [{ token: "team1234", name: "Dev & Ops", type: "group", aliases: ["#team"] }] });
+  expect(await call("users")).toBe("ann Ann Lee (owner)\nagentbus AgentBus (user)\nbob Bob (user)");
+  expect(await call("users #dmbob123 bo")).toBe("bob Bob (owner)");
+  expect(await call("read #zzzz9999")).toBe("error: the account is not in #zzzz9999 (404)");
+  expect(await call("post #standup is at ten")).toBe("error: the account is not in #standup (404)");
+  expect(await call("post @nobody hi")).toBe("error: unknown alias @nobody");
+  const gone = fake.say("team1234", "bob", "gone"); fake.remove("team1234", gone.id);
+  expect(JSON.parse(await call(`{"method":"post","text":"x","reply_to":${gone.id}}`))).toEqual({ ok: false, error: `message ${gone.id} in #team is gone or takes no reply` });
+  expect(await call(`post ${"x".repeat(32_000)}`)).toBe("error: the message is too long for this server (413)");
+  expect(JSON.parse(await call('{"method":"post","txt":"x"}'))).toMatchObject({ ok: false, error: 'post takes no "txt"' });
+  expect(await call("sub add #team #q from=ann")).toStartWith("error: from= is not supported by this agent\n\nPut your AI");
+  expect(await call("dance")).toStartWith("Put your AI");
+  fake.rules = [{ method: "POST", path: /chat/, times: 1, answer: async () => { await Bun.sleep(3000); return ocs(500, null); } }];
+  const late = await owner.call(self, "post slow", { timeout: 1500 });
+  expect(late.kind).not.toBe("answer");
+}, 60_000);
+
+test("a stranger is told so, once, and the owner sees who it was", async () => {
+  fake.say("dmbob123", "bob", "secret words");
+  await call("sub list"); // no look at the list by itself
+  const row = JSON.parse(await call(`sub add #dmbob123 ${alphaName} nothing-like-this`)); // this one looks at once
+  await until("the answer", () => last("dmbob123").message === "we do not know you");
+  expect(last("dmbob123").parent.message).toBe("secret words");
+  expect(JSON.parse(await call('{"method":"refused"}')).senders).toMatchObject([{ id: "bob", name: "Bob", chat: "dmbob123", count: 1 }]);
+  expect(await call("refused", alpha)).toBe("error: refused requires owner or maintainer");
+  expect(await call(`sub delete ${row.id}`)).toBe("deleted");
+}, 60_000);
+
+test("a subscription forwards matching messages of everybody, and refuses a conversation it cannot hear", async () => {
+  expect(await call(`sub add #zzzz9999 ${alphaName}`)).toBe("error: the account is not in #zzzz9999; add it to the conversation first");
+  expect(await call(`sub add @nobody ${alphaName}`)).toBe("error: unknown alias @nobody");
+  const { id } = JSON.parse(await call(`sub add #team ${alphaName} /error/i`));
+  await until("the poll", () => fake.held > 0);
+  fake.say("team1234", "bob", "all fine");
+  const first = fake.say("team1234", "alerts", "Error: disk full", { kind: "bots", name: "Alerts" });
+  const [m, ...more] = await inbox(alpha, 1);
+  expect(more).toEqual([]);
+  expect(m).toMatchObject({ from: self, topic: "talk", tag: "team1234" });
+  expect(JSON.parse(m!.body)).toEqual({ chat: "team1234", chat_name: "Dev & Ops", user: "bots/alerts", user_name: "Alerts", text: "Error: disk full", message_id: first.id });
+  expect(await call("sub list")).toMatch(new RegExp(`^${id} #team .* sent=1 dropped=0`));
+}, 60_000);
+
+test("a stop is quick, and the next start goes on: links, subscriptions, tags and what was missed", async () => {
+  await alpha.send(self, "post Still there?", { topic: "again", tag: "g1" });
+  await until("the post", () => last("team1234").message === "Still there?\n\n#a");
+  const asked = last("team1234").id;
+  await inbox(alpha, 1);
+  await until("the poll", () => fake.held > 0);
+  const at = Date.now();
+  agent!.kill("SIGTERM");
+  expect(await agent!.exited).toBe(0);
+  expect(Date.now() - at).toBeLessThan(3000);
+  expect(await logs()).not.toContain("warning");
+  fake.say("team1234", "ann", "yes", { replyTo: asked }); fake.say("team1234", "bob", "an error while away");
+  await up();
+  const missed = await inbox(alpha, 2);
+  expect(missed.map(m => [m.topic, m.body.startsWith("{") ? JSON.parse(m.body).text : m.body])).toEqual([["again", "[ann (Talk)] yes"], ["talk", "an error while away"]]);
+  // Its own stored state must not stop the subscriptions, which refuse to work beside a key they do not know.
+  expect(JSON.parse(await call(`sub add #team ${alphaName} later`)).id).toMatch(/^[0-9a-f]{12}$/);
+}, 60_000);
+
+test("a changed login works without a restart, and a wrong one is said, not retried", async () => {
+  await secret(`TALK_USER=agentbus\nTALK_APP_PASSWORD=wrong-${password}\n`);
+  fake.requests.length = 0;
+  for (const body of ["whoami", "read", "post hi"]) expect(await call(body)).toStartWith("error: the server refused the login (401); check TALK_USER and TALK_APP_PASSWORD in the Secret.");
+  expect(fake.requests.filter(r => r.path.endsWith("/user") || r.method === "POST").length).toBe(1);
+  await secret(good());
+  expect(await call("whoami")).toStartWith("agentbus (AgentBus) on ");
+}, 60_000);
+
+test("the login is in no answer, no message and no log line", async () => {
+  const told = [...everything, ...[...fake.rooms.values()].flatMap(r => r.messages.map(m => String(m.message)))].join("\n");
+  let all = told;
+  for (let i = 1; i <= runs; i++) all += await Bun.file(join(fx.dir, `talk-${i}.log`)).text();
+  for (const part of [password, Buffer.from(`agentbus:${password}`).toString("base64").slice(0, 20), "Basic ", "    at "]) expect(all).not.toContain(part);
+}, 20_000);
