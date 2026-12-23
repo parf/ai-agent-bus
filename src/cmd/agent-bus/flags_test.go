@@ -204,11 +204,16 @@ func TestMissingValuedFlagsFailBeforeRequests(t *testing.T) {
 }
 
 func TestExplicitEmptyValuesRemainAvailable(t *testing.T) {
-	pos, flags, err := split([]string{"fixture", "--descr=", "--all=false"})
+	pos, flags, err := split([]string{"fixture", "--descr=", "--all"})
 	if err := only(flags, err, "descr", "all"); err != nil {
 		t.Fatal(err)
 	}
 	if len(pos) != 1 || pos[0] != "fixture" || !has(flags, "descr") || flags["descr"] != "" || !has(flags, "all") {
 		t.Errorf("explicit clear or boolean presence lost: %v %v", pos, flags)
+	}
+	// A value after an on/off option is damage, not presence: it is refused
+	// (T-152), so --all=false can never again silently mean --all.
+	if _, _, err := split([]string{"fixture", "--all=false"}); err == nil {
+		t.Error("--all=false was accepted; an on/off option takes no value")
 	}
 }

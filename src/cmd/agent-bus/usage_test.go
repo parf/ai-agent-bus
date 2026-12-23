@@ -21,6 +21,28 @@ func documentedFlags(text string) []string {
 	return documentedSectionFlags(text, "OPTIONS")
 }
 
+// documentedSectionFlagForms reads the section's options with their
+// documented form. documented holds every name the section writes --name
+// for; valued holds the names written --name=<…>, which take a value here
+// (a name documented both ways counts as valued).
+func documentedSectionFlagForms(text, section string) (documented, valued map[string]bool) {
+	documented, valued = map[string]bool{}, map[string]bool{}
+	_, options, found := strings.Cut(text, "\n"+section+"\n")
+	if !found {
+		return documented, valued
+	}
+	options, _, _ = strings.Cut(options, "\n\n")
+	for _, line := range strings.Split(options, "\n") {
+		for _, m := range regexp.MustCompile(`--([a-z][a-z-]*)`).FindAllStringSubmatch(line, -1) {
+			documented[m[1]] = true
+			if strings.Contains(line, "--"+m[1]+"=") {
+				valued[m[1]] = true
+			}
+		}
+	}
+	return documented, valued
+}
+
 func documentedSectionFlags(text, section string) []string {
 	var flags []string
 	_, options, found := strings.Cut(text, "\n"+section+"\n")
@@ -115,9 +137,34 @@ func TestParserFlagsMatchCommandHelp(t *testing.T) {
 				candidates[f] = true
 			}
 			var accepted []string
+			documented, valued := documentedSectionFlagForms(verbUsage(name), "OPTIONS")
 			for candidate := range candidates {
+				if _, isDocumented := documented[candidate]; isDocumented {
+					// A documented valued option takes its value both ways;
+					// a documented bare one works bare and refuses =.
+					// Either mismatch is a help line that lies (T-152).
+					if valued[candidate] {
+						for _, probeArgs := range [][]string{{"--" + candidate + "=fixture"}, {"--" + candidate, "fixture"}} {
+							e := probe(probeArgs)
+							if e != nil && (strings.Contains(e.Error(), "unknown option --"+candidate) || strings.Contains(e.Error(), "takes no value")) {
+								t.Errorf("%s: documented --%s=<…> refused: %v", name, candidate, e)
+							}
+						}
+					} else {
+						if e := probe([]string{"--" + candidate}); e != nil && (strings.Contains(e.Error(), "unknown option --"+candidate) || strings.Contains(e.Error(), "takes no value")) {
+							t.Errorf("%s: documented bare --%s refused: %v", name, candidate, e)
+						}
+						if e := probe([]string{"--" + candidate + "=fixture"}); e == nil || (!strings.Contains(e.Error(), "takes no value") && !strings.Contains(e.Error(), "unknown option --"+candidate)) {
+							t.Errorf("%s: bare --%s accepted a value: %v", name, candidate, e)
+						}
+					}
+					accepted = append(accepted, candidate)
+					continue
+				}
 				e := probe([]string{"--" + candidate + "=fixture"})
-				if e == nil || !strings.Contains(e.Error(), "unknown option --"+candidate) {
+				refused := e != nil && (strings.Contains(e.Error(), "unknown option --"+candidate) ||
+					strings.Contains(e.Error(), "takes no value"))
+				if !refused {
 					accepted = append(accepted, candidate)
 				}
 			}

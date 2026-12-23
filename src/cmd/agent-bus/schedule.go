@@ -50,7 +50,8 @@ func scheduleVerb(args []string) error {
 		return fmt.Errorf("schedule wants %s", scheduleVerbs)
 	}
 	verb, rest := args[0], args[1:]
-	pos, f, err := split(rest)
+	// --body=<message> takes a value on edit, beside call's bare --body.
+	pos, f, err := splitValued(rest, "body")
 	switch verb {
 	case "add", "in", "at":
 		if err := only(f, err, "until", "max-runs", "max-late", "disabled"); err != nil {

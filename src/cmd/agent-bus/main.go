@@ -104,10 +104,7 @@ func main() {
 		}
 		err = tokencmd.Run(rest)
 	case "status":
-		_, flags, parseErr := split(rest)
-		if err = only(flags, parseErr); err == nil {
-			err = get("/status", nil)
-		}
+		err = status(rest)
 	case "register":
 		err = register(rest)
 	case "unregister":
@@ -711,9 +708,24 @@ func unsubscribe(args []string) error {
 	return post("/subscribe", map[string]any{"channel": pos[0], "off": true})
 }
 
+// status is read-only, and takes no positional arguments.
+func status(args []string) error {
+	pos, flags, err := split(args)
+	if err := only(flags, err); err != nil {
+		return err
+	}
+	if err := refusePositionals("status", pos, ""); err != nil {
+		return err
+	}
+	return get("/status", nil)
+}
+
 func consume(args []string) error {
-	_, flags, err := split(args)
+	pos, flags, err := split(args)
 	if err := only(flags, err, "inbox", "topic", "tag", "wait", "follow", "share", "host"); err != nil {
+		return err
+	}
+	if err := refusePositionals("consume", pos, "To read another inbox, use --inbox=<name>."); err != nil {
 		return err
 	}
 	q := url.Values{}
@@ -1112,7 +1124,8 @@ func warn(format string, a ...any) {
 // Flags that are on or off. Without this the word after one is taken as its
 // value, and `--follow consume` reads as follow="consume".
 var onOff = map[string]bool{"follow": true, "share": true, "network": true,
-	"body": true, "int": true, "json": true, "memory": true, "add": true, "replace": true, "help": true, "help-config": true, "help-secret": true, "help-json": true, "mcp": true, "force": true, "all": true, "template": true, "stay-registered": true, "no-color": true, "no-asks": true, "pass-token": true}
+	"body": true, "int": true, "json": true, "memory": true, "add": true, "replace": true, "help": true, "help-config": true, "help-secret": true, "help-json": true, "mcp": true, "force": true, "all": true, "template": true, "stay-registered": true, "no-color": true, "no-asks": true, "pass-token": true,
+	"disabled": true}
 
 // askOf is what --help or --mcp asks: it travels as the envelope's ask with
 // no body, never as text, so text beside it is refused
@@ -1161,25 +1174,49 @@ func only(flags map[string]string, parseErr error, allowed ...string) error {
 	return parseErr
 }
 
-func split(args []string) ([]string, map[string]string, error) { return splitOptions(args, false) }
+// refusePositionals is the one check for verbs whose usage says they take no
+// positional arguments: a silently ignored argument has already cost messages
+// (T-152). The hint, when there is one, says what to do instead.
+func refusePositionals(verb string, pos []string, hint string) error {
+	if len(pos) == 0 {
+		return nil
+	}
+	if hint != "" {
+		hint = " " + hint
+	}
+	return fmt.Errorf("%s takes no arguments (got %q).%s", verb, pos[0], hint)
+}
+
+func split(args []string) ([]string, map[string]string, error) { return splitOptionsJoined(args, false, nil, nil) }
 
 // Only send/call have a boolean --status; manage --status keeps its value.
-func splitAsk(args []string) ([]string, map[string]string, error) { return splitOptions(args, true) }
+func splitAsk(args []string) ([]string, map[string]string, error) { return splitOptionsJoined(args, true, nil, nil) }
 
 // splitJoined is split for a listing whose repeated options add up: each
 // repeat of a named option joins the earlier values with a comma, so
 // `ls --tag=a --tag=b` asks for the records carrying both, as `--tag=a,b` does.
 func splitJoined(args []string, asks bool, joined ...string) ([]string, map[string]string, error) {
-	return splitOptionsJoined(args, asks, joined)
+	return splitOptionsJoined(args, asks, joined, nil)
+}
+
+// splitValued names normally bare on/off options that take a value on this
+// verb (schedule edit's --body=<message>, beside call's bare --body).
+func splitValued(args []string, valued ...string) ([]string, map[string]string, error) {
+	return splitOptionsJoined(args, false, nil, valued)
 }
 
 func splitOptions(args []string, asks bool) ([]string, map[string]string, error) {
-	return splitOptionsJoined(args, asks, nil)
+	return splitOptionsJoined(args, asks, nil, nil)
 }
 
-func splitOptionsJoined(args []string, asks bool, joined []string) ([]string, map[string]string, error) {
+func splitOptionsJoined(args []string, asks bool, joined []string, valued []string) ([]string, map[string]string, error) {
 	pos := []string{}
 	flags := map[string]string{}
+	// flagOnly is a name the help documents bare: a value after it would be
+	// silently ignored by the readers, which has already cost messages
+	// (T-152). A verb can name a normally bare option as valued (schedule
+	// edit's --body=<message>, beside call's bare --body).
+	flagOnly := func(k string) bool { return onOff[k] && !slices.Contains(valued, k) }
 	set := func(k, v string) error {
 		if slices.Contains(joined, k) {
 			if err := protocol.CheckTagFilterSegments(v, k); err != nil {
@@ -1209,15 +1246,22 @@ func splitOptionsJoined(args []string, asks bool, joined []string) ([]string, ma
 		k, v, hasEq := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 		switch {
 		case hasEq:
+			// An on/off option is its presence, and on an ask verb so is
+			// --status: a value after them would be silently ignored by
+			// the readers, which has already cost messages (T-152). One
+			// that joins values, or status on manage, still takes it.
+			if (flagOnly(k) || asks && k == "status") && !slices.Contains(joined, k) {
+				return pos, flags, fmt.Errorf("--%s takes no value; leave it out", k)
+			}
 			if err := set(k, v); err != nil {
 				return pos, flags, err
 			}
-		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") && !(onOff[k] || asks && k == "status"):
+		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") && !flagOnly(k) && !(asks && k == "status"):
 			if err := set(k, args[i+1]); err != nil {
 				return pos, flags, err
 			}
 			i++
-		case onOff[k] || asks && k == "status":
+		case flagOnly(k) || asks && k == "status":
 			flags[k] = ""
 		default:
 			flags[k] = ""
