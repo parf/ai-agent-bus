@@ -104,6 +104,22 @@ test("a person's Reply reaches the session that posted, and its answer returns a
   expect(last("team1234").parent).toBeUndefined();
 }, 60_000);
 
+test("a Reply that is quicker than the server's answer to the post still reaches the session", async () => {
+  // The server shows a post to people first and answers the agent later; so for a post and for an answer.
+  const slowly = () => { fake.rules = [{ method: "POST", path: /chat/, times: 1, answer: async seen => { const row = fake.say("team1234", "agentbus", seen.params.message!); await Bun.sleep(800); return ocs(201, row); } }]; };
+  slowly();
+  await alpha.send(self, "post Quick one?", { topic: "quick", tag: "q1" });
+  await until("the post", () => last("team1234").message === "Quick one?\n\n#a");
+  fake.say("team1234", "ann", "yes", { replyTo: last("team1234").id });
+  const heard = await inbox(alpha, 2), reply = heard.find(m => m.body === "[ann (Talk)] yes");
+  expect(reply).toMatchObject({ topic: "quick", tag: "q1" });
+  slowly();
+  await alpha.reply(reply!, "on it");
+  await until("the answer", () => last("team1234").message === "on it\n\n#a");
+  fake.say("team1234", "ann", "thanks", { replyTo: last("team1234").id });
+  expect((await inbox(alpha, 1)).map(m => m.body)).toEqual(["[ann (Talk)] thanks"]);
+}, 60_000);
+
 test("the methods read the server and name what they cannot do", async () => {
   fake.say("team1234", "bob", "two\nlines @ann", {}); fake.say("team1234", "guest-1", "hi", { kind: "guests", name: 'x"\n9 ann' });
   const lines = (await call("read #team 2")).split("\n");

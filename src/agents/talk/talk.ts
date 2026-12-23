@@ -104,6 +104,15 @@ async function say(who: Login, token: string, where: string, text: string, reply
   return { error: whyNot(a, where) };
 }
 
+// The server shows a post to people before it answers the agent, so a quick Reply can be read before the
+// post is on record. A Reply therefore waits for the posts under way when it is read.
+const posting = new Set<Promise<void>>();
+function recorded<T>(work: Promise<T>): Promise<T> {
+  const done: Promise<void> = work.then(() => {}, () => {}).finally(() => posting.delete(done));
+  posting.add(done);
+  return work;
+}
+
 async function post(call: Extract<Call, { method: "post" }>, deadline: number, e: Message): Promise<Result> {
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
@@ -229,7 +238,7 @@ function asksForHelp(body: string): boolean {
 
 async function run(call: Exclude<Call, { method: "help" }>, deadline: number, e: Message): Promise<Result> {
   switch (call.method) {
-    case "post": return post(call, deadline, e);
+    case "post": return recorded(post(call, deadline, e));
     case "read": return read(call, deadline);
     case "channels": return channels(call, deadline);
     case "users": return users(call, deadline);
@@ -265,7 +274,7 @@ const router = new TalkRouter({
 const receiver = new Receiver({
   me, log, signal: stop.signal,
   call: r => talk.call(session!.login, r, Date.now() + 90_000, stop.signal),
-  handle: (m, room) => router.event(m, room),
+  handle: async (m, room) => { if (m.reply_to) await Promise.all(posting); await router.event(m, room); },
   needed: async () => [...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],
   maxPolls: () => lastConfig?.max_polls ?? defaultPolls,
   load: () => stored("offset"), save: value => store("offset", value),
@@ -287,7 +296,7 @@ process.on("SIGTERM", () => stop.abort());
 // The first request asks who the account is; until that is known nothing is read, so the agent never
 // takes its own posts for somebody else's. Calls are answered meanwhile.
 const receiving = receiver.run();
-await bus.serve(handle, { signal: stop.signal, drainTimeout: 5000, matchesReply: message => router.matchesReply(message), onReply: message => router.answer(message) });
+await bus.serve(handle, { signal: stop.signal, drainTimeout: 5000, matchesReply: message => router.matchesReply(message), onReply: message => recorded(router.answer(message)) });
 stop.abort();
 subscriptions.close();
 await Promise.race([receiving, Bun.sleep(3000)]);
