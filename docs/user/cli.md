@@ -243,6 +243,7 @@ agent-bus help '#target'
 - **The complete description:** `agent-bus help '#target' json`.
 - Terminal output is coloured; pipes and files get plain text. `NO_COLOR` or `--no-color` turns colour off.
 - A refusal or timeout goes to stderr and exits nonzero; `--wait 5s` shortens the 30-second default.
+- If the bus goes silent during the wait, `call` ends up to 5 seconds after `--wait`: it first checks for an answer already on its way. Give a surrounding `timeout` that much more.
 
 - To receive the original message, use `agent-bus call '#target' --help-json`; its body contains the description.
 - Other asks are `--help`, `--help-config`, `--help-secret`, `--status` and `--mcp`; use one at a time. `send` accepts them too.
