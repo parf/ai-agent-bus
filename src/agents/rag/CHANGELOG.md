@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.16
+
+Accepts the bus's new `relayed` field in a request; nothing else changes.
+
 ## 0.4.15
 
 Updated together with bus 1.1.26; answers and commands are unchanged.

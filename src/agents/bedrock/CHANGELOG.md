@@ -1,5 +1,9 @@
 # bedrock changelog
 
+## 1.0.7
+
+Accepts the bus's new `relayed` field in a request; nothing else changes.
+
 ## 1.0.6
 
 Updated together with bus 1.1.26; answers and commands are unchanged.

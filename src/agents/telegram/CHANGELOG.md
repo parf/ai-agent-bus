@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.10
+
+Packaged again with the bus update; it works as 1.0.9.
+
 ## 1.0.9
 
 `whoami` tells whether privacy mode is on, and `channel` tells what reaches the bot in a group. A session hears when a reply to its post is refused, at most once an hour per chat. An anonymous admin is told why the bot cannot know them.

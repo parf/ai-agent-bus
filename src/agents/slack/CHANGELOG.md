@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.9
+
+When the bot refuses somebody, a name in its notice holds letters only, and a full refusal list keeps its hour.
+
 ## 1.0.8
 
 Help and examples name the agent bare, as the bus does since SN1.

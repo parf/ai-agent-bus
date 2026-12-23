@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.27 — 2026-12-23
+
+Ask AI waits for an answer as long as the AI works, keeps the conversation meanwhile, and has a Stop this question button. Tell the AI in your terminal to say something in Ask AI, and it posts a message in your panel. AGENT_BUS_LIGHT=1 ab-claude starts one session with the new light client; every other start is unchanged.
+A send may carry `relayed`, for text passed on from somebody else; the bus accepts it and does not keep it yet. A package's agent.json can list files and folders in `ignore_changes`: changing them no longer restarts its running agent at reload, and the runner's log now names the first file that did change.
+
 ## 1.1.26 — 2026-12-22
 
 A script agent's answer no longer starts work at another agent.

@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.14
+
+Accepts the bus's new `relayed` field in a request; nothing else changes.
+
 ## 1.0.13
 
 Updated together with bus 1.1.26; answers and commands are unchanged.

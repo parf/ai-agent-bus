@@ -1,7 +1,7 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "mcp"],
   "description": "Legacy: kept for its current users. Use #ai with a region instead: it serves Bedrock with every #ai command. Get Amazon Bedrock model answers without giving callers the AWS keys. Send ask with a prompt.",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "released": "2026-12-23",
   "command": "./bedrock.py",
   "serves": "itself",

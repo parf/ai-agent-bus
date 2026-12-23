@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.9
+
+When the bot refuses somebody, a name in its notice holds letters only, and a full refusal list keeps its hour.
+
 ## 1.0.8
 
 Declares its extra asks in agent.json; callers send it only those.
