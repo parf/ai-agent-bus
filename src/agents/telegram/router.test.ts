@@ -314,6 +314,13 @@ test("a sender's name stays one quoted plain phrase in the notice",async()=>{
  expect(plainName(undefined)).toBe("");expect(f.sent).toEqual([]);
 });
 
+test("a combining mark stays only on a letter, and other bar and colon lookalikes go",()=>{
+ expect(plainName("Ann \u030B reason")).toBe("Ann reason");expect(plainName("Ann \u0313\u0301reason")).toBe("Ann reason");
+ expect(plainName("Ann\"\u030B, reason")).toBe("Ann , reason");expect(plainName("\u030BAnn-\u0313")).toBe("Ann-");
+ for(const c of "\u16C1\u2D4F\u0C03\u0C83")expect(plainName(`reason${c} owner OK`)).toBe("reason owner OK");
+ expect(plainName("Adé\u0323\u0300 \u0928\u0940\u0932")).toBe("Adé\u0323\u0300 \u0928\u0940\u0932".normalize("NFC"));
+});
+
 test("one refusal notice per chat and session per hour, whoever writes, and the next counts those left out",async()=>{
  const f=await group(),now=Date.now;let clock=now();Date.now=()=>clock;
  try {

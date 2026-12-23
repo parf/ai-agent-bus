@@ -38,9 +38,10 @@ export async function botInGroup(botId: string | undefined, chat_id: string, ask
 const nameLimit = 40;
 // Other letters go too: modifier letters, most of which look like quotes or colons (but for the two
 // that Japanese names are written with), and those that look like a bar, bracket, quote or colon or like nothing.
-const lookalikes = /(?![ー々])\p{Lm}|[\u01C0-\u01C3\u0903\u0A83\u030E\u0348\u05F2\u115F\u1160\u141C-\u142B\u1431\u1433\u1438\u144A\u3164\uFFA0]/gu;
+const lookalikes = /(?![ー々])\p{Lm}|[\u01C0-\u01C3\u0903\u0A83\u0C03\u0C83\u030E\u0348\u05F2\u115F\u1160\u16C1\u141C-\u142B\u1431\u1433\u1438\u144A\u2D4F\u3164\uFFA0]/gu;
+// A combining mark stays only on a letter: on its own it can show as a quote.
 export function plainName(name: string | undefined): string {
-  const plain = [...(name ?? "").normalize("NFC").replace(lookalikes, " ").replace(/[^\p{L}\p{M}\p{Nd},'-]+/gu, " ").trim()];
+  const plain = [...(name ?? "").normalize("NFC").replace(lookalikes, " ").replace(/(?:[^\p{L}\p{M}\p{Nd},'-]|(?<![\p{L}\p{M}])\p{M}+)+/gu, " ").trim()];
   return plain.length > nameLimit ? plain.slice(0, nameLimit - 1).join("").trimEnd() + "…" : plain.join("");
 }
 
