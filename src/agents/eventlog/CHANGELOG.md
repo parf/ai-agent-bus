@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.11
+
+Restarts after losing the bus, including a lost read while serving; a configuration error still stops it.
+
 ## 1.0.10
 
 The bundled bus client can name who a bigfile read is for; no change in what this agent does.

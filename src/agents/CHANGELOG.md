@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.31 — 2026-12-22
+
+FileScan, DBSync and Eventlog exit for a restart after losing the bus, and stop only for a real configuration error.
+
 ## 1.0.30 — 2026-12-22
 
 RAG, AI, Bedrock and IMAP append read a bigfile only when the daemon admits their caller too. The bundled Python client can name who a bigfile read is for.

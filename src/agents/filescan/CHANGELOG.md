@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.13
+
+Restarts after losing the bus at startup; a configuration error still stops it.
+
 ## 1.0.12
 
 The bundled bus client can name who a bigfile read is for; no change in what this agent does.

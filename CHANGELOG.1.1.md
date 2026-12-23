@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.25 — 2026-12-22
+
+FileScan, DBSync and Eventlog restart by themselves after losing the bus.
+
 ## 1.1.24 — 2026-12-22
 
 A bigfile read can name who it is for, and the daemon admits both; the Go, Python and TypeScript clients pass it. Message text marks the body apart from the route.
