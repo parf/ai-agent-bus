@@ -9,9 +9,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { idOrder, routeLifetimeMs, SendUncertain } from "../shared/router.ts";
 import { oneLine, readMessage, type TalkMessage } from "./message.ts";
-import { chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNot, type Answer, type Request } from "./talkapi.ts";
+import { chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNot, type Answer, type Request } from "./talkapi.ts";
 
-export type Room = { token: string; type: number; title: string; last?: string; activity: number };
+/** A conversation as the list shows it. `mark` changes when something new was written there. */
+export type Room = { token: string; type: number; title: string; last?: string; activity: number; mark: string };
 /** Who the account is, and where; the positions belong to this pair. */
 export type Me = { server: string; user: string };
 // last: the newest message handled. Without it, `since` is the server time from which messages count,
@@ -40,14 +41,17 @@ export const usual: Timing = { tickMs: 10_000, fullMs: 300_000, pollS: 30, retry
 export const windowS = 24 * 60 * 60;
 const pageSize = 100;
 const readersAtOnce = 5;
-// The changelog and the account's note to self carry nobody's messages.
-const silent = new Set([4, 6]);
+// The list tells changes by the second, and a message can enter it a moment after its own time. So each
+// look goes back this far, and `mark` keeps what is listed twice from being read twice.
+const overlapS = 30;
+/** Kinds of conversation without other people's messages: the changelog and the account's note to self. */
+export const silent = new Set([4, 6]);
 
 /** The server or the login fails as a whole, not one conversation. */
 class Down extends Error {
   constructor(message: string, readonly limitedS?: number) { super(message); this.name = "Down"; }
 }
-const everywhere = (a: Answer): boolean => a.status === 429 || a.status === 503 || (a.status >= 300 && a.status < 400 && a.status !== 304);
+const everywhere = (a: Answer): boolean => [429, 502, 503, 504].includes(a.status) || (a.status >= 300 && a.status < 400 && a.status !== 304);
 
 export class Receiver {
   private me?: Me;
@@ -57,7 +61,7 @@ export class Receiver {
   private wanted = new Set<string>();   // to be long-polled
   private polling = new Set<string>();  // long-polled now, a leaving one included until its request ends
   private reading = new Set<string>();  // read once, because the list showed something new
-  private readTo = new Map<string, string>(); // the list's last message when a conversation was read to its end
+  private readTo = new Map<string, string>(); // the mark with which a conversation was last read to its end
   private quiet = new Map<string, number>(); // a conversation that failed on its own rests until then
   private failed = new Map<string, string>(); // … and why, said once
   private misses = new Map<string, number>(); // reads in a row that got no answer
@@ -164,12 +168,12 @@ export class Receiver {
     this.me = me;
     // Leaving a conversation shows only in the whole list, so that is read now and then as well.
     const whole = this.fullAt === 0 || Date.now() - this.fullAt >= this.timing.fullMs;
-    const a = await this.call({ method: "GET", path: roomPath, params: { noStatusUpdate: 1, ...(whole ? {} : { modifiedSince: this.stamp }) } });
-    if (a.status !== 200 || !Array.isArray(a.data) || a.stamp === undefined) throw new Down(whyNot(a, "the list of conversations"));
-    const first = this.stamp === "", before = Number(this.stamp);
+    const first = this.stamp === "", before = Number(this.stamp) - overlapS;
+    const a = await this.call({ method: "GET", path: roomPath, params: { noStatusUpdate: 1, ...(whole ? {} : { modifiedSince: before }) } });
+    if (a.status !== 200 || !Array.isArray(a.data) || a.stamp === undefined) throw new Down(whyNoList(a));
     if (whole) { this.rooms.clear(); this.fullAt = Date.now(); }
     for (const row of a.data) {
-      const room = readRoom(row);
+      const room = readRoom(row, Number(a.stamp));
       if (!room || silent.has(room.type)) continue;
       this.rooms.set(room.token, room);
       if (this.spots.has(room.token)) continue;
@@ -210,7 +214,7 @@ export class Receiver {
     for (const room of this.rooms.values()) {
       if (this.reading.size >= readersAtOnce) return;
       const last = this.spots.get(room.token)?.last;
-      const news = room.last !== undefined && room.last !== this.readTo.get(room.token) && (idOrder(room.last, last ?? "0") ?? 0) > 0;
+      const news = room.mark !== this.readTo.get(room.token) && (room.last === undefined || (idOrder(room.last, last ?? "0") ?? 0) > 0);
       if (ready(room.token) && (last === undefined || news)) this.follow(room.token, this.reading);
     }
   }
@@ -239,7 +243,7 @@ export class Receiver {
   }
 
   private async read(token: string, poll: boolean): Promise<void> {
-    const spot = this.spots.get(token), listed = this.rooms.get(token)?.last;
+    const spot = this.spots.get(token), listed = this.rooms.get(token)?.mark;
     if (!spot) return;
     let skipped = 0, moved = false;
     try {
@@ -277,12 +281,18 @@ export class Receiver {
 
   /** The position just before the first message at or after `since` (server time). */
   private async locate(token: string, since: number): Promise<string | undefined> {
-    const a = await this.call({ method: "GET", path: chatPath(token), params: { lookIntoFuture: 0, limit: pageSize, setReadMarker: 0, noStatusUpdate: 1 } });
-    if (a.status === 304) return "0"; // nothing was ever written there
-    if (a.status !== 200 || !Array.isArray(a.data)) { this.gone(token, a); return undefined; }
-    const rows = (a.data as { id: number; timestamp: number }[]).filter(m => Number.isSafeInteger(m?.id)); // newest first
-    const old = rows.find(m => !(m.timestamp >= since));
-    return old ? String(old.id) : rows.length > 0 ? String(rows.at(-1)!.id - 1) : "0";
+    // Back from the newest message, page by page; `first` is the oldest seen so far.
+    for (let before = "0", first = 1; ;) {
+      const a = await this.call({ method: "GET", path: chatPath(token), params: { lookIntoFuture: 0, limit: pageSize, lastKnownMessageId: before, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });
+      if (a.status !== 304 && (a.status !== 200 || !Array.isArray(a.data))) { this.gone(token, a); return undefined; }
+      const rows = a.status === 304 ? [] : (a.data as { id: number; timestamp: number }[]).filter(m => Number.isSafeInteger(m?.id));
+      const old = rows.find(m => !(m.timestamp >= since));
+      if (old) return String(old.id);
+      if (rows.length > 0) first = rows.at(-1)!.id;
+      // An id that is no message of the conversation is a position as well.
+      if (rows.length < pageSize || a.given === undefined || a.given === before) return String(first - 1);
+      before = a.given;
+    }
   }
 
   // One conversation refuses: the account left it, or its lobby is closed. The list tells when it is back.
@@ -330,8 +340,11 @@ export class Receiver {
   }
 }
 
-function readRoom(row: any): Room | undefined {
+function readRoom(row: any, stamp: number): Room | undefined {
   if (!row || typeof row.token !== "string" || !/^[a-z0-9]{4,30}$/.test(row.token) || !Number.isInteger(row.type)) return undefined;
   const last = row.lastMessage && !Array.isArray(row.lastMessage) && Number.isSafeInteger(row.lastMessage.id) ? String(row.lastMessage.id) : undefined;
-  return { token: row.token, type: row.type, title: oneLine(row.displayName), activity: Number(row.lastActivity) || 0, ...(last ? { last } : {}) };
+  // A sensitive conversation hides its last message, and an expired one is gone. Then the time tells that
+  // there is news; one too fresh to be final differs at the next look, so the conversation is read again.
+  const activity = Number(row.lastActivity) || 0, mark = last ?? (activity < stamp - overlapS ? `${activity}` : `${activity} at ${stamp}`);
+  return { token: row.token, type: row.type, title: oneLine(row.displayName), activity, mark, ...(last ? { last } : {}) };
 }

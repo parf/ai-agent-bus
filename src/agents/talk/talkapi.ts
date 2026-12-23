@@ -120,6 +120,9 @@ export class Talk {
 }
 export const sameLogin = (a: Login, b: Login): boolean => a.server === b.server && a.user === b.user && a.password === b.password;
 
+export const noTalk = "Nextcloud Talk is not there for the account; install it on the server, or allow the account to use it";
+/** The same for the list of conversations: only a server or an account without Talk has none. */
+export const whyNoList = (a: Answer): string => (a.status === 403 || a.status === 404 ? noTalk : whyNot(a));
 /** Why an answer is no success, in one line for a person: what the status means here and what to do. */
 export function whyNot(a: Answer, where = "that conversation"): string {
   if (a.status >= 200 && a.status < 300) return "the server's answer was not Nextcloud Talk's; check server in the Configuration";

@@ -120,6 +120,43 @@ test("a new conversation is heard from its first message, but its old history is
   expect(r.texts()).toEqual(["hello, are you there?", "welcome"]);
 });
 
+test("a new conversation is heard from its first message even when many came at once", async () => {
+  begin();
+  const r = await agent().start();
+  const old = fake.room("busy1234", ["ann"]);
+  for (let i = 0; i < 130; i++) fake.say("busy1234", "ann", `history ${i}`, { at: fake.now() - 500 });
+  for (let i = 0; i < 230; i++) fake.say("busy1234", "ann", `n${i}`);
+  old.members.push("agentbus");
+  await until("all of them", () => r.heard.length >= 230);
+  await r.looks();
+  expect(r.texts()).toEqual(Array.from({ length: 230 }, (_, i) => `n${i}`));
+});
+
+test("a message that enters the list a little after its own time is not missed", async () => {
+  begin();
+  fake.room("idle1234", ["agentbus", "ann"]).activity -= 1000;
+  const r = await agent().start();
+  await r.looks();
+  fake.say("idle1234", "ann", "stored late", { at: fake.now() - 5 });
+  await until("it", () => r.heard.length === 1);
+});
+
+test("a conversation that hides its last message is read when it has news, and rests without", async () => {
+  begin();
+  fake.room("hidden12", ["agentbus", "ann"]).sensitive = true;
+  fake.say("hidden12", "ann", "old", { at: fake.now() - 100 });
+  const r = await agent().start();
+  // Two in one second: the list looks the same after the second one.
+  fake.say("hidden12", "ann", "one"); await until("the first", () => r.heard.length === 1);
+  fake.say("hidden12", "ann", "two"); await until("the second", () => r.heard.length === 2);
+  fake.ahead = 60;
+  await r.looks(3);
+  const asked = fake.asked(/chat/).length;
+  await r.looks(4);
+  expect(fake.asked(/chat/).length).toBe(asked);
+  expect(r.texts()).toEqual(["one", "two"]);
+});
+
 test("after a stop the agent goes on where it was, also in a conversation begun meanwhile", async () => {
   begin();
   fake.room("team1234", ["agentbus", "ann"]);

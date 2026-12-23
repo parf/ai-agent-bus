@@ -3,7 +3,7 @@
 import type { Login } from "./talkapi.ts";
 
 type Row = Record<string, any> & { id: number; timestamp: number; systemMessage: string };
-export type FakeRoom = { token: string; type: number; name: string; members: string[]; messages: Row[]; activity: number; lobby?: boolean; readOnly?: boolean };
+export type FakeRoom = { token: string; type: number; name: string; members: string[]; messages: Row[]; activity: number; lobby?: boolean; readOnly?: boolean; sensitive?: boolean };
 export type Seen = { method: string; path: string; params: Record<string, string>; user?: string };
 /** An answer in place of the server's own, for the requests it matches. */
 export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
@@ -79,7 +79,7 @@ export class FakeTalk {
     return {
       id: 1, token: room.token, type: room.type, name: room.name, displayName: other ? this.accounts.get(other)?.name ?? other : room.name, description: "",
       actorType: "users", actorId: me, attendeeId: 1, participantType: 3, readOnly: room.readOnly ? 1 : 0, lobbyState: room.lobby ? 1 : 0,
-      lastActivity: room.activity, lastMessage: last && !room.lobby ? last : [], unreadMessages: 0, isArchived: false, objectType: "", objectId: "",
+      lastActivity: room.activity, lastMessage: last && !room.lobby && !room.sensitive ? last : [], unreadMessages: 0, isArchived: false, objectType: "", objectId: "",
     };
   }
 

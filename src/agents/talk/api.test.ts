@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { FakeTalk, ocs } from "./fake-talk.ts";
-import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, Stopped, Talk, talkCall, whyNot, type Login } from "./talkapi.ts";
+import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, Stopped, Talk, talkCall, whyNoList, whyNot, type Login } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
 
 let fake: FakeTalk, login: Login;
@@ -94,6 +94,13 @@ test("what is not Talk's answer has no data, whatever its status", async () => {
   }
   fake.rules = [{ path: /./, answer: () => ocs(200, [], { "X-Chat-Last-Given": "12; x", "X-Nextcloud-Talk-Modified-Before": "-5" }) }];
   expect(await talkCall(login, me)).toMatchObject({ given: undefined, stamp: undefined });
+});
+
+test("a refusal says what the status means where it was met", async () => {
+  const at = (status: number) => whyNot({ status }, "#team");
+  expect([at(403), at(404), at(412), at(413), at(429), at(500), at(400)]).toEqual(["the account may not do that in #team (403)", "the account is not in #team (404)", "the lobby of #team is closed to the account (412)", "the message is too long for this server (413)", "the server limits requests now (429); try again later", "the server failed (500)", "the server refused the request (400)"]);
+  for (const status of [403, 404]) expect(whyNoList({ status })).toBe(noTalk);
+  expect(whyNoList({ status: 502 })).toBe("the server failed (502)");
 });
 
 test("a test never reaches a server that is not on this host", async () => {

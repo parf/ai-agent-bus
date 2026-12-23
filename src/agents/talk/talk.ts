@@ -16,10 +16,10 @@ import { defaultPolls, noConfiguration, parseConfig, resolvePlace, secretFault, 
 import { describe } from "./help.ts";
 import { indented, oneLine, personId, plainName, readMessage, type TalkMessage } from "./message.ts";
 import { parseCall, type Call } from "./parse.ts";
-import { Receiver, type Me, type Room } from "./receive.ts";
+import { Receiver, silent, type Me, type Room } from "./receive.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { TalkRouter } from "./routing.ts";
-import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, roomPath, sameLogin, Talk, whyNot, type Login } from "./talkapi.ts";
+import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
 
 const log = (line: string): void => console.error(`talk: ${line}`);
 const name = (process.env.AGENT_BUS_NAME ?? "").trim().toLowerCase();
@@ -136,20 +136,20 @@ async function read(call: Extract<Call, { method: "read" }>, deadline: number): 
 }
 
 type Row = { token: string; type: number; displayName: string };
-/** Every conversation the account is in, or why the list is not to be had. */
+/** Every conversation with other people the account is in, or why the list is not to be had. */
 async function rooms(who: Login, deadline: number): Promise<Row[] | string> {
   const a = await talk.call(who, { method: "GET", path: roomPath, params: { noStatusUpdate: 1, includeLastMessage: 0 } }, deadline);
-  return a.status === 200 && Array.isArray(a.data) ? (a.data as Row[]).filter(r => typeof r?.token === "string") : whyNot(a, "the list of conversations");
+  return a.status === 200 && Array.isArray(a.data) ? (a.data as Row[]).filter(r => typeof r?.token === "string" && !silent.has(r.type)) : whyNoList(a);
 }
 
-const kinds: Record<number, string> = { 1: "one-to-one", 2: "group", 3: "public", 5: "former one-to-one", 6: "note to self" };
+const kinds: Record<number, string> = { 1: "one-to-one", 2: "group", 3: "public", 5: "former one-to-one" };
 async function channels(call: Extract<Call, { method: "channels" }>, deadline: number): Promise<Result> {
   const cfg = await configuration(), who = await login(cfg);
   const rows = await rooms(who, deadline);
   if (typeof rows === "string") return fail(rows);
   const f = call.filter?.toLowerCase();
-  const list = rows.filter(r => kinds[r.type] !== undefined)
-    .map(r => ({ token: r.token, name: oneLine(r.displayName), type: kinds[r.type]!, aliases: Object.keys(cfg.aliases).filter(k => cfg.aliases[k] === r.token) }))
+  const list = rows
+    .map(r => ({ token: r.token, name: oneLine(r.displayName), type: kinds[r.type] ?? "other", aliases: Object.keys(cfg.aliases).filter(k => cfg.aliases[k] === r.token) }))
     .filter(r => !f || [r.name, `#${r.token}`, ...r.aliases].some(s => s.toLowerCase().includes(f)));
   return ok(list.map(r => `#${r.token}${r.aliases.map(k => ` ${k}`).join("")} ${r.name} (${r.type})`).join("\n") || (f ? "no such conversation" : "the account is in no conversation"), { count: list.length, channels: list });
 }
@@ -175,7 +175,7 @@ async function whoami(deadline: number): Promise<Result> {
   if (b.status !== 200 || !b.data) return fail(whyNot(b, "that server"));
   const version = (v: unknown) => (typeof v === "string" && /^[\w.+ -]{1,40}$/.test(v) ? v : "unknown");
   const spreed = b.data.capabilities?.spreed;
-  if (!spreed) return fail(`Nextcloud Talk is not there for the account ${a.data.id}; install it on the server, or allow the account to use it`);
+  if (!spreed) return fail(noTalk);
   const nextcloud = version(b.data.version?.string), talkVersion = version(spreed.version), trouble = receiver.trouble();
   return ok(`${a.data.id} (${oneLine(a.data.displayname)}) on ${who.server}: Nextcloud ${nextcloud}, Talk ${talkVersion}${trouble ? `; nothing arrives now: ${trouble}` : ""}`, {
     user: a.data.id, name: oneLine(a.data.displayname), server: who.server, nextcloud, talk: talkVersion, ...(trouble ? { trouble } : {}),
@@ -216,6 +216,8 @@ async function handle(e: Message): Promise<string | null> {
   catch (error) {
     if (error instanceof SubscriptionError) return render(json, fail(error.code));
     if (error instanceof NotReady || error instanceof DeadlinePassed || error instanceof LoginRefused || error instanceof NoAnswer) return render(json, fail(error.message));
+    // Not a refusal that says what to do: the journal gets the reason, the caller only that it failed.
+    log(`warning: ${call.method} failed: ${oneLine(error instanceof Error ? error.message : "unknown", 200)}`);
     return render(json, fail(`${call.method} failed`));
   }
 }
