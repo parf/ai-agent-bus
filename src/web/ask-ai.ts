@@ -30,6 +30,9 @@ export type AskAIJob = {
   message?: string;
 };
 
+/** A message the session put in the panel by itself; it answers no question. */
+export type AskAIPost = { id: string; session: string; time: number; text: string };
+
 type RunnerRequest =
   | { action: "open" | "reset"; runtime?: AskAIRuntime }
   | { action: "status" | "renew" | "compact" }
@@ -37,8 +40,8 @@ type RunnerRequest =
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
-type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean; start_again?: boolean };
-type JobReply = { job?: AskAIJob; jobs?: AskAIJob[] };
+type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean; start_again?: boolean; latest_post?: number };
+type JobReply = { job?: AskAIJob; jobs?: AskAIJob[]; posts?: AskAIPost[]; session?: string };
 export type AskAIReply = SessionReply & JobReply;
 type RunnerReply = AskAIReply;
 
@@ -151,6 +154,22 @@ function decodeJob(value: unknown, owner: string): AskAIJob | undefined {
   };
 }
 
+const postTime = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/** The valid posts of a history reply. A bad one is left out: posts never cost the answers beside them. */
+export function decodePosts(value: unknown): AskAIPost[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const posts: AskAIPost[] = [];
+  for (const row of value.slice(-10)) {
+    if (!row || typeof row !== "object") continue;
+    const { id, session, time, text } = row as Record<string, unknown>;
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || typeof session !== "string" || session.length > 64 ||
+        !postTime(time) || typeof text !== "string" || !text.trim() || text.length > 16_000) continue;
+    posts.push({ id, session, time, text });
+  }
+  return posts;
+}
+
 /** Whether a bus person can own a user-account runner here: their login name,
  *  by this host's rule, the one setup applies (internal/askai LoginName). A Mac
  *  short name may hold dots. The table both sides test is
@@ -235,7 +254,10 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       if (!Array.isArray(reply.jobs) || reply.jobs.length > 6) return failure("The user-account runner returned invalid Ask AI history.");
       const jobs = reply.jobs.map(row => decodeJob(row, you));
       if (jobs.some(row => row === undefined)) return failure("The user-account runner returned invalid Ask AI history.");
-      return { state: "jobs", jobs: jobs as AskAIJob[] };
+      return {
+        state: "jobs", jobs: jobs as AskAIJob[], posts: decodePosts(reply.posts),
+        session: typeof reply.session === "string" && reply.session.length <= 64 ? reply.session : undefined,
+      };
     }
     return {
       state: reply.state,
@@ -246,6 +268,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
       attached: reply.attached === true ? true : undefined,
       start_again: reply.start_again === true ? true : undefined,
+      latest_post: postTime(reply.latest_post) ? reply.latest_post : undefined,
     };
   } catch (error) {
     if (error instanceof Refusal && error.status === 401) return failure("Sign in to use Ask AI.");

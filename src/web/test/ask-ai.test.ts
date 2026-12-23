@@ -420,6 +420,30 @@ test("session health and controls stay bound to the owner's existing runner", as
   }
 });
 
+test("the Web Face passes the newest post's time and valid posts on, and a bad post never costs the answers", async () => {
+  runnerReply = { state: "ready", latest_post: 7 };
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual({ state: "ready", latest_post: 7 });
+  for (const latest_post of [0, -1, 1.5, "7"]) {
+    rawRunnerBody = JSON.stringify({ state: "ready", latest_post });
+    expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual({ state: "ready" });
+  }
+  const job = { ...acceptedJob, state: "answer", message: "kept", sequence: 2 };
+  const good = { id: "P1", session: "s", time: 7, text: "<i>hi</i>" };
+  const jobs = async (more: object) => {
+    rawRunnerBody = JSON.stringify({ state: "jobs", jobs: [job], ...more });
+    return (await request("/ask-ai", ALICE, { action: "jobs" })).json();
+  };
+  expect(await jobs({ posts: [good, { ...good, text: " " }, { ...good, id: "a b" }, { ...good, time: 0 }, { ...good, text: "x".repeat(16_001) }, null], session: "s" }))
+    .toEqual({ state: "jobs", jobs: [job], posts: [good], session: "s" });
+  expect(await jobs({ posts: "none", session: 4 })).toEqual({ state: "jobs", jobs: [job] });
+  // A runner from before posts sends neither.
+  expect(await jobs({})).toEqual({ state: "jobs", jobs: [job] });
+  // The largest reply a runner may send, near the daemon's 1 MiB.
+  const wide = "\u0001".repeat(16_000);
+  const full = await jobs({ posts: Array.from({ length: 9 }, (_, i) => ({ ...good, id: `P${i}`, text: wide })), session: "s" }) as AskAIReply;
+  expect([full.jobs?.length, full.posts?.length, full.posts?.at(-1)?.text === wide]).toEqual([1, 9, true]);
+});
+
 test("the panel sends the owner's runtime choice and shows the runner's named refusal and enabled list", async () => {
   runnerReply = { state: "starting", enabled_runtimes: ["claude"] };
   expect(await (await request("/ask-ai", ALICE, { action: "open", runtime: "claude", owner: "bob" })).json())

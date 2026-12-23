@@ -16,6 +16,7 @@ func installAskAIPurgeFixture(t *testing.T, home string) (state, work, claude st
 	work = askai.WorkDir(home)
 	claude = filepath.Join(home, ".claude", "projects", "saved.jsonl")
 	writeBuildFixture(t, filepath.Join(state, "jobs", "saved"), []byte("Ask AI job"), 0o600)
+	writeBuildFixture(t, filepath.Join(state, "jobs", "posts.json"), []byte("[]"), 0o600)
 	writeBuildFixture(t, filepath.Join(work, "nested", "scratch"), []byte("Ask AI work"), 0o600)
 	writeBuildFixture(t, claude, []byte("Claude record"), 0o600)
 	if err := os.Symlink(filepath.Join(home, ".claude"), filepath.Join(state, "outside")); err != nil {

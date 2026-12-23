@@ -29,7 +29,7 @@ func TestGuidesAreWrittenRefreshedAndNeverClobberThePersonsOwn(t *testing.T) {
 	}
 	for _, name := range GuideFiles {
 		body, err := os.ReadFile(filepath.Join(work, name))
-		if err != nil || !bytes.HasPrefix(body, []byte(GuideMarker)) || !strings.Contains(string(body), filepath.Join(old, "docs")) || !strings.Contains(string(body), filepath.Join(old, "INSTALL.md")) {
+		if err != nil || !bytes.HasPrefix(body, []byte(GuideMarker)) || !strings.Contains(string(body), filepath.Join(old, "docs")) || !strings.Contains(string(body), filepath.Join(old, "INSTALL.md")) || !strings.Contains(string(body), "`post_to_panel` tool of the `agent-bus-ask-ai-client` MCP server") {
 			t.Fatalf("%s at install: %v\n%s", name, err, body)
 		}
 	}

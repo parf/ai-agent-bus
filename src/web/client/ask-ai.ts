@@ -1,8 +1,9 @@
 import { askAIMarkdownNodes } from "./ask-ai-markdown.ts";
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
 import { askAIRuntimes, isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runtime.ts";
-import { ASK_AI_NO_ANSWER_MS, askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAIRestartWarning, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { ASK_AI_HIDDEN_POLL_MS, ASK_AI_NO_ANSWER_MS, ASK_AI_VISIBLE_POLL_MS, askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAIRestartWarning, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
+import { openAskAIPosts } from "./ask-ai-posts.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 import { checkAskAIReadiness } from "./ask-ai-readiness.ts";
 import { runnerContact, runnerSetupURL, runnerUnreachable } from "../ask-ai-availability.ts";
@@ -62,6 +63,10 @@ export function initAskAI() {
   if (!principal) return;
   const history = openAskAIHistory(principal);
   let exchanges = history.change(rows => rows);
+  const posts = openAskAIPosts(principal);
+  let latestPost = 0;
+  let readingPosts = false;
+  let observing = 0;
   const form = dialog.querySelector<HTMLFormElement>("[data-ask-ai-form]");
   const status = dialog.querySelector<HTMLElement>("[data-ask-ai-status]");
   const health = dialog.querySelector<HTMLElement>("[data-ask-ai-health]");
@@ -88,7 +93,7 @@ export function initAskAI() {
   let watching: AbortController | undefined;
   let jobs: AskAIJob[] = [];
   let current: Reply | undefined;
-  let clock: ReturnType<typeof setInterval> | undefined;
+  let clock: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let signingOut = false;
   // A restart ended the old session and the new one is not up yet: a start that fails says both.
@@ -114,6 +119,9 @@ export function initAskAI() {
 
   function setHealth(reply: Reply) {
     current = reply;
+    if (reply.latest_post) void readPosts(reply.latest_post);
+    // From here on every post is new to this browser, also one whose session has ended by the next opening.
+    else if (reply.state === "ready" && !posts.read()) posts.take([]);
     if (!health) return;
     const runtime = reply.state === "ready" ? (reply.runtime ? `${reply.runtime}, running` : "Running")
       : reply.runtime ?? (reply.state === "failed" || reply.state === "disabled" ? "No active session" : "");
@@ -179,6 +187,31 @@ export function initAskAI() {
     setSettingsOpen(true);
   }
 
+  // A visible panel shows a new post within the shorter wait.
+  function poll() {
+    clearTimeout(clock);
+    clock = setTimeout(() => {
+      // One request at a time: a slow runner's answer is waited for, not cut off by the next question.
+      if (current?.state === "ready" && !busy && !observing) observe("status", true);
+      poll();
+    }, document.hidden ? ASK_AI_HIDDEN_POLL_MS : ASK_AI_VISIBLE_POLL_MS);
+  }
+
+  document.addEventListener("visibilitychange", () => { if (dialog.open) poll(); });
+
+  // The status names the newest post; the history reply holds it. Trouble here leaves the posts for the next status.
+  async function readPosts(latest: number) {
+    latestPost = Math.max(latestPost, latest);
+    if (signingOut || readingPosts || (posts.read()?.seen ?? 0) >= latest) return;
+    readingPosts = true;
+    try {
+      const reply = await request({ action: "jobs" });
+      if (signingOut || !reply.posts) return;
+      posts.take(reply.posts, reply.session);
+      showThread();
+    } catch { /* The next status names it again. */ } finally { readingPosts = false; }
+  }
+
   function observe(action: "reopen" | "status", quiet = false) {
     if (!form || !status || busy || signingOut) return;
     readiness?.abort();
@@ -187,6 +220,7 @@ export function initAskAI() {
       showReady({ state: "starting" });
       status.textContent = "Checking your Ask AI session…";
     }
+    observing++;
     void checkAskAIReadiness(action === "reopen", reply => {
       if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
       if (reply.state === "ready") restarting = false;
@@ -195,7 +229,7 @@ export function initAskAI() {
       if (!quiet || reply.state !== "ready" || reply.message) {
         showStatus(reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
       }
-    }, readiness.signal, request);
+    }, readiness.signal, request).finally(() => { observing--; });
   }
   button.addEventListener("click", () => {
     // The `a` key clicks this button, also while the panel is open.
@@ -212,14 +246,12 @@ export function initAskAI() {
     observe("reopen");
     if (form) void recoverJobs();
     toNewest(true);
-    clock = setInterval(() => {
-      if (current?.state === "ready" && !busy) observe("status", true);
-    }, 15_000);
+    poll();
   });
   dialog.addEventListener("close", () => {
     readiness?.abort();
     watching?.abort();
-    clearInterval(clock);
+    clearTimeout(clock);
     clearTimeout(noAnswer);
     if (confirmRestart) confirmRestart.hidden = true;
     selected = undefined;
@@ -324,7 +356,7 @@ export function initAskAI() {
         state: row.status === "pending" ? "accepted" : row.status,
         message: row.status === "lost" ? "This reply was lost." : row.answer,
       };
-    })).map(line => message(line.who, line.text, line.at)));
+    }), Date.now(), posts.read()?.rows).map(line => message(line.who, line.text, line.at)));
     clearTimeout(noAnswer);
     const waiting = exchanges.findLast(row => row.status === "pending");
     const left = waiting ? waiting.time + ASK_AI_NO_ANSWER_MS - Date.now() : 0;
@@ -355,18 +387,19 @@ export function initAskAI() {
     watching?.abort();
     jobs = [];
     exchanges = history.change(() => []);
+    posts.clear(latestPost);
     reportJobs("");
     showThread();
   }
   discardHistory = () => {
     signingOut = true;
     readiness?.abort();
-    clearInterval(clock);
+    clearTimeout(clock);
     clearHistory();
   };
   dialog.querySelector("[data-ask-ai-clear-history]")?.addEventListener("click", clearHistory);
   window.addEventListener("storage", event => {
-    if (event.key !== history.key && event.key !== null) return;
+    if (event.key !== history.key && event.key !== posts.key && event.key !== null) return;
     exchanges = history.read();
     jobs = jobs.filter(job => exchanges.some(row => row.id === job.id));
     if (!jobPending()) watching?.abort();

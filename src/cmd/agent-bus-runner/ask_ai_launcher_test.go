@@ -685,6 +685,95 @@ func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testi
 	}
 }
 
+// Every start has its own post socket, for the person alone, and it ends with
+// the session: a client left over from one session cannot post in the next.
+func TestAskAIPostSocketIsTheSessionsOwnAndThePersonsOnly(t *testing.T) {
+	base, uid := shortAskAIBase(t), os.Geteuid()
+	place := askAIPlace{base: base, job: "ch-", bridge: "c.sock", tmux: "/nonexistent/tmux"}
+	jobs, err := askai.OpenJobs(t.TempDir(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foreign atomic.Bool
+	peer := func(*net.UnixConn) (int, error) {
+		if foreign.Load() {
+			return uid + 1, nil
+		}
+		return uid, nil
+	}
+	sockets := make(chan string, 2)
+	launch := func(_ context.Context, opts askaiexec.LauncherOptions) (askAIProcess, error) {
+		sockets <- opts.PostSocket
+		go func() {
+			if conn, err := net.Dial("unix", opts.BridgeSocket); err == nil {
+				_ = json.NewEncoder(conn).Encode(map[string]string{"kind": "ready"})
+				t.Cleanup(func() { conn.Close() })
+			}
+		}()
+		return &fakeLauncherProcess{done: make(chan struct{})}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
+		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, launch, peer, signedIn)
+	}, jobs)
+	defer controller.Close()
+	post := func(path, text string) string {
+		conn, rows := dialBridge(t, path)
+		defer conn.Close()
+		_ = json.NewEncoder(conn).Encode(map[string]string{"text": text})
+		line, _ := rows.ReadString('\n')
+		return strings.TrimSpace(line)
+	}
+	texts := func() (out []string) {
+		if posts := controller.Dispatch(ctx, askai.Request{Action: askai.History}).Posts; posts != nil {
+			for _, p := range *posts {
+				out = append(out, p.Text)
+			}
+		}
+		return out
+	}
+
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	waitAskAIState(t, controller, askai.Ready)
+	first := <-sockets
+	socket, err := os.Stat(first)
+	if err != nil || socket.Mode().Perm() != 0600 {
+		t.Fatalf("post socket: %v %v", socket, err)
+	}
+	if dir, err := os.Stat(filepath.Dir(first)); err != nil || dir.Mode().Perm() != 0700 {
+		t.Fatalf("its directory: %v %v", dir, err)
+	}
+	if got := post(first, "mine"); got != "{}" {
+		t.Fatalf("the person's own post: %q", got)
+	}
+	foreign.Store(true)
+	if got := post(first, "theirs"); got != "" {
+		t.Fatalf("another login was answered: %q", got)
+	}
+	foreign.Store(false)
+
+	controller.Dispatch(ctx, askai.Request{Action: askai.Stop})
+	if _, err := net.Dial("unix", first); err == nil {
+		t.Fatal("an ended session's post socket still answers")
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatalf("an ended session's post socket is still there: %v", err)
+	}
+	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
+	waitAskAIState(t, controller, askai.Ready)
+	second := <-sockets
+	if second == first {
+		t.Fatal("the next session reuses the post socket")
+	}
+	if got := post(second, "next"); got != "{}" {
+		t.Fatalf("a post in the next session: %q", got)
+	}
+	if got := strings.Join(texts(), " "); got != "mine next" {
+		t.Fatalf("kept posts: %q", got)
+	}
+}
+
 // The runner's options say Retire only for Reset's start, as the controller marks it.
 func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

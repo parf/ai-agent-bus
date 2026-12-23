@@ -58,7 +58,14 @@ export function askAIRestartWarning(working: boolean): string {
     : "A restart ends this conversation: the AI will remember nothing of it.";
 }
 
-export interface AskAILine { who: "You" | "Ask AI" | ""; text: string; at?: number }
+/** Who a post is from: the AI, by itself and not in answer to a question. */
+export const ASK_AI_POSTED = "Message from Ask AI";
+
+/** How often an open panel asks for the session's state, which also names a new post. */
+export const ASK_AI_VISIBLE_POLL_MS = 5_000;
+export const ASK_AI_HIDDEN_POLL_MS = 15_000;
+
+export interface AskAILine { who: "You" | "Ask AI" | typeof ASK_AI_POSTED | ""; text: string; at?: number }
 
 // A bubble's header time, as "07:31 PM".
 export function askAIClock(ms: number): string {
@@ -68,10 +75,16 @@ export function askAIClock(ms: number): string {
 // The thread, oldest first: each question and what came of it. A line marks
 // where a new session began, since the CLI remembers nothing of an ended one.
 export function askAIThread(jobs: readonly { session?: string; question: string; state: string; started?: number; message?: string }[],
-  now = Date.now()): AskAILine[] {
+  now = Date.now(), posts: readonly { time: number; text: string }[] = []): AskAILine[] {
   const lines: AskAILine[] = [];
   let session: string | undefined;
+  let next = 0;
+  // A post stands by its time between the exchanges, never inside one.
+  const postsBefore = (time: number) => {
+    for (; next < posts.length && posts[next]!.time < time; next++) lines.push({ who: ASK_AI_POSTED, text: posts[next]!.text, at: posts[next]!.time });
+  };
   for (const job of jobs) {
+    if (job.started !== undefined) postsBefore(job.started);
     if (session !== undefined && job.session !== undefined && job.session !== session) lines.push({ who: "", text: "New session" });
     session = job.session ?? session;
     lines.push({ who: "You", text: job.question, at: job.started });
@@ -79,5 +92,6 @@ export function askAIThread(jobs: readonly { session?: string; question: string;
     // The job records when the question was asked; the answer's header shows that time.
     lines.push({ who: "Ask AI", text: working ? (job.started !== undefined && now - job.started >= ASK_AI_NO_ANSWER_MS ? NO_ANSWER : "Working…") : job.message ?? "", at: job.started });
   }
+  postsBefore(Infinity);
   return lines;
 }

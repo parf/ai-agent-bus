@@ -386,24 +386,32 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	if err := checkAskAIBridgePath(path, place.base); err != nil {
 		return nil, err
 	}
+	// The post socket is this start's own too: a client left over from an
+	// ended session has no way to the next one.
+	postPath := filepath.Join(job, "p.sock") // no longer than any bridge's name
 	// Each start's own tmux socket sits beside the fixed name (askaiexec).
 	own := filepath.Join(parent, "tmux-00000000.sock")
-	if place.maxSocket > 0 && max(len(path), len(tmuxSocket), len(own)) > place.maxSocket {
+	if place.maxSocket > 0 && max(len(path), len(postPath), len(tmuxSocket), len(own)) > place.maxSocket {
 		return nil, &askai.Prerequisite{Hint: "Ask AI cannot bind its sockets: the path " + path + " is longer than this system allows."}
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	listener, err := listenAskAI(path)
 	if err != nil {
 		return nil, err
 	}
-	listener.SetUnlinkOnClose(false)
 	defer func() {
 		if !handedOff {
 			_ = listener.Close()
 		}
 	}()
-	if err := os.Chmod(path, 0600); err != nil {
+	posts, err := listenAskAI(postPath)
+	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if !handedOff {
+			_ = posts.Close()
+		}
+	}()
 	sessionID := ""
 	if runtime == "claude" {
 		var id [16]byte
@@ -412,7 +420,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		id[8] = id[8]&0x3f | 0x80
 		sessionID = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 	}
-	opts.SessionID, opts.BridgeSocket, opts.TmuxSocket = sessionID, path, tmuxSocket
+	opts.SessionID, opts.BridgeSocket, opts.PostSocket, opts.TmuxSocket = sessionID, path, postPath, tmuxSocket
 	// The session outlives a start that fails, so the person can see why: its
 	// server ends by Close (the session's Stop) or by Start again, never by
 	// the start's own context.
@@ -433,6 +441,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 		case <-ctx.Done():
 		}
 		_ = listener.Close()
+		_ = posts.Close()
 	}()
 	if err := listener.SetDeadline(time.Now().Add(connect)); err != nil {
 		return nil, err
@@ -459,14 +468,18 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	}
 	// The runner speaks to its own server, never to whatever the fixed name records later.
 	var stop sync.Once
-	session := askai.Runtime{
-		Accept: func() (net.Conn, error) {
-			conn, err := acceptAskAIBridge(listener, uid, peerUID)
+	accept := func(from *net.UnixListener) func() (net.Conn, error) {
+		return func() (net.Conn, error) {
+			conn, err := acceptAskAIBridge(from, uid, peerUID)
 			if err != nil {
 				return nil, err
 			}
 			return conn, nil
-		},
+		}
+	}
+	session := askai.Runtime{
+		Accept:      accept(listener),
+		AcceptPost:  accept(posts),
 		Reconnect:   askAILauncherConnect,
 		ReadyWithin: ready,
 		NotReady:    &askai.Prerequisite{Hint: fmt.Sprintf("Your %s session connected but did not get ready for Ask AI within %s; it was stopped. Select Start again, and if it happens again, attach while it starts: %s", name, askAILauncherReady, askai.AttachCommand(place.tmux, serverSocket, opts.TmuxSession)), Runtime: name},
@@ -474,6 +487,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 			var err error
 			stop.Do(func() {
 				_ = listener.Close()
+				_ = posts.Close()
 				// A server that did not stop keeps its socket and record (askaiexec).
 				if err = proc.Close(); err != nil {
 					log.Printf("Ask AI: stopping the %s session: %v", runtime, err)
@@ -492,6 +506,20 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	}
 	handedOff = true
 	return askai.NewSession(conn, session), nil
+}
+
+// listenAskAI binds one of a start's sockets, for the person alone.
+func listenAskAI(path string) (*net.UnixListener, error) {
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := os.Chmod(path, 0600); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }
 
 func askAILauncherName(runtime string) string {

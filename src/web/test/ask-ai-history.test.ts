@@ -514,3 +514,163 @@ test("the open panel says by itself that there is no answer yet, once 90 s have 
     expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
   }, runningJobs());
 });
+
+const POSTS = `${ALICE}:posts`;
+const told = (n: number, text: string, session = "s1") => ({ id: `post-${n}`, session, time: n, text });
+// A runner with posts: its status names the newest, its history reply carries them.
+const withPosts = (posts: () => ReturnType<typeof told>[], session = "s1", also: (action: string) => object | undefined = () => undefined) => (action: string) =>
+  also(action) ?? (action === "status" || action === "renew" ? { state: "ready", latest_post: posts().at(-1)?.time }
+    : action === "jobs" ? { state: "jobs", jobs: [], posts: posts(), session } : undefined);
+const seen = (text: string, part: string) => text.split(part).length - 1;
+
+// The panel's poll waits, run at once and recorded; every other timer keeps its time.
+async function quickPolls(run: (waits: number[]) => Promise<void>) {
+  const real = globalThis.setTimeout, waits: number[] = [];
+  globalThis.setTimeout = ((f: () => void, ms?: number) => {
+    const poll = ms === 5_000 || ms === 15_000;
+    if (poll) waits.push(ms);
+    return real(f, poll ? 10 : ms);
+  }) as typeof setTimeout;
+  try { await run(waits); } finally { globalThis.setTimeout = real; }
+}
+
+test("a message the AI posts shows in the open panel within one poll, once, by its time and marked as the AI's own", async () => {
+  await quickPolls(async waits => {
+    let posts: ReturnType<typeof told>[] = [];
+    const storage = new Map([[ALICE, JSON.stringify([entry(100), entry(300)])]]);
+    await panel(storage, async page => {
+      page.open();
+      await Bun.sleep(30);
+      expect(page.text()).not.toContain("Message from Ask AI");
+      posts = [told(200, "hello from the terminal")];
+      await Bun.sleep(60);
+      expect(page.text()).toMatch(/Question 100.*Message from Ask AI · [^h]*hello from the terminal.*Question 300/);
+      posts = [...posts, told(400, "<b>second</b>"), told(401, "third")];
+      await Bun.sleep(60);
+      for (const text of ["hello from the terminal", "<b>second</b>", "third"]) expect(seen(page.text(), text), text).toBe(1);
+      expect(page.text()).toMatch(/Question 300.*second.*third/);
+      // One history read for each news, none while there is none.
+      expect(page.calls.filter(action => action === "jobs")).toHaveLength(2);
+      expect(new Set(waits)).toEqual(new Set([5_000]));
+      (document as unknown as { hidden: boolean }).hidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(waits.at(-1)).toBe(15_000);
+      (document as unknown as { hidden: boolean }).hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(waits.at(-1)).toBe(5_000);
+    }, undefined, undefined, "panel", undefined, withPosts(() => posts));
+  });
+});
+
+test("a poll waits for a slow runner's answer and never cuts it off", async () => {
+  await quickPolls(async () => {
+    let answers = 0;
+    await panel(new Map(), async page => {
+      const quick = globalThis.fetch;
+      globalThis.fetch = (async (url: string, options: { body: URLSearchParams; signal?: AbortSignal }) => {
+        if (!answers || options.body.get("action") !== "status") { answers++; return quick(url, options as never); }
+        await Bun.sleep(70);
+        if (options.signal?.aborted) throw new Error("cut off");
+        answers++;
+        return quick(url, options as never);
+      }) as unknown as typeof fetch;
+      page.open();
+      await Bun.sleep(250);
+      expect(answers).toBeGreaterThanOrEqual(4);
+    });
+  });
+});
+
+test("a post shows once in two pages, survives a reload, and never comes back after Clear history", async () => {
+  const storage = new Map<string, string>();
+  let posts = [told(1, "from an older session", "s0"), told(2, "alpha")];
+  const act = withPosts(() => posts);
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    // A browser that never had the thread starts with the running session.
+    expect(page.text()).not.toContain("older session");
+    expect(seen(page.text(), "alpha")).toBe(1);
+  }, undefined, undefined, "panel", undefined, act);
+  await panel(storage, async page => { // the second page, or the first after a reload
+    page.open();
+    await Bun.sleep(5);
+    expect(seen(page.text(), "alpha")).toBe(1);
+    expect(page.calls).not.toContain("jobs");
+    // The other page cleared the thread: its posts go here as well.
+    storage.set(POSTS, JSON.stringify({ seen: 2, rows: [] }));
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: POSTS }));
+    expect(page.text()).toBe("");
+    posts = [...posts, told(3, "beta")];
+  }, undefined, undefined, "panel", undefined, act);
+  for (const clears of [true, false]) await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    expect(page.text()).not.toContain("alpha");
+    expect(seen(page.text(), "beta")).toBe(clears ? 1 : 0);
+    if (clears) page.clear();
+    expect(page.text()).toBe("");
+  }, undefined, undefined, "panel", undefined, act);
+});
+
+test("Clear history while a post is being read keeps that post away", async () => {
+  const storage = new Map<string, string>();
+  const reply = Promise.withResolvers<Response>();
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    expect(page.calls).toContain("jobs");
+    page.clear();
+    reply.resolve(Response.json({ state: "jobs", jobs: [], posts: [told(5, "too late")], session: "s1" }));
+    await Bun.sleep(5);
+    expect(page.text()).toBe("");
+  }, reply.promise, undefined, "panel", { state: "ready", latest_post: 5 });
+});
+
+test("a post made after the panel closed is there at the next opening, also when its session has ended", async () => {
+  const storage = new Map<string, string>();
+  await panel(storage, async page => { page.open(); await Bun.sleep(5); });
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    expect(page.text()).toContain("while you were away");
+  }, undefined, undefined, "panel", undefined, action => action === "jobs" ? { state: "jobs", jobs: [], posts: [told(9, "while you were away")] }
+    : { state: "failed", message: "No session.", start_again: true, latest_post: 9 });
+});
+
+test("a post while a question is open leaves the question working, and its answer takes its own place", async () => {
+  await quickPolls(async () => {
+    let posts: ReturnType<typeof told>[] = [];
+    const asked = Date.now() - 1000;
+    const storage = new Map([[ALICE, JSON.stringify([{ ...entry(1, "pending", ""), time: asked }])]]);
+    let done = false;
+    const job = () => ({ id: id(1), owner: "alice", session: "s1", started: asked, sequence: done ? 2 : 1, question: "Question 1", state: done ? "answer" : "accepted", message: done ? "The answer." : undefined });
+    await panel(storage, async page => {
+      page.open();
+      await Bun.sleep(30);
+      posts = [told(asked + 500, "a note")];
+      await Bun.sleep(60);
+      expect(page.text()).toMatch(/Question 1.*Working….*a note/);
+      expect(page.stopShown()).toBe(true);
+      expect(page.sendDisabled()).toBe(true);
+      done = true;
+    }, undefined, undefined, "panel", undefined, withPosts(() => posts, "s1", action => action === "jobs" ? { state: "jobs", jobs: [job()], posts, session: "s1" } : undefined));
+    await panel(storage, async page => {
+      page.open();
+      await Bun.sleep(30);
+      expect(page.text()).toMatch(/Question 1.*The answer\..*a note/);
+      expect(seen(page.text(), "a note")).toBe(1);
+    }, undefined, undefined, "panel", undefined, withPosts(() => posts, "s1", action => action === "jobs" ? { state: "jobs", jobs: [job()], posts, session: "s1" } : undefined));
+  });
+});
+
+test("signing out deletes the posts with the thread, and a history reply without posts changes nothing", async () => {
+  const storage = new Map([[POSTS, JSON.stringify({ seen: 2, rows: [told(2, "kept")] })], ["theme", "dark"]]);
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    expect(page.text()).toContain("kept");
+    page.signOut();
+    expect([...storage.keys()]).toEqual(["theme"]);
+  }, undefined, undefined, "panel", { state: "ready", latest_post: 7 }); // named, but the jobs reply carries none
+});

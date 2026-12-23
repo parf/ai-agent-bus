@@ -3,7 +3,7 @@
 // person. Never a session agent, an inbox, a push or a resource.
 import { lstatSync, realpathSync, type Stats } from "node:fs";
 import { dirname, join } from "node:path";
-import { PERSON_CALL_WAIT } from "./ask-ai-instructions.ts";
+import { ASK_AI_POST_HINT, PERSON_CALL_WAIT } from "./ask-ai-instructions.ts";
 import { accountName, DARWIN_SYSTEM_RUNTIME_DIR, socketDirs, SYSTEM_RUNTIME_DIR } from "./bus.ts";
 
 /** The switch the Ask AI launcher sets; refused beside any other identity. */
@@ -173,3 +173,7 @@ export function trustedSocketDir(path: string, uid: number, systemAccount: strin
 export const PERSON_INSTRUCTIONS = "AgentBus tools as the signed-in person, on their account's own socket: list records, read, set and delete " +
   "key-value entries, take, inspect and release locks, manage schedules and big values, send or call any agent as the person, " +
   "and collect a late answer to one of these calls with ab_consume and the topic and tag ab_call gave.";
+
+/** The same in a session that can post in the person's panel. The tool comes first: Codex's guide has a server's
+ *  first 512 characters stand on their own. */
+export const PERSON_POST_INSTRUCTIONS = `${ASK_AI_POST_HINT} ${PERSON_INSTRUCTIONS}`;

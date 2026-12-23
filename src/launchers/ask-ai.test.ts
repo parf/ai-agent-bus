@@ -990,6 +990,7 @@ test("Ask AI allows every admin tool, every offered client tool and every verb, 
     ...askAITools,
     ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
     ...Object.keys(PERSON_TOOLS).filter(personOffers).map(t => "mcp__agent-bus-ask-ai-client__" + t),
+    "mcp__agent-bus-ask-ai-client__post_to_panel",
     ...ASK_AI_CLI_ALLOWED.map(v => `Bash(${PERSON} ${v}:*)`),
   ]);
   // The person's admin tool: destructive tools and issuing a token run too, confirmed in the chat first.
@@ -1048,7 +1049,8 @@ test("no secret of the runtime's environment reaches the client face of any runt
   try {
     const dump = join(dir, "face");
     writeFileSync(dump, `#!/bin/sh\n/usr/bin/env > "$1"\n`, { mode: 0o755 });
-    const allowed = { HOME: dir, PATH: "/usr/bin:/bin", USER: "alice", LOGNAME: "alice", XDG_RUNTIME_DIR: "/run/user/1", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock" };
+    const allowed = { HOME: dir, PATH: "/usr/bin:/bin", USER: "alice", LOGNAME: "alice", XDG_RUNTIME_DIR: "/run/user/1", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock",
+      AGENT_BUS_ASK_AI_POSTS: "/run/user/1/ask-ai/ch-1/post.sock" };
     const canaries = { OPENAI_API_KEY: "canary-01", ANTHROPIC_API_KEY: "canary-02", CLAUDE_CODE_MESSAGING_TOKEN: "canary-03", FOO_TOKEN: "canary-04",
       AGENT_BUS_TOKEN: "canary-05", AGENT_BUS_ADMIN_TOKEN: "canary-06", AGENT_BUS_SESSION_FILE: "canary-07", OPENCODE_SERVER_PASSWORD: "canary-08",
       AGENT_BUS_CODEX_AUTH_TOKEN: "canary-09", AGENT_BUS_PUSH: "canary-on", OPENCODE_CONFIG_CONTENT: '{"canary":10}', CLAUDE_CODE_SESSION_ID: "canary-11",

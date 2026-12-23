@@ -77,6 +77,10 @@ type Runtime struct {
 	// runtime is stopped. Zero leaves it unbounded.
 	ReadyWithin time.Duration
 	NotReady    *Prerequisite
+	// AcceptPost returns the next connection on the session's own post socket,
+	// already checked as the person's, and fails once the socket is closed.
+	// Nil: the session cannot post in the panel.
+	AcceptPost func() (net.Conn, error)
 }
 
 // FirstReadyWithin is how long a started session's channel has to say ready

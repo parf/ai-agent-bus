@@ -1,4 +1,5 @@
-const PREFIX = "askai-history:";
+export const ASK_AI_HISTORY_PREFIX = "askai-history:";
+const PREFIX = ASK_AI_HISTORY_PREFIX;
 const MAX_EXCHANGES = 20;
 const MAX_BYTES = 200_000;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -31,7 +32,7 @@ export function purgeAskAIHistory(keep?: string) {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
-      if (key?.startsWith(PREFIX) && key !== keep) localStorage.removeItem(key);
+      if (key?.startsWith(PREFIX) && (!keep || key !== keep && key !== `${keep}:posts`)) localStorage.removeItem(key);
     }
   } catch { /* Storage may be blocked. */ }
 }

@@ -16,6 +16,7 @@
 
 - 💬 A chat panel in the Web Face, for the signed-in person only. Answers render headings, lists, quotes, code and links.
 - 🧵 One thread: your questions and the answers, kept even if you close the page mid-answer.
+- 📣 Messages the AI puts in the panel when you ask it to, for example from the terminal ([Messages from the AI](#messages-from-the-ai)).
 - 🧑‍💻 `agent-bus cli`, which opens the same session in your terminal.
 - 🛑 A session that ends when you stop using it, and that signing out asks to stop.
 
@@ -101,6 +102,17 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - Nothing restarts on its own.
 - A question is at most 4,000 characters.
 
+### Messages from the AI
+
+Ask the session in your terminal to say or show something in Ask AI, and it posts a message to your panel. Such a message answers no question. The thread shows it by its time, as **Message from Ask AI**.
+
+- An open panel shows it within about 5 seconds, or 15 seconds while the page is in the background. A closed panel shows it when you next open it. There is no browser notification.
+- A message is at most 16,000 bytes, and a session posts at most 5 a minute. The AI is told when a message was refused, and why.
+- A message comes from your own running session, goes only to you, and needs the session to be ready. As with everything here, a program running under your login can do what the session can. A message does not keep the session open.
+- **Clear history** and signing out remove the messages from this browser, as they do answers. A browser with no saved thread shows only those of the running session.
+- The runner keeps the last 10 in `~/.local/state/agent-bus/ask-ai/jobs/posts.json`, readable by you alone. If that file is damaged, the messages are missing, the runner's log says so, and Ask AI works on.
+- Like an answer, a message is written by an AI: check a link's host before you follow it.
+
 ### Long questions
 
 A question has no time limit. It ends with its answer, with a lost connection to the session, when you stop it, or when the session ends. The panel follows it to its end, also after a reload.
@@ -113,7 +125,7 @@ A question has no time limit. It ends with its answer, with a lost connection to
 |---|---|
 | Codex, OpenCode | The runtime confirms the stop. Without a confirmation within a few seconds the panel says that the question could not be stopped, and it stays active |
 | OpenCode, question still waiting behind a turn from the terminal | It cannot be stopped until that turn ends |
-| Claude Code | Claude is asked to stop and confirms nothing, so it may still be finishing. The question ends in the panel, and a late answer to it is not shown |
+| Claude Code | Claude is asked to stop and confirms nothing, so it may still be finishing. The question ends in the panel, and a late answer to it does not appear as its answer |
 
 - `Esc` pressed in Claude Code's terminal stops Claude's work, but the panel cannot see that: the question stays active until you select **Stop this question**.
 - **Compact** sets aside text you left in Claude Code's input box and puts it back afterwards. If you had already set a draft aside with `Ctrl+S` and left the box empty, that draft is sent to Claude together with `/compact`.
@@ -142,7 +154,7 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 | Opening the panel, asking, **Start again**, **Compact** | Renews it |
 | A question the AI is working on | Holds it, with the page open or closed; the lease runs again from the question's end |
 | A terminal attached with `agent-bus cli` | Holds it; the lease runs again from the moment you detach |
-| Checking status or reloading the thread | Nothing |
+| Checking status, reloading the thread, or a [message from the AI](#messages-from-the-ai) | Nothing |
 
 - When the lease lapses, the session and its terminal are stopped.
 - A question that never ends keeps the session open until somebody stops it, signs out, or the runner restarts.
@@ -162,6 +174,7 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 - `AGENT_BUS_ASK_AI_RUNTIME` has been retired. If you set it before, remove it and restart the user runner once. Changes made in the panel use the next session start and need no runner restart.
 - The session gets the person's own bus socket and nothing of the runner's: no runner credential and no `AGENT_BUS_*` setting is passed on.
 - Each start has a tmux socket of its own in the person's private runtime directory. `agent-bus cli` attaches only to the socket the runner recorded for the current start.
+- Each start also has its own post socket in that directory, through which the session's bus client MCP posts [messages to the panel](#messages-from-the-ai). The runner serves it, answers only processes of the person's own login, and removes it with the session.
 - A start never takes over a session that is still running. **Start again** ends the old one first.
 
 | | Linux | macOS |

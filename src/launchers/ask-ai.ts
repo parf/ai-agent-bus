@@ -4,7 +4,7 @@ import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkd
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_ADMIN_SERVER, ASK_AI_CLIENT_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { ASK_AI_ADMIN_SERVER, ASK_AI_CLIENT_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, ASK_AI_POST_TOOL, ASK_AI_POSTS_ENV, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { PERSON_ENV, PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 import { aiOffered, capabilities } from "../web/capability-list.ts";
 import { CLAUDE_TOOL_PREFIX, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
@@ -145,7 +145,7 @@ const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
 
 /** Claude's Ask AI rules, by flag: the channel, every admin tool and every verb allowed; only --addr and the client tools person mode does not serve denied. */
 export function askAIClaudeAllowed(): string[] {
-  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...clientTools(true).map(claudeClient), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
+  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...clientTools(true).map(claudeClient), claudeClient(ASK_AI_POST_TOOL), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
 }
 export function askAIClaudeDenied(): string[] {
   return [...clientTools(false).map(claudeClient), ...ASK_AI_CLI_GLOBAL];
@@ -186,7 +186,7 @@ export { ASK_AI_CLIENT_SERVER };
 // arguments, which any local account can read, so nothing free-form is taken:
 // no scratch or locale value, no provider key, no runtime server's password
 // (the runner passes the person's environment on). Its locale is fixed.
-const ASK_AI_CLIENT_ENV = ["HOME", "PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "AGENT_BUS_ADDR"];
+const ASK_AI_CLIENT_ENV = ["HOME", "PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "AGENT_BUS_ADDR", ASK_AI_POSTS_ENV];
 
 /** The client face as the person, for every runtime: the face under `env -i` with only the allowed variables of env. */
 export function askAIClientCommand(face: string[], env: NodeJS.ProcessEnv): string[] {

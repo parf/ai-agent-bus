@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -33,6 +34,7 @@ type Controller struct {
 	start  func(context.Context, RuntimeChoice) (*Session, error)
 	choose func(RuntimeChoice) (RuntimeChoice, error)
 	jobs   *Jobs
+	posts  *Posts
 	work   sync.WaitGroup
 
 	mu          sync.Mutex
@@ -52,6 +54,9 @@ func NewController(ctx context.Context, idle time.Duration, start func(context.C
 	jobs *Jobs, choose func(RuntimeChoice) (RuntimeChoice, error)) *Controller {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &Controller{ctx: ctx, cancel: cancel, idle: idle, start: start, jobs: jobs, choose: choose}
+	if jobs != nil {
+		c.posts = OpenPosts(filepath.Dir(jobs.file))
+	}
 	go c.watchIdle()
 	return c
 }
@@ -86,7 +91,7 @@ const selectStart = " Select Start or Start again in the Ask AI panel."
 const (
 	sessionOpen  = " The session is still open, so you can ask again."
 	stoppedByYou = "You stopped this question."
-	askedClaude  = "Asked Claude to stop. It may still be finishing; the session is still open, and an answer to this question will no longer be shown."
+	askedClaude  = "Asked Claude to stop. It may still be finishing; the session is still open. An answer to this question will no longer appear as its answer here."
 	endedByStop  = "This question was ended because the Ask AI session was stopped."
 	stillWorking = "The AI is still working on a question. Select Stop this question first."
 )
@@ -165,6 +170,9 @@ func (c *Controller) startSession(requested RuntimeChoice, reset bool) Result {
 		c.session = session
 		c.generation = rand.Text()
 		c.last = Result{}
+		if session.runtime.AcceptPost != nil {
+			go c.servePosts(session)
+		}
 	}()
 	return c.last
 }
@@ -180,7 +188,7 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 			return Failure(jobsUnavailable)
 		}
 		if req.Action == History {
-			return c.jobs.history()
+			return c.history()
 		}
 		c.hold(1)
 		defer c.hold(-1)
@@ -206,14 +214,14 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 		if !c.starting && !c.active && (c.session == nil || c.session.state() == Failed) {
 			return c.startSession(req.Runtime, false)
 		}
-		return c.status(ctx)
+		return c.observed(ctx)
 	case Renew:
 		if c.session != nil && c.session.state() == Ready {
 			c.lastActive = time.Now()
 		}
-		return c.status(ctx)
+		return c.observed(ctx)
 	case Status:
-		return c.status(ctx)
+		return c.observed(ctx)
 	case Reset, Compact:
 		return c.control(ctx, req)
 	case Stop:
@@ -315,6 +323,32 @@ func (c *Controller) stopQuestion(ctx context.Context, id string) Result {
 	}
 	c.mu.Unlock()
 	return Failure(notStopped)
+}
+
+// observed is the status with the newest post's time, by which a panel knows
+// that there is one to read.
+func (c *Controller) observed(ctx context.Context) Result {
+	out := c.status(ctx)
+	out.LatestPost = c.posts.latest()
+	return out
+}
+
+// history carries the jobs, then as many of the newest posts as still fit one
+// message: a post never costs an answer its place.
+func (c *Controller) history() Result {
+	out := c.jobs.history()
+	if out.Jobs == nil {
+		return out
+	}
+	c.mu.Lock()
+	if c.session != nil {
+		out.Session = c.generation
+	}
+	c.mu.Unlock()
+	if posts := c.posts.newest(replyLimit - onWire(out)); len(posts) > 0 {
+		out.Posts = &posts
+	}
+	return out
 }
 
 func (c *Controller) status(ctx context.Context) Result {

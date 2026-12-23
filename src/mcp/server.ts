@@ -17,6 +17,8 @@ import { startPush, RENAME_READER_RETRY_MS, type Held, type Push } from "./push.
 import { faceCodex, transientDelivery } from "./codex.ts";
 import { keepPushed } from "./pushed.ts";
 import { version, versionOutput } from "./version.ts";
+import { ASK_AI_POSTS_ENV } from "./ask-ai-instructions.ts";
+import { postTool, postToPanel } from "./ask-ai-post.ts";
 import { ascii, describe, label, sidecarMessage, codexMessage } from "./messages.ts";
 import { CALL_MAX_MS } from "./tool-access.ts";
 import { randomUUID } from "node:crypto";
@@ -26,7 +28,7 @@ import { markFace, markFork, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
-import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, personAddress, personConsumeRefusal, personOffers } from "./person.ts";
+import { PERSON_CALL_ROUTES, PERSON_CALL_WAIT, PERSON_ENV, PERSON_INSTRUCTIONS, PERSON_POST_INSTRUCTIONS, personAddress, personConsumeRefusal, personOffers } from "./person.ts";
 
 if (process.argv.length === 3 && process.argv[2] === "--version") {
   console.log(versionOutput());
@@ -91,6 +93,8 @@ if (person) bus = new Bus({ ...process.env, AGENT_BUS_ADDR: personAddr, AGENT_BU
 
 // Push mode is known before anything is served: ab_consume must not become
 // the reader in the window where a push adapter is still starting.
+// Only an Ask AI session's own client posts in the panel: the ordinary face never does, whatever its environment.
+const postSocket = person ? process.env[ASK_AI_POSTS_ENV] : undefined;
 const mode = person ? "off" : (process.env.AGENT_BUS_PUSH ?? "off").trim().toLowerCase();
 const pushing = mode === "claude" || mode === "codex";
 const log = (s: string) => process.stderr.write(`agent-bus: ${s}\n`);
@@ -441,7 +445,7 @@ const server = new Server(
       // connection outright, not just the notification.
       ...(mode === "claude" ? { experimental: { "claude/channel": {} } } : {}),
     },
-    instructions: person ? PERSON_INSTRUCTIONS : general.instructions.replaceAll("{{name}}", bus.name) + (mode === "claude" ? ` ${general.channel}` : "")
+    instructions: person ? (postSocket ? PERSON_POST_INSTRUCTIONS : PERSON_INSTRUCTIONS) : general.instructions.replaceAll("{{name}}", bus.name) + (mode === "claude" ? ` ${general.channel}` : "")
       + (process.env.AGENT_BUS_TAB_LABEL ? ` ${general.tab.replaceAll("{{label}}", process.env.AGENT_BUS_TAB_LABEL)}` : ""),
   },
 );
@@ -452,7 +456,7 @@ const personTool = (t: (typeof tools)[number]) => t.name === "ab_call" ? { ...t,
   : t.name === "ab_consume" ? { ...t, description: "Collect a late answer to one of this session's ab_call calls, by the topic and tag ab_call gave. Nothing else is read.",
     inputSchema: { type: "object", properties: { topic: { type: "string" }, tag: { type: "string" }, wait: { type: "string", description: "how long to wait, e.g. 5s (default 5s, max 60s)" } }, required: ["topic", "tag"] } }
   : t;
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? tools.filter((t) => personOffers(t.name)).map(personTool) : tools }));
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: person ? [...tools.filter((t) => personOffers(t.name)).map(personTool), ...(postSocket ? [postTool] : [])] : tools }));
 
 if (!person) {
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
@@ -473,6 +477,10 @@ if (!person) {
 const afterReply = new Map<string | number, () => void>();
 const callTool = async (req: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal: AbortSignal; requestId?: string | number }): Promise<any> => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;
+  if (postSocket && req.params.name === postTool.name) {
+    const { text, isError } = await postToPanel(postSocket, req.params.arguments?.text);
+    return { content: [{ type: "text", text }], isError };
+  }
   if (person && !personOffers(req.params.name)) return { content: [{ type: "text", text: `${req.params.name} is not offered in Ask AI's person mode` }], isError: true };
   if (person && req.params.name === "ab_consume") {
     const why = personConsumeRefusal(callRoutes, args);

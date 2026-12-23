@@ -37,6 +37,7 @@ func Guide(releaseRoot string) []byte {
 			fmt.Fprintf(&b, "- %s: %s\n", name, path)
 		}
 	}
+	fmt.Fprintln(&b, "- To say, show or post something in the person's Ask AI panel when they ask for it here, use the `post_to_panel` tool of the `agent-bus-ask-ai-client` MCP server, when this session has it.")
 	fmt.Fprintln(&b, "- Commands: `agent-bus --help`, and `agent-bus <command> --help` for one command.")
 	return b.Bytes()
 }

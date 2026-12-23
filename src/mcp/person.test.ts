@@ -2,7 +2,10 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
+import { ASK_AI_POST_HINT } from "./ask-ai-instructions.ts";
+import { postToPanel } from "./ask-ai-post.ts";
 import { accountName } from "./bus.ts";
 import { PERSON_CALL_WAIT, PERSON_TOOLS, personAddress, personOffers, personRefusal, personSocketRefusal, trustedSocketDir } from "./person.ts";
 
@@ -300,7 +303,7 @@ test("the face speaks on the socket it admitted, never on one a later discovery 
   }
 });
 
-async function personFace(env: Record<string, string> = {}) {
+async function personFace(env: Record<string, string> = {}, ordinary = false) {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "f-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -355,7 +358,7 @@ async function personFace(env: Record<string, string> = {}) {
   cleanup.push(() => daemon.stop(true));
   const transport = new StdioClientTransport({
     command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
-    env: { PATH: process.env.PATH ?? "", HOME: dir, XDG_RUNTIME_DIR: dir, AGENT_BUS_MCP_PERSON: "1", ...env },
+    env: { PATH: process.env.PATH ?? "", HOME: dir, XDG_RUNTIME_DIR: dir, ...(ordinary ? { AGENT_BUS_ADDR: socket, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#helper@test" } : { AGENT_BUS_MCP_PERSON: "1" }), ...env },
   });
   const client = new Client({ name: "person-test", version: "1" });
   await client.connect(transport);
@@ -395,6 +398,90 @@ test("the person-mode face lists and serves only its offered tools, as the accou
   expect(released.isError, released.content[0]!.text).toBeFalsy();
   expect(seen.at(-1)!.path).toBe("/release");
   expect(seen.at(-1)!.auth || null).toBeNull();
+});
+
+// A stand-in for the runner's post socket (internal/askai/posts.go).
+async function postSocket(answer: (line: string, socket: Socket) => void) {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "p-"));
+  const path = join(dir, "post.sock");
+  const lines: string[] = [];
+  const open = new Set<Socket>();
+  const server = createServer(socket => {
+    open.add(socket);
+    let got = "";
+    socket.on("error", () => {});
+    socket.on("data", chunk => {
+      got += chunk;
+      if (!got.endsWith("\n")) return;
+      lines.push(got);
+      answer(got, socket);
+    });
+  });
+  await new Promise<void>(done => server.listen(path, done));
+  cleanup.push(() => { for (const s of open) s.destroy(); server.close(); rmSync(dir, { recursive: true, force: true }); });
+  return { path, lines };
+}
+
+test("post_to_panel is offered only with the session's post socket, named in the instructions, and passes the runner's word on", async () => {
+  const runner = await postSocket((line, socket) => socket.end(line.includes("sixth") ? '{"error":"Too many messages: the panel takes 5 a minute."}\n' : "{}\n"));
+  const { client, sent } = await personFace({ AGENT_BUS_ASK_AI_POSTS: runner.path });
+  expect(client.getInstructions()).toStartWith(ASK_AI_POST_HINT);
+  expect(ASK_AI_POST_HINT.length).toBeLessThan(512);
+  const tools = (await client.listTools()).tools;
+  expect(tools.map(t => t.name).sort()).toEqual([...OFFERED, "post_to_panel"].sort());
+  const tool = tools.find(t => t.name === "post_to_panel")!;
+  expect(tool.description).toStartWith("Show a message in the person's Ask AI panel. Use it when they ask you to say, show, post or send something in Ask AI");
+  expect(Object.keys(tool.inputSchema.properties!)).toEqual(["text"]);
+  const post = async (args: Record<string, unknown>) => {
+    const r = await client.callTool({ name: "post_to_panel", arguments: args }) as Result;
+    return [!!r.isError, r.content[0]!.text];
+  };
+  expect(await post({ text: "two\nlines ✓" })).toEqual([false, "The message is shown in the person's Ask AI panel."]);
+  expect(runner.lines).toEqual(['{"text":"two\\nlines ✓"}\n']);
+  // Nobody names another person or session: only the text goes out.
+  await post({ text: "mine", person: "bob", session: "other" });
+  expect(runner.lines[1]).toBe('{"text":"mine"}\n');
+  expect(await post({ text: "sixth" })).toEqual([true, "Too many messages: the panel takes 5 a minute."]);
+  for (const [text, why] of [[" ", "empty"], [undefined, "empty"], ["é".repeat(8001), "longer than 16000 bytes"]] as const) {
+    const [failed, said] = await post({ text });
+    expect(failed).toBe(true);
+    expect(said).toContain(why);
+  }
+  expect(runner.lines).toHaveLength(3);
+  expect(sent).toEqual([]);
+});
+
+test("post_to_panel says shown only on the runner's word, and never not shown once the message may have arrived", async () => {
+  const gone = "The message is not shown: this Ask AI session's connection to the panel is gone.";
+  for (const path of [join(scratch, "no-such.sock"), "relative.sock", scratch]) expect(await postToPanel(path, "x")).toEqual({ text: gone, isError: true });
+  for (const [name, answer] of Object.entries<(socket: Socket) => void>({
+    "closed without a word": s => s.end(), "not JSON": s => s.end("ok\n"), "half a line": s => s.end("{}"), "not an object": s => s.end("null\n"),
+    "an empty error": s => s.end('{"error":""}\n'), "silence": () => {},
+  })) {
+    const runner = await postSocket((_, socket) => answer(socket));
+    const got = await postToPanel(runner.path, "x", 200);
+    expect(got.isError, name).toBe(true);
+    expect(got.text, name).toStartWith("The runner did not confirm the message. It may or may not be in the panel");
+  }
+});
+
+test("a client left over from an ended session, or a variable set by hand, gets a refusal and no crash", async () => {
+  const { client } = await personFace({ AGENT_BUS_ASK_AI_POSTS: join(scratch, "ended", "post.sock") });
+  const r = await client.callTool({ name: "post_to_panel", arguments: { text: "x" } }) as Result;
+  expect([r.isError, r.content[0]!.text]).toEqual([true, "The message is not shown: this Ask AI session's connection to the panel is gone."]);
+  expect((await client.callTool({ name: "ab_ls", arguments: {} }) as Result).isError).toBeFalsy();
+});
+
+test("the ordinary bus face never offers post_to_panel, whatever its environment", async () => {
+  const runner = await postSocket((_, socket) => socket.end("{}\n"));
+  const { client } = await personFace({ AGENT_BUS_ASK_AI_POSTS: runner.path }, true);
+  const names = (await client.listTools()).tools.map(t => t.name);
+  expect(names).toContain("ab_rename");
+  expect(names).not.toContain("post_to_panel");
+  const refused = await client.callTool({ name: "post_to_panel", arguments: { text: "x" } }).then(r => (r as Result).isError === true, () => true);
+  expect(refused).toBe(true);
+  expect(runner.lines).toEqual([]);
 });
 
 test("the person-mode face messages any agent as the account, a runner included", async () => {

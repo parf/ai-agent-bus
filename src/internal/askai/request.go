@@ -66,6 +66,11 @@ type Result struct {
 	Job             *Job             `json:"job,omitempty"`
 	Jobs            *[]Job           `json:"jobs,omitempty"`
 	EnabledRuntimes *[]RuntimeChoice `json:"enabled_runtimes,omitempty"`
+	// LatestPost is the time of the newest panel post, said with a session's
+	// state; the history reply carries the posts and the running session.
+	LatestPost int64   `json:"latest_post,omitempty"`
+	Posts      *[]Post `json:"posts,omitempty"`
+	Session    string  `json:"session,omitempty"`
 }
 
 func Off() Result                   { return Result{State: Disabled, Message: DisabledMessage} }

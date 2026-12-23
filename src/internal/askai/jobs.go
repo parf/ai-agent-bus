@@ -134,8 +134,13 @@ func saveJobs(path string, rows []Job) error {
 	if len(raw) > jobFileLimit {
 		return errors.New("Ask AI job history exceeds its storage limit")
 	}
+	return savePrivate(path, ".recent-", raw)
+}
+
+// savePrivate replaces a private file whole, through a synced temporary one.
+func savePrivate(path, temp string, raw []byte) error {
 	dir := filepath.Dir(path)
-	file, err := os.CreateTemp(dir, ".recent-")
+	file, err := os.CreateTemp(dir, temp)
 	if err != nil {
 		return err
 	}

@@ -30,6 +30,7 @@ type LauncherOptions struct {
 	Env          []string // the launcher's whole environment, without the bridge and the bus address
 	BusAddress   string   // the person's own account socket, found for them by the runner
 	BridgeSocket string
+	PostSocket   string // where the session posts in the panel; its variable offers the tool
 	TmuxPath     string
 	// TmuxSocket is the fixed name agent-bus cli attaches to: a link to the
 	// socket of the server this start begins, one of its own each start.
@@ -61,6 +62,9 @@ func launcherEnv(opts LauncherOptions) []string {
 	env := append(slices.Clip(opts.Env), "AGENT_BUS_ASK_AI_BRIDGE="+opts.BridgeSocket, "AGENT_BUS_ADDR="+opts.BusAddress)
 	if opts.BusName != "" {
 		env = append(env, "AGENT_BUS_NAME="+opts.BusName)
+	}
+	if opts.PostSocket != "" {
+		env = append(env, "AGENT_BUS_ASK_AI_POSTS="+opts.PostSocket)
 	}
 	return env
 }
