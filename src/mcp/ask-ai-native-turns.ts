@@ -176,6 +176,9 @@ export class OpenCodeTurns {
 
   constructor(readonly session: string) {}
 
+  /** The question waits behind other input, such as a turn typed in the terminal. */
+  get queued() { return !!this.#job && !this.#job.started; }
+
   begin(job: NativeJob) {
     this.#job = { sink: job, inbox: "", started: false, finalStep: false, text: new AnswerText() };
   }
@@ -198,7 +201,7 @@ export class OpenCodeTurns {
       record(row.metadata).source === "agent-bus");
     if (input < 0) {
       // The request may still be queued. Keep its inbox id and finish when the
-      // subscribed native stream observes delivery or the runner times out.
+      // subscribed native stream observes delivery, or the person stops it.
       if (job.started) this.abort();
       return;
     }

@@ -41,6 +41,23 @@ test("subscribe first, then recover on a new subscription without a second snaps
   expect(view).toEqual([final]);
 }, 4000);
 
+test("the panel follows a question for as long as it runs", async () => {
+  const stop = new AbortController(), reports: string[] = [];
+  const real = Date.now;
+  let watches = 0, seen: AskAIJob | undefined;
+  try {
+    await followAskAIJobs(async fields => {
+      if (fields.action === "jobs") return Response.json({ state: "jobs", jobs: [] });
+      // An hour passes between the first update and the answer.
+      if (++watches === 2) { const at = real(); Date.now = () => at + 3_600_000; }
+      const job = watches < 3 ? { ...accepted, sequence: watches } : { ...accepted, sequence: 9, state: "answer", message: "Late." };
+      return new Response(JSON.stringify({ state: "job", job }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+    }, stop.signal, rows => { seen = rows[0]; }, message => { if (message) reports.push(message); }, accepted.id);
+  } finally { Date.now = real; }
+  expect(seen).toMatchObject({ state: "answer", message: "Late." });
+  expect(reports).toEqual([]);
+}, 8000);
+
 test("an idle Ask AI panel reads its initial snapshot and stops the subscription", async () => {
   const actions: string[] = [];
   const controller = new AbortController();

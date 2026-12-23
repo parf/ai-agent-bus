@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log"
 	"sync"
 	"time"
 )
@@ -22,8 +23,8 @@ func (e *Prerequisite) Error() string { return e.Hint }
 // rather than the request that first opened the panel, owns the process.
 //
 // The session lives on a lease of the web session's idle life: a panel
-// request renews it, and a connected watch stream and an attached terminal
-// hold it, each until it ends. A lapse, like a stop, ends the session and
+// request renews it, and a question in flight, a connected watch stream and an
+// attached terminal hold it, each until it ends. A stop ends the session and
 // reports a question in flight as interrupted.
 type Controller struct {
 	ctx    context.Context
@@ -80,6 +81,15 @@ func (c *Controller) stop() error {
 }
 
 const selectStart = " Select Start or Start again in the Ask AI panel."
+
+// What a question that ended without an answer says besides its own reason.
+const (
+	sessionOpen  = " The session is still open, so you can ask again."
+	stoppedByYou = "You stopped this question."
+	askedClaude  = "Asked Claude to stop. It may still be finishing; the session is still open, and an answer to this question will no longer be shown."
+	endedByStop  = "This question was ended because the Ask AI session was stopped."
+	stillWorking = "The AI is still working on a question. Select Stop this question first."
+)
 
 // stopFailed is what a person sees when the runtime did not stop; the
 // runner logs the cause.
@@ -176,6 +186,9 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 		defer c.hold(-1)
 		return c.jobs.watch(ctx, req.JobID, req.After)
 	}
+	if req.Action == Stop && req.JobID != "" {
+		return c.stopQuestion(ctx, req.JobID)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil || ctx.Err() != nil {
@@ -183,8 +196,8 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 			"Wait for it to come back, or start it on its host, then try again."))
 	}
 	// Only a panel request renews the lease, so a lapse never ends the start
-	// it asks for; status and history only observe it. A start, an answer or a
-	// question's end never renews it: the lease follows the person, not the work.
+	// it asks for; status and history only observe it. A start never renews it. A
+	// question holds it while it runs, and it runs again from the question's end.
 	if req.Action != Status && req.Action != Stop && req.Action != Renew {
 		c.lastActive = time.Now()
 	}
@@ -204,7 +217,7 @@ func (c *Controller) Dispatch(ctx context.Context, req Request) Result {
 	case Reset, Compact:
 		return c.control(ctx, req)
 	case Stop:
-		c.end("Ask AI stopped." + selectStart)
+		c.end("Ask AI stopped."+selectStart, endedByStop)
 		return c.last
 	case "prompt":
 		return c.submit(req)
@@ -238,21 +251,70 @@ func (c *Controller) submit(req Request) Result {
 	}
 	c.active, c.activeJob = true, req.JobID
 	c.work.Go(func() {
-		wait, cancel := context.WithTimeout(c.ctx, 90*time.Second)
-		answer := session.deliver(wait, req)
-		cancel()
-		if c.ctx.Err() != nil && answer.State != Answer {
-			answer = Result{State: Interrupted, Message: "The runner stopped before this question finished."}
-		}
+		// The turn has no time limit: a person stops one that hangs.
+		answer := session.deliver(c.ctx, req)
 		c.mu.Lock()
+		defer c.mu.Unlock()
+		switch {
+		case answer.State == Answer:
+		case c.ctx.Err() != nil:
+			answer = Result{State: Interrupted, Message: "The runner stopped before this question finished."}
+		case c.session == session && session.state() == Ready && answer.Message != askedClaude:
+			answer.Message += sessionOpen
+		}
 		// A job the session's end already reported keeps that report.
 		c.jobs.update(req.JobID, answer.State, answer.Message)
 		if c.activeJob == req.JobID {
 			c.active, c.activeJob = false, ""
+			c.lastActive = time.Now()
 		}
-		c.mu.Unlock()
 	})
 	return result
+}
+
+// stopWait bounds how long a stop waits for the runtime to confirm it, inside
+// the Web Face's own 5 s for an answer.
+var stopWait = 3 * time.Second
+
+const notStopped = "The question could not be stopped: the AI did not confirm it and may still be working. Try again, or select Restart, which ends this conversation."
+
+// stopQuestion stops one question and keeps the session. The request goes out
+// under the controller lock, which admits a question too, so it never reaches a
+// question other than the one it names. The reply is that question's ended job;
+// one the runtime did not confirm in time stays active, and the reply says so.
+func (c *Controller) stopQuestion(ctx context.Context, id string) Result {
+	if c.jobs == nil {
+		return Failure(jobsUnavailable)
+	}
+	c.mu.Lock()
+	var err error
+	if c.activeJob == id && c.session != nil {
+		err = c.session.stopTurn(ctx)
+	}
+	job := c.jobs.find(id)
+	c.mu.Unlock()
+	if job == nil {
+		return Failure("This question is no longer active.")
+	}
+	if err != nil {
+		log.Printf("Ask AI: stopping a question: %v", err)
+		return Failure(notStopped)
+	}
+	if !job.pending() {
+		return Result{State: "job", Job: job}
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopWait)
+	defer cancel()
+	if ended := c.jobs.watch(ctx, id, job.Sequence); ended.State != "watching" {
+		return ended
+	}
+	// Whatever ends the question later, it was not this stop.
+	c.mu.Lock()
+	if c.activeJob == id && c.session != nil {
+		c.session.forgetStop()
+	}
+	c.mu.Unlock()
+	return Failure(notStopped)
 }
 
 func (c *Controller) status(ctx context.Context) Result {
@@ -273,7 +335,7 @@ func (c *Controller) status(ctx context.Context) Result {
 		out.Login = "Signed in"
 	}
 	out.Attached = c.session.attached(ctx)
-	if !out.Attached && c.watchers == 0 {
+	if !out.Attached && c.watchers == 0 && !c.active {
 		out.IdleUntil = c.lastActive.Add(c.idle).UnixMilli()
 	}
 	return out
@@ -288,8 +350,11 @@ func (c *Controller) control(ctx context.Context, req Request) Result {
 	if c.starting || c.session == nil || c.session.state() != Ready {
 		return Failure("The Ask AI session is not ready.")
 	}
-	if c.active || c.session.busy() || c.session.attached(ctx) {
-		return Failure("Finish the current question and detach the terminal before changing this conversation.")
+	if c.active || c.session.busy() {
+		return Failure(stillWorking)
+	}
+	if c.session.attached(ctx) {
+		return Failure("Detach the terminal before changing this conversation.")
 	}
 	if req.Action == Reset {
 		return c.startSession(req.Runtime, true)
@@ -318,22 +383,23 @@ func (c *Controller) watchIdle() {
 	}
 }
 
-// expire ends a session whose lease lapsed. A connected watch stream and an
-// attached terminal hold it, and the lease runs again from when they end.
+// expire ends a session whose lease lapsed. A question in flight, a connected
+// watch stream and an attached terminal hold it, and the lease runs again from
+// when they end.
 func (c *Controller) expire() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.session == nil && !c.starting {
 		return
 	}
-	if c.watchers > 0 || c.session != nil && c.session.attached(c.ctx) {
+	if c.active || c.watchers > 0 || c.session != nil && c.session.attached(c.ctx) {
 		c.lastActive = time.Now()
 		return
 	}
 	if time.Since(c.lastActive) < c.idle {
 		return
 	}
-	c.end("The Ask AI session stopped after being idle." + selectStart)
+	c.end("The Ask AI session stopped after being idle."+selectStart, endedByStop)
 }
 
 // hold counts a watch stream that holds the lease; its end renews it.
@@ -344,11 +410,11 @@ func (c *Controller) hold(n int) {
 	c.lastActive = time.Now()
 }
 
-// end stops the session, a start in progress included, and reports a
-// question in flight as interrupted with the reason, which stays the status.
-func (c *Controller) end(reason string) {
+// end stops the session, a start in progress included. The reason stays the
+// status, and a question in flight is reported as interrupted with its own.
+func (c *Controller) end(reason, question string) {
 	if c.activeJob != "" && c.jobs != nil {
-		c.jobs.update(c.activeJob, Interrupted, reason)
+		c.jobs.update(c.activeJob, Interrupted, question)
 	}
 	c.active, c.activeJob = false, ""
 	err := c.stop()

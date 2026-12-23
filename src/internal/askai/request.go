@@ -96,7 +96,12 @@ func decodeRequest(body string, enabled []RuntimeChoice) (Request, error) {
 		}
 	}
 	switch req.Action {
-	case Open, Status, Renew, Reset, Compact, Stop, History:
+	case Stop:
+		// With a job ID it stops that question; alone, the whole session.
+		if req.Prompt != "" || req.Page != nil || req.After != 0 || (req.JobID != "" && !jobID.MatchString(req.JobID)) {
+			return req, errors.New("an Ask AI stop takes nothing but a job ID")
+		}
+	case Open, Status, Renew, Reset, Compact, History:
 		if req.Prompt != "" || req.Page != nil || req.JobID != "" || req.After != 0 {
 			return req, errors.New("this Ask AI action takes no prompt, page or job")
 		}

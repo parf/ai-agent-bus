@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -175,75 +177,309 @@ func TestAskAIResetAfterAFailedStartRetiresWhereOpenDoesNot(t *testing.T) {
 	}
 }
 
-// A connected watch stream holds the lease; once it ends, a lapse ends the
-// session and reports the question in flight as interrupted, never orphaned.
-func TestAskAILeaseLapseEndsTheQuestionInFlightUnlessAWatchHoldsIt(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+// A question in flight holds the lease with the panel closed, and the lease
+// runs again from the question's end.
+func TestAskAILeaseHoldsWhileAQuestionRunsAndRestartsAtItsEnd(t *testing.T) {
+	q := newQuestion(t, "")
+	q.lapse()
+	if q.stopped.Load() {
+		t.Fatal("the lease lapsed while a question was in flight")
+	}
+	if status := q.controller.Dispatch(q.ctx, Request{Action: Status}); status.IdleUntil != 0 {
+		t.Fatalf("a running question shows an idle end: %+v", status)
+	}
+	// Only the question's own end may start the lease again.
+	q.controller.mu.Lock()
+	q.controller.lastActive = time.Now().Add(-testLease - time.Second)
+	q.controller.mu.Unlock()
+	q.send(packet{Kind: Answer, ID: q.turn, Text: "fixture result"})
+	if job := q.ended(); job.State != Answer {
+		t.Fatalf("the question ended as %+v", job)
+	}
+	q.controller.expire()
+	if q.stopped.Load() {
+		t.Fatal("the lease did not start again at the question's end")
+	}
+	if status := q.controller.Dispatch(q.ctx, Request{Action: Status}); status.IdleUntil == 0 {
+		t.Fatalf("an idle session shows no idle end: %+v", status)
+	}
+	q.lapse()
+	if !q.stopped.Load() {
+		t.Fatal("a lapsed lease left an idle session running")
+	}
+}
+
+// question is a ready session with one question in flight; the test is its
+// runtime. An empty name is Claude.
+type question struct {
+	t          *testing.T
+	ctx        context.Context
+	controller *Controller
+	peer       net.Conn
+	read       *json.Decoder
+	turn       string // the turn's id on the bridge
+	stopped    atomic.Bool
+	escapes    atomic.Int32
+	escape     error
+}
+
+func newQuestion(t *testing.T, name string) *question {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
 	runner, peer := net.Pipe()
-	defer peer.Close()
-	_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
-	var stopped atomic.Bool
-	controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
-		return NewSession(runner, Runtime{Stop: func() error { stopped.Store(true); return nil }}), nil
+	t.Cleanup(func() { peer.Close() })
+	_ = peer.SetDeadline(time.Now().Add(4 * time.Second))
+	q := &question{t: t, ctx: ctx, peer: peer, read: json.NewDecoder(peer)}
+	q.controller = testController(ctx, testLease, func(context.Context) (*Session, error) {
+		return NewSession(runner, Runtime{
+			Name:      name,
+			Stop:      func() error { q.stopped.Store(true); return nil },
+			Compact:   func(context.Context) error { return nil },
+			Interrupt: func(context.Context) error { q.escapes.Add(1); return q.escape },
+		}), nil
 	}, testJobs(t))
-	defer controller.Close()
-	controller.Dispatch(ctx, Request{Action: Open})
-	write := json.NewEncoder(peer)
-	if err := write.Encode(packet{Kind: Ready}); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { q.controller.Close() })
+	q.controller.Dispatch(ctx, Request{Action: Open})
+	q.send(packet{Kind: Ready})
+	awaitAskAIState(t, ctx, q.controller, Ready)
+	q.turn = q.ask(testJobID)
+	return q
+}
+
+func (q *question) send(msg packet) {
+	q.t.Helper()
+	if err := json.NewEncoder(q.peer).Encode(msg); err != nil {
+		q.t.Fatal(err)
 	}
-	awaitAskAIState(t, ctx, controller, Ready)
-	admitted := controller.Dispatch(ctx, Request{Action: "prompt", JobID: testJobID, Prompt: "fixture turn"})
-	if admitted.Job == nil || admitted.Job.State != Accepted {
-		t.Fatalf("question was not durably admitted: %+v", admitted)
-	}
+}
+
+func (q *question) receive() packet {
+	q.t.Helper()
 	var msg packet
-	if err := json.NewDecoder(peer).Decode(&msg); err != nil {
-		t.Fatal(err)
+	if err := q.read.Decode(&msg); err != nil {
+		q.t.Fatal(err)
 	}
-	lapse := func() {
-		controller.mu.Lock()
-		controller.lastActive = time.Now().Add(-testLease - time.Second)
-		controller.mu.Unlock()
-		controller.expire()
+	return msg
+}
+
+func (q *question) ask(id string) string {
+	q.t.Helper()
+	if got := q.controller.Dispatch(q.ctx, Request{Action: "prompt", JobID: id, Prompt: "fixture turn"}); got.Job == nil || got.Job.State != Accepted {
+		q.t.Fatalf("question was not admitted: %+v", got)
 	}
-	// The panel's watch stream is connected: the lease holds.
-	watching, unwatch := context.WithCancel(ctx)
-	watched := make(chan Result, 1)
-	go func() { watched <- controller.Dispatch(watching, Request{Action: Watch, JobID: testJobID, After: 1}) }()
-	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
-		controller.mu.Lock()
-		held := controller.watchers
-		controller.mu.Unlock()
-		if held == 1 {
-			break
+	return q.receive().ID
+}
+
+func (q *question) lapse() {
+	q.controller.mu.Lock()
+	q.controller.lastActive = time.Now().Add(-testLease - time.Second)
+	q.controller.mu.Unlock()
+	q.controller.expire()
+}
+
+func (q *question) job(id string) *Job {
+	q.controller.mu.Lock()
+	defer q.controller.mu.Unlock()
+	return q.controller.jobs.find(id)
+}
+
+func (q *question) endedJob(id string) *Job {
+	q.t.Helper()
+	for {
+		q.controller.mu.Lock()
+		job, active := q.controller.jobs.find(id), q.controller.activeJob == id
+		q.controller.mu.Unlock()
+		if job != nil && !job.pending() && !active {
+			return job
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the watch never reached the controller")
+		if q.ctx.Err() != nil {
+			q.t.Fatalf("the question never ended: %+v", job)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (q *question) ended() *Job { q.t.Helper(); return q.endedJob(testJobID) }
+
+const secondJobID = "72300000-0000-4000-8000-000000000002"
+
+// The turn has no time limit: its context carries no deadline.
+func TestAskAIQuestionHasNoTimeLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		runner, peer := net.Pipe()
+		defer peer.Close()
+		controller := testController(ctx, testLease, func(context.Context) (*Session, error) {
+			return NewSession(runner, Runtime{}), nil
+		}, testJobs(t))
+		defer controller.Close()
+		controller.Dispatch(ctx, Request{Action: Open})
+		if err := json.NewEncoder(peer).Encode(packet{Kind: Ready}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		controller.Dispatch(ctx, Request{Action: "prompt", JobID: testJobID, Prompt: "fixture turn"})
+		var msg packet
+		if err := json.NewDecoder(peer).Decode(&msg); err != nil {
+			t.Fatal(err)
+		}
+		// Longer than the old limit and than the whole lease, with the panel closed.
+		time.Sleep(3 * testLease)
+		synctest.Wait()
+		if job := controller.jobs.find(testJobID); job == nil || job.State != Accepted {
+			t.Fatalf("a long question did not stay active: %+v", job)
+		}
+		if err := json.NewEncoder(peer).Encode(packet{Kind: Answer, ID: msg.ID, Text: "late but whole"}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if job := controller.jobs.find(testJobID); job.State != Answer || job.Message != "late but whole" {
+			t.Fatalf("the long question's answer = %+v", job)
+		}
+	})
+}
+
+// Claude confirms no stop: the panel says it was asked, the question ends, its
+// late answer is dropped, and the next question gets its own.
+func TestAskAIStopsAClaudeQuestionWithOneEscapeAndDropsItsLateAnswer(t *testing.T) {
+	q := newQuestion(t, "")
+	got := q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID})
+	if got.Job == nil || got.Job.State != Interrupted || got.Job.Message != askedClaude {
+		t.Fatalf("stopping a Claude question = %+v, job %+v", got, got.Job)
+	}
+	q.ended()
+	// A second stop, and one for a question nobody knows, press nothing.
+	if again := q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID}); again.Job == nil || again.Job.State != Interrupted {
+		t.Fatalf("a second stop = %+v", again)
+	}
+	next := q.ask(secondJobID)
+	q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID})
+	if got := q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: "72300000-0000-4000-8000-000000000009"}); got.State != Failed {
+		t.Fatalf("stopping an unknown question = %+v", got)
+	}
+	if n := q.escapes.Load(); n != 1 {
+		t.Fatalf("Escape was pressed %d times, want once", n)
+	}
+	q.send(packet{Kind: Answer, ID: q.turn, Text: "late answer to the stopped question"})
+	q.send(packet{Kind: Answer, ID: next, Text: "its own answer"})
+	if job := q.endedJob(secondJobID); job.State != Answer || job.Message != "its own answer" {
+		t.Fatalf("the next question = %+v", job)
+	}
+	if job := q.job(testJobID); job.State != Interrupted || job.Message != askedClaude {
+		t.Fatalf("the stopped question changed to %+v", job)
+	}
+	if q.stopped.Load() {
+		t.Fatal("stopping a question ended the session")
+	}
+}
+
+// An answer the journal cannot keep is never told as one: the panel hears that
+// the history is unavailable, and the runtime was told only that it was sent.
+func TestAskAIAnswerTheJournalCannotKeepIsNotToldAsAnswered(t *testing.T) {
+	q := newQuestion(t, "")
+	q.controller.jobs.mu.Lock()
+	q.controller.jobs.file = filepath.Join(t.TempDir(), "missing", "recent.json")
+	q.controller.jobs.mu.Unlock()
+	q.send(packet{Kind: Answer, ID: q.turn, Text: "lost answer"})
+	if got := q.controller.Dispatch(q.ctx, Request{Action: Watch, JobID: testJobID, After: 1}); got.State != Failed || got.Message != jobsUnavailable {
+		t.Fatalf("an answer that could not be saved = %+v, job %+v", got, got.Job)
+	}
+}
+
+func TestAskAIEscapeThatFailsLeavesTheQuestionActive(t *testing.T) {
+	q := newQuestion(t, "")
+	q.escape = errors.New("no terminal")
+	asked := time.Now()
+	if got := q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID}); got.State != Failed || got.Message != notStopped {
+		t.Fatalf("a failed Escape = %+v", got)
+	}
+	if took := time.Since(asked); took > stopWait/2 {
+		t.Fatalf("a known failure was told only after %v", took)
+	}
+	if job := q.job(testJobID); job.State != Accepted {
+		t.Fatalf("the question that was not stopped = %+v", job)
+	}
+}
+
+// Codex and OpenCode confirm a stop with the turn's own end.
+func TestAskAIStopsANativeQuestionOnlyOnceTheRuntimeConfirms(t *testing.T) {
+	q := newQuestion(t, "Codex")
+	stopping := make(chan Result, 1)
+	go func() { stopping <- q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID}) }()
+	if msg := q.receive(); msg.Kind != Stop || msg.ID != q.turn {
+		t.Fatalf("the stop on the bridge = %+v, want turn %s", msg, q.turn)
+	}
+	if job := q.job(testJobID); job.State != Accepted {
+		t.Fatalf("told as ended before the runtime said so: %+v", job)
+	}
+	q.send(packet{Kind: Failed, ID: q.turn, Text: "The question was stopped."})
+	if got := <-stopping; got.Job == nil || got.Job.State != Interrupted || got.Job.Message != stoppedByYou+sessionOpen {
+		t.Fatalf("a confirmed stop = %+v, job %+v", got, got.Job)
+	}
+	q.ended()
+	if next := q.ask(secondJobID); next == q.turn {
+		t.Fatal("the next question reused the stopped turn's id")
+	}
+	if q.escapes.Load() != 0 || q.stopped.Load() {
+		t.Fatal("a native stop pressed Escape or ended the session")
+	}
+}
+
+// A runtime that ignores the stop, such as a launcher that does not act on it.
+func TestAskAINativeStopThatIsIgnoredLeavesTheQuestionActive(t *testing.T) {
+	defer func(was time.Duration) { stopWait = was }(stopWait)
+	stopWait = 30 * time.Millisecond
+	q := newQuestion(t, "OpenCode")
+	stopping := make(chan Result, 1)
+	go func() { stopping <- q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID}) }()
+	q.receive()
+	if got := <-stopping; got.State != Failed || got.Message != notStopped {
+		t.Fatalf("an ignored stop = %+v", got)
+	}
+	if job := q.job(testJobID); job.State != Accepted {
+		t.Fatalf("the question that was not stopped = %+v", job)
+	}
+	// What ends it later is told as itself, not as the person's stop.
+	q.send(packet{Kind: Failed, ID: q.turn, Text: "The provider refused."})
+	if job := q.ended(); job.State != Failed || job.Message != "The provider refused."+sessionOpen {
+		t.Fatalf("a later failure = %+v", job)
+	}
+}
+
+// A launcher that does not know the packet closes the bridge. The runner
+// survives it, and the question is never told as stopped.
+func TestAskAIStopToALauncherThatClosesTheBridgeIsNotToldAsStopped(t *testing.T) {
+	q := newQuestion(t, "Codex")
+	stopping := make(chan Result, 1)
+	go func() { stopping <- q.controller.Dispatch(q.ctx, Request{Action: Stop, JobID: testJobID}) }()
+	q.receive()
+	q.peer.Close()
+	<-stopping
+	if job := q.ended(); job.State != Failed || strings.Contains(job.Message, stoppedByYou) || strings.Contains(job.Message, "still open") {
+		t.Fatalf("a lost connection = %+v", job)
+	}
+}
+
+// Reset and Compact never cut off a question; the whole-session stop does, and
+// says why the question ended.
+func TestAskAIResetAndCompactAreRefusedDuringAQuestion(t *testing.T) {
+	q := newQuestion(t, "")
+	for _, action := range []string{Reset, Compact} {
+		if got := q.controller.Dispatch(q.ctx, Request{Action: action}); got.State != Failed || got.Message != stillWorking {
+			t.Fatalf("%s during a question = %+v", action, got)
 		}
 	}
-	lapse()
-	if stopped.Load() {
-		t.Fatal("the lease lapsed while a watch stream held it")
+	if q.stopped.Load() || q.job(testJobID).State != Accepted {
+		t.Fatal("a refused change touched the question or its session")
 	}
-	unwatch()
-	<-watched
-	// The stream's end renews the lease; it lapses only a full lease later.
-	controller.expire()
-	if stopped.Load() {
-		t.Fatal("the lease lapsed as the watch stream ended")
+	q.controller.Dispatch(q.ctx, Request{Action: Stop})
+	if job := q.ended(); job.State != Interrupted || job.Message != endedByStop {
+		t.Fatalf("the question after a session stop = %+v", job)
 	}
-	lapse()
-	if !stopped.Load() {
-		t.Fatal("a lapsed lease left the session running with a question in flight")
-	}
-	got := controller.Dispatch(ctx, Request{Action: Watch, JobID: testJobID, After: 1}).Job
-	if got == nil || got.State != Interrupted || !strings.Contains(got.Message, "stopped after being idle") {
-		t.Fatalf("the question in flight was not reported as ended: %+v", got)
-	}
-	if status := controller.Dispatch(ctx, Request{Action: Status}); !strings.Contains(status.Message, "stopped after being idle") {
-		t.Fatalf("status after the lapse = %+v", status)
+	if got := q.controller.Dispatch(q.ctx, Request{Action: Reset}); got.State != Starting {
+		t.Fatalf("a restart after the stop = %+v", got)
 	}
 }
 
@@ -499,9 +735,8 @@ func TestAskAIPanelRequestsAndStartsRenewTheLease(t *testing.T) {
 	}
 }
 
-// The lease follows the person: neither a start that becomes ready nor a
-// question's answer renews it.
-func TestAskAILeaseIsNotRenewedByAStartOrAnAnswer(t *testing.T) {
+// The lease follows the person: a start that becomes ready does not renew it.
+func TestAskAILeaseIsNotRenewedByAStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	runner, peer := net.Pipe()
@@ -541,26 +776,4 @@ func TestAskAILeaseIsNotRenewedByAStartOrAnAnswer(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	unrenewed("a start becoming ready")
-	controller.Dispatch(ctx, Request{Action: "prompt", JobID: testJobID, Prompt: "fixture turn"})
-	var msg packet
-	if err := json.NewDecoder(peer).Decode(&msg); err != nil {
-		t.Fatal(err)
-	}
-	backdate()
-	if err := json.NewEncoder(peer).Encode(packet{Kind: Answer, ID: msg.ID, Text: "fixture result"}); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		controller.mu.Lock()
-		active := controller.active
-		controller.mu.Unlock()
-		if !active {
-			break
-		}
-		if ctx.Err() != nil {
-			t.Fatal("the question never finished")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	unrenewed("a question's answer")
 }

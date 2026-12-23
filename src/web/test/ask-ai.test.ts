@@ -194,6 +194,10 @@ test("the panel is one thread, and its help is the web face's own help popup wit
   expect(settings).toMatch(/<button[^>]*data-ask-ai-control="open"[^>]*>Start<\/button>/);
   expect(settings).toMatch(/<button[^>]*data-ask-ai-control="reset"[^>]*>Restart<\/button>/);
   expect(settings).not.toContain("Start again");
+  // Every element the panel's script looks up for a stop and a restart is on the page, hidden until it applies.
+  expect(panel).toMatch(/<button[^>]*data-ask-ai-stop[^>]*hidden[^>]*>Stop this question<\/button>/);
+  expect(settings).toMatch(/<div[^>]*data-ask-ai-confirm(="[^"]*")? hidden/);
+  for (const mark of ["data-ask-ai-confirm-text", "data-ask-ai-confirm-yes", "data-ask-ai-confirm-no"]) expect(settings).toContain(mark);
   // Start, Restart and Compact start hidden; the session state shows them.
   for (const control of ["open", "reset", "compact"]) expect(panel).toMatch(new RegExp(`<button[^>]*data-ask-ai-control="${control}"[^>]*hidden`));
 });
@@ -487,6 +491,23 @@ test("the Web Face serves numbered job updates and audit as the authenticated ow
 
   history = [{ ...latest, owner: "bob" }];
   expect(await (await request("/ask-ai", ALICE, { action: "jobs" })).json()).toMatchObject({ state: "failed" });
+});
+
+test("the Web Face passes a stop of one question on, and takes only that question's job for an answer", async () => {
+  const ended = { ...acceptedJob, sequence: 3, state: "interrupted", message: "You stopped this question." };
+  runnerReply = { state: "job", job: ended };
+  expect(await (await request("/ask-ai", ALICE, { action: "stop", job_id: jobID })).json()).toEqual(runnerReply);
+  expect(sent[0]).toMatchObject({ to: RUNNER, owner: "alice", body: `ask-ai {"action":"stop","job_id":"${jobID}"}` });
+  runnerReply = { state: "failed", message: "The question could not be stopped." };
+  expect(await (await request("/ask-ai", ALICE, { action: "stop", job_id: jobID })).json()).toEqual(runnerReply);
+  runnerReply = { state: "job", job: { ...ended, id: "72300000-0000-4000-8000-000000000002" } };
+  expect(await (await request("/ask-ai", ALICE, { action: "stop", job_id: jobID })).json()).not.toHaveProperty("job");
+  const before = sent.length;
+  expect((await request("/ask-ai", ALICE, { action: "stop", job_id: "x" })).status).toBe(400);
+  expect(sent).toHaveLength(before);
+  runnerReply = { state: "failed", message: "Ask AI stopped." };
+  expect(await (await request("/ask-ai", ALICE, { action: "stop" })).json()).toEqual(runnerReply);
+  expect(sent.at(-1)).toMatchObject({ body: 'ask-ai {"action":"stop"}' });
 });
 
 test("the runner's admission must name the exact submitted job", async () => {

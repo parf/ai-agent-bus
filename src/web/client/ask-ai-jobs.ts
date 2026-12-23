@@ -68,9 +68,8 @@ export async function followAskAIJobs(post: AskAIPost, signal: AbortSignal,
               if (reply.job.state !== "accepted") return;
               if (!active) {
                 active = true;
-                // The runner bounds the turn to 90 seconds. Stop polling if a
-                // long outage or eviction keeps it from reporting the result.
-                deadline = Date.now() + 120_000;
+                // A turn has no time limit, so the panel follows it to its end.
+                deadline = Infinity;
               }
             } else if (!id && reply.state === "watching") {
               return;

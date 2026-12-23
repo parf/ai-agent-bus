@@ -486,6 +486,7 @@ func launchLauncherAskAI(ctx context.Context, uid int, place askAIPlace, runtime
 	}
 	if runtime == "claude" {
 		session.Compact = func(ctx context.Context) error { return compactAskAITerminal(ctx, place.tmux, serverSocket) }
+		session.Interrupt = func(ctx context.Context) error { return interruptAskAITerminal(ctx, place.tmux, serverSocket) }
 	} else {
 		session.Name = name
 	}

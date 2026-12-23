@@ -32,7 +32,8 @@ export type AskAIJob = {
 
 type RunnerRequest =
   | { action: "open" | "reset"; runtime?: AskAIRuntime }
-  | { action: "status" | "renew" | "compact" | "stop" }
+  | { action: "status" | "renew" | "compact" }
+  | { action: "stop"; job_id?: string }
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
@@ -73,6 +74,12 @@ export async function askAI(ctx: Ctx): Promise<Response> {
   if (choices.length) return json(failure("Only an Ask AI start or reset takes a runtime choice."), 400);
   if (action === "status" || action === "renew" || action === "compact") {
     return json(await callRunner(ctx, { action }));
+  }
+  if (action === "stop") {
+    // With a job ID it stops that question and keeps the session; alone, it ends the session.
+    const id = ctx.f("job_id");
+    if (id && !jobID.test(id)) return json(failure("Invalid Ask AI job ID."), 400);
+    return json(await callRunner(ctx, id ? { action, job_id: id } : { action }));
   }
   if (action === "jobs") return json(await callRunner(ctx, { action }));
   if (action === "watch-job") {
@@ -209,7 +216,8 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       return opening ? { state: "disabled", message: badRunnerStatus } :
         doubt("The runner did not confirm delivery to the Ask AI session.");
     }
-    const allowed = action === "prompt" ? jobStates : action === "jobs" ? historyStates :
+    const stopsQuestion = request.action === "stop" && !!request.job_id;
+    const allowed = action === "prompt" || stopsQuestion ? jobStates : action === "jobs" ? historyStates :
       action === "watch-job" ? watchStates : openStates;
     if (!reply || typeof reply.state !== "string" || !allowed.has(reply.state) ||
         ((reply.state === "failed" || reply.state === "disabled") && typeof reply.message !== "string")) {
@@ -217,7 +225,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
     }
     if (reply.state === "job") {
       const job = decodeJob(reply.job, you);
-      if (!job || ((request.action === "prompt" || request.action === "watch-job") &&
+      if (!job || ((request.action === "prompt" || request.action === "watch-job" || request.action === "stop") &&
           request.job_id && job.id !== request.job_id)) {
         return doubt("The user-account runner returned an invalid Ask AI job.");
       }

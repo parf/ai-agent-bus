@@ -47,6 +47,17 @@ export function askAIAtNewest(area: { scrollTop: number; scrollHeight: number; c
   return area.scrollHeight - area.scrollTop - area.clientHeight <= 8;
 }
 
+// A turn has no time limit. Past this without an answer, the thread says so and what the person can do; nothing fails.
+export const ASK_AI_NO_ANSWER_MS = 90_000;
+const NO_ANSWER = "No answer yet. The AI may still be working. You can wait, or select Stop this question.";
+
+/** What a restart costs, said before it: the conversation always, and the question the AI is still working on. */
+export function askAIRestartWarning(working: boolean): string {
+  return working
+    ? "The AI is still working on a question. A restart ends it and this conversation. To keep the conversation, select Stop this question instead."
+    : "A restart ends this conversation: the AI will remember nothing of it.";
+}
+
 export interface AskAILine { who: "You" | "Ask AI" | ""; text: string; at?: number }
 
 // A bubble's header time, as "07:31 PM".
@@ -56,7 +67,8 @@ export function askAIClock(ms: number): string {
 
 // The thread, oldest first: each question and what came of it. A line marks
 // where a new session began, since the CLI remembers nothing of an ended one.
-export function askAIThread(jobs: readonly { session?: string; question: string; state: string; started?: number; message?: string }[]): AskAILine[] {
+export function askAIThread(jobs: readonly { session?: string; question: string; state: string; started?: number; message?: string }[],
+  now = Date.now()): AskAILine[] {
   const lines: AskAILine[] = [];
   let session: string | undefined;
   for (const job of jobs) {
@@ -65,7 +77,7 @@ export function askAIThread(jobs: readonly { session?: string; question: string;
     lines.push({ who: "You", text: job.question, at: job.started });
     const working = job.state === "accepted";
     // The job records when the question was asked; the answer's header shows that time.
-    lines.push({ who: "Ask AI", text: working ? "Working…" : job.message ?? "", at: job.started });
+    lines.push({ who: "Ask AI", text: working ? (job.started !== undefined && now - job.started >= ASK_AI_NO_ANSWER_MS ? NO_ANSWER : "Working…") : job.message ?? "", at: job.started });
   }
   return lines;
 }

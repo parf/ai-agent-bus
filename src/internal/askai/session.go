@@ -45,6 +45,7 @@ type turn struct {
 	id       string
 	answer   chan Result
 	finished bool
+	stopping bool // the person asked to stop it
 }
 
 type packet struct {
@@ -62,6 +63,9 @@ type Runtime struct {
 	Stop     func() error
 	Attached func(context.Context) bool
 	Compact  func(context.Context) error
+	// Interrupt stops the original Claude channel's turn. It cannot say that the
+	// turn ended; a native adapter is asked over the bridge and does say so.
+	Interrupt func(context.Context) error
 	// Accept returns the bridge's next connection, already checked as the
 	// person's own, and fails once the bridge is closed. Nil: one connection.
 	Accept func() (net.Conn, error)
@@ -273,12 +277,12 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 				return
 			}
 			s.mu.Lock()
-			if current := s.turn; current != nil && msg.ID == current.id && msg.Text != "" && !current.finished {
-				current.finished = true
-				select {
-				case current.answer <- Result{State: msg.Kind, Message: limitMessage(msg.Text)}:
-				default:
+			if current := s.turn; current != nil && msg.ID == current.id && msg.Text != "" {
+				result := Result{State: msg.Kind, Message: limitMessage(msg.Text)}
+				if msg.Kind == Failed && current.stopping {
+					result = Result{State: Interrupted, Message: stoppedByYou}
 				}
+				current.end(result)
 			}
 			s.mu.Unlock()
 		case "unavailable":
@@ -335,8 +339,63 @@ func (s *Session) writeTo(conn net.Conn, deadline time.Time, p packet) error {
 	return json.NewEncoder(conn).Encode(p)
 }
 
-// deliver waits for the reply from the same channel and prompt. A write to
-// the bridge alone does not establish delivery.
+// end gives the turn its one result, under the session's mu.
+func (t *turn) end(result Result) {
+	if t.finished {
+		return
+	}
+	t.finished = true
+	t.answer <- result
+}
+
+// writeWait bounds one write to the bridge; the turn itself has no limit.
+const writeWait = 10 * time.Second
+
+// stopTurn asks the runtime to stop the turn in flight; one that has ended is
+// left alone. A native runtime confirms the stop with the turn's own failed,
+// and until then the turn stays in flight. Claude confirms nothing: its turn
+// ends here, and a late answer to it carries an id nobody waits for.
+func (s *Session) stopTurn(ctx context.Context) error {
+	s.mu.Lock()
+	current := s.turn
+	ended := current == nil || current.finished
+	s.mu.Unlock()
+	if ended {
+		return nil
+	}
+	if s.runtime.Name == "" {
+		if s.runtime.Interrupt == nil {
+			return errors.New("this runtime cannot stop a question")
+		}
+		if err := s.runtime.Interrupt(ctx); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		current.end(Result{State: Interrupted, Message: askedClaude})
+		return nil
+	}
+	s.mu.Lock()
+	current.stopping = true
+	s.mu.Unlock()
+	conn, _ := s.current()
+	return s.writeTo(conn, time.Now().Add(stopWriteWait), packet{Kind: Stop, ID: current.id})
+}
+
+// forgetStop drops a stop the runtime did not confirm.
+func (s *Session) forgetStop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turn != nil {
+		s.turn.stopping = false
+	}
+}
+
+// stopWriteWait is shorter: a stop holds the controller lock while it writes.
+const stopWriteWait = 2 * time.Second
+
+// deliver waits for the reply from the same channel and prompt, however long
+// the turn works. A write to the bridge alone does not establish delivery.
 func (s *Session) deliver(ctx context.Context, req Request) Result {
 	if s.state() != Ready {
 		return Failure("The question was not delivered. The Ask AI session is not ready.")
@@ -354,12 +413,11 @@ func (s *Session) deliver(ctx context.Context, req Request) Result {
 		s.turn = nil
 		s.mu.Unlock()
 	}()
-	deadline, _ := ctx.Deadline()
 	if ctx.Err() != nil {
 		return Failure("The question could not be delivered to the Ask AI session.")
 	}
 	conn, gone := s.current()
-	if s.writeTo(conn, deadline, packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
+	if s.writeTo(conn, time.Now().Add(writeWait), packet{Kind: "prompt", ID: current.id, Text: req.channelText()}) != nil {
 		_ = conn.Close()
 		return Failure("The question could not be delivered to the Ask AI session.")
 	}
@@ -371,10 +429,10 @@ func (s *Session) deliver(ctx context.Context, req Request) Result {
 		case answer := <-current.answer:
 			return answer
 		default:
-			return Failure("The Ask AI session disconnected before confirming delivery.")
+			return Failure("The connection to the Ask AI session was lost before the answer came.")
 		}
 	case <-ctx.Done():
-		return Failure("The Ask AI session did not confirm delivery in time.")
+		return Failure("The runner stopped waiting for this question.")
 	}
 }
 

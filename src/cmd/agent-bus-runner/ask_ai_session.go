@@ -184,7 +184,20 @@ func askAITerminalAttached(ctx context.Context, tmux, socket string) bool {
 	return strings.TrimSpace(string(out)) != "0"
 }
 
+// interruptAskAITerminal presses Escape once, which stops Claude's turn and
+// keeps its conversation. Claude reports nothing back.
+func interruptAskAITerminal(ctx context.Context, tmux, socket string) error {
+	_, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane(), "Escape")
+	return err
+}
+
+// compactAskAITerminal types /compact. Ctrl+S first: Claude sets aside a draft
+// in its input box, such as a question that was stopped, and puts it back after
+// the command, so /compact never joins other text.
 func compactAskAITerminal(ctx context.Context, tmux, socket string) error {
+	if _, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane(), "C-s"); err != nil {
+		return err
+	}
 	if _, err := askAITmux(ctx, tmux, socket, "send-keys", "-t", askAITmuxPane(), "-l", "/compact"); err != nil {
 		return err
 	}

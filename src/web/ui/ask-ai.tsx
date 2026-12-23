@@ -41,6 +41,11 @@ export const AskAIPanel = ({ principal }: { principal: string }) => <dialog id="
       <button type="button" class="btn btn-ghost" data-ask-ai-control="open" hidden>Start</button>
       <button type="button" class="btn btn-ghost" data-ask-ai-control="reset" hidden>Restart</button>
     </div>
+    <div class="ask-ai-confirm" data-ask-ai-confirm hidden>
+      <p role="alert" data-ask-ai-confirm-text></p>
+      <button type="button" class="btn btn-danger" data-ask-ai-confirm-yes>Restart and end this conversation</button>
+      <button type="button" class="btn btn-ghost" data-ask-ai-confirm-no>Keep this conversation</button>
+    </div>
   </div>
   <p class="ask-ai-status" data-ask-ai-status role="status"></p>
   <div class="ask-ai-messages" data-ask-ai-messages>
@@ -51,6 +56,7 @@ export const AskAIPanel = ({ principal }: { principal: string }) => <dialog id="
     <textarea id="ask-ai-prompt" name="prompt" rows="2" required maxlength="4000" aria-label="Your question" autofocus disabled></textarea>
     <label data-ask-ai-selection hidden><input type="checkbox" />Include selected page text</label>
     <div class="ask-ai-send-row">
+      <button type="button" class="btn btn-ghost" data-ask-ai-stop hidden>Stop this question</button>
       <button type="submit" class="btn btn-primary" data-ask-ai-send title="Send (Ctrl+Enter, or ⌘+Enter on a Mac)" disabled>Send</button>
     </div>
   </form>

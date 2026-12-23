@@ -415,7 +415,7 @@ export function hasOpenCodeAccount(stdout: string): boolean {
 
 /** Ask AI turns on the launcher's Codex connection, in the thread the person's TUI is in. */
 export function codexControls(codex: {
-  deliver(text: string, id: string): Promise<unknown>; compact(): Promise<void>;
+  deliver(text: string, id: string): Promise<unknown>; compact(): Promise<void>; quiesce(thread: string, waitMs?: number): Promise<void>;
   readonly subscribed: boolean; subscribe(): Promise<{ turns?: unknown[] } | undefined>;
 }, turns: CodexTurns): Controls {
   return {
@@ -439,11 +439,12 @@ export function codexControls(codex: {
       if (turns.active) throw new Error("The Codex session is already active.");
       await codex.compact();
     },
+    stop: waitMs => codex.quiesce(turns.thread, waitMs),
   };
 }
 
 /** Ask AI turns on the launcher's OpenCode server, in the session the person's TUI is in. */
-export function opencodeControls(opencode: { deliver(text: string, id: string): Promise<void>; compact(): Promise<void> }, turns: OpenCodeTurns, connected: () => boolean): Controls {
+export function opencodeControls(opencode: { deliver(text: string, id: string): Promise<void>; compact(): Promise<void>; quiesce(session: string, waitMs?: number): Promise<void> }, turns: OpenCodeTurns, connected: () => boolean): Controls {
   return {
     id: turns.session,
     async deliver(job, text) {
@@ -456,6 +457,11 @@ export function opencodeControls(opencode: { deliver(text: string, id: string): 
       catch { turns.abort(); }
     },
     compact: () => opencode.compact(),
+    async stop(waitMs) {
+      // An interrupt now would stop the terminal's turn, and this question would run after it.
+      if (turns.queued) throw new Error("The question is still queued in the OpenCode session.");
+      await opencode.quiesce(turns.session, waitMs);
+    },
   };
 }
 

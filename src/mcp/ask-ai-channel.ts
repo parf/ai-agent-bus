@@ -61,7 +61,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   const id = pending;
   pending = "";
   await send({ kind: "answer", id, text });
-  return { content: [{ type: "text", text: "Answer returned to the Web Face." }] };
+  return { content: [{ type: "text", text: "Answer sent to the runner." }] };
 });
 
 server.onclose = () => bridge.destroy();

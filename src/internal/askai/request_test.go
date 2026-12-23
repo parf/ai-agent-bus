@@ -66,8 +66,13 @@ func TestAskAIStopDecodesAloneAsTheFaceSendsIt(t *testing.T) {
 	if req, err := Decode(`ask-ai {"action":"stop"}`); err != nil || req.Action != Stop {
 		t.Fatalf("stop = %+v, %v", req, err)
 	}
-	if _, err := Decode(`ask-ai {"action":"stop","prompt":"x"}`); err == nil {
-		t.Fatal("stop with a prompt was accepted")
+	if req, err := Decode(`ask-ai {"action":"stop","job_id":"` + testJobID + `"}`); err != nil || req.JobID != testJobID {
+		t.Fatalf("stop of one question = %+v, %v", req, err)
+	}
+	for _, bad := range []string{`"prompt":"x"`, `"job_id":"x"`, `"after":1`} {
+		if _, err := Decode(`ask-ai {"action":"stop",` + bad + `}`); err == nil {
+			t.Fatalf("stop with %s was accepted", bad)
+		}
 	}
 }
 

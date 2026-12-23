@@ -170,7 +170,9 @@ func assertAskAIPeerClosed(t *testing.T, peer *net.UnixConn) {
 	}
 }
 
-func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
+// The keys Claude's terminal gets: Ctrl+S sets a draft aside before /compact,
+// and a stop is one Escape.
+func TestAskAICompactAndInterruptUseThePrivateTerminal(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/tmux"); err != nil {
 		t.Skip("tmux unavailable")
 	}
@@ -180,7 +182,8 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	t.Cleanup(func() { _, _ = askAITmux(context.Background(), "/usr/bin/tmux", socket, "kill-server") })
-	script := `IFS= read -r command; printf '%s' "$command" > "$1"; sleep 1`
+	// A raw terminal, as Claude's is, passes on every key; dd has room for one more than expected.
+	script := `stty raw -echo; : > "$1.ready"; dd bs=1 count=12 2>/dev/null > "$1"; sleep 1`
 	// The session is named by its bus name, whose realm has dots: every target must be exact.
 	defer func(was string) { askAITmuxName = was }(askAITmuxName)
 	askAITmuxName = askai.SessionName("Alice", "parf.us")
@@ -193,17 +196,34 @@ func TestAskAICompactUsesThePrivateTerminal(t *testing.T) {
 	if askAITerminalAttached(ctx, "/usr/bin/tmux", socket) {
 		t.Fatal("the detached Ask AI terminal was reported attached")
 	}
+	for {
+		if _, err := os.Stat(note + ".ready"); err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("the terminal fixture never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	if err := compactAskAITerminal(ctx, "/usr/bin/tmux", socket); err != nil {
 		t.Fatal(err)
 	}
+	if err := interruptAskAITerminal(ctx, "/usr/bin/tmux", socket); err != nil {
+		t.Fatal(err)
+	}
+	const want = "\x13/compact\r\x1b"
 	for {
 		got, err := os.ReadFile(note)
-		if err == nil && string(got) == "/compact" {
+		if err == nil && string(got) == want {
+			time.Sleep(100 * time.Millisecond)
+			if got, _ = os.ReadFile(note); string(got) != want {
+				t.Fatalf("the Ask AI terminal received %q after %q", got, want)
+			}
 			return
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("the Ask AI terminal received %q instead of /compact: %v", got, err)
+			t.Fatalf("the Ask AI terminal received %q, want %q: %v", got, want, err)
 		case <-time.After(10 * time.Millisecond):
 		}
 	}

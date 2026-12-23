@@ -113,7 +113,10 @@ html[data-sidebar="collapsed"] .side-collapse .ic { transform: scaleX(-1); }
 .ask-ai::backdrop { background: rgb(0 0 0 / .24); }
 .ask-ai[open] { display: flex; flex-direction: column; gap: .75rem; }
 .ask-ai-heading, .ask-ai-heading-buttons { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.ask-ai-send-row [data-ask-ai-send] { width: 100%; justify-content: center; }
+.ask-ai-send-row { display: flex; gap: .5rem; }
+.ask-ai-send-row [data-ask-ai-send] { flex: 1; justify-content: center; }
+.ask-ai-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.ask-ai-confirm p { flex-basis: 100%; }
 .ask-ai-settings { display: grid; gap: .5rem; }
 .ask-ai-start { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }
 .ask-ai-runtime { display: grid; gap: .25rem; min-width: 0; }

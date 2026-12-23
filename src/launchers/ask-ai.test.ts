@@ -405,6 +405,11 @@ test("ab-codex answers a panel question from the turn its own connection started
       emit("turn/completed", { turn: { id: "turn-1", status: "completed" } });
     },
     async compact() {},
+    quiesced: [] as string[],
+    async quiesce(thread: string) {
+      this.quiesced.push(thread);
+      emit("turn/completed", { turn: { id: "turn-2", status: "interrupted" } });
+    },
     subscribed: true,
     async subscribe() { throw new Error("a subscribed connection does not subscribe again"); },
   };
@@ -415,6 +420,16 @@ test("ab-codex answers a panel question from the turn its own connection started
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
     expect(delivered).toEqual([[askAITurnText("how?"), question]]);
     expect(delivered[0]![0]).toStartWith("Ask AI instructions: You are the person's AgentBus assistant");
+    // A stop interrupts this thread, and the interrupted turn ends the question.
+    codex.deliver = async (_text, id) => {
+      emit("turn/started", { turnId: "turn-2", turn: { id: "turn-2" } });
+      emit("item/started", { turnId: "turn-2", item: { type: "userMessage", clientId: "agent-bus:" + id } });
+      return undefined;
+    };
+    r.write({ kind: "prompt", id: question, text: "long?" });
+    r.write({ kind: "stop", id: question });
+    expect(await r.next()).toMatchObject({ kind: "failed", id: question });
+    expect(codex.quiesced).toEqual(["thread-7"]);
   } finally { await r.close(); }
 }, 20_000);
 
@@ -444,6 +459,7 @@ for (const found of ["finished", "running", "ending"] as const) test(`ab-codex a
       if (found === "running") setTimeout(rest, 50);
     },
     async compact() {},
+    async quiesce() {},
     async subscribe() {
       if (found === "ending") rest();
       this.subscribed = true;
@@ -481,6 +497,7 @@ test("ab-codex answers the next panel question after one caught up from a finish
       }, 20);
     },
     async compact() {},
+    async quiesce() {},
     async subscribe() {
       emit("turn-A", "turn/started", { turn: { id: "turn-A" } }); // held, and older than the snapshot
       this.subscribed = true;
@@ -511,6 +528,8 @@ test("ab-opencode answers a panel question from its own server's session events"
       emit("session.execution.succeeded", {}, 5);
     },
     async compact() {},
+    interrupts: 0,
+    async quiesce() { this.interrupts++; },
   };
   let connected = false;
   const r = await bridged(opencodeControls(opencode, turns, () => connected));
@@ -522,6 +541,18 @@ test("ab-opencode answers a panel question from its own server's session events"
     connected = true;
     r.write({ kind: "prompt", id: question, text: "how?" });
     expect(await r.next()).toEqual({ kind: "answer", id: question, text: "the answer" });
+    // Queued behind the terminal's turn: a stop must not interrupt that turn, nor say the question stopped.
+    opencode.deliver = async (_text, id) => {
+      emit("session.inbox.enqueued", { inboxID: "in2", item: { payload: { metadata: { source: "agent-bus", message_id: id } } } }, 6);
+    };
+    r.write({ kind: "prompt", id: question, text: "queued?" });
+    r.write({ kind: "stop", id: question });
+    await Bun.sleep(20);
+    expect(opencode.interrupts).toBe(0);
+    emit("session.inbox.delivered", { inboxID: "in2" }, 7);
+    r.write({ kind: "stop", id: question });
+    expect(await r.next()).toEqual({ kind: "failed", id: question, text: "The question was stopped." });
+    expect(opencode.interrupts).toBe(1);
   } finally { await r.close(); }
 }, 20_000);
 
@@ -1242,7 +1273,7 @@ test("every runtime's Ask AI text prefers the admin MCP, works through the perso
     expect(text).toContain("Never run a plain `agent-bus`");
     expect(text).toContain("\"As parf I see these agents: …\"");
     expect(text).toContain(`call ab_call on the agent-bus-ask-ai-client MCP with to \`#mx/ceo\` and text \`status\`, or run \`${PERSON} call --wait=75s '#mx/ceo' status\``);
-    expect(text).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the panel ends your turn at 90s.");
+    expect(text).toContain("ab_call waits 75s by default here, and on the CLI pass --wait=75s. Never wait longer, since the person sees nothing until you answer.");
     expect(text).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
     expect(text).not.toContain("Never message a runner");
   }

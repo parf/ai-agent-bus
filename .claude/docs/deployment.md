@@ -86,6 +86,7 @@ or an operation.
 
 - Packagers at `src/agents/<name>/package.sh` replace their public code directory as a whole, removing files the package no longer ships.
 - Keep cursors, caches and other runtime state in the runner’s work directory, outside `agent.d`. A failed build leaves the previous code tree intact.
+- After rolling a checkout back, build the runner and restart it: an Ask AI session started from an older `launcher.ts` than the runner drops its connection when a question is stopped.
 - Reload the runner after packaging an enabled agent. A running process may otherwise fail when it imports a file from the replaced tree.
 - A forced kill or power loss between the two directory moves can leave the installed directory missing. The previous tree remains in a sibling `<name>.old.XXXXXX/previous` directory; restore it to the agent’s installed path before reloading.
 - The next packaging run does not sweep leftover `<name>.new.XXXXXX` or `<name>.old.XXXXXX` directories. Once the installed tree is verified and no packager is running, remove those leftovers; keep any `previous` tree needed for recovery.

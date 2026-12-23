@@ -66,6 +66,12 @@ test("the thread runs oldest first, shows Working until the answer, and marks wh
   expect(askAIThread([job("s1", "q", "answer", "the whole answer")]).at(-1)).toEqual({ who: "Ask AI", text: "the whole answer", at: undefined });
 });
 
+test("a question without an answer for 90 s says so, and nothing fails", () => {
+  const at = (now: number) => askAIThread([{ question: "q", state: "accepted", session: "s1", started: 1_000 }], now).at(-1)!.text;
+  expect(at(90_999)).toBe("Working…");
+  expect(at(91_000)).toBe("No answer yet. The AI may still be working. You can wait, or select Stop this question.");
+});
+
 test("a live update follows the newest message only from the bottom of the thread", () => {
   expect(askAIAtNewest({ scrollTop: 600, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
   expect(askAIAtNewest({ scrollTop: 595, scrollHeight: 1000, clientHeight: 400 })).toBe(true);

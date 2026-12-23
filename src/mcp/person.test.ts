@@ -446,12 +446,12 @@ test("person mode collects a late answer on its own call's route, and reads noth
   expect(Object.keys(listed.inputSchema.properties ?? {})).not.toContain("inbox");
 });
 
-test("person mode's call wait leaves the panel's turn ten seconds and more", () => {
-  const turn = readFileSync(join(import.meta.dir, "../internal/askai/controller.go"), "utf8").match(/WithTimeout\(c\.ctx, (\d+)\*time\.Second\)/);
-  expect(turn).not.toBeNull();
+test("person mode's call wait ends before the panel says that there is no answer yet", () => {
+  const notice = readFileSync(join(import.meta.dir, "../web/client/ask-ai-controls.ts"), "utf8").match(/ASK_AI_NO_ANSWER_MS = (\d+)_000;/);
+  expect(notice).not.toBeNull();
   const wait = Number(PERSON_CALL_WAIT.replace(/s$/, ""));
   expect(wait).toBeGreaterThanOrEqual(60);
-  expect(wait + 10).toBeLessThanOrEqual(Number(turn![1]));
+  expect(wait + 10, "the call wait and the panel's notice").toBeLessThanOrEqual(Number(notice![1]));
 });
 
 test("the switch beside any other identity or a push stops the face before it serves", () => {

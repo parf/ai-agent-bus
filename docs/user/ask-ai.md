@@ -85,9 +85,11 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 | **Settings** (gear at the top) | Opens the runtime settings and shows which runtime is running |
 | **Runtime** | Chooses the CLI for the next **Start** or **Restart**. **Use saved choice** keeps the runner's preference |
 | **Start** | Starts a session with the selected runtime |
-| **Restart** | Ends the running session and starts a fresh one. Finish any question and detach the terminal first |
+| **Stop this question** | Shown while a question runs. Stops that question and keeps the conversation ([Long questions](#long-questions)) |
+| **Restart** | Ends the running session and starts a fresh one, after a warning: the AI remembers nothing of the old conversation. Detach the terminal first |
 
 - Settings open on their own when you have no session, need to sign in, or the runner refuses or fails to start. A failed start can show a terminal command for inspecting the session.
+- **Compact** is not available while a question runs.
 - The question box stays in place and is disabled until the session is ready.
 - The thread is oldest first. It shows your question as soon as you send it, **Working…** until the answer is ready, then the whole answer. A question that was interrupted shows no partial text.
 - The thread follows the newest answer until you scroll up.
@@ -98,6 +100,23 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - An answer can contain a secret, such as a token Ask AI issued. It stays in browser storage until you clear the history, sign out, open a page signed out, or the exchange is dropped from the saved thread.
 - Nothing restarts on its own.
 - A question is at most 4,000 characters.
+
+### Long questions
+
+A question has no time limit. It ends with its answer, with a lost connection to the session, when you stop it, or when the session ends. The panel follows it to its end, also after a reload.
+
+- After 90 seconds without an answer the thread says so. Nothing has failed: wait, or select **Stop this question**.
+- A question that fails or is stopped does not end the session. You can ask again in the same conversation.
+- **Restart** while a question runs warns you first, then ends the question and the conversation. If the new session does not start, the panel says that the old one has ended.
+
+| Runtime | **Stop this question** |
+|---|---|
+| Codex, OpenCode | The runtime confirms the stop. Without a confirmation within a few seconds the panel says that the question could not be stopped, and it stays active |
+| OpenCode, question still waiting behind a turn from the terminal | It cannot be stopped until that turn ends |
+| Claude Code | Claude is asked to stop and confirms nothing, so it may still be finishing. The question ends in the panel, and a late answer to it is not shown |
+
+- `Esc` pressed in Claude Code's terminal stops Claude's work, but the panel cannot see that: the question stays active until you select **Stop this question**.
+- **Compact** sets aside text you left in Claude Code's input box and puts it back afterwards. If you had already set a draft aside with `Ctrl+S` and left the box empty, that draft is sent to Claude together with `/compact`.
 
 ## Which CLI it runs
 
@@ -121,11 +140,13 @@ The session lives on a lease as long as a web sign-in's idle timeout ([signing i
 | | Effect on the lease |
 |---|---|
 | Opening the panel, asking, **Start again**, **Compact** | Renews it |
-| A panel following an answer | Holds it until the answer ends or the page closes |
+| A question the AI is working on | Holds it, with the page open or closed; the lease runs again from the question's end |
 | A terminal attached with `agent-bus cli` | Holds it; the lease runs again from the moment you detach |
 | Checking status or reloading the thread | Nothing |
 
-- When the lease lapses, the session and its terminal are stopped. A question still in flight is marked interrupted.
+- When the lease lapses, the session and its terminal are stopped.
+- A question that never ends keeps the session open until somebody stops it, signs out, or the runner restarts.
+- Restarting or stopping your user-account runner ends the session and its conversation. A question in flight is marked interrupted.
 - Signing out of the Web Face asks the runner to stop the session, once, waiting two seconds. A runner that does not answer keeps the session until the lease lapses.
 
 ## For the operator
@@ -201,6 +222,11 @@ A refusal names the program and the first unsafe path:
 | `The Ask AI session closed. Select Start or Start again in the Ask AI panel.` | The runtime's connection to Ask AI ended. Select **Start again** |
 | `Ask AI did not start within 150 s and the runner gave no reason. Reopen Ask AI to check again.` | The runner did not answer while the panel followed the start. Reopen the panel to check its status |
 | `The Ask AI session stopped after being idle. Select Start or Start again in the Ask AI panel.` | The lease lapsed. Select **Start** or **Start again** |
+| `The AI is still working on a question. Select Stop this question first.` | Wait for the answer or stop the question, then try again |
+| `The question could not be stopped: the AI did not confirm it and may still be working. …` | The question is still active. Try again, or select **Restart**, which ends the conversation |
+| `Asked Claude to stop. It may still be finishing; …` | Ask your next question. It may wait until Claude has finished the stopped one |
+| `This question was ended because the Ask AI session was stopped.` | Select **Start** or **Start again**, then ask again |
+| `The connection to the Ask AI session was lost before the answer came.` | Reopen the panel to see the session's state, then ask again |
 | `Ask AI stopped. Select Start or Start again in the Ask AI panel.` | Sign in again, then select **Start** or **Start again** |
 
 `agent-bus cli` adds its own:

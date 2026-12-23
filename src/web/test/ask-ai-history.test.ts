@@ -37,9 +37,10 @@ async function panel(storage: Map<string, string>, run: (page: {
   status(): string; statusLinks(): string[]; sendDisabled(): boolean; visibleControls(): string[];
   settingsOpen(): boolean; toggleSettings(): void; settingsExpanded(): string | undefined;
   health(): string; startLabel(): string | undefined; clickStart(): void;
+  stopShown(): boolean; clickStop(): void; warning(): string | undefined; confirm(yes: boolean): void;
 }) => void | Promise<void>, jobs: Response | Promise<Response> = Response.json({ state: "jobs", jobs: [] }),
   prompt?: () => Response | Promise<Response>, shape: "panel" | "signed out" | "no panel" = "panel",
-  session: AskAIReply = { state: "ready" }) {
+  session: AskAIReply = { state: "ready" }, act?: (action: string, jobID: string | null) => object | undefined) {
   const doc = new Element(), dialog = new Element(), window = new EventTarget();
   dialog.dataset.askAiPrincipal = "alice";
   const button = new Element(), signout = new Element();
@@ -49,9 +50,10 @@ async function panel(storage: Map<string, string>, run: (page: {
     doc.fields.set("#ask-ai", dialog);
   }
   if (shape !== "signed out") doc.fields.set('form[action="/signout"]', signout);
-  for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history"]) {
+  for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history", "stop", "confirm", "confirm-text", "confirm-yes", "confirm-no"]) {
     dialog.fields.set(`[data-ask-ai-${field}]`, new Element());
   }
+  dialog.fields.get("[data-ask-ai-confirm]")!.hidden = true;
   const gear = new Element(), settings = new Element();
   gear.setAttribute("aria-expanded", "false");
   settings.hidden = true;
@@ -84,6 +86,8 @@ async function panel(storage: Map<string, string>, run: (page: {
       const action = options.body.get("action")!;
       calls.push(action);
       if (action === "renew") expect([...options.body.entries()]).toEqual([["action", "renew"]]);
+      const acted = act?.(action, options.body.get("job_id"));
+      if (acted) return Response.json(acted);
       if (action === "jobs") return (await jobs).clone();
       if (action === "watch-job") return new Response('{"state":"watching"}\n', {
         headers: { "content-type": "application/x-ndjson" },
@@ -122,6 +126,10 @@ async function panel(storage: Map<string, string>, run: (page: {
       health: () => dialog.querySelector("[data-ask-ai-health]")!.text(),
       startLabel: () => start()?.textContent,
       clickStart: () => start()?.click(),
+      stopShown: () => !dialog.querySelector("[data-ask-ai-stop]")!.hidden,
+      clickStop: () => dialog.querySelector("[data-ask-ai-stop]")!.click(),
+      warning: () => dialog.querySelector("[data-ask-ai-confirm]")!.hidden ? undefined : dialog.querySelector("[data-ask-ai-confirm-text]")!.text(),
+      confirm: yes => dialog.querySelector(`[data-ask-ai-confirm-${yes ? "yes" : "no"}]`)!.click(),
       calls,
     });
   } finally {
@@ -178,9 +186,18 @@ test("Ask AI settings stay closed for a ready session and the gear exposes Resta
     expect(page.settingsExpanded()).toBe("true");
     expect(page.health()).toBe("Claude Code, running · Signed in");
     expect(page.startLabel()).toBe("Restart");
+    // A restart says first what it costs, and does nothing when the person keeps the conversation.
     page.clickStart();
-    expect(page.calls).toEqual(["status", "renew", "reset"]);
     await Bun.sleep(0);
+    expect(page.warning()).toBe("A restart ends this conversation: the AI will remember nothing of it.");
+    page.confirm(false);
+    expect(page.warning()).toBeUndefined();
+    expect(page.calls).toEqual(["status", "renew", "jobs"]);
+    page.clickStart();
+    await Bun.sleep(0);
+    page.confirm(true);
+    await Bun.sleep(0);
+    expect(page.calls.slice(0, 5)).toEqual(["status", "renew", "jobs", "jobs", "reset"]);
     page.toggleSettings();
     expect(page.settingsOpen()).toBe(false);
     expect(page.settingsExpanded()).toBe("false");
@@ -397,4 +414,103 @@ test("recovery records only the saved pending job owned by the signed-in person"
     expect(page.text()).toContain("Recovered <b>as text</b>.");
     expect(page.calls).not.toContain("prompt");
   }, Response.json({ state: "jobs", jobs }));
+});
+
+const pendingJob = { id: id(1), owner: "alice", session: "s", started: 1, sequence: 1, question: "Question 1", state: "accepted" };
+const savedPending = () => new Map([[ALICE, JSON.stringify([{ ...entry(1, "pending", ""), time: Date.now() }])]]);
+const runningJobs = () => Response.json({ state: "jobs", jobs: [pendingJob] });
+
+test("Stop this question sends its ID, shows the runner's end for it and frees the panel", async () => {
+  const asked: (string | null)[] = [], message = "You stopped this question. The session is still open, so you can ask again.";
+  await panel(savedPending(), async page => {
+    page.open();
+    await Bun.sleep(5);
+    expect(page.stopShown()).toBe(true);
+    page.clickStop();
+    await Bun.sleep(5);
+    expect(asked).toEqual([id(1)]);
+    expect(page.text()).toContain(message);
+    expect(page.stopShown()).toBe(false);
+    expect(page.sendDisabled()).toBe(false);
+  }, runningJobs(), undefined, "panel", { state: "ready" }, (action, jobID) => {
+    if (action !== "stop") return;
+    asked.push(jobID);
+    return { state: "job", job: { ...pendingJob, sequence: 2, state: "interrupted", message } };
+  });
+});
+
+test("a question that could not be stopped stays in the thread as working", async () => {
+  const storage = savedPending();
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    page.clickStop();
+    await Bun.sleep(5);
+    expect(page.status()).toBe("The question could not be stopped.");
+    expect(page.text()).toContain("Working…");
+    expect(page.stopShown()).toBe(true);
+    expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
+  }, runningJobs(), undefined, "panel", { state: "ready" }, action =>
+    action === "stop" ? { state: "failed", message: "The question could not be stopped." } : undefined);
+});
+
+test("a restart while the AI works warns, then stops the session before it starts a new one", async () => {
+  await panel(savedPending(), async page => {
+    page.open();
+    await Bun.sleep(5);
+    page.toggleSettings();
+    page.clickStart();
+    await Bun.sleep(0);
+    expect(page.warning()).toContain("The AI is still working on a question. A restart ends it and this conversation.");
+    expect(page.warning()).toContain("select Stop this question instead");
+    expect(page.calls).not.toContain("stop");
+    page.confirm(true);
+    await Bun.sleep(5);
+    expect(page.calls.filter(call => call === "stop" || call === "reset")).toEqual(["stop", "reset"]);
+  }, runningJobs(), undefined, "panel", { state: "ready" }, (action, jobID) => {
+    if (action === "stop") expect(jobID).toBeNull();
+    return action === "stop" ? { state: "failed", message: "Ask AI stopped." } : undefined;
+  });
+});
+
+test("a restart warns about a question this browser did not ask", async () => {
+  await panel(new Map(), async page => {
+    page.open();
+    await Bun.sleep(5);
+    page.toggleSettings();
+    page.clickStart();
+    await Bun.sleep(5);
+    expect(page.warning()).toContain("The AI is still working on a question.");
+  }, runningJobs());
+});
+
+test("a restart whose new session does not start says that the old one has ended, and offers Start", async () => {
+  let ended = false;
+  await panel(new Map(), async page => {
+    page.open();
+    await Bun.sleep(5);
+    page.toggleSettings();
+    page.clickStart();
+    await Bun.sleep(5);
+    page.confirm(true);
+    await Bun.sleep(5);
+    expect(page.status()).toBe("The old session has ended, but a new one did not start. No runtime.");
+    expect(page.startLabel()).toBe("Start");
+  }, undefined, undefined, "panel", { state: "ready" }, action => {
+    if (action === "reset") ended = true;
+    return ended && (action === "reset" || action === "status") ? { state: "failed", message: "No runtime." } : undefined;
+  });
+});
+
+test("the open panel says by itself that there is no answer yet, once 90 s have passed", async () => {
+  const storage = new Map([[ALICE, JSON.stringify([{ ...entry(1, "pending", ""), time: Date.now() - 89_800 }])]]);
+  await panel(storage, async page => {
+    page.open();
+    await Bun.sleep(5);
+    expect(page.text()).toContain("Working…");
+    await Bun.sleep(300);
+    expect(page.text()).toContain("No answer yet. The AI may still be working.");
+    expect(page.stopShown()).toBe(true);
+    expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
+  }, runningJobs());
 });

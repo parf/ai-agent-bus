@@ -90,7 +90,19 @@ test("the intended Claude session observes the pushed question and answers with 
     await send("tools/call", 4, { name: "reply", arguments: { reply_id: id, text: "Observed " + marker } });
     expect(JSON.parse((await bridgeRows.next()).value!)).toEqual({ kind: "answer", id, text: "Observed " + marker });
     const answer = JSON.parse((await messages.next()).value!);
-    expect(answer.result.content[0].text).toBe("Answer returned to the Web Face.");
+    // A write to the bridge is all the session knows: not that the person was shown the answer.
+    expect(answer.result.content[0].text).toBe("Answer sent to the runner.");
+    // The same answer again, and one after the runner has gone, are not told as sent.
+    await send("tools/call", 5, { name: "reply", arguments: { reply_id: id, text: "again" } });
+    expect(JSON.parse((await messages.next()).value!).result.isError).toBe(true);
+    bridge.write(JSON.stringify({ kind: "prompt", id: "last-turn", text: "last" }) + "\n");
+    expect(JSON.parse((await messages.next()).value!).params.meta.reply_id).toBe("last-turn");
+    bridge.destroy();
+    await Bun.sleep(50);
+    await Promise.resolve(send("tools/call", 6, { name: "reply", arguments: { reply_id: "last-turn", text: "too late" } })).catch(() => {});
+    // The channel ends with its runner: the call gets an error or no reply at all.
+    const after = await messages.next();
+    expect(after.done || JSON.parse(after.value).result?.isError === true || !!JSON.parse(after.value).error).toBe(true);
   } finally {
     bridge?.destroy();
     listener.close();

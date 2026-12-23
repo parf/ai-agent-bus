@@ -1,7 +1,7 @@
 import { askAIMarkdownNodes } from "./ask-ai-markdown.ts";
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
 import { askAIRuntimes, isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runtime.ts";
-import { askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { ASK_AI_NO_ANSWER_MS, askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAIRestartWarning, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
 import { checkAskAIReadiness } from "./ask-ai-readiness.ts";
@@ -76,6 +76,9 @@ export function initAskAI() {
   const streamStatus = dialog.querySelector<HTMLElement>("[data-ask-ai-stream-status]");
   const input = dialog.querySelector<HTMLTextAreaElement>("#ask-ai-prompt");
   const send = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-send]");
+  const stop = dialog.querySelector<HTMLButtonElement>("[data-ask-ai-stop]");
+  const confirmRestart = dialog.querySelector<HTMLElement>("[data-ask-ai-confirm]");
+  const confirmText = dialog.querySelector<HTMLElement>("[data-ask-ai-confirm-text]");
   const selectionLabel = dialog.querySelector<HTMLElement>("[data-ask-ai-selection]");
   const includeSelection = selectionLabel?.querySelector<HTMLInputElement>("input");
   let selected: ReturnType<typeof pageSelection>;
@@ -88,6 +91,9 @@ export function initAskAI() {
   let clock: ReturnType<typeof setInterval> | undefined;
   let busy = false;
   let signingOut = false;
+  // A restart ended the old session and the new one is not up yet: a start that fails says both.
+  let restarting = false;
+  let noAnswer: ReturnType<typeof setTimeout> | undefined;
   let hasStarted = false;
   let enabledRuntimes: AskAIRuntime[] = [];
 
@@ -164,6 +170,15 @@ export function initAskAI() {
     runtimeChoice.value = isAskAIRuntime(selected) && enabled.includes(selected) ? selected : "";
   }
 
+  // The old conversation is gone and no session replaced it: say both, and offer Start again.
+  function restartFailed(reply: Reply) {
+    restarting = false;
+    hasStarted = true;
+    showReady({ ...reply, state: "failed", start_again: true });
+    showStatus(`The old session has ended, but a new one did not start. ${reply.message ?? "Select Start again."}`);
+    setSettingsOpen(true);
+  }
+
   function observe(action: "reopen" | "status", quiet = false) {
     if (!form || !status || busy || signingOut) return;
     readiness?.abort();
@@ -174,6 +189,8 @@ export function initAskAI() {
     }
     void checkAskAIReadiness(action === "reopen", reply => {
       if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
+      if (reply.state === "ready") restarting = false;
+      if (restarting && (reply.state === "failed" || reply.state === "disabled")) return restartFailed(reply);
       showReady(reply);
       if (!quiet || reply.state !== "ready" || reply.message) {
         showStatus(reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
@@ -203,6 +220,8 @@ export function initAskAI() {
     readiness?.abort();
     watching?.abort();
     clearInterval(clock);
+    clearTimeout(noAnswer);
+    if (confirmRestart) confirmRestart.hidden = true;
     selected = undefined;
   });
   if (!form || !status || !messages || !thread || !input || !send) return;
@@ -262,7 +281,14 @@ export function initAskAI() {
       // The box takes the focus when it opens for questions, unless the person is elsewhere in the panel's fields.
       if (asks && dialog?.open && !dialog.querySelector("textarea:focus, input:focus, select:focus")) input.focus();
     }
-    for (const control of controlButtons) control.disabled = disabled || !!current?.attached;
+    // Restart stays available while a question runs: it warns first.
+    for (const control of controlButtons) {
+      control.disabled = !!current?.attached || (control.dataset.askAiControl === "reset" ? signingOut || busy : disabled);
+    }
+    if (stop) {
+      stop.hidden = !jobPending();
+      stop.disabled = signingOut || busy;
+    }
     if (runtimeChoice) runtimeChoice.disabled = disabled || !!current?.attached;
   }
 
@@ -299,6 +325,10 @@ export function initAskAI() {
         message: row.status === "lost" ? "This reply was lost." : row.answer,
       };
     })).map(line => message(line.who, line.text, line.at)));
+    clearTimeout(noAnswer);
+    const waiting = exchanges.findLast(row => row.status === "pending");
+    const left = waiting ? waiting.time + ASK_AI_NO_ANSWER_MS - Date.now() : 0;
+    if (left > 0 && dialog?.open) noAnswer = setTimeout(showThread, left);
     toNewest();
     updateButtons();
   }
@@ -346,10 +376,14 @@ export function initAskAI() {
   for (const control of controlButtons) {
     control.addEventListener("click", async () => {
       const action = control.dataset.askAiControl!;
-      if (signingOut || busy || jobPending() || !askAIControls(current?.state, hasStarted || current?.start_again === true).includes(action)) return;
+      if (signingOut || busy || (jobPending() && action !== "reset") || !askAIControls(current?.state, hasStarted || current?.start_again === true).includes(action)) return;
       const fields = askAIControlFields(action, runtimeChoice?.value ?? "", enabledRuntimes);
       if (!fields) {
         status.textContent = "Choose an enabled runtime in the Ask AI panel.";
+        return;
+      }
+      if (action === "reset" && current?.state === "ready") {
+        await askRestart(fields);
         return;
       }
       readiness?.abort();
@@ -384,6 +418,86 @@ export function initAskAI() {
       }
     });
   }
+
+  // A question of this conversation the runner still works on, also one this browser did not ask.
+  async function working(): Promise<boolean> {
+    if (jobPending()) return true;
+    try {
+      const reply = await request({ action: "jobs" });
+      return !!reply.jobs?.some(job => job.owner === principal && job.state === "accepted");
+    } catch { return false; }
+  }
+
+  let restart: { fields: Record<string, string>; working: boolean } | undefined;
+  async function askRestart(fields: Record<string, string>) {
+    if (!confirmRestart || !confirmText) return;
+    const active = await working();
+    if (signingOut) return;
+    restart = { fields, working: active };
+    confirmText.textContent = askAIRestartWarning(active);
+    confirmRestart.hidden = false;
+  }
+  dialog.querySelector("[data-ask-ai-confirm-no]")?.addEventListener("click", () => {
+    restart = undefined;
+    if (confirmRestart) confirmRestart.hidden = true;
+  });
+  dialog.querySelector("[data-ask-ai-confirm-yes]")?.addEventListener("click", async () => {
+    const chosen = restart;
+    restart = undefined;
+    if (confirmRestart) confirmRestart.hidden = true;
+    if (!chosen || busy || signingOut) return;
+    readiness?.abort();
+    setBusy(true);
+    status.textContent = "Restarting Ask AI…";
+    try {
+      // The runner refuses to restart over a question it still works on, so the confirmed restart stops the session
+      // first. Reset, unlike open, also retires a session that did not stop cleanly.
+      if (chosen.working || jobPending()) await request({ action: "stop" });
+      const reply = await request(chosen.fields);
+      if (signingOut) return;
+      if (reply.state !== "starting" && reply.state !== "ready") {
+        // The reply does not say whether the old session lives; its status does.
+        const now = await request({ action: "status" });
+        if (now.state === "ready" || now.state === "starting") {
+          showReady(now);
+          showStatus(reply.message ?? "The session could not apply the request.");
+          setSettingsOpen(true);
+        } else restartFailed({ ...now, message: reply.message ?? now.message });
+        return;
+      }
+      restarting = true;
+      hasStarted = true;
+      if (runtimeChoice) runtimeChoice.value = "";
+      showReady(reply);
+      showStatus(reply.message ?? "Waiting for Ask AI to start…");
+      setBusy(false);
+      if (dialog.open) observe("status");
+    } catch {
+      showStatus(runnerContact(runnerUnreachable));
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  stop?.addEventListener("click", async () => {
+    const id = exchanges.findLast(row => row.status === "pending")?.id;
+    if (!id || busy || signingOut) return;
+    setBusy(true);
+    status.textContent = "Asking the AI to stop…";
+    try {
+      const reply = await request({ action: "stop", job_id: id });
+      if (signingOut) return;
+      // Only the runner's own ended job says that the question ended; anything else leaves it in the thread.
+      if (reply.job) {
+        showJobs([reply.job]);
+        status.textContent = "";
+      } else showStatus(reply.message ?? "The question could not be stopped.");
+    } catch {
+      showStatus(runnerContact(runnerUnreachable));
+    } finally {
+      setBusy(false);
+    }
+  });
 
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   input.addEventListener("keydown", event => {

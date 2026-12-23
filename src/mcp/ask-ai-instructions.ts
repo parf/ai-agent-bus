@@ -2,7 +2,7 @@
 // instructions, Codex and OpenCode ahead of each question.
 
 /** ab_call's default wait as the person (mcp/person.ts): an agent driven by an AI can take a minute,
- *  and the panel ends a turn at 90s (src/internal/askai/controller.go), so this leaves the turn's own steps room. */
+ *  and the person sees nothing until the turn's whole answer, so no single call holds it for longer. */
 export const PERSON_CALL_WAIT = "75s";
 
 /** The command prefix that runs the agent-bus CLI as the signed-in person, not as the session's own agent. */
@@ -35,7 +35,7 @@ const CLI_FORM = `run the agent-bus CLI exactly as \`${ASK_AI_PERSON_CLI} <verb>
 // Messaging as the person, for every runtime: the client MCP's ab_call, or the stripped CLI.
 const MESSAGE = `Message any agent as the person when asked: to ask #mx/ceo for its status, call ab_call on the ${ASK_AI_CLIENT_SERVER} MCP with to \`#mx/ceo\` and text \`status\`, ` +
   `or run \`${ASK_AI_PERSON_CLI} call --wait=${PERSON_CALL_WAIT} '#mx/ceo' status\`; send, call and reply the same way. ` +
-  `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the panel ends your turn at 90s. ` +
+  `An agent driven by an AI can take a minute to answer: ab_call waits ${PERSON_CALL_WAIT} by default here, and on the CLI pass --wait=${PERSON_CALL_WAIT}. Never wait longer, since the person sees nothing until you answer. ` +
   "If ab_call says the answer is late, tell the person so; then, at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat.";
 
 /** Every runtime's text: the person's live view through the admin MCP, or the CLI stripped of the session identity. */

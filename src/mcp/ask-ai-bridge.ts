@@ -10,6 +10,8 @@ import { boundedText, record, unknownDelivery, type NativeJob } from "./ask-ai-n
 export type Controls = {
   deliver(job: NativeJob, text: string): Promise<void>;
   compact(): Promise<void>;
+  /** Interrupts the turn in flight; done once the runtime shows itself idle, and fails when it does not in time. */
+  stop(waitMs: number): Promise<void>;
   /** The runtime's own session id, said with ready. */
   id?: string;
 };
@@ -20,6 +22,11 @@ export class Refusal extends Error {
     super(message);
   }
 }
+
+const stopped = "The question was stopped.";
+
+/** How long a stop may take: inside the runner's own wait (internal/askai stopWait). */
+export const ASK_AI_STOP_MS = 2_500;
 
 export class AskAIBridge {
   ready = false;
@@ -55,7 +62,7 @@ export class AskAIBridge {
       this.stop.signal.throwIfAborted();
       await this.send(controls.id ? { kind: "ready", id: controls.id } : { kind: "ready" });
       this.ready = true;
-      let pending: string | undefined;
+      let pending: { id: string; delivered: Promise<void>; end(kind: "answer" | "failed", text: string): void } | undefined;
       for (;;) {
         const line = await lines.next();
         if (line.done) break;
@@ -72,22 +79,41 @@ export class AskAIBridge {
           void compact();
           continue;
         }
+        if (kind === "stop") {
+          // Only the question it names is stopped. An interrupt that fails leaves the question in flight: the runner,
+          // which gets no end for it, says that it could not be stopped.
+          if (pending?.id === id) {
+            const { delivered, end } = pending, until = Date.now() + ASK_AI_STOP_MS;
+            const interrupt = async () => {
+              // A runtime that has not taken the question yet would look idle, and start it after the stop.
+              await delivered;
+              // Too late, the person was told that it did not stop; ended, the interrupt would hit another turn.
+              const left = until - Date.now();
+              if (left <= 0 || pending?.id !== id) return;
+              await controls.stop(left);
+              end("failed", stopped);
+            };
+            void interrupt().catch(() => {});
+          }
+          continue;
+        }
         if (kind !== "prompt" || typeof text !== "string") throw new Error("Invalid Ask AI request.");
         if (pending) {
           this.#emit({ kind: "failed", id, text: "The selected Ask AI session is still processing the previous question." });
           continue;
         }
-        pending = id;
         const end = (kind: "answer" | "failed", text: string) => {
-          if (pending !== id) return;
+          if (pending?.id !== id) return;
           pending = undefined;
           this.#emit({ kind, id, text: boundedText(text) });
         };
+        const started = Promise.withResolvers<void>();
+        pending = { id, end, delivered: started.promise };
         void controls.deliver({
           id,
           answer: text => end("answer", text),
           fail: text => end("failed", text),
-        }, text).catch(() => end("failed", unknownDelivery));
+        }, text).catch(() => end("failed", unknownDelivery)).finally(started.resolve);
       }
     } catch (err) {
       if (!this.ready && !this.#socket.destroyed) {
