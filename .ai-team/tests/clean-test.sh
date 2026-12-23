@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise clean.sh in throwaway repositories under tmp/, never on the real one.
 # Run: bash .ai-team/tests/clean-test.sh [clean.sh]
-#      bash .ai-team/tests/clean-test.sh --mutants   (each mutant must fail its named case; fields split at @)
+#      bash .ai-team/tests/clean-test.sh --mutants   (each mutant must fail its named case; fields split at @, \n is a line break)
 set -uo pipefail
 self=$(readlink -f "$0")
 tree=$(cd "$(dirname "$self")/../.." && pwd)
@@ -15,7 +15,7 @@ if [[ ${1:-} == --mutants ]]; then
   while IFS=@ read -r want from to; do
     [[ -n $want ]] || continue
     FROM=$from TO=$to python3 -c 'import os,sys
-s=open(sys.argv[1]).read(); a=os.environ["FROM"]
+s=open(sys.argv[1]).read(); a=os.environ["FROM"].replace("\\n","\n")
 sys.exit("mutant applies %d times: %s" % (s.count(a), a)) if s.count(a) != 1 else open(sys.argv[2],"w").write(s.replace(a,os.environ["TO"]))' "$script" "$d/mutant.sh" || { bad=1; continue; }
     bash -n "$d/mutant.sh" || { echo "BROKEN $want"; bad=1; continue; }
     if bash "$self" "$d/mutant.sh" >"$d/out" 2>&1 || ! grep -q "^FAIL $want:" "$d/out"; then
@@ -41,6 +41,22 @@ not-in-roster@$1 == r { ok = 1 }@{ ok = 1 }
 locked@((!locks[at]))@true
 missing-folder@[[ -d $path ]]@true
 broken-git@rev-parse --show-toplevel 2>/dev/null) == "$path" ]]@rev-parse --show-toplevel 2>/dev/null) ]]
+nested-ignored@[[ $other != "$path/"* ]]@true
+nested-visible@[[ $other != "$path/"* ]]@true
+nested-repo-ignored@[[ -z $found ]]@true
+nested-repo-visible@[[ -z $found ]]@true
+nested-repo-ignored@-mindepth 2 -name@-mindepth 2 -maxdepth 2 -name
+search-fails@-print -quit) || refuse@-print -quit) || true || refuse
+late-worktree@no_checkout_inside\nforce=()@force=()
+late-repo@no_checkout_inside\nforce=()@force=()
+late-worktree@  read_worktrees || refuse "cannot read git worktree list"\n  for@  for
+ignored@[[ -z $ignored ]] || ((discard_ignored))@true
+ignored@((discard_ignored)) ||@((discard_ignored || discard || unmerged)) ||
+flags-apart@[[ -z $changed ]] || ((discard))@[[ -z $changed ]] || ((discard || discard_ignored))
+discard-ignored@--discard-ignored) discard_ignored=1@--discard-ignored) discard_ignored=0
+ignored-odd-name@if [[ -L $path/$file ]]@if [[ -n $links || -L $path/$file ]]
+node-modules@if [[ -L $path/$file ]]@if false
+status-fails@--ignored) || refuse@--ignored) || true || refuse
 uncommitted@[[ -z $changed ]] || ((discard)) || refuse@[[ -z $changed ]] || refuse=1 || refuse
 untracked@--untracked-files=all@--untracked-files=no
 hidden-untracked@--untracked-files=all @
@@ -87,6 +103,11 @@ clean() {
   out=$(cd "$cwd" && env ${name:+AGENT_BUS_NAME="$name"} "${file[@]}" "${extra[@]}" bash "$repo/.ai-team/clean.sh" "$@" 2>&1); rc=$?
 }
 extra=()
+shim() { # words of a git call, then what runs in its place or before it
+  mkdir "$d/$count/bin"
+  printf '#!/bin/bash\nif [[ " $* " == *%q* ]]; then %s; fi\nexec %q "$@"\n' "$1" "$2" "$(command -v git)" >"$d/$count/bin/git"
+  chmod +x "$d/$count/bin/git"; extra=(PATH="$d/$count/bin:$PATH")
+}
 refused() { # words of the reason, then the arguments
   local why=$1; shift
   clean "$@"
@@ -122,6 +143,30 @@ begin not-in-roster; name='#ab-zz' filed='#ab-zz'; refused "not a role in" "$own
 begin locked; g worktree lock "$own"; refused "is locked" "$own" --remove --discard-uncommitted --unmerged
 begin missing-folder; rm -rf "$own"; refused "its folder is missing" "$own" --remove
 begin broken-git; rm "$own/.git"; refused "is not a working checkout" "$own" --remove --discard-uncommitted
+begin nested-ignored; git -C "$own" worktree add -q -b ab-w2a/victim tmp/ab-w2a-victim; echo staged >"$own/tmp/ab-w2a-victim/work"; git -C "$own/tmp/ab-w2a-victim" add work
+refused "holds another registered worktree, $own/tmp/ab-w2a-victim" "$own" --remove --discard-uncommitted --discard-ignored --unmerged
+[[ -f $own/tmp/ab-w2a-victim/work ]] || bad "the other role's staged work went away"
+begin nested-visible; git -C "$own" worktree add -q -b ab-w2a/victim inner; echo staged >"$own/inner/work"; git -C "$own/inner" add work
+refused "holds another registered worktree, $own/inner" "$own" --remove --discard-uncommitted --discard-ignored --unmerged
+[[ -f $own/inner/work ]] || bad "the other role's staged work went away"
+begin nested-repo-ignored; git init -q "$own/tmp/deep/repo"
+refused "holds another git checkout, $own/tmp/deep/repo" "$own" --remove --discard-uncommitted --discard-ignored --unmerged
+[[ -d $own/tmp/deep/repo/.git ]] || bad "the nested repository went away"
+begin nested-repo-visible; git init -q "$own/repo"
+refused "holds another git checkout, $own/repo" "$own" --remove --discard-uncommitted --discard-ignored --unmerged
+[[ -d $own/repo/.git ]] || bad "the nested repository went away"
+begin ignored; mkdir "$own/tmp"; echo x >"$own/tmp/notes"; refused "--discard-ignored loses them" "$own" --remove --discard-uncommitted --unmerged
+[[ $out == *"  tmp/"* && -f $own/tmp/notes ]] || bad "the ignored folder was not shown, or went away"
+begin ignored-odd-name; mkdir "$own/tmp"; echo x >"$own/tmp/a"; ln -s tmp "$own/node_modules"; refused "--discard-ignored loses them" "$own" --remove
+begin ignored-in-untracked; mkdir "$own/new"; echo x >"$own/new/file"; mkdir "$own/new/tmp"; echo x >"$own/new/tmp/notes"
+refused "--discard-ignored loses them" "$own" --remove --discard-uncommitted
+begin status-fails; shim ' --ignored ' 'exit 128'; refused "cannot read the ignored files" "$own" --remove; extra=()
+begin search-fails; mkdir -p "$own/tmp/closed"; chmod 0 "$own/tmp/closed"; refused "cannot search" "$own" --remove --discard-ignored; chmod 700 "$own/tmp/closed"
+# The commit line is printed between the two searches: something appears inside just then.
+begin late-worktree; shim ' log -1 ' "$(printf '%q -C %q worktree add -q -b ab-w2a/victim tmp/late' "$(command -v git)" "$own")"
+clean "$own" --remove; [[ $rc == 1 && $out == *"holds another registered worktree, $own/tmp/late"* && -e $own/tmp/late/.git ]] || bad "rc $rc: $out"; extra=()
+begin late-repo; shim ' log -1 ' "$(printf '%q init -q %q' "$(command -v git)" "$own/tmp/late")"
+refused "holds another git checkout, $own/tmp/late" "$own" --remove; extra=()
 begin uncommitted; echo x >>"$own/.gitignore"; refused "--discard-uncommitted loses them" "$own" --remove
 [[ $out == *" M .gitignore"* ]] || bad "the changed file was not shown"
 begin untracked; mkdir "$own/new"; echo x >"$own/new/file"; refused "--discard-uncommitted loses them" "$own" --remove
@@ -133,7 +178,7 @@ begin merge-commit; commit "$repo" onmain # a merge whose parents are both on ma
 git -C "$own" reset -q --hard "$(g commit-tree -p main -p main~1 -m "own merge" 'main^{tree}')"
 refused "--unmerged accepts that" "$own" --remove
 begin flags-apart; commit "$own" work; refused "--unmerged accepts that" "$own" --remove --discard-uncommitted
-echo x >"$own/file"; refused "--discard-uncommitted loses them" "$own" --remove --unmerged
+echo x >"$own/file"; refused "--discard-uncommitted loses them" "$own" --remove --unmerged --discard-ignored
 begin two-paths; clean "$own" "$other" --remove; [[ $rc == 2 && -d $own && -d $other ]] || bad "rc $rc: $out"
 begin unknown-option; clean "$own" --remove --force; [[ $rc == 2 && -d $own ]] || bad "rc $rc: $out"
 
@@ -146,9 +191,10 @@ g show-ref -q --verify refs/heads/ab-w2b/one || bad "the branch was deleted"
 begin landed; commit "$own" work; commit "$repo" before; g cherry-pick ab-w2b/one >/dev/null; removed "$own" "$own" --remove
 begin detached; g worktree add -q --detach "$repo/tmp/ab-w2b-read"; removed "$repo/tmp/ab-w2b-read" "$repo/tmp/ab-w2b-read" --remove
 begin discard; echo x >"$own/file"; removed "$own" "$own" --remove --discard-uncommitted
+begin discard-ignored; mkdir "$own/tmp"; echo x >"$own/tmp/notes"; removed "$own" "$own" --remove --discard-ignored
 begin accept-unmerged; commit "$own" work; removed "$own" "$own" --remove --unmerged
 begin node-modules; mkdir "$repo/node_modules"; echo keep >"$repo/node_modules/kept"; ln -s "$repo/node_modules" "$own/node_modules"; removed "$own" "$own" --remove
-[[ $out == *"ignored files, lost on removal: 1"*node_modules* ]] || bad "the ignored link was not shown: $out"
+[[ $out == *"ignored links, whose targets stay: 1"*node_modules* ]] || bad "the ignored link was not shown: $out"
 [[ -f $repo/node_modules/kept ]] || bad "what the link points to went away"
 begin git-env; git init -q "$d/$count/elsewhere"; extra=(GIT_DIR="$d/$count/elsewhere/.git"); removed "$own" "$own" --remove; extra=()
 

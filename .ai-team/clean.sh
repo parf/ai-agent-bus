@@ -4,7 +4,7 @@
 set -uo pipefail
 usage() {
   cat <<'EOF'
-usage: .ai-team/clean.sh /full/path/of/the/worktree [--remove] [--discard-uncommitted] [--unmerged]
+usage: .ai-team/clean.sh /full/path/of/the/worktree [--remove] [--discard-uncommitted] [--discard-ignored] [--unmerged]
 
 Shows the worktree and what goes with it. It removes nothing without --remove.
 Only the calling role's own worktree is accepted: tmp/ab-<role>-* on a branch
@@ -13,7 +13,17 @@ ab-<role>/*, or on no branch.
   --remove               check everything again now, then remove it with git worktree remove
   --discard-uncommitted  accept changed and untracked files, and lose them; only this passes
                          --force to git worktree remove
+  --discard-ignored      accept ignored files, such as notes and build output, and lose them
   --unmerged             accept commits that are not on main; the branch is never deleted
+
+No option lifts the other refusals. One of them: another worktree or git checkout
+inside this one, because removing this folder would delete it too. Ignored links are
+only listed; what they point to stays.
+
+The checks overlap on purpose: where one misses, a later one or git itself may still refuse.
+The search for checkouts inside runs again just before the removal. What another program
+writes after that moment, or any file it writes after the list above was made, can still
+be lost, so stop your own programs there first.
 
 The role is the session's own bus name (AGENT_BUS_NAME, the same in AGENT_BUS_SESSION_FILE).
 That stops mistakes, not a session that fakes its environment.
@@ -22,11 +32,12 @@ EOF
 }
 refuse() { echo "clean.sh: refused: $1" >&2; exit 1; }
 
-path="" remove=0 discard=0 unmerged=0
+path="" remove=0 discard=0 discard_ignored=0 unmerged=0
 for arg in "$@"; do
   case $arg in
     --remove) remove=1 ;;
     --discard-uncommitted) discard=1 ;;
+    --discard-ignored) discard_ignored=1 ;;
     --unmerged) unmerged=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "clean.sh: unknown option $arg" >&2; usage >&2; exit 2 ;;
@@ -83,8 +94,27 @@ branch=${branches[at]} head=${heads[at]}
 # Without its own .git the folder would be read as part of the main checkout.
 [[ $(git -C "$path" rev-parse --show-toplevel 2>/dev/null) == "$path" ]] || refuse "$path is not a working checkout: its .git is missing or broken"
 
+# Removing the folder deletes everything in it, another checkout and its staged work included.
+no_checkout_inside() {
+  local other found
+  read_worktrees || refuse "cannot read git worktree list"
+  for other in "${paths[@]}"; do
+    [[ $other != "$path/"* ]] || refuse "$path holds another registered worktree, $other"
+  done
+  found=$(find "$path" -mindepth 2 -name .git -print -quit) || refuse "cannot search $path for other checkouts"
+  [[ -z $found ]] || refuse "$path holds another git checkout, ${found%/.git}"
+}
+no_checkout_inside
+
 changed=$(git -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none) || refuse "cannot read git status in $path"
-ignored=$(git -C "$path" status --porcelain --untracked-files=normal --ignored | sed -n 's/^!! //p')
+listed=$(git -C "$path" status --porcelain --untracked-files=normal --ignored) || refuse "cannot read the ignored files in $path"
+ignored="" links=""
+while IFS= read -r file; do
+  [[ $file == '!! '* ]] || continue
+  file=${file#'!! '}
+  # A name git had to quote is not found here, so it counts as a file.
+  if [[ -L $path/$file ]]; then links+=${links:+$'\n'}$file; else ignored+=${ignored:+$'\n'}$file; fi
+done <<<"$listed"
 missing=$(git -C "$main" cherry -v refs/heads/main "$head") || refuse "cannot compare $head with main"
 missing=$(sed -n 's/^+ //p' <<<"$missing")
 # git cherry leaves out merges, which can hold work of their own.
@@ -102,12 +132,15 @@ echo "branch: ${branch:-none (detached)}"
 echo "commit: $(git -C "$main" log -1 --format='%h %s' "$head")"
 show "changed or untracked files, lost on removal" "$changed"
 show "ignored files, lost on removal" "$ignored"
+show "ignored links, whose targets stay" "$links"
 show "commits not on main" "$missing"
 
 [[ -z $changed ]] || ((discard)) || refuse "it has changed or untracked files; --discard-uncommitted loses them"
+[[ -z $ignored ]] || ((discard_ignored)) || refuse "it has ignored files; --discard-ignored loses them"
 [[ -z $missing ]] || ((unmerged)) || refuse "it has commits that are not on main; --unmerged accepts that"
 ((remove)) || { echo "Nothing was removed. Add --remove to remove this worktree."; exit 0; }
 
+no_checkout_inside
 force=()
 [[ -z $changed ]] || force=(--force)
 git -C "$main" worktree remove "${force[@]}" -- "$path" || refuse "git did not remove $path"
