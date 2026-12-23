@@ -46,3 +46,7 @@
 ## Channel registration signal
 
 - The [light client](light-client.md#the-shape) backend could read the Claude client's own record of whether it registered the message channel and report it in the session's status, so a session whose channel was refused is named at once instead of being inferred from missed pushes. The client sends no sign of this on the wire today (W2A, T-134).
+
+## Single-agent restart
+
+- A runner control could restart one agent without rereading every package. Today `restart <agent>` applies the host's files as `reload` does, so any other agent whose package changed restarts with it, including one linked to a live checkout ([controlling one agent](../../docs/runner/operations.md#controlling-one-agent); #ab-lead2, T-138 deploy).
