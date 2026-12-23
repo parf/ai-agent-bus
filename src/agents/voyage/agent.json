@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "image", "mcp"],
   "description": "Turn text into embeddings without giving callers the Voyage key. Embed text, embed many texts as a batch, or pass one JSON request to a Voyage endpoint. Start with embed and your text.",
-  "version": "1.0.8",
-  "released": "2026-12-09",
+  "version": "1.0.9",
+  "released": "2026-12-23",
   "command": "./voyage.py",
   "serves": "itself",
   "form": "json",

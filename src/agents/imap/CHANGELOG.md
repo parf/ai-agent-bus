@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.11
+
+append --bigfile reads a bigfile only when the daemon admits the caller too.
+
 ## 1.0.10
 
 Capabilities are read again after login, so MOVE and UIDPLUS offered only after authentication are used.

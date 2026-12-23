@@ -1,5 +1,9 @@
 # bedrock changelog
 
+## 1.0.5
+
+Reads a bigfile only when the daemon admits the caller too.
+
 ## 1.0.4
 
 Legacy: kept for its current users; its description points to #ai, which serves Bedrock with every #ai command.

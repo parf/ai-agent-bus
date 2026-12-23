@@ -1,5 +1,9 @@
 # webhook changelog
 
+## 1.0.9
+
+The bundled bus client can name who a bigfile read is for; no change in what this agent does.
+
 ## 1.0.8
 
 Ships the client that checks its own-realm name through the daemon.

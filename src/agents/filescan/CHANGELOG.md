@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.12
+
+The bundled bus client can name who a bigfile read is for; no change in what this agent does.
+
 ## 1.0.11
 
 Help and examples name the agent bare, as the bus does since SN1.

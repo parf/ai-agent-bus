@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.12
+
+Reads a bigfile only when the daemon admits the caller too.
+
 ## 1.0.11
 
 An instance with Configuration region serves Amazon Bedrock (ask, models, model, embed, image) with AWS keys from its Secret or the runner env file; ask takes an optional --model.

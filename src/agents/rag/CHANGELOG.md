@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.14
+
+Reads a bigfile only when the daemon admits the caller too.
+
 ## 0.4.13
 
 Ships the client that checks its own-realm name through the daemon.

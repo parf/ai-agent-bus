@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.30 — 2026-12-22
+
+RAG, AI, Bedrock and IMAP append read a bigfile only when the daemon admits their caller too. The bundled Python client can name who a bigfile read is for.
+
 ## 1.0.29 — 2026-12-19
 
 #ai on Amazon Bedrock and ask --model; #bedrock marked legacy; #fetch main content; tmux-sessions autostarts marked windows; db fixtures use the bare gate lock name.
