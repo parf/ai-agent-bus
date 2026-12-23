@@ -1,0 +1,239 @@
+{
+  "text": "Put your AI in your Nextcloud Talk conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.\nAsks: help-config, help-secret, help-json, mcp, status\npost [channel] <text...>: Send a message; without a channel it goes to the default conversation. The answer is the conversation and the message ID.; returns: Conversation and message ID\n  text (string): Message text\nread [channel] [limit]: Read the latest messages from the server, oldest first; without a channel it reads the default conversation.; returns: Message ID, user ID, name and text of each; JSON adds the date and the message it replies to\n  limit (int): Number of messages, 1..200; default 20\nchannels [filter...]: Find the conversations the account is in, optionally by part of a name.; returns: Token, aliases, name and type of each\n  filter (string): Part of a name, alias or token\nusers [channel] [filter...]: See who is in a conversation; without a channel, in the default one. The IDs are the ones the Configuration key users takes.; returns: User ID, name and role of each\n  filter (string): Part of an ID or name\nwhoami: See which Nextcloud account and server you are talking to, their versions, and what keeps messages from arriving, if anything.\nrefused: See the last 20 senders turned away by routing and not on the list; direct Owner and Maintainers only.; role: maintainer\nsub add <channel> <target> [filter]: Forward matching messages of a conversation to a destination; the answer is the subscription ID.; returns: Subscription ID\n  filter (string): Regex /pattern/flags or plain regex; empty matches all. To change a filter, delete the subscription and add it again.\nsub list: See your subscriptions and their sent and dropped counts; this agent’s direct Owner and Maintainers see all.\n[destructive] sub delete <id>: Delete your subscription, or any subscription as this agent’s direct Owner or Maintainer.\n  id (string): Subscription ID\n\nArguments\nchannel (string): Conversation: #alias, @alias, or # and its token\ntarget (string): Bus queue or agent destination; the author must be allowed to send to it and this helper\n\nExamples\nagent-bus call '#talk/office' whoami\nagent-bus call '#talk/office' 'sub list'\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/talk.md\nMore: agent-bus help <name> config | secret | json",
+  "json": {
+    "description": "Put your AI in your Nextcloud Talk conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.",
+    "license": "LicenseRef-PolyForm-Strict-1.0.0",
+    "author": "Sergey Porfiriev",
+    "homepage": "https://parf.dev/agent-bus/",
+    "docs": "https://github.com/parf/ai-agent-bus/blob/main/docs/agents/talk.md",
+    "version": "<version>",
+    "released": "<released>",
+    "methods": {
+      "post": {
+        "type": "string",
+        "help": "Send a message; without a channel it goes to the default conversation. The answer is the conversation and the message ID.",
+        "args": [
+          {
+            "type": "string",
+            "help": "Conversation: #alias, @alias, or # and its token",
+            "name": "channel",
+            "optional": true
+          },
+          {
+            "type": "string",
+            "name": "reply_to",
+            "help": "ID of the message to reply to (JSON only)",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "text",
+            "help": "Message text",
+            "rest": true
+          }
+        ],
+        "returns": "Conversation and message ID"
+      },
+      "read": {
+        "type": "string",
+        "help": "Read the latest messages from the server, oldest first; without a channel it reads the default conversation.",
+        "args": [
+          {
+            "type": "string",
+            "help": "Conversation: #alias, @alias, or # and its token",
+            "name": "channel",
+            "optional": true
+          },
+          {
+            "type": "int",
+            "name": "limit",
+            "help": "Number of messages, 1..200; default 20",
+            "optional": true
+          }
+        ],
+        "returns": "Message ID, user ID, name and text of each; JSON adds the date and the message it replies to"
+      },
+      "channels": {
+        "type": "string",
+        "help": "Find the conversations the account is in, optionally by part of a name.",
+        "args": [
+          {
+            "type": "string",
+            "name": "filter",
+            "help": "Part of a name, alias or token",
+            "optional": true,
+            "rest": true
+          }
+        ],
+        "returns": "Token, aliases, name and type of each"
+      },
+      "users": {
+        "type": "string",
+        "help": "See who is in a conversation; without a channel, in the default one. The IDs are the ones the Configuration key users takes.",
+        "args": [
+          {
+            "type": "string",
+            "help": "Conversation: #alias, @alias, or # and its token",
+            "name": "channel",
+            "optional": true
+          },
+          {
+            "type": "string",
+            "name": "filter",
+            "help": "Part of an ID or name",
+            "optional": true,
+            "rest": true
+          }
+        ],
+        "returns": "User ID, name and role of each"
+      },
+      "whoami": {
+        "type": "string",
+        "help": "See which Nextcloud account and server you are talking to, their versions, and what keeps messages from arriving, if anything.",
+        "args": [],
+        "example": "agent-bus call '#talk/office' whoami"
+      },
+      "refused": {
+        "type": "string",
+        "help": "See the last 20 senders turned away by routing and not on the list; direct Owner and Maintainers only.",
+        "args": [],
+        "role": "maintainer"
+      },
+      "sub.add": {
+        "type": "string",
+        "help": "Forward matching messages of a conversation to a destination; the answer is the subscription ID.",
+        "args": [
+          {
+            "type": "string",
+            "help": "Conversation: #alias, @alias, or # and its token",
+            "name": "channel"
+          },
+          {
+            "type": "string",
+            "help": "Bus queue or agent destination; the author must be allowed to send to it and this helper",
+            "name": "target"
+          },
+          {
+            "type": "string",
+            "name": "filter",
+            "help": "Regex /pattern/flags or plain regex; empty matches all. To change a filter, delete the subscription and add it again.",
+            "optional": true,
+            "rest": true
+          }
+        ],
+        "returns": "Subscription ID",
+        "text": "sub add <channel> <target> [filter]"
+      },
+      "sub.list": {
+        "type": "string",
+        "help": "See your subscriptions and their sent and dropped counts; this agent’s direct Owner and Maintainers see all.",
+        "args": [],
+        "text": "sub list",
+        "example": "agent-bus call '#talk/office' 'sub list'"
+      },
+      "sub.delete": {
+        "type": "string",
+        "help": "Delete your subscription, or any subscription as this agent’s direct Owner or Maintainer.",
+        "args": [
+          {
+            "type": "string",
+            "name": "id",
+            "help": "Subscription ID"
+          }
+        ],
+        "destructive": true,
+        "text": "sub delete <id>"
+      },
+      "help": {
+        "type": "string",
+        "help": "Show this agent's description and the help-config and help-secret asks.",
+        "args": []
+      }
+    },
+    "asks": [
+      "help",
+      "help-config",
+      "help-secret",
+      "help-json",
+      "mcp",
+      "status"
+    ],
+    "config": {
+      "server": {
+        "type": "string",
+        "help": "Required: the Nextcloud address, https; http only for a server on the same host",
+        "example": "https://cloud.example"
+      },
+      "default": {
+        "type": "string",
+        "help": "Alias or token of the conversation used when a call names none",
+        "example": "#team"
+      },
+      "aliases": {
+        "type": "json",
+        "help": "#alias or @alias → conversation token, the last part of its address in the browser",
+        "example": {
+          "#team": "abcd1234"
+        }
+      },
+      "users": {
+        "type": "json",
+        "help": "Nextcloud user ID → bus user: who may pick sessions",
+        "example": {
+          "ann": "ann"
+        }
+      },
+      "tags": {
+        "type": "json",
+        "help": "Pinned short tag → session agent; generated tags are permanent",
+        "example": {
+          "b": "#claude/main"
+        }
+      },
+      "route": {
+        "type": "string",
+        "help": "Fallback bus destination for admitted, addressed messages",
+        "example": "#claude/main"
+      },
+      "chats": {
+        "type": "json",
+        "help": "Alias or token → route, tags:false and/or anyone:true; or handler:drop alone to ignore what is written there (post still works)",
+        "example": {
+          "#team": {
+            "route": "#claude/main",
+            "tags": false,
+            "anyone": true
+          }
+        }
+      },
+      "max_polls": {
+        "type": "int",
+        "help": "How many active conversations are watched with an open request each, 1..100; the others are looked at every 10 seconds",
+        "default": 10
+      }
+    },
+    "secrets": [
+      {
+        "name": "TALK_USER",
+        "help": "Nextcloud account the agent acts as. Its own account, never a person's. Required.",
+        "required": true,
+        "has_default": false
+      },
+      {
+        "name": "TALK_APP_PASSWORD",
+        "help": "App password of that account, from its Settings, Security. Never the login password. Required.\nRead only from the record's Secret; never supply it through the runner environment.",
+        "required": true,
+        "has_default": false
+      }
+    ],
+    "body_formats": [
+      "text",
+      "json"
+    ],
+    "hidden_methods": {
+      "count": 0,
+      "roles": []
+    }
+  }
+}

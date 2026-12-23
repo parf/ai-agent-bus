@@ -31,6 +31,10 @@ func TestGitBundledTelegramAnswersWithTheDefaultSandbox(t *testing.T) {
 	checkoutBunAgent(t, "telegram")
 }
 
+func TestGitBundledTalkAnswersWithTheDefaultSandbox(t *testing.T) {
+	checkoutBunAgent(t, "talk")
+}
+
 func checkoutBunAgent(t *testing.T, agent string) {
 	t.Helper()
 	if err := sandbox.ProbeBwrap(); err != nil {
@@ -45,7 +49,7 @@ func checkoutBunAgent(t *testing.T, agent string) {
 	src := filepath.Join(root, "src")
 	writeFile(t, filepath.Join(root, ".git"), "gitdir: fixture\n")
 	writeFile(t, filepath.Join(src, "go.mod"), "module fixture\n")
-	for _, path := range []string{"agents/slack", "agents/telegram", "agents/shared", "clients/typescript/src", "internal/version"} {
+	for _, path := range []string{"agents/slack", "agents/telegram", "agents/talk", "agents/shared", "clients/typescript/src", "internal/version"} {
 		if err := os.CopyFS(filepath.Join(src, path), os.DirFS(filepath.Join("..", "..", path))); err != nil {
 			t.Fatal(err)
 		}
@@ -106,10 +110,16 @@ func checkoutBunAgent(t *testing.T, agent string) {
 		secret = "TELEGRAM_BOT_TOKEN=fixture\nTELEGRAM_API_URL=" + provider + "\n"
 		expected = "@checkout_fixture (id 123)"
 	}
+	config := `{}`
+	if agent == "talk" {
+		secret = "TALK_USER=checkout_fixture\nTALK_APP_PASSWORD=fixture\n"
+		config = `{"server":"` + provider + `"}`
+		expected = "checkout_fixture (Fixture) on " + provider + ": Nextcloud 35.0.4, Talk 25.0.10"
+	}
 	if _, err := b.SetSecret(name, "owner@h", secret); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Configure(name, "owner@h", []byte(`{}`)); err != nil {
+	if _, err := b.Configure(name, "owner@h", []byte(config)); err != nil {
 		t.Fatal(err)
 	}
 	tokens, err := auth.Load(memory.NewTokens())
@@ -161,6 +171,9 @@ const fake = Bun.serve({hostname:"127.0.0.1", port:34567, async fetch(request) {
     await Bun.sleep(100);
     return Response.json({ok:true,result:[]});
   }
+  if (path === "/ocs/v2.php/cloud/user") return Response.json({ocs:{data:{id:"checkout_fixture",displayname:"Fixture"}}});
+  if (path === "/ocs/v2.php/cloud/capabilities") return Response.json({ocs:{data:{version:{string:"35.0.4"},capabilities:{spreed:{version:"25.0.10"}}}}});
+  if (path === "/ocs/v2.php/apps/spreed/api/v4/room") return Response.json({ocs:{data:[]}}, {headers:{"X-Nextcloud-Talk-Modified-Before":"1700000000"}});
   console.error("unexpected local provider request"); process.exit(71);
 }});
 process.on("SIGTERM", () => fake.stop(true));

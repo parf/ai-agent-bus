@@ -258,6 +258,24 @@
         "src/agents/shared/test-network.ts"
       ]
     },
+    "agent_talk": {
+      "tags": "L",
+      "paths": [
+        "src/agents/talk/",
+        "src/agents/telegram/group.ts",
+        "src/agents/slack/daemon.ts",
+        "src/agents/shared/asks.ts",
+        "src/agents/shared/envfile.ts",
+        "src/agents/shared/metadata.ts",
+        "src/agents/shared/names.ts",
+        "src/agents/shared/own.ts",
+        "src/agents/shared/router.ts",
+        "src/agents/shared/subscriptions.ts",
+        "src/agents/shared/subscription-port.ts",
+        "src/agents/shared/subscriptions.test.ts",
+        "src/agents/shared/test-network.ts"
+      ]
+    },
     "agent_server_info": {
       "tags": "GL",
       "paths": [
@@ -529,6 +547,7 @@
         "src/agents/sms-telnyx/package.sh",
         "src/agents/smtp/package.sh",
         "src/agents/telegram/package.sh",
+        "src/agents/talk/package.sh",
         "src/agents/transcribe/package.sh",
         "src/agents/voyage/package.sh",
         "src/agents/linear/package.sh",
@@ -914,6 +933,27 @@
           "agents/telegram/router.test.ts",
           "agents/telegram/metadata.test.ts"
         ]
+      }
+    ],
+    "agent_talk": [
+      {
+        "argv": [
+          "bun",
+          "test",
+          "agents/talk/parse.test.ts",
+          "agents/talk/api.test.ts",
+          "agents/talk/routing.test.ts",
+          "agents/talk/shape.test.ts",
+          "agents/talk/metadata.test.ts"
+        ]
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "agents/talk/receive.test.ts"
+        ],
+        "beside": true
       }
     ],
     "agent_slack": [

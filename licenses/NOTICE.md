@@ -234,7 +234,7 @@ psycopg-binary wheel bundles, with the PostgreSQL License of libpq verbatim.
 
 ## Appendix: bundled JavaScript
 
-The Slack, Telegram and MCP bundles and self-hosted web assets include the packages below. Their license
+The Slack, Telegram, Talk and MCP bundles and self-hosted web assets include the packages below. Their license
 texts and copyright notices are reproduced verbatim. These notices also ship
 beside the bundled agents, including debug, for one distribution-wide reference.
 

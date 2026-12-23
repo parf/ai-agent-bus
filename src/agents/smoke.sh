@@ -89,6 +89,20 @@ agent_telegram() {
   fi
 }
 
+agent_talk() {
+  if normal; then
+    sec "Nextcloud Talk agent"
+    local out rc
+    local pattern=()
+    [ -z "${SMOKE_TEST_PATTERN:-}" ] || pattern=(--test-name-pattern "$SMOKE_TEST_PATTERN")
+    out=$(SMOKE_TEST_SET="$(level)" SMOKE_BIN="$D" timeout 240 python3 ./smoke-agent-pool.py ./agents/talk "${pattern[@]}" 2>&1); rc=$?
+    bun_test_text "$rc" <<<"$out"
+    ok_exit "Nextcloud Talk agent tests" "$rc"
+  else
+    skipped=$((skipped+1))
+  fi
+}
+
 agent_discord() {
   if normal; then
     sec "Discord methods, gateway and shared subscriptions on private fixtures"

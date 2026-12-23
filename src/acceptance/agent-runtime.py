@@ -230,12 +230,12 @@ def check(root):
     output, _ = run(['python3', '-c', code, str(root / 'agents/debug/debug.py')], root)
     data = json.loads(output)
     assert 'selftest' in data['methods'] and data['version'] == own(root / 'agents/debug'), 'debug packaged handler/helper/version missing'
-    for agent in ('slack', 'telegram'):
+    for agent in ('slack', 'telegram', 'talk'):
         directory = root / 'agents' / agent
         manifest = json.loads((directory / 'agent.json').read_text())
         entry = directory / manifest['command'].removeprefix('./')
         # Every module must load before the entry point can refuse an absent
-        # identity. No credential or external Slack/Telegram connection is used.
+        # identity. No credential or external provider connection is used.
         _, error = run(['bun', str(entry)], directory, status=1)
         assert agent + ': AGENT_BUS_NAME is not set' in error, agent + ': bundle failed before entry point: ' + error
         bundle = entry.read_text()
