@@ -59,23 +59,28 @@ test("a refused login rests, for everybody's calls, until it changes or the rest
   const talk = new Talk(), wrong = { ...login, password: "wrong" }, now = Date.now;
   let minutes = 0;
   Date.now = () => now() + minutes * 60_000;
+  const good = () => talk.call(login, me).then(a => a.status, e => e.name);
   // How many requests a call with the wrong login makes: 1 when it is tried, 0 while it rests.
   const tries = async (r: Parameters<Talk["call"]>[1] = me) => { fake.requests.length = 0; expect(await thrown(talk.call(wrong, r))).toBeInstanceOf(LoginRefused); return fake.requests.length; };
+  let release = () => {};
+  const slow = new Promise<void>(done => { release = done; });
   try {
+    // A long request begun before the first refusal: its own refusal comes late.
+    fake.rules = [{ path: /user/, times: 1, answer: async () => { await slow; return ocs(401, []); } }];
+    const late = thrown(talk.call(wrong, me));
+    while (fake.requests.length === 0) await Bun.sleep(1);
     expect(await tries()).toBe(1);
     expect([await tries(), await tries(post)]).toEqual([0, 0]); // Nextcloud counts every failure against the whole address
-    expect((await talk.call(login, me)).status).toBe(200); // a changed Secret works at once
+    expect(await good()).toBe(200); // a changed Secret works at once
     expect(await tries()).toBe(0);
     minutes = 1.1; expect(await tries()).toBe(1);
-    minutes = 2.9; expect(await tries()).toBe(0); // the second rest is twice as long
+    release(); expect(await late).toBeInstanceOf(LoginRefused);
+    minutes = 2.9; expect(await tries()).toBe(0); // the second rest is twice as long, and the late one did not shorten it
     minutes = 3.3; expect(await tries()).toBe(1);
     for (let i = 0; i < 8; i++) { minutes += 31; await tries(); } // … and none is longer than half an hour
     minutes += 31; expect(await tries()).toBe(1);
-    // Several calls refused at one time are one failure to the next rest.
-    minutes += 31; await Promise.all([1, 2, 3].map(() => thrown(talk.call(wrong, me))));
-    minutes += 31; expect(await tries()).toBe(1);
-    minutes += 31; expect((await talk.call(login, me)).status).toBe(200);
-  } finally { Date.now = now; }
+    expect(await good()).toBe(200);
+  } finally { Date.now = now; release(); }
 });
 
 test("no answer is told apart from a refusal, with whether the request may have arrived", async () => {

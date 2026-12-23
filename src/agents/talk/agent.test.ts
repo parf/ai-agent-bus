@@ -61,7 +61,7 @@ afterAll(async () => { agent?.kill("SIGKILL"); await agent?.exited; await owner?
 test("without its set-up it says what is missing and stops as unconfigured, before any request", async () => {
   const ends = async (says: string, code: number, env = {}) => {
     const p = launch(env);
-    expect(await p.exited).toBe(code);
+    expect(await Promise.race([p.exited, Bun.sleep(8000).then(() => { p.kill("SIGKILL"); return "it went on"; })])).toBe(code);
     expect((await logs()).trim()).toBe(`talk: ${says}`);
   };
   await ends("AGENT_BUS_NAME is not set; the agent cannot know whose secret to read", 1, { AGENT_BUS_NAME: "" });

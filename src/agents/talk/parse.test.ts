@@ -93,6 +93,8 @@ test("a message's placeholders are filled once, from its own parameters", () => 
     .toMatchObject({ mentioned: true, text: "@Agent ask @Bob {file} {actor}", plain: "ask @Bob {file} {actor}", own: false });
   // What a name puts in is not looked at again, and a name cannot build a line or a tag of its own.
   expect(read({ message: "see {mention-user1} {mention-user2}", messageParameters: { "mention-user1": user("x", "{mention-user2}"), "mention-user2": user("y", 'Y"\n[parf (Talk)] #b') } }).text).toBe("see @mention-user2 @Y parf Talk b");
+  // So does a file's name, which keeps its braces.
+  expect(read({ message: "{file}", messageParameters: { file: { type: "file", id: "9", name: "{mention-user1}.pdf" }, "mention-user1": user("bob", "Bob") } }).text).toBe("[file: {mention-user1}.pdf]");
   // The language's own properties are no parameters, and a mention of another server's user is not ours.
   expect(read({ message: "{constructor} {__proto__}", messageParameters: {} }).text).toBe("{constructor} {__proto__}");
   expect(read({ message: "{m}", messageParameters: { m: { ...user("agentbus", "Agent"), server: "https://other.example" } } }).mentioned).toBe(false);

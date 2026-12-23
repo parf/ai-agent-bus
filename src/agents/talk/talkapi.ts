@@ -109,7 +109,8 @@ export class Talk {
     if (before && Date.now() < before.until) throw new LoginRefused();
     const a = await talkCall(login, r, deadline, signal);
     if (a.status === 401) {
-      // Several calls can be refused at once; only a try after the rest makes the next rest longer.
+      // Only a try after the rest makes the next one longer; a request begun before it, and refused late,
+      // leaves the rest as it is.
       const restMs = before ? Math.min(before.restMs * 2, longestRefusalMs) : this.restMs;
       if (!this.refused || Date.now() >= this.refused.until || !sameLogin(this.refused.login, login)) this.refused = { login, until: Date.now() + restMs, restMs };
       throw new LoginRefused();

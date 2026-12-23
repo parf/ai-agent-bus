@@ -249,6 +249,19 @@ test("never more polls than allowed; the conversations past the cap still arrive
   expect(r.lines.filter(l => l.includes("max_polls 2"))).toEqual(["warning: 5 active conversations and max_polls 2: messages in #room2000, #room1000, #room0000 arrive up to 0 s later"]);
 });
 
+test("the place of a poll goes to the conversation that becomes more active", async () => {
+  begin();
+  for (const t of ["room1000", "room2000"]) { fake.room(t, ["agentbus", "ann"]); fake.say(t, "ann", "old", { at: fake.now() - 100 }); }
+  fake.rooms.get("room1000")!.activity = fake.now() - 100; fake.rooms.get("room2000")!.activity = fake.now() - 200;
+  const r = agent(undefined, { pollS: 1 }); r.polls = 1; for (const t of fake.rooms.keys()) r.need.add(t);
+  await r.start();
+  const polled = () => fake.asked(/chat/).findLast(a => a.params.timeout !== "0")?.path.split("/").at(-1);
+  await until("the first poll", () => fake.held === 1 && polled() === "room1000");
+  fake.say("room2000", "ann", "here now");
+  await until("the other poll", () => fake.held === 1 && polled() === "room2000");
+  expect([r.texts(), fake.mostHeld]).toEqual([["here now"], 1]);
+});
+
 test("a post makes its conversation active for a week, across a restart", async () => {
   begin();
   fake.room("team1234", ["agentbus", "ann"]); fake.room("idle1234", ["agentbus", "ann"]);
@@ -318,10 +331,15 @@ test("a refused login is tried rarely, and a changed one at the next look", asyn
 test("a 429 rests for as long as the server says", async () => {
   begin();
   fake.room("team1234", ["agentbus", "ann"]);
-  const r = await agent().start();
+  const r = agent(undefined, { pollS: 20 }); r.need.add("team1234");
+  await r.start();
+  await until("the poll", () => fake.held === 1);
   fake.rules = [{ path: /\/room$/, times: 1, answer: () => ocs(429, null, { "Retry-After": "31" }) }];
   await until("the trouble", () => r.receiver.trouble().includes("429"));
+  // A poll held since before still brings its message, and no other request follows it.
   fake.requests.length = 0;
+  fake.say("team1234", "ann", "held before");
+  await until("the message", () => r.texts().includes("held before"));
   await Bun.sleep(300);
   expect(fake.requests).toEqual([]);
 });
