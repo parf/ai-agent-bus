@@ -3,15 +3,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,26 +19,6 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
-
-// cliStdin runs the CLI like cliPresentation, with stdin given.
-func cliStdin(t *testing.T, address, token, stdin string, args ...string) (string, string, error) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestFlagCLIHelper$", "--"}, args...)...)
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "AGENT_BUS_") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	cmd.Env = append(cmd.Env, "AB_CLI_FLAG_HELPER=1", "AB_SESSION_FILE_FIXTURE=1", "GORACE=atexit_sleep_ms=0",
-		"XDG_CACHE_HOME="+t.TempDir(), "XDG_STATE_HOME="+filepath.Join(t.TempDir(), "state"),
-		"AGENT_BUS_ADDR="+address, "AGENT_BUS_TOKEN="+token)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &stdout, &stderr
-	err := cmd.Run()
-	return stdout.String(), stderr.String(), err
-}
 
 func TestCallDashSendsStdinAsTheBody(t *testing.T) {
 	b := core.New()
