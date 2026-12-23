@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,7 +40,7 @@ func TestHostSocketGuardBlocksDiscoveryAndExplicitDial(t *testing.T) {
 	if err := os.Symlink(socket, alias); err != nil {
 		t.Fatal(err)
 	}
-	blocked := hostSocketTestDirs(xdg)
+	blocked := hostSocketTestDirs(xdg, "")
 	saved := hostTestSocketDirs.Swap(&blocked)
 	t.Cleanup(func() { hostTestSocketDirs.Store(saved) })
 
@@ -62,6 +64,63 @@ func TestHostSocketGuardBlocksDiscoveryAndExplicitDial(t *testing.T) {
 			t.Errorf("explicit dial %s must report the protected XDG socket, got %v", path, err)
 		}
 	}
+}
+
+// A macOS user install binds below the account's home, or below XDG_STATE_HOME.
+// Children have a home and a state directory of the fixture's: the host's stay
+// blocked there, and the fixture's own can be used.
+func TestHostSocketGuardKnowsTheUserInstallInEveryChild(t *testing.T) {
+	const stage, original = "AB_GUARD_STAGE", "/original/state"
+	if os.Getenv(stage) == "" {
+		account, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AB_GUARD_HOME", account.HomeDir)
+	}
+	child := func(next, home, state string) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHostSocketGuardKnowsTheUserInstallInEveryChild$", "-test.v")
+		cmd.Env = append(os.Environ(), stage+"="+next, "HOME="+home, "XDG_STATE_HOME="+state)
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "stage "+next+" checked") {
+			t.Errorf("stage %s: %v\n%s", next, err, out)
+		}
+	}
+	blocked := func(dir string) bool {
+		return errors.Is(checkHostTestSocket(filepath.Join(dir, "user-tester.sock")), errHostTestSocket)
+	}
+	real := filepath.Join(os.Getenv("AB_GUARD_HOME"), ".local/state/agent-bus")
+	if !blocked(real) {
+		t.Errorf("the user install's %s must be blocked", real)
+	}
+	switch os.Getenv(stage) {
+	case "":
+		saved := os.Getenv(hostStateMemo)
+		defer os.Setenv(hostStateMemo, saved)
+		os.Unsetenv(hostStateMemo) // the child is as go test starts it, with a state directory of the host's
+		child("first", shortSocketDir(t), original)
+		return
+	case "first":
+		child("second", shortSocketDir(t), shortSocketDir(t))
+	case "second":
+		for _, base := range []string{filepath.Join(os.Getenv("HOME"), ".local/state"), os.Getenv("XDG_STATE_HOME")} {
+			dir := filepath.Join(base, "agent-bus")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			listener, err := listenTestUnix(t, filepath.Join(dir, "user-tester.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			if got, err := discoverSocket([]SocketDir{{Path: dir}}, "tester", false, os.Getuid()); err != nil {
+				t.Errorf("a fixture's own socket in %s cannot be used: %q, %v", dir, got, err)
+			}
+		}
+	}
+	if !blocked(filepath.Join(original, "agent-bus")) {
+		t.Errorf("the host's XDG_STATE_HOME must be blocked")
+	}
+	t.Logf("stage %s checked", os.Getenv(stage))
 }
 
 // Socket fixtures cannot inherit TMPDIR: deep checkouts exceed sun_path.

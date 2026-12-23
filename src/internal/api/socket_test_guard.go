@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -12,7 +13,10 @@ import (
 	"sync/atomic"
 )
 
-const hostXDGMemo = "AB_GO_TEST_HOST_XDG_RUNTIME_DIR"
+const (
+	hostXDGMemo   = "AB_GO_TEST_HOST_XDG_RUNTIME_DIR"
+	hostStateMemo = "AB_GO_TEST_HOST_XDG_STATE_HOME"
+)
 
 var (
 	hostTestSocketsOnce sync.Once
@@ -22,26 +26,43 @@ var (
 
 // BlockHostSocketsForTests is called at initialization by Go test binaries
 // that exercise the local client. Their CLI subprocesses keep the original
-// XDG path even when a fixture supplies its own XDG_RUNTIME_DIR.
+// XDG paths even when a fixture supplies its own XDG_RUNTIME_DIR or
+// XDG_STATE_HOME.
 func BlockHostSocketsForTests() {
 	hostTestSocketsOnce.Do(func() {
-		xdg, inherited := os.LookupEnv(hostXDGMemo)
-		if !inherited {
-			xdg = os.Getenv("XDG_RUNTIME_DIR")
-			if err := os.Setenv(hostXDGMemo, xdg); err != nil {
-				panic(err)
-			}
-		}
-		dirs := hostSocketTestDirs(xdg)
+		dirs := hostSocketTestDirs(hostValue(hostXDGMemo, "XDG_RUNTIME_DIR"), hostValue(hostStateMemo, "XDG_STATE_HOME"))
 		hostTestSocketDirs.Store(&dirs)
 	})
 }
 
-func hostSocketTestDirs(xdg string) []string {
+// hostValue is the variable as the first test process had it.
+func hostValue(memo, name string) string {
+	value, inherited := os.LookupEnv(memo)
+	if !inherited {
+		value = os.Getenv(name)
+		if err := os.Setenv(memo, value); err != nil {
+			panic(err)
+		}
+	}
+	return value
+}
+
+func hostSocketTestDirs(xdg, state string) []string {
 	paths := []string{linuxRuntimeDir, darwinRuntimeDir, "/var/run/agent-bus",
 		filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "agent-bus")}
 	if xdg != "" {
 		paths = append(paths, filepath.Join(xdg, "agent-bus"))
+	}
+	// A macOS user install's directory, asked for on every system so that Linux
+	// tests it too. The home is the account's own: $HOME may be a fixture's.
+	places := []map[string]string{{"XDG_STATE_HOME": state}}
+	if account, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+		places = append(places, map[string]string{"HOME": account.HomeDir})
+	}
+	for _, env := range places {
+		if dir := userStateSocketDir("darwin", func(key string) string { return env[key] }); dir.Path != "" {
+			paths = append(paths, dir.Path)
+		}
 	}
 	if runtime.GOOS == "darwin" {
 		if base, err := systemDarwinTempDir(); err == nil {
