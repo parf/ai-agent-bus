@@ -267,7 +267,7 @@ const tools = [
         name: { type: "string", description: "the lock's name on the record" },
         ttl: { type: "string", description: "how long the hold lasts, like 30s; a crashed holder cannot wedge the rest" },
         try: { type: "boolean", description: "answer now rather than waiting" },
-        wait: { type: "string", description: `how long to wait for the holder to let go, like 5m; the default is ${lockWaitDefault}` },
+        wait: { type: "string", description: `how long to wait for the holder to let go, at most 60s, like 45s; the default is ${lockWaitDefault}` },
       },
       required: ["record", "name", "ttl"],
     },

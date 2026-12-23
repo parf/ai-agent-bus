@@ -251,7 +251,7 @@
      },
      "wait": {
       "type": "string",
-      "description": "how long to wait for the holder to let go, like 5m; the default is 30s"
+      "description": "how long to wait for the holder to let go, at most 60s, like 45s; the default is 30s"
      }
     },
     "required": [

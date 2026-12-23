@@ -128,8 +128,12 @@ both("ab_lock waits as long as its schema says when no wait is given", async () 
     return new Response(null, { status: 204 });
   });
   const tool = (await client.listTools()).tools.find((t) => t.name === "ab_lock")!;
-  const said = /the default is (\S+)/.exec(String((tool.inputSchema.properties as any).wait.description));
+  const wait = String((tool.inputSchema.properties as any).wait.description);
+  const said = /the default is (\S+)/.exec(wait);
   expect(said).not.toBeNull();
+  // The daemon refuses more than 60s (maxLockWait), so the example is one that it takes.
+  expect(wait).toContain("at most 60s");
+  expect(Number(/like (\d+)s;/.exec(wait)?.[1])).toBeLessThanOrEqual(60);
   await call("ab_lock", { record: "r@test", name: "n", ttl: "30s" });
   // The number a caller reads in the schema is the one the handler sends.
   expect(waited).toBe(said![1]);
