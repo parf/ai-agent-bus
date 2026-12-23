@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { startPush, superviseDelivery, type Held, type Push } from "../mcp/push.ts";
 import { Codex, transientDelivery } from "../mcp/codex.ts";
-import { pushBinders } from "./push-binding.ts";
+import { pushBinders, unsentNotices } from "./push-binding.ts";
 
 // J60b: the standard ab-codex and opencode push is started by the launcher (launcher.ts, through push-binding.ts),
 // not by the MCP face, and the supervisor restarts it there. A message the failed push consumed is delivered first
@@ -149,7 +149,7 @@ test("launcher.ts starts its pushes through its one pushBinders call with its ow
   expect(source.match(/\bpushBinders\(/g)).toHaveLength(1);
   expect(source.match(/\bstartPush\(/g)).toBeNull();
   const call = source.match(/pushBinders\(\{[\s\S]*?\n  \}\);/)![0].replace(/\s+/g, " ");
-  expect(call).toBe("pushBinders({ runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn, codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI, });");
+  expect(call).toBe("pushBinders({ runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn, codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI, lost: () => !!lost, });");
 });
 
 // J178: an Ask AI Codex thread or OpenCode session acts as the person, so the launcher claims it and binds it, saves
@@ -187,4 +187,29 @@ test("an Ask AI session's bindThread and bindSession claim and bind it, save it 
   push?.stop(); await push?.done;
   expect(reads).toBeGreaterThan(0);
   expect(delivered).toEqual(["m1"]);
+});
+
+// J254: once another session has taken the name over, whatever asks for a push (the supervisor, a face that came
+// back, a thread the TUI has just opened) binds the runtime and nothing more. A message the push had in hand stays
+// held, so the quit names it.
+test("a session that lost its name is bound without reading its inbox or saving the name, and its message in hand is kept to be named", async () => {
+  const saved: string[] = [], locked: string[] = [], bound: string[] = [];
+  let lost = false, reads = 0, push: Push | undefined;
+  const bus = { name: "#s@x", consume: async () => { reads++; await Bun.sleep(5); return reads === 1 ? { message_id: "m1", from: "#a@x", body: "in hand" } : null; } } as any;
+  const common = { bus: () => bus, lost: () => lost, setPush: (p: Push) => { push = p; }, bindings: { lock: (key: string) => { locked.push(key); return true; }, save: (id: string) => { saved.push(id); } } };
+  const refusing = { bind: (id: string) => { bound.push(id); }, deliver: async () => { throw new Error("busy"); } };
+  const opencode = pushBinders(binding({ ...common, runtime: "opencode", session: { id: "s-1" }, opencode: refusing }));
+  opencode.bindSession("s-1");
+  await push!.done;
+  expect(opencode.held.kept?.size).toBe(1);
+  lost = true;
+  const before = reads;
+  push = undefined;
+  opencode.bindSession("s-2");
+  pushBinders(binding({ ...common, codex: { deliver: async () => {} } })).bindThread({ id: "thread-2" });
+  await Bun.sleep(50);
+  expect({ push, reads, saved }).toEqual({ push: undefined, reads: before, saved: [] });
+  expect(locked).toEqual(["opencode:s-2", "codex:thread-2"]);
+  expect(bound).toEqual(["s-1", "s-2"]);
+  expect(unsentNotices(opencode.held).join()).toContain("message m1 from #a@x was consumed");
 });

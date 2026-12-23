@@ -36,7 +36,7 @@ func readSession(file, runtimeID string) (link.Attach, error) {
 		env["AGENT_BUS_NAME"] == "" || env["AGENT_BUS_TOKEN"] == "" {
 		return link.Attach{}, errSession
 	}
-	return link.Attach{
+	a := link.Attach{
 		Level: link.Level, Name: env["AGENT_BUS_NAME"], Token: link.NewSecret(env["AGENT_BUS_TOKEN"]),
 		Addr: env["AGENT_BUS_ADDR"], Fingerprint: env["AGENT_BUS_TLS_FINGERPRINT"],
 		Dir: env["AGENT_BUS_CWD"], BigfileDir: env["AGENT_BUS_BIGFILE_DIR"],
@@ -44,8 +44,17 @@ func readSession(file, runtimeID string) (link.Attach, error) {
 		Description: env["AGENT_BUS_DESCR"], TabLabel: env["AGENT_BUS_TAB_LABEL"],
 		ControlAddr: env["AGENT_BUS_CONTROL_ADDR"], Control: link.NewSecret(env["AGENT_BUS_CONTROL_TOKEN"]),
 		TakeOver: env["AGENT_BUS_TAKEOVER"] == "1", SwitchesAccount: env["AGENT_BUS_RESET_ACCOUNT"] == "1",
-	}, nil
+	}
+	if env["AGENT_BUS_LOST"] == "1" {
+		return a, errLost
+	}
+	return a, nil
 }
+
+// errLost comes with the session it is about: its launcher has passed the name
+// on to another one (--take-over). A connector that starts after that, as an
+// MCP reconnect does, never attaches under the name.
+var errLost = errors.New("another session took this name over")
 
 func private(st os.FileInfo) bool {
 	stat, ok := st.Sys().(*syscall.Stat_t)
@@ -179,7 +188,7 @@ func holderIdentity(dir, suffix, name string) string {
 		return ""
 	}
 	holder, err := readSession(filepath.Join(dir, file), "")
-	if err != nil || holder.Name != name {
+	if err != nil && !errors.Is(err, errLost) || holder.Name != name {
 		return ""
 	}
 	pid, _ := strconv.Atoi(suffix)

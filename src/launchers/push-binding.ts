@@ -26,6 +26,9 @@ export type PushBinding = {
   // False for an Ask AI session, which acts as the person: the thread is still claimed and saved as Ask AI's,
   // and no inbox is read into it (J178).
   inbox?: boolean;
+  // True once another session has taken the name over: a thread is still claimed, but never saved under the name,
+  // and no inbox is read into it any more.
+  lost?: () => boolean;
 };
 
 // No C0/C1 control or bidi override from a sender's name or topic reaches the terminal (as cleanLabel strips them).
@@ -74,6 +77,7 @@ export function pushBinders(b: PushBinding) {
   };
   const pushInto = (deliver: Deliver, readerReleaseMs: number): Push =>
     startPush(b.bus(), deliver, b.log, undefined, readerReleaseMs, b.env(), undefined, undefined, held);
+  const deaf = () => b.inbox === false || !!b.lost?.();
   const claim = (id: string) => {
     if (id !== b.session.id) {
       if (!b.bindings.lock(`${b.runtime}:${id}`)) throw new Error("runtime selected an already launched session");
@@ -82,13 +86,13 @@ export function pushBinders(b: PushBinding) {
       if (prev) b.bindings.unlock?.(`${b.runtime}:${prev}`);
       // An Ask AI thread is saved under the Ask AI mark, never its bus name, so an ordinary start leaves it alone (J185, T-96).
       if (b.inbox === false) b.bindings.save(id, ASK_AI_LABEL, ASK_AI_LABEL);
-      else b.bindings.save(id, b.name(), b.base());
+      else if (!b.lost?.()) b.bindings.save(id, b.name(), b.base());
       b.session.id = id;
     }
   };
   const bindThread = (thread: { id: string }, readerReleaseMs = 0) => {
     claim(thread.id);
-    if (b.inbox === false) return;
+    if (deaf()) return;
     b.setPush(pushInto(async e => {
       await b.codex!.deliver(sidecarMessage(e), e.message_id);
     }, readerReleaseMs));
@@ -96,7 +100,7 @@ export function pushBinders(b: PushBinding) {
   const bindSession = (id: string, readerReleaseMs = 0) => {
     claim(id);
     b.opencode!.bind(id);
-    if (b.inbox === false) return;
+    if (deaf()) return;
     b.setPush(pushInto(async e => {
       await b.opencode!.deliver(sidecarMessage(e), e.message_id);
     }, readerReleaseMs));
@@ -104,7 +108,7 @@ export function pushBinders(b: PushBinding) {
   const bindAgy = (info: AgyBinding, readerReleaseMs = 0) => {
     claim(info.conversationId);
     b.agy!.bind(info);
-    if (b.inbox === false) return;
+    if (deaf()) return;
     b.setPush(pushInto(async e => {
       await b.agy!.deliver(sidecarMessage(e), e.message_id, `Message from ${label(e.from)}`);
     }, readerReleaseMs));

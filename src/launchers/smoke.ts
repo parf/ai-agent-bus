@@ -1,4 +1,5 @@
 import { restartChecks } from "./restart-smoke.ts";
+import { takeOvers } from "./takeover-smoke.ts";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { Bus, defaultName } from "../mcp/bus.ts";
@@ -107,32 +108,6 @@ async function explicitReservation(launcher: string, cwd: string, env: NodeJS.Pr
     check("the refused claim leaves the live reader reading", ended === "");
   } finally { cancel.abort(); await reader; }
 }
-// Two launchers of one account and one name.
-async function twoLaunchers(launcher: string, cwd: string, env: NodeJS.ProcessEnv) {
-  const name = `#claude/taken-${process.pid}`, state = join(dir, "takeover-state");
-  const start = (n: number, ...args: string[]) => {
-    const events = join(dir, `takeover-${n}.events`), home = join(dir, `takeover-home-${n}`);
-    mkdirSync(home);
-    const proc = Bun.spawn([launcher, ...args], { cwd, env: { ...env, AGENT_BUS_NAME: name, CLAUDE_CONFIG_DIR: home, XDG_STATE_HOME: state, TEST_EVENTS: events, ...(n === 1 ? { TEST_HOLD: "30000" } : {}) }, stdout: "ignore", stderr: "pipe" });
-    processes.push(proc);
-    return { proc, events, said: new Response(proc.stderr).text() };
-  };
-  const first = start(1);
-  for (let i = 0; i < 200 && !rowsIn(first.events).some(r => r.kind === "delivered"); i++) await Bun.sleep(50);
-  const refused = start(2);
-  const refusedCode = await refused.proc.exited, why = await refused.said;
-  check("a second launcher does not get a name the first one holds", refusedCode === 1 && why.includes(`${name} is already live`) && !rowsIn(refused.events).some(r => r.kind === "identity"));
-  if (!why.includes("is already live")) console.log(`second launcher: exit ${refusedCode}\n${why}`);
-  // The docs promise that the second launcher gets the name here. It does not: the first one's lock on the name
-  // refuses it before any take-over begins. This pins the refusal and that nothing is disturbed; the fix turns it round.
-  const second = start(3, "--take-over");
-  const code = await second.proc.exited, said = await second.said;
-  check("--take-over against a running launcher is refused in words, without starting the runtime",
-    code === 1 && said.includes("session bus identity is already launched") && !rowsIn(second.events).some(r => r.kind === "identity"));
-  check("the first session keeps its name through both refusals", first.proc.exitCode === null && !!(await owner.ls()).find(r => r.name === name)?.readers);
-  first.proc.kill("SIGTERM");
-  await first.proc.exited;
-}
 // A session whose bus face dies, or is let go without a trace, is told so and how to come back
 // (docs/06-launchers.md#runtime-isolation-and-recovery). The alarms wait 20 s, so this runs beside the other checks.
 async function lostFaces(launcher: string, cwd: string, env: NodeJS.ProcessEnv): Promise<() => void> {
@@ -167,7 +142,7 @@ async function lostFaces(launcher: string, cwd: string, env: NodeJS.ProcessEnv):
     check("claude raises NO BUS with the way to resume when its face goes without a trace", left.told && !left.early);
   };
 }
-let faces: Promise<() => void> | undefined;
+let faces: Promise<() => void> | undefined, takes: ReturnType<typeof takeOvers> | undefined;
 try {
   for (const runtime of (["claude", "codex", "opencode"] as const).filter(r => !process.env.TEST_RUNTIME_ONLY || r === process.env.TEST_RUNTIME_ONLY)) {
     const cwd = join(dir, `${runtime} path with spaces`);
@@ -191,10 +166,11 @@ try {
       TEST_OWNER_TOKEN_SHA: process.env.AGENT_BUS_TOKEN ? new Bun.CryptoHasher("sha256").update(process.env.AGENT_BUS_TOKEN).digest("hex") : "" };
     const launcher = resolve(process.env.LAUNCHER_BUILD || import.meta.dir, `ab-${runtime}`);
     if (runtime === "claude" && !process.env.TEST_RESTART_ONLY && !process.env.TEST_COLLISIONS_ONLY) faces = lostFaces(launcher, cwd, env);
+    if (runtime === "claude" && !process.env.TEST_RESTART_ONLY) takes = takeOvers(launcher, cwd, env, dir, processes);
     await restartChecks(launcher, cwd, env, check);
     if (process.env.TEST_RESTART_ONLY) continue;
     if (process.env.TEST_COLLISIONS_ONLY) {
-      if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); await twoLaunchers(launcher, cwd, env); }
+      if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); }
       break;
     }
     const state = join(env.XDG_STATE_HOME, "agent-bus/sessions");
@@ -488,10 +464,11 @@ try {
       // Reclaim only fixture-recorded children even when testing a broken cleanup.
       for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
     }
-    if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); await twoLaunchers(launcher, cwd, env); }
+    if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); }
 
   }
   (await faces)?.();
+  (await takes)?.(check);
 } finally {
   stop.abort(); await serve;
   for (const p of processes) if (p.exitCode === null) { p.kill(); await p.exited; }

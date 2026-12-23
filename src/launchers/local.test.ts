@@ -142,6 +142,7 @@ test("the face's socket discovery falls back to the installed path, never /tmp",
 // Observe unregister attempts independently of daemon-side refusals.
 import { claimIdentity } from "./identity.ts";
 import { Bindings, hash } from "./sessions.ts";
+import { markLauncher, nameLock, offerLock, takeOverName } from "./take-over.ts";
 
 for (const scenario of [
   { name: "fresh registration", at: -1000, readers: 0 },
@@ -344,11 +345,13 @@ function probe(body: string) {
       import real from "node:fs";
       import { join } from "node:path";
       const fs = { ...real };
-      let afterMkdir = () => {}, beforeWrite = () => {}, afterRead = () => {};
+      let afterMkdir = () => {}, beforeWrite = () => {}, afterRead = () => {}, afterRename = () => {}, beforeUnlink = () => {};
       mock.module("node:fs", () => ({ ...fs,
         mkdirSync(...args) { const value = fs.mkdirSync(...args); afterMkdir(String(args[0])); return value; },
         writeFileSync(...args) { beforeWrite(String(args[0])); return fs.writeFileSync(...args); },
         readFileSync(...args) { const value = fs.readFileSync(...args); afterRead(String(args[0])); return value; },
+        renameSync(...args) { const value = fs.renameSync(...args); afterRename(String(args[1])); return value; },
+        unlinkSync(...args) { beforeUnlink(String(args[0])); return fs.unlinkSync(...args); },
       }));
       const { Bindings, hash } = await import(${JSON.stringify(join(import.meta.dir, "sessions.ts"))});
       const dir = ${JSON.stringify(dir)};
@@ -399,6 +402,92 @@ test("a stale claimant cannot remove a replacement live lock", () => probe(`
   expect(secondWon).toBe(true);
   const c = new Bindings(dir, "codex");
   try { expect(c.lock("claim")).toBe(false); } finally { c.close(); }
+`));
+
+// Passing a held lock on (J254). "a" is the old launcher and "b" the one that takes over; "c" is any third one.
+const passing = `
+  const c = new Bindings(dir, "codex"), offer = join(dir, hash("offer") + ".lock"), files = p => { try { return fs.readdirSync(p); } catch { return undefined; } };
+  const dead = () => { const d = Bun.spawnSync([process.execPath, "-e", "console.log(process.pid)"]); return d.stdout.toString().trim(); };
+  expect(a.lock("claim")).toBe(true);
+  expect(b.lock("offer")).toBe(true);
+  const old = files(path)[0], next = files(offer)[0];
+`;
+
+test("a passed lock is never free and ends with its new owner alone", () => probe(`${passing}
+  let looks = 0;
+  const third = () => { looks++; expect(files(path).length).toBeGreaterThan(0); expect(c.lock("claim")).toBe(false); };
+  afterRename = p => { if (p.startsWith(path + "/")) third(); };
+  expect(a.pass("claim", "offer")).toBe(process.pid);
+  expect(looks).toBe(1);
+  third();
+  expect(b.settle("claim", "offer")).toBe(true);
+  expect(files(path)).toEqual([next]);
+  expect(files(offer)).toBeUndefined();
+  third();
+  // Every end of the old launcher leaves it alone.
+  a.unlock("claim"); a.close();
+  expect(a.holds("claim")).toBe(false);
+  expect(files(path)).toEqual([next]);
+  b.close();
+  expect(c.lock("claim")).toBe(true);
+  c.close();
+`));
+
+test("a claimant that read the old owner cannot remove the new one when the old launcher then dies", () => probe(`${passing}
+  // The old launcher's pid is a dead one from here on: the third sees it dead whenever it asks.
+  fs.writeFileSync(join(path, old), dead());
+  let passed = false;
+  beforeUnlink = p => {
+    if (passed || p !== join(path, old)) return;
+    passed = true;
+    fs.renameSync(join(offer, next), join(path, next)); // passed on, and the old launcher died before removing its own
+  };
+  expect(c.lock("claim")).toBe(false);
+  expect(passed).toBe(true);
+  expect(files(path)).toEqual([next]);
+  expect(b.settle("claim", "offer")).toBe(true);
+  expect(c.lock("claim")).toBe(false);
+`));
+
+test("a launcher that stopped waiting never gets the lock, however late the old one passes it on", () => probe(`${passing}
+  expect(b.settle("claim", "offer")).toBe(false);
+  expect(a.pass("claim", "offer")).toBeUndefined();
+  expect(files(path)).toEqual([old]);
+  expect(a.holds("claim")).toBe(true);
+  // Withdrawn in the instant between the old launcher's look and its move.
+  expect(b.lock("offer")).toBe(true);
+  const again = files(offer)[0];
+  let withdrawn = false;
+  afterRead = p => { if (!withdrawn && p === join(offer, again)) { withdrawn = true; expect(b.settle("claim", "offer")).toBe(false); } };
+  expect(a.pass("claim", "offer")).toBeUndefined();
+  expect(withdrawn).toBe(true);
+  expect(files(path)).toEqual([old]);
+  // A launcher that died while it waited is not given the name either.
+  afterRead = () => {};
+  expect(b.lock("offer")).toBe(true);
+  fs.writeFileSync(join(offer, files(offer)[0]), dead());
+  expect(a.pass("claim", "offer")).toBeUndefined();
+  expect(files(path)).toEqual([old]);
+`));
+
+test("a lock passed on by a launcher that died in the middle is the new one's, and free again when both died", () => probe(`${passing}
+  fs.renameSync(join(offer, next), join(path, next));
+  // Whichever of the two a claimant sees first, one live owner keeps the lock.
+  fs.writeFileSync(join(path, next), dead());
+  expect(c.lock("claim")).toBe(false);
+  fs.writeFileSync(join(path, next), String(process.pid));
+  fs.writeFileSync(join(path, old), dead());
+  expect(c.lock("claim")).toBe(false);
+  expect(b.settle("claim", "offer")).toBe(true);
+  expect(files(path)).toEqual([next]);
+  fs.writeFileSync(join(path, old), dead());
+  fs.writeFileSync(join(path, next), dead());
+  expect(c.lock("claim")).toBe(true);
+  b.close(); // it lost the lock while it was away, and leaves the new owner's alone
+  expect(files(path).length).toBe(1);
+  const d = new Bindings(dir, "codex");
+  expect(d.lock("claim")).toBe(false);
+  c.close();
 `));
 
 test("concurrent lock claimants have exactly one winner and all exit cleanly", async () => {
@@ -862,3 +951,66 @@ test("a compiled program knows its user install by its own executable", () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+// The new launcher's question to the one that holds the name (J254), against a stand-in for the old one.
+test("a take-over goes by the lock and not by the answer, and every refusal leaves the name where it was", async () => {
+  const root = resolve(import.meta.dir, "../../tmp/lock-tests");
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, "ask-")), name = "#claude/asked", key = nameLock(name), offer = offerLock(name);
+  const old = new Bindings(dir, "claude"), next = new Bindings(dir, "claude"), third = new Bindings(dir, "claude");
+  const run = join(dir, "runs/old");
+  mkdirSync(run, { recursive: true });
+  let answer: (body: any) => Response | Promise<Response> = () => new Response("no", { status: 409 });
+  const asked: any[] = [];
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const body = await req.json();
+    asked.push([req.method, new URL(req.url).pathname, req.headers.get("authorization"), body]);
+    return answer(body);
+  } });
+  // The question goes straight to the launcher's own address.
+  let strays = 0;
+  const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { strays++; return new Response("elsewhere"); } });
+  const kept = process.env.HTTP_PROXY, lower = process.env.http_proxy;
+  process.env.HTTP_PROXY = process.env.http_proxy = `http://127.0.0.1:${elsewhere.port}`;
+  const refused = async (words: string, waitMs?: number) => {
+    await expect(takeOverName(next, name, waitMs)).rejects.toThrow(words);
+    expect([old.holds(key), old.holder(key), next.holds(key), next.holds(offer), next.holder(offer), third.lock(key)]).toEqual([true, process.pid, false, false, undefined, false]);
+  };
+  try {
+    expect(old.lock(key)).toBe(true);
+    await refused("was started by a version that cannot hand it over; end it first");
+    writeFileSync(join(run, "launcher"), "1 1\n");
+    await refused("cannot hand it over"); // another launcher's directory
+    markLauncher(run);
+    await refused("is still starting; try again");
+    writeFileSync(join(run, "bus-env.json"), JSON.stringify({ AGENT_BUS_NAME: name, AGENT_BUS_CONTROL_ADDR: `http://127.0.0.1:${server.port}`, AGENT_BUS_CONTROL_TOKEN: "secret" }));
+    answer = () => new Response("an Ask AI session keeps its name", { status: 409 });
+    await refused("an Ask AI session keeps its name; #claude/asked was not taken over");
+    expect(asked).toEqual([["POST", "/take-over", "Bearer secret", { name }]]);
+    answer = () => new Response("yes", { status: 200 }); // a yes without the lock is none
+    await refused("was not taken over");
+    answer = async () => { await Bun.sleep(600); return new Response("late"); };
+    await refused(`launcher pid ${process.pid}) does not answer; continue it or end it`, 200);
+    // Somebody else is at it.
+    expect(third.lock(offer)).toBe(true);
+    await expect(takeOverName(next, name)).rejects.toThrow("another session is taking #claude/asked over right now; try again");
+    third.unlock(offer);
+    // Passed on, and then the old launcher is gone before its yes, or slower than the new one waits.
+    answer = async () => { old.pass(key, offer); await Bun.sleep(600); return new Response("late"); };
+    expect(await takeOverName(next, name, 200)).toBe(process.pid);
+    expect([next.holds(key), old.holds(key), third.lock(key), next.holder(offer)]).toEqual([true, false, false, undefined]);
+    next.close();
+    expect(await takeOverName(old, name)).toBeUndefined(); // a free name is simply taken
+    // The holder ends while it is asked.
+    answer = () => { old.close(); return new Response("ending", { status: 409 }); };
+    expect(await takeOverName(next, name)).toBeUndefined();
+    expect(next.holds(key)).toBe(true);
+    expect(strays).toBe(0);
+  } finally {
+    if (kept === undefined) delete process.env.HTTP_PROXY; else process.env.HTTP_PROXY = kept;
+    if (lower === undefined) delete process.env.http_proxy; else process.env.http_proxy = lower;
+    server.stop(true); elsewhere.stop(true);
+    for (const b of [old, next, third]) b.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);

@@ -63,7 +63,7 @@ if (person) {
 function loadSessionEnv(): void {
   if (!process.env.AGENT_BUS_SESSION_FILE) return;
   const env = JSON.parse(readFileSync(process.env.AGENT_BUS_SESSION_FILE, "utf8"));
-  for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT", "AGENT_BUS_BIGFILE_DIR", "AGENT_BUS_DESCR", "AGENT_BUS_CWD", "AGENT_BUS_RUNTIME", "AGENT_BUS_PUSH", "AGENT_BUS_CONTROL_ADDR", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_SESSION_ID", "AGENT_BUS_TAKEOVER", "AGENT_BUS_TAB_LABEL"]) {
+  for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT", "AGENT_BUS_BIGFILE_DIR", "AGENT_BUS_DESCR", "AGENT_BUS_CWD", "AGENT_BUS_RUNTIME", "AGENT_BUS_PUSH", "AGENT_BUS_CONTROL_ADDR", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_SESSION_ID", "AGENT_BUS_TAKEOVER", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_LOST"]) {
     if (typeof env[key] === "string") process.env[key] = env[key];
   }
 }
@@ -1011,16 +1011,19 @@ function readInbox(afterRename = false): void {
 }
 
 // An explicit takeover elsewhere asks this face to let go. A face started with
-// --take-over itself ignores it, so two takers never evict each other.
-process.on("SIGUSR2", () => {
-  if (takeover) return;
+// --take-over itself ignores it, so two takers never evict each other, unless
+// its own launcher has written that the name is lost: that is final.
+const lostName = (): boolean => { try { loadSessionEnv(); } catch { /* the file is gone with the launcher */ } return process.env.AGENT_BUS_LOST === "1"; };
+process.on("SIGUSR2", () => { if (lostName() || !takeover) letGo(); });
+function letGo(): void {
+  if (takenOver) return;
   takenOver = true;
   clearInterval(recheck);
   push?.stop();
   refusal = `${bus.name} was taken over by another session (--take-over); this one no longer receives under that name`;
   log(`push: ${refusal}`);
   void tell(refusal).catch(() => {});
-});
+}
 // One notice to an idle session that would never call a tool to find out. Only
 // claude mode has a channel to put it in.
 async function tell(text: string): Promise<void> {
@@ -1033,6 +1036,7 @@ async function tell(text: string): Promise<void> {
 async function refreshSession(): Promise<void> {
   if (!process.env.AGENT_BUS_SESSION_FILE) return;
   loadSessionEnv();
+  if (process.env.AGENT_BUS_LOST === "1") return letGo();
   if (process.env.AGENT_BUS_NAME === bus.name) return;
   const next = new Bus();
   push?.stop();
@@ -1045,7 +1049,10 @@ async function refreshSession(): Promise<void> {
 // Registering on start is what makes "find each other by name" possible: the
 // name is this session's address for as long as it runs. Person mode has no
 // session, so it registers nothing: the account is already who it is.
-if (!person) {
+// A name this session has lost is another's: a face that starts after that, as
+// an MCP reconnect does, neither registers nor reads it.
+if (process.env.AGENT_BUS_LOST === "1") letGo();
+else if (!person) {
   const currentRecord = (await bus.ls()).find(r => r.name === bus.name);
   await bus.register({
     name: bus.name,

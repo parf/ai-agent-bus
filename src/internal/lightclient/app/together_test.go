@@ -169,6 +169,64 @@ func TestEitherFaceTakesANameOverFromTheOther(t *testing.T) {
 	}
 }
 
+// The launcher that passed a name on writes that into its session's file and
+// then signals its faces. From then on nothing brings the name back, although
+// the session itself was started with --take-over: no signal it would ignore,
+// no new backend and no new face, which knows of it only by that file.
+func TestASessionThatLostItsNameNeverTakesItBack(t *testing.T) {
+	for what, face := range map[string]func(*claude){"the new face": light, "today's face": todays} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			beside := w.begins("#two@h")
+			old := w.begins("#one@h", face, func(c *claude) {
+				c.more = map[string]string{"AGENT_BUS_TAKEOVER": "1", "AGENT_BUS_SESSION_ID": idA}
+				c.runtimeID = idA
+			})
+			w.send("#one@h", "to the old one")
+			old.sees("to the old one")
+
+			old.more["AGENT_BUS_LOST"] = "1"
+			old.becomes("#one@h")
+			check(t, old.cmd.Process.Signal(syscall.SIGUSR2))
+			old.letsGo()
+			until(t, "nobody reads #one@h", func() bool { readers, _ := w.inbox("#one@h"); return readers == 0 })
+			next := w.begins("#one@h", in("next"))
+			olds := []*claude{old}
+			only := func(text string) {
+				t.Helper()
+				w.send("#one@h", text)
+				next.sees(text)
+				for _, c := range olds {
+					if len(c.pushed(text)) != 0 {
+						t.Errorf("the session that lost the name was shown %q", text)
+					}
+					if l := c.answer(c.calls("ab_ls", nil)); !strings.Contains(l.raw, "taken over") {
+						t.Errorf("its tool answers %s", l.raw)
+					}
+				}
+			}
+			only("to the new one")
+
+			// As /mcp does: another process, with --take-over still in its environment.
+			again := w.session("#one@h", face, func(c *claude) { c.more, c.runtimeID = old.more, idA })
+			if l := again.answer(again.hello()); !again.today && !strings.Contains(l.raw, "taken over") {
+				t.Errorf("a new connector answers the handshake %s", l.raw)
+			}
+			again.notify("notifications/initialized")
+			olds = append(olds, again)
+			time.Sleep(300 * time.Millisecond)
+			only("after the reconnect")
+
+			pid, _ := w.backend()
+			check(t, syscall.Kill(pid, syscall.SIGKILL))
+			until(t, "the next backend serves the sessions", func() bool { now, _ := w.backend(); return now != pid && alive(now) })
+			until(t, "the new one reads again", func() bool { readers, _ := w.inbox("#one@h"); return readers == 1 })
+			only("after the backend's end")
+			beside.tool("#bus", "ab_ls", nil)
+		})
+	}
+}
+
 // A fork and the session it came from share a launcher's run directory. Taking
 // one's name over must leave the other alone, whichever face asks and is asked.
 func TestATakeOverTellsAForkFromItsParent(t *testing.T) {

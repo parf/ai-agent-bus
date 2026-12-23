@@ -2,6 +2,7 @@ import { Bus, BusError, defaultName, defaultNameIn, withOwnerACL, runtimeTags } 
 import { normalizeTags } from "../mcp/tags.ts";
 import { sleep } from "../mcp/push.ts";
 import { Bindings, numberedName, sameBase, type Session } from "./sessions.ts";
+import { nameLock, takeOverName } from "./take-over.ts";
 
 // A new automatic name is bare (Plans/R1.2/short-names.md#shape): the daemon
 // finds a local record from either spelling, so no realm is asked of the bus.
@@ -27,7 +28,7 @@ export async function automaticBase(_owner: Bus, env: NodeJS.ProcessEnv, runtime
 // ownerOnly is Ask AI's claim: its record's allow list is empty, so only the
 // person (its Owner) and their Maintainers reach it, never the person's other
 // agents, which "@owner" would admit (J178, docs/02-access.md#acl).
-export async function claimIdentity(owner: Bus, bindings: Bindings, base: string, title: string, previous?: string, saved?: string, runtime?: string, active?: string, description?: string, tags?: string[], cwd = process.cwd(), takeover = false, ownerOnly = false) {
+export async function claimIdentity(owner: Bus, bindings: Bindings, base: string, title: string, previous?: string, saved?: string, runtime?: string, active?: string, description?: string, tags?: string[], cwd = process.cwd(), takeover = false, ownerOnly = false, onTaken?: () => void) {
   let records = await owner.ls();
   let name = saved || base, number = 1;
   // Only an in-process rename can already own this reader. A saved binding
@@ -37,13 +38,14 @@ export async function claimIdentity(owner: Bus, bindings: Bindings, base: string
       throw new Error(`${name} is already live`);
   };
   refuseLive();
-  if (saved && !bindings.lock(`bus:${saved}`)) throw new Error("session bus identity is already launched");
+  if (saved && takeover) { if (await takeOverName(bindings, saved)) onTaken?.(); }
+  else if (saved && !bindings.lock(nameLock(saved))) throw new Error("session bus identity is already launched");
   for (;;) {
     if (!saved) for (;;) {
       // Do not even temporarily lock a reserved name: its saved session may
       // resume while this registry call is in flight. Conditional registration
       // below arbitrates a competing claim made after this listing.
-      if (!(await owner.ls()).some(r => r.name === name) && bindings.lock(`bus:${name}`)) break;
+      if (!(await owner.ls()).some(r => r.name === name) && bindings.lock(nameLock(name))) break;
       name = numberedName(base, ++number);
     }
     let label = title;
@@ -77,7 +79,7 @@ export async function claimIdentity(owner: Bus, bindings: Bindings, base: string
       return { name, label, description: purpose };
     } catch (e) {
       if (saved || !(e instanceof BusError) || e.status !== 412) throw e;
-      bindings.unlock(`bus:${name}`);
+      bindings.unlock(nameLock(name));
       if (!keepLabelLock) bindings.unlock(`label:${label}`);
       name = numberedName(base, ++number);
       records = await owner.ls();

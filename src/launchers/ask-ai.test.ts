@@ -638,6 +638,7 @@ if (args[0] === "app-server") {
     const ask = async (path, body) => { const r = await fetch(process.env.AGENT_BUS_CONTROL_ADDR + path, { method: "POST", headers: { authorization: "Bearer " + process.env.AGENT_BUS_CONTROL_TOKEN }, body: JSON.stringify(body) }); return { status: r.status, text: await r.text() }; };
     writeFileSync(dir + "/tui-rename.json", JSON.stringify(await ask("/rename", { name: "renamed" })));
     writeFileSync(dir + "/tui-fork.json", JSON.stringify(await ask("/fork", { id: "0f0e0d0c-0b0a-4908-8706-050403020100" })));
+    writeFileSync(dir + "/tui-take-over.json", JSON.stringify(await ask("/take-over", { name: ${JSON.stringify(ASK_NAME)} })));
   }
   // A crash on the first run, for a launcher started with --restart.
   if (process.env.TEST_CRASH_ONCE && run === 1) process.exit(3);
@@ -697,6 +698,7 @@ if (args[0] === "serve") {
     const ask = async (path, body) => { const r = await fetch(process.env.AGENT_BUS_CONTROL_ADDR + path, { method: "POST", headers: { authorization: "Bearer " + process.env.AGENT_BUS_CONTROL_TOKEN }, body: JSON.stringify(body) }); return { status: r.status, text: await r.text() }; };
     writeFileSync(dir + "/tui-rename.json", JSON.stringify(await ask("/rename", { name: "renamed" })));
     writeFileSync(dir + "/tui-fork.json", JSON.stringify(await ask("/fork", { id: "0f0e0d0c-0b0a-4908-8706-050403020100" })));
+    writeFileSync(dir + "/tui-take-over.json", JSON.stringify(await ask("/take-over", { name: ${JSON.stringify(ASK_NAME)} })));
   }
   // A crash on the first run, for a launcher started with --restart.
   if (process.env.TEST_CRASH_ONCE && run === 1) process.exit(3);
@@ -858,7 +860,7 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
     const dir = mkdtempSync(join(scratch, runtime + "-resume-"));
     const bus = scratchBus();
     const writes = () => [...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p));
-    const reset = () => { for (const f of ["done", "created", "tui-runs", "tui-args-1.json", "tui-env.json", "tui-rename.json", "tui-fork.json", "bridge.sock"]) rmSync(join(dir, f), { force: true }); };
+    const reset = () => { for (const f of ["done", "created", "tui-runs", "tui-args-1.json", "tui-env.json", "tui-rename.json", "tui-fork.json", "tui-take-over.json", "bridge.sock"]) rmSync(join(dir, f), { force: true }); };
     // Codex resumes by the TUI's resume argument; OpenCode starts fresh by creating a session.
     const resumed = async () => runtime === "codex" ? (await Bun.file(join(dir, "tui-args-1.json")).json() as string[]).includes("resume") : !existsSync(join(dir, "created"));
     const askAI = async (env: Record<string, string>, args: string[] = []) => {
@@ -882,6 +884,7 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       }
       expect(await Bun.file(join(dir, "tui-fork.json")).json()).toEqual({ status: 400, text: "an Ask AI session keeps the person's fixed Ask AI name; it is not forked" });
       expect(await Bun.file(join(dir, "tui-rename.json")).json()).toEqual({ status: 400, text: "an Ask AI session keeps the person's fixed Ask AI name; it is not renamed" });
+      expect(await Bun.file(join(dir, "tui-take-over.json")).json()).toEqual({ status: 409, text: "an Ask AI session keeps its name; end it from Ask AI" });
       reset();
       // An ordinary start refuses it by id, and otherwise leaves it alone, starting its own under a bus name (the
       // fixture's new session has the same id).
@@ -1337,7 +1340,7 @@ async function refusedStart(env: Record<string, string>, records: [string, Recor
   const bus = scratchBus();
   for (const [name, record] of records) bus.records.set(name, record);
   try {
-    const base: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE")) as Record<string, string>;
+    const base: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && k !== "CLAUDE_CONFIG_DIR")) as Record<string, string>;
     const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
       cwd: dir, stdout: "pipe", stderr: "pipe",
       env: { ...base, HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: "/bin/false", AGENT_BUS_ADDR: bus.addr, AGENT_BUS_TOKEN: callerToken,

@@ -58,23 +58,24 @@ export function claudeStart(session: Session): string[] {
 }
 
 export class Bindings {
-  #locks: string[] = [];
+  // Each held lock's folder, and this launcher's own owner file in it: nothing else in a lock is ever removed on release.
+  #locks = new Map<string, string>();
   constructor(readonly dir: string, readonly runtime: string) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
   }
   lock(key: string): boolean {
-    const path = join(this.dir, `${hash(key)}.lock`);
-    if (this.#locks.includes(path)) return true;
+    const path = this.#path(key), own = "pid." + randomUUID();
+    if (this.#locks.has(path)) return true;
     // Publish a complete, nonempty directory. No claimant can mistake
     // another process's PID initialization for an abandoned reservation.
     const temporary = mkdtempSync(path + ".");
     try {
-      writeFileSync(join(temporary, "pid." + randomUUID()), String(process.pid), { mode: 0o600, flag: "wx" });
+      writeFileSync(join(temporary, own), String(process.pid), { mode: 0o600, flag: "wx" });
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           renameSync(temporary, path);
-          this.#locks.push(path);
+          this.#locks.set(path, own);
           return true;
         } catch (e: any) {
           if (e.code !== "EEXIST" && e.code !== "ENOTEMPTY") throw e;
@@ -115,18 +116,32 @@ export class Bindings {
   }
   file(id: string): string { return sessionMarkFile(this.dir, this.runtime, id); }
   save(id: string, name: string, base: string): void { writeState(this.file(id), JSON.stringify({ name, base })); }
-  // Retire only the observed dead owner's file. A competing reclamation
-  // publishes a different filename, so neither unlink nor rmdir can erase it.
-  #retire(path: string): boolean {
+  /** Forgets which name a session is bound to: its next start gets one of its own. */
+  forget(id: string): void { rmSync(this.file(id), { force: true }); }
+  #path(key: string): string { return join(this.dir, `${hash(key)}.lock`); }
+  // Every owner file of a lock with the pid in it, or undefined when the lock is gone, changing or not ours to read.
+  #owners(path: string): { file: string; pid: number }[] | undefined {
     try {
-      const files = readdirSync(path);
-      if (files.length !== 1 || !/^pid\.[a-f0-9-]+$/.test(files[0]!)) return false;
-      const owner = join(path, files[0]!);
-      const pid = Number(readFileSync(owner, "utf8").trim());
-      if (!Number.isInteger(pid) || pid <= 0) return false;
-      try { process.kill(pid, 0); return false; }
-      catch (e: any) { if (e.code !== "ESRCH") return false; }
-      unlinkSync(owner);
+      const owners = readdirSync(path).map(file => ({ file, pid: /^pid\.[a-f0-9-]+$/.test(file) ? Number(readFileSync(join(path, file), "utf8").trim()) : 0 }));
+      return owners.length && owners.every(o => Number.isInteger(o.pid) && o.pid > 0) ? owners : undefined;
+    } catch (e: any) {
+      if (e.code === "ENOENT") return undefined;
+      throw e;
+    }
+  }
+  /** The pid that holds a lock now, or undefined when nobody does or it is just being passed on. */
+  holder(key: string): number | undefined {
+    const owners = this.#owners(this.#path(key));
+    return owners?.length === 1 ? owners[0]!.pid : undefined;
+  }
+  // Retire only the observed dead owners' files. A competing reclamation
+  // publishes a different filename, so neither unlink nor rmdir can erase it.
+  // There are two only when both sides of a take-over died in its middle.
+  #retire(path: string): boolean {
+    const owners = this.#owners(path);
+    if (!owners || owners.some(o => running(o.pid))) return false;
+    try {
+      for (const o of owners) unlinkSync(join(path, o.file));
       rmdirSync(path);
       return true;
     } catch (e: any) {
@@ -134,13 +149,50 @@ export class Bindings {
       throw e;
     }
   }
-  holds(key: string): boolean { return this.#locks.includes(join(this.dir, `${hash(key)}.lock`)); }
-  unlock(key: string): void {
-    const path = join(this.dir, `${hash(key)}.lock`);
-    const index = this.#locks.indexOf(path);
-    if (index < 0) return; // Never remove another Bindings instance's lock.
-    rmSync(path, { recursive: true, force: true });
-    this.#locks.splice(index, 1);
+  /** Passes a held lock to the running launcher that holds the lock `offer`, and answers its pid; undefined when
+   *  nobody waits there any more, and then nothing has changed (docs/06-launchers.md#one-live-session-per-name).
+   *  The other launcher's own owner file moves over in one rename, before ours goes: the lock is never empty, and
+   *  its new owner file has a name nobody has read, so a claimant that saw the old one cannot remove it. */
+  pass(key: string, offer: string): number | undefined {
+    const path = this.#path(key), own = this.#locks.get(path), waiting = this.#owners(this.#path(offer));
+    if (!own || waiting?.length !== 1 || !running(waiting[0]!.pid)) return undefined;
+    const { file, pid } = waiting[0]!;
+    try { renameSync(join(this.#path(offer), file), join(path, file)); }
+    catch (e: any) { if (e.code === "ENOENT") return undefined; throw e; } // withdrawn meanwhile
+    this.#locks.delete(path);
+    rmSync(join(path, own), { force: true });
+    return pid;
   }
-  close(): void { for (const path of this.#locks.splice(0)) rmSync(path, { recursive: true, force: true }); }
+  /** Ends an offer, and says whether the lock was passed to it. Whoever moves the offer's owner file first decides:
+   *  removed here, it can never be passed any more; gone already, it is in the lock, which is ours then. */
+  settle(key: string, offer: string): boolean {
+    const path = this.#path(key), waiting = this.#path(offer), own = this.#locks.get(waiting);
+    if (!own) return false;
+    let passed = false;
+    try { unlinkSync(join(waiting, own)); }
+    catch (e: any) { if (e.code !== "ENOENT") throw e; passed = existsSync(join(path, own)); }
+    this.#locks.delete(waiting);
+    removeEmpty(waiting);
+    if (!passed) return false;
+    this.#locks.set(path, own);
+    // The old launcher removes its own; one that died in between left it to us.
+    for (const file of readdirSync(path)) if (file !== own) rmSync(join(path, file), { force: true });
+    return true;
+  }
+  holds(key: string): boolean { return this.#locks.has(this.#path(key)); }
+  unlock(key: string): void { this.#release(this.#path(key)); }
+  close(): void { for (const path of [...this.#locks.keys()]) this.#release(path); }
+  // Never another launcher's lock, nor another Bindings instance's: only our own owner file goes, and then an empty folder.
+  #release(path: string): void {
+    const own = this.#locks.get(path);
+    if (!own) return;
+    this.#locks.delete(path);
+    rmSync(join(path, own), { force: true });
+    removeEmpty(path);
+  }
 }
+
+const running = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e: any) { return e.code !== "ESRCH"; } };
+const removeEmpty = (path: string): void => {
+  try { rmdirSync(path); } catch (e: any) { if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(e.code)) throw e; }
+};

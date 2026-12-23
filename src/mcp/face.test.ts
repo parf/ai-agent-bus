@@ -368,6 +368,36 @@ both("a --take-over face evicts the verified holder and then reads the name", as
   if (!LIGHT) expect(got.stderr.join("")).toContain(`asked face pid ${holder.pid} to let go`);
 });
 
+// J254: the session's own launcher wrote that the name went to another session. That is final, whatever this face was
+// started with, and in every new face of the session (an /mcp reconnect).
+for (const from of ["the start", "the signal"] as const) both(`a face whose name is lost from ${from} on never reads it, also with --take-over and after a daemon restart`, async () => {
+  const r = runs("#face@test"), env = { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1", AGENT_BUS_PUSH_RECHECK_MS: "100", AGENT_BUS_PUSH_BACKOFF_MS: "50" };
+  let consumes = 0, down = false;
+  let port = 0;
+  const write = (lost: boolean) => r.mine({ ...env, AGENT_BUS_ADDR: `http://127.0.0.1:${port}`, ...(lost ? { AGENT_BUS_LOST: "1" } : {}) });
+  const got = await face((_req, url) => {
+    if (url.pathname !== "/consume") return new Response("no", { status: 404 });
+    consumes++;
+    // The first read is still open when the signal comes: a taker that has not read yet ignores another face's, not its launcher's.
+    return down ? new Response("restarting", { status: 503 }) : Bun.sleep(consumes === 1 ? 800 : 50).then(() => new Response(null, { status: 204 }));
+  }, env, p => { port = p; return { AGENT_BUS_SESSION_FILE: write(from === "the start") }; }).catch(e => { if (LIGHT && from === "the start" && String(e).includes("taken over")) return undefined; throw e; });
+  if (!got) { expect(consumes).toBe(0); return; } // the light client's connector already says it to the handshake
+  if (from === "the signal") {
+    for (let i = 0; i < 200 && !consumes; i++) await Bun.sleep(20);
+    expect(consumes).toBeGreaterThan(0);
+    write(true);
+    process.kill(got.pid!, "SIGUSR2");
+    await settle(500);
+  }
+  const before = consumes;
+  down = true; await settle(400); down = false; await settle(800);
+  const said = await got.call("ab_ls", {});
+  expect(said.isError).toBe(true);
+  expect(said.text).toContain("#face@test was taken over by another session");
+  expect(consumes).toBe(before);
+  if (from === "the start") expect(consumes).toBe(0);
+}, 30_000);
+
 both("a face without --take-over leaves the holder alone and names it", async () => {
   const r = runs("#face@test");
   const holder = Bun.spawn(["sleep", "30"]);

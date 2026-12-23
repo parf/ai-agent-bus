@@ -112,7 +112,8 @@ type session struct {
 
 func (s *session) run(parent context.Context, in io.Reader) error {
 	initial, err := readSession(s.file, s.runtimeID)
-	if err != nil {
+	lost := errors.Is(err, errLost)
+	if err != nil && !lost {
 		return err
 	}
 	markPath, err := mark(s.file)
@@ -122,7 +123,7 @@ func (s *session) run(parent context.Context, in io.Reader) error {
 	defer os.Remove(forkMark(s.file))
 	defer os.Remove(markPath)
 	s.forked = forkFile(filepath.Base(s.file))
-	if initial.TakeOver && !s.forked {
+	if initial.TakeOver && !s.forked && !lost { // one that lost the name asks nobody for it
 		evictHolders(s.file, initial, syscall.Kill)
 	}
 	ctx, stop := context.WithCancel(parent)
@@ -145,7 +146,8 @@ func (s *session) run(parent context.Context, in io.Reader) error {
 		for {
 			select {
 			case <-s.evict:
-				if !s.ignoreTakeover.Load() {
+				// What this session's own launcher wrote is final, for a taker too.
+				if _, err := readSession(s.file, s.runtimeID); errors.Is(err, errLost) || !s.ignoreTakeover.Load() {
 					detach()
 					return
 				}

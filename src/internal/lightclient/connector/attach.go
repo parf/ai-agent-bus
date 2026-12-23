@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
@@ -99,6 +100,10 @@ func (s *session) down(q request) error {
 func (s *session) attach(ctx context.Context, state []link.Change) (r result) {
 	name := ""
 	defer func() { r.name = name }()
+	if a, err := readSession(s.file, s.runtimeID); errors.Is(err, errLost) {
+		name = a.Name
+		return result{code: link.CodeReplaced}
+	}
 	fault := result{code: link.CodeFault}
 	conn, err := s.dial()
 	if err != nil {
@@ -119,10 +124,13 @@ func (s *session) attach(ctx context.Context, state []link.Change) (r result) {
 	// Dial may have waited on the start lock. Use the file as it stands
 	// now, not the snapshot from before the wait.
 	a, err := readSession(s.file, s.runtimeID)
+	name = a.Name
+	if errors.Is(err, errLost) {
+		return result{code: link.CodeReplaced}
+	}
 	if err != nil {
 		return result{err: err}
 	}
-	name = a.Name
 	if a.Addr == "" {
 		if s.discover != nil {
 			a.Addr, err = s.discover()

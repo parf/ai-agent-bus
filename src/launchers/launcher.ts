@@ -39,6 +39,8 @@ import { claudeHook, CodexState, opencodeEvent } from "./state-events.ts";
 import { loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
 import { automaticBase, claimFork, claimIdentity, releaseIdle } from "./identity.ts";
 import { serveControl } from "./control.ts";
+import { markLauncher, nameLock, offerLock } from "./take-over.ts";
+import { evict, holders, startTime } from "../mcp/face-mark.ts";
 import { codexAuth } from "./runtime-auth.ts";
 import { accountDescription, accountValue, claudeAccountDir, claudeHomes, restartOption, RestartBackoff, ResetGate, RESET_GRACE_MS, withoutPrompt, type ClaudeHomes } from "./restart.ts";
 import { pluginSteps, readPluginState, removal, withPluginLock } from "./plugin-steps.ts";
@@ -59,6 +61,8 @@ const compiled = import.meta.dir.startsWith("/$bunfs");
 // The launcher's own flag, never the runtime's: take the bus name over from a
 // live session that holds it (docs/06-launchers.md#one-live-session-per-name).
 let takeOver = false;
+// The name it took from a running session, until its own runtime starts: a start that fails in between says so.
+let tookOver = "";
 // Also the launcher's own: start the named session under a new ID instead of
 // resuming the one bound to the name (docs/06-launchers.md#start-fresh).
 let startFresh = false;
@@ -77,6 +81,13 @@ let resetPrepare: ((reason?: string, account?: number) => Promise<string[]>) | u
 let claudeOrigin: ClaudeHomes | undefined;
 // The generation the launcher itself stopped for a reset; any other exit is the session's own.
 let resetSignalled = 0;
+// From the end of a reset's TUI until the next one's command is made.
+let resetting = false;
+// The name another session took over from this one with --take-over (docs/06-launchers.md#one-live-session-per-name).
+// Set once and never cleared: this launcher then neither reads, renames, forks, resets nor restarts under it.
+let lost: string | undefined;
+let sayLost = () => {};
+const nameLost = Promise.withResolvers<void>();
 // One line shape for everything we say, with the square carrying the state:
 // green is fine, orange is worth knowing, red is broken. Good news goes to
 // stdout; anything the user may need to act on goes to stderr, which is also
@@ -162,6 +173,7 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv | (() => Nod
     const started = backoff?.started();
     // Read for every run: a reset changes what the session file and environment say.
     const tui = start(command, typeof env === "function" ? env() : env);
+    tookOver = "";
     const generation = ++tuiGeneration;
     currentTui = tui;
     const code = await (serverExit ? Promise.race([tui.exited, serverExit]) : tui.exited);
@@ -174,22 +186,24 @@ async function foreground(command: string[], env: NodeJS.ProcessEnv | (() => Nod
     const reset = resetGate.take(generation);
     if (reset && code === 0 && resetSignalled !== generation) note(`${name()} quit before its reset; the reset is dropped`);
     else if (reset && resetPrepare && !stopping) {
-      waitingToRestart = true;
+      waitingToRestart = resetting = true;
       const prepared = resetPrepare(reset.reason, reset.account);
       command = await (serverExit ? Promise.race([prepared, serverExit]) : prepared);
-      waitingToRestart = false;
+      waitingToRestart = resetting = false;
       if (stopping) return code;
       continue;
     }
     if (restartDelay === undefined || code === 0) return code;
+    if (lost) { sayLost(); return code; }
     const retry = backoff!.failed(started!);
     waitingToRestart = true;
     const delay = retry.delay % 60_000 === 0 ? `${retry.delay / 60_000}m` : `${retry.delay / 1000}s`;
     note(`${name()} exited (${tui.proc.signalCode || code}); restarting in ${delay} (attempt ${retry.attempt}/10) — Ctrl-C to stop`);
-    const wait = sleep(retry.delay);
+    const wait = Promise.race([sleep(retry.delay), nameLost.promise]);
     await (serverExit ? Promise.race([wait, serverExit]) : wait);
-    if (resume) command = await (serverExit ? Promise.race([resume(), serverExit]) : resume());
+    if (!lost && resume) command = await (serverExit ? Promise.race([resume(), serverExit]) : resume());
     waitingToRestart = false;
+    if (lost) { sayLost(); return code; }
   }
 }
 
@@ -204,6 +218,9 @@ let control: ReturnType<typeof serveControl> | undefined;
 let held: Held | undefined;
 // How long cleanup lets a stopping push finish the delivery in hand, so it lands in `held` rather than vanishing.
 const PUSH_SETTLE_MS = 2000;
+// How long a name that was taken over waits for its own push, and then for its faces, to let the inbox go. Both fit in
+// the new launcher's wait (TAKE_OVER_MS).
+const LET_GO_MS = 1500;
 let stopping = false;
 let cleanupPromise: Promise<void> | undefined;
 function cleanup(): Promise<void> {
@@ -424,6 +441,7 @@ ${COPYRIGHT}`);
   mkdirSync(runs, { recursive: true, mode: 0o700 });
   chmodSync(runs, 0o700);
   runDir = mkdtempSync(join(runs, runtime + "-"));
+  markLauncher(runDir);
   const envFile = join(runDir, "bus-env.json");
   const face = compiled ? process.execPath : realpathSync(join(import.meta.dir, existsSync(join(import.meta.dir, "../mcp/server.js")) ? "../mcp/server.js" : "../mcp/server.ts"));
   // How a runtime starts the MCP face: the release binary in its mcp role, or bun on the source.
@@ -691,12 +709,14 @@ ${COPYRIGHT}`);
   const previous = bound?.name === ASK_AI_NO_NAME ? undefined : bound;
   let base = asPerson ? "" : explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
   const saved = explicit || (previous && sameBase(previous, base) ? previous.name : undefined);
+  // Before a name can move here: a start that fails on it costs a running session nothing.
+  if (runtime === "claude" && takeOver) ensureClaudePlugin(binary, cleanEnv);
   // A Codex or OpenCode Ask AI session holds the person's fixed name and still acts as the
   // person: the record is its presence, reachable only by the person (owner-only allow, J178).
   // A second live session under the name is refused by claimIdentity, by name.
   let { name, label, description: purpose } = asPerson
     ? await claimIdentity(owner, bindings, explicit!, ASK_AI_NO_NAME, undefined, explicit, runtime, undefined, description, tags, cwd, false, true)
-    : await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver, !!askAI);
+    : await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver, !!askAI, () => { tookOver = saved!; });
   description = purpose;
   if (!asPerson) bindings.save(session.id, name, base);
   terminal.setBus(name);
@@ -746,7 +766,7 @@ ${COPYRIGHT}`);
   // An Ask AI thread acts as the person: no other agent's message is pushed into it (J178).
   const binders = pushBinders({
     runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn,
-    codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI,
+    codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI, lost: () => !!lost,
   });
   const { bindThread, bindSession, bindAgy } = binders;
   held = binders.held;
@@ -812,8 +832,56 @@ ${COPYRIGHT}`);
   };
   const currentTitle = () => codex ? (codex.thread ? codex.threadName() : undefined)
     : opencode ? opencode.title() : agy ? agy.title() : claudeTitle(session.file!);
+  const takenOver = () => `${lost} was taken over by another session (--take-over); this one no longer receives under that name`;
+  // The forks named here, by bus name: each one's binding and session file.
+  const forks = new Map<string, { id: string; file: string }>();
+  // The old launcher's half of a take-over (take-over.ts has the other). Everything that can refuse comes before the
+  // lock is passed on, and nothing after it can take the name back.
+  const handOver = (wanted: string) => exclusive(async () => {
+    const own = !lost && wanted === name, fork = own ? undefined : forks.get(wanted);
+    if (askAI) throw new Error("an Ask AI session keeps its name; end it from Ask AI");
+    if (stopping) throw new Error("the session that holds it is ending; try again");
+    if (resetGate.busy || resetting) throw new Error("a reset of the session that holds it is under way; try again");
+    if (!startTime(process.pid)) throw new Error("a running session cannot be told to let go on this system; end it first");
+    if (!bindings!.holds(nameLock(wanted)) || !bindings!.holder(offerLock(wanted))) throw new Error("the session asked does not hold it any more, or nobody waits for it");
+    // First the binding: this conversation, resumed under another name, would otherwise release the new session's record.
+    const id = own ? session.id : fork?.id, file = own ? envFile : fork?.file;
+    const bound = id ? bindings!.saved({ id }) : undefined;
+    const before = file ? readFileSync(file, "utf8") : undefined, takeover = faceEnv.AGENT_BUS_TAKEOVER;
+    const write = (text: string) => { writeFileSync(`${file}.new`, text, { mode: 0o600 }); renameSync(`${file}.new`, file!); };
+    let to: number | undefined;
+    try {
+      if (id && bound?.name === wanted) bindings!.forget(id);
+      // Then what any face of it reads when it starts, a new one after an MCP reconnect too: the name is lost.
+      if (own) { faceEnv.AGENT_BUS_LOST = "1"; delete faceEnv.AGENT_BUS_TAKEOVER; saveEnv(); }
+      else if (before) write(JSON.stringify({ ...JSON.parse(before), AGENT_BUS_LOST: "1" }));
+      to = bindings!.pass(nameLock(wanted), offerLock(wanted));
+    } finally {
+      if (!to) {
+        if (own) { delete faceEnv.AGENT_BUS_LOST; if (takeover) faceEnv.AGENT_BUS_TAKEOVER = takeover; }
+        if (before) write(before);
+        if (id && bound?.name === wanted) bindings!.save(id, bound.name, bound.base);
+      }
+    }
+    if (!to) throw new Error("nobody waits for it any more");
+    forks.delete(wanted);
+    if (own) {
+      lost = wanted;
+      push?.stop();
+      terminal?.setDeaf(true);
+      warn(takenOver());
+      nameLost.resolve();
+      await Promise.race([push?.done.catch(() => {}), sleep(LET_GO_MS)]);
+    } else if (fork) note(`${wanted}, a fork of this session, was taken over by another session (--take-over)`);
+    evict(holders(envFile, wanted), envFile, wanted);
+    // The answer says that the inbox is free; the new session reads it either way, and asks again if it is not.
+    for (const end = Date.now() + LET_GO_MS; Date.now() < end; await sleep(50))
+      if (!(await owner.ls().catch(() => [])).find(r => r.name === wanted)?.readers) break;
+    return `${wanted} is passed on`;
+  });
   control = serveControl(title => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    if (lost) throw new Error(`${takenOver()}; it is not renamed`);
     if (resetGate.busy) throw new Error("a reset of this session is under way; rename after it");
     if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not renamed");
     if (explicit) throw new Error("AGENT_BUS_NAME pins this address; remove it and restart the launcher before renaming");
@@ -868,6 +936,7 @@ ${COPYRIGHT}`);
     return `registered as ${name} (${label}); ${released}`;
   }), forkId => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
+    if (lost) throw new Error(`${takenOver()}; nothing was forked`);
     if (resetGate.busy) throw new Error("a reset of this session is under way; nothing was forked");
     if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not forked");
     const claimed = await claimFork(owner, bindings!, session, base, forkId, `${label} fork`, runtime, description, tags, cwd);
@@ -878,6 +947,7 @@ ${COPYRIGHT}`);
     const { AGENT_BUS_TAKEOVER: _no, ...inherited } = faceEnv;
     writeFileSync(join(runDir!, `fork-${forkId}.json.new`), JSON.stringify({ ...inherited, AGENT_BUS_NAME: claimed.name, AGENT_BUS_TOKEN: forkToken, AGENT_BUS_DESCR: claimed.description }), { mode: 0o600 });
     renameSync(join(runDir!, `fork-${forkId}.json.new`), join(runDir!, `fork-${forkId}.json`));
+    forks.set(claimed.name, { id: `${session.id}+${forkId}`, file: join(runDir!, `fork-${forkId}.json`) });
     return claimed.name;
   }), text => terminal!.setLabel(text), event => {
     if (runtime !== "claude") return;
@@ -900,7 +970,7 @@ ${COPYRIGHT}`);
   })) : undefined, {
     arm: (caller, reason, account) => exclusive(async () => resetGate.arm(caller, reason, {
       current: { name, token: faceEnv.AGENT_BUS_TOKEN ?? "" }, stopping,
-      refusal: askAI ? "an Ask AI session is not reset; start Ask AI again"
+      refusal: lost ? `${takenOver()}; nothing was reset` : askAI ? "an Ask AI session is not reset; start Ask AI again"
         : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
         : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
         : waitingToRestart ? "the session is between runs; nothing is running to reset"
@@ -924,7 +994,7 @@ ${COPYRIGHT}`);
         void stop(tui);
       }, RESET_GRACE_MS);
     }),
-  });
+  }, handOver);
   // The next TUI's arguments, without the prompt once a reset has happened (Codex strips its own).
   const nextArgs = () => {
     const next = resumedArgs();
@@ -1103,6 +1173,7 @@ ${COPYRIGHT}`);
   // The same session, the same binding: what to type when this one cannot recover in place.
   // An Ask AI session comes back only through Ask AI: a plain resume would open an ordinary session with a bus name.
   const resumeHint = () => asPerson ? "start Ask AI again (Start again in the panel, or agent-bus cli)" : `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : agy ? `--conversation ${agy.session ?? session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
+  sayLost = () => warn(`not restarting: ${takenOver()}. To go on with this conversation${explicit ? " under another AGENT_BUS_NAME" : ""}, ${resumeHint()}`);
   // The MCP face runs under the runtime, which neither restarts it nor tells us
   // when it dies: the session keeps typing, its bus tools fail, and a pushed
   // message would be consumed with nothing to answer it. So a lost face stops
@@ -1113,7 +1184,7 @@ ${COPYRIGHT}`);
   let faceLost = 0, faceStuck = false, faceResume: (() => void) | undefined;
   const faceAbsent: Absence = { since: Date.now(), alarmed: false };
   const watchFaces = async () => {
-    if (stopping || waitingToRestart) return; // faces end with the session; that is no loss
+    if (stopping || waitingToRestart || lost) return; // faces end with the session; that is no loss
     const marks = faceMarks(runDir!);
     const event = faceEvent(!!faceLost, marks);
     // An Ask AI session runs the bridge channel and no bus face by design.
@@ -1296,6 +1367,6 @@ function claudeArgs(input: string[]): string[] {
 
 let code = 1;
 try { const tagged = tagOption(args); args = tagged.args; tags = tagged.tags; const purpose = descriptionOption(args); args = purpose.args; description = purpose.description; const parsed = restartOption(args); args = parsed.args; restartDelay = parsed.delay; takeOver = args.includes("--take-over"); args = args.filter(a => a !== "--take-over"); startFresh = args.includes("--fresh"); args = args.filter(a => a !== "--fresh"); code = await main(); }
-catch (e) { log(e instanceof Error ? e.message : String(e)); }
+catch (e) { log(`${e instanceof Error ? e.message : e}${tookOver ? `; ${tookOver} was already taken from the running session; start again to use it` : ""}`); }
 finally { await cleanup(); }
 process.exit(code);

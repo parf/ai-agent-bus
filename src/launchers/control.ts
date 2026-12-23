@@ -9,13 +9,15 @@ export type ResetControl = {
 
 export const SMALL_BODY = 4096;
 
-// Six capabilities: rename this launcher, name a fork of its session, set its terminal label, take a
-// runtime hook's event for the tab's state marker, bind a runtime's local server (ab-agy), and reset the
-// session into a new conversation under the same name, for Claude optionally on another account. Never
+// Seven capabilities: rename this launcher, name a fork of its session, set its terminal label, take a
+// runtime hook's event for the tab's state marker, bind a runtime's local server (ab-agy), reset the
+// session into a new conversation under the same name, for Claude optionally on another account, and pass a
+// name on to another launcher that takes it over. Never
 // accepts an arbitrary bus address or principal. The credential is kept in the existing private session file.
 export function serveControl(rename: (title?: string) => Promise<string>, fork?: (id: string) => Promise<string>,
   label?: (text?: string) => { current: string; recommended: string }, state?: (event: Record<string, unknown>) => void,
-  bind?: (info: AgyBinding) => Promise<string> | string, reset?: ResetControl) {
+  bind?: (info: AgyBinding) => Promise<string> | string, reset?: ResetControl,
+  takeOver?: (name: string) => Promise<string>) {
   const token = randomUUID();
   const server = Bun.serve({
     // A Stop hook carries the last answer; the other capabilities stay small by their own checks.
@@ -94,6 +96,15 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
           let account: number | undefined;
           try { account = resetAccount(input.account); } catch (e) { return new Response(`${e instanceof Error ? e.message : String(e)}; nothing was reset`, { status: 400 }); }
           return new Response(await reset.arm({ name: input.name, token: input.token }, resetReason(input.reason), account));
+        } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 409 }); }
+      }
+      // The seventh: another launcher of this user, started with --take-over, asks for a name this one holds
+      // (take-over.ts). It names the name alone; who gets it is read from the lock it waits on.
+      if (req.method === "POST" && path === "/take-over" && takeOver) {
+        try {
+          const input = await small() as { name?: unknown };
+          if (typeof input?.name !== "string" || !input.name) return new Response("name must be a non-empty string", { status: 400 });
+          return new Response(await takeOver(input.name));
         } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 409 }); }
       }
       if (req.method !== "POST" || path !== "/rename") return new Response("not found", { status: 404 });
