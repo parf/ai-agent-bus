@@ -82,7 +82,8 @@ test("only a user of the server has a bare id, so nobody can pass for a listed p
   expect(personId("guests", "\ud800")).toBe("guests/%EF%BF%BD");
   expect(personId("guests", "x".repeat(500)).length).toBeLessThan(140);
   // No name with "/" can stand in Configuration users.
-  for (const id of ["guests/ann", "", " ann", "ann ", "a\u202eb", "a\nb", "x".repeat(65)]) expect(isUserId(id)).toBe(false);
+  for (const id of ["guests/ann", "", " ann", "ann ", "a\u202eb", "a\nb", "a\u2028b", "a\u00a0b", "x".repeat(65), "x (Talk)] y", "x [parf", 'x"y']) expect(isUserId(id)).toBe(false);
+  expect(personId("users", "x (Talk)] y")).toBe("users/x%20(Talk)%5D%20y");
 });
 
 const row = (o: object) => ({ id: 7, token: "abcd1234", actorType: "users", actorId: "ann", actorDisplayName: "Ann Lee", timestamp: 1000, message: "hi", messageParameters: [], systemMessage: "", messageType: "comment", ...o });

@@ -22,8 +22,8 @@ const keys = ["server", "max_polls", "default", "aliases", "users", "tags", "rou
 /** Talk's own rule for a conversation's token. */
 export const isToken = (s: string): boolean => /^[a-z0-9]{4,30}$/.test(s);
 /** A user of the server, exactly as Nextcloud writes the id. "/" is in none, so every other kind of
- *  person can be named with one (message.ts). */
-export const isUserId = (s: string): boolean => s.length <= 64 && /^[^\s/\p{C}](?:[^/\p{C}]*[^\s/\p{C}])?$/u.test(s);
+ *  person can be named with one (message.ts); brackets and quotes would let an id look like more than one. */
+export const isUserId = (s: string): boolean => s.length <= 64 && /^[^\s/\p{C}[\]()"]+(?: +[^\s/\p{C}[\]()"]+)*$/u.test(s);
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** The server's address in one form, or why it cannot be used. The login goes to it in every request,

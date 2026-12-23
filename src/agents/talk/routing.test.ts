@@ -7,11 +7,11 @@ import { refusedNotice, TalkRouter } from "./routing.ts";
 setDefaultTimeout(30_000);
 // What reaches whom, over the real shared router. A session's post in "team1234" is message 50, by #a.
 type Sent = { to: string; topic?: string; tag?: string; body: string; re?: string };
-async function world(config: Config, matches: (m: TalkMessage) => boolean = () => false) {
+async function world(config: Config, matches: (m: TalkMessage) => boolean = () => false, kept?: string) {
   const sent: Sent[] = [], said: { chat: string; reply: string; text: string }[] = [], forwarded: string[] = [], lines: string[] = [];
   let state: unknown, ids = 1000;
   const router = new TalkRouter({
-    self: "#talk/office", config: async () => config, get: async () => undefined, set: async s => { state = structuredClone(s); }, log: l => lines.push(l),
+    self: "#talk/office", config: async () => config, get: async () => kept, set: async s => { state = structuredClone(s); }, log: l => lines.push(l),
     send: async (route, body) => { sent.push({ ...route, body }); return `bus-${sent.length}`; },
     tell: async (chat, reply, text) => { said.push({ chat, reply, text }); return String(++ids); },
     forward: async m => { if (!matches(m)) return false; forwarded.push(m.text); return true; },
@@ -128,6 +128,23 @@ test("a session's answer returns as a Reply, and a Reply to that answer goes to 
   expect(w.said).toEqual([{ chat: "team1234", reply: "101", text: "done\n\n#a" }]);
   await w.hear({ text: "thanks", reply_to: "1001" });
   expect(w.sent.at(-1)).toMatchObject({ to: "#a", re: "s1", body: "[ann (Talk)] thanks" });
+});
+
+test("a session's post brings its conversation into use for a week; a notice to a stranger does not", async () => {
+  const w = await world(listed);
+  expect(w.router.active()).toEqual(["team1234"]);
+  await w.hear({ person: "bob", text: "hi", room: { token: "bobs1234", type: 1 } });
+  await w.hear({ text: "to nobody", room: { token: "dm012345", type: 1 } });
+  expect([w.said.map(s => s.chat), w.router.active()]).toEqual([["bobs1234"], ["team1234"]]);
+  const { topic, tag } = Object.values(w.state().answers)[0] as any;
+  await w.router.answer({ message_id: "s1", from: "#main", topic, tag, body: "done" });
+  expect(w.router.active()).toEqual(["team1234", "dm012345"]);
+  // The next start knows it from what was stored.
+  const next = await world(listed, () => false, JSON.stringify(w.state()));
+  expect(next.router.active()).toEqual(["team1234", "dm012345"]);
+  const now = Date.now;
+  try { Date.now = () => now() + 8 * 24 * 3600 * 1000; expect(next.router.active()).toEqual([]); } finally { Date.now = now; }
+  expect((await world(listed, () => false, "not JSON")).router.active()).toEqual(["team1234"]);
 });
 
 test("a Reply to a post whose link has expired is answered, never routed as something new", async () => {

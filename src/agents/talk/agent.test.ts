@@ -126,10 +126,14 @@ test("the methods read the server and name what they cannot do", async () => {
   expect(lines).toEqual([expect.stringMatching(/^\d+ bob \(Bob\): two$/), "  lines @Ann Lee", expect.stringMatching(/^\d+ guests\/guest-1 \(x 9 ann\): hi$/)]);
   const data = JSON.parse(await call('{"method":"read","limit":2}'));
   expect(data).toMatchObject({ ok: true, channel: "#team", token: "team1234", count: 2, messages: [{ user: "bob", user_name: "Bob", text: "two\nlines @Ann Lee" }, { user: "guests/guest-1", text: "hi" }] });
-  expect(await call("channels")).toBe("#team1234 #team Dev & Ops (group)\n#dmbob123 Bob (one-to-one)");
+  // A name is quoted: a stranger's conversation called "#team" does not look like the alias.
+  fake.room("fake1234", ["bob", "agentbus"], 2, '#team "x" (group)'); fake.room("away1234", ["bob", "agentbus"], 2, "Away").remoteServer = "https://evil.example";
+  expect(await call("channels")).toBe('#team1234 #team "Dev & Ops" (group)\n#dmbob123 "Bob" (one-to-one)\n#fake1234 "#team \\"x\\" (group)" (group)');
+  expect(await call(`sub add #away1234 ${alphaName}`)).toBe("error: the account is not in #away1234; add it to the conversation first");
+  fake.rooms.delete("fake1234"); fake.rooms.delete("away1234");
   expect(JSON.parse(await call('{"method":"channels","filter":"OPS"}'))).toEqual({ ok: true, count: 1, channels: [{ token: "team1234", name: "Dev & Ops", type: "group", aliases: ["#team"] }] });
-  expect(await call("users")).toBe("ann Ann Lee (owner)\nagentbus AgentBus (user)\nbob Bob (user)");
-  expect(await call("users #dmbob123 bo")).toBe("bob Bob (owner)");
+  expect(await call("users")).toBe('ann "Ann Lee" (owner)\nagentbus "AgentBus" (user)\nbob "Bob" (user)');
+  expect(await call("users #dmbob123 bo")).toBe('bob "Bob" (owner)');
   expect(await call("read #zzzz9999")).toBe("error: the account is not in #zzzz9999 (404)");
   expect(await call("post #standup is at ten")).toBe("error: the account is not in #standup (404)");
   expect(await call("post @nobody hi")).toBe("error: unknown alias @nobody");

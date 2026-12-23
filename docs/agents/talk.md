@@ -198,10 +198,11 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 - An entry in `chats` gives a conversation a session of its own (`route`), opens it to everybody there (`"anyone": true`), keeps `#words` ordinary text (`"tags": false`), or ignores what is written in it (`{"handler": "drop"}`; `post` still works).
 - The rules are those of [Telegram's chats](telegram.md#per-chat-routing).
+- ⚠️ Two agents that hear each other can answer each other without end. Do not list another agent's account in `users`, and do not set `"anyone": true` where two agents are.
 
 ### How messages arrive
 
-- Conversations in use are watched live, and a message is there in a second or two. In use are those with a subscription or a `route` of their own, and those the agent wrote to in the last seven days.
+- Conversations in use are watched live, and a message is there in a second or two. In use are those with a subscription or a `route` of their own, and those a session wrote to in the last seven days.
 - All others are looked at every 10 seconds.
 
 <details>
@@ -211,6 +212,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 - The first start begins from now. In a conversation the account is added to later, it begins at that moment.
 - After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
 - The account's own messages are never handled, wherever they were written.
+- A conversation that lives on another Nextcloud server is not read, because only that server says who wrote there. Do not accept such an invitation for the account.
 - Edits, deletions, reactions, calls and people who join or leave are not handled. Files arrive as their name.
 
 </details>

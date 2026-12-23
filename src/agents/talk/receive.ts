@@ -9,7 +9,7 @@
 // are one KV value, saved after each batch. It lives under "offset": the subscriptions refuse to work
 // beside a key they do not know (../shared/subscription-port.ts).
 import { setTimeout as sleep } from "node:timers/promises";
-import { idOrder, routeLifetimeMs, SendUncertain } from "../shared/router.ts";
+import { idOrder, SendUncertain } from "../shared/router.ts";
 import { oneLine, readMessage, type TalkMessage } from "./message.ts";
 import { chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNot, type Answer, type Request } from "./talkapi.ts";
 
@@ -18,8 +18,8 @@ export type Room = { token: string; type: number; title: string; last?: string; 
 /** Who the account is, and where; the positions belong to this pair. */
 export type Me = { server: string; user: string };
 // last: the newest message handled. Without it, `since` is the server time from which messages count,
-// for a conversation not read yet. used: when the agent last posted there (ms).
-type Spot = { last?: string; since?: number; used?: number };
+// for a conversation not read yet.
+type Spot = { last?: string; since?: number };
 type Stored = Me & { stamp: string; rooms: Record<string, Spot> };
 
 export type ReceiverDeps = {
@@ -27,7 +27,7 @@ export type ReceiverDeps = {
   me: () => Promise<Me>;
   call: (r: Request) => Promise<Answer>;
   handle: (m: TalkMessage, room: Room) => Promise<void>;
-  /** The conversations that a subscription or a route needs. */
+  /** The conversations in use: a subscription, a route of their own or a session's post waits there. */
   needed: () => Promise<Iterable<string>>;
   maxPolls: () => number;
   load: () => Promise<string | undefined>;
@@ -46,8 +46,9 @@ const readersAtOnce = 5;
 // The list tells changes by the second, and a message can enter it a moment after its own time. So each
 // look goes back this far, and `mark` keeps what is listed twice from being read twice.
 const overlapS = 30;
-/** Kinds of conversation without other people's messages: the changelog and the account's note to self. */
-export const silent = new Set([4, 6]);
+/** Whether the agent reads a conversation at all. The changelog (4) and the account's note to self (6) have
+ *  no other people in them; in one that lives on another server, who wrote is only what that server says. */
+export const readable = (row: { type: number; remoteServer?: unknown }): boolean => row.type !== 4 && row.type !== 6 && !row.remoteServer;
 
 /** The server or the login fails as a whole, not one conversation. */
 class Down extends Error {
@@ -67,7 +68,6 @@ export class Receiver {
   private quiet = new Map<string, number>(); // a conversation that failed on its own rests until then
   private failed = new Map<string, string>(); // … and why, said once
   private misses = new Map<string, number>(); // reads in a row that got no answer
-  private early = new Map<string, number>(); // posts to a conversation the list has not shown yet
   private needed = new Set<string>();
   private neededAt = 0;
   private fullAt = 0;
@@ -105,13 +105,9 @@ export class Receiver {
     }
   }
 
-  /** The agent posted there, so answers are expected: the conversation is active for a week. */
-  posted(token: string): void {
-    const spot = this.spots.get(token);
-    if (spot) { spot.used = Date.now(); this.save(); } else this.early.set(token, Date.now());
-    if (!this.polling.has(token)) this.wakeUp();
-  }
-  /** A subscription was added or deleted: look at once which conversations are needed now. */
+  /** Whether the conversation was in use when that was last looked up. */
+  expects(token: string): boolean { return this.needed.has(token); }
+  /** Look at once which conversations are in use now. */
   refresh(): void { this.neededAt = 0; this.wakeUp(); }
   private wakeUp(): void { this.nudge.abort(); }
 
@@ -176,14 +172,12 @@ export class Receiver {
     if (whole) { this.rooms.clear(); this.fullAt = Date.now(); }
     for (const row of a.data) {
       const room = readRoom(row, Number(a.stamp));
-      if (!room || silent.has(room.type)) continue;
+      if (!room) continue;
       this.rooms.set(room.token, room);
       if (this.spots.has(room.token)) continue;
       // The first start begins from now. A conversation that appears later is new to the account, so
       // what was written in it since the list before this one is answered, and its history is not.
-      const used = this.early.get(room.token);
-      this.early.delete(room.token);
-      this.spots.set(room.token, { ...(!first ? { since: before } : room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) }), ...(used ? { used } : {}) });
+      this.spots.set(room.token, !first ? { since: before } : room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) });
       this.dirty = true;
     }
     if (whole) for (const token of this.spots.keys()) if (!this.rooms.has(token)) { this.spots.delete(token); this.dirty = true; }
@@ -200,8 +194,7 @@ export class Receiver {
       this.neededAt = Date.now();
     }
     const now = Date.now(), cap = this.deps.maxPolls();
-    const active = [...this.rooms.values()].filter(r => this.needed.has(r.token) || now - (this.spots.get(r.token)?.used ?? -Infinity) < routeLifetimeMs)
-      .sort((a, b) => Math.max(b.activity, (this.spots.get(b.token)?.used ?? 0) / 1000) - Math.max(a.activity, (this.spots.get(a.token)?.used ?? 0) / 1000));
+    const active = [...this.rooms.values()].filter(r => this.needed.has(r.token)).sort((a, b) => b.activity - a.activity);
     this.wanted = new Set(active.slice(0, cap).map(r => r.token));
     const over = active.slice(cap);
     if (over.length > 0 && now - this.overCapAt >= 60 * 60 * 1000) {
@@ -344,7 +337,7 @@ export class Receiver {
 }
 
 function readRoom(row: any, stamp: number): Room | undefined {
-  if (!row || typeof row.token !== "string" || !/^[a-z0-9]{4,30}$/.test(row.token) || !Number.isInteger(row.type)) return undefined;
+  if (!row || typeof row.token !== "string" || !/^[a-z0-9]{4,30}$/.test(row.token) || !Number.isInteger(row.type) || !readable(row)) return undefined;
   const last = row.lastMessage && !Array.isArray(row.lastMessage) && Number.isSafeInteger(row.lastMessage.id) ? String(row.lastMessage.id) : undefined;
   // A sensitive conversation hides its last message, and an expired one is gone. Then the time tells that
   // there is news; one too fresh to be final differs at the next look, so the conversation is read again.

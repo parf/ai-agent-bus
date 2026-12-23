@@ -16,7 +16,7 @@ import { defaultPolls, noConfiguration, parseConfig, resolvePlace, secretFault, 
 import { describe } from "./help.ts";
 import { indented, oneLine, personId, plainName, readMessage, type TalkMessage } from "./message.ts";
 import { parseCall, type Call } from "./parse.ts";
-import { Receiver, silent, type Me, type Room } from "./receive.ts";
+import { readable, Receiver, type Me, type Room } from "./receive.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { TalkRouter } from "./routing.ts";
 import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
@@ -99,7 +99,7 @@ async function say(who: Login, token: string, where: string, text: string, reply
   let a;
   try { a = await talk.call(who, { method: "POST", path: chatPath(token), params: { message: text, ...(reply_to ? { replyTo: reply_to } : {}) } }, deadline); }
   catch (e) { if (e instanceof NoAnswer) return { error: `${e.message}; ${e.reached ? "the message may have been posted, check with read" : "nothing was posted"}` }; throw e; }
-  if (a.status === 201 && Number.isSafeInteger(a.data?.id)) { receiver.posted(token); return { id: String(a.data.id) }; }
+  if (a.status === 201 && Number.isSafeInteger(a.data?.id)) return { id: String(a.data.id) };
   if (a.status === 400 && a.data?.error === "reply-to") return { error: `message ${reply_to} in ${where} is gone or takes no reply`, noReply: true };
   return { error: whyNot(a, where) };
 }
@@ -108,7 +108,10 @@ async function say(who: Login, token: string, where: string, text: string, reply
 // post is on record. A Reply therefore waits for the posts under way when it is read.
 const posting = new Set<Promise<void>>();
 function recorded<T>(work: Promise<T>): Promise<T> {
-  const done: Promise<void> = work.then(() => {}, () => {}).finally(() => posting.delete(done));
+  const done: Promise<void> = work.then(() => {
+    // Answers are expected there now, so the conversation is polled at once.
+    if (router.active().some(token => !receiver.expects(token))) receiver.refresh();
+  }, () => {}).finally(() => posting.delete(done));
   posting.add(done);
   return work;
 }
@@ -149,7 +152,7 @@ type Row = { token: string; type: number; displayName: string };
 /** Every conversation with other people the account is in, or why the list is not to be had. */
 async function rooms(who: Login, deadline: number): Promise<Row[] | string> {
   const a = await talk.call(who, { method: "GET", path: roomPath, params: { noStatusUpdate: 1, includeLastMessage: 0 } }, deadline);
-  return a.status === 200 && Array.isArray(a.data) ? (a.data as Row[]).filter(r => typeof r?.token === "string" && !silent.has(r.type)) : whyNoList(a);
+  return a.status === 200 && Array.isArray(a.data) ? (a.data as Row[]).filter(r => typeof r?.token === "string" && readable(r)) : whyNoList(a);
 }
 
 const kinds: Record<number, string> = { 1: "one-to-one", 2: "group", 3: "public", 5: "former one-to-one" };
@@ -161,7 +164,8 @@ async function channels(call: Extract<Call, { method: "channels" }>, deadline: n
   const list = rows
     .map(r => ({ token: r.token, name: oneLine(r.displayName), type: kinds[r.type] ?? "other", aliases: Object.keys(cfg.aliases).filter(k => cfg.aliases[k] === r.token) }))
     .filter(r => !f || [r.name, `#${r.token}`, ...r.aliases].some(s => s.toLowerCase().includes(f)));
-  return ok(list.map(r => `#${r.token}${r.aliases.map(k => ` ${k}`).join("")} ${r.name} (${r.type})`).join("\n") || (f ? "no such conversation" : "the account is in no conversation"), { count: list.length, channels: list });
+  // Strangers choose names, so a name is quoted: one like "#team" is not taken for an alias.
+  return ok(list.map(r => `#${r.token}${r.aliases.map(k => ` ${k}`).join("")} ${JSON.stringify(r.name)} (${r.type})`).join("\n") || (f ? "no such conversation" : "the account is in no conversation"), { count: list.length, channels: list });
 }
 
 const roles: Record<number, string> = { 1: "owner", 2: "moderator", 3: "user", 4: "guest", 5: "user by link", 6: "guest moderator" };
@@ -174,7 +178,7 @@ async function users(call: Extract<Call, { method: "users" }>, deadline: number)
   const list = (a.data as { actorType: string; actorId: string; displayName: string; participantType: number }[])
     .map(p => ({ id: personId(p?.actorType, p?.actorId), name: oneLine(p?.displayName), role: roles[p?.participantType] ?? "unknown" }))
     .filter(p => !f || p.id.toLowerCase().includes(f) || p.name.toLowerCase().includes(f));
-  return ok(list.map(p => `${p.id} ${p.name} (${p.role})`).join("\n") || (f ? "no such participant" : `nobody in ${place.named}`), { channel: place.named, count: list.length, users: list });
+  return ok(list.map(p => `${p.id} ${JSON.stringify(p.name)} (${p.role})`).join("\n") || (f ? "no such participant" : `nobody in ${place.named}`), { channel: place.named, count: list.length, users: list });
 }
 
 async function whoami(deadline: number): Promise<Result> {
@@ -275,7 +279,7 @@ const receiver = new Receiver({
   me, log, signal: stop.signal,
   call: r => talk.call(session!.login, r, Date.now() + 90_000, stop.signal),
   handle: async (m, room) => { if (m.reply_to) await Promise.all(posting); await router.event(m, room); },
-  needed: async () => [...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],
+  needed: async () => [...router.active(), ...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],
   maxPolls: () => lastConfig?.max_polls ?? defaultPolls,
   load: () => stored("offset"), save: value => store("offset", value),
 });

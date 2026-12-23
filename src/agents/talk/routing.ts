@@ -15,6 +15,8 @@ export function refusedNotice(r: RefusedReply<string>): string {
   return `Refused a reply to your post, nothing was routed: conversation ${r.chat}, message ${r.message.message_id}, sender ${r.message.from_id ?? "unknown"}, name "${plainName(r.message.name)}" (chosen by the sender), reason: ${r.reason}.${left}`;
 }
 
+/** The router's stored posts, "<conversation>:<message>", as far as `active` needs them. */
+type Posts = Record<string, { until: number }>;
 type Deps = Omit<RouterDeps<string>, "fallback" | "platform" | "refusedNotice" | "refusedAnswer"> & {
   /** Give the message to the matching subscriptions; true when there was one. */
   forward: (m: TalkMessage, room: Room) => Promise<boolean>;
@@ -23,13 +25,28 @@ type Deps = Omit<RouterDeps<string>, "fallback" | "platform" | "refusedNotice" |
 export class TalkRouter extends Router<string> {
   // The router's fallback gets back the very object `event` gave it.
   private readonly origin: WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>;
+  private readonly stored: { posts: Posts };
   constructor(private readonly talk: Deps) {
-    const origin = new WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>();
+    const origin = new WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>(), stored: { posts: Posts } = { posts: {} };
     super({
       ...talk, platform: { label: "Talk", name: "Talk", topic: "talk-router" }, refusedNotice,
       fallback: async message => { const o = origin.get(message); return o ? talk.forward(o.m, o.room) : false; },
+      get: async () => {
+        const raw = await talk.get();
+        try { stored.posts = JSON.parse(raw ?? "{}")?.messages ?? {}; } catch { /* the router says so */ }
+        return raw;
+      },
+      set: async state => { stored.posts = state.messages; await talk.set(state); },
     });
     this.origin = origin;
+    this.stored = stored;
+  }
+
+  /** The conversations where a session's post can still be replied to. The agent's own notices ("we do not
+   *  know you") are no such posts, so a stranger cannot bring a conversation into use. */
+  active(): string[] {
+    const now = Date.now();
+    return [...new Set(Object.entries(this.stored.posts).filter(([, post]) => post?.until > now).map(([key]) => key.split(":")[0]!))];
   }
 
   /** One ordinary message of another person. A failure is thrown, and the receiver tries again. */
