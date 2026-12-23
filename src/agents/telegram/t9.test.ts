@@ -67,7 +67,12 @@ test("TG.9 reply routing uses the mapped sender and correlation, listed users on
   await incoming('#b tagged');expect((await drain(B,1)).map(m=>m.body)).toEqual(['[parf (TG)] tagged']);expect(await drain(A)).toEqual([]);
   await incoming(a+' full name');expect((await drain(A,1)).map(m=>m.body)).toEqual(['[parf (TG)] full name']);
   await incoming('private '+ 'z'.repeat(100),first.telegram,43);
-  expect(await drain(A)).toEqual([]);expect(await drain(B)).toEqual([]);
+  // The session whose post it answers hears of it once, without the refused text; nobody else does.
+  const notices=await drain(A,1);
+  expect(notices.length).toBe(1);expect(notices[0]!.from).toBe(self);expect(notices[0]!.topic).toBe('original-topic');expect(notices[0]!.tag).toBe('first-tag');
+  expect(notices[0]!.body).toStartWith('Refused a reply to your post, nothing was routed: chat 100, ');expect(notices[0]!.body).toContain('sender 43');
+  expect(notices[0]!.body).not.toContain('private');expect(notices[0]!.body).not.toContain('zz');
+  expect(await drain(B)).toEqual([]);
   expect(sent.at(-1).text).toBe('we do not know you');
   const refused=await owner.call(self,'{"method":"refused"}',{timeout:3000});expect(refused.kind).toBe('answer');
   if(refused.kind==='answer')expect(JSON.parse(refused.message.body).senders).toMatchObject([{id:'43',username:'employee',name:'Employee Person',chat:'100',count:1}]);
