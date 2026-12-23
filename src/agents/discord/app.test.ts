@@ -78,6 +78,12 @@ test('replies, tags, direct messages and default routes reach the right session;
  delete f.config.route;await f.app.event('MESSAGE_CREATE',event('5','<@9> where'));expect(f.requests.filter(r=>r.method==='POST').at(-1)?.body.content).toContain('did not understand');
  }finally{await f.close();}
 });
+test('a refused reply to a session post is told to the channel only, as before',async()=>{
+ const f=fixture();try{await f.app.initialize();const posted:any=await f.app.call('post hello',caller);const n=f.sent.length;
+ await f.app.event('MESSAGE_CREATE',event('1','<@9> hello',{author:{id:'8'},message_reference:{message_id:posted.id}}));
+ expect(f.sent).toHaveLength(n);expect(f.requests.filter(r=>r.method==='POST').at(-1)?.body.content).toBe('we do not know you');
+ }finally{await f.close();}
+});
 test('an expired caller deadline refuses before any provider action or subscription write',async()=>{
  const f=fixture();try{await f.app.initialize();const n=f.requests.length;await expect(f.app.call('post no',caller,Date.now()-1)).rejects.toThrow('deadline');expect(f.requests).toHaveLength(n);expect(f.sent).toEqual([]);}finally{await f.close();}
 });

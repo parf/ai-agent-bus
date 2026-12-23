@@ -78,7 +78,7 @@
       ]
     },
     "channel": {
-      "help": "See one chat's details.",
+      "help": "See one chat's details; for a group also the bot's status there and what reaches it.",
       "args": [
         {
           "name": "channel"
@@ -159,7 +159,7 @@
       "destructive": true
     },
     "whoami": {
-      "help": "See which bot you are talking to and its last polling error, if any.",
+      "help": "See which bot you are talking to, whether its privacy mode is on, and its last polling error, if any.",
       "args": [],
       "example": "agent-bus call '#telegram/parf' whoami"
     },

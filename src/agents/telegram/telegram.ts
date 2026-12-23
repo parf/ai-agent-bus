@@ -24,6 +24,7 @@ import { handlePress } from "./press.ts";
 import { Router } from "./router.ts";
 import { Forwarder } from "./forward.ts";
 import { learnBotId } from "./identity.ts";
+import { botInGroup, privacyMode, refusedAnswer, refusedNotice } from "./group.ts";
 import { ChatPort, ChatSubscriptions, staff as mayChangeSubscriptions, subscriptionList } from "../shared/subscription-port.ts";
 import { SubscriptionError } from "../shared/subscriptions.ts";
 
@@ -120,8 +121,9 @@ async function whoami(json: boolean, deadline: number): Promise<Result> {
   if (r.ok !== true) return fail(r.description ?? r.error ?? "getMe failed");
   const me = r.result ?? {};
   const poll = receiver.pollError();
-  return ok(`@${me.username} (id ${me.id})${poll ? ` — poll: ${poll}` : ""}`, {
-    username: me.username, id: me.id, ...(poll ? { poll_error: poll } : {}),
+  const privacy = privacyMode(me);
+  return ok(`@${me.username} (id ${me.id})${privacy ? ` — privacy mode ${privacy}` : ""}${poll ? ` — poll: ${poll}` : ""}`, {
+    username: me.username, id: me.id, ...(privacy ? { privacy_mode: privacy } : {}), ...(poll ? { poll_error: poll } : {}),
   });
 }
 
@@ -157,8 +159,9 @@ async function channel(json: boolean, call: Extract<Call, { method: "channel" }>
   const r = await thisCall("read", "getChat", { chat_id: dest.chat_id }, deadline);
   if (r.ok !== true) return fail(r.description ?? r.error ?? "getChat failed");
   const chat = r.result ?? {};
-  return ok(`${chat.title ?? chat.username ?? dest.named} (${chat.type ?? "chat"})`, {
-    id: chat.id, title: chat.title, type: chat.type, ...(chat.description ? { description: chat.description } : {}),
+  const group = chat.type === "group" || chat.type === "supergroup" ? await botInGroup(receiver.botId, dest.chat_id, (method, params) => thisCall("read", method, params, deadline)) : undefined;
+  return ok(`${chat.title ?? chat.username ?? dest.named} (${chat.type ?? "chat"})${group ? `\n${group.text}` : ""}`, {
+    id: chat.id, title: chat.title, type: chat.type, ...(chat.description ? { description: chat.description } : {}), ...group?.fields,
   });
 }
 
@@ -454,6 +457,7 @@ const router = new Router({
   },
   fallback: (m, chat, title) => forwarder.message(m, chat, title),
   log: line => console.error(`telegram: ${line}`),
+  refusedAnswer, refusedNotice,
 });
 receiver.onMessage = (m, chat, title) => router.incoming(m, chat, title);
 receiver.onPress = q => handlePress(q, {

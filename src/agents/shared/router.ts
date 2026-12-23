@@ -13,7 +13,7 @@ export class SendUncertain extends Error {
   }
 }
 export type Config = { tags?: Record<string, string>; users?: Record<string, string>; route?: string; chats?: Record<string, { route?: string; tags?: boolean; anyone?: boolean; handler?: "drop" }> };
-export type Incoming<Id = number> = { message_id: Id; answer_to?: Id; channel_post?: boolean; from_id?: Id; username?: string; name?: string; text?: string; reply_to?: Id; date: number };
+export type Incoming<Id = number> = { message_id: Id; answer_to?: Id; channel_post?: boolean; from_id?: Id; username?: string; name?: string; text?: string; reply_to?: Id; date: number; anonymous_admin?: boolean };
 
 export type Route = { to: string; topic?: string; tag?: string; re: string };
 // A post's buttons live on its route and expire with it; the first accepted press is its choice.
@@ -26,12 +26,18 @@ export type Press<Id = number> = { id: string; message: Id; from_id?: Id; userna
  *  chosen button when this press is the post's choice. */
 export type PressOutcome = { notice?: string; chosen?: PostButton };
 type Refused = { id: string; username?: string; name?: string; chat: string; last_seen: string; count: number };
+/** A refused message that replied to a session's post, and how many more of that chat and session
+ *  were left out since the session last heard of one. */
+export type RefusedReply<Id = number> = { message: Incoming<Id>; chat: string; reason: string; left_out: number };
+// told: per chat and session, until when no further refusal notice goes out, how many were left out
+// and the last message counted, so that handling one again counts it once.
+type Told = { until: number; left: number; last: string };
 type AnswerRoute<Id> = { chat: string; message: Id; sender: string; topic: string; tag: string; until: number };
 // gone: chat message keys whose route expired or was evicted, with the time, so a reply to one is
 // answered rather than routed as a new message. before: per chat, the newest message whose gone mark
 // was trimmed to fit, with the time; a reply to that message or an older one is answered the same way.
 type Watermark = { id: string; at: number };
-type State<Id> = { notices?: Record<string, number>; answers?: Record<string, AnswerRoute<Id>>; refused?: Refused[]; tags: Record<string, string>; messages: Record<string, StoredRoute>; gone?: Record<string, number>; before?: Record<string, Watermark> };
+type State<Id> = { notices?: Record<string, number>; told?: Record<string, Told>; answers?: Record<string, AnswerRoute<Id>>; refused?: Refused[]; tags: Record<string, string>; messages: Record<string, StoredRoute>; gone?: Record<string, number>; before?: Record<string, Watermark> };
 export type RouterDeps<Id = number> = {
   get: () => Promise<string | undefined>;
   set: (value: State<Id>) => Promise<void>;
@@ -42,7 +48,13 @@ export type RouterDeps<Id = number> = {
   platform?: { label: string; name: string; topic: string };
   fallback: (message: Incoming<Id>, chat: string, title?: string) => Promise<boolean>;
   log: (line: string) => void;
+  /** The chat's answer to a refused message, instead of the usual one. */
+  refusedAnswer?: (message: Incoming<Id>) => string | undefined;
+  /** The notice to the session whose post a refused message replied to; without it no session hears. */
+  refusedNotice?: (refused: RefusedReply<Id>) => string;
 };
+const noticeEvery = 3_600_000;
+const notListed = "not a listed user";
 /** Posted-message routes and thread links last seven days (router.ts header). */
 export const routeLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const lifetime = routeLifetimeMs;
@@ -137,6 +149,8 @@ export class Router<Id = number> {
         this.deps.log(`reply routing: ignored a malformed stored choice of ${key}`);
       }
     }
+    if (state.told !== undefined && (typeof state.told !== "object" || state.told === null || Array.isArray(state.told))) delete state.told;
+    for (const [key, t] of Object.entries(state.told ?? {})) if (!Number.isFinite(t?.until) || !Number.isSafeInteger(t.left)) delete state.told![key];
     if (state.gone !== undefined && (typeof state.gone !== "object" || state.gone === null || Array.isArray(state.gone))) {
       delete state.gone;
       this.deps.log("reply routing: ignored malformed stored gone routes");
@@ -153,6 +167,8 @@ export class Router<Id = number> {
     const result = this.pending.then(async () => {
       const next = structuredClone(this.state);
       for (const [who, until] of Object.entries(next.notices ?? {})) if (until <= Date.now()) delete next.notices![who];
+      // A count still to be told is kept a while longer, for the notice that will tell it.
+      for (const [key, t] of Object.entries(next.told ?? {})) if (t.until + (t.left > 0 ? lifetime : 0) <= Date.now()) delete next.told![key];
       const value = await f(next);
       this.trim(next);
       if (JSON.stringify(next) !== JSON.stringify(this.state)) {
@@ -174,8 +190,9 @@ export class Router<Id = number> {
   private trim(next: State<Id>): void {
     const now = Date.now();
     const senders = new Set<string>();
-    const drop = (kind: "notices" | "messages" | "answers", key: string) => {
+    const drop = (kind: "notices" | "told" | "messages" | "answers", key: string) => {
       if (kind === "notices") delete next.notices![key];
+      else if (kind === "told") delete next.told![key];
       else if (kind === "messages") {
         senders.add(next.messages[key]!.to);
         delete next.messages[key];
@@ -190,8 +207,10 @@ export class Router<Id = number> {
     let size = bytes(next);
     if (size > stateBudget) {
       // Notices go first: losing one repeats a notice at most, so unknown senders cannot evict routes.
+      // The sessions' own come after the senders', so many senders cannot lift a session's limit.
       const queue = [
         ...Object.entries(next.notices ?? {}).map(([key, until]) => ({ kind: "notices" as const, key, until: until - lifetime, size: entryBytes(key, until) })),
+        ...Object.entries(next.told ?? {}).map(([key, t]) => ({ kind: "told" as const, key, until: t.until - lifetime / 2, size: entryBytes(key, t) })),
         ...Object.entries(next.messages).map(([key, r]) => ({ kind: "messages" as const, key, until: r.until, size: entryBytes(key, r) })),
         ...Object.entries(next.answers ?? {}).map(([key, r]) => ({ kind: "answers" as const, key, until: r.until, size: entryBytes(key, r) })),
       ].sort((a, b) => a.until - b.until);
@@ -275,16 +294,41 @@ export class Router<Id = number> {
 
   // notice: false records the refusal without touching the hourly chat notice (a press is told in its own answer).
   private async refuse(message: Incoming<Id>, chat: string, title?: string, notice = true): Promise<boolean> {
-    this.deps.log("reply routing: " + JSON.stringify({ user: String(message.from_id ?? "unknown"), username: message.username ? `@${message.username}` : "", name: message.name ?? "", chat, title: title ?? "", message: message.message_id, reason: "not a listed user", text: (message.text ?? "").slice(0, 40) }));
+    this.deps.log("reply routing: " + JSON.stringify({ user: String(message.from_id ?? "unknown"), username: message.username ? `@${message.username}` : "", name: message.name ?? "", chat, title: title ?? "", message: message.message_id, reason: notListed, text: (message.text ?? "").slice(0, 40) }));
     return this.change(async next => {
       const id = String(message.from_id ?? "unknown");
       const old = next.refused?.find(sender => sender.id === id);
       next.notices ??= {};
       const notify = notice && !Object.hasOwn(next.notices, id);
-      if (notify) next.notices[id] = Date.now() + 3_600_000;
+      if (notify) next.notices[id] = Date.now() + noticeEvery;
       next.refused = [...(next.refused ?? []).filter(sender => sender.id !== id), { id, username: message.username, name: message.name, chat, last_seen: new Date().toISOString(), count: (old?.count ?? 0) + 1 }].slice(-20);
       return notify;
     });
+  }
+
+  // The session whose post a refused message replied to hears of it, once an hour per chat and
+  // session, whoever wrote. The refusal stands, and a notice that cannot be sent changes nothing of it.
+  private async tellSession(message: Incoming<Id>, chat: string): Promise<void> {
+    const notice = this.deps.refusedNotice;
+    if (!notice || message.reply_to === undefined) return;
+    await this.change(async next => {
+      const post = own(next.messages, `${chat}:${message.reply_to}`);
+      if (!post || post.until <= Date.now()) return;
+      const key = `${chat} ${post.to}`, last = String(message.message_id), old = own(next.told, key);
+      if (old?.last === last) return;
+      const told = next.told ??= {};
+      if (old && old.until > Date.now()) { told[key] = { until: old.until, left: old.left + 1, last }; return; }
+      let left = 0;
+      try {
+        await this.deps.send({ to: post.to, topic: post.topic, tag: post.tag }, notice({ message, chat, reason: notListed, left_out: old?.left ?? 0 }),
+          { name: this.deps.self, topic: post.topic ?? "", tag: post.tag ?? "" });
+      } catch (error) {
+        // The hour counts all the same: a session that is gone is not asked again for every refusal.
+        this.deps.log(`reply routing: warning: could not tell ${post.to} of a refused reply in ${chat}`);
+        left = error instanceof UncertainOutcome ? 0 : (old?.left ?? 0) + 1;
+      }
+      told[key] = { until: Date.now() + noticeEvery, left, last };
+    }, true);
   }
 
   private async dispatch(route: Omit<Route, "re"> & { re?: string }, text: string, chat: string, message: Id): Promise<void> {
@@ -415,7 +459,9 @@ export class Router<Id = number> {
       (channelAdmin ? `channel ${chat}` :
       chatConfig?.anyone === true ? `${this.deps.platform?.name ?? "Telegram"} user ${message.from_id ?? "unknown"}` : undefined);
     if (!user) {
-      if (await this.refuse(message, chat, title)) await this.deps.tell(chat, message.answer_to ?? message.message_id, "we do not know you");
+      const answer = await this.refuse(message, chat, title);
+      await this.tellSession(message, chat);
+      if (answer) await this.deps.tell(chat, message.answer_to ?? message.message_id, this.deps.refusedAnswer?.(message) ?? "we do not know you");
       return;
     }
     let route: (Omit<Route, "re"> & { re?: string }) | undefined;

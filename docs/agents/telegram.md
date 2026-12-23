@@ -70,7 +70,7 @@ agent-bus help '#telegram/ann@node.example'
 
 1. Open the verified **@BotFather**, send `/newbot` and answer its questions. You receive the bot token.
 2. Open the bot's direct chat and press **Start**, so it may message you.
-3. For a group: add the bot. With BotFather `/setprivacy` on, it sees only some group messages; turn it off to read ordinary conversation. Bot admins see everything ([Telegram privacy](https://core.telegram.org/bots/features#privacy-mode)).
+3. For a group: add the bot, then check [what it sees there](#in-a-group).
 4. For a channel: make the bot a channel administrator allowed to post. A linked discussion group is a separate group with its own settings.
 
 </details>
@@ -147,6 +147,24 @@ agent-bus config '#telegram/ann@node.example' '{"default":"@ann","aliases":{"@an
 ```
 
 - Each session must exist and allow this agent.
+
+</details>
+
+### In a group
+
+- A bot starts in **privacy mode**: in a group it gets Replies to its posts and commands meant for it. A plain message, even one that mentions the bot, is not one of those: use **Reply**.
+- To let it see ordinary conversation, make it a group admin, or turn privacy mode off in @BotFather (`/setprivacy`) and **add the bot to the group again**; the change takes effect only then.
+- Check a group: `agent-bus call '#telegram/ann@node.example' 'channel #dev'` says what the bot is there and what reaches it; `whoami` says whether privacy mode is on.
+- People who are not in `users` are refused. `"anyone": true` with a `route` on the chat lets them reach that one session ([per-chat routing](#per-chat-routing)).
+- An **anonymous admin** posts as the group itself, so the bot cannot tell who it is and refuses. Turn off “Remain anonymous” for that admin, or allow the chat with `anyone`.
+
+<details>
+<summary>Technical details: other bots and refused replies</summary>
+
+- In privacy mode the bot also gets commands meant for it, such as `/start@your_bot` ([Telegram privacy mode](https://core.telegram.org/bots/features#privacy-mode)).
+- Messages from other bots need Bot-to-Bot Communication Mode, set in @BotFather ([Telegram's rules](https://core.telegram.org/bots/features#bot-to-bot-communication)).
+- A refused Reply to a session's post sends that session a notice: the chat, the message, the sender's id and name, and the reason, never the text. It comes at most once an hour per chat and session; the next one says how many were left out.
+- The sender chose that name, so it is untrusted: it is cut to 40 characters on one line, without formatting.
 
 </details>
 
@@ -263,13 +281,14 @@ Unsupported subscription keys, fields or counter formats stop subscription opera
 |---|---|
 | `409` or “another getUpdates request” | Stop the other program using this bot; only one receiver may |
 | “we do not know you” | Owner runs `refused`, adds the user id to `users` |
+| “You post as an anonymous admin…” | Turn off “Remain anonymous”, or allow the chat ([in a group](#in-a-group)) |
 | “not understood” | Reply to a session's post, use a known tag, or set a route |
 | “route expired or evicted; use #tag” | Start a new message with the session's tag |
 | “already chosen: <label>” after a tap | The post has its choice; ask the session to post again |
 | “unknown button” after a tap | Tap a button the post shows; the session should post again if this repeats |
 | “not delivered; press again” after a tap | Tap again; if it repeats, check that the session exists and allows this agent |
 | “delivery uncertain; not sent again” after a tap | Ask the session whether it has the choice; if not, it posts the question again |
-| Bot sees no group messages | Check membership and BotFather privacy |
+| Bot sees no group messages | Run `channel <chat>`: it says [what reaches the bot](#in-a-group) |
 | `read` is empty | Send a new message where the bot can see it; older history is not fetched |
 | Can read a channel but not post | Give it channel-admin posting permission |
 | Repeated handling failures | Administrator checks the runner journal |

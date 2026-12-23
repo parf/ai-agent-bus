@@ -21,6 +21,7 @@ let agentToken = "";
 let fakePort = 0;
 const name = `#telegram-t4-${process.pid}@t`;
 let agent: Subprocess | undefined;
+let privacy: { can_read_all_group_messages?: boolean } = {};
 let calls: { method: string; body: any }[] = [];
 let script: (method: string) => any = () => ({ ok: true, result: {} });
 
@@ -36,7 +37,7 @@ beforeAll(async () => {
     if (method === "getUpdates") return Response.json({ ok: true, result: [] }); // the receiver polls; not recorded
     // The agent asks getMe at start and, until the answer names the bot, again after 1 s, 2 s, 4 s: those
     // asks must never reach a test's script or its call list (a 1 s retry_after test counted one).
-    if (method === "getMe") return Response.json({ ok: true, result: { id: 42, is_bot: true, username: "t4_bot" } });
+    if (method === "getMe") return Response.json({ ok: true, result: { id: 42, is_bot: true, username: "t4_bot", ...privacy } });
     const body = await req.json().catch(() => ({}));
     calls.push({ method, body });
     const out = script(method);
@@ -77,12 +78,41 @@ async function call(body: string): Promise<string> {
 
 
 t("channel resolves the chat and answers Telegram's own fields, in both forms", async () => {
-  script = () => ({ ok: true, result: { id: -100123, title: "Dev", type: "supergroup", description: "the dev chat" } });
-  expect(await call("channel #dev")).toBe("Dev (supergroup)");
+  script = () => ({ ok: true, result: { id: -100123, title: "Dev", type: "channel", description: "the dev chat" } });
+  expect(await call("channel #dev")).toBe("Dev (channel)");
   expect(calls.at(-1)).toEqual({ method: "getChat", body: { chat_id: "-100123" } });
   const answer = JSON.parse(await call(`{"method":"channel","channel":"#dev"}`));
-  expect(answer).toEqual({ ok: true, id: -100123, title: "Dev", type: "supergroup", description: "the dev chat" });
+  expect(answer).toEqual({ ok: true, id: -100123, title: "Dev", type: "channel", description: "the dev chat" });
   expect(calls.at(-1)).toEqual({ method: "getChat", body: { chat_id: "-100123" } });
+});
+
+t("whoami and channel say what reaches the bot, by its privacy mode and its place in the group", async () => {
+  const bots = "; other bots' messages only with Bot-to-Bot Communication Mode on in @BotFather";
+  let member: any;
+  script = method => method === "getChatMember" ? member : { ok: true, result: { id: -100123, title: "Dev", type: "supergroup" } };
+  const is = (status: string, more = {}) => { member = { ok: true, result: { user: { id: 42 }, status, ...more } }; };
+  const cases: [boolean | undefined, string, object, string][] = [
+    [false, "member", {}, "only replies to its posts and commands to it"],
+    [false, "administrator", {}, "everything" + bots],
+    [true, "member", {}, "everything, if the bot joined after privacy mode was turned off" + bots],
+    [true, "administrator", {}, "everything" + bots],
+    [true, "restricted", { is_member: false }, "nothing, the bot is not in this group"],
+    [true, "left", {}, "nothing, the bot is not in this group"],
+    [undefined, "member", {}, "unknown, Telegram did not say whether privacy mode is on"],
+  ];
+  try {
+    for (const [all, status, more, what] of cases) {
+      privacy = all === undefined ? {} : { can_read_all_group_messages: all }; is(status, more);
+      expect(await call("channel #dev")).toBe(`Dev (supergroup)\nbot here: ${status}\nreaches the bot: ${what}`);
+    }
+    expect(calls.at(-1)).toEqual({ method: "getChatMember", body: { chat_id: "-100123", user_id: 42 } });
+    member = { ok: false, description: "Bad Request: no such member" };
+    expect(JSON.parse(await call(`{"method":"channel","channel":"#dev"}`))).toMatchObject({ ok: true, title: "Dev", bot_status: "unknown", reaches_bot: "unknown, Telegram did not say what the bot is here: Bad Request: no such member" });
+    expect(await call("whoami")).toBe("@t4_bot (id 42)");
+    privacy = { can_read_all_group_messages: false }; expect(await call("whoami")).toBe("@t4_bot (id 42) — privacy mode on");
+    privacy = { can_read_all_group_messages: true }; expect(await call("whoami")).toBe("@t4_bot (id 42) — privacy mode off");
+    expect(JSON.parse(await call(`{"method":"whoami"}`))).toMatchObject({ id: 42, privacy_mode: "off" });
+  } finally { privacy = {}; }
 });
 
 t("user looks the member up through the declared default chat", async () => {
@@ -154,8 +184,8 @@ t("a write is never retried on a 5xx", async () => {
 
 t("a read retries once on a 5xx and succeeds", async () => {
   let n = 0;
-  script = () => { n++; return n === 1 ? new Response("upstream exploded", { status: 500 }) : { ok: true, result: { id: -100123, title: "Dev", type: "supergroup" } }; };
-  expect(await call("channel #dev")).toBe("Dev (supergroup)");
+  script = () => { n++; return n === 1 ? new Response("upstream exploded", { status: 500 }) : { ok: true, result: { id: -100123, title: "Dev", type: "channel" } }; };
+  expect(await call("channel #dev")).toBe("Dev (channel)");
   expect(n).toBe(2);
 });
 

@@ -24,6 +24,7 @@ type Update = {
     text?: string;
     from?: { id: number; username?: string; first_name?: string; last_name?: string };
     chat?: { id: number; title?: string; type: string };
+    sender_chat?: { id: number };
     reply_to_message?: { message_id: number };
   };
   channel_post?: Update["message"];
@@ -49,7 +50,7 @@ export class Receiver {
    *  subscriptions (TG.6). The bot's own id, when known, keeps the bot's
    *  own posts out. */
   // Returning false discards the message before any seen history is recorded.
-  onMessage?: (m: SeenMessage, chatId: string, chatTitle?: string) => void | false | Promise<void | false>;
+  onMessage?: (m: SeenMessage & { anonymous_admin?: boolean }, chatId: string, chatTitle?: string) => void | false | Promise<void | false>;
   /** Set by the agent: a button press. It answers every press itself and never throws, so a
    *  press is handled once: a refetched batch would only answer it again. */
   onPress?: (q: CallbackQuery) => Promise<void>;
@@ -208,8 +209,11 @@ export class Receiver {
     };
     if (this.seen.has(chatId, message.message_id)) return;
     const key = `${chatId}:${message.message_id}`;
+    // A message sent on behalf of the group itself is an anonymous administrator's; a linked channel's
+    // names another chat (https://core.telegram.org/bots/api#message, sender_chat). Not kept in history.
+    const anonymous = u.message && m.sender_chat ? { anonymous_admin: m.sender_chat.id === m.chat.id } : {};
     if (!(this.botId !== undefined && m.from?.id !== undefined && String(m.from.id) === this.botId)) {
-      try { if (await this.onMessage?.(message, chatId, m.chat.title) === false) { this.attempts.delete(key); return; } }
+      try { if (await this.onMessage?.({ ...message, ...anonymous }, chatId, m.chat.title) === false) { this.attempts.delete(key); return; } }
       catch (error) {
         const attempt = (this.attempts.get(key) ?? 0) + 1;
         const status = (error as { status?: number })?.status;

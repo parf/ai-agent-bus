@@ -62,6 +62,13 @@ test("S.10 refusal audit, hourly notice, no-route advice and own-property maps",
   await f.event({ text: "<@UBOT> #constructor hidden" }); expect(f.sent).toEqual([]);
 });
 
+test("a refused reply to a session's post is told to the chat only, as before", async () => {
+  const f = fixture(); await f.router.posted("C1", "1.000001", { to: "#alpha@t", re: "post" });
+  await f.event({ user: "U9", thread_ts: "1.000001", text: "<@UBOT> hello" });
+  expect(f.sent).toEqual([]); expect(f.told.map(x => x.text)).toEqual(["we do not know you"]);
+  expect(JSON.parse(f.saved()!).told).toBeUndefined();
+});
+
 test("S.10 config validates all routing maps and names by own properties", async () => {
   for (const config of [{users:{constructor:"parf"}}, {tags:{a:"bad"}}, {channels:{constructor:{anyone:true}}}, {channels:{C1:{route:"--bad"}}}]) {
     expect(routingConfig(config, async x => x)).rejects.toThrow();
