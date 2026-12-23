@@ -85,3 +85,31 @@ func TestCallReportsReaderCutoffWithoutResending(t *testing.T) {
 		t.Fatalf("call sent %d requests, want one", n)
 	}
 }
+
+// A daemon that refuses the wait has already accepted the message: the call has
+// no answer, and nothing says the message was refused.
+func TestARefusedWaitIsNotARefusedMessage(t *testing.T) {
+	for path, group := range map[string]string{"/send": "Refused:", "/consume": "No answer:"} {
+		server := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == path:
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte("not for you"))
+			case r.URL.Path == "/ls":
+				_, _ = w.Write([]byte(`[{"name":"#svc@h","kind":"agent","tags":["fleet"]}]`))
+			case r.URL.Path == "/send":
+				_, _ = w.Write([]byte(`{"message_id":"kept","to":"#svc@h","readers":1}`))
+			default:
+				_, _ = w.Write([]byte(`{"you":"#caller@h","name":"#caller@h"}`))
+			}
+		}))
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestFlagCLIHelper$", "--", "call", "--tagged=fleet", "--wait=5s", "hi")
+		cmd.Env = append(os.Environ(), "AB_CLI_FLAG_HELPER=1", "AGENT_BUS_ADDR="+server.URL, "AGENT_BUS_TOKEN=fixture",
+			"AGENT_BUS_NAME=#caller@h", "XDG_CACHE_HOME="+t.TempDir())
+		out, err := cmd.Output()
+		server.Close()
+		if err == nil || !strings.Contains(string(out), group+"\n- #svc@h: not for you\n") {
+			t.Errorf("%s refused: %v, want it under %q: %s", path, err, group, out)
+		}
+	}
+}

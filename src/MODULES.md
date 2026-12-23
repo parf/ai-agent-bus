@@ -32,6 +32,15 @@
 | `internal/execpath` | Trusted executable lookup shared by macOS Ask AI and runner backup and restore |
 | `internal/script` | A script agent's command line, roles and inherited environment, shared by both runners |
 | `internal/api` | HTTP routes and the in-process #bus reader; credentials, errors and client dial (unix, HTTP, pinned HTTPS) |
+| `internal/busclient` | One identity's connection to a daemon: address, token, TLS pin, protocol check, messages, calls, records and stores. A client is all its state; it reads no environment and prints nothing. The CLI and the light client use it |
+| `internal/lightclient/app` | The light client's backend put together, the only package that knows all its parts. A connector starts it as `agent-bus client-backend`; its tests run the built programs |
+| `internal/lightclient/backend` | The one process per account behind every Claude session. It proves each session by that session's own bus and token, reads its inbox only while it is attached, holds one undelivered message for it, and leaves when nobody is left. It gets the bus client and the tools from `app` |
+| `internal/lightclient/connector` | What Claude starts for one session: MCP on stdio towards Claude, the backend behind it. It starts a backend when none runs, keeps the session's state and outlives the backend. It runs as `agent-bus connector` |
+| `internal/lightclient/delivery` | How the bus reaches one Claude session: the client its inbox is read with, how a message looks there, the answers a session gives about itself, and what its state keeps (pushed messages until the channel is proved, and the reply routes). `testdata/examples.ts` writes the shared examples from the running TypeScript face |
+| `internal/lightclient/link` | What a connector and the backend say to each other over the account's private socket: attach, frames in pieces, confirmed deliveries, the session's state; and how one backend is found or started |
+| `internal/lightclient/mcp` | One Claude session's Model Context Protocol: handshake, tools, resources, cancellation, argument and error texts. Its embedded `catalogue.json` is a copy of the TypeScript face's tools and instructions, written by `mcp/light-catalogue.ts` |
+| `internal/lightclient/tools/session` | What one session does as itself: list, send, call, read, reply and receipt through its own bus client; rename, reset and tab label through its own launcher |
+| `internal/lightclient/tools/stores` | One session's locks, key-value stores, schedules, bigfiles inside its allowed directory, and the resource cards it reads, all through the one bus client it is given |
 | `internal/duallisten` | TLS and plain HTTP on one TCP port, sniffed per connection |
 | `internal/upstream` | [Mounts](../docs/03-records-mount.md#mounts) behind the upstream port: one pinned TLS connection to each mount's remote bus, its listing probe, forwarded calls, key-value and lock operations, and the answers read back |
 | `internal/locks` | Shared locks: a record-namespaced in-memory lock table with ttl, wait and force-release |

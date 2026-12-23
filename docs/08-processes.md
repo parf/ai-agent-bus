@@ -44,6 +44,8 @@ The bus is the supervisor's only child.
 | Supervisor | `agent-busd <version> ; supervisor` | No counter; it serves no requests |
 | Bus child | `agent-busd <version> ; Calls: <count> ; bus` | HTTP requests received across every listener, including refusals and requests still in progress |
 | Dedicated runner | `agent-bus run <version> ; Calls: <count> ; <name>` | Inbox messages taken, including work that later fails or is skipped |
+| Light client's connector, one per session | `agent-bus connector <version>` | No counter |
+| Light client's background process, one per account | `agent-bus client-backend <version>` | No counter |
 | Web face | `agent-bus-web <version> ; Calls: <count>` | HTTP requests received, refusals, assets and `/healthz` included; written over bun's own argv, so a title longer than the unit's command line is cut |
 
 - Counts are cumulative for the process lifetime, start at zero, and reset on restart.

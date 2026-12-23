@@ -64,8 +64,17 @@ func (s splitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return s.rest.RoundTrip(r)
 }
 
-func dialTLS(addr string) (*http.Client, string) {
-	return &http.Client{Timeout: 2 * time.Minute, Transport: splitTransport{poll: tlsClient(os.Getenv(PinEnv), false), rest: tlsClient(os.Getenv(PinEnv), true)}}, strings.TrimSuffix(addr, "/")
+func dialTLS(addr string) (*http.Client, string) { return DialPinned(addr, os.Getenv(PinEnv)) }
+
+// DialPinned is Dial with the pin given by the caller: it reads none from the
+// environment, so one process can hold clients with different pins. An https://
+// address without a pin is checked by the system's roots; for any other address
+// a pin says nothing.
+func DialPinned(addr, pin string) (*http.Client, string) {
+	if !strings.HasPrefix(addr, "https://") {
+		return Dial(addr)
+	}
+	return &http.Client{Timeout: 2 * time.Minute, Transport: splitTransport{poll: tlsClient(pin, false), rest: tlsClient(pin, true)}}, strings.TrimSuffix(addr, "/")
 }
 
 // DialConn opens one connection to the daemon at a TCP address the way

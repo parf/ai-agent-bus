@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -28,12 +29,8 @@ var (
 	readGrace  = 15 * time.Second // a long poll with no answer this long past its wait is a dead link
 )
 
-// away is a request that never got an answer from the daemon: nothing
-// listening, the connection cut, the body cut short. A refusal is not one.
-type away struct{ err error }
-
-func (a away) Error() string { return a.err.Error() }
-func (a away) Unwrap() error { return a.err }
+// away is a request that never got an answer from the daemon. A refusal is not one.
+type away = busclient.Unreachable
 
 // isAway says whether a failure is the daemon being unreachable rather than
 // the daemon saying no. A proxy or forward answering for a daemon it cannot
@@ -43,7 +40,7 @@ func isAway(err error, code int) bool {
 	if errors.As(err, &a) {
 		return true
 	}
-	return code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+	return busclient.AwayStatus(code)
 }
 
 // twoReads is the daemon refusing a read because the inbox already has one.

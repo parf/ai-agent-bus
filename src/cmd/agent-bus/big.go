@@ -22,7 +22,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/busclient"
 )
 
 const (
@@ -155,89 +155,24 @@ func bigSource(p bigPutPlan, stdin io.Reader) (io.Reader, int64, error) {
 	return f, st.Size(), err
 }
 
-const bigMaxBytes = 32 << 20
+const bigMaxBytes = busclient.BigMost
 
-// A bigfile transfer is bounded by one budget, not the 2 minutes api.Dial gives
-// every call: the stall allowance plus the time the slowest promised rate
-// (64 KiB/s, as the daemon's upload budget has it) needs for the bytes. A get
-// does not know its size, so it gets the budget of the largest value.
-var (
-	bigIdle = 30 * time.Second
-	bigRate = int64(64 << 10)
-)
+var bigIdle = busclient.BigIdle
 
-func bigBudget(size int64) time.Duration {
-	if size < 1 || size > bigMaxBytes {
-		size = bigMaxBytes
-	}
-	return bigIdle + time.Duration(size)*time.Second/time.Duration(bigRate)
-}
-
-// cancelOnClose ends the transfer's context when the caller is done with the body.
-type cancelOnClose struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (c cancelOnClose) Close() error { err := c.ReadCloser.Close(); c.cancel(); return err }
+func bigBudget(size int64) time.Duration { return busclient.BigBudget(size, bigIdle) }
 
 // bigDo sends one streamed request; a refusal comes back as its text, as call's does.
 func bigDo(method, path string, q url.Values, body io.Reader, size int64, header map[string]string) (*http.Response, error) {
-	token := os.Getenv("AGENT_BUS_TOKEN")
-	if token == "" {
-		if err := requireLocalAccount(); err != nil {
-			return nil, err
-		}
-	}
-	err := ensureDaemonProtocol(context.Background())
+	c, err := daemon(false)
 	if err != nil {
 		return nil, err
 	}
-	client, base := transport()
-	u := base + path
-	if len(q) > 0 {
-		u += "?" + q.Encode()
+	resp, err := c.Stream(context.Background(), method, path, q, body, size, header, bigBudget(size))
+	var refused *busclient.Refusal
+	if errors.As(err, &refused) {
+		return nil, errors.New(refused.Body)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), bigBudget(size))
-	req, err := http.NewRequestWithContext(ctx, method, u, body)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	// The client's own Timeout covers a whole request and is 2 minutes; the budget above replaces it.
-	c := *client
-	c.Timeout = 0
-	client = &c
-	if body != nil {
-		req.ContentLength = size
-		// Expect: 100-continue lets an early refusal arrive before the body is
-		// sent, so a large put reports it rather than a reset connection.
-		req.Header.Set("Expect", "100-continue")
-		if t, ok := client.Transport.(*http.Transport); ok {
-			t = t.Clone()
-			t.ExpectContinueTimeout = 2 * time.Second
-			defer t.CloseIdleConnections()
-			client.Transport = t
-		}
-	}
-	if token != "" {
-		req.Header.Set(api.HeaderToken, token)
-	}
-	for k, v := range header {
-		req.Header.Set(k, v)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		cancel()
-		return nil, away{err}
-	}
-	resp.Body = cancelOnClose{resp.Body, cancel}
-	if resp.StatusCode >= 400 {
-		defer resp.Body.Close()
-		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, fmt.Errorf("%s", strings.TrimSpace(string(protocolRefusal(out, resp.StatusCode))))
-	}
-	return resp, nil
+	return resp, err
 }
 
 func bigVerb(args []string) error {
@@ -256,16 +191,6 @@ func bigVerb(args []string) error {
 		return bigRmVerb(rest)
 	}
 	return fmt.Errorf("bigfile wants put, get, ls or rm, not %q", verb)
-}
-
-type bigAnswer struct {
-	Record   string `json:"record"`
-	Name     string `json:"name"`
-	Size     int64  `json:"size"`
-	SHA256   string `json:"sha256"`
-	Held     string `json:"held"`
-	Expires  string `json:"expires"`
-	Replaced bool   `json:"replaced"`
 }
 
 func bigPutVerb(args []string) error {
@@ -299,19 +224,13 @@ func bigPutVerb(args []string) error {
 		src = bytes.NewReader(data)
 	}
 	local := hex.EncodeToString(h.Sum(nil))
-	q := url.Values{"record": {plan.Record}, "name": {plan.Name},
-		"ttl": {strconv.FormatInt(int64(plan.TTL/time.Second), 10)}, "memory": {strconv.FormatBool(plan.Memory)}}
-	resp, err := bigDo("PUT", "/bigfile", q, src, size, map[string]string{"Content-Type": "application/octet-stream", "X-Bigfile-Sha256": local})
+	resp, err := bigDo("PUT", "/bigfile", busclient.BigQuery(plan.Record, plan.Name, plan.TTL, plan.Memory), src, size, busclient.BigHeader(local))
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	var a bigAnswer
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&a); err != nil {
-		return fmt.Errorf("the put was sent but its answer was unreadable, so it may be stored: %v", err)
-	}
-	if a.SHA256 != local {
-		return fmt.Errorf("the daemon stored SHA-256 %s, this client sent %s", a.SHA256, local)
+	a, err := busclient.ReadPut(resp, local)
+	if err != nil {
+		return err
 	}
 	note := ""
 	if a.Replaced {
@@ -331,11 +250,6 @@ func bigGetVerb(args []string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	want := strings.ToLower(resp.Header.Get("X-Bigfile-Sha256"))
-	if want == "" {
-		return fmt.Errorf("the daemon sent the value without its SHA-256")
-	}
-	h := sha256.New()
 	// Nothing reaches stdout or the named file until the whole value is verified.
 	var dst io.Writer
 	var tmp *os.File
@@ -349,15 +263,8 @@ func bigGetVerb(args []string) error {
 	} else {
 		dst = &buf
 	}
-	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(resp.Body, bigMaxBytes+1))
-	if err != nil {
-		return away{err}
-	}
-	if resp.ContentLength >= 0 && n != resp.ContentLength {
-		return away{fmt.Errorf("the value ended after %d of %d bytes", n, resp.ContentLength)}
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("the value's SHA-256 is %s, the daemon said %s; nothing was written", got, want)
+	if _, err := busclient.ReadGet(resp, dst); err != nil {
+		return err
 	}
 	if tmp == nil {
 		_, err = os.Stdout.Write(buf.Bytes())

@@ -47,7 +47,7 @@ def entries(root):
 
 def risky_letters(root):
     """The ⚠️ subsystems of Plans/subsystems.md."""
-    return {m[1] for m in re.finditer(r'^\| ([A-Q]) \|[^|]+\| ⚠️', (root/'Plans/subsystems.md').read_text(), re.M)}
+    return {m[1] for m in re.finditer(r'^\| ([A-R]) \|[^|]+\| ⚠️', (root/'Plans/subsystems.md').read_text(), re.M)}
 
 
 def shard_tags(root, shard):

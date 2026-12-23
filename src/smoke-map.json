@@ -1,22 +1,23 @@
 {
   "reverse": {
-    "A": "EFGHIJKL",
-    "B": "AEFGHIJKL",
-    "C": "AEFGHIJKL",
-    "D": "ABCEFGHIJKL",
-    "E": "FGHIJKL",
+    "A": "EFGHIJKLR",
+    "B": "AEFGHIJKLR",
+    "C": "AEFGHIJKLR",
+    "D": "ABCEFGHIJKLR",
+    "E": "FGHIJKLR",
     "F": "HL",
-    "G": "ABCDEFGHIJKLM",
-    "H": "FIJKL",
+    "G": "ABCDEFGHIJKLMR",
+    "H": "FIJKLR",
     "I": "",
     "J": "",
     "K": "JL",
     "L": "",
-    "M": "ABCDEFGHIJKLM",
+    "M": "ABCDEFGHIJKLMR",
     "N": "",
     "O": "",
     "P": "",
-    "Q": ""
+    "Q": "",
+    "R": "HJ"
   },
   "checks": {
     "core_1": {
@@ -58,13 +59,13 @@
       "tags": "M"
     },
     "go_checks": {
-      "tags": "ABCDEFGHKM"
+      "tags": "ABCDEFGHKMR"
     },
     "go_unit": {
-      "tags": "ABCDEFGHKM"
+      "tags": "ABCDEFGHKMR"
     },
     "go_release": {
-      "tags": "ABCDEFGHKM"
+      "tags": "ABCDEFGHKMR"
     },
     "npm_pack": {
       "tags": "G",
@@ -141,6 +142,9 @@
     },
     "mcp_rename": {
       "tags": "AJ"
+    },
+    "light_client": {
+      "tags": "JR"
     },
     "web_ts": {
       "tags": "I"
@@ -805,6 +809,40 @@
           "mcp/tool-access.test.ts",
           "mcp/version.test.ts",
           "mcp/session-image.test.ts"
+        ]
+      }
+    ],
+    "light_client": [
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./internal/busclient",
+          "./internal/lightclient/link",
+          "./internal/lightclient/mcp",
+          "./internal/lightclient/connector",
+          "./internal/lightclient/tools/stores"
+        ]
+      },
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "-v",
+          "-run",
+          "^(TestTwoSessionsShareOneBackendAndNothingElse|TestABackendHearsNoOtherAccount)$",
+          "./internal/lightclient/app"
+        ]
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "mcp/face.test.ts",
+          "-t",
+          "the Go light client's copy of the tools and instructions"
         ]
       }
     ],

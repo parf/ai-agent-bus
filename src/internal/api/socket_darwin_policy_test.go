@@ -278,3 +278,25 @@ func TestAccountSocketFindsTheMacLayoutWithoutAToken(t *testing.T) {
 		t.Fatalf("account socket = %q, %v", got, err)
 	}
 }
+
+func TestSearchedSocketsNameAVariableAndNeverItsValue(t *testing.T) {
+	const system, temp = "/usr/local/var/run/agent-bus/bus.sock", "/var/folders/x/agent-bus/bus.sock"
+	for _, tc := range []struct {
+		goos string
+		env  map[string]string
+		none error // of the temp directory
+		want string
+	}{
+		{"linux", nil, nil, "/run/agent-bus/bus.sock"},
+		{"linux", map[string]string{"XDG_RUNTIME_DIR": "/value"}, nil, "$XDG_RUNTIME_DIR/agent-bus/bus.sock, /run/agent-bus/bus.sock"},
+		{"darwin", map[string]string{"HOME": "/value"}, nil, system + ", ~/.local/state/agent-bus/bus.sock, " + temp},
+		{"darwin", map[string]string{"XDG_RUNTIME_DIR": "/value", "XDG_STATE_HOME": "/value"}, nil,
+			"$XDG_RUNTIME_DIR/agent-bus/bus.sock, " + system + ", $XDG_STATE_HOME/agent-bus/bus.sock, " + temp},
+		{"darwin", nil, errors.New("no value of it"), system + ", the Darwin user temp directory"},
+	} {
+		dirs := socketDirs(tc.goos, func(key string) string { return tc.env[key] }, os.Getuid(), func() (string, error) { return "/var/folders/x", tc.none })
+		if got := searchedSockets(dirs); got != tc.want {
+			t.Errorf("%s with %v: %q, want %q", tc.goos, tc.env, got, tc.want)
+		}
+	}
+}

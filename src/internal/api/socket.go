@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -26,6 +27,7 @@ const (
 // list so discovery can explain why it never tried to connect there.
 type SocketDir struct {
 	Path          string
+	told          string // for a Path taken from the environment: the same by the variable's name
 	resolvedPath  string // native Darwin directory without the verified /var alias
 	systemAccount string
 	admissionErr  error
@@ -54,7 +56,7 @@ func socketDirs(goos string, getenv func(string) string, uid int, darwinTempDir 
 	}
 	var dirs []SocketDir
 	if xdg := getenv("XDG_RUNTIME_DIR"); xdg != "" {
-		dirs = append(dirs, SocketDir{Path: filepath.Join(xdg, "agent-bus")})
+		dirs = append(dirs, SocketDir{Path: filepath.Join(xdg, "agent-bus"), told: "$XDG_RUNTIME_DIR/agent-bus"})
 	}
 	system := SocketDir{Path: installed, systemAccount: systemAccount}
 	// A Mac user install binds in its own state directory. Its own CLI tries
@@ -91,18 +93,36 @@ func userStateSocketDir(goos string, getenv func(string) string) SocketDir {
 	if goos != "darwin" {
 		return SocketDir{}
 	}
-	base := getenv("XDG_STATE_HOME")
+	base, told := getenv("XDG_STATE_HOME"), "$XDG_STATE_HOME/agent-bus"
 	if base == "" {
 		home := getenv("HOME")
 		if home == "" || !filepath.IsAbs(home) {
 			return SocketDir{}
 		}
-		base = filepath.Join(home, ".local/state")
+		base, told = filepath.Join(home, ".local/state"), "~/.local/state/agent-bus"
 	}
 	if !filepath.IsAbs(base) {
 		return SocketDir{}
 	}
-	return SocketDir{Path: filepath.Join(base, "agent-bus")}
+	return SocketDir{Path: filepath.Join(base, "agent-bus"), told: told}
+}
+
+// SearchedSockets says where a client with a token looks for the local bus. It
+// tells no value of the environment, so anybody may see it.
+func SearchedSockets(getenv func(string) string) string {
+	return searchedSockets(SocketDirs(runtime.GOOS, getenv, os.Getuid()))
+}
+
+func searchedSockets(dirs []SocketDir) string {
+	var places []string
+	for _, dir := range dirs {
+		if dir.Path == "" {
+			places = append(places, "the Darwin user temp directory")
+			continue
+		}
+		places = append(places, cmp.Or(dir.told, dir.Path)+"/"+sharedSocket)
+	}
+	return strings.Join(places, ", ")
 }
 
 // runningFromUserInstall says whether this program is a user install's own:
@@ -337,12 +357,17 @@ func prepareSocketDir(dir, goos string, uid int, dirs []SocketDir) error {
 // on a trusted shared socket. Explicit addresses bypass discovery, including
 // account sockets that accept tokens for agents their principal owns.
 func DiscoverClientSocket(hasToken bool) (string, error) {
+	return DiscoverClientSocketIn(os.Getenv, hasToken)
+}
+
+// DiscoverClientSocketIn is the same for a caller whose environment is getenv.
+func DiscoverClientSocketIn(getenv func(string) string, hasToken bool) (string, error) {
 	account := ""
 	if current, err := user.Current(); err == nil {
 		account = current.Username
 	}
 	uid := os.Getuid()
-	return discoverSocket(SocketDirs(runtime.GOOS, os.Getenv, uid), account, hasToken, uid)
+	return discoverSocket(SocketDirs(runtime.GOOS, getenv, uid), account, hasToken, uid)
 }
 
 // AccountSocket is the account's own socket among dirs, found as a client

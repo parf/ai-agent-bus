@@ -127,10 +127,8 @@ func serveScript(args []string) error {
 	// resolves it: the address given, or else the socket found with the
 	// launcher's credential. A script handed the agent's token goes there.
 	if ag.passToken {
-		if ag.addr = explicitAddress(); ag.addr == "" {
-			if ag.addr, err = api.DiscoverClientSocket(os.Getenv("AGENT_BUS_TOKEN") != ""); err != nil {
-				return err
-			}
+		if ag.addr, err = addressIn(clientEnv); err != nil {
+			return err
 		}
 	}
 
@@ -486,7 +484,7 @@ func serve(ag agent) error {
 
 // next is the one consume: long-poll, tell "nothing arrived" apart from a
 // refusal, and decode. Every reader here goes through it — the agent loop,
-// the `consume` verb and the wait inside `call` — so "no message" cannot come
+// the `consume` verb — so "no message" cannot come
 // to mean three things. The raw body comes back too, because a reader that
 // prints is printing what the daemon said, not a re-encoding of it.
 func next(ctx context.Context, q url.Values) (protocol.Envelope, []byte, bool, error) {
@@ -500,18 +498,9 @@ func next(ctx context.Context, q url.Values) (protocol.Envelope, []byte, bool, e
 	case code >= 400:
 		err := fmt.Errorf("%s", strings.TrimSpace(string(body)))
 		if isAway(nil, code) {
-			err = away{err}
+			err = away{Err: err}
 		}
 		if code == http.StatusConflict {
-			if q.Get("call") != "" {
-				var terminal struct {
-					Kind  string `json:"kind"`
-					Error string `json:"error"`
-				}
-				if json.Unmarshal(body, &terminal) == nil && terminal.Kind == "no_readers" {
-					return e, nil, false, callNoReaders{terminal.Error}
-				}
-			}
 			err = twoReads{err}
 		}
 		return e, nil, false, err

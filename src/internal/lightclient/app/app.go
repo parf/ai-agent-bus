@@ -1,0 +1,46 @@
+// Package app is the light client's backend put together: the one process that
+// serves every Claude session of an account. It only joins the parts, and each
+// part of a session gets that same session's bus client, name and directory.
+package app
+
+import (
+	"context"
+	"os"
+
+	"github.com/parf/ai-agent-bus/internal/lightclient/backend"
+	"github.com/parf/ai-agent-bus/internal/lightclient/delivery"
+	"github.com/parf/ai-agent-bus/internal/lightclient/link"
+	"github.com/parf/ai-agent-bus/internal/lightclient/mcp"
+	"github.com/parf/ai-agent-bus/internal/lightclient/tools/session"
+	"github.com/parf/ai-agent-bus/internal/lightclient/tools/stores"
+)
+
+// Run is the backend process of this account, started by a connector in place,
+// or in the account's own place when that is empty. It returns once no session
+// has been there for a while, or after a planned stop. What it logs goes to
+// stderr, which its connector made a private file.
+func Run(place link.Place) error {
+	if place.Dir == "" {
+		var err error
+		if place, err = link.DefaultPlace(); err != nil {
+			return err
+		}
+	}
+	return backend.New(backend.Options{Place: place, Open: delivery.Open, Face: face, Log: os.Stderr}).Run(context.Background())
+}
+
+// face joins the parts of one session. Nothing in it is shared with another
+// session or kept for the next one.
+func face(s *backend.Session) backend.Face {
+	a, d := s.Attach(), delivery.New(s)
+	server, err := mcp.New(mcp.Options{
+		Name: d.Name(), TabLabel: a.TabLabel,
+		Tools:     append(session.Tools(s, d), stores.Tools(d.Bus(), a.BigfileDir)...),
+		Resources: stores.NewResources(d.Bus()),
+		Refuse:    d.Refusal, Log: s.Logf,
+	})
+	if err != nil {
+		panic(err) // a tool list that is wrong is wrong for every session, and no test passes
+	}
+	return d.Face(server)
+}

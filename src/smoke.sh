@@ -109,7 +109,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename web_ts runner_web samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename light_client web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
@@ -124,9 +124,9 @@ fi
 # the runner's Web Face contract uses its own Unix socket. None needs fixed
 # ports or the common daemon.
 # npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
-# npm_pack uses only local archive files.
+# npm_pack uses only local archive files. light_client has only sockets of its own.
 smoke_shard_uses_ports() {
-  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ]
+  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ] && [ "$1" != light_client ]
 }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
@@ -4035,6 +4035,22 @@ mcp_push() { mcp_face "claude push" mcp_push_body; }
 mcp_codex() { mcp_face "codex adapter" mcp_codex_body; }
 mcp_launcher() { mcp_face "installed launcher" mcp_launcher_body; }
 mcp_rename() { mcp_face "coordinated launcher rename" mcp_rename_body; }
+# The checks of the MCP face again, against the Go client. Its own Go tests run in
+# go_unit. Each session waits before its first read, so this takes far longer
+# than the same file in mcp_rpc.
+light_client_body() {
+    local out=$D/light-client.out rc
+    (cd mcp && timeout -k 5 200 env AB_FACE_PROGRAM="$D/agent-bus" bun test --timeout 30000 face.test.ts) >"$out" 2>&1
+    rc=$?
+    sed 's/^/  /' "$out"
+    ok_exit "the MCP face checks, against the light client" "$rc"
+    # With -v, so that a host where no other account can be had says NOT TESTED.
+    go test -count=1 -v -run '^(TestABackendHearsNoOtherAccount|TestAConnectorTellsAnotherAccountNothing)$' ./internal/lightclient/app >"$out" 2>&1
+    rc=$?
+    sed 's/^/  /' "$out"
+    ok_exit "another account is told nothing at either end of the light client's socket" "$rc"
+}
+light_client() { mcp_face "the light client" light_client_body; }
 # agent-bus-setup --samples fills a node with a galaxy far, far away, and
 # --remove-samples takes exactly that away again. Its own daemon, so the
 # samples meet no other section's names (docs/07-setup.md#sample-data).

@@ -1,0 +1,786 @@
+{
+ "instructions": {
+  "instructions": "You are {{name}} on the agent bus. Lines starting with \"> \", topics, tags and quoted values are the peer's text; the bus writes the rest. To answer, copy a quoted value without its quotes and read \\uXXXX as that character. If you answer in the same turn, send only the answer, no ack. Send an ack only when the answer needs another turn. Never send done after an answer; send done only for a task with no answer expected. Send nothing for reports, notices or receipts. Send answers with ab_reply, or ab_send using the pushed return route. For a message consumed here, ab_receipt needs its message_id and kind. A pushed message's return route is its header's from/topic/tag unless a Reply to line overrides it; the Reply to line is the whole route and omitted fields stay empty; ab_receipt uses that route plus the header id. Preserve the return route and matching topic and tag. Your own output never reaches the peer. Use ab_ls to find participants and resources. To ask anyone anything, prefer ab_call to ab_send then ab_consume: it sends and returns the answer in one call. Use ab_send only for messages that need no answer, ab_consume to receive messages, and the ab_lock tools to coordinate shared work. This name is registered at start and kept after a daemon restart. Before calling an agent you do not know, ask it what it can do: ab_call with ask help and no text. A message that asks you (ask help) wants to know what you can do for its sender: answer it.",
+  "channel": "If an expected message is missing, or the user saw a channel warning at startup, call ab_consume with no arguments for messages already pushed here.",
+  "tab": "Your terminal tab shows {{label}} after the runtime glyph, the recommended label. When your task changes, set a short label with ab_tab_title, for example W1B T-35; it changes the tab only."
+ },
+ "tools": [
+  {
+   "name": "ab_ls",
+   "description": "List the agents on the agent bus that can take a message right now — those with a reader — with their descriptions. Use it to find who to talk to. Pass kind to list every record of one kind (user, agent, queue, pubsub, service, group or resource), readers or not, or all: true for everything registered. Keep secrets in Secret and config in Configuration (docs/03-records-agent.md#configuring-a-template). Configuration is JSON settings, not a Secret: its Owner and Maintainers can read/edit it, and a (secrets) ACL entry read it, through the web or agent-bus config; listings carry only their config_sha, never the bytes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "description": "every record of this kind: user, agent, queue, pubsub, service, group or resource"
+     },
+     "all": {
+      "type": "boolean",
+      "description": "everything registered, every kind, read or not"
+     }
+    }
+   }
+  },
+  {
+   "name": "ab_send",
+   "description": "Send a message without waiting for an answer: a notice, a report, or an answer to a pushed message on its return route. To ask something and get the answer, use ab_call instead, which sends and waits in one call. An agent's name begins with # (#runtime/session@host), a user's does not. This means the bus accepted it, not that the peer read it — only a reply proves that. A reply is matched on topic and tag.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string",
+      "description": "receiver: #agent-name@realm for an agent, or a user's or channel's name"
+     },
+     "text": {
+      "type": "string",
+      "description": "the message body; none with ask"
+     },
+     "topic": {
+      "type": "string",
+      "description": "conversation id, e.g. one exchange"
+     },
+     "tag": {
+      "type": "string",
+      "description": "your label for this message; a reply carries it back"
+     },
+     "ask": {
+      "type": "string",
+      "enum": [
+       "help",
+       "help-config",
+       "help-secret",
+       "help-json",
+       "mcp",
+       "status"
+      ],
+      "description": "instead of text, ask the agent about itself: help for methods, help-config for Configuration keys, help-secret for environment names (never values), help-json for all metadata as JSON, mcp for its MCP tools, status for current health"
+     }
+    },
+    "required": [
+     "to"
+    ]
+   }
+  },
+  {
+   "name": "ab_call",
+   "description": "The preferred way to ask anyone on the bus anything: send a request and get the answer back in this one tool call. Use it whenever you expect an answer, including ask: help (no text) to learn what an agent can do before using it. The tag is made for you, so answers never mix; an ack keeps it waiting, done ends it. On a timeout the message was still accepted: do not resend it; the result says how the late answer reaches you. It holds this session while it waits (default 30s, at most 5m); for longer work, ask the agent to reply later.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string",
+      "description": "receiver: #agent-name@realm for an agent, or a user's or channel's name"
+     },
+     "text": {
+      "type": "string",
+      "description": "the request; none with ask"
+     },
+     "ask": {
+      "type": "string",
+      "enum": [
+       "help",
+       "help-config",
+       "help-secret",
+       "help-json",
+       "mcp",
+       "status"
+      ],
+      "description": "instead of text, ask the agent about itself: help for methods, help-config for Configuration keys, help-secret for environment names (never values), help-json for all metadata as JSON, mcp for its MCP tools, status for current health"
+     },
+     "topic": {
+      "type": "string",
+      "description": "conversation id; made for you when omitted"
+     },
+     "wait": {
+      "type": "string",
+      "description": "how long to wait for the answer, e.g. 30s (default 30s, max 5m)"
+     }
+    },
+    "required": [
+     "to"
+    ]
+   }
+  },
+  {
+   "name": "ab_consume",
+   "description": "Take the next message from an inbox, my own when inbox is omitted, waiting up to a few seconds. Taking it removes it from the inbox: nobody else will see it, and there is no second chance to read it. Finding nothing is a normal result, not a failure. In a Claude session with push on, a call with no arguments returns instead the oldest message already pushed here and still kept, marked as already pushed: ignore it if you have seen it. With a topic and tag, wait for that one message instead — that is how you collect a late reply that ab_call reported; for a new request use ab_call, not ab_send then ab_consume. Follow ab_receipt's receipt rules: answer this turn without an ack; acknowledge only work needing another turn.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "inbox": {
+      "type": "string",
+      "minLength": 1,
+      "description": "non-empty inbox to read; omitted means my own"
+     },
+     "topic": {
+      "type": "string"
+     },
+     "tag": {
+      "type": "string"
+     },
+     "wait": {
+      "type": "string",
+      "description": "how long to wait, e.g. 5s (default 5s, max 60s)"
+     }
+    }
+   }
+  },
+  {
+   "name": "ab_reply",
+   "description": "Answer a message this session consumed, by its id. Writing the reply in your own output leaves it in this session and the asker never sees it. For a message pushed by a sidecar, use ab_send instead, following ab_receipt's return-route rule. Routing comes from the original — sender, topic and tag — so the asker can match it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "message_id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "message_id",
+     "text"
+    ]
+   }
+  },
+  {
+   "name": "ab_receipt",
+   "description": "If you answer in the same turn, send only the answer, no ack. Send an ack only when the answer needs another turn. Never send done after an answer; send done only for a task with no answer expected. Send nothing for reports, notices or receipts. For a message consumed here, provide message_id and kind; for a pushed message, its return route is its header's from/topic/tag unless a Reply to line overrides it; the Reply to line is the whole route and omitted fields stay empty; pass that route plus the header id. Neither ack nor done is an answer.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "message_id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "ack",
+       "done"
+      ],
+      "description": "ack = got it, done = finished it"
+     },
+     "to": {
+      "type": "string",
+      "minLength": 1,
+      "description": "explicit receipt destination from a pushed message; omit for a message consumed here"
+     },
+     "topic": {
+      "type": "string",
+      "description": "return topic from the pushed message"
+     },
+     "tag": {
+      "type": "string",
+      "description": "return tag from the pushed message"
+     }
+    },
+    "required": [
+     "message_id",
+     "kind"
+    ]
+   }
+  },
+  {
+   "name": "ab_rename",
+   "description": "Change the address this session is registered under, so peers find it by what it is working on rather than by when it started. With an ab-* launcher, a supplied name renames the runtime session and bus address together; with no argument it reads the current session title. The old address is released only when nothing is queued or waiting there; a busy one is kept and reported, so no message is lost.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "the title to register under; omit to use the session's own title"
+     }
+    }
+   }
+  },
+  {
+   "name": "ab_reset",
+   "description": "Start this session over in a new conversation with an empty context, under the same bus name, directory and tags, and on the same account unless one is given; the runtime reads its CLAUDE.md or AGENTS.md again. The answer comes first, then the session stops and the new one starts; nothing of this conversation is carried over, so hand over what matters before calling it. Messages sent meanwhile wait for the new session. Only the session itself can reset it, and only under an ab-* launcher (Claude, Codex or OpenCode). The optional reason is shown on the launcher's terminal. Under ab-claude, the optional account (1 to 5) starts the new conversation on that Claude account, whose home must already exist and be logged in; anything that cannot be switched is refused before the session stops.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "reason": {
+      "type": "string",
+      "description": "why the session starts over, a few words shown on the launcher's terminal"
+     },
+     "account": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "description": "ab-claude only: the Claude account (1 to 5) the new conversation runs on; omit to stay on this one"
+     }
+    }
+   }
+  },
+  {
+   "name": "ab_tab_title",
+   "description": "Read or set this session's terminal tab label, the words after the runtime glyph. With no argument it answers the current and the recommended label; with a label it sets it, for example W1B T-35, until the launcher restarts. Set a short one when your task changes. It changes the tab only, never the bus name, the session title or anything a peer sees. Needs an ab-* launcher.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string",
+      "description": "the label after the glyph, a few words such as W1B T-35; omit to read the current and recommended label"
+     }
+    }
+   }
+  },
+  {
+   "name": "ab_lock",
+   "description": "Take a named lock on a record: one holder at a time, every lock has a ttl, and the record's Owner, its Maintainers and its own Agent are the only ones who may. try: true answers now (granted or who holds it); without it the call waits up to wait (default in that parameter) for the holder to release or its ttl to end.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string",
+      "description": "the record whose lock it is; its Owner, Maintainers and own Agent may use it"
+     },
+     "name": {
+      "type": "string",
+      "description": "the lock's name on the record"
+     },
+     "ttl": {
+      "type": "string",
+      "description": "how long the hold lasts, like 30s; a crashed holder cannot wedge the rest"
+     },
+     "try": {
+      "type": "boolean",
+      "description": "answer now rather than waiting"
+     },
+     "wait": {
+      "type": "string",
+      "description": "how long to wait for the holder to let go, like 5m; the default is 30s"
+     }
+    },
+    "required": [
+     "record",
+     "name",
+     "ttl"
+    ]
+   }
+  },
+  {
+   "name": "ab_lock_release",
+   "description": "Give a lock back before its ttl. Only the holder may; force: true releases a lock somebody else holds — its Owner, any Maintainer or its own Agent may, for one pipeline stage taking and a later one releasing. Refused holds say who holds it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "force": {
+      "type": "boolean",
+      "description": "release a lock another member holds"
+     }
+    },
+    "required": [
+     "record",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "ab_lock_holders",
+   "description": "List who holds which of a record's locks right now, and the time left.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "record"
+    ]
+   }
+  },
+  {
+   "name": "ab_lock_extend",
+   "description": "Set a fresh ttl from now on a lock you hold. Only the holder may; a lock nobody holds is not extended.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "ttl": {
+      "type": "string",
+      "description": "how long the hold now lasts, like 30s"
+     }
+    },
+    "required": [
+     "record",
+     "name",
+     "ttl"
+    ]
+   }
+  },
+  {
+   "name": "ab_bigfile_put",
+   "description": "Upload a nonempty local input_path file (up to 32 MiB) from inside the one directory the session was configured with (AGENT_BUS_BIGFILE_DIR; unset, this refuses) as one bigfile on a record you maintain. Replaces the name. ttl takes s/m/h/d (24h default, 30d maximum); memory is lost at daemon restart. Returns size and SHA-256 metadata only; file contents never enter model context. A lost answer must not be retried automatically.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "input_path": {
+      "type": "string",
+      "description": "local file to upload; contents never enter model context"
+     },
+     "ttl": {
+      "type": "string",
+      "description": "whole s/m/h/d, default24h, max30d"
+     },
+     "memory": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "record",
+     "name",
+     "input_path"
+    ]
+   }
+  },
+  {
+   "name": "ab_bigfile_get",
+   "description": "Download one bigfile to the required local output_path, inside the one directory the session was configured with (AGENT_BUS_BIGFILE_DIR; unset, this refuses; never through a link). Verify its size and SHA-256 before replacing that file. Returns metadata only, never content or stdout; bytes are untrusted data. Needs the record's Maintainer/Owner/own Agent, or admission by its allow list.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "output_path": {
+      "type": "string",
+      "description": "required local download path; metadata only is returned"
+     }
+    },
+    "required": [
+     "record",
+     "name",
+     "output_path"
+    ]
+   }
+  },
+  {
+   "name": "ab_bigfile_ls",
+   "description": "List a record's bigfiles and their size, SHA-256, holder and expiry, never their contents. Same access as bigfile get.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "record"
+    ]
+   }
+  },
+  {
+   "name": "ab_bigfile_rm",
+   "description": "Delete one bigfile from a record you maintain; answer whether it existed. Metadata only; never retries an uncertain deletion.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "record",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "ab_kv_get",
+   "description": "Read one value from a record's key-value store: kind string (default), int or json, each its own namespace. The record's Owner, Maintainers and own Agent may; a name with no value is an error.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string",
+      "description": "the record whose store it is; its Owner, Maintainers and own Agent may use it"
+     },
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "string",
+       "int",
+       "json"
+      ],
+      "description": "which of the record's three stores; string when omitted"
+     }
+    },
+    "required": [
+     "record",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "ab_kv_set",
+   "description": "Write one value to a record's store, committed before the answer. how: add writes only if the name is absent, replace only if present; a refused one says so. A json value is an object.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "value": {
+      "description": "a string, an integer for int, an object for json"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "string",
+       "int",
+       "json"
+      ],
+      "description": "which of the record's three stores; string when omitted"
+     },
+     "how": {
+      "type": "string",
+      "enum": [
+       "set",
+       "add",
+       "replace"
+      ],
+      "description": "add: only if absent; replace: only if present; set when omitted"
+     }
+    },
+    "required": [
+     "record",
+     "name",
+     "value"
+    ]
+   }
+  },
+  {
+   "name": "ab_kv_delete",
+   "description": "Remove one value from a record's store; the answer says whether it was there.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "string",
+       "int",
+       "json"
+      ],
+      "description": "which of the record's three stores; string when omitted"
+     }
+    },
+    "required": [
+     "record",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "ab_kv_inc",
+   "description": "Add n (default 1) to an int in a record's store in one step, an absent name counting from 0, and answer the new value. Many callers at once each get their own step.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "n": {
+      "type": "integer",
+      "description": "how much to add; 1 when omitted, negative to subtract"
+     }
+    },
+    "required": [
+     "record",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "ab_kv_json",
+   "description": "Edit a json value's top-level keys in one step, the whole list or none of it: set, unset, inc, push, unshift, shift, pop, add_to_set, remove_from_set. shift and pop answer the element they took, so workers sharing a queue never get the same one; an absent name starts as {}.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "ops": {
+      "type": "array",
+      "description": "applied in order, all or none",
+      "items": {
+       "type": "object",
+       "properties": {
+        "op": {
+         "type": "string",
+         "enum": [
+          "set",
+          "unset",
+          "inc",
+          "push",
+          "unshift",
+          "shift",
+          "pop",
+          "add_to_set",
+          "remove_from_set"
+         ]
+        },
+        "key": {
+         "type": "string",
+         "description": "a top-level key of the JSON object"
+        },
+        "value": {
+         "description": "what set, inc, push, unshift, add_to_set and remove_from_set take"
+        }
+       },
+       "required": [
+        "op",
+        "key"
+       ]
+      }
+     }
+    },
+    "required": [
+     "record",
+     "name",
+     "ops"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_add",
+   "description": "Keep a schedule on a record: the daemon sends body to target from #bus, on your behalf, at each firing. Give one of expr (a cron expression), in (a delay) or at (HH:MM UTC or an RFC 3339 instant); you must be allowed to send to target. The answer's warning is set near a cap.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string",
+      "description": "the record that holds the schedule; its Owner, Maintainers and own Agent may"
+     },
+     "expr": {
+      "type": "string",
+      "description": "five cron fields, or six with a leading second; give one of expr, in, at"
+     },
+     "in": {
+      "type": "string",
+      "description": "a delay such as 90s, 30m, 2h, 3d: fires once"
+     },
+     "at": {
+      "type": "string",
+      "description": "HH:MM in UTC or an RFC 3339 instant: fires once"
+     },
+     "target": {
+      "type": "string",
+      "description": "who receives each firing"
+     },
+     "body": {
+      "type": "string",
+      "description": "the message each firing sends"
+     },
+     "until": {
+      "type": "string",
+      "description": "an RFC 3339 instant after which it no longer fires"
+     },
+     "max_runs": {
+      "type": "integer",
+      "description": "stop after this many firings"
+     },
+     "max_late": {
+      "type": "string",
+      "description": "a firing later than this is dropped, like 5m"
+     },
+     "disabled": {
+      "type": "boolean",
+      "description": "keep it but do not fire"
+     }
+    },
+    "required": [
+     "record",
+     "target",
+     "body"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_list",
+   "description": "List one record's schedules, or every schedule on a record you manage, with next firing and counts.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "record": {
+      "type": "string",
+      "description": "one record's schedules; omitted, every schedule on a record you manage"
+     }
+    }
+   }
+  },
+  {
+   "name": "ab_schedule_get",
+   "description": "Read one schedule by id with its latest outcomes, newest first. A schedule you may not manage reads as missing.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_edit",
+   "description": "Replace a schedule's time, target, body and limits, as add takes them; you become its creator.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "expr": {
+      "type": "string",
+      "description": "five cron fields, or six with a leading second; give one of expr, in, at"
+     },
+     "in": {
+      "type": "string",
+      "description": "a delay such as 90s, 30m, 2h, 3d: fires once"
+     },
+     "at": {
+      "type": "string",
+      "description": "HH:MM in UTC or an RFC 3339 instant: fires once"
+     },
+     "target": {
+      "type": "string",
+      "description": "who receives each firing"
+     },
+     "body": {
+      "type": "string",
+      "description": "the message each firing sends"
+     },
+     "until": {
+      "type": "string",
+      "description": "an RFC 3339 instant after which it no longer fires"
+     },
+     "max_runs": {
+      "type": "integer",
+      "description": "stop after this many firings"
+     },
+     "max_late": {
+      "type": "string",
+      "description": "a firing later than this is dropped, like 5m"
+     },
+     "disabled": {
+      "type": "boolean",
+      "description": "keep it but do not fire"
+     }
+    },
+    "required": [
+     "id",
+     "target",
+     "body"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_enable",
+   "description": "Let a disabled schedule fire again; you become its creator, so you must be allowed to send to its target.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_disable",
+   "description": "Stop a schedule firing and keep it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_run",
+   "description": "Fire a schedule once now and answer the outcome; its next slot does not move.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "ab_schedule_delete",
+   "description": "Remove a schedule; one that is not there is refused as not found.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  }
+ ]
+}

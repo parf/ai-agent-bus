@@ -137,6 +137,20 @@ class Selection(unittest.TestCase):
         self.assertEqual(p['modes']['I'], 'normal')
         self.assertEqual(p['checks']['agent_telegram'], 'normal')
 
+    def test_the_light_client_runs_its_own_checks_and_the_faces(self):
+        for path in ('src/internal/lightclient/backend/session.go', 'src/internal/busclient/client.go'):
+            p = self.plan([path])
+            self.assertLessEqual({'H', 'J', 'R'}, {c for c, m in p['modes'].items() if m == 'normal'}, path) # agent-bus itself is H
+            for check in ('light_client', 'go_unit', 'mcp_rpc', 'mcp_smoke'):
+                self.assertEqual(p['checks'][check], 'normal', (path, check))
+            self.assertEqual(self.plan([path], 'fast')['checks']['light_client'], 'fast')
+        for path in ('src/internal/protocol/envelope.go', 'src/internal/api/client.go', 'src/cmd/agent-bus/main.go', 'src/mcp/server.ts'):
+            self.assertEqual(self.plan([path])['checks']['light_client'], 'normal', path)
+
+    def test_every_subsystem_row_has_a_letter_the_selector_knows(self):
+        rows = re.findall(r'^\| ([A-Z]) \|', (ROOT/'Plans/subsystems.md').read_text(), re.M)
+        self.assertEqual(sorted(rows), sorted(selector.ALL))
+
     def test_version_and_every_root_changelog_are_always_ignored(self):
         for paths in (['src/internal/version/VERSION'], ['CHANGELOG.0.9.md'], ['CHANGELOG.manual.md'],
                       ['src/agents/VERSION'], ['src/agents/CHANGELOG.md'],

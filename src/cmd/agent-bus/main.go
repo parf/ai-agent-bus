@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,6 +23,8 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/display"
+	"github.com/parf/ai-agent-bus/internal/lightclient/app"
+	"github.com/parf/ai-agent-bus/internal/proctitle"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/tokencmd"
 	"github.com/parf/ai-agent-bus/internal/version"
@@ -36,6 +37,24 @@ func main() {
 		return
 	}
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "connector" {
+		defer proctitle.Start("agent-bus connector", "", nil)()
+		if err := runConnector(args[1:]); err != nil {
+			die("connector: %v", err)
+		}
+		return
+	}
+	if len(args) > 0 && args[0] == "client-backend" { // a connector starts it, nobody else
+		defer proctitle.Start("agent-bus client-backend", "", nil)()
+		place, err := clientPlace(args[1:])
+		if err == nil {
+			err = app.Run(place)
+		}
+		if err != nil {
+			die("client-backend: %v", err)
+		}
+		return
+	}
 	// Global options precede the verb: register --service-addr is the service's
 	// advertised address, not the address of the bus being contacted.
 	if len(args) > 0 && (args[0] == "--addr" || strings.HasPrefix(args[0], "--addr=")) {
@@ -476,8 +495,8 @@ func send(args []string) error {
 		if sent.Readers != nil && *sent.Readers == 0 {
 			fmt.Fprintln(os.Stderr, protocol.NoReadWaiting(sent.To))
 		}
-		if back := answerRoute(sent); back != "" {
-			warnAnswer(context.Background(), sent.To, back)
+		if answerRoute(sent) != "" {
+			warnAnswer(context.Background(), sent)
 		}
 	}
 	return nil
@@ -805,78 +824,11 @@ func call(method, path string, q url.Values, body any) ([]byte, int, error) {
 // callCtx is the same with a deadline the caller owns: `run` gives it the
 // signal context so a long consume ends when the agent is asked to stop.
 func callCtx(ctx context.Context, method, path string, q url.Values, body any) ([]byte, int, error) {
-	if method == "POST" && path == "/enrol" {
-		// The protocol probe before an enrolment is part of it, so it is tokenless too.
-		ctx = context.WithValue(ctx, enrolling{}, true)
-	}
-	if path == "/identity" {
-		data, code, err := callRawCtx(ctx, method, path, q, body)
-		if err == nil && code < 400 {
-			err = checkClientProtocol(data)
-		}
-		return data, code, err
-	}
-	err := ensureDaemonProtocol(ctx)
+	c, err := daemon(method == "POST" && path == "/enrol")
 	if err != nil {
 		return nil, 0, err
 	}
-	data, code, err := callRawCtx(ctx, method, path, q, body)
-	return protocolRefusal(data, code), code, err
-}
-
-// enrolling marks the context of an enrolment call: its /identity probe may go
-// without a token, like the call itself. No other verb sets it.
-type enrolling struct{}
-
-func callRawCtx(ctx context.Context, method, path string, q url.Values, body any) ([]byte, int, error) {
-	// On your own socket there is nothing to set: the socket says who is
-	// calling. Everywhere else the token does, and it is the only thing sent.
-	// See docs/02-access.md#what-a-call-carries.
-	token := os.Getenv("AGENT_BUS_TOKEN")
-	// A newcomer has no credential yet: enrolment is how they get one, so it is
-	// the one call made without. Every other verb still needs a token or a socket.
-	if token == "" && !(method == "POST" && path == "/enrol") && !(path == "/identity" && ctx.Value(enrolling{}) != nil) {
-		if err := requireLocalAccount(); err != nil {
-			return nil, 0, err
-		}
-	}
-	var buf io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, 0, err
-		}
-		buf = bytes.NewReader(b)
-	}
-	client, base := transport()
-	u := base + path
-	if len(q) > 0 {
-		u += "?" + q.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, buf)
-	if err != nil {
-		return nil, 0, err
-	}
-	if token != "" {
-		req.Header.Set(api.HeaderToken, token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	// The new public probe must not prime an idle connection on which net/http
-	// can transparently replay the first application GET after a dropped read.
-	if path == "/identity" {
-		req.Close = true
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, away{err}
-	}
-	defer resp.Body.Close()
-	out, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return out, resp.StatusCode, away{err}
-	}
-	return out, resp.StatusCode, nil
+	return c.Do(ctx, method, path, q, body)
 }
 
 // whoami is this client's name, and the daemon is the only one who knows it:
@@ -925,6 +877,23 @@ func explicitAddress() string {
 		return cliAddress
 	}
 	return os.Getenv("AGENT_BUS_ADDR")
+}
+
+// clientEnv is this process's environment, with --addr in it.
+func clientEnv(key string) string {
+	if key == "AGENT_BUS_ADDR" {
+		return explicitAddress()
+	}
+	return os.Getenv(key)
+}
+
+// addressIn is the daemon that a caller with that environment talks to: the one
+// it names, or else the local socket found for it.
+func addressIn(getenv func(string) string) (string, error) {
+	if addr := getenv("AGENT_BUS_ADDR"); addr != "" {
+		return addr, nil
+	}
+	return api.DiscoverClientSocketIn(getenv, getenv("AGENT_BUS_TOKEN") != "")
 }
 
 // transport speaks HTTP over either a unix socket or loopback TCP: same

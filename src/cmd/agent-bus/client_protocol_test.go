@@ -171,3 +171,25 @@ func TestCLIProtocolRefusalMessages(t *testing.T) {
 		}
 	}
 }
+
+// One process may be two identities in turn: a client kept for the first is
+// never used for the second.
+func TestAChangedTokenIsAnotherClient(t *testing.T) {
+	var tokens []string
+	server := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokens = append(tokens, r.Header.Get(api.HeaderToken))
+	}))
+	defer server.Close()
+	saved := transport
+	t.Cleanup(func() { transport = saved })
+	transport = func() (*http.Client, string) { return server.Client(), server.URL }
+	for _, token := range []string{"first", "second", "first"} {
+		t.Setenv("AGENT_BUS_TOKEN", token)
+		if _, _, err := call("GET", "/status", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(tokens, " "); got != "first second first" {
+		t.Errorf("the daemon was shown %q", got)
+	}
+}

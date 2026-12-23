@@ -53,6 +53,41 @@ func TestClientSocketDiscovery(t *testing.T) {
 	check(true, shared)
 }
 
+// A caller that brings its own environment is served from that one, never from
+// this process's.
+func TestDiscoveryLooksOnlyInTheEnvironmentItWasGiven(t *testing.T) {
+	base := shortSocketDir(t)
+	paths := map[string]string{}
+	for _, name := range []string{"ours", "theirs"} {
+		dir := filepath.Join(base, name, "agent-bus")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		paths[name] = filepath.Join(dir, "bus.sock")
+		l, err := listenTestUnix(t, paths[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+	}
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(base, "ours"))
+	// On a Mac this account's own bus may run below its home directory.
+	t.Setenv("HOME", base)
+	t.Setenv("XDG_STATE_HOME", "")
+	theirs := func(key string) string {
+		if key == "XDG_RUNTIME_DIR" {
+			return filepath.Join(base, "theirs")
+		}
+		return ""
+	}
+	if got, err := DiscoverClientSocketIn(theirs, true); err != nil || got != paths["theirs"] {
+		t.Errorf("their environment: %q, %v; want %q", got, err, paths["theirs"])
+	}
+	if got, err := DiscoverClientSocket(true); err != nil || got != paths["ours"] {
+		t.Errorf("our environment: %q, %v; want %q", got, err, paths["ours"])
+	}
+}
+
 // A unix address with no daemon behind it says so, naming the path.
 func TestDialingNoDaemonSaysSo(t *testing.T) {
 	path := filepath.Join(shortSocketDir(t), "absent.sock")

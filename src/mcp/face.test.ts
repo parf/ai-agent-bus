@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import {spawnSync} from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -6,6 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { answerWarnings } from "./answer-warning.ts";
 import { startTime } from "./face-mark.ts";
+import { faceCommand, leftBehind, LIGHT, noted, settle } from "./face-under-test.ts";
+import { CATALOGUE, EXAMPLES, lightCatalogue, lightExamples, lightSessionExamples, SESSION_EXAMPLES } from "./light-catalogue.ts";
 import { Pending, drain, lines } from "./rpc.ts";
 import { LABEL_GRAPHEMES, LABEL_UNITS, cleanLabel } from "../launchers/terminal.ts";
 
@@ -25,21 +27,39 @@ afterEach(async () => {
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new AggregateError(errors, "face cleanup failed");
 });
+if (LIGHT) afterAll(() => {
+  const { left, stopped } = leftBehind();
+  expect(left).toEqual([]);
+  expect(stopped).toBeGreaterThan(0); // or nothing was found to stop, and nothing was looked at
+});
+
+// As long as a real one: the light client keeps nothing of a session that holds its token.
+const TOKEN = "scratch-token-of-one-face";
+const whose = (req: Request) => req.headers.get("x-agent-bus-token") === "fork-token" ? "#face.job@test" : "#face@test";
+
+/** A check that both faces must pass. */
+const both = test;
+/** One that is about today's face alone, and why. */
+const today = (why: string, name: string, run: () => void | Promise<unknown>, limit?: number) => LIGHT ? test.skip(`${name} (today's face only: ${why})`, run) : test(name, run, limit);
+
+test("every check here says which faces it is for", async () => {
+  expect((await Bun.file(import.meta.path).text()).match(/^ *test\(.*/gm)).toEqual(['test("every check here says which faces it is for", async () => {']);
+});
 
 async function face(route: Handler, env: Record<string, string> = {}, more?: (port: number) => Record<string, string>, identity: object = {protocol:1,protocol_min:1}) {
   const daemon = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => {
     const url = new URL(req.url);
     if (url.pathname === "/identity") return Response.json(identity);
+    if (url.pathname === "/status" && LIGHT) return Response.json({ you: whose(req) }); // its proof of the name
     if (url.pathname === "/ls") return Response.json([]);
     if (url.pathname === "/register") return Response.json({ name: "#face@test", kind: "agent", owner: "o" });
     return route(req, url);
   } });
   cleanup.push(() => daemon.stop(true));
   const stderr: string[] = [];
-  const transport = new StdioClientTransport({
-    command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
-    env: { PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test", AGENT_BUS_PUSH_FIRST_READ_MS: "0", ...env, ...more?.(daemon.port!) },
-  });
+  const how = faceCommand({ PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: TOKEN, AGENT_BUS_NAME: "#face@test", AGENT_BUS_PUSH_FIRST_READ_MS: "0", ...env, ...more?.(daemon.port!) });
+  cleanup.push(how.end);
+  const transport = new StdioClientTransport({ command: how.command, args: how.args, env: how.env, stderr: "pipe" });
   transport.stderr?.on("data", (d) => stderr.push(String(d)));
   const client = new Client({ name: "face-test", version: "1" });
   const notifications: any[] = [];
@@ -53,33 +73,35 @@ async function face(route: Handler, env: Record<string, string> = {}, more?: (po
   return { call, client, stderr, notifications, pid: transport.pid };
 }
 
+const secondReader = () => Response.json({ error: "inbox already has a reader", kind: "second-reader" }, { status: 409 });
+
 const message = { message_id: "m1", from: "#peer@test", to: "#face@test", body: "queued-body", at: "2026-10-17T00:00:00Z" };
 
-test("ab_consume asks the daemon with wait 0s, and gets what is queued", async () => {
+both("ab_consume asks the daemon with wait 0s, and gets what is queued", async () => {
   const waits: (string | null)[] = [];
   const { call } = await face((req, url) => {
     if (url.pathname !== "/consume") return new Response("no", { status: 404 });
     waits.push(url.searchParams.get("wait"));
     return Response.json(message);
   });
-  const got = await call("ab_consume", { wait: "0s" });
+  const got = await call("ab_consume", { wait: "0s", topic: "t" });
   expect(waits).toEqual(["0s"]);
   expect(got.text).toContain("queued-body");
 });
 
-test("ab_consume passes a wait that is no duration to the daemon, which refuses it", async () => {
+both("ab_consume passes a wait that is no duration to the daemon, which refuses it", async () => {
   const waits: (string | null)[] = [];
   const { call } = await face((_req, url) => {
     waits.push(url.searchParams.get("wait"));
     return url.searchParams.get("wait") === "2" ? new Response("wait is not a duration", { status: 400 }) : new Response(null, { status: 204 });
   });
-  const got = await call("ab_consume", { wait: "2" });
+  const got = await call("ab_consume", { wait: "2", topic: "t" });
   expect(waits).toEqual(["2"]);
   expect(got.isError).toBe(true);
   expect(got.text).toContain("bus said 400");
 });
 
-test("a cancelled ab_lock wait ends the daemon's request", async () => {
+both("a cancelled ab_lock wait ends the daemon's request", async () => {
   let opened = false, aborted = false;
   const { call } = await face(async (req, url) => {
     if (url.pathname !== "/lock") return new Response("no", { status: 404 });
@@ -98,7 +120,7 @@ test("a cancelled ab_lock wait ends the daemon's request", async () => {
   expect(aborted).toBe(true);
 });
 
-test("ab_lock waits as long as its schema says when no wait is given", async () => {
+both("ab_lock waits as long as its schema says when no wait is given", async () => {
   let waited: string | null = "no request";
   const { call, client } = await face((_req, url) => {
     if (url.pathname !== "/lock") return new Response("no", { status: 404 });
@@ -115,7 +137,7 @@ test("ab_lock waits as long as its schema says when no wait is given", async () 
   expect(String(tool.description)).not.toContain(said![1]);
 });
 
-test("ab_kv_get answers an int past 2^53 exactly", async () => {
+both("ab_kv_get answers an int past 2^53 exactly", async () => {
   const { call } = await face((_req, url) => url.pathname === "/kv"
     ? new Response('{"record":"r@test","name":"n","kind":"int","value":9007199254740993}', { headers: { "content-type": "application/json" } })
     : new Response("no", { status: 404 }));
@@ -125,7 +147,7 @@ test("ab_kv_get answers an int past 2^53 exactly", async () => {
 
 const SCHEDULE_TOOLS = ["ab_schedule_add", "ab_schedule_delete", "ab_schedule_disable", "ab_schedule_edit", "ab_schedule_enable", "ab_schedule_get", "ab_schedule_list", "ab_schedule_run"];
 
-test("the schedule tools are the CLI's eight verbs, each on its own route", async () => {
+both("the schedule tools are the CLI's eight verbs, each on its own route", async () => {
   const seen: string[] = [];
   const { call, client } = await face(async (req, url) => {
     if (!url.pathname.startsWith("/schedule")) return new Response("no", { status: 404 });
@@ -142,7 +164,7 @@ test("the schedule tools are the CLI's eight verbs, each on its own route", asyn
     "GET /schedule?id=s+1", "GET /schedule/list", "GET /schedule/list?record=%23r%40test"]);
 });
 
-test("ab_schedule_add sends only the fields given, and ab_schedule_edit names the id", async () => {
+both("ab_schedule_add sends only the fields given, and ab_schedule_edit names the id", async () => {
   const bodies: Record<string, unknown>[] = [];
   const { call } = await face(async (req, url) => {
     if (url.pathname !== "/schedule/add" && url.pathname !== "/schedule/edit") return new Response("no", { status: 404 });
@@ -159,7 +181,7 @@ test("ab_schedule_add sends only the fields given, and ab_schedule_edit names th
   ]);
 });
 
-test("a schedule refusal passes through with the daemon's status and words", async () => {
+both("a schedule refusal passes through with the daemon's status and words", async () => {
   const { call } = await face(() => Response.json({ error: "over the cap: 100 recurring schedules per record", kind: "malformed" }, { status: 413 }));
   const got = await call("ab_schedule_add", { record: "r@test", expr: "* * * * *", target: "#t@test", body: "x" });
   expect(got.isError).toBe(true);
@@ -169,7 +191,7 @@ test("a schedule refusal passes through with the daemon's status and words", asy
 
 // A Codex push loop whose app-server went away must not take another message:
 // it is consumed and then lost when the delivery fails.
-test("codex push stops reading when the app-server connection drops", async () => {
+today("Codex", "codex push stops reading when the app-server connection drops", async () => {
   const ws = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })),
@@ -199,15 +221,16 @@ test("codex push stops reading when the app-server connection drops", async () =
 // A plain `claude` in a directory an ab-claude session once used starts the
 // local-scope channel entry with no session and no token: the face leaves at
 // once, exit 0 with one line, never dying with "set AGENT_BUS_TOKEN" (J2).
-test("with no launcher session and no token the face exits quietly", async () => {
+both("with no launcher session and no token the face exits quietly", async () => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_")));
-  const p = Bun.spawn(["bun", "server.ts"], { cwd: import.meta.dir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const start = LIGHT ? [process.env.AB_FACE_PROGRAM!, "connector", "--dir=/nonexistent/client"] : ["bun", "server.ts"];
+  const p = Bun.spawn(start, { cwd: import.meta.dir, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const code = await Promise.race([p.exited, Bun.sleep(10_000).then(() => { p.kill(); return -1; })]);
   expect(code).toBe(0);
   expect(await new Response(p.stderr).text()).toContain("no launcher session and no token here; nothing to serve");
 });
 
-test("MCP registration keeps the record purpose instead of stale inherited metadata", async () => {
+today("the launcher alone registers a light session", "MCP registration keeps the record purpose instead of stale inherited metadata", async () => {
   const registered: Record<string, unknown>[] = [];
   const daemon = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => {
     const path = new URL(req.url).pathname;
@@ -218,7 +241,7 @@ test("MCP registration keeps the record purpose instead of stale inherited metad
   } });
   cleanup.push(() => daemon.stop(true));
   const transport = new StdioClientTransport({ command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "ignore",
-    env: { PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test", AGENT_BUS_DESCR: "Old inherited purpose", AGENT_BUS_RUNTIME: "codex" },
+    env: { PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: TOKEN, AGENT_BUS_NAME: "#face@test", AGENT_BUS_DESCR: "Old inherited purpose", AGENT_BUS_RUNTIME: "codex" },
   });
   const client = new Client({ name: "purpose-test", version: "1" });
   cleanup.push(() => client.close());
@@ -230,7 +253,7 @@ test("MCP registration keeps the record purpose instead of stale inherited metad
 });
 
 
-test("session asks are answered by the face without entering the model push channel", async () => {
+both("session asks are answered by the face without entering the model push channel", async () => {
   const asks=["help","help-json","help-config","help-secret","mcp","status","not-a-known-ask"];
   const incoming=asks.map((ask,i)=>({...message,message_id:`ask-${i}`,body:"",ask,topic:"description",tag:`q${i}`,
     ...(i===1?{reply_to:{name:"#viewer@test",topic:"web",tag:"metadata"}}:{})}));
@@ -239,7 +262,7 @@ test("session asks are answered by the face without entering the model push chan
   let done!:()=>void; const delivered=new Promise<void>(r=>done=r);
   const {notifications}=await face(async(req,url)=>{
     if(url.pathname==="/lookup") return Response.json({name:"#face@test",kind:"agent",descr:"Review the bus",tags:["claude","ai-cli","review"]});
-    if(url.pathname==="/send") {const reply=await req.json() as Record<string,unknown>;replies.push(reply);return Response.json({...message,...reply});}
+    if(url.pathname==="/send") {const reply=await req.json() as Record<string,unknown>;replies.push(reply);return Response.json({...reply,...message});}
     if(url.pathname==="/consume") {
       const e=incoming.shift();if(e)return Response.json(e);
       done();await new Promise<void>(resolve=>req.signal.addEventListener("abort",()=>resolve(),{once:true}));
@@ -247,7 +270,7 @@ test("session asks are answered by the face without entering the model push chan
     }
     return new Response("no",{status:404});
   },{AGENT_BUS_PUSH:"claude",AGENT_BUS_RUNTIME:"claude",AGENT_BUS_CWD:"/work/review"});
-  expect(await Promise.race([delivered.then(()=>true),Bun.sleep(1000).then(()=>false)])).toBe(true);
+  expect(await Promise.race([delivered.then(()=>true),settle(1000).then(()=>false)])).toBe(true);
   expect(replies).toHaveLength(7);
   for(let i=0;i<asks.length;i++) expect(replies[i].re).toBe(`ask-${i}`);
   expect(replies[0]).toMatchObject({to:"#peer@test",topic:"description",tag:"q0"});
@@ -266,7 +289,7 @@ test("session asks are answered by the face without entering the model push chan
 });
 
 
-test("pull mode answers its own asks while a foreign inbox remains untouched", async () => {
+today("pull mode", "pull mode answers its own asks while a foreign inbox remains untouched", async () => {
   let own=0;const replies:any[]=[];
   const {call}=await face(async(req,url)=>{
     if(url.pathname==="/lookup")return Response.json({descr:"Pull session",tags:[]});
@@ -285,10 +308,10 @@ test("pull mode answers its own asks while a foreign inbox remains untouched", a
 
 // J14: a second session under a live name used to start, log the refusal to
 // stderr, and then answer every tool as if its replies would arrive.
-test("a face refused as a second reader says so in every tool result", async () => {
+both("a face refused as a second reader says so in every tool result", async () => {
   const { call } = await face((_req, url) =>
-    url.pathname === "/consume" ? new Response("inbox already has a reader", { status: 409 }) : new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "claude" });
-  await Bun.sleep(400); // the push loop's first consume
+    url.pathname === "/consume" ? secondReader() : new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "claude" });
+  await settle(400); // the push loop's first consume
   for (const tool of ["ab_ls", "ab_send"]) {
     const got = await call(tool, tool === "ab_send" ? { to: "#peer@test", text: "x" } : {});
     expect(got.isError).toBe(true);
@@ -297,10 +320,10 @@ test("a face refused as a second reader says so in every tool result", async () 
   }
 });
 
-test("a face that holds its name serves its tools", async () => {
+both("a face that holds its name serves its tools", async () => {
   const { call } = await face((_req, url) =>
     url.pathname === "/consume" ? new Response(null, { status: 204 }) : new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "claude" });
-  await Bun.sleep(400);
+  await settle(400);
   expect((await call("ab_ls", {})).isError).toBe(false);
 });
 
@@ -309,9 +332,9 @@ function runs(name: string, ...extra: { run: string; name: string }[]) {
   const root = mkdtempSync(join(resolve(import.meta.dir, "../../tmp"), "face-runs-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const make = (run: string, who: string, env: Record<string, string> = {}) => {
-    mkdirSync(join(root, run), { recursive: true });
+    mkdirSync(join(root, run), { recursive: true, mode: 0o700 });
     const file = join(root, run, "bus-env.json");
-    writeFileSync(file, JSON.stringify({ AGENT_BUS_NAME: who, AGENT_BUS_TOKEN: "t", ...env }));
+    writeFileSync(file, JSON.stringify({ AGENT_BUS_NAME: who, AGENT_BUS_TOKEN: TOKEN, ...env }), { mode: 0o600 });
     return file;
   };
   return { root, make, mine: (env: Record<string, string> = {}) => make("claude-mine", name, env) };
@@ -320,60 +343,60 @@ function runs(name: string, ...extra: { run: string; name: string }[]) {
 // RD129 takeover: an explicit --take-over face asks the live holder to let go,
 // then reads. The holder here is a real process with a verified mark, so the
 // signal's effect (SIGUSR2 ends it) is what the check watches.
-test("a --take-over face evicts the verified holder and then reads the name", async () => {
+both("a --take-over face evicts the verified holder and then reads the name", async () => {
   const r = runs("#face@test");
   const holder = Bun.spawn(["sleep", "30"]);
   cleanup.push(() => holder.kill());
   r.make("claude-theirs", "#face@test");
-  writeFileSync(join(r.root, "claude-theirs", `face-${holder.pid}`), startTime(holder.pid));
+  writeFileSync(join(r.root, "claude-theirs", `face-${holder.pid}`), startTime(holder.pid), { mode: 0o600 });
   let held = true, consumes = 0;
   const got = await face((_req, url) => {
     if (url.pathname !== "/consume") return new Response("no", { status: 404 });
     consumes++;
-    if (held && holder.exitCode === null && holder.signalCode === null) return new Response("held", { status: 409 });
+    if (held && holder.exitCode === null && holder.signalCode === null) return secondReader();
     held = false;
     return new Response(null, { status: 204 });
   }, { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" }, () => ({ AGENT_BUS_SESSION_FILE: r.mine({ AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" }) }));
   expect(await Promise.race([holder.exited, Bun.sleep(4000).then(() => "alive")])).not.toBe("alive");
-  await Bun.sleep(500);
+  await settle(500);
   expect(consumes).toBeGreaterThan(1);
   expect((await got.call("ab_ls", {})).isError).toBe(false);
-  expect(got.stderr.join("")).toContain(`asked face pid ${holder.pid} to let go`);
+  if (!LIGHT) expect(got.stderr.join("")).toContain(`asked face pid ${holder.pid} to let go`);
 });
 
-test("a face without --take-over leaves the holder alone and names it", async () => {
+both("a face without --take-over leaves the holder alone and names it", async () => {
   const r = runs("#face@test");
   const holder = Bun.spawn(["sleep", "30"]);
   cleanup.push(() => holder.kill());
   r.make("claude-theirs", "#face@test");
-  writeFileSync(join(r.root, "claude-theirs", `face-${holder.pid}`), startTime(holder.pid));
-  const got = await face((_req, url) => url.pathname === "/consume" ? new Response("held", { status: 409 }) : new Response("no", { status: 404 }),
+  writeFileSync(join(r.root, "claude-theirs", `face-${holder.pid}`), startTime(holder.pid), { mode: 0o600 });
+  const got = await face((_req, url) => url.pathname === "/consume" ? secondReader() : new Response("no", { status: 404 }),
     { AGENT_BUS_PUSH: "claude" }, () => ({ AGENT_BUS_SESSION_FILE: r.mine({ AGENT_BUS_PUSH: "claude" }) }));
-  await Bun.sleep(600);
+  await settle(600);
   const said = await got.call("ab_ls", {});
   expect(said.isError).toBe(true);
-  expect(said.text).toContain(`face pid ${holder.pid}`); // the holder is named, not just "refused"
+  expect(said.text).toContain(LIGHT ? "--take-over" : `face pid ${holder.pid}`); // the holder is named, not just "refused"
   expect(holder.exitCode).toBeNull();
 });
 
 // The holder side: told to let go, it says so in every tool result and, being
 // idle, in one notice; it does not read again.
-test("a holder told to let go says so and stops reading", async () => {
+both("a holder told to let go says so and stops reading", async () => {
   let consumes = 0;
   const got = await face((_req, url) => {
     if (url.pathname !== "/consume") return new Response("no", { status: 404 });
     consumes++;
     return new Promise<Response>(r => setTimeout(() => r(new Response(null, { status: 204 })), 150));
   }, { AGENT_BUS_PUSH: "claude" });
-  await Bun.sleep(400);
+  await settle(400);
   expect((await got.call("ab_ls", {})).isError).toBe(false);
   process.kill(got.pid!, "SIGUSR2");
-  await Bun.sleep(600);
+  await settle(600);
   const after = consumes;
   const said = await got.call("ab_ls", {});
   expect(said.isError).toBe(true);
   expect(said.text).toContain("taken over by another session");
-  await Bun.sleep(500);
+  await settle(500);
   expect(consumes).toBe(after); // no reads after the let-go
   expect(JSON.stringify(got.notifications)).toContain("taken over");
 });
@@ -391,7 +414,7 @@ function control(answer: () => Response) {
 }
 const FORK = "11111111-1111-1111-1111-111111111111", BOUND = "22222222-2222-2222-2222-222222222222";
 
-test("a fork refused its parent's name asks the launcher for its own and reads under it", async () => {
+both("a fork refused its parent's name asks the launcher for its own and reads under it", async () => {
   const r = runs("#face@test");
   const ctl = control(() => new Response("#face.job@test"));
   const seen: string[] = [];
@@ -399,17 +422,18 @@ test("a fork refused its parent's name asks the launcher for its own and reads u
     if (url.pathname !== "/consume") return new Response("no", { status: 404 });
     const who = req.headers.get("x-agent-bus-token") ?? "";
     seen.push(who);
-    return who.endsWith("fork-token") ? new Response(null, { status: 204 }) : new Response("held", { status: 409 });
+    return who.endsWith("fork-token") ? new Response(null, { status: 204 }) : secondReader();
   }, { AGENT_BUS_PUSH: "claude", CLAUDE_CODE_SESSION_ID: FORK }, () => {
     const file = r.mine({ AGENT_BUS_PUSH: "claude", AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl" });
     writeFileSync(join(r.root, "claude-mine", `fork-${FORK}.json`), JSON.stringify({ AGENT_BUS_NAME: "#face.job@test", AGENT_BUS_TOKEN: "fork-token", AGENT_BUS_PUSH: "claude" }));
     return { AGENT_BUS_SESSION_FILE: file, AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl" };
   });
-  await Bun.sleep(800);
+  await settle(800);
+  if (LIGHT) await settle(0); // it starts anew under its own name
   expect(ctl.asked).toEqual([`/fork Bearer ctl {"id":"${FORK}"}`]);
   expect(seen.some(a => a.endsWith("fork-token"))).toBe(true); // reads under the derived credential
   expect((await got.call("ab_ls", {})).isError).toBe(false);
-  expect(got.stderr.join("")).toContain("this fork is #face.job@test");
+  if (!LIGHT) expect(got.stderr.join("")).toContain("this fork is #face.job@test");
 });
 
 // A fork's face runs beside its parent's, in the parent's run directory. Whoever takes a name over reaches the
@@ -418,7 +442,7 @@ async function forkBeside(r: ReturnType<typeof runs>, env: Record<string, string
   const ctl = control(() => new Response("#face.job@test"));
   const got = await face((req, url) => {
     if (url.pathname !== "/consume") return new Response("no", { status: 404 });
-    return req.headers.get("x-agent-bus-token")?.endsWith("fork-token") ? new Response(null, { status: 204 }) : new Response("held", { status: 409 });
+    return req.headers.get("x-agent-bus-token")?.endsWith("fork-token") ? new Response(null, { status: 204 }) : secondReader();
   }, { AGENT_BUS_PUSH: "claude", CLAUDE_CODE_SESSION_ID: FORK, ...env }, () => {
     const parent = { AGENT_BUS_PUSH: "claude", AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl", ...env };
     const file = r.make("claude-parent", "#face@test", parent);
@@ -432,14 +456,14 @@ async function forkBeside(r: ReturnType<typeof runs>, env: Record<string, string
 async function taker(r: ReturnType<typeof runs>, name: string) {
   let asked = 0;
   const env = { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" };
-  const got = await face((_req, url) => url.pathname === "/consume" ? asked++ ? new Response(null, { status: 204 }) : new Response("held", { status: 409 }) : new Response("no", { status: 404 }),
+  const got = await face((_req, url) => url.pathname === "/consume" ? asked++ ? new Response(null, { status: 204 }) : secondReader() : new Response("no", { status: 404 }),
     env, () => ({ AGENT_BUS_SESSION_FILE: r.make("claude-taker", name, env) }));
   for (let i = 0; i < 100 && !got.stderr.join("").includes("takeover:"); i++) await Bun.sleep(20);
   await Bun.sleep(200);
   return got;
 }
 
-test("taking a name over leaves that session's forks alone", async () => {
+today("real faces of both kinds do this in lightclient/app/together_test.go", "taking a name over leaves that session's forks alone", async () => {
   const r = runs("#face@test");
   const fork = await forkBeside(r);
   const parent = Bun.spawn(["sleep", "30"]);
@@ -453,7 +477,7 @@ test("taking a name over leaves that session's forks alone", async () => {
 }, 15_000);
 
 for (const [what, env] of [["", {}], [" of a session started with --take-over", { AGENT_BUS_TAKEOVER: "1" }]] as const)
-  test(`a fork${what} lets go of its own name when that is taken over`, async () => {
+  today("real faces of both kinds do this in lightclient/app/together_test.go", `a fork${what} lets go of its own name when that is taken over`, async () => {
     const r = runs("#face@test");
     const fork = await forkBeside(r, env);
     const got = await taker(r, "#face.job@test");
@@ -463,14 +487,14 @@ for (const [what, env] of [["", {}], [" of a session started with --take-over", 
     expect(said.text).toContain("#face.job@test was taken over by another session");
   }, 15_000);
 
-test("a fork that gets no name of its own leaves its parent alone, also with --take-over", async () => {
+today("the light client's connector never takes over for a fork, connector/ tests it", "a fork that gets no name of its own leaves its parent alone, also with --take-over", async () => {
   const r = runs("#face@test");
   const parent = Bun.spawn(["sleep", "30"]);
   cleanup.push(() => parent.kill());
   const ctl = control(() => new Response("no more names", { status: 409 }));
   const env = { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1", AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl" };
   let consumes = 0;
-  const got = await face((_req, url) => url.pathname === "/consume" ? (consumes++, new Response("held", { status: 409 })) : new Response("no", { status: 404 }),
+  const got = await face((_req, url) => url.pathname === "/consume" ? (consumes++, secondReader()) : new Response("no", { status: 404 }),
     { ...env, CLAUDE_CODE_SESSION_ID: FORK, AGENT_BUS_PUSH_RECHECK_MS: "100" }, () => {
       const file = r.mine(env);
       writeFileSync(join(r.root, "claude-mine", `face-${parent.pid}`), startTime(parent.pid));
@@ -485,41 +509,41 @@ test("a fork that gets no name of its own leaves its parent alone, also with --t
   expect(said.text).toContain(`face pid ${parent.pid}`);
 }, 15_000);
 
-test("a changed session id without a held name is not a fork", async () => { // /clear, then an /mcp reconnect
+both("a changed session id without a held name is not a fork", async () => { // /clear, then an /mcp reconnect
   const r = runs("#face@test");
   const ctl = control(() => new Response("#face.job@test"));
   await face((_req, url) => url.pathname === "/consume" ? new Response(null, { status: 204 }) : new Response("no", { status: 404 }),
     { AGENT_BUS_PUSH: "claude", CLAUDE_CODE_SESSION_ID: FORK }, () => ({ AGENT_BUS_SESSION_FILE: r.mine({ AGENT_BUS_PUSH: "claude" }), AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl" }));
-  await Bun.sleep(600);
+  await settle(600);
   expect(ctl.asked).toEqual([]);
 });
 
-test("the bound session itself, refused its name, does not ask for a fork name", async () => {
+both("the bound session itself, refused its name, does not ask for a fork name", async () => {
   const r = runs("#face@test");
   const ctl = control(() => new Response("#face.job@test"));
-  const got = await face((_req, url) => url.pathname === "/consume" ? new Response("held", { status: 409 }) : new Response("no", { status: 404 }),
+  const got = await face((_req, url) => url.pathname === "/consume" ? secondReader() : new Response("no", { status: 404 }),
     { AGENT_BUS_PUSH: "claude", CLAUDE_CODE_SESSION_ID: BOUND }, () => ({ AGENT_BUS_SESSION_FILE: r.mine({ AGENT_BUS_PUSH: "claude" }), AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl" }));
-  await Bun.sleep(600);
+  await settle(600);
   expect(ctl.asked).toEqual([]);
   expect((await got.call("ab_ls", {})).isError).toBe(true);
 });
 
 // Two --take-over faces started together must not evict each other: the taker
 // ignores the let-go signal.
-test("a face started with --take-over ignores the let-go signal", async () => {
+both("a face started with --take-over ignores the let-go signal", async () => {
   const got = await face((_req, url) => url.pathname === "/consume"
     ? new Promise<Response>(r => setTimeout(() => r(new Response(null, { status: 204 })), 150))
     : new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" });
-  await Bun.sleep(300);
+  await settle(300);
   process.kill(got.pid!, "SIGUSR2");
-  await Bun.sleep(400);
+  await settle(400);
   expect((await got.call("ab_ls", {})).isError).toBe(false);
 });
 
 import { Bus, BusError } from './bus.ts';
 import {mkdir,mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-test('MCP big files stay out of context and corrupt downloads never replace output',async()=>{
+today("no face is started", 'MCP big files stay out of context and corrupt downloads never replace output',async()=>{
  expect(typeof (Bus.prototype as any).bigPut).toBe('function');
  await mkdir(join(import.meta.dir,'../../tmp'),{recursive:true});
  const scratch=await mkdtemp(join(import.meta.dir,'../../tmp/mcp-big-'));
@@ -545,7 +569,7 @@ test('MCP big files stay out of context and corrupt downloads never replace outp
  }finally{server.stop(true);await rm(scratch,{recursive:true,force:true});}
 });
 
-test('MCP big tools transfer files, require output_path and preserve unavailable causes',async()=>{
+both('MCP big tools transfer files, require output_path and preserve unavailable causes',async()=>{
  const root=mkdtempSync(join(resolve(import.meta.dir,'../../tmp'),'face-big-'));cleanup.push(()=>rmSync(root,{recursive:true,force:true}));
  const input=join(root,'in'),output=join(root,'out');const payload=Buffer.from([0,255,1,2]);writeFileSync(input,payload);
  const sum=createHash('sha256').update(payload).digest('hex');let unavailable=false;const seen:string[]=[];
@@ -586,7 +610,7 @@ async function stopRealFixture(
   })]).finally(() => clearTimeout(timer));
 }
 
-test("real fixture cleanup kills a stalled daemon and rejects", async () => {
+today("no face is started", "real fixture cleanup kills a stalled daemon and rejects", async () => {
   const calls: string[] = [];
   let exit!: () => void;
   const daemon = {
@@ -624,15 +648,14 @@ async function realFace(scratch: string) {
   const name = "#helper@fixture";
   const env = { PATH: process.env.PATH ?? "", AGENT_BUS_NAME: name, AGENT_BUS_ADDR: info.addr, AGENT_BUS_TOKEN: info.tokens[name]! };
   const client = new Client({ name: "real-face-test", version: "1" });
+  const how = faceCommand({ ...env, AGENT_BUS_BIGFILE_DIR: scratch });
+  cleanup.push(how.end);
   cleanup.push(() => client.close());
-  await client.connect(new StdioClientTransport({
-    command: process.execPath, args: [join(import.meta.dir, "server.ts")], stderr: "pipe",
-    env: { ...env, AGENT_BUS_BIGFILE_DIR: scratch },
-  }));
+  await client.connect(new StdioClientTransport({ command: how.command, args: how.args, env: how.env, stderr: "pipe" }));
   return { client, info, env };
 }
 
-test("forwarded sends report final inbox readers under the original address in CLI and MCP", async () => {
+both("forwarded sends report final inbox readers under the original address in CLI and MCP", async () => {
   const scratch = await mkdtemp(resolve(import.meta.dir, "../../tmp/mcp-forward-readers-"));
   cleanup.push(() => rm(scratch, { recursive: true, force: true }));
   const cli = process.env.SMOKE_BIN ? join(process.env.SMOKE_BIN, "agent-bus") : join(scratch, "agent-bus");
@@ -690,7 +713,7 @@ test("forwarded sends report final inbox readers under the original address in C
   }
 }, 60_000);
 
-test('MCP big tools roundtrip local files through the real daemon without returning content',async()=>{
+both('MCP big tools roundtrip local files through the real daemon without returning content',async()=>{
   const scratch=await mkdtemp(resolve(import.meta.dir,'../../tmp/mcp-real-big-'));
   cleanup.push(() => rm(scratch, { recursive: true, force: true }));
   const {client}=await realFace(scratch);
@@ -709,7 +732,7 @@ test('MCP big tools roundtrip local files through the real daemon without return
   expect((await call('ab_bigfile_rm',{record:name,name:'raw'})).deleted).toBe(true);
 },30000);
 
-test('MCP large file puts preserve early refusal status and cause',async()=>{
+today("no face is started", 'MCP large file puts preserve early refusal status and cause',async()=>{
  const scratch=await mkdtemp(resolve(import.meta.dir,'../../tmp/mcp-early-big-'));
  const input=join(scratch,'input');await writeFile(input,Buffer.alloc(24*1024*1024,255));
  let status=403,calls=0;
@@ -729,23 +752,23 @@ async function protocolFixture(identity:unknown,run:(bus:Bus,calls:string[])=>Pr
  const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch(req){const path=new URL(req.url).pathname;calls.push(path);if(path==='/identity')return Response.json(identity);if(refusal)return Response.json({error:'cause',kind:refusal[1]},{status:refusal[0]});return Response.json({you:'owner@test'});}});
  try{await run(new Bus({AGENT_BUS_ADDR:`http://127.0.0.1:${server.port}`,AGENT_BUS_TOKEN:'fixture',AGENT_BUS_NAME:'owner@test'}),calls);}finally{server.stop(true);}
 }
-test('MCP protocol handshake refuses too-new and malformed before application requests',async()=>{
+today("no face is started", 'MCP protocol handshake refuses too-new and malformed before application requests',async()=>{
  for(const [identity,error] of [[{},'protocol'],[{protocol:0,protocol_min:0},'unsupported'],[{protocol:2,protocol_min:1},'unsupported'],[{protocol:1},'protocol_min'],[{protocol:1,protocol_min:0},'unsupported'],[{protocol:2,protocol_min:2},'daemon too new'],[{protocol:1.5},'protocol'],[{protocol:-1},'protocol'],[{protocol:null},'protocol'],[{protocol:true},'protocol'],[{protocol:1,protocol_min:2},'protocol_min']] as const){await protocolFixture(identity,async(bus,calls)=>{await expect(bus.status()).rejects.toThrow(error);expect(calls).toEqual(['/identity']);});}
 });
-test('current protocol succeeds',async()=>{
+today("no face is started", 'current protocol succeeds',async()=>{
  await protocolFixture({protocol:1,protocol_min:1},async(bus,calls)=>{await bus.status();expect(calls[0]).toBe('/identity');});
 });
-test('MCP protocol refusal kinds and 500 do not lose the daemon cause',async()=>{
+today("no face is started", 'MCP protocol refusal kinds and 500 do not lose the daemon cause',async()=>{
  for(const identity of [{protocol:1,protocol_min:1}])for(const [code,kind] of [[404,'not_found'],[404,'no_route'],[503,'unavailable'],[500,undefined]] as const){await protocolFixture(identity,async bus=>{try{await bus.status();throw new Error('refusal accepted');}catch(e){expect(e).toBeInstanceOf(BusError);const err=e as BusError;expect(err.status).toBe(code);expect(err.kind).toBe(kind);expect(err.message).toBe(code===500?'internal daemon error':'cause');}},[code,kind]);}
 });
 
-test('MCP tool errors surface refusal kind and cause',async()=>{
+both('MCP tool errors surface refusal kind and cause',async()=>{
  const {call}=await face((_req,url)=>url.pathname==='/send'?Response.json({error:'store unavailable',kind:'unavailable'},{status:503}):new Response(null,{status:204}));
  const got=await call('ab_send',{to:'#peer@test',text:'fixture'});
  expect(got.isError).toBe(true);expect(got.text).toContain('unavailable');expect(got.text).toContain('store unavailable');expect(got.text).toContain('503');
 });
 
-test("ab_send reports the reader count and warns only on observed zero", async () => {
+both("ab_send reports the reader count and warns only on observed zero", async () => {
   for (const readers of [0, 2, undefined]) {
     const { call } = await face((_req, url) => url.pathname === "/send"
       ? Response.json({ message_id: "s1", to: "#peer@test", readers })
@@ -758,7 +781,7 @@ test("ab_send reports the reader count and warns only on observed zero", async (
   }
 });
 
-test("unsupported daemon refuses startup before application requests", async () => {
+today("the light client stays up and says why", "unsupported daemon refuses startup before application requests", async () => {
   const paths: string[] = [];
   const daemon = Bun.serve({port: 0, hostname: '127.0.0.1', fetch(req) {
     paths.push(new URL(req.url).pathname);
@@ -799,7 +822,7 @@ async function callFace(answers: ((topic: string, tag: string) => object | null)
 const reply = (body: string, receipt?: string) => (topic: string, tag: string) =>
   ({ message_id: `r-${body}-${receipt ?? ""}`, from: "#peer@test", to: "#face@test", body, topic, tag, at: "2026-11-17T00:00:01Z", ...(receipt ? { receipt, re: "s1" } : {}) });
 
-test("ab_call sends with a made tag, its wait and its own reply route, and returns the answer", async () => {
+both("ab_call sends with a made tag, its wait and its own reply route, and returns the answer", async () => {
   const { call, sends, consumes } = await callFace([reply("the answer")]);
   const got = await call("ab_call", { to: "#peer@test", text: "question" });
   expect(got.isError).toBe(false);
@@ -808,7 +831,7 @@ test("ab_call sends with a made tag, its wait and its own reply route, and retur
   const s = sends[0];
   expect(s.body).toBe("question");
   expect(s.topic).toBe("call");
-  expect(s.tag).toMatch(/^call-[0-9a-f-]{36}$/);
+  expect(s.tag).toMatch(/^call-[0-9A-Za-z-]{20,}$/);
   expect(s.wait).toBe("30000ms");
   expect(s.reply_to).toEqual({ name: "#face@test", topic: s.topic, tag: s.tag });
   expect(consumes).toHaveLength(1);
@@ -817,7 +840,7 @@ test("ab_call sends with a made tag, its wait and its own reply route, and retur
   expect(consumes[0].has("inbox")).toBe(false);
 });
 
-test("ab_call stops on the daemon's reader cutoff and preserves the late route", async () => {
+both("ab_call stops on the daemon's reader cutoff and preserves the late route", async () => {
   const { call } = await face((_req, url) => {
     if (url.pathname === "/send") return Response.json({ message_id: "keep-me", to: "#peer@test", readers: 0 });
     if (url.pathname === "/consume") {
@@ -831,17 +854,17 @@ test("ab_call stops on the daemon's reader cutoff and preserves the late route",
   expect(got.text).toContain("no read is waiting on #peer@test now");
   expect(got.text).toContain("The message is still queued");
   expect(got.text).toContain("do not resend it");
-  expect(got.text).toContain("ab_consume, topic question");
+  expect(got.text).toContain(LIGHT ? "arrives on its own (topic question" : "ab_consume, topic question");
 });
 
-test("two ab_calls get different tags", async () => {
+both("two ab_calls get different tags", async () => {
   const { call, sends } = await callFace([reply("a"), reply("b")]);
   await call("ab_call", { to: "#peer@test", text: "one" });
   await call("ab_call", { to: "#peer@test", text: "two" });
   expect(sends[0].tag).not.toBe(sends[1].tag);
 });
 
-test("ab_call waits past an ack for the answer, and stops at done", async () => {
+both("ab_call waits past an ack for the answer, and stops at done", async () => {
   const acked = await callFace([reply("", "ack"), reply("after ack")]);
   const got = await acked.call("ab_call", { to: "#peer@test", text: "q" });
   expect(got.text).toContain("after ack");
@@ -853,14 +876,14 @@ test("ab_call waits past an ack for the answer, and stops at done", async () => 
   expect(finished.consumes).toHaveLength(1);
 });
 
-test("ab_call with ask sends no body and a topic named for the ask", async () => {
+both("ab_call with ask sends no body and a topic named for the ask", async () => {
   const { call, sends } = await callFace([reply("I can help")]);
   const got = await call("ab_call", { to: "#peer@test", ask: "help" });
   expect(got.text).toContain("I can help");
   expect(sends[0]).toMatchObject({ ask: "help", body: "", topic: "ask-help" });
 });
 
-test("ab_call refuses a bad or too long wait before sending anything", async () => {
+both("ab_call refuses a bad or too long wait before sending anything", async () => {
   // Answers are ready, so a wait let through returns at once and fails below.
   const { call, sends } = await callFace(Array.from({ length: 5 }, () => reply("let through")));
   for (const wait of ["6m", "301s", "0s", "5", "soon"]) {
@@ -871,17 +894,17 @@ test("ab_call refuses a bad or too long wait before sending anything", async () 
   expect(sends).toHaveLength(0);
 });
 
-test("an ab_call with no answer in time says it was accepted and how to collect the answer", async () => {
+both("an ab_call with no answer in time says it was accepted and how to collect the answer", async () => {
   const { call, sends, consumes } = await callFace([]);
   const got = await call("ab_call", { to: "#peer@test", text: "q", topic: "t1", wait: "200ms" });
   expect(got.isError).toBe(false);
   expect(got.text).toContain("no answer within 200ms");
   expect(got.text).toContain("do not resend");
-  expect(got.text).toContain(`ab_consume, topic t1, tag ${sends[0].tag}`);
+  expect(got.text).toContain(`${LIGHT ? "arrives on its own (" : "ab_consume, "}topic t1, tag ${sends[0].tag}`);
   expect(consumes.length).toBeGreaterThan(0);
 });
 
-test("ab_send answer warning follows acceptance and clears on a grant", async () => {
+both("ab_send answer warning follows acceptance and clears on a grant", async () => {
   const paths: string[] = [];
   let permit = false;
   const { call } = await face((_req, url) => {
@@ -902,10 +925,10 @@ test("ab_send answer warning follows acceptance and clears on a grant", async ()
   permit = true;
   expect((await send()).text).not.toContain("warning");
   expect((await send()).text).not.toContain("warning");
-  expect(paths).toEqual(["/send", "/lookup", "/may-send", "/send", "/lookup", "/may-send", "/send"]);
+  expect(paths).toEqual(["/send", "/lookup", "/may-send", "/send", "/lookup", "/may-send", "/send", ...(LIGHT ? ["/lookup", "/may-send"] : [])]); // only today's face remembers a grant
 });
 
-test("ab_call answer warning runs alongside the filtered wait", async () => {
+both("ab_call answer warning runs alongside the filtered wait", async () => {
   let reading!: () => void;
   const started = new Promise<void>(resolve => { reading = resolve; });
   let sent = 0;
@@ -930,7 +953,7 @@ test("ab_call answer warning runs alongside the filtered wait", async () => {
   expect(result.text).toContain("#peer@test may not answer #face@test");
 });
 
-test("ab_send answer warning has a bounded check and leaves acceptance intact", async () => {
+both("ab_send answer warning has a bounded check and leaves acceptance intact", async () => {
   let sends = 0, checks = 0;
   const { call } = await face(async (_req, url) => {
     if (url.pathname === "/send") return Response.json({ message_id: String(++sends), from: "#face@test", to: "#peer@test" });
@@ -955,7 +978,7 @@ test("ab_send answer warning has a bounded check and leaves acceptance intact", 
   const sent = { message_id: "m", from: "#ask", to: "#peer", at: "", body: "hi" };
   const agent = { name: sent.to, kind: "agent" };
 
-  test("answer warning caches permission for 60 seconds only for the same route", async () => {
+  today("no face is started", "answer warning caches permission for 60 seconds only for the same route", async () => {
     let now = 0, permit = true;
     const check = answerWarnings(() => now);
     const queries: string[] = [];
@@ -979,7 +1002,7 @@ test("ab_send answer warning has a bounded check and leaves acceptance intact", 
     expect(queries).toEqual(["#peer -> #ask", "#peer -> #back", "#other -> #ask", "#peer -> #ask", "#peer -> #ask"]);
   });
 
-  test("answer warning skips people, replies, receipts, mounts and indirect routes", async () => {
+  today("no face is started", "answer warning skips people, replies, receipts, mounts and indirect routes", async () => {
     const check = answerWarnings();
     const paths: string[] = [];
     const bus = { async get(path: string) { paths.push(path); return { ...agent, subs: ["#next"] }; } };
@@ -992,7 +1015,7 @@ test("ab_send answer warning has a bounded check and leaves acceptance intact", 
     expect(paths).toEqual(["/lookup?name=%23peer"]);
   });
 
-  test("answer warning needs an explicit decision for the same principal", async () => {
+  today("no face is started", "answer warning needs an explicit decision for the same principal", async () => {
     const check = answerWarnings();
     let checks = 0;
     for (const result of [null, {}, { who: "#peer" }, { who: "#peer", may_send: 0 },
@@ -1038,12 +1061,13 @@ async function channelFace(queued: Queued[], wait: string | null = "0", push = "
     const url = new URL(req.url);
     asked.push(url.pathname);
     if (url.pathname === "/identity") return Response.json({ protocol: 1, protocol_min: 1 });
+    if (url.pathname === "/status" && LIGHT) return Response.json({ you: more.AGENT_BUS_NAME ?? "#face@test" });
     if (url.pathname === "/ls") return Response.json([]);
     if (url.pathname === "/register") return Response.json({ name: more.AGENT_BUS_NAME ?? "#face@test", kind: "agent", owner: "o" });
     if (url.pathname === "/send") {
       const sent = await req.json() as Record<string, unknown>;
       sends.push(sent);
-      return Response.json({ ...queuedMessage(`sent${sends.length}`, { from: "#face@test" }), ...sent });
+      return Response.json({ ...sent, ...queuedMessage(`sent${sends.length}`, { from: "#face@test", to: String(sent.to), body: String(sent.body) }) });
     }
     if (url.pathname === "/consume") {
       reads.push(url.searchParams);
@@ -1060,13 +1084,12 @@ async function channelFace(queued: Queued[], wait: string | null = "0", push = "
   } });
   cleanup.push(() => daemon.stop(true));
 
-  const proc = Bun.spawn([process.execPath, `${import.meta.dir}/server.ts`], {
-    stdin: "pipe", stdout: "pipe", stderr: "pipe",
-    env: {
-      PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test",
+  const how = faceCommand({
+      PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: TOKEN, AGENT_BUS_NAME: "#face@test",
       AGENT_BUS_PUSH: push, ...(wait === null ? {} : { AGENT_BUS_PUSH_FIRST_READ_MS: wait }), ...more,
-    },
-  });
+    });
+  cleanup.push(how.end);
+  const proc = Bun.spawn([how.command, ...how.args], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: how.env });
   cleanup.push(async () => { proc.kill(); await Promise.race([proc.exited, Bun.sleep(3000)]); });
   const stderr: string[] = [];
   drain(proc.stderr, (s) => stderr.push(s)).catch(() => {});
@@ -1092,7 +1115,7 @@ async function channelFace(queued: Queued[], wait: string | null = "0", push = "
     return { text: (r.result?.content ?? []).map((c: { text: string }) => c.text).join("\n") as string, isError: !!r.result?.isError };
   };
   // The face is up when it has registered: its next step is to serve the client.
-  expect(await until(() => asked.includes("/register"), 10_000)).toBe(true);
+  if (!LIGHT) expect(await until(() => asked.includes("/register"), 10_000)).toBe(true);
   return {
     asked, reads, sends, pushed, written, stderr, call,
     initialize: () => request("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "face-test", version: "1" } }),
@@ -1104,6 +1127,7 @@ async function channelFace(queued: Queued[], wait: string | null = "0", push = "
       await this.initialize();
       await this.initialized();
       expect(await until(() => pushed.length >= queued.length && !!reader, 5000)).toBe(true);
+      await noted();
     },
     /** A message that arrives while the face waits for one. */
     async deliver(e: Queued) {
@@ -1111,6 +1135,7 @@ async function channelFace(queued: Queued[], wait: string | null = "0", push = "
       const before = pushed.length;
       reader!(e);
       expect(await until(() => pushed.length > before, 5000)).toBe(true);
+      await noted();
     },
   };
 }
@@ -1118,7 +1143,7 @@ async function channelFace(queued: Queued[], wait: string | null = "0", push = "
 const PUSH_IS_ON = "push is on for #face@test: messages arrive on their own.";
 const again = (id: string) => new RegExp(`^already pushed at \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z, id ${id}; ignore it if you've seen it\\.`);
 
-test("the Claude face reads nothing from its inbox before the client says it is ready", async () => {
+both("the Claude face reads nothing from its inbox before the client says it is ready", async () => {
   const f = await channelFace([queuedMessage("queued")]);
   await Bun.sleep(300);
   expect([f.reads.length, f.written.length]).toEqual([0, 0]);
@@ -1133,13 +1158,13 @@ test("the Claude face reads nothing from its inbox before the client says it is 
   expect(f.reads.length).toBeGreaterThanOrEqual(1);
 });
 
-test("only the Claude face tells its session how to fetch pushed messages again", async () => {
+both("only the Claude face tells its session how to fetch pushed messages again", async () => {
   const sentence = "call ab_consume with no arguments for messages already pushed here.";
   expect((await (await channelFace([]))            .initialize()).result.instructions).toContain(sentence);
-  expect((await (await channelFace([], "0", "off")).initialize()).result.instructions).not.toContain("already pushed");
+  if (!LIGHT) expect((await (await channelFace([], "0", "off")).initialize()).result.instructions).not.toContain("already pushed");
 });
 
-test("the first read waits after the client is ready, for as long as it is set", async () => {
+today("the light client has no setting for the wait", "the first read waits after the client is ready, for as long as it is set", async () => {
   const f = await channelFace([queuedMessage("queued")], "700");
   await f.initialize();
   const ready = performance.now();
@@ -1151,13 +1176,13 @@ test("the first read waits after the client is ready, for as long as it is set",
   expect(f.stderr.join("")).toContain("push mode claude is reading #face@test");
 });
 
-test("an answer to a send that nobody waited for is pushed", async () => {
+both("an answer to a send that nobody waited for is pushed", async () => {
   const f = await channelFace([queuedMessage("answer", { from: "#script@test", re: "sent1" })]);
   await f.start();
   expect(f.pushed.map((p) => [p.id, p.content.includes("body of answer")])).toEqual([["answer", true]]);
 });
 
-test("with nothing set the first read waits two seconds", async () => {
+both("with nothing set the first read waits two seconds", async () => {
   const f = await channelFace([queuedMessage("queued")], null);
   await f.initialize();
   const ready = performance.now();
@@ -1168,7 +1193,7 @@ test("with nothing set the first read waits two seconds", async () => {
   expect(f.pushed[0]!.at - ready).toBeGreaterThanOrEqual(1990);
 }, 15_000);
 
-test("a pushed message comes back once from a plain ab_consume, marked as already pushed", async () => {
+both("a pushed message comes back once from a plain ab_consume, marked as already pushed", async () => {
   const f = await channelFace([queuedMessage("m1", { topic: "t1", tag: "g1" })]);
   await f.start();
   const asked = f.asked.length;
@@ -1187,7 +1212,7 @@ test("a pushed message comes back once from a plain ab_consume, marked as alread
   expect(f.pushed.map((p) => p.id)).toEqual(["m1"]);
 });
 
-test("kept messages come back oldest first, one for each call", async () => {
+both("kept messages come back oldest first, one for each call", async () => {
   const f = await channelFace([queuedMessage("m1"), queuedMessage("m2"), queuedMessage("m3")]);
   await f.start();
   const texts = [await f.call("ab_consume"), await f.call("ab_consume"), await f.call("ab_consume"), await f.call("ab_consume")].map((r) => r.text);
@@ -1201,7 +1226,7 @@ test("kept messages come back oldest first, one for each call", async () => {
   expect(f.pushed.map((p) => p.id)).toEqual(["m1", "m2", "m3"]);
 });
 
-test("the line that marks a kept message shows an id that is not a plain token as one quoted string", async () => {
+both("the line that marks a kept message shows an id that is not a plain token as one quoted string", async () => {
   const f = await channelFace([queuedMessage("odd id\nfrom #other@test")]);
   await f.start();
   const lines = (await f.call("ab_consume")).text.split("\n");
@@ -1212,7 +1237,7 @@ test("the line that marks a kept message shows an id that is not a plain token a
 // 100 are kept spare. The name and the tab label are the parts set at run time.
 const INSTRUCTIONS_FIT = 2048 - 100;
 
-test("the instructions fit with the longest name and tab label, the rules on answering first", async () => {
+both("the instructions fit with the longest name and tab label, the rules on answering first", async () => {
   const name = "#" + "n".repeat(63);                             // docs/01-identity-and-authority.md#names
   const label = "e\u0301\u0302\u0303".repeat(LABEL_GRAPHEMES);   // the most a launcher passes on
   expect(name.length).toBe(64);
@@ -1231,7 +1256,7 @@ test("the instructions fit with the longest name and tab label, the rules on ans
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
 
-test("a client that goes during the wait leaves its message in the inbox", async () => {
+both("a client that goes during the wait leaves its message in the inbox", async () => {
   const f = await channelFace([queuedMessage("queued")], "600");
   await f.initialize();
   await f.initialized();
@@ -1241,18 +1266,18 @@ test("a client that goes during the wait leaves its message in the inbox", async
   expect(f.pushed.length).toBe(0);
 });
 
-test("a second ready notification starts nothing more", async () => {
+both("a second ready notification starts nothing more", async () => {
   const f = await channelFace([queuedMessage("m1")], "200");
   await f.initialize();
   await f.initialized();
   await f.initialized();
   expect(await until(() => f.pushed.length === 1, 5000)).toBe(true);
   await Bun.sleep(400);
-  expect(f.stderr.join("").split("push mode claude is reading").length - 1).toBe(1);
+  if (!LIGHT) expect(f.stderr.join("").split("push mode claude is reading").length - 1).toBe(1);
   expect(f.pushed.map((p) => p.id)).toEqual(["m1"]);
 });
 
-test("a filtered ab_consume or one for another inbox leaves the kept messages alone", async () => {
+both("a filtered ab_consume or one for another inbox leaves the kept messages alone", async () => {
   const f = await channelFace([queuedMessage("m1")]);
   await f.start();
   await f.call("ab_consume", { topic: "t", tag: "g", wait: "0s" });
@@ -1261,7 +1286,7 @@ test("a filtered ab_consume or one for another inbox leaves the kept messages al
 });
 
 for (const [tool, args] of [["ab_reply", { text: "answer" }], ["ab_receipt", { kind: "ack" }]] as const) {
-  test(`${tool} naming a pushed message ends the keeping for this face`, async () => {
+  both(`${tool} naming a pushed message ends the keeping for this face`, async () => {
     const f = await channelFace([queuedMessage("m1"), queuedMessage("m2")]);
     await f.start();
     const answered = await f.call(tool, { message_id: "m2", ...args });
@@ -1274,7 +1299,7 @@ for (const [tool, args] of [["ab_reply", { text: "answer" }], ["ab_receipt", { k
     expect(f.pushed.map((p) => p.id)).toEqual(["m1", "m2", "m3"]);
   });
 
-  test(`${tool} naming a message that ab_consume gave back does not end the keeping`, async () => {
+  both(`${tool} naming a message that ab_consume gave back does not end the keeping`, async () => {
     const f = await channelFace([queuedMessage("m1"), queuedMessage("m2")]);
     await f.start();
     expect((await f.call("ab_consume")).text).toMatch(again("m1"));
@@ -1286,7 +1311,7 @@ for (const [tool, args] of [["ab_reply", { text: "answer" }], ["ab_receipt", { k
   });
 }
 
-test("the face keeps the last 20 pushed messages", async () => {
+both("the face keeps the last 20 pushed messages", async () => {
   const all = Array.from({ length: 22 }, (_, i) => queuedMessage(`m${i + 1}`));
   const f = await channelFace(all);
   await f.start();
@@ -1299,3 +1324,10 @@ test("the face keeps the last 20 pushed messages", async () => {
   }
   expect(back).toEqual(all.slice(2).map((m) => m.message_id));
 }, 15_000);
+
+today("no face is started", "the Go light client's copy of the tools and instructions is this face's own", async () => {
+  // Behind? Run: bun mcp/light-catalogue.ts
+  expect(await Bun.file(CATALOGUE).text()).toBe(await lightCatalogue());
+  expect(await Bun.file(EXAMPLES).text()).toBe(await lightExamples());
+  expect(await Bun.file(SESSION_EXAMPLES).text()).toBe(await lightSessionExamples());
+});
